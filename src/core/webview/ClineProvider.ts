@@ -4374,12 +4374,39 @@ export class ClineProvider
 			throw new Error("Invalid task ID")
 		}
 
+		const policyKeys = new Set<string>([
+			"autoApprovalEnabled",
+			"alwaysAllowReadOnly",
+			"alwaysAllowReadOnlyOutsideWorkspace",
+			"allowedReadFiles",
+			"alwaysAllowWrite",
+			"alwaysAllowWriteOutsideWorkspace",
+			"alwaysAllowWriteProtected",
+			"allowedWriteFiles",
+			"alwaysAllowMcp",
+			"alwaysAllowModeSwitch",
+			"alwaysAllowSubtasks",
+			"alwaysAllowExecute",
+			"alwaysAllowFollowupQuestions",
+			"followupAutoApproveTimeoutMs",
+			"destructiveCommandGuardEnabled",
+			"alwaysDenyUnapprovedCommands",
+			"allowedCommands",
+			"deniedCommands",
+			"commandExecutionTimeout",
+		])
+
 		let requestedProfile: { name?: string; settings: ProviderSettings } | undefined
 		if (configuration) {
-			const { currentApiConfigName, ...settings } = configuration
+			const setupConfiguration = Object.fromEntries(
+				Object.entries(configuration).filter(([key]) => !policyKeys.has(key)),
+			)
+			const { currentApiConfigName, ...settings } = setupConfiguration
 			// A name-only selection belongs to setProviderProfile, not an active-record patch.
 			await this.setValues(
-				currentApiConfigName && !Object.keys(settings).some(isActiveProviderKey) ? settings : configuration,
+				currentApiConfigName && !Object.keys(settings).some(isActiveProviderKey)
+					? settings
+					: setupConfiguration,
 			)
 
 			if (configuration.currentApiConfigName) {
@@ -4392,39 +4419,6 @@ export class ClineProvider
 					settings: this.contextProxy.getProviderSettings(),
 				}
 				requestedProfile.settings.apiProvider ??= providerIdentifiers.anthropic
-			}
-
-			// Global target on purpose: these writes set the global layer only. A workspace layer still
-			// affects the task while the workspace-command-lists gate is on; the settings dialog splits the scopes.
-			const rejectCommandPolicy = (cause: unknown): never => {
-				throw new Error(
-					"Task was not created. The selected profile and saved settings remain. Check command settings before you try again.",
-					{ cause },
-				)
-			}
-			if (configuration.allowedCommands) {
-				await vscode.workspace
-					.getConfiguration(Package.name)
-					.update("allowedCommands", configuration.allowedCommands, vscode.ConfigurationTarget.Global)
-					.then(undefined, rejectCommandPolicy)
-			}
-
-			if (configuration.deniedCommands) {
-				await vscode.workspace
-					.getConfiguration(Package.name)
-					.update("deniedCommands", configuration.deniedCommands, vscode.ConfigurationTarget.Global)
-					.then(undefined, rejectCommandPolicy)
-			}
-
-			if (configuration.commandExecutionTimeout !== undefined) {
-				await vscode.workspace
-					.getConfiguration(Package.name)
-					.update(
-						"commandExecutionTimeout",
-						configuration.commandExecutionTimeout,
-						vscode.ConfigurationTarget.Global,
-					)
-					.then(undefined, rejectCommandPolicy)
 			}
 
 			// Register custom modes so the CustomModesManager knows about them.
@@ -4467,9 +4461,45 @@ export class ClineProvider
 
 		// Single-open-task invariant: always enforce for user-initiated top-level tasks.
 		if (!parentTask) {
-			await this.evictCurrentTask().catch(() => {
-				// Non-fatal
-			})
+			await this.evictCurrentTask()
+		}
+
+		if (configuration) {
+			await this.setValues(
+				Object.fromEntries(Object.entries(configuration).filter(([key]) => policyKeys.has(key))),
+			)
+			// Global target on purpose: these writes set the global layer only. A workspace layer still
+			// affects the task while the workspace-command-lists gate is on; the settings dialog splits the scopes.
+			const rejectCommandPolicy = (cause: unknown): never => {
+				throw new Error(
+					"Task was not created. The selected profile and saved settings remain. Check command settings before you try again.",
+					{ cause },
+				)
+			}
+			if (configuration.allowedCommands) {
+				await vscode.workspace
+					.getConfiguration(Package.name)
+					.update("allowedCommands", configuration.allowedCommands, vscode.ConfigurationTarget.Global)
+					.then(undefined, rejectCommandPolicy)
+			}
+
+			if (configuration.deniedCommands) {
+				await vscode.workspace
+					.getConfiguration(Package.name)
+					.update("deniedCommands", configuration.deniedCommands, vscode.ConfigurationTarget.Global)
+					.then(undefined, rejectCommandPolicy)
+			}
+
+			if (configuration.commandExecutionTimeout !== undefined) {
+				await vscode.workspace
+					.getConfiguration(Package.name)
+					.update(
+						"commandExecutionTimeout",
+						configuration.commandExecutionTimeout,
+						vscode.ConfigurationTarget.Global,
+					)
+					.then(undefined, rejectCommandPolicy)
+			}
 		}
 
 		const task = new Task({
@@ -4494,6 +4524,9 @@ export class ClineProvider
 			...options,
 			rateLimitClock: this.rateLimitClock,
 		})
+
+		// Keep the checked identity with its settings across the eviction await.
+		if (requestedProfile) task.setTaskApiConfigName(requestedProfile.name)
 
 		await this.addClineToStack(task)
 		if (options.startTask !== false) {

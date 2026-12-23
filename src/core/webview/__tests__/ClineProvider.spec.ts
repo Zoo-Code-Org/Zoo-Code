@@ -308,6 +308,7 @@ vi.mock("../../task/Task", () => ({
 			setTaskNumber: vi.fn(),
 			setParentTask: vi.fn(),
 			setRootTask: vi.fn(),
+			setTaskApiConfigName: vi.fn(),
 			taskId: options?.historyItem?.id || "test-task-id",
 			emit: vi.fn(),
 		}
@@ -476,6 +477,7 @@ describe("ClineProvider", () => {
 				setTaskNumber: vi.fn(),
 				setParentTask: vi.fn(),
 				setRootTask: vi.fn(),
+				setTaskApiConfigName: vi.fn(),
 				taskId: options?.historyItem?.id || "test-task-id",
 				emit: vi.fn(),
 			}
@@ -9506,12 +9508,6 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				})
 				config.update = policy
 				vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
-				const getState = provider.getState.bind(provider)
-				vi.spyOn(provider, "getState").mockImplementation(async () => {
-					// Activation reads real state; stop only after the setup boundary completes.
-					if (policy.mock.calls.length === 3) throw new Error("configuration complete")
-					return getState()
-				})
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 				const activation = vi.spyOn(provider, "activateProviderProfile")
 				const creating = provider
@@ -9537,7 +9533,8 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					expect(policy).not.toHaveBeenCalled()
 					release()
 					const outcome = await creating
-					expect(String(outcome)).toContain(reject ? "selection unavailable" : "configuration complete")
+					if (reject) expect(String(outcome)).toContain("selection unavailable")
+					else expect(outcome).toBeUndefined()
 					expect(policy).toHaveBeenCalledTimes(reject ? 0 : 3)
 					if (!reject) expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("selected")
 				} finally {
@@ -9561,6 +9558,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			["policy", "empty"],
 			["state", "different"],
 			["state", "same-values"],
+			["eviction", "different"],
 		] as const)("keeps the requested task launch profile across %s wait (%s)", async (boundary, change) => {
 			const profile: ProviderSettings =
 				change === "empty" ? {} : { apiProvider: providerIdentifiers.anthropic, apiKey: "selected-key" }
@@ -9583,21 +9581,41 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				entered = resolve
 			})
 			const config = makeWorkspaceConfiguration({})
-			config.update = vi.fn(async () => {
-				if (boundary === "state") {
-					vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+			let stateBlocked = false
+			let setupSelected = false
+			if (boundary === "state") {
+				const activate = provider.activateProviderProfile.bind(provider)
+				vi.spyOn(provider, "activateProviderProfile").mockImplementation(async (...args) => {
+					const result = await activate(...args)
+					setupSelected = true
+					return result
+				})
+				vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementation(async () => {
+					if (!stateBlocked && setupSelected) {
+						stateBlocked = true
 						entered()
 						await blocked
-						return []
-					})
-				} else {
+					}
+					return []
+				})
+			}
+			config.update = vi.fn(async () => {
+				if (boundary === "policy") {
 					entered()
 					await blocked
 				}
 			})
 			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
 			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const evict = provider.evictCurrentTask.bind(provider)
 			const eviction = vi.spyOn(provider, "evictCurrentTask")
+			if (boundary === "eviction") {
+				eviction.mockImplementationOnce(async () => {
+					entered()
+					await blocked
+					await evict()
+				})
+			}
 			vi.mocked(Task).mockClear()
 			const creating = provider
 				.createTask(
@@ -9625,8 +9643,11 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				)
 				release()
 				const outcome = await creating
-				if (change === "unchanged" || change === "empty") {
+				if (boundary !== "state") {
 					expect(outcome).not.toBeInstanceOf(Error)
+					expect(
+						vi.mocked(Task).mock.results.at(-1)?.value.setTaskApiConfigName,
+					).toHaveBeenCalledExactlyOnceWith("selected")
 					expect(Task).toHaveBeenCalledExactlyOnceWith(
 						expect.objectContaining({
 							apiConfiguration: expect.objectContaining({
@@ -9665,8 +9686,71 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				return { task, original, update, sticky }
 			}
 
+			it("keeps replacement command policy out of live settings until eviction completes", async () => {
+				const { task } = await setupIncumbent()
+				await provider.contextProxy.setValues({
+					autoApprovalEnabled: false,
+					alwaysAllowExecute: false,
+					allowedCommands: ["old"],
+					deniedCommands: ["blocked"],
+					commandExecutionTimeout: 10,
+				})
+				const config = makeWorkspaceConfiguration({
+					allowedCommands: ["old"],
+					deniedCommands: ["blocked"],
+					commandExecutionTimeout: 10,
+				})
+				vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+				let release = () => {}
+				let entered = () => {}
+				const blocked = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				const started = new Promise<void>((resolve) => {
+					entered = resolve
+				})
+				const evict = provider.evictCurrentTask.bind(provider)
+				vi.spyOn(provider, "evictCurrentTask").mockImplementationOnce(async () => {
+					entered()
+					await blocked
+					await evict()
+				})
+				const creating = provider.createTask(
+					"replacement",
+					undefined,
+					undefined,
+					{ startTask: false },
+					{
+						currentApiConfigName: "selected",
+						autoApprovalEnabled: true,
+						alwaysAllowExecute: true,
+						allowedCommands: ["new"],
+						deniedCommands: [],
+						commandExecutionTimeout: 30,
+					},
+				)
+				try {
+					await started
+					expect(provider.contextProxy.getValue("autoApprovalEnabled")).toBe(false)
+					expect(provider.contextProxy.getValue("alwaysAllowExecute")).toBe(false)
+					expect(provider.getCurrentTask()).toBe(task)
+					expect(provider.contextProxy.getValue("allowedCommands")).toEqual(["old"])
+					expect(provider.contextProxy.getValue("deniedCommands")).toEqual(["blocked"])
+					expect(provider.contextProxy.getValue("commandExecutionTimeout")).toBe(10)
+					expect(config.get("allowedCommands")).toEqual(["old"])
+					expect(config.update).not.toHaveBeenCalled()
+					release()
+					const replacement = await creating
+					expect(provider.getCurrentTask()).toBe(replacement)
+					expect(provider.contextProxy.getValue("allowedCommands")).toEqual(["new"])
+				} finally {
+					release()
+					await creating
+				}
+			})
+
 			it.each(["allowedCommands", "deniedCommands", "commandExecutionTimeout"] as const)(
-				"does not retarget or evict the incumbent while %s fails",
+				"evicts without retargeting the incumbent before %s can fail",
 				async (failedKey) => {
 					const { task, original, update, sticky } = await setupIncumbent()
 					let release = () => {}
@@ -9707,14 +9791,14 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						)
 					try {
 						await started
-						expect(provider.getCurrentTask()).toBe(task)
+						expect(provider.getCurrentTask()).toBeUndefined()
 						expect(task.apiConfiguration).toEqual(original)
 						expect(update).not.toHaveBeenCalled()
 						expect(sticky).not.toHaveBeenCalled()
 						release()
 						expect(String(await creating)).toContain("Task was not created")
-						expect(provider.getCurrentTask()).toBe(task)
-						expect(eviction).not.toHaveBeenCalled()
+						expect(provider.getCurrentTask()).toBeUndefined()
+						expect(eviction).toHaveBeenCalledTimes(1)
 						expect(Task).toHaveBeenCalledTimes(constructors)
 					} finally {
 						release()
