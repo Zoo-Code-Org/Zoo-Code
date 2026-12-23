@@ -745,7 +745,10 @@ describe("Model Validation Functions", () => {
 		})
 	})
 
-	describe("Zoo Gateway validation", () => {
+	describe.each([
+		["Zoo Gateway", providerIdentifiers.zooGateway, "zooGatewayModelId"],
+		["Zoo Pass", providerIdentifiers.zooPass, "zooPassModelId"],
+	] as const)("%s model availability", (_name, provider, modelIdKey) => {
 		it.each([
 			{
 				label: "a catalog with one other model",
@@ -759,15 +762,14 @@ describe("Model Validation Functions", () => {
 			},
 			{ label: "an empty catalog", catalog: {}, expected: undefined },
 		])("handles a configured model with $label", ({ catalog, expected }) => {
-			const config: ProviderSettings = {
-				apiProvider: providerIdentifiers.zooGateway,
-				zooGatewayModelId: "vendor/configured",
-			}
-			const routerModels = { ...mockRouterModels, [providerIdentifiers.zooGateway]: catalog } as RouterModels
+			const config: ProviderSettings = { apiProvider: provider, [modelIdKey]: "vendor/configured" }
+			const routerModels = { ...mockRouterModels, [provider]: catalog } as RouterModels
 
 			expect(getModelValidationError(config, t, routerModels, allowAllOrganization)).toBe(expected)
 		})
+	})
 
+	describe("Zoo Gateway validation", () => {
 		describe("validateApiConfiguration (welcome-view entry point)", () => {
 			it("returns a sign-in error when neither profile token nor Zoo auth is present", () => {
 				const config: ProviderSettings = {
