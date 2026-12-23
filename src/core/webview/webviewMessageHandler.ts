@@ -2524,6 +2524,7 @@ export const webviewMessageHandler = async (
 				provider.log(
 					`[ZooRemoteControl] session toggle failed: ${error instanceof Error ? error.message : String(error)}`,
 				)
+				if (starting) vscode.window.showErrorMessage(t("common:errors.remote_session_start_failed"))
 			}
 			if (starting) {
 				await provider.postMessageToWebview({ type: "remoteControlSessionStarted", success })
@@ -2531,8 +2532,7 @@ export const webviewMessageHandler = async (
 			break
 		}
 		case "updateVSCodeSetting": {
-			const { setting } = message
-			const value = message.bool ?? message.value
+			const { setting, value } = message
 
 			if (setting !== undefined && value !== undefined) {
 				if (ALLOWED_VSCODE_SETTINGS.has(setting)) {

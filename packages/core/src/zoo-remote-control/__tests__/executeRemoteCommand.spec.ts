@@ -710,6 +710,24 @@ describe("executeRemoteCommand", () => {
 		expect(ackCommand).toHaveBeenLastCalledWith({ commandId: "dup", status: "acked" })
 	})
 
+	it("does not start a task twice when the session restarts before the first start was acked", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+		let currentEpoch = 1
+		const startNewTask = vi.fn(async () => {
+			currentEpoch = 2
+		})
+		const host = makeHost({ isLifecycleCurrent: (epoch) => epoch === currentEpoch, startNewTask })
+		const command = { commandId: "start", type: "start_task" as const, payload: { text: "go" } }
+
+		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+		expect(ackCommand).not.toHaveBeenCalled()
+
+		await executeRemoteCommand({ command, epoch: 2, client: { ackCommand }, host, handledCommands })
+		expect(startNewTask).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({ commandId: "start", status: "acked" })
+	})
+
 	it("sends no ack for a duplicate whose first delivery fails, so the server can deliver it again", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		let failStart: (error: Error) => void = () => {}

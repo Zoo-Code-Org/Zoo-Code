@@ -46,7 +46,7 @@ export function resolveRemoteMessageAction(
 }
 
 /** Keep failed batch ahead of newer events; retain the newest `max` under pressure. */
-export function requeueRemoteEventsKeepingNewest<T>(failedBatch: T[], pending: T[], max = 200) {
+export function requeueRemoteEventsKeepingNewest<T>(failedBatch: T[], pending: T[], max: number) {
 	return [...failedBatch, ...pending].slice(-max)
 }
 

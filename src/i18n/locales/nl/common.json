@@ -37,6 +37,7 @@
 		"save_api_config": "Opslaan van API-configuratie mislukt",
 		"create_api_config": "Aanmaken van API-configuratie mislukt",
 		"update_profile_model_partial": "Het model kon niet worden bijgewerkt en de vorige API-configuratie kon niet worden hersteld. Controleer je API-configuratie in de instellingen.",
+		"remote_session_start_failed": "De externe sessie kon niet worden gestart. Controleer of je bent aangemeld bij Zoo Code en Zoo Gateway gebruikt, en probeer het opnieuw.",
 		"rename_api_config": "Hernoemen van API-configuratie mislukt",
 		"load_api_config": "Laden van API-configuratie mislukt",
 		"delete_api_config": "Verwijderen van API-configuratie mislukt",

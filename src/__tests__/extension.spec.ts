@@ -1357,6 +1357,28 @@ describe("extension.ts", () => {
 			setTerminalProfileSpy.mockRestore()
 		})
 
+		test("runs the other cleanup while telling Zoo the remote session ended is still pending, then waits for it", async () => {
+			const { TerminalRegistry } = await import("../integrations/terminal/TerminalRegistry")
+			const { ZooRemoteControlBridge } = await import("../services/zoo-remote-control/ZooRemoteControlBridge")
+			let finishShutdown!: () => void
+			const shutdown = vi
+				.spyOn(ZooRemoteControlBridge.prototype, "shutdown")
+				.mockReturnValue(new Promise<void>((resolve) => (finishShutdown = resolve)))
+
+			const { activate, deactivate } = await import("../extension")
+			await activate(mockContext)
+
+			let done = false
+			const deactivated = deactivate().then(() => (done = true))
+			await vi.waitFor(() => expect(TerminalRegistry.cleanup).toHaveBeenCalledTimes(1))
+			expect(shutdown).toHaveBeenCalledTimes(1)
+			expect(done).toBe(false)
+
+			finishShutdown()
+			await deactivated
+			shutdown.mockRestore()
+		})
+
 		// Review finding: every other TelemetryService call site touched by this PR checks
 		// hasInstance() first; deactivate()'s shutdown call didn't. Not a crash today (the mock
 		// always resolves), but TelemetryService.instance throws for real if no instance exists,

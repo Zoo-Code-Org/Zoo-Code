@@ -6499,6 +6499,20 @@ describe("webviewMessageHandler - remote control session", () => {
 		})
 	})
 
+	it("tells the user when the server refuses the start, and does not report it as started", async () => {
+		mockSetSessionActive.mockRejectedValue(new Error("refused"))
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({ taskId: "task-1" } as never)
+		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession", text: "task-1" })
+
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+			"common:errors.remote_session_start_failed",
+		)
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "remoteControlSessionStarted",
+			success: false,
+		})
+	})
+
 	it("reports a failed start when the bridge is not running", async () => {
 		mockGetZooRemoteControlBridge.mockReturnValue(undefined)
 
