@@ -9692,26 +9692,48 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				expect(replacement.setTaskApiConfigName).toHaveBeenCalledExactlyOnceWith("original")
 			})
 
-			it("rejects a newly forbidden profile after handoff", async () => {
-				await setupIncumbent()
-				const { ProfileValidator } = await import("../../../shared/ProfileValidator")
-				const { OrganizationAllowListViolationError } = await import("../../../utils/errors")
-				vi.spyOn(ProfileValidator, "isProfileAllowed").mockReturnValueOnce(true).mockReturnValueOnce(false)
-				const constructors = vi.mocked(Task).mock.calls.length
-				await expect(
-					provider.createTask(
-						"replacement",
-						undefined,
-						undefined,
-						{ startTask: false },
-						{
-							currentApiConfigName: "selected",
-						},
-					),
-				).rejects.toBeInstanceOf(OrganizationAllowListViolationError)
-				expect(provider.getCurrentTask()).toBeUndefined()
-				expect(Task).toHaveBeenCalledTimes(constructors)
-			})
+			it.each([false, true])(
+				"uses the updated organization policy after handoff (restricted: %s)",
+				async (restricted) => {
+					await setupIncumbent()
+					const { OrganizationAllowListViolationError } = await import("../../../utils/errors")
+					let allowList = ORGANIZATION_ALLOW_ALL
+					const fresh = { allowAll: !restricted, providers: {} }
+					const getState = provider.getState.bind(provider)
+					const stateSpy = vi.spyOn(provider, "getState").mockImplementation(async (options) => ({
+						...(await getState(options)),
+						organizationAllowList: allowList,
+					}))
+					const setValues = provider.setValues.bind(provider)
+					const settingsSpy = vi.spyOn(provider, "setValues").mockImplementation(async (settings) => {
+						await setValues(settings)
+						if (settings.mcpEnabled === false) allowList = fresh
+					})
+					const constructors = vi.mocked(Task).mock.calls.length
+					try {
+						const creating = provider.createTask(
+							"replacement",
+							undefined,
+							undefined,
+							{ startTask: false },
+							{ currentApiConfigName: "selected", mcpEnabled: false },
+						)
+						if (restricted) {
+							await expect(creating).rejects.toBeInstanceOf(OrganizationAllowListViolationError)
+							expect(provider.getCurrentTask()).toBeUndefined()
+							expect(Task).toHaveBeenCalledTimes(constructors)
+						} else {
+							const replacement = await creating
+							expect(provider.getCurrentTask()).toBe(replacement)
+							expect(Task).toHaveBeenCalledTimes(constructors + 1)
+						}
+						expect(allowList).toBe(fresh)
+					} finally {
+						stateSpy.mockRestore()
+						settingsSpy.mockRestore()
+					}
+				},
+			)
 
 			it("keeps the old shared mode mapping during new-task preparation", async () => {
 				await setupIncumbent()
