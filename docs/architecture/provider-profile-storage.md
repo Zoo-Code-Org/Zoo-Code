@@ -18,17 +18,24 @@ The notification reports a warning count. The full warning appears in the Develo
 Imported globals exclude provider fields. The selected profile owns shared-schema values such as rateLimitSeconds.
 Existing raw-name and unchanged-target checks still protect saved recovery copies.
 Creating a new name with an explicit provider is permitted recovery when the raw name is absent.
+An explicit save can also fill a raw profile slot that is empty or contains only a string ID.
+Configured, credential-bearing, malformed and unreadable slots remain protected.
 
 The storage domain combines the client identity with a namespace stored under the host storage root.
 The host-local `zoo-active-provider.namespaces.json` file retains an immutable namespace binding for each client.
 The per-client revision file holds the mutable freshness token. Its namespace field is a second identity copy.
 Each active write binds its namespace before reserving a revision or writing the encrypted record.
 The JSON writer merges new client bindings under its lock. It rejects changes to an existing binding.
-A mutation takes the local mutex and the host file lock. It checks the revision before supporting writes.
+A mutation takes the local mutex and a host operation lock. It checks the revision before supporting writes.
+The active commit takes a separate host lock for its freshness check, reservation and encrypted store.
+Reset releases the active lock after the empty record is acknowledged. It then takes the operation lock for cleanup.
+A pending supporting write in a peer window cannot block that empty commit. Cleanup waits for the pending operation.
+Same-window reset waits for the local mutation callback to settle. The empty commit does not clear another window's loaded credentials.
+Named-profile reset uses the same operation lock. Reset never holds the active lock while waiting for that lock.
 It reserves a new revision before the encrypted store. It publishes the local snapshot after acknowledgement.
 A failed acknowledgement leaves the reservation. Other writers must reload before an explicit selection or recovery write.
 Reset commits an empty snapshot before recovery cleanup.
-If the active record is absent, initialization permits an empty seed only when all raw saved profiles are empty or contain only an ID. Configured, corrupt, or unreadable saved data keeps the shared write gate closed until complete profile selection. Same-name public API writes hold the mutation lock through the named save.
+If the active record is absent, initialization permits an empty seed only when all raw saved profiles are empty or contain only an ID. Configured, corrupt, or unreadable saved data keeps the shared write gate closed until complete profile selection. Same-name public API writes hold the operation lock through the named save, while active commits use the separate active lock.
 
 The protocol assumes cooperative locks and the supported local filesystem replacement protocol.
 It does not provide one transaction across profile, mode, and active stores.
@@ -65,12 +72,14 @@ A missing revision in an established host is unavailable storage, not a new inst
 Startup does not activate legacy credentials in that state. Ordinary saves remain blocked.
 Explicit complete profile selection or reset can reserve a new revision before changing the active record.
 A known client keeps its namespace, so reset can clear the correct scoped record.
-An unrecognized client must select a profile explicitly. This includes a changed machine identity on an established host.
+An unrecognized client must explicitly select a profile or save a bound provider into a new or empty slot.
+This includes a changed machine identity on an established host.
 Other clients' bindings remain unchanged. A new client uses a separate namespace and its own SecretStorage.
 MiMo plaintext recovery data stays intact while the revision is missing.
 
 A missing binding file can use a valid reservation to retain the same namespace on the next write.
-Invalid binding content or failed binding I/O blocks writes and reset. Restore that metadata before retrying.
+Invalid binding content, conflicting readable identities, or failed binding I/O blocks writes and reset.
+Restore that metadata before retrying.
 Bindings are read from host-local files. Cached globalState and SecretStorage values do not decide identity or freshness.
 The writer uses one synchronous existence check under its lock only when creating a previously absent binding file.
 This distinguishes a missing file from damaged content because its merge API uses null for both.
@@ -79,6 +88,88 @@ The single-file-loss guarantee requires at least one identity copy to survive.
 Deleting all host metadata makes an old domain indistinguishable from a new host; it cannot recover that domain automatically.
 Unshipped pre-binding records depend on their reservation until their next successful write creates the binding.
 Reset does not erase records from other client identities or unknown orphan namespaces.
+
+## Operation boundary
+
+Callers declare an operation. ContextProxy checks its permission while holding the mutation fence.
+The callback retains its existing one-use lifetime and waits for storage acknowledgement.
+
+| Intent | Available or fresh record                       | Unavailable record                                                                                        |
+| ------ | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| edit   | Permit                                          | Reject                                                                                                    |
+| select | Permit                                          | Require a bound profile and no changes to its saved recovery values                                       |
+| save   | Permit                                          | Require a bound profile under a raw-absent name, or a raw slot that is empty or contains only a string ID |
+| create | Require a bound profile under a raw-absent name | Require the same                                                                                          |
+
+Save permits an existing profile update. Create always requires a new raw name. Reset remains a separate operation.
+Explicit selection uses selectProviderProfile. Ordinary activation and automatic restoration do not gain recovery permission.
+Import asks the owner to select its profile and keeps the existing warning when the candidate is ineligible.
+Named profiles and globals remain separate import phases.
+
+### Configuration request preparation
+
+API requests that change provider values or switch profiles prepare their operation under the operation lock.
+The prepared operation contains its resolved target, typed intent and execution callback.
+The owner checks freshness before preparation and checks the resulting intent.
+It checks freshness again after preparation, before supporting writes. A peer can publish a revision during a read.
+The commit retains its second freshness check and one-use callback lifetime.
+Read-only target preparation and eligibility checks share one five-second deadline.
+If it expires, the request reports a reload error. A later lookup result cannot run the operation callback.
+Reset uses the existing recovery policy for actual active stores and later cleanup.
+A peer-window reset does not wait for the lookup deadline before it commits the empty record.
+Started active stores retain the active lock. Supporting callback stores retain only the operation lock until work settles.
+Freshness metadata and legacy MiMo migration inside a commit retain their existing active-lock availability limits.
+Peer-window pending callbacks block cleanup, but they do not block the empty active commit.
+Same-window callbacks keep the local mutex until they settle.
+An abandoned named read can retain that window's profile-manager mutex until it settles.
+Reload after a timeout. Otherwise, a later manager-backed callback can wait on that mutex.
+A request with no profile name uses the current profile observed under the operation lock.
+Zoo sign-in does not enter this mutation queue. Managed requests read the auth service directly.
+A named request uses the saved target observed there, not a target read before waiting.
+This removes the pre-lock branch and target observations from provider updates.
+
+A companion-only request that repeats the current name keeps its independent global writes.
+If another local operation selects a different profile while it waits, its name-only patch must reject.
+It cannot relabel the newly selected profile without supplying a complete selection.
+Task configurations with only a profile name use the existing complete profile-selection command.
+A missing target rejects without a name-only relabel. Inline provider patches keep their supplied name.
+Requested task profile selection completes before VS Code global command-policy writes.
+A named task start retains the selected profile snapshot. If setup observes another selection or changed credentials,
+it rejects before task eviction or construction. A successful start uses the checked launch snapshot.
+Task setup selects global settings with no existing task as its target. It does not change the running task handler or sticky profile.
+The common creation path checks setup and the organization allowlist before it evicts the incumbent.
+The API adapter leaves that handoff to the common path. Direct profile selection still updates its current or matching task.
+Task setup is not one transaction across profile storage, extension state and VS Code settings.
+If a command-policy write fails, no task is created. The selected profile and acknowledged settings stay in effect.
+The error tells the caller to check command settings before retrying. The flow does not restore an old snapshot over a newer change.
+If import activation cannot acquire its lock, the import keeps its saved profiles and returns a warning.
+Other activation errors still fail the import. A stale view still requires a reload.
+Same-profile provider changes retain inactive-provider values in the active record. Named profiles retain their existing normalization.
+Global values acknowledged before that rejection can remain saved.
+
+Profile activation resolves a name or ID from one manager-locked load before it stores the selected name.
+Startup caches indexing and image secrets plus the MiMo recovery read.
+It does not populate a second cache of unused active-provider per-field credentials.
+The per-field secret reads fall from 37 to 9 per initialization, excluding active and saved-profile record reads.
+The MiMo failed-read guard remains. No wall-clock performance claim is made.
+
+The internal replacement wrapper has no production caller and is removed.
+Tests select complete profiles through the production mutation fence.
+Both production loaders supply their scoped key explicitly; no implicit unscoped lookup is needed.
+Namespace recovery and published legacy-profile compatibility remain unchanged.
+
+### User-visible behavior
+
+Normal saves and profile selection use the same controls. No new confirmation or automatic retry is added.
+API profile switches and edits to provider values check freshness before companion global settings are written.
+A stale request of that kind reports the existing reload error and leaves those companion settings unchanged.
+A same-profile request that changes only companion settings writes them outside that preflight.
+If it also repeats the current profile name, that name write checks freshness.
+The request can fail while companion settings remain saved.
+Freshness errors can precede candidate errors when storage cannot be verified. Reload remains the required action.
+Import can still save profiles without activating them. The warning count and console details remain.
+Reset keeps its acknowledged empty record before cleanup. Automatic restoration must not revive that record.
+Task restoration and authentication compatibility remain caller contracts outside this refactor.
 
 ## Simplification basis
 
@@ -92,7 +183,13 @@ Sources:
 - https://code.visualstudio.com/api/advanced-topics/remote-extensions#persisting-extension-data-or-state
 - https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html
 - https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
+- https://refactoring.com/catalog/removeFlagArgument.html
+- https://martinfowler.com/bliki/TellDontAsk.html
+- https://cwe.mitre.org/data/definitions/367.html
+- https://martinfowler.com/books/refactoring.html
 
+The CWE source supports locking before state-dependent checks and keeping the check with its use.
+The refactoring source supports small changes with a working test baseline.
 The OWASP source supports central checks at each protected operation. Here the rule controls recovery, not user access.
 
 The encrypted store does not enforce fencing tokens. The filesystem lock must remain held until each store settles.
@@ -100,7 +197,9 @@ A lease alone cannot stop a paused writer after lock loss. Treat this as a platf
 
 ## Validation record
 
-Snapshot: TLC passes in 336 states. Publication, mixed-credential, partial-named-save and unavailable-write faults fail in 7, 40, 11 and 12 states. Schema-invalid and invalid-lease faults fail in 13 and 5 states. The recovery model passes in 42 states. The namespace model passes in 992 states. All fault configs fail. These bounded results check the models only.
+The #3112 simplification retains API resolution, recovery permission and reset ordering. ApiConfiguration passes in 260 states with 30 fault configurations, ProviderRecovery in 152 with five, and ProviderReset in 108 with 11. All 46 fault configurations fail as expected. ActiveProviderStorage passes in 336 states and ProviderRevision in 1011; all nine of their fault configurations fail. These bounded models do not prove the complete caller system. The named-cleanup regression rejects removal of the manager operation fence.
+
+Snapshot: TLC passes in 336 states. Publication, mixed-credential, partial-named-save and unavailable-write faults fail in 7, 40, 11 and 12 states. Schema-invalid and invalid-lease faults fail in 13 and 5 states. The recovery model passes in 152 states in the combined candidate (72 in #3094). The namespace model passes in 992 states. All fault configs fail. These bounded results check the models only.
 The CI repair passes the full core coverage lane (6,277 tests) and services coverage lane (6,805 tests). The schema-invalid write and restore tests also pass at their PR layer. Individual PR-prefix regressions pass.
 The root core coverage lane passes 6,089 tests. The final stack passes 1,095 focused tests. Owned-process tests cover single and repeated interrupts, plus runner exit. They pass with persistent signal handlers and fail with one-shot handlers. Forced runner termination remains an OS limit. See the [Node signal contract](https://nodejs.org/api/process.html#signal-events).
 Stack-wide validation and review are in progress. Do not release these drafts.
@@ -124,3 +223,13 @@ Revision reads distinguish invalid content from failed I/O. Reset can repair inv
 Reset uses two host fences. It stores the empty active record before it waits for supporting operations. Cleanup waits for those operations and their started stores to settle. An actual active store keeps its active fence until it settles. This order does not revoke credentials already loaded in another window.
 
 A supporting profile or mode write can succeed before the active commit fails. A peer direct write can advance the revision in that gap, or an active lock can outlast normal retries. The operation reports failure. Supporting data can remain saved, but the failed commit must not overwrite the newer active record. Reload before retrying or explicitly selecting the saved profile. This is an accepted multi-store limit, not an atomic transaction.
+
+### Reset during a stalled profile lookup
+
+The #3112 lock-wait correction extends ProviderReset with a finite pending read or write owner.
+The base passes in 108 states. All 11 fault configurations fail as expected.
+Two real-file API cases fail before the fix when reset exhausts its short lock retry budget.
+They pass with the lookup deadline and recovery wait. Late lookup completion leaves the empty record unchanged.
+Focused owner tests cover lookup success, rejection, late results, timer cleanup and pending-store exclusion.
+The model assumes fair deadline and lock-acquisition actions. It does not prove time bounds or operating-system fairness.
+The real-file tests check the configured deadline and retry relationship. Other storage waits remain outside this guarantee.

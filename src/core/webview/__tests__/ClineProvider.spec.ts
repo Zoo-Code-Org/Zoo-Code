@@ -1,3 +1,6 @@
+vi.mock("@roo-code/ipc", () => ({ IpcServer: class {} }))
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
+import { flushMacrotasks } from "../../../test-utils/timers"
 // pnpm --filter roo-cline test core/webview/__tests__/ClineProvider.spec.ts
 
 import fsPromises from "fs/promises"
@@ -189,6 +192,7 @@ vi.mock("vscode", () => ({
 		QuickFix: { value: "quickfix" },
 		RefactorRewrite: { value: "refactor.rewrite" },
 	},
+	ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
 	ViewColumn: { Active: -1 },
 	commands: {
 		getCommands: vi.fn().mockResolvedValue([]),
@@ -3360,7 +3364,7 @@ describe("ClineProvider", () => {
 		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 		try {
 			const apiConfiguration = { apiProvider: providerIdentifiers.anthropic, apiKey: "test-key" }
-			await provider.contextProxy.setProviderSettings(apiConfiguration)
+			await replaceProviderSettings(provider.contextProxy, apiConfiguration)
 			await provider.contextProxy.setValue("telemetrySetting", "disabled")
 			await ClineProvider.broadcastTelemetryState()
 			expect(post).not.toHaveBeenCalled()
@@ -4343,7 +4347,7 @@ describe("ClineProvider", () => {
 
 	test("getState and getStateToPostToWebview return the complete NanoGPT configuration", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
-		await provider.contextProxy.setProviderSettings({
+		await replaceProviderSettings(provider.contextProxy, {
 			apiProvider: providerIdentifiers.nanogpt,
 			nanoGptApiKey: "nanogpt-secret",
 			nanoGptModelId: "openai/model",
@@ -4375,7 +4379,7 @@ describe("ClineProvider", () => {
 				reasoningEffort: "low",
 				openAiCustomModelInfo: { ...openAiModelInfoSaneDefaults, reasoningEffort: "max" },
 			}
-			await provider.contextProxy.setProviderSettings(configuration)
+			await replaceProviderSettings(provider.contextProxy, configuration)
 
 			expect(provider.contextProxy.getProviderSettings()).toMatchObject(configuration)
 			expect((await provider.getState()).apiConfiguration).toMatchObject(configuration)
@@ -5674,7 +5678,7 @@ describe("ClineProvider", () => {
 			await expect(first["getModeConfigId"]("new-mode")).resolves.toBeUndefined()
 			await expect(second["getModeConfigId"]("new-mode")).resolves.toBe("id2")
 			await first.contextProxy.initialize()
-			await first.contextProxy.setProviderSettings({ apiProvider: providerIdentifiers.openrouter }, "first")
+			await replaceProviderSettings(first.contextProxy, { apiProvider: providerIdentifiers.openrouter }, "first")
 			await first.handleModeSwitch("new-mode")
 			await first.handleModeSwitch("code")
 			await first.handleModeSwitch("new-mode")
@@ -5791,7 +5795,7 @@ describe("ClineProvider", () => {
 			vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(t("common:answers.yes") as never)
 			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
 			vi.spyOn(provider.providerSettingsManager, "resetAllConfigs").mockResolvedValue(undefined)
-			vi.spyOn(provider.contextProxy, "resetAllState").mockResolvedValue(undefined)
+			const reset = vi.spyOn(provider.contextProxy, "resetAllState").mockResolvedValue(undefined)
 			// The shared custom-modes mock does not implement reset.
 			Object.assign(provider.customModesManager, { resetCustomModes: vi.fn().mockResolvedValue(undefined) })
 			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
@@ -5803,13 +5807,16 @@ describe("ClineProvider", () => {
 			const updateTelemetryState = vi.spyOn(telemetry, "updateTelemetryState")
 			telemetry.updateTelemetryState(true)
 			updateTelemetryState.mockClear()
+			provider["clineStack"].push(new Task(defaultTaskOptions))
 			const shutdown = vi.spyOn(provider, "removeClineFromStack").mockImplementation(async () => {
 				expect(updateTelemetryState).toHaveBeenLastCalledWith(false)
+				provider["clineStack"].pop()
 				return undefined
 			})
 
 			await provider.resetState()
 
+			expect(reset).toHaveBeenCalledOnce()
 			expect(shutdown).toHaveBeenCalledOnce()
 			shutdown.mockRestore()
 			updateTelemetryState.mockRestore()
@@ -9468,11 +9475,362 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			},
 		)
 
+		it.each([false, true])(
+			"changes task command policy only after real profile selection (reject: %s)",
+			async (reject) => {
+				const profile = { apiProvider: providerIdentifiers.anthropic, apiKey: "selected-key" }
+				await replaceProviderSettings(
+					provider.contextProxy,
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "original-key" },
+					"original",
+				)
+				await provider.providerSettingsManager.saveConfig("selected", profile)
+				let release = () => {}
+				let entered = () => {}
+				const blocked = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				const started = new Promise<void>((resolve) => {
+					entered = resolve
+				})
+				const getProfile = provider.providerSettingsManager.getProfile.bind(provider.providerSettingsManager)
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementationOnce(async (args) => {
+					entered()
+					await blocked
+					if (reject) throw new Error("selection unavailable")
+					return getProfile(args)
+				})
+				const config = makeWorkspaceConfiguration({})
+				const policy = vi.fn(async () => {
+					expect(provider.contextProxy.getProviderSettings()).toMatchObject(profile)
+				})
+				config.update = policy
+				vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+				const getState = provider.getState.bind(provider)
+				vi.spyOn(provider, "getState").mockImplementation(async () => {
+					// Activation reads real state; stop only after the setup boundary completes.
+					if (policy.mock.calls.length === 3) throw new Error("configuration complete")
+					return getState()
+				})
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				const activation = vi.spyOn(provider, "activateProviderProfile")
+				const creating = provider
+					.createTask(
+						"policy order",
+						undefined,
+						undefined,
+						{ startTask: false },
+						{
+							currentApiConfigName: "selected",
+							allowedCommands: ["echo"],
+							deniedCommands: ["git push"],
+							commandExecutionTimeout: 30,
+						},
+					)
+					.then(
+						() => undefined,
+						(error: unknown) => error,
+					)
+				try {
+					await started
+					await flushMacrotasks()
+					expect(policy).not.toHaveBeenCalled()
+					release()
+					const outcome = await creating
+					expect(String(outcome)).toContain(reject ? "selection unavailable" : "configuration complete")
+					expect(policy).toHaveBeenCalledTimes(reject ? 0 : 3)
+					if (!reject) expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("selected")
+				} finally {
+					const settled = Promise.allSettled([
+						creating,
+						...activation.mock.results.map((result) =>
+							result.type === "return" ? result.value : undefined,
+						),
+					])
+					release()
+					await settled
+				}
+			},
+		)
+
+		it.each([
+			["policy", "different"],
+			["policy", "same-name"],
+			["policy", "same-values"],
+			["policy", "unchanged"],
+			["policy", "empty"],
+			["state", "different"],
+			["state", "same-values"],
+		] as const)("keeps the requested task launch profile across %s wait (%s)", async (boundary, change) => {
+			const profile: ProviderSettings =
+				change === "empty" ? {} : { apiProvider: providerIdentifiers.anthropic, apiKey: "selected-key" }
+			await replaceProviderSettings(
+				provider.contextProxy,
+				{ apiProvider: providerIdentifiers.anthropic, apiKey: "original-key" },
+				"original",
+			)
+			await provider.providerSettingsManager.saveConfig("selected", profile)
+			await provider.providerSettingsManager.saveConfig("other", {
+				...profile,
+				apiKey: change === "same-values" ? profile.apiKey : "other-key",
+			})
+			let release = () => {}
+			let entered = () => {}
+			const blocked = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			const started = new Promise<void>((resolve) => {
+				entered = resolve
+			})
+			const config = makeWorkspaceConfiguration({})
+			config.update = vi.fn(async () => {
+				if (boundary === "state") {
+					vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+						entered()
+						await blocked
+						return []
+					})
+				} else {
+					entered()
+					await blocked
+				}
+			})
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const eviction = vi.spyOn(provider, "evictCurrentTask")
+			vi.mocked(Task).mockClear()
+			const creating = provider
+				.createTask(
+					"requested task",
+					undefined,
+					undefined,
+					{ startTask: false },
+					{
+						currentApiConfigName: "selected",
+						allowedCommands: ["echo"],
+					},
+				)
+				.then(
+					(task) => task,
+					(error: unknown) => error,
+				)
+			try {
+				await started
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("selected")
+				if (change === "same-name") {
+					await provider.providerSettingsManager.saveConfig("selected", { ...profile, apiKey: "new-key" })
+				}
+				await provider.setProviderProfile(
+					change === "unchanged" || change === "empty" || change === "same-name" ? "selected" : "other",
+				)
+				release()
+				const outcome = await creating
+				if (change === "unchanged" || change === "empty") {
+					expect(outcome).not.toBeInstanceOf(Error)
+					expect(Task).toHaveBeenCalledExactlyOnceWith(
+						expect.objectContaining({
+							apiConfiguration: expect.objectContaining({
+								...profile,
+								apiProvider: profile.apiProvider ?? providerIdentifiers.anthropic,
+							}),
+						}),
+					)
+				} else {
+					expect(outcome).toBeInstanceOf(Error)
+					expect(String(outcome)).toContain("profile changed during task setup")
+					expect(Task).not.toHaveBeenCalled()
+					expect(eviction).not.toHaveBeenCalled()
+					expect(provider.getCurrentTask()).toBeUndefined()
+				}
+			} finally {
+				release()
+				await creating
+			}
+		})
+
+		describe("task start preserves the incumbent", () => {
+			async function setupIncumbent() {
+				const original = { apiProvider: providerIdentifiers.anthropic, apiKey: "original-key" }
+				await replaceProviderSettings(provider.contextProxy, original, "original")
+				await provider.providerSettingsManager.saveConfig("selected", { ...original, apiKey: "selected-key" })
+				const task = await provider.createTask("incumbent", undefined, undefined, { startTask: false })
+				task.apiConfiguration = original
+				const update = vi.fn<Task["updateApiConfiguration"]>((settings) => {
+					task.apiConfiguration = settings
+				})
+				const sticky = vi.fn<Task["setTaskApiConfigName"]>()
+				task.updateApiConfiguration = update
+				task.setTaskApiConfigName = sticky
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				return { task, original, update, sticky }
+			}
+
+			it.each(["allowedCommands", "deniedCommands", "commandExecutionTimeout"] as const)(
+				"does not retarget or evict the incumbent while %s fails",
+				async (failedKey) => {
+					const { task, original, update, sticky } = await setupIncumbent()
+					let release = () => {}
+					let entered = () => {}
+					const blocked = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					const config = makeWorkspaceConfiguration({})
+					config.update = vi.fn(async (key) => {
+						if (key === failedKey) {
+							entered()
+							await blocked
+							throw new Error("policy unavailable")
+						}
+					})
+					vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+					const eviction = vi.spyOn(provider, "evictCurrentTask")
+					const constructors = vi.mocked(Task).mock.calls.length
+					const creating = provider
+						.createTask(
+							"new request",
+							undefined,
+							undefined,
+							{ startTask: false },
+							{
+								currentApiConfigName: "selected",
+								allowedCommands: ["echo"],
+								deniedCommands: ["git push"],
+								commandExecutionTimeout: 30,
+							},
+						)
+						.then(
+							() => undefined,
+							(error: unknown) => error,
+						)
+					try {
+						await started
+						expect(provider.getCurrentTask()).toBe(task)
+						expect(task.apiConfiguration).toEqual(original)
+						expect(update).not.toHaveBeenCalled()
+						expect(sticky).not.toHaveBeenCalled()
+						release()
+						expect(String(await creating)).toContain("Task was not created")
+						expect(provider.getCurrentTask()).toBe(task)
+						expect(eviction).not.toHaveBeenCalled()
+						expect(Task).toHaveBeenCalledTimes(constructors)
+					} finally {
+						release()
+						await creating
+					}
+				},
+			)
+
+			it("checks task permission before evicting the incumbent", async () => {
+				const { task } = await setupIncumbent()
+				const { ProfileValidator } = await import("../../../shared/ProfileValidator")
+				const { OrganizationAllowListViolationError } = await import("../../../utils/errors")
+				vi.spyOn(ProfileValidator, "isProfileAllowed").mockReturnValueOnce(false)
+				const eviction = vi.spyOn(provider, "evictCurrentTask").mockResolvedValue(undefined)
+				await expect(
+					provider.createTask(
+						"denied request",
+						undefined,
+						undefined,
+						{ startTask: false },
+						{
+							currentApiConfigName: "selected",
+						},
+					),
+				).rejects.toBeInstanceOf(OrganizationAllowListViolationError)
+				expect(eviction).not.toHaveBeenCalled()
+				expect(provider.getCurrentTask()).toBe(task)
+			})
+
+			it.each(["any", "none", "match", "other"] as const)(
+				"activation targets %s existing task",
+				async (target) => {
+					const { task, update, sticky } = await setupIncumbent()
+					await provider.activateProviderProfile(
+						{ name: "selected" },
+						{
+							expectedCurrentTaskId:
+								target === "none"
+									? null
+									: target === "match"
+										? task.taskId
+										: target === "other"
+											? "another-task"
+											: undefined,
+						},
+					)
+					const accepted = target === "any" || target === "match"
+					expect(update).toHaveBeenCalledTimes(accepted ? 1 : 0)
+					expect(sticky).toHaveBeenCalledTimes(accepted ? 1 : 0)
+					if (accepted) {
+						expect(task.apiConfiguration.apiKey).toBe("selected-key")
+						expect(sticky).toHaveBeenCalledWith("selected")
+					}
+					expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("selected")
+				},
+			)
+		})
+
+		it.each(["allowedCommands", "deniedCommands", "commandExecutionTimeout"] as const)(
+			"reports retained profile and policy effects without creating a task when %s fails",
+			async (failedKey) => {
+				const profile = { apiProvider: providerIdentifiers.anthropic, apiKey: "selected-key" }
+				await replaceProviderSettings(
+					provider.contextProxy,
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "original-key" },
+					"original",
+				)
+				await provider.providerSettingsManager.saveConfig("selected", profile)
+				const saved = new Map<string, unknown>()
+				const cause = new Error("command settings unavailable")
+				const config = makeWorkspaceConfiguration({})
+				config.update = vi.fn(async (key, value) => {
+					if (key === failedKey) throw cause
+					saved.set(key, value)
+				})
+				vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				const creating = provider.createTask(
+					"policy failure",
+					undefined,
+					undefined,
+					{ startTask: false },
+					{
+						currentApiConfigName: "selected",
+						allowedCommands: ["echo"],
+						deniedCommands: ["git push"],
+						commandExecutionTimeout: 30,
+					},
+				)
+				await expect(creating).rejects.toMatchObject({
+					cause,
+					message: expect.stringContaining("Task was not created"),
+				})
+				expect(provider.getCurrentTask()).toBeUndefined()
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("selected")
+				expect(provider.contextProxy.getProviderSettings()).toMatchObject(profile)
+				const writes = [
+					["allowedCommands", ["echo"]],
+					["deniedCommands", ["git push"]],
+					["commandExecutionTimeout", 30],
+				] as const
+				expect([...saved]).toEqual(
+					writes.slice(
+						0,
+						writes.findIndex(([key]) => key === failedKey),
+					),
+				)
+			},
+		)
+
 		describe("handleZooCodeCallback", () => {
 			it.each([false, true])("seeds Gateway only if its name is available (taken: %s)", async (taken) => {
 				const manager = provider.providerSettingsManager
 				if (taken) await manager.saveConfig("Zoo Gateway", { apiProvider: providerIdentifiers.zooPass })
-				await provider.contextProxy.setProviderSettings(
+				await replaceProviderSettings(
+					provider.contextProxy,
 					{ apiProvider: providerIdentifiers.anthropic, zooGatewayModelId: "anthropic/claude-sonnet-4" },
 					"Anthropic",
 				)
@@ -9501,7 +9859,8 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						zooSessionToken: "legacy-token",
 					}
 					await manager.saveConfig("Gateway", profile)
-					await provider.contextProxy.setProviderSettings(
+					await replaceProviderSettings(
+						provider.contextProxy,
 						{ ...profile, zooGatewayModelId: "active-model" },
 						"Gateway",
 					)

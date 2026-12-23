@@ -1,6 +1,18 @@
 ---------------------- MODULE ActiveProviderStorage ----------------------
 EXTENDS Naturals, TLC
 (***************************************************************************
+PR #3112 entry-point reduction: covered by Acknowledged, OneProfile and the invalid-lease checks.
+Remove the unused replacement wrapper. Tests select complete profiles through the production mutation fence.
+The ordinary name-only patch guard is modeled in ApiConfiguration; full selection still uses the complete snapshot.
+No new model variable or transition. Rerun the base/fault suite and all changed entry-point regressions.
+
+Review ratchet #3090 M1, fixed in #3112: gap 1. This model has no deletion caller or metadata queue.
+Source: ClineProvider.deleteProviderProfile. Sink: the active profile name and credentials after deletion.
+Expected: an empty mutation lease in place of activation must fail the queued deletion regression.
+Cost: two outcome assertions and one distinct candidate credential. No runtime or model action changes.
+The existing model cannot establish that this caller invokes the correct transition. The real test checks that boundary.
+Result: all 86 suite tests pass. The empty-lease mutation fails because the active name stays a instead of c.
+TLC remains 336 states. All six existing fault configurations fail as expected. No new model finding is claimed.
 Review ratchet #3090: covered. Unavailable patches stay blocked even when the patch names a provider.
 RejectUnavailablePatch already covers this contract. Two provider-bearing patch regressions now exercise the real kernel.
 Expected: replacing patch availability with replacement eligibility must fail the new regression.
@@ -13,7 +25,7 @@ Review ratchet: schema-invalid replacement and patch must leave storage and read
 Expected: the invalid-write fault must fail. Parser rejection is an oracle, not a copied schema.
 Cost: one input action and two public write regressions. Known review gap, not a new model finding.
 The schema-input fault fails at 13 states; both real write paths reject without storage or publication.
-Sources: ContextProxy.setProviderSettings and commitProviderSettingsUnlocked.
+Sources: ContextProxy.withProviderSettingsMutation and commitProviderSettingsUnlocked.
 Sink: SecretStorage.store and the activeProviderSettings read seed.
 Review ratchet #3090 comment-7815217524: added unavailable-patch action; known finding.
 Expected: reject a patch after a failed load without changing stored bytes.

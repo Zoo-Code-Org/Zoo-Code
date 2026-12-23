@@ -8,6 +8,7 @@ import { Anthropic } from "@anthropic-ai/sdk"
 import delay from "delay"
 import axios from "axios"
 import debounce from "lodash.debounce"
+import deepEqual from "fast-deep-equal"
 import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
 import {
@@ -140,7 +141,7 @@ import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/provi
 import { ContextProxy, isProviderSettingsAccessError, ProviderSettingsResetCleanupError } from "../config/ContextProxy"
 import {
 	assertProviderProfileBound,
-	isNewOrEmptyProviderProfileName,
+	isActiveProviderKey,
 	parseActiveProviderValues,
 } from "../config/activeProviderSettings"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
@@ -2119,9 +2120,13 @@ export class ClineProvider
 	 */
 	private updateTaskApiHandlerIfNeeded(
 		providerSettings: ProviderSettings,
-		options: { forceRebuild?: boolean; skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
+		options: {
+			forceRebuild?: boolean
+			skipCurrentTaskRebuild?: boolean
+			expectedCurrentTaskId?: string | null
+		} = {},
 	): void {
-		if (options.skipCurrentTaskRebuild) return
+		if (options.skipCurrentTaskRebuild || options.expectedCurrentTaskId === null) return
 		const task = this.getCurrentTask()
 		if (!task || (options.expectedCurrentTaskId && task.taskId !== options.expectedCurrentTaskId)) return
 
@@ -2292,9 +2297,22 @@ export class ClineProvider
 		signal: AbortSignal,
 		onWriteStart?: () => void,
 	): Promise<string | undefined> {
+		return this.contextProxy.withProviderSettingsMutation(
+			this.createProviderProfileOperation(name, providerSettings, activate, signal, onWriteStart),
+			{ kind: "save", name, profile: providerSettings },
+		)
+	}
+
+	private createProviderProfileOperation(
+		name: string,
+		providerSettings: ProviderSettings,
+		activate: boolean,
+		signal: AbortSignal,
+		onWriteStart?: () => void,
+	) {
 		assertProviderProfileBound(providerSettings)
 		parseActiveProviderValues(providerSettings)
-		const persist = async (commit: (values: ProviderSettings, selectedName?: string) => Promise<void>) => {
+		return async (commit: (values: ProviderSettings, selectedName?: string) => Promise<void>) => {
 			onWriteStart?.()
 			// Named profiles and mode maps support the complete active snapshot.
 			const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
@@ -2335,10 +2353,6 @@ export class ClineProvider
 			await this.postStateToWebview()
 			return id
 		}
-		return this.contextProxy.withProviderSettingsMutation(persist, {
-			allowUnloaded: async () =>
-				!!providerSettings.apiProvider && (await isNewOrEmptyProviderProfileName(this.context.secrets, name)),
-		})
 	}
 
 	async deleteProviderProfile(profileToDelete: ProviderSettingsEntry) {
@@ -2364,9 +2378,9 @@ export class ClineProvider
 
 	private async persistStickyProviderProfileToCurrentTask(
 		apiConfigName: string,
-		options: { skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
+		options: { skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string | null } = {},
 	): Promise<void> {
-		if (options.skipCurrentTaskRebuild) return
+		if (options.skipCurrentTaskRebuild || options.expectedCurrentTaskId === null) return
 		const task = this.getCurrentTask()
 		if (!task || (options.expectedCurrentTaskId && task.taskId !== options.expectedCurrentTaskId)) {
 			return
@@ -2392,18 +2406,24 @@ export class ClineProvider
 		}
 	}
 
+	/** Explicit selection can recover a complete profile when ordinary activation is blocked. */
+	async selectProviderProfile(args: { name: string } | { id: string }) {
+		return this.enqueueProviderProfileMutation((signal) =>
+			this.activateProviderProfileUnlocked(args, undefined, signal, "select"),
+		)
+	}
+
+	/** A null expected task ID selects global settings without changing an existing task. */
 	async activateProviderProfile(
 		args: { name: string } | { id: string },
 		options?: {
-			/** Only an explicit user selection can repair an unavailable record. */
-			allowUnloaded?: boolean
 			/** Mode and history restoration must not revive an empty reset snapshot. */
 			automatic?: boolean
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
 			/** Rebuild and sticky-write only when this task is still current. */
-			expectedCurrentTaskId?: string
+			expectedCurrentTaskId?: string | null
 		},
 	) {
 		return this.enqueueProviderProfileMutation((signal) =>
@@ -2414,16 +2434,15 @@ export class ClineProvider
 	private async activateProviderProfileUnlocked(
 		args: { name: string } | { id: string },
 		options?: {
-			/** Only an explicit user selection can repair an unavailable record. */
-			allowUnloaded?: boolean
 			/** Mode and history restoration must not revive an empty reset snapshot. */
 			automatic?: boolean
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
-			expectedCurrentTaskId?: string
+			expectedCurrentTaskId?: string | null
 		},
 		signal?: AbortSignal,
+		intent: "edit" | "select" = "edit",
 	): Promise<void> {
 		if (options?.automatic && !this.contextProxy.canAutomaticallyRestoreProviderSettings()) return
 		const candidate = await this.providerSettingsManager.getProfile(args)
@@ -2489,7 +2508,7 @@ export class ClineProvider
 						})
 					}
 				},
-				{ allowUnloaded: !!options?.allowUnloaded && !!candidate.apiProvider },
+				intent === "select" ? { kind: "select", name: candidate.name, profile: candidate } : { kind: "edit" },
 			)
 			.catch((error: unknown) => {
 				if (!options?.automatic || !isProviderSettingsAccessError(error)) throw error
@@ -4355,21 +4374,46 @@ export class ClineProvider
 			throw new Error("Invalid task ID")
 		}
 
+		let requestedProfile: { name?: string; settings: ProviderSettings } | undefined
 		if (configuration) {
-			await this.setValues(configuration)
+			const { currentApiConfigName, ...settings } = configuration
+			// A name-only selection belongs to setProviderProfile, not an active-record patch.
+			await this.setValues(
+				currentApiConfigName && !Object.keys(settings).some(isActiveProviderKey) ? settings : configuration,
+			)
+
+			if (configuration.currentApiConfigName) {
+				await this.activateProviderProfile(
+					{ name: configuration.currentApiConfigName },
+					{ expectedCurrentTaskId: null },
+				)
+				requestedProfile = {
+					name: this.contextProxy.getValue("currentApiConfigName"),
+					settings: this.contextProxy.getProviderSettings(),
+				}
+				requestedProfile.settings.apiProvider ??= providerIdentifiers.anthropic
+			}
 
 			// Global target on purpose: these writes set the global layer only. A workspace layer still
 			// affects the task while the workspace-command-lists gate is on; the settings dialog splits the scopes.
+			const rejectCommandPolicy = (cause: unknown): never => {
+				throw new Error(
+					"Task was not created. The selected profile and saved settings remain. Check command settings before you try again.",
+					{ cause },
+				)
+			}
 			if (configuration.allowedCommands) {
 				await vscode.workspace
 					.getConfiguration(Package.name)
 					.update("allowedCommands", configuration.allowedCommands, vscode.ConfigurationTarget.Global)
+					.then(undefined, rejectCommandPolicy)
 			}
 
 			if (configuration.deniedCommands) {
 				await vscode.workspace
 					.getConfiguration(Package.name)
 					.update("deniedCommands", configuration.deniedCommands, vscode.ConfigurationTarget.Global)
+					.then(undefined, rejectCommandPolicy)
 			}
 
 			if (configuration.commandExecutionTimeout !== undefined) {
@@ -4380,10 +4424,7 @@ export class ClineProvider
 						configuration.commandExecutionTimeout,
 						vscode.ConfigurationTarget.Global,
 					)
-			}
-
-			if (configuration.currentApiConfigName) {
-				await this.setProviderProfile(configuration.currentApiConfigName)
+					.then(undefined, rejectCommandPolicy)
 			}
 
 			// Register custom modes so the CustomModesManager knows about them.
@@ -4405,20 +4446,30 @@ export class ClineProvider
 			organizationAllowList,
 			diffFuzzyThreshold,
 		} = await this.getState()
+		if (
+			requestedProfile &&
+			(requestedProfile.name !== configuration.currentApiConfigName ||
+				this.contextProxy.getValue("currentApiConfigName") !== configuration.currentApiConfigName ||
+				!deepEqual(apiConfiguration, requestedProfile.settings))
+		) {
+			throw new Error(
+				"Task was not created because the profile changed during task setup. Select a profile and try again.",
+			)
+		}
 		const effectiveApiConfiguration = getEffectiveTaskApiConfiguration(
 			apiConfiguration,
 			options.handoffExecutionContext,
 		)
+
+		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
+			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+		}
 
 		// Single-open-task invariant: always enforce for user-initiated top-level tasks.
 		if (!parentTask) {
 			await this.evictCurrentTask().catch(() => {
 				// Non-fatal
 			})
-		}
-
-		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
-			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
 		}
 
 		const task = new Task({

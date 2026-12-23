@@ -9,6 +9,7 @@ import {
 } from "./providerSettingsLock"
 import { ZodError } from "zod"
 import { Mutex } from "async-mutex"
+import deepEqual from "fast-deep-equal"
 
 import {
 	PROVIDER_SETTINGS_KEYS,
@@ -39,6 +40,8 @@ import {
 	isActiveProviderKey,
 	loadActiveProviderSettings,
 	canInitializeEmptyProviderSettings,
+	isNewProviderProfileName,
+	isNewOrEmptyProviderProfileName,
 	pickActiveProviderValues,
 	parseActiveProviderValues,
 	assertProviderProfileBound,
@@ -113,16 +116,28 @@ export function isProviderSettingsAccessError(
 	)
 }
 
-/** How long the read-back of a failed secret may take: the write error must reach the caller even if it never settles. */
-const SECRET_READBACK_TIMEOUT_MS = 5_000
 
-const withinReadBackDeadline = <T>(read: PromiseLike<T>, key: string): Promise<T> =>
+/** Recovery permission comes from an operation, not from a caller-supplied bypass flag. */
+export type ProviderSettingsMutationIntent =
+	| { kind: "edit" }
+	| { kind: "select"; name: string; profile: ProviderSettings; changes?: ProviderSettings }
+	| { kind: "save" | "create"; name: string; profile: ProviderSettings }
+
+type ProviderSettingsMutationOperation<T> = (
+	commit: (values: ProviderSettings, name?: string) => Promise<void>,
+) => Promise<T>
+
+type PreparedProviderSettingsMutation<T> = {
+	intent: ProviderSettingsMutationIntent
+	operation: ProviderSettingsMutationOperation<T>
+}
+
+/** Bound read-only work that can be abandoned. Started stores must settle under their lock. */
+const SECRET_READ_TIMEOUT_MS = 5_000
+
+const withinReadDeadline = <T>(read: PromiseLike<T>, timeoutMessage: string): Promise<T> =>
 	new Promise<T>((resolve, reject) => {
-		const timer = setTimeout(
-			() =>
-				reject(new Error(`Reading back ${key} did not finish in ${SECRET_READBACK_TIMEOUT_MS / 1000} seconds`)),
-			SECRET_READBACK_TIMEOUT_MS,
-		)
+		const timer = setTimeout(() => reject(new Error(timeoutMessage)), SECRET_READ_TIMEOUT_MS)
 		Promise.resolve(read)
 			.then(resolve, reject)
 			.finally(() => clearTimeout(timer))
@@ -152,7 +167,7 @@ export class ContextProxy {
 	}
 
 	/** Recovery needs an explicit provider. A loaded or fresh record can also accept an empty profile. */
-	public canReplaceProviderSettings(values: Pick<ProviderSettings, "apiProvider">): boolean {
+	private canReplaceProviderSettings(values: Pick<ProviderSettings, "apiProvider">): boolean {
 		return this.canPatchProviderSettings || !!values.apiProvider
 	}
 
@@ -677,7 +692,10 @@ export class ContextProxy {
 			try {
 				if (this.secretWriteOwner.get(key) === owner) {
 					try {
-						const readBack = await withinReadBackDeadline(this.originalContext.secrets.get(key), key)
+						const readBack = await withinReadDeadline(
+							this.originalContext.secrets.get(key),
+							`Reading back ${key} did not finish in ${SECRET_READ_TIMEOUT_MS / 1000} seconds`,
+						)
 						if (this.secretWriteOwner.get(key) === owner) this.secretCache[key] = readBack
 					} catch (readError) {
 						logger.error(
@@ -823,38 +841,34 @@ export class ContextProxy {
 		return sanitizedValues
 	}
 
-	public setProviderSettings(values: ProviderSettings, currentApiConfigName?: string) {
-		const replacement = pickActiveProviderValues(values)
-		if (replacement.openAiHeaders !== undefined) replacement.openAiHeaders ||= {}
-		if (currentApiConfigName !== undefined) replacement.currentApiConfigName = currentApiConfigName
-		return this.commitProviderSettings(replacement, true)
-	}
-
 	/** Serialize supporting writes with cleanup; hold the active fence only for the commit.
 	 * The callback must use commit for active settings and await every storage write.
+	 * Preparation reads the target only. Keep storage writes in the operation callback.
 	 * This fence covers only windows that share the same storage directory.
 	 */
 	public withProviderSettingsMutation<T>(
-		operation: (commit: (values: ProviderSettings, name?: string) => Promise<void>) => Promise<T>,
-		options: { allowUnloaded?: boolean | (() => Promise<boolean>) } = {},
+		operation:
+			ProviderSettingsMutationOperation<T> | { prepare: () => Promise<PreparedProviderSettingsMutation<T>> },
+		intent: ProviderSettingsMutationIntent = { kind: "edit" },
 	): Promise<T> {
 		return this.providerSettingsLock.runExclusive(() =>
 			withProviderOperationLock(this.originalContext, async () => {
-				const reservation = await this.assertProviderSettingsFresh()
-				if (reservation !== undefined && reservation.revision === undefined)
-					this.canPatchProviderSettings = false
-				const allowUnloaded =
-					!this.canPatchProviderSettings &&
-					(typeof options.allowUnloaded === "function"
-						? await options.allowUnloaded()
-						: options.allowUnloaded)
-				if (!this.canPatchProviderSettings && !allowUnloaded) {
-					throw new ProviderSettingsUnavailableError()
+				await this.assertProviderSettingsFresh()
+				const resolveMutation = async () => {
+					const mutation = typeof operation === "function" ? { intent, operation } : await operation.prepare()
+					await this.assertProviderMutationAllowed(mutation.intent)
+					return mutation
 				}
+				const mutation = await withinReadDeadline(
+					resolveMutation(),
+					`Provider profile lookup did not finish in ${SECRET_READ_TIMEOUT_MS / 1000} seconds. Reload this window and try again.`,
+				)
+				await this.assertProviderSettingsFresh()
+				const run = mutation.operation
 				let open = true
 				let pending: Promise<void> | undefined
 				try {
-					const result = await operation((values, name) => {
+					const result = await run((values, name) => {
 						if (!open || pending) throw new Error("The provider mutation commit is no longer available.")
 						const replacement = pickActiveProviderValues(values)
 						if (name !== undefined) replacement.currentApiConfigName = name
@@ -884,6 +898,45 @@ export class ContextProxy {
 		)
 	}
 
+	private async assertProviderMutationAllowed(intent: ProviderSettingsMutationIntent): Promise<void> {
+		if (intent.kind === "create") {
+			if (
+				!intent.profile.apiProvider ||
+				!(await isNewProviderProfileName(this.originalContext.secrets, intent.name))
+			) {
+				throw new Error(`Provider profile '${intent.name}' could not be loaded`)
+			}
+			return
+		}
+		if (this.canPatchProviderSettings) return
+		if (intent.kind === "select") {
+			if (
+				Object.entries(intent.changes ?? {}).some(
+					([key, value]) =>
+						key !== "currentApiConfigName" &&
+						!deepEqual(value, intent.profile[key as keyof ProviderSettings]),
+				)
+			) {
+				throw new Error(`Provider profile '${intent.name}' could not be loaded without changing recovery data`)
+			}
+			if (intent.profile.apiProvider) return
+		}
+		if (
+			intent.kind === "save" &&
+			intent.profile.apiProvider &&
+			(await isNewOrEmptyProviderProfileName(this.originalContext.secrets, intent.name))
+		)
+			return
+		throw new ProviderSettingsUnavailableError()
+	}
+
+	/** Import keeps saved copies even when its selected profile cannot repair unavailable active data. */
+	public async selectImportedProviderSettings(profile: ProviderSettings, name: string): Promise<boolean> {
+		if (!this.canReplaceProviderSettings(profile)) return false
+		await this.withProviderSettingsMutation((commit) => commit(profile, name), { kind: "select", name, profile })
+		return true
+	}
+
 	private async assertProviderSettingsFresh() {
 		const reservation = await readProviderRevision(this.originalContext)
 		if (
@@ -896,14 +949,14 @@ export class ContextProxy {
 			const stored = await this.originalContext.secrets.get(key)
 			if (stored !== this.activeProviderRecord) throw new ProviderSettingsConflictError()
 		}
-		return reservation
+		if (reservation !== undefined && reservation.revision === undefined) this.canPatchProviderSettings = false
 	}
 
 	/** Serialize one window's edits and publish a whole snapshot after storage acknowledges it. */
-	private commitProviderSettings(values: ActiveProviderSettings, replace = false) {
+	private commitProviderSettings(values: ActiveProviderSettings) {
 		const patch = pickActiveProviderValues(values)
 		return this.providerSettingsLock.runExclusive(() =>
-			withProviderSettingsLock(this.originalContext, () => this.commitProviderSettingsUnlocked(patch, replace)),
+			withProviderSettingsLock(this.originalContext, () => this.commitProviderSettingsUnlocked(patch, false)),
 		)
 	}
 
@@ -911,11 +964,20 @@ export class ContextProxy {
 		if (replace ? !this.canReplaceProviderSettings(patch) : !this.canPatchProviderSettings) {
 			throw new ProviderSettingsUnavailableError()
 		}
-		const reservation = await this.assertProviderSettingsFresh()
-		if (reservation !== undefined && reservation.revision === undefined) this.canPatchProviderSettings = false
+		await this.assertProviderSettingsFresh()
 		if (replace ? !this.canReplaceProviderSettings(patch) : !this.canPatchProviderSettings) {
 			throw new ProviderSettingsUnavailableError()
 		}
+		// A name-only patch cannot turn a queued edit into a profile switch.
+		if (
+			!replace &&
+			Object.keys(patch).length === 1 &&
+			patch.currentApiConfigName !== undefined &&
+			this.activeProviderSettings.currentApiConfigName !== undefined &&
+			patch.currentApiConfigName !== this.activeProviderSettings.currentApiConfigName
+		)
+			throw new ProviderSettingsConflictError()
+
 		const candidate: ActiveProviderSettings = replace
 			? {
 					...(this.activeProviderSettings.currentApiConfigName === undefined
@@ -931,7 +993,6 @@ export class ContextProxy {
 		this.activeProviderNamespace = await this.reserveAndStoreProviderRecord(revision, record)
 		this.activeProviderRevision = revision
 		this.activeProviderSettings = next
-		this.canPatchProviderSettings = true
 		this.activeProviderRecord = record
 		this.canPatchProviderSettings = true
 		await this.migrateLegacyPlaintextSecrets(new Set<string>(), true)

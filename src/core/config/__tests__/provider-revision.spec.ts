@@ -1,3 +1,4 @@
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
 import * as fs from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -287,7 +288,7 @@ it("holds the real file lock across the active-record read, store, and stale-wri
 	}
 	const first = new ContextProxy(context)
 	await first.initialize()
-	await first.setProviderSettings(original, "original")
+	await replaceProviderSettings(first, original, "original")
 	const second = new ContextProxy(context)
 	await second.initialize()
 	let release = () => {}
@@ -305,13 +306,13 @@ it("holds the real file lock across the active-record read, store, and stale-wri
 		}
 		secrets.set(key, value)
 	})
-	const writing = first.setProviderSettings(replacement, "replacement")
+	const writing = replaceProviderSettings(first, replacement, "replacement")
 	let competing: Promise<unknown> | undefined
 	try {
 		await Promise.race([reached, writing])
 		expect((await fs.stat(path.join(root, "zoo-active-provider.lock"))).isDirectory()).toBe(true)
 		let settled = false
-		competing = second.setProviderSettings(original, "competing").then(
+		competing = replaceProviderSettings(second, original, "competing").then(
 			() => {
 				settled = true
 				return undefined
@@ -355,7 +356,8 @@ it("rejects a stale lock holder before SecretStorage change events arrive and ac
 	try {
 		const a = window()
 		await a.proxy.initialize()
-		await a.proxy.setProviderSettings(
+		await replaceProviderSettings(
+			a.proxy,
 			{ apiProvider: providerIdentifiers.openai, openAiApiKey: "fabricated-original" },
 			"original",
 		)
@@ -401,12 +403,20 @@ it.each([false, true])("checks authoritative revision before MiMo cleanup with s
 	try {
 		const writer = new ContextProxy(context)
 		await writer.initialize()
-		await writer.setProviderSettings({ apiProvider: providerIdentifiers.mimo, mimoApiKey: "recovery-A" }, "source")
+		await replaceProviderSettings(
+			writer,
+			{ apiProvider: providerIdentifiers.mimo, mimoApiKey: "recovery-A" },
+			"source",
+		)
 		const key = getActiveProviderSecretKey(writer["activeProviderNamespace"])
 		if (key === null) throw new Error("Expected a scoped active key")
 		const oldRecord = secrets.get(key)
 		if (stale) {
-			await writer.setProviderSettings({ apiProvider: providerIdentifiers.mimo, mimoApiKey: "current-C" }, "new")
+			await replaceProviderSettings(
+				writer,
+				{ apiProvider: providerIdentifiers.mimo, mimoApiKey: "current-C" },
+				"new",
+			)
 			vi.mocked(context.secrets.get).mockImplementation(async (requested) =>
 				requested === key ? oldRecord : secrets.get(requested),
 			)

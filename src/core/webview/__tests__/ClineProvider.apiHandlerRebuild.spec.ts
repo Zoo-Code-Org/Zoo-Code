@@ -1,3 +1,4 @@
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
 import { flushMacrotasks } from "../../../test-utils/timers"
 import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { API } from "../../../extension/api"
@@ -320,7 +321,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		const first = { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "first-key" }
 		await manager.saveConfig("default", first)
 		await manager.saveConfig("work", { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "work-key" })
-		await provider.contextProxy.setProviderSettings(first, "missing")
+		await replaceProviderSettings(provider.contextProxy, first, "missing")
 		const tracker = provider.workspaceTracker
 		if (!tracker) throw new Error("Missing workspace tracker fixture")
 		vi.mocked(tracker.initializeFilePaths).mockResolvedValue(undefined)
@@ -337,6 +338,57 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		expect(partial).not.toHaveBeenCalledWith("currentApiConfigName", expect.anything())
 		expect(mockPostMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "listApiConfig" }))
 	})
+
+	test.each([false, true].flatMap((missing) => [false, true].map((withValues) => ({ missing, withValues }))))(
+		"selects a task configuration profile: missing=$missing, values=$withValues",
+		async ({ missing, withValues }) => {
+			const manager = new ProviderSettingsManager(mockContext)
+			Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+			const original = { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "original-key" }
+			const target = {
+				apiProvider: providerIdentifiers.openai,
+				openAiBaseUrl: "https://task-target.example/v1",
+				openAiApiKey: "task-target-key",
+			}
+			await manager.saveConfig("source", original)
+			if (!missing) await manager.saveConfig("target", target)
+			await replaceProviderSettings(provider.contextProxy, original, "source")
+			// Task execution is outside this configuration-boundary test.
+			const add = vi.spyOn(provider, "addClineToStack").mockResolvedValue(undefined)
+			const inline = withValues
+				? { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "inline-key" }
+				: {}
+			const creation = provider.createTask(
+				"hello",
+				undefined,
+				undefined,
+				{ startTask: false },
+				{
+					currentApiConfigName: "target",
+					mode: "code",
+					timeFormat: "24h",
+					...inline,
+				},
+			)
+			if (missing) {
+				await expect(creation).rejects.toThrow("Config with name 'target' not found")
+				expect(add).not.toHaveBeenCalled()
+				expect(provider.contextProxy.getProviderSettings()).toMatchObject(withValues ? inline : original)
+				expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe(
+					withValues ? "target" : "source",
+				)
+			} else {
+				const task = await creation
+				expect(task.apiConfiguration).toMatchObject(target)
+				expect(provider.contextProxy.getProviderSettings()).toMatchObject(target)
+				expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("target")
+				expect(provider.contextProxy.getProviderSettings().openRouterApiKey).toBeUndefined()
+				expect(add).toHaveBeenCalledWith(task)
+			}
+			expect(provider.contextProxy.getGlobalState("timeFormat")).toBe("24h")
+			expect((await manager.getProfile({ name: "source" })).openRouterApiKey).toBe("original-key")
+		},
+	)
 
 	test("rejects a loaded-state rename into a hidden saved name", async () => {
 		const manager = new ProviderSettingsManager(mockContext)
@@ -359,7 +411,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			}),
 		)
 		await manager.initialize()
-		await provider.contextProxy.setProviderSettings(source, "source")
+		await replaceProviderSettings(provider.contextProxy, source, "source")
 		expect(provider.contextProxy.isProviderSettingsAvailable).toBe(true)
 		const before = await mockContext.secrets.get("roo_cline_config_api_config")
 		vi.mocked(mockContext.secrets.store).mockClear()
@@ -463,10 +515,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 					confirmProfileDeletion()
 					const { webviewMessageHandler } = await import("../webviewMessageHandler")
 					await webviewMessageHandler(provider, { type: "deleteApiConfiguration", text: "default" })
-				} else
-					await expect(
-						provider.activateProviderProfile({ name: "default" }, { allowUnloaded: true }),
-					).rejects.toThrow()
+				} else await expect(provider.selectProviderProfile({ name: "default" })).rejects.toThrow()
 
 				expect(save).not.toHaveBeenCalled()
 				expect(activate).not.toHaveBeenCalled()
@@ -536,7 +585,8 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				apiProvider: providerIdentifiers.openrouter,
 				openRouterApiKey: "keep-key",
 			})
-			await provider.contextProxy.setProviderSettings(
+			await replaceProviderSettings(
+				provider.contextProxy,
 				{ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "saved-key" },
 				"default",
 			)
@@ -700,7 +750,9 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		await provider.contextProxy.initialize()
 		const manager = provider.providerSettingsManager
 		vi.mocked(manager.activateProfile).mockClear()
-		const selection = provider.activateProviderProfile({ name: "test-config" }, { allowUnloaded: explicit })
+		const selection = explicit
+			? provider.selectProviderProfile({ name: "test-config" })
+			: provider.activateProviderProfile({ name: "test-config" })
 		if (explicit) {
 			await expect(selection).resolves.toBeUndefined()
 			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
@@ -717,9 +769,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		const manager = provider.providerSettingsManager
 		vi.mocked(manager.getProfile).mockResolvedValue({ name: "test-config" })
 		vi.mocked(manager.activateProfile).mockClear()
-		await expect(
-			provider.activateProviderProfile({ name: "test-config" }, { allowUnloaded: true }),
-		).rejects.toThrow("could not be loaded")
+		await expect(provider.selectProviderProfile({ name: "test-config" })).rejects.toThrow("could not be loaded")
 		expect(manager.activateProfile).not.toHaveBeenCalled()
 		expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
 	})
@@ -1487,7 +1537,8 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		})
 
 		test("fan-out preparation leaves the focused task untouched", async () => {
-			await provider.contextProxy.setProviderSettings(
+			await replaceProviderSettings(
+				provider.contextProxy,
 				{ apiProvider: providerIdentifiers.openrouter },
 				"focused-profile",
 			)
@@ -1519,7 +1570,8 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			const emitSpy = vi.spyOn(provider, "emit")
 			const postStateSpy = vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
-			const setProviderSettingsSpy = vi.spyOn(provider.contextProxy, "setProviderSettings")
+			const secretWrites = vi.spyOn(provider.contextProxy["originalContext"].secrets, "store")
+			const writesBefore = secretWrites.mock.calls.length
 
 			await provider.handleModeSwitch("ask" as Mode, null)
 
@@ -1531,7 +1583,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			)
 			expect(postStateSpy).not.toHaveBeenCalled()
 			expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "ask-profile")
-			expect(setProviderSettingsSpy).not.toHaveBeenCalled()
+			expect(secretWrites.mock.calls).toHaveLength(writesBefore)
 			expect(emitSpy).toHaveBeenCalledWith(RooCodeEventName.ModeChanged, "ask")
 			expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledWith({ name: "ask-profile" })
 		})
@@ -1733,7 +1785,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			{ name: "a", id: "a-id", apiProvider: providerIdentifiers.openrouter },
 			{ name: "c", id: "c-id", apiProvider: providerIdentifiers.openrouter },
 		]
-		await provider.contextProxy.setProviderSettings({ apiProvider: providerIdentifiers.openrouter }, "a")
+		await replaceProviderSettings(provider.contextProxy, { apiProvider: providerIdentifiers.openrouter }, "a")
 		await provider.contextProxy.setValue("listApiConfigMeta", [...entries])
 		let release = () => {}
 		let entered = () => {}
@@ -1750,7 +1802,12 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			entries.push({ name: "b", id: "b-id", apiProvider: providerIdentifiers.openrouter })
 			return "b-id"
 		})
-		const candidate = { name: "c", id: "c-id", apiProvider: providerIdentifiers.openrouter }
+		const candidate = {
+			name: "c",
+			id: "c-id",
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterApiKey: "c-key",
+		}
 		vi.mocked(manager.getProfile).mockResolvedValue(candidate)
 		vi.mocked(manager.activateProfile).mockResolvedValue(candidate)
 		const adding = provider.upsertProviderProfile("b", { apiProvider: providerIdentifiers.openrouter }, false)
@@ -1764,6 +1821,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				"c",
 				"b",
 			])
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("c")
+			expect(provider.contextProxy.getProviderSettings()).toMatchObject({
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "c-key",
+			})
 		} finally {
 			release()
 			await Promise.allSettled([adding, deleting])
@@ -1818,7 +1880,8 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				): Thenable<string | undefined>
 			} = vscode.window
 			vi.spyOn(confirmation, "showInformationMessage").mockResolvedValue(t("common:answers.yes"))
-			await provider.contextProxy.setProviderSettings(
+			await replaceProviderSettings(
+				provider.contextProxy,
 				{ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "old-key" },
 				"test-config",
 			)
@@ -1849,7 +1912,8 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		},
 	)
 	test("keeps reset empty when an automatic candidate read resumes after reset", async () => {
-		await provider.contextProxy.setProviderSettings(
+		await replaceProviderSettings(
+			provider.contextProxy,
 			{ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "old-key" },
 			"test-config",
 		)
@@ -1887,7 +1951,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 	})
 
 	test("restores a configured mode from an explicitly selected empty profile", async () => {
-		await provider.contextProxy.setProviderSettings({}, "empty")
+		await replaceProviderSettings(provider.contextProxy, {}, "empty")
 		const profile = { name: "configured", id: "configured-id", apiProvider: providerIdentifiers.openrouter }
 		vi.mocked(provider.providerSettingsManager.getProfile).mockResolvedValue(profile)
 		vi.mocked(provider.providerSettingsManager.activateProfile).mockResolvedValue(profile)

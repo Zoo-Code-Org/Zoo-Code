@@ -1,3 +1,4 @@
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
 vi.mock("../providerSettingsLock", async () => {
 	const { makeProviderStorageMock } = await import("../../../test-utils/providerStorage")
 	return makeProviderStorageMock()
@@ -158,10 +159,10 @@ describe("provider reset contract", () => {
 			cause: expect.objectContaining({ message: "global reset failed" }),
 		})
 		await blocked.reached
-		// Observe the pending reservation before testing the actual-store fence.
+		// Observe the pending reservation so recovery passes preflight and must wait for the actual store.
 		await second.initialize()
 		let secondSettled = false
-		const writing = second.setProviderSettings(replacement)
+		const writing = replaceProviderSettings(second, replacement)
 		void writing.then(
 			() => {
 				secondSettled = true
@@ -192,7 +193,7 @@ describe("provider reset contract", () => {
 			}
 			storedSecrets.set(key, value)
 		})
-		const writing = proxy.setProviderSettings(replacement)
+		const writing = replaceProviderSettings(proxy, replacement)
 		await blocked.reached
 		storedSecrets.set(
 			LEGACY_PROVIDER_PROFILES_SECRET_KEY,
