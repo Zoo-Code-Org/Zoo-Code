@@ -137,7 +137,11 @@ import { t } from "../../i18n"
 import { buildApiHandler } from "../../api"
 import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/providers/fetchers/lmstudio"
 
-import { ContextProxy, ProviderSettingsUnavailableError } from "../config/ContextProxy"
+import {
+	ContextProxy,
+	ProviderSettingsUnavailableError,
+	ProviderSettingsResetCleanupError,
+} from "../config/ContextProxy"
 import {
 	assertProviderProfileBound,
 	isNewOrEmptyProviderProfileName,
@@ -1560,7 +1564,11 @@ export class ClineProvider
 							if (hasActualSettings) {
 								await this.activateProviderProfile(
 									{ name: profile.name },
-									{ persistModeConfig: false, expectedCurrentTaskId: historyItem.id },
+									{
+										automatic: true,
+										persistModeConfig: false,
+										expectedCurrentTaskId: historyItem.id,
+									},
 								)
 							} else {
 								// The task will continue with the current/default configuration.
@@ -1596,6 +1604,7 @@ export class ClineProvider
 							{
 								persistModeConfig: false,
 								persistTaskHistory: false,
+								automatic: true,
 								expectedCurrentTaskId: historyItem.id,
 							},
 						)
@@ -2052,7 +2061,7 @@ export class ClineProvider
 				if (hasActualSettings) {
 					await this.activateProviderProfileUnlocked(
 						{ name: profile.name },
-						{ persistModeConfig: false, skipCurrentTaskRebuild: targetTask === null },
+						{ automatic: true, persistModeConfig: false, skipCurrentTaskRebuild: targetTask === null },
 						signal,
 					)
 				} else {
@@ -2386,6 +2395,8 @@ export class ClineProvider
 		options?: {
 			/** Only an explicit user selection can repair an unavailable record. */
 			allowUnloaded?: boolean
+			/** Mode and history restoration must not revive an empty reset snapshot. */
+			automatic?: boolean
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
@@ -2403,6 +2414,8 @@ export class ClineProvider
 		options?: {
 			/** Only an explicit user selection can repair an unavailable record. */
 			allowUnloaded?: boolean
+			/** Mode and history restoration must not revive an empty reset snapshot. */
+			automatic?: boolean
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
@@ -2410,12 +2423,14 @@ export class ClineProvider
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
+		if (options?.automatic && !this.contextProxy.canAutomaticallyRestoreProviderSettings()) return
 		const candidate = await this.providerSettingsManager.getProfile(args)
 		assertProviderProfileBound(candidate)
 		parseActiveProviderValues(candidate)
 		if (signal?.aborted) return
 		return this.contextProxy.withProviderSettingsMutation(
 			async (commit) => {
+				if (options?.automatic && !this.contextProxy.canAutomaticallyRestoreProviderSettings()) return
 				const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
 
 				if (signal?.aborted) return
@@ -3779,6 +3794,20 @@ export class ClineProvider
 			return
 		}
 
+		let cleanupError: ProviderSettingsResetCleanupError | undefined
+		await queueTelemetryConsentUpdate(async () => {
+			if (TelemetryService.hasInstance()) {
+				TelemetryService.instance.updateTelemetryState(false)
+			}
+			try {
+				await this.contextProxy.resetAllState()
+			} catch (error) {
+				if (!(error instanceof ProviderSettingsResetCleanupError)) throw error
+				cleanupError = error
+			}
+			await ClineProvider.broadcastTelemetryState()
+		})
+
 		// Log out from cloud if authenticated
 		if (CloudService.hasInstance()) {
 			try {
@@ -3791,14 +3820,11 @@ export class ClineProvider
 			}
 		}
 
-		await queueTelemetryConsentUpdate(async () => {
-			if (TelemetryService.hasInstance()) {
-				TelemetryService.instance.updateTelemetryState(false)
-			}
-			await this.contextProxy.resetAllState()
-			await ClineProvider.broadcastTelemetryState()
-		})
-		await this.providerSettingsManager.resetAllConfigs()
+		try {
+			await this.providerSettingsManager.resetAllConfigs()
+		} catch (error) {
+			cleanupError ??= new ProviderSettingsResetCleanupError(error)
+		}
 		// Cached choices point at profiles that no longer exist; re-read the reset mapping.
 		this.localModeConfigIds.clear()
 		this.captureInitialModeConfigIds()
@@ -3806,6 +3832,7 @@ export class ClineProvider
 		await this.removeClineFromStack()
 		await this.postStateToWebview()
 		await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
+		if (cleanupError) await vscode.window.showErrorMessage(cleanupError.message)
 	}
 
 	// logging
