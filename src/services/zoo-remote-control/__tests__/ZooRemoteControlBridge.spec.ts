@@ -879,12 +879,18 @@ describe("ZooRemoteControlBridge", () => {
 			body: { commands: [{ commandId: "bad-start", type: "start_task", payload: { text: "go" } }] },
 		})
 		const bridge = await activateEligibleBridge()
-		provider.postStateToWebview.mockClear()
+		// The dashboard must still get the reason for the failed start, not the refresh error.
+		provider.postStateToWebview.mockClear().mockRejectedValue(new Error("disk error"))
 		await vi.advanceTimersByTimeAsync(2_000)
 
 		expect(provider.postStateToWebview).toHaveBeenCalledTimes(1)
 		expect(client.ackCommand).toHaveBeenCalledWith(
-			expect.objectContaining({ commandId: "bad-start", status: "failed", errorCode: "execution_failed" }),
+			expect.objectContaining({
+				commandId: "bad-start",
+				status: "failed",
+				errorCode: "execution_failed",
+				message: "could not create",
+			}),
 		)
 		bridge.dispose()
 	})
