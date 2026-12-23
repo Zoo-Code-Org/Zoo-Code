@@ -729,19 +729,18 @@ describe("Model Validation Functions", () => {
 			{
 				label: "a loaded catalog without the ID",
 				catalog: { "zai-org/GLM-5.2": {}, "zai-org/GLM-5.1": {} },
-				flagged: true,
+				expected: "settings:validation.modelAvailability modelId=deepseek-ai/DeepSeek-V3.2",
 			},
-			{ label: "a catalog with one other model", catalog: { "zai-org/GLM-5.2": {} }, flagged: false },
-			{ label: "an empty catalog", catalog: {}, flagged: false },
-		])("handles a static-only Friendli ID with $label", ({ catalog, flagged }) => {
+			{ label: "a catalog with one other model", catalog: { "zai-org/GLM-5.2": {} }, expected: undefined },
+			{ label: "an empty catalog", catalog: {}, expected: undefined },
+		])("handles a static-only Friendli ID with $label", ({ catalog, expected }) => {
 			const config: ProviderSettings = {
 				apiProvider: providerIdentifiers.friendli,
 				apiModelId: "deepseek-ai/DeepSeek-V3.2",
 			}
 			const routerModels = { ...mockRouterModels, friendli: catalog } as RouterModels
 
-			const result = getModelValidationError(config, t, routerModels, allowAllOrganization)
-			expect(result?.startsWith("settings:validation.modelAvailability") ?? false).toBe(flagged)
+			expect(getModelValidationError(config, t, routerModels, allowAllOrganization)).toBe(expected)
 		})
 	})
 

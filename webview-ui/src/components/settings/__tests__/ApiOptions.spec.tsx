@@ -1,8 +1,8 @@
 import { useState } from "react"
-import { retiredProviderIdentifiers, providerIdentifiers } from "@roo-code/types"
+import { RouterModelsMessageType, retiredProviderIdentifiers, providerIdentifiers } from "@roo-code/types"
 // npx vitest src/components/settings/__tests__/ApiOptions.spec.tsx
 
-import { renderWithExtensionState, screen, fireEvent, within } from "@/utils/test-utils"
+import { createTestQueryClient, renderWithExtensionState, screen, fireEvent, within } from "@/utils/test-utils"
 
 import { type ModelInfo, type ProviderSettings, openAiModelInfoSaneDefaults } from "@roo-code/types"
 import {
@@ -425,6 +425,60 @@ describe("ApiOptions", () => {
 
 		expect(mockSetApiConfigurationField).toHaveBeenCalledWith("apiProvider", "zoo-gateway")
 		expect(mockSetApiConfigurationField).toHaveBeenCalledWith("zooGatewayModelId", zooGatewayDefaultModelId, false)
+	})
+
+	it.each([
+		["replaces an automatic default", undefined, ["vendor/available"], "vendor/available"],
+		[
+			"keeps an automatic default that is available",
+			undefined,
+			["vendor/available", zooGatewayDefaultModelId],
+			zooGatewayDefaultModelId,
+		],
+		["keeps an automatic default while the catalog is empty", undefined, [], zooGatewayDefaultModelId],
+		["keeps a configured model", "vendor/configured", ["vendor/available"], "vendor/configured"],
+		["keeps a configured default", zooGatewayDefaultModelId, ["vendor/available"], zooGatewayDefaultModelId],
+	])("%s after a switch to Zoo Gateway", async (_case, zooGatewayModelId, modelIds, expected) => {
+		function SettingsHarness() {
+			const [configuration, setConfiguration] = useState<ProviderSettings>({
+				apiProvider: providerIdentifiers.anthropic,
+				zooGatewayModelId,
+			})
+
+			return (
+				<>
+					<ApiOptions
+						uriScheme={undefined}
+						errorMessage={undefined}
+						setErrorMessage={() => {}}
+						apiConfiguration={configuration}
+						setApiConfigurationField={(field, value) =>
+							setConfiguration((previous) => ({ ...previous, [field]: value }))
+						}
+					/>
+					<output data-testid="configured-model">{configuration.zooGatewayModelId}</output>
+				</>
+			)
+		}
+		const queryClient = createTestQueryClient()
+		queryClient.setQueryData([RouterModelsMessageType.routerModels, providerIdentifiers.zooGateway], {
+			[providerIdentifiers.zooGateway]: Object.fromEntries(
+				modelIds.map((id) => [id, openAiModelInfoSaneDefaults]),
+			),
+		})
+
+		const actual = await vi.importActual<typeof import("@src/components/ui/hooks/useSelectedModel")>(
+			"@src/components/ui/hooks/useSelectedModel",
+		)
+
+		vi.mocked(useSelectedModel).withImplementation(actual.useSelectedModel, () => {
+			renderWithExtensionState(<SettingsHarness />, { queryClient })
+			fireEvent.change(within(screen.getByTestId("provider-select")).getByRole("combobox"), {
+				target: { value: providerIdentifiers.zooGateway },
+			})
+
+			expect(screen.getByTestId("configured-model").textContent).toBe(expected)
+		})
 	})
 
 	it("initializes zooPassModelId to its default when switching provider to zoo-pass", () => {

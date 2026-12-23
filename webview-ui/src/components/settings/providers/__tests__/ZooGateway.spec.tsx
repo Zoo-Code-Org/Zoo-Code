@@ -160,6 +160,25 @@ describe("ZooGateway component", () => {
 		expect(setApiConfigurationField).not.toHaveBeenCalled()
 	})
 
+	it("replaces its own suggestion when a later catalog does not list it", () => {
+		const setApiConfigurationField = vi.fn()
+		const automaticModelIds = { current: {} }
+		const renderSettings = (zooGatewayModelId: string | undefined, modelIds: string[]) => (
+			<ZooGateway
+				automaticModelIds={automaticModelIds}
+				apiConfiguration={{ apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId }}
+				setApiConfigurationField={setApiConfigurationField}
+				routerModels={buildRouterModels(modelIds)}
+				organizationAllowList={baseProps.organizationAllowList}
+			/>
+		)
+		const { rerender } = render(renderSettings(undefined, ["vendor/first"]))
+		expect(setApiConfigurationField).toHaveBeenLastCalledWith("zooGatewayModelId", "vendor/first", true)
+
+		rerender(renderSettings("vendor/first", ["vendor/second"]))
+		expect(setApiConfigurationField).toHaveBeenLastCalledWith("zooGatewayModelId", "vendor/second", true)
+	})
+
 	it("replaces a stored Zoo Pass model id that the catalog no longer lists", async () => {
 		const setApiConfigurationField = vi.fn()
 		render(
