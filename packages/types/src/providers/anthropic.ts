@@ -50,11 +50,11 @@ export const anthropicModels = {
 		supportsImages: true,
 		supportsPromptCache: true,
 		promptCacheTtlSupport: ["5m", "1h"],
-		inputPrice: 2.0, // $2 per million input tokens (introductory pricing through Aug 31, 2026)
-		outputPrice: 10.0, // $10 per million output tokens (introductory pricing through Aug 31, 2026)
-		cacheWritesPrice: 2.5, // $2.50 per million tokens (introductory pricing through Aug 31, 2026)
+		inputPrice: 2.0, // $2 per million input tokens (launch price, now standard)
+		outputPrice: 10.0, // $10 per million output tokens (launch price, now standard)
+		cacheWritesPrice: 2.5, // $2.50 per million tokens (launch price, now standard)
 		cacheWritesPrice1h: 4, // $4.00 per million tokens (2x input price, 1h cache writes)
-		cacheReadsPrice: 0.2, // $0.20 per million tokens (introductory pricing through Aug 31, 2026)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (launch price, now standard)
 		// Sonnet 5 uses the same adaptive-thinking / binary-toggle convention as
 		// Opus 4.7+ and Fable 5 on the direct Anthropic provider path. Manual
 		// extended thinking (budget_tokens) is removed and returns a 400, and
@@ -64,6 +64,25 @@ export const anthropicModels = {
 		supportsTemperature: false,
 		description:
 			"Claude Sonnet 5 is the best combination of speed and intelligence, optimized for coding, tool use, and agentic workflows.",
+	},
+	"claude-sonnet-5-6": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheWritesPrice: 2.5,
+		cacheWritesPrice1h: 4,
+		cacheReadsPrice: 0.1, // $0.10 per million tokens (5% of base input price)
+		// Sonnet 5.6 always uses adaptive thinking and rejects manual
+		// budget_tokens and sampling parameters, like Sonnet 5.5.
+		// https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Sonnet 5.6 is the best combination of speed and intelligence, optimized for coding, tool use, and agentic workflows.",
 	},
 	"claude-sonnet-5-5": {
 		maxTokens: 128_000,
@@ -212,6 +231,25 @@ export const anthropicModels = {
 		supportsReasoningBinary: true,
 		supportsTemperature: false,
 		description: "Claude Opus 5 is Anthropic's most capable model for complex agentic coding and enterprise work.",
+	},
+	"claude-opus-5-6": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000, // 1M context window native (no beta header required)
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 4.0, // $4 per million input tokens
+		outputPrice: 20.0, // $20 per million output tokens
+		cacheWritesPrice: 5.0, // $5 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 8, // $8.00 per million tokens (2x input price, 1h cache writes)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (5% of base input price)
+		// Opus 5.6 always uses adaptive thinking and rejects manual
+		// budget_tokens, like Opus 5.5.
+		// https://platform.claude.com/docs/en/models/opus-5-6/overview
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Opus 5.6 is built for long-running agentic coding and knowledge work, with always-on adaptive thinking.",
 	},
 	"claude-opus-5-5": {
 		maxTokens: 128_000,
