@@ -95,8 +95,8 @@ const ZooProviderSettings = ({
 			return
 		}
 
-		// Zoo Pass requests replace an unavailable model. Zoo Gateway requests keep it,
-		// so the setting must keep it too and show that the model is not available.
+		// Requests send the configured ID, even when the model is not available. Zoo Gateway
+		// settings keep that ID, so the user can see which model to change.
 		const replacesUnavailableModel = provider === providerIdentifiers.zooPass
 
 		if (!currentModelId || (replacesUnavailableModel && !modelIds.includes(currentModelId))) {

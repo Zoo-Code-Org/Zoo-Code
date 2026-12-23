@@ -723,28 +723,6 @@ describe("Model Validation Functions", () => {
 			expect(result).toBeUndefined()
 		})
 
-		it.each([
-			{
-				label: "a catalog with one other model",
-				catalog: { "vendor/available": {} },
-				expected: "settings:validation.modelAvailability modelId=vendor/configured",
-			},
-			{
-				label: "a catalog that lists only that model",
-				catalog: { "vendor/configured": {} },
-				expected: undefined,
-			},
-			{ label: "an empty catalog", catalog: {}, expected: undefined },
-		])("handles a configured Zoo Gateway model with $label", ({ catalog, expected }) => {
-			const config: ProviderSettings = {
-				apiProvider: providerIdentifiers.zooGateway,
-				zooGatewayModelId: "vendor/configured",
-			}
-			const routerModels = { ...mockRouterModels, [providerIdentifiers.zooGateway]: catalog } as RouterModels
-
-			expect(getModelValidationError(config, t, routerModels, allowAllOrganization)).toBe(expected)
-		})
-
 		// The live catalog is authoritative: a static-only ID it no longer serves is flagged,
 		// while an empty catalog (failed fetch) keeps the static fallback valid.
 		it.each([
@@ -753,6 +731,7 @@ describe("Model Validation Functions", () => {
 				catalog: { "zai-org/GLM-5.2": {}, "zai-org/GLM-5.1": {} },
 				flagged: true,
 			},
+			{ label: "a catalog with one other model", catalog: { "zai-org/GLM-5.2": {} }, flagged: false },
 			{ label: "an empty catalog", catalog: {}, flagged: false },
 		])("handles a static-only Friendli ID with $label", ({ catalog, flagged }) => {
 			const config: ProviderSettings = {
@@ -767,6 +746,28 @@ describe("Model Validation Functions", () => {
 	})
 
 	describe("Zoo Gateway validation", () => {
+		it.each([
+			{
+				label: "a catalog with one other model",
+				catalog: { "vendor/available": {} },
+				expected: "settings:validation.modelAvailability modelId=vendor/configured",
+			},
+			{
+				label: "a catalog that lists only that model",
+				catalog: { "vendor/configured": {} },
+				expected: undefined,
+			},
+			{ label: "an empty catalog", catalog: {}, expected: undefined },
+		])("handles a configured model with $label", ({ catalog, expected }) => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.zooGateway,
+				zooGatewayModelId: "vendor/configured",
+			}
+			const routerModels = { ...mockRouterModels, [providerIdentifiers.zooGateway]: catalog } as RouterModels
+
+			expect(getModelValidationError(config, t, routerModels, allowAllOrganization)).toBe(expected)
+		})
+
 		describe("validateApiConfiguration (welcome-view entry point)", () => {
 			it("returns a sign-in error when neither profile token nor Zoo auth is present", () => {
 				const config: ProviderSettings = {
