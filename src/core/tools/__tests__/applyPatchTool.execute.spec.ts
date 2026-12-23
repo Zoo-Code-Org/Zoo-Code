@@ -9,6 +9,7 @@ import { RooProtectedController } from "../../protect/RooProtectedController"
 import type { Task } from "../../task/Task"
 import { ApplyPatchTool } from "../ApplyPatchTool"
 import type { ToolCallbacks } from "../BaseTool"
+import { EXPERIMENT_IDS } from "../../../shared/experiments"
 
 let workspaceRoot: string
 
@@ -332,5 +333,44 @@ describe("ApplyPatchTool.execute deletion", () => {
 		expect(mockAskApproval).not.toHaveBeenCalled()
 		await expect(fs.readFile(source, "utf8")).resolves.toBe("old\n")
 		await expect(fs.lstat(destination)).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
+	it("approves and writes an ordinary update", async () => {
+		const source = path.join(workspaceRoot, "old.md")
+		await fs.writeFile(source, "old\n")
+		const diffViewProvider = {
+			saveDirectly: vi.fn(async (relativePath: string, content: string) => {
+				await fs.writeFile(path.join(workspaceRoot, relativePath), content)
+			}),
+			pushToolWriteResult: vi.fn().mockResolvedValue("saved"),
+			reset: vi.fn(),
+		}
+		const task = {
+			...mockTask,
+			diffViewProvider,
+			providerRef: {
+				deref: () => ({
+					getState: async () => ({
+						diagnosticsEnabled: false,
+						writeDelayMs: 0,
+						experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true },
+					}),
+				}),
+			},
+			fileContextTracker: { trackFileContext: vi.fn() },
+		} as unknown as Task
+		const patch = "*** Begin Patch\n*** Update File: old.md\n@@\n-old\n+new\n*** End Patch"
+
+		await tool.execute({ patch }, task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "update-tool-call",
+		})
+
+		expect(mockAskApproval).toHaveBeenCalledOnce()
+		expect(diffViewProvider.saveDirectly).toHaveBeenCalledWith("old.md", "new\n", false, false, 0)
+		await expect(fs.readFile(source, "utf8")).resolves.toBe("new\n")
+		expect(mockPushToolResult).toHaveBeenCalledWith("saved")
 	})
 })

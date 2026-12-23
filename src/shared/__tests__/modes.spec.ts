@@ -322,7 +322,7 @@ describe("isToolAllowedForMode", () => {
 				isToolAllowedForMode("apply_patch", "markdown-editor", customModes, undefined, { patch }, undefined, [
 					"apply_patch",
 				]),
-			).toThrow()
+			).toThrow(FileRestrictionError)
 		})
 
 		it.each([
