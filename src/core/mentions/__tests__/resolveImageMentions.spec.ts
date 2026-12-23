@@ -195,6 +195,16 @@ describe("resolveImageMentions", () => {
 		expect(result.images).toEqual([])
 	})
 
+	it("does not read image mentions without a workspace path", async () => {
+		const text = "See @/photo.png"
+		const images = ["data:image/png;base64,cGFzdGVk"]
+		const result = await resolveImageMentions({ text, images, cwd: "" })
+
+		expect(result).toEqual({ text, images })
+		expect(mockValidateImage).not.toHaveBeenCalled()
+		expect(mockReadImageAsDataUrl).not.toHaveBeenCalled()
+	})
+
 	it("should skip unreadable files (fail-soft)", async () => {
 		mockReadImageAsDataUrl.mockRejectedValue(new Error("ENOENT"))
 
