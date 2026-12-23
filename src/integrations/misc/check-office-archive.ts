@@ -29,8 +29,22 @@ export async function checkOfficeArchive(source: Buffer): Promise<void> {
 	// The pinned parsers also use JSZip. Check the entries they will decompress.
 	const archive = await JSZip.loadAsync(source)
 	let expandedBytes = 0
+	let compressedWork = 0
 	for (const entry of Object.values(archive.files)) {
 		if (entry.dir) continue
+		// JSZip stores the byte span it will inflate on each nodeStream call.
+		// Reused local offsets can otherwise multiply work beyond the input size.
+		const data = (entry as typeof entry & { _data?: unknown })._data
+		// JSZip turns a loaded zero-byte entry into a Promise for empty data.
+		const compressedSize =
+			data instanceof Promise ? 0 : (data as { compressedSize?: unknown } | undefined)?.compressedSize
+		if (typeof compressedSize !== "number" || !Number.isSafeInteger(compressedSize) || compressedSize < 0) {
+			throw new Error("Office archive has no valid compressed size.")
+		}
+		compressedWork += compressedSize
+		if (compressedWork > source.length) {
+			throw new Error("Office archive exceeds the compressed work limit.")
+		}
 
 		await pipeline(
 			entry.nodeStream("nodebuffer"),

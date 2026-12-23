@@ -53,6 +53,56 @@ it("counts duplicate raw ZIP entries before document parsing", async () => {
 	await expect(checkOfficeArchive(archive)).rejects.toThrow("more than 2048 entries")
 })
 
+it("rejects repeated compressed data before inflating it twice", async () => {
+	const body = Buffer.alloc(5 * 20000, Buffer.from([0, 0, 0, 0xff, 0xff]))
+	const lastBlock = Buffer.from([1, 1, 0, 0xfe, 0xff, 0x41])
+	const local = Buffer.alloc(34)
+	local.writeUInt32LE(0x04034b50, 0)
+	local.writeUInt16LE(20, 4)
+	local.writeUInt16LE(8, 8)
+	local.writeUInt32LE(0xd3d99e8b, 14) // CRC32 of "A".
+	local.writeUInt32LE(body.length + lastBlock.length, 18)
+	local.writeUInt32LE(1, 22)
+	local.writeUInt16LE(4, 26)
+	Buffer.from("base").copy(local, 30)
+
+	const records = ["one1", "two2"].map((name) => {
+		const extra = Buffer.alloc(13)
+		extra.writeUInt16LE(0x7075, 0) // ZIP Unicode Path field.
+		extra.writeUInt16LE(9, 2)
+		extra.writeUInt8(1, 4)
+		extra.writeUInt32LE(0xc0b4fe61, 5) // CRC32 of local name "base".
+		Buffer.from(name).copy(extra, 9)
+		const record = Buffer.alloc(46)
+		record.writeUInt32LE(0x02014b50, 0)
+		record.writeUInt16LE(20, 4)
+		record.writeUInt16LE(20, 6)
+		record.writeUInt16LE(8, 10)
+		record.writeUInt32LE(0xd3d99e8b, 16)
+		record.writeUInt32LE(body.length + lastBlock.length, 20)
+		record.writeUInt32LE(1, 24)
+		record.writeUInt16LE(name.length, 28)
+		record.writeUInt16LE(extra.length, 30)
+		return Buffer.concat([record, Buffer.from(name), extra])
+	})
+	const directory = Buffer.concat(records)
+	const end = Buffer.alloc(22)
+	end.writeUInt32LE(0x06054b50, 0)
+	end.writeUInt16LE(2, 8)
+	end.writeUInt16LE(2, 10)
+	end.writeUInt32LE(directory.length, 12)
+	end.writeUInt32LE(local.length + body.length + lastBlock.length, 16)
+	const archive = Buffer.concat([local, body, lastBlock, directory, end])
+	expect(Object.keys((await JSZip.loadAsync(archive)).files)).toHaveLength(2)
+	await expect(checkOfficeArchive(archive)).rejects.toThrow("compressed work limit")
+})
+
+it("accepts a real ZIP with an empty entry", async () => {
+	const zip = new JSZip()
+	zip.file("empty.xml", "")
+	await expect(checkOfficeArchive(await zip.generateAsync({ type: "nodebuffer" }))).resolves.toBeUndefined()
+})
+
 it.each([".docx", ".xlsx"])("rejects a real oversized %s archive before its document parser", async (extension) => {
 	const archive = await zipWithEntry(32 * MIB + 1)
 	const wordParser = vi.spyOn(mammoth, "extractRawText")
