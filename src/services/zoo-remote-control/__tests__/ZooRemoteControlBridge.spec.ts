@@ -319,14 +319,47 @@ describe("ZooRemoteControlBridge", () => {
 		client.postPresence.mockClear()
 		await vi.advanceTimersByTimeAsync(2_000)
 
-		expect(updateProfileModel).toHaveBeenCalledWith("default", providerIdentifiers.zooGateway, {
-			zooGatewayModelId: "zai/glm-5.1",
-			reasoningEffort: null,
-			modelMaxTokens: null,
-			modelMaxThinkingTokens: null,
-		})
+		expect(updateProfileModel).toHaveBeenCalledWith(
+			"default",
+			providerIdentifiers.zooGateway,
+			{
+				zooGatewayModelId: "zai/glm-5.1",
+				reasoningEffort: null,
+				modelMaxTokens: null,
+				modelMaxThinkingTokens: null,
+			},
+			"task-1",
+		)
 		expect(client.postPresence).toHaveBeenCalledWith(expect.objectContaining({ modelId: "zai/glm-5.1" }))
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "cmd-model", status: "acked" })
+		bridge.dispose()
+	})
+
+	it.each([
+		["the open task's own profile", { taskApiConfigName: "task-profile" }, "task-profile", "task-1"],
+		["the selected profile when no task is open", undefined, "selected-profile", null],
+	])("switches the model on %s", async (_name, ownProfile, profile, expectedTaskId) => {
+		const task = Object.assign(useLiveTask(), ownProfile)
+		const updateProfileModel = vi.fn().mockResolvedValue(true)
+		Object.assign(provider, {
+			getState: vi.fn(async () => ({ currentApiConfigName: "selected-profile", customModes: [] })),
+			updateProfileModel,
+		})
+		const bridge = await activateEligibleBridge()
+		provider.getCurrentTask.mockReturnValue(ownProfile ? task : undefined)
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "m", type: "switch_model", payload: { modelId: "zai/glm-5.1" } }] },
+		})
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(updateProfileModel).toHaveBeenCalledExactlyOnceWith(
+			profile,
+			providerIdentifiers.zooGateway,
+			expect.objectContaining({ zooGatewayModelId: "zai/glm-5.1" }),
+			expectedTaskId,
+		)
 		bridge.dispose()
 	})
 
@@ -717,8 +750,9 @@ describe("ZooRemoteControlBridge", () => {
 		return bridge
 	}
 
-	it("approves and denies asks on the current task", async () => {
+	it("approves an ask on the current task, and refuses a second answer to the same ask", async () => {
 		const task = useLiveTask({ pendingAskTs: 42 })
+		task.approveAsk.mockImplementation(() => (task.hasPendingAsk = () => false))
 		client.getCommands.mockResolvedValueOnce({
 			ok: true,
 			status: 200,
@@ -734,8 +768,30 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(2_000)
 
 		expect(task.approveAsk).toHaveBeenCalledWith({ text: "ok" })
-		expect(task.denyAsk).toHaveBeenCalledWith({ text: "no" })
+		expect(task.denyAsk).not.toHaveBeenCalled()
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "a1", status: "acked" })
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "d1",
+			status: "failed",
+			errorCode: "no_pending_ask",
+		})
+		bridge.dispose()
+	})
+
+	it("denies an ask on the current task", async () => {
+		const task = useLiveTask({ pendingAskTs: 42 })
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [{ commandId: "d1", type: "deny_ask", taskId: "task-1", payload: { text: "no", askTs: 42 } }],
+			},
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(task.denyAsk).toHaveBeenCalledWith({ text: "no" })
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "d1", status: "acked" })
 		bridge.dispose()
 	})
@@ -812,18 +868,19 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(2_000)
 
 		expect(api.cancelCurrentTask).toHaveBeenCalled()
-		expect(api.resumeTask).toHaveBeenCalledWith("task-1")
+		expect(api.resumeTask).toHaveBeenCalledWith("task-1", expect.any(Function))
 		// The chat box's start: no relaxed mistake or repetition limits, and the chat view resets.
 		// createTask closes the current task itself, once it knows the new one is allowed.
 		expect(provider.evictCurrentTask).not.toHaveBeenCalled()
 		expect(provider.createTask).toHaveBeenCalledWith("new work", undefined, undefined, {
 			segments: userSegments("new work"),
+			beforeReplace: expect.any(Function),
 		})
 		expect(provider.postMessageToWebview.mock.calls).toEqual([
 			[{ type: "action", action: "chatButtonClicked" }],
 			[{ type: "invoke", invoke: "newChat" }],
 		])
-		expect(provider.handleModeSwitch).toHaveBeenCalledWith("code")
+		expect(provider.handleModeSwitch).toHaveBeenCalledWith("code", undefined, "task-1")
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "r1", status: "acked" })
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "s1", status: "acked" })
@@ -919,6 +976,7 @@ describe("ZooRemoteControlBridge", () => {
 		expect(provider.createTask).toHaveBeenCalledTimes(1)
 		expect(provider.createTask).toHaveBeenCalledWith("first", undefined, undefined, {
 			segments: userSegments("first"),
+			beforeReplace: expect.any(Function),
 		})
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "dup-start", status: "acked" })
 		bridge.dispose()
@@ -1044,7 +1102,7 @@ describe("ZooRemoteControlBridge", () => {
 		expect(api.sendMessage).toHaveBeenCalledWith("option a", undefined, undefined, undefined, [
 			{ text: "option a", source: "user" },
 		])
-		expect(provider.handleModeSwitch).toHaveBeenCalledWith("architect")
+		expect(provider.handleModeSwitch).toHaveBeenCalledWith("architect", undefined, "task-1")
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "f1", status: "acked" })
 		bridge.dispose()
 	})

@@ -68,6 +68,10 @@ vi.mock("../core/task/Task", () => {
 })
 
 describe("Single-open-task invariant", () => {
+	const refuse = () => {
+		throw new Error("keep the open task")
+	}
+
 	beforeEach(() => {
 		vi.restoreAllMocks()
 	})
@@ -116,6 +120,12 @@ describe("Single-open-task invariant", () => {
 				getProviderSettings: vi.fn(() => ({})),
 			},
 		} as unknown as ClineProvider
+
+		await expect(
+			privateClineProvider.createTask.call(provider, "Refused", undefined, undefined, { beforeReplace: refuse }),
+		).rejects.toThrow("keep the open task")
+		expect(removeClineFromStack).not.toHaveBeenCalled()
+		expect(addClineToStack).not.toHaveBeenCalled()
 
 		await privateClineProvider.createTask.call(provider, "New task")
 
@@ -344,6 +354,12 @@ describe("Single-open-task invariant", () => {
 			totalCost: 0,
 			workspace: "/tmp",
 		}
+
+		await expect(
+			privateClineProvider.createTaskWithHistoryItem.call(provider, historyItem, { beforeReplace: refuse }),
+		).rejects.toThrow("keep the open task")
+		expect(removeClineFromStack).not.toHaveBeenCalled()
+		expect(updateGlobalState).not.toHaveBeenCalled()
 
 		const task = await privateClineProvider.createTaskWithHistoryItem.call(provider, historyItem)
 		expect(task).toBeTruthy()

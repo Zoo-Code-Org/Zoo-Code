@@ -272,12 +272,13 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		return task.taskId
 	}
 
-	public async resumeTask(taskId: string): Promise<void> {
+	/** `beforeReplace` runs right before the open task closes; throwing leaves it open. */
+	public async resumeTask(taskId: string, beforeReplace?: () => void): Promise<void> {
 		await vscode.commands.executeCommand(`${Package.name}.SidebarProvider.focus`)
 		await this.waitForWebviewLaunch(5_000)
 
 		const { historyItem } = await this.sidebarProvider.getTaskWithId(taskId)
-		await this.sidebarProvider.createTaskWithHistoryItem(historyItem)
+		await this.sidebarProvider.createTaskWithHistoryItem(historyItem, { beforeReplace })
 
 		if (this.sidebarProvider.viewLaunched) {
 			await this.sidebarProvider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })

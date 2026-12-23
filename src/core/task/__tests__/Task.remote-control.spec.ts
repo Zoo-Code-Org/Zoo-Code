@@ -133,6 +133,21 @@ describe("remote commands on a real task", () => {
 		expect(task.hasPendingAsk()).toBe(false)
 	})
 
+	it("refuses a denial that arrives right after the approval of the same ask", async () => {
+		const task = buildTask()
+		await attachQueue(task)
+		const asked = task.ask("command", "echo hi", false)
+		await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+		const payload = { askTs: task.lastMessageTs }
+
+		const approved = runRemote(task, { commandId: "a1", type: "approve_ask", taskId: "task-1", payload })
+		const denied = runRemote(task, { commandId: "d1", type: "deny_ask", taskId: "task-1", payload })
+
+		expect(await approved).toEqual([{ commandId: "a1", status: "acked" }])
+		expect(await denied).toEqual([{ commandId: "d1", status: "failed", errorCode: "no_pending_ask" }])
+		await expect(asked).resolves.toMatchObject({ response: "yesButtonClicked" })
+	})
+
 	it("refuses an approval aimed at an earlier ask and leaves the current one waiting", async () => {
 		const task = buildTask()
 		await attachQueue(task)

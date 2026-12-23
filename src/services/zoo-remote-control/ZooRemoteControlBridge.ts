@@ -32,6 +32,7 @@ import {
 
 import type { Task } from "../../core/task/Task"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
+import type { API } from "../../extension/api"
 import { userSegments } from "../../shared/mentionSegments"
 import { getAllModes } from "../../shared/modes"
 import { Package } from "../../shared/package"
@@ -49,7 +50,7 @@ const MAX_PENDING_EVENTS = 1_000
 const PRESENCE_LIMITS = { modes: 100, slug: 64, name: 120, description: 500 }
 
 export type ZooRemoteControlBridgeDeps = {
-	api: Pick<RooCodeAPI, "on" | "off" | "cancelCurrentTask" | "resumeTask">
+	api: Pick<RooCodeAPI, "on" | "off" | "cancelCurrentTask"> & Pick<API, "resumeTask">
 	provider: ClineProvider
 	context: vscode.ExtensionContext
 	log?: (message: string) => void
@@ -606,17 +607,17 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 	}
 
-	/** Same change the chat box's model picker makes on the current profile. */
-	private async switchModel(modelId: string): Promise<void> {
-		const state = await this.provider.getState()
-		const profileName = state.currentApiConfigName
+	/** Same change the chat box's model picker makes, on the profile the open task runs on. */
+	private async switchModel(modelId: string, openTaskId: string | undefined): Promise<void> {
+		const profileName =
+			this.provider.getCurrentTask()?.taskApiConfigName ?? (await this.provider.getState()).currentApiConfigName
 		if (!profileName) throw new Error("No provider profile is selected")
-		const updated = await this.provider.updateProfileModel(profileName, providerIdentifiers.zooGateway, {
-			zooGatewayModelId: modelId,
-			reasoningEffort: null,
-			modelMaxTokens: null,
-			modelMaxThinkingTokens: null,
-		})
+		const updated = await this.provider.updateProfileModel(
+			profileName,
+			providerIdentifiers.zooGateway,
+			{ zooGatewayModelId: modelId, reasoningEffort: null, modelMaxTokens: null, modelMaxThinkingTokens: null },
+			openTaskId ?? null,
+		)
 		if (!updated) throw new Error("The model could not be changed on the current profile")
 		await this.publishPresence(true)
 	}
@@ -757,20 +758,22 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				isLifecycleCurrent: (value) => this.isLifecycleCurrent(value),
 				isEligible: () => this.evaluateEligible(),
 				isTaskConsented: (taskId) => this.consentedTaskIds.has(taskId),
-				handleModeSwitch: (mode) => this.provider.handleModeSwitch(mode),
-				switchModel: (modelId) => this.switchModel(modelId),
+				handleModeSwitch: (mode, openTaskId) =>
+					this.provider.handleModeSwitch(mode, undefined, openTaskId ?? null),
+				switchModel: (modelId, openTaskId) => this.switchModel(modelId, openTaskId),
 				getCurrentTask: () => {
 					const task = this.provider.getCurrentTask()
 					return task ? toRemoteHostTask(task) : undefined
 				},
 				cancelCurrentTask: () => this.api.cancelCurrentTask(),
-				resumeTask: (taskId) => this.api.resumeTask(taskId),
-				startNewTask: async (text) => {
+				resumeTask: (taskId, beforeReplace) => this.api.resumeTask(taskId, beforeReplace),
+				startNewTask: async (text, beforeReplace) => {
 					// Same start as the chat box, so the task keeps the usual mistake and repetition limits.
 					let task: Task
 					try {
 						task = await this.provider.createTask(text, undefined, undefined, {
 							segments: userSegments(text),
+							beforeReplace,
 						})
 					} catch (error) {
 						// The previous task may already be closed; show the chat as it is now.

@@ -534,6 +534,49 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			})
 		})
 
+		describe("with the task the change is for", () => {
+			const update = (expectedTaskId: string | null) =>
+				provider.updateProfileModel(
+					"test-config",
+					providerIdentifiers.openrouter,
+					{ openRouterModelId: "anthropic/claude" },
+					expectedTaskId,
+				)
+			const openTask = async () => {
+				const task = new Task({ ...defaultTaskOptions })
+				await provider.addClineToStack(task)
+				vi.mocked(task.updateApiConfiguration).mockClear()
+				return task
+			}
+
+			test("changes the model of that task", async () => {
+				const task = await openTask()
+				await expect(update(task.taskId)).resolves.toBe(true)
+				expect(task.updateApiConfiguration).toHaveBeenCalledOnce()
+			})
+
+			test.each([["another-task"], [null]])(
+				"saves nothing, without an error notice, when the open task is not %s",
+				async (expectedTaskId) => {
+					const task = await openTask()
+					await expect(update(expectedTaskId)).resolves.toBe(false)
+					expect(provider["providerSettingsManager"].saveConfig).not.toHaveBeenCalled()
+					expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+					expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+				},
+			)
+
+			test("leaves a task alone that opens while the profile is being saved", async () => {
+				let task!: Task
+				vi.mocked(provider["providerSettingsManager"].saveConfig).mockImplementationOnce(async () => {
+					task = await openTask()
+					return "test-id"
+				})
+				await expect(update(null)).resolves.toBe(true)
+				expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+			})
+		})
+
 		test("rejects patch keys outside the model and reset allow-list", async () => {
 			await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
 				openRouterModelId: "anthropic/claude",
