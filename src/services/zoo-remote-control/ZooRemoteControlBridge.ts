@@ -251,6 +251,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private clearConsent(): void {
 		this.consentedTaskIds.clear()
 		this.consentToken = undefined
+		// Sharing the same task again, maybe under another account, must not send what was queued before.
+		this.dropContentOfUnconsentedTasks()
 		setZooRemoteControlConsentedTasks(this.consentedTaskIds)
 	}
 

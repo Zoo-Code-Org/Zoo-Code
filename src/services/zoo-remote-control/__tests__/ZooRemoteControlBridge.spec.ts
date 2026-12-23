@@ -2033,6 +2033,35 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it.each([
+		["another account signs in", false],
+		["the user ends the session and another account signs in", true],
+	])("uploads nothing queued before %s, even when the same task is shared again", async (_name, endFirst) => {
+		useLiveTask({ taskId: "task-1" })
+		const bridge = await activateEligibleBridge()
+		// A presence still on its way holds back the sync that would end the old session.
+		client.postPresence.mockReturnValue(new Promise(() => {}))
+		provider.emit(RooCodeEventName.ProviderProfileChanged)
+		await vi.advanceTimersByTimeAsync(0)
+		api.emit(RooCodeEventName.TaskIdle, "task-1")
+
+		if (endFirst) void bridge.setSessionActive(false)
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_other_account")
+		fireTokenChange()
+		void bridge.setSessionActive(true, "task-1")
+		useLiveTask({ taskId: "task-2" })
+		await vi.advanceTimersByTimeAsync(1_000)
+		expect(client.postEvents).not.toHaveBeenCalled()
+
+		// Sharing itself still works: what happens from here on is sent.
+		api.emit(RooCodeEventName.TaskCompleted, "task-1")
+		await vi.advanceTimersByTimeAsync(1_000)
+		expect(
+			client.postEvents.mock.calls.flatMap(([, events]) => events.map(({ type }: { type: string }) => type)),
+		).toEqual(["task_completed"])
+		bridge.dispose()
+	})
+
 	it("does not start again when the profile changes while shutdown is telling the dashboard", async () => {
 		useLiveTask()
 		const bridge = await activateEligibleBridge()
