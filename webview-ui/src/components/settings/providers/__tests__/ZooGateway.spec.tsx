@@ -148,6 +148,24 @@ describe("ZooGateway component", () => {
 		expect(screen.getByTestId("model-picker-button")).toHaveTextContent("anthropic/claude-sonnet-4")
 	})
 
+	it("replaces a stored Zoo Pass model id that the catalog no longer lists", async () => {
+		const setApiConfigurationField = vi.fn()
+		render(
+			<ZooPass
+				apiConfiguration={{ apiProvider: providerIdentifiers.zooPass, zooPassModelId: "vendor/unavailable" }}
+				setApiConfigurationField={setApiConfigurationField}
+				routerModels={
+					{ [providerIdentifiers.zooPass]: { "vendor/available": baseInfo } } as unknown as RouterModels
+				}
+				organizationAllowList={baseProps.organizationAllowList}
+			/>,
+		)
+
+		await waitFor(() => {
+			expect(setApiConfigurationField).toHaveBeenCalledWith("zooPassModelId", "vendor/available", false)
+		})
+	})
+
 	it("does not overwrite a model id that is already valid for the catalog", async () => {
 		const setApiConfigurationField = vi.fn()
 		render(
