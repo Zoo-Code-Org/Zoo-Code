@@ -200,6 +200,47 @@ it("rejects a parent whose identity keeps changing", async () => {
 	expect(parentLookups).toBe(6)
 })
 
+it("rejects an intermediate rules directory whose identity keeps changing", async () => {
+	const rulesDir = path.join(workspace, ".roo", "rules")
+	const local = path.join(rulesDir, "rule.md")
+	await fs.mkdir(rulesDir, { recursive: true })
+	await fs.writeFile(local, "local guidance")
+	vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+	const lstat = fs.lstat.bind(fs)
+	let parentLookups = 0
+	vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
+		const result = await lstat(...args)
+		if (args[0] === rulesDir && "ctimeNs" in result && ++parentLookups % 2 === 0) {
+			Object.defineProperty(result, "ctimeNs", { value: BigInt(result.ctimeNs) + 1n })
+		}
+		return result
+	})
+	await expect(readProjectRuleFile(workspace, local)).rejects.toMatchObject({ code: "ERR_RULE_PATH" })
+	expect(parentLookups).toBe(6)
+})
+
+it.skipIf(process.platform === "win32")("accepts rules from a linked workspace root", async () => {
+	const linkedWorkspace = path.join(fixture, "linked-workspace")
+	await fs.symlink(workspace, linkedWorkspace, "junction")
+	await fs.writeFile(path.join(workspace, ".roorules"), "linked legacy guidance")
+	await fs.writeFile(path.join(workspace, "AGENTS.md"), "linked agent guidance")
+	await fs.mkdir(path.join(workspace, ".roo", "rules"), { recursive: true })
+	await fs.writeFile(path.join(workspace, ".roo", "rules", "rule.md"), "linked folder guidance")
+
+	const prompt = await addCustomInstructions("", "", linkedWorkspace, "code", {
+		settings: {
+			useAgentRules: true,
+			enableSubfolderRules: true,
+			todoListEnabled: true,
+			newTaskRequireTodos: false,
+		},
+	})
+	expect(prompt).toContain("linked agent guidance")
+	expect(prompt).toContain("linked folder guidance")
+	await fs.rm(path.join(workspace, ".roo", "rules"), { recursive: true })
+	expect(await loadRuleFiles(linkedWorkspace)).toContain("linked legacy guidance")
+})
+
 it("rejects a second path lookup that leaves the workspace", async () => {
 	const local = path.join(workspace, "rule.md")
 	await fs.writeFile(local, "local guidance")
