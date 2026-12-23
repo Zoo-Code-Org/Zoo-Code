@@ -34,7 +34,7 @@ import { zooGatewayDefaultModelId, ZOO_GATEWAY_DEFAULT_TEMPERATURE } from "@roo-
 import { ZooGatewayHandler, classifyGatewayApiError, toGatewayStreamError } from "../zoo-gateway"
 import { ApiHandlerOptions } from "../../../shared/api"
 import { Package } from "../../../shared/package"
-import { clearZooCodeToken } from "../../../services/zoo-code-auth"
+import { clearZooCodeToken, getZooCodeBaseUrl } from "../../../services/zoo-code-auth"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import { clearAllMocks } from "../../../test-utils/reset"
 
@@ -144,6 +144,7 @@ describe("ZooGatewayHandler", () => {
 			})
 		vitest.mocked(getModelsFromCache).mockReset().mockReturnValue(undefined)
 		mockSessionCleared.value = false
+		vitest.mocked(getZooCodeBaseUrl).mockReturnValue("https://www.zoocode.dev")
 		mockGetCachedZooCodeToken.mockReturnValue(undefined)
 		mockCreate.mockClear()
 		showErrorMessage.mockReset()
@@ -192,15 +193,14 @@ describe("ZooGatewayHandler", () => {
 			)
 		})
 
-		it("initializes OpenAI with Zoo enrichment headers and session token", () => {
-			const handler = new ZooGatewayHandler({
-				...mockOptions,
-				zooGatewayBaseUrl: "https://staging.zoocode.dev/api/gateway/v1",
-			})
+		it("initializes OpenAI with Zoo enrichment headers for the configured staging backend", () => {
+			vitest.mocked(getZooCodeBaseUrl).mockReturnValue("https://staging.zoocode.dev")
+			const handler = new ZooGatewayHandler(mockOptions)
 
 			expect(handler).toBeInstanceOf(ZooGatewayHandler)
 			expect(OpenAI).toHaveBeenCalledWith({
 				baseURL: "https://staging.zoocode.dev/api/gateway/v1",
+				fetchOptions: { redirect: "manual" },
 				apiKey: mockOptions.zooSessionToken,
 				defaultHeaders: expect.objectContaining({
 					"HTTP-Referer": "https://github.com/Zoo-Code-Org/Zoo-Code",
@@ -221,6 +221,18 @@ describe("ZooGatewayHandler", () => {
 				}),
 			)
 		})
+	})
+
+	it("ignores a legacy profile URL when constructing the authenticated client", () => {
+		mockGetCachedZooCodeToken.mockReturnValue("zoo_ext_cached_token")
+		const legacyProfile = { ...mockOptions, zooGatewayBaseUrl: "https://other.example/api/gateway/v1" }
+		new ZooGatewayHandler(legacyProfile)
+		expect(OpenAI).toHaveBeenCalledWith(
+			expect.objectContaining({
+				baseURL: "https://www.zoocode.dev/api/gateway/v1",
+				apiKey: "zoo_ext_cached_token",
+			}),
+		)
 	})
 
 	describe("fetchModel", () => {

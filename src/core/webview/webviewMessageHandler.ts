@@ -156,7 +156,6 @@ const handlerFor = (apiConfiguration: ProviderSettings, provider: RouterName): A
 		...((provider === providerIdentifiers.zooPass || provider === providerIdentifiers.zooGateway) &&
 			apiConfiguration.apiProvider !== provider && {
 				zooSessionToken: undefined,
-				zooGatewayBaseUrl: undefined,
 			}),
 	})
 
@@ -1649,10 +1648,6 @@ export const webviewMessageHandler = async (
 						apiKey:
 							apiConfiguration.apiProvider === providerIdentifiers.zooGateway
 								? apiConfiguration.zooSessionToken
-								: undefined,
-						baseUrl:
-							apiConfiguration.apiProvider === providerIdentifiers.zooGateway
-								? apiConfiguration.zooGatewayBaseUrl
 								: undefined,
 					},
 				},

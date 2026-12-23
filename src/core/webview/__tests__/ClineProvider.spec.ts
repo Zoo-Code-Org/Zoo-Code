@@ -9319,13 +9319,12 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					"Zoo Gateway",
 					expect.objectContaining({
 						apiProvider: providerIdentifiers.zooGateway,
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 					}),
 					{ ifAbsent: true },
 				)
 			})
 
-			it("updates the endpoint for every Zoo Gateway profile and activates only the active one", async () => {
+			it("clears legacy session tokens for every Zoo Gateway profile", async () => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
 				} as any)
@@ -9361,16 +9360,12 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 
 				expect(upsertSpy).toHaveBeenCalledWith(
 					"Zoo Gateway",
-					expect.objectContaining({
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
+					expect.not.objectContaining({ zooSessionToken: "old-token" }),
 					true,
 				)
 				expect(saveConfig).toHaveBeenCalledWith(
 					"Backup Zoo",
-					expect.objectContaining({
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
+					expect.not.objectContaining({ zooSessionToken: "old-token" }),
 				)
 			})
 
@@ -9405,7 +9400,6 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			vi.spyOn(manager, "listConfig").mockResolvedValue([entry])
 			vi.spyOn(manager, "getProfile").mockResolvedValue({
 				...entry,
-				zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 			})
 			const save = vi.spyOn(manager, "saveConfig")
 			const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
