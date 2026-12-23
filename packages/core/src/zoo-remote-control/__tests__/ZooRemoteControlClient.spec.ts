@@ -155,19 +155,19 @@ describe("ZooRemoteControlClient", () => {
 	})
 
 	it("retains the first 25 commands from an oversized batch and marks the rest failed", async () => {
+		const sent = Array.from({ length: 26 }, (_, index) =>
+			index % 2
+				? { commandId: `c${index}`, type: "switch_model", payload: { modelId: `m${index}` } }
+				: { commandId: `c${index}`, type: "message", payload: { text: `text ${index}` } },
+		)
 		fetchFn.mockResolvedValue(
 			reply(200, {
-				commands: Array.from({ length: 26 }, (_, index) => ({
-					commandId: `c${index}`,
-					type: "message",
-					payload: { text: "hi" },
-				})),
+				commands: sent,
 			}),
 		)
 		const result = await client.getCommands("inst-1")
 		expect(result.ok).toBe(true)
-		expect(result.body?.commands).toHaveLength(25)
-		expect(result.body?.commands[24]?.commandId).toBe("c24")
+		expect(result.body?.commands).toEqual(sent.slice(0, 25))
 		expect(result.body?.invalidCommandIds).toEqual(["c25"])
 	})
 

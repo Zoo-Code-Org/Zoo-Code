@@ -417,4 +417,19 @@ describe("projectClineMessageForRemote", () => {
 		})
 		expect(shaped.contextCondense!.summary.length).toBe(REMOTE_MESSAGE_TEXT_MAX_CHARS)
 	})
+
+	it("keeps a tool field named __proto__ like any other field", () => {
+		const project = (fields: string) =>
+			projectClineMessageForRemote({
+				ts: 1,
+				type: "ask",
+				ask: "tool",
+				text: `{"__proto__":{"flag":true},${fields}}`,
+			}).text!
+		expect(project('"keep":"ok"')).toBe('{"__proto__":{"flag":true},"keep":"ok"}')
+
+		// Over the budget, the leading fields that fit are kept one by one.
+		const wide = Array.from({ length: 20_000 }, (_, index) => `"k${index}":${index}`).join(",")
+		expect(project(wide)).toMatch(/^\{"__proto__":\{"flag":true\},"k0":0,/)
+	})
 })
