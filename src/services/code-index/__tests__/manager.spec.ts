@@ -898,30 +898,37 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			expect(manager["_orchestrator"]).toBeUndefined()
 		})
 
-		it("resumes an active indexer after a Qdrant configuration restart", async () => {
-			const startIndexing = vi.fn().mockResolvedValue(undefined)
-			// The shared state-manager mock does not track state transitions.
-			Object.defineProperty(manager["_stateManager"], "state", { value: "Indexing", configurable: true })
-			manager["_configManager"] = {
-				loadConfiguration: vi.fn().mockResolvedValue({ requiresRestart: true }),
-				isFeatureConfigured: true,
-				isFeatureEnabled: true,
-			} as unknown as NonNullable<(typeof manager)["_configManager"]>
-			// The double prevents disk setup; this test checks the post-recreate start.
-			manager["_cacheManager"] = {} as unknown as NonNullable<(typeof manager)["_cacheManager"]>
-			manager["_recreateServices"] = vi.fn().mockImplementation(async () => {
-				// The new orchestrator provides only the start method used here.
-				manager["_orchestrator"] = { startIndexing } as unknown as CodeIndexOrchestrator
-			})
-			expect(manager["_stateManager"].state).toBe("Indexing")
+		it.each([
+			{ workspaceEnabled: true, starts: 1 },
+			{ workspaceEnabled: false, starts: 0 },
+		])(
+			"resumes an active indexer only in an enabled workspace ($workspaceEnabled)",
+			async ({ workspaceEnabled, starts }) => {
+				const startIndexing = vi.fn().mockResolvedValue(undefined)
+				await manager.setWorkspaceEnabled(workspaceEnabled)
+				// The shared state-manager mock does not track state transitions.
+				Object.defineProperty(manager["_stateManager"], "state", { value: "Indexing", configurable: true })
+				manager["_configManager"] = {
+					loadConfiguration: vi.fn().mockResolvedValue({ requiresRestart: true }),
+					isFeatureConfigured: true,
+					isFeatureEnabled: true,
+				} as unknown as NonNullable<(typeof manager)["_configManager"]>
+				// The double prevents disk setup; this test checks the post-recreate start.
+				manager["_cacheManager"] = {} as unknown as NonNullable<(typeof manager)["_cacheManager"]>
+				manager["_recreateServices"] = vi.fn().mockImplementation(async () => {
+					// The new orchestrator provides only the start method used here.
+					manager["_orchestrator"] = { startIndexing } as unknown as CodeIndexOrchestrator
+				})
+				expect(manager["_stateManager"].state).toBe("Indexing")
 
-			await manager.handleSettingsChange()
-			await Promise.resolve()
+				await manager.handleSettingsChange()
+				await Promise.resolve()
 
-			expect(manager["_recreateServices"]).toHaveBeenCalledOnce()
-			expect(manager["_orchestrator"]).toBeDefined()
-			expect(startIndexing).toHaveBeenCalledOnce()
-		})
+				expect(manager["_recreateServices"]).toHaveBeenCalledOnce()
+				expect(manager["_orchestrator"]).toBeDefined()
+				expect(startIndexing).toHaveBeenCalledTimes(starts)
+			},
+		)
 
 		it("stops an active indexer when the saved credential no longer matches", async () => {
 			const stopIndexing = vi.fn()

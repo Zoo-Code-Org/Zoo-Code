@@ -205,6 +205,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 												scanWorkspace,
 												onError,
 												onBlocksIndexed,
+												signal,
 											),
 										)
 										activeBatchPromises.add(batchPromise)
@@ -238,7 +239,9 @@ export class DirectoryScanner implements IDirectoryScanner {
 						}
 					} else {
 						// Only update hash if not being processed in a batch
-						await this.cacheManager.updateHash(filePath, currentFileHash)
+						if (!signal?.aborted) {
+							await this.cacheManager.updateHash(filePath, currentFileHash)
+						}
 					}
 				} catch (error) {
 					// Re-throw AbortError — it's not a file processing error, just a user-initiated stop
@@ -298,7 +301,15 @@ export class DirectoryScanner implements IDirectoryScanner {
 
 				// Queue final batch processing
 				const batchPromise = batchLimiter(() =>
-					this.processBatch(batchBlocks, batchTexts, batchFileInfos, scanWorkspace, onError, onBlocksIndexed),
+					this.processBatch(
+						batchBlocks,
+						batchTexts,
+						batchFileInfos,
+						scanWorkspace,
+						onError,
+						onBlocksIndexed,
+						signal,
+					),
 				)
 				activeBatchPromises.add(batchPromise)
 
@@ -335,6 +346,7 @@ export class DirectoryScanner implements IDirectoryScanner {
 				if (this.qdrantClient) {
 					try {
 						await this.qdrantClient.deletePointsByFilePath(cachedFilePath)
+						if (signal?.aborted) break
 						await this.cacheManager.deleteHash(cachedFilePath)
 					} catch (error: any) {
 						const errorStatus = error?.status || error?.response?.status || error?.statusCode
@@ -389,14 +401,16 @@ export class DirectoryScanner implements IDirectoryScanner {
 		scanWorkspace: string,
 		onError?: (error: Error) => void,
 		onBlocksIndexed?: (indexedCount: number) => void,
+		signal?: AbortSignal,
 	): Promise<void> {
-		if (batchBlocks.length === 0) return
+		if (batchBlocks.length === 0 || signal?.aborted) return
 
 		let attempts = 0
 		let success = false
 		let lastError: Error | null = null
 
 		while (attempts < MAX_BATCH_RETRIES && !success) {
+			if (signal?.aborted) return
 			attempts++
 			try {
 				// --- Deletion Step ---
@@ -439,9 +453,11 @@ export class DirectoryScanner implements IDirectoryScanner {
 					}
 				}
 				// --- End Deletion Step ---
+				if (signal?.aborted) return
 
 				// Create embeddings for batch
 				const { embeddings } = await this.embedder.createEmbeddings(batchTexts)
+				if (signal?.aborted) return
 
 				// Prepare points for Qdrant
 				const points = batchBlocks.map((block, index) => {
@@ -465,14 +481,17 @@ export class DirectoryScanner implements IDirectoryScanner {
 
 				// Upsert points to Qdrant
 				await this.qdrantClient.upsertPoints(points)
+				if (signal?.aborted) return
 				onBlocksIndexed?.(batchBlocks.length)
 
 				// Update hashes for successfully processed files in this batch
 				for (const fileInfo of batchFileInfos) {
+					if (signal?.aborted) return
 					await this.cacheManager.updateHash(fileInfo.filePath, fileInfo.fileHash)
 				}
 				success = true
 			} catch (error) {
+				if (signal?.aborted) return
 				lastError = error as Error
 				console.error(
 					`[DirectoryScanner] Error processing batch (attempt ${attempts}) in workspace ${scanWorkspace}:`,

@@ -482,7 +482,7 @@ export class CodeIndexManager {
 
 					// Recreate services with new configuration
 					await this._recreateServices()
-					if (wasActive && this._orchestrator) {
+					if (wasActive && this.isWorkspaceEnabled && this._orchestrator) {
 						this.startIndexingInBackground()
 					}
 				} catch (error) {

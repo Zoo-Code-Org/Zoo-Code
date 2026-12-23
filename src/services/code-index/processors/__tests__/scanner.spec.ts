@@ -439,6 +439,49 @@ describe("DirectoryScanner", () => {
 			).rejects.toThrow("Indexing aborted")
 		})
 
+		it.each(["embedding", "upsert"])("does not write a late hash after abort during %s", async (phase) => {
+			const { listFiles } = await import("../../../glob/list-files")
+			vi.mocked(listFiles).mockResolvedValue([["test/file1.js"], false])
+			mockCodeParser.parseFile.mockResolvedValue([
+				{
+					file_path: "test/file1.js",
+					content: "function hello() {}",
+					start_line: 1,
+					end_line: 3,
+					identifier: "hello",
+					type: "function",
+					fileHash: "hash1",
+					segmentHash: "seg-hash-1",
+				},
+			])
+			let finish!: () => void
+			if (phase === "embedding") {
+				mockEmbedder.createEmbeddings.mockImplementation(
+					() =>
+						new Promise<{ embeddings: number[][] }>((resolve) => {
+							finish = () => resolve({ embeddings: [[0.1, 0.2, 0.3]] })
+						}),
+				)
+			} else {
+				mockVectorStore.upsertPoints.mockImplementation(
+					() => new Promise<void>((resolve) => (finish = resolve)),
+				)
+			}
+			const controller = new AbortController()
+			const scan = scanner.scanDirectory("/test", undefined, undefined, undefined, controller.signal)
+			await vi.waitFor(() =>
+				expect(
+					phase === "embedding" ? mockEmbedder.createEmbeddings : mockVectorStore.upsertPoints,
+				).toHaveBeenCalledOnce(),
+			)
+			controller.abort()
+			finish()
+			await scan
+
+			if (phase === "embedding") expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+			expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+		})
+
 		it("should not process deleted files when signal is aborted", async () => {
 			const { listFiles } = await import("../../../glob/list-files")
 			vi.mocked(listFiles).mockResolvedValue([[], false])
