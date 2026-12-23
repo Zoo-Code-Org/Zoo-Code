@@ -5867,11 +5867,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 		let instructionFailures: InstructionFailureCollector = []
 		let servedRefreshGeneration = this.instructionRefreshGeneration
-		let systemPrompt = await this.getSystemPrompt(
-			state,
-			requestModelInfo,
-			this.pendingInstructionRefresh || !this.instructionRefreshWarned ? instructionFailures : undefined,
-		)
+		let systemPrompt = await this.getSystemPrompt(state, requestModelInfo, instructionFailures)
 
 		// A cancellation landing during the rate-limit countdown, the bounded metadata
 		// wait, or the MCP wait inside getSystemPrompt must stop this request before any

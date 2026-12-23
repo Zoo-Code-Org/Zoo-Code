@@ -4,11 +4,12 @@
 \* Failure: the initial prompt silently omits a rejected project rule.
 \* Invariant: a request with a rejected rule warns before model send.
 \* Prior expectation: CollectInitial = FALSE violates NoticeBeforeSend.
-\* Cost: safe config 14 states pass; no-initial-collection fault fails at 10.
-\* Findings: #3005 Claude review, zero covered, one added, zero gaps.
+\* Cost: two requests, 22 states pass; initial fault fails at 10 states;
+\* later-collection fault fails at 21 states. Tests replay both failures.
+\* Findings: #3005 Claude reviews, zero covered, two added, zero gaps.
 \* Limit: a rule failure is an oracle; this does not model filesystem reads.
 EXTENDS Naturals
-CONSTANT CollectInitial
+CONSTANTS CollectInitial, CollectLater
 VARIABLES phase, refresh, rejected, collected, warned
 vars == <<phase, refresh, rejected, collected, warned>>
 
@@ -24,10 +25,17 @@ Send == /\ phase \in {"prompt", "noticed"}
         /\ (~rejected \/ ~collected \/ warned)
         /\ phase' = "sent"
         /\ UNCHANGED <<refresh, rejected, collected, warned>>
-Next == Build \/ Warn \/ Send
+NextRequest == /\ phase = "sent" /\ phase' = "prompt2"
+               /\ collected' = CollectLater
+               /\ UNCHANGED <<refresh, rejected, warned>>
+Advance2 == /\ phase = "prompt2"
+            /\ phase' = IF rejected /\ ~collected THEN "failed" ELSE "sent2"
+            /\ UNCHANGED <<refresh, rejected, collected, warned>>
+Next == Build \/ Warn \/ Send \/ NextRequest \/ Advance2
 Spec == Init /\ [][Next]_vars
-TypeOK == /\ phase \in {"start", "prompt", "noticed", "sent"}
+TypeOK == /\ phase \in {"start", "prompt", "noticed", "sent", "prompt2", "sent2", "failed"}
           /\ refresh \in BOOLEAN /\ rejected \in BOOLEAN
           /\ collected \in BOOLEAN /\ warned \in BOOLEAN
-NoticeBeforeSend == (phase = "sent" /\ rejected) => warned
+NoticeBeforeSend == (phase \in {"sent", "sent2"} /\ rejected) => warned
+NoUnhandledFailure == phase # "failed"
 ====
