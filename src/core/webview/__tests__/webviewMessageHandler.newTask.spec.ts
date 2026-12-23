@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
+import * as vscode from "vscode"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 import type { MentionSegment } from "@roo-code/types"
@@ -145,6 +146,38 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		await webviewMessageHandler(providerAsClineProvider, message)
 
 		expect(provider.createTask).toHaveBeenCalledWith(text, [], undefined, expect.anything(), undefined)
+	})
+
+	describe("a start that fails", () => {
+		const start = () => webviewMessageHandler(providerAsClineProvider, { type: "newTask", text, segments })
+		const resetChat = { type: "invoke", invoke: "newChat" }
+
+		it("keeps the chat of an open task that is still running", async () => {
+			provider.createTask.mockRejectedValue(new Error("refused"))
+
+			await start()
+
+			expect(provider.postMessageToWebview).not.toHaveBeenCalledWith(resetChat)
+			expect(provider.postStateToWebview).toHaveBeenCalledOnce()
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("refused"))
+		})
+
+		it.each([
+			{ name: "no task was open", before: false },
+			{ name: "the open task was closed", before: true },
+		])("resets the chat when $name", async ({ before }) => {
+			let openTask = before ? currentTask : undefined
+			provider.getCurrentTask.mockImplementation(() => openTask)
+			provider.createTask.mockImplementation(async () => {
+				openTask = undefined
+				throw new Error("failed")
+			})
+
+			await start()
+
+			expect(provider.postMessageToWebview).toHaveBeenCalledWith(resetChat)
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledOnce()
+		})
 	})
 
 	it("authorizes nothing in an edited message", async () => {

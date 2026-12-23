@@ -114,18 +114,25 @@ describe("API - startNewTask routing", () => {
 		expect(editor.on).not.toHaveBeenCalled()
 	})
 
-	it("leaves the open task running when the organization's policy refuses the start", async () => {
-		const error = new Error("Refused by policy")
-		const configuration = { currentApiConfigName: "denied-profile" }
-		sidebar.assertConfigurationAllowed.mockRejectedValueOnce(error)
+	it.each([true, false])(
+		"touches no chat or editor when the policy refuses a start with newTab=%s",
+		async (newTab) => {
+			const error = new Error("Refused by policy")
+			const configuration = { currentApiConfigName: "denied-profile" }
+			sidebar.assertConfigurationAllowed.mockRejectedValueOnce(error)
 
-		await expect(api.startNewTask({ configuration, text: "blocked task" })).rejects.toBe(error)
+			await expect(api.startNewTask({ configuration, text: "blocked task", newTab })).rejects.toBe(error)
 
-		expect(sidebar.assertConfigurationAllowed).toHaveBeenCalledExactlyOnceWith(configuration)
-		expect(sidebar.evictCurrentTask).not.toHaveBeenCalled()
-		expect(sidebar.postMessageToWebview).not.toHaveBeenCalled()
-		expect(sidebar.createTask).not.toHaveBeenCalled()
-	})
+			expect(sidebar.assertConfigurationAllowed).toHaveBeenCalledExactlyOnceWith(configuration)
+			expect(vscode.commands.executeCommand).not.toHaveBeenCalled()
+			expect(providerFactory.createInNewTab).not.toHaveBeenCalled()
+			for (const provider of [sidebar, editor]) {
+				expect(provider.evictCurrentTask).not.toHaveBeenCalled()
+				expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+				expect(provider.createTask).not.toHaveBeenCalled()
+			}
+		},
+	)
 
 	it.each([true, false])("propagates task-creation failures without falling back with newTab=%s", async (newTab) => {
 		const target = newTab ? editor : sidebar
