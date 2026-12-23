@@ -243,6 +243,8 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			provider = this.sidebarProvider
 		}
 
+		// A refused start must leave the open task running.
+		await provider.assertConfigurationAllowed(configuration)
 		await provider.evictCurrentTask()
 		await provider.postStateToWebview()
 		await provider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
