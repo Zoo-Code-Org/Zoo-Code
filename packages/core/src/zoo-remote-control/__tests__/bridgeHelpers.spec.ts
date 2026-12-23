@@ -104,7 +104,10 @@ describe("bridgeHelpers", () => {
 			seq,
 			timestamp: seq,
 		})
-		const [one, two, three, four] = [1, 2, 3, 4].map((seq) => event(seq))
+		const one = event(1)
+		const two = event(2)
+		const three = event(3)
+		const four = event(4)
 
 		it.each([
 			{ max: 0, kept: [] },
@@ -122,13 +125,13 @@ describe("bridgeHelpers", () => {
 			const started = event(1, "task_active", "child")
 			const done = event(2, "task_completed", "child")
 			const active = event(3, "task_active")
-			const messages = [4, 5, 6].map((seq) => event(seq))
+			const newest = [event(5), event(6)]
+			const messages = [four, ...newest]
 
 			expect(requeueRemoteEventsKeepingNewest([started, done], [active, ...messages], 4)).toEqual([
 				done,
 				active,
-				messages[1],
-				messages[2],
+				...newest,
 			])
 			expect(requeueRemoteEventsKeepingNewest([started, done], [active, ...messages], 1)).toEqual([active])
 		})
