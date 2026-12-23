@@ -29,7 +29,6 @@ import {
 	type TaskProviderLike,
 	type TaskProviderEvents,
 	type GlobalState,
-	type ProviderName,
 	type ProviderSettings,
 	type RooCodeSettings,
 	type ProviderSettingsEntry,
@@ -3400,19 +3399,7 @@ export class ClineProvider
 		const stateValues = this.contextProxy.getValues()
 		const customModes = await this.customModesManager.getCustomModes()
 
-		// Determine apiProvider with the same logic as before, while filtering retired providers.
-		const apiProvider: ProviderName =
-			stateValues.apiProvider && !isRetiredProvider(stateValues.apiProvider)
-				? stateValues.apiProvider
-				: providerIdentifiers.anthropic
-
-		// Build the apiConfiguration object combining state values and secrets.
-		const providerSettings = this.contextProxy.getProviderSettings()
-
-		// Ensure apiProvider is set properly if not already in state
-		if (!providerSettings.apiProvider) {
-			providerSettings.apiProvider = apiProvider
-		}
+		const providerSettings = this.resolveProviderSettings(this.contextProxy.getValues())
 
 		let organizationAllowList = ORGANIZATION_ALLOW_ALL
 
@@ -4273,19 +4260,32 @@ export class ClineProvider
 		return this.recentTasksCache
 	}
 
+	/** The provider settings a task runs with when `values` are the saved settings. */
+	private resolveProviderSettings(values: RooCodeSettings): ProviderSettings {
+		const providerSettings = this.contextProxy.getProviderSettings(values)
+
+		if (!providerSettings.apiProvider) {
+			providerSettings.apiProvider =
+				values.apiProvider && !isRetiredProvider(values.apiProvider)
+					? values.apiProvider
+					: providerIdentifiers.anthropic
+		}
+
+		return providerSettings
+	}
+
 	/** Checks the settings a new task would get from `configuration`, before any of them are saved. */
-	private async assertConfigurationAllowed(
-		configuration: RooCodeSettings,
+	public async assertConfigurationAllowed(
+		configuration: RooCodeSettings = {},
 		handoffExecutionContext?: DelegatedChildContext,
 	): Promise<void> {
-		const { apiConfiguration, organizationAllowList } = await this.getState({ includeTaskHistory: false })
+		const { organizationAllowList } = await this.getState({ includeTaskHistory: false })
 		// A named profile is activated last and replaces every provider setting.
 		const requested = configuration.currentApiConfigName
 			? await this.providerSettingsManager.getProfile({ name: configuration.currentApiConfigName })
-			: { ...apiConfiguration, ...configuration }
+			: { ...this.contextProxy.getValues(), ...configuration }
 		const effective = getEffectiveTaskApiConfiguration(
-			// The default `getState` gives settings without a provider, such as the seeded default profile.
-			{ ...requested, apiProvider: requested.apiProvider || providerIdentifiers.anthropic },
+			this.resolveProviderSettings(requested),
 			handoffExecutionContext,
 		)
 
