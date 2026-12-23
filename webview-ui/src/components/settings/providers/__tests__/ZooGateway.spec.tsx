@@ -126,25 +126,6 @@ describe("ZooGateway component", () => {
 		})
 	})
 
-	it("replaces its own suggestion when a later catalog does not list it", () => {
-		const setApiConfigurationField = vi.fn()
-		const automaticModelIds = { current: {} }
-		const renderSettings = (zooGatewayModelId: string | undefined, modelIds: string[]) => (
-			<ZooGateway
-				automaticModelIds={automaticModelIds}
-				apiConfiguration={{ apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId }}
-				setApiConfigurationField={setApiConfigurationField}
-				routerModels={buildRouterModels(modelIds)}
-				organizationAllowList={baseProps.organizationAllowList}
-			/>
-		)
-		const { rerender } = render(renderSettings(undefined, ["vendor/first"]))
-		expect(setApiConfigurationField).toHaveBeenLastCalledWith("zooGatewayModelId", "vendor/first", true)
-
-		rerender(renderSettings("vendor/first", ["vendor/second"]))
-		expect(setApiConfigurationField).toHaveBeenLastCalledWith("zooGatewayModelId", "vendor/second", true)
-	})
-
 	it("does not overwrite a model id that is already valid for the catalog", async () => {
 		const setApiConfigurationField = vi.fn()
 		render(

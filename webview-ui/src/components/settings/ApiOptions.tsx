@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import React, { memo, useCallback, useEffect, useMemo, useState } from "react"
 import { convertHeadersToObject } from "./utils/headers"
 import { useDebounce } from "react-use"
 import { VSCodeLink, VSCodeTextField, VSCodeDropdown, VSCodeOption } from "@vscode/webview-ui-toolkit/react"
@@ -92,7 +92,6 @@ import {
 	MiniMax,
 	Mimo,
 } from "./providers"
-import type { AutomaticModelIds } from "./providers/ZooGateway"
 
 import { MODELS_BY_PROVIDER, PROVIDERS } from "./constants"
 import { inputEventTransform, noTransform } from "./transforms"
@@ -309,9 +308,6 @@ const ApiOptions = ({
 		setErrorMessage(apiValidationResult)
 	}, [apiConfiguration, t, routerModels, organizationAllowList, setErrorMessage, isRetiredSelectedProvider])
 
-	// Model IDs that initialization wrote. The user did not select them, so provider settings can replace them.
-	const automaticModelIds = useRef<AutomaticModelIds>({})
-
 	const onProviderChange = useCallback(
 		(value: ProviderName) => {
 			setApiConfigurationField("apiProvider", value)
@@ -334,7 +330,6 @@ const ApiOptions = ({
 
 				// 1) If nothing is set, initialize to the provider default.
 				if (!modelId) {
-					automaticModelIds.current[field] = defaultValue
 					setApiConfigurationField(field, defaultValue, false)
 					return
 				}
@@ -728,7 +723,6 @@ const ApiOptions = ({
 
 					{selectedProvider === providerIdentifiers.zooGateway && (
 						<ZooGateway
-							automaticModelIds={automaticModelIds}
 							apiConfiguration={apiConfiguration}
 							setApiConfigurationField={setApiConfigurationField}
 							routerModels={routerModels}
@@ -740,7 +734,6 @@ const ApiOptions = ({
 
 					{selectedProvider === providerIdentifiers.zooPass && (
 						<ZooPass
-							automaticModelIds={automaticModelIds}
 							apiConfiguration={apiConfiguration}
 							setApiConfigurationField={setApiConfigurationField}
 							routerModels={routerModels}
