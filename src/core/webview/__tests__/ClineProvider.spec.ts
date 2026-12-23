@@ -9686,9 +9686,78 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				return { task, original, update, sticky }
 			}
 
+			it.each([false, true])("validates custom modes before handoff (valid: %s)", async (valid) => {
+				const { task } = await setupIncumbent()
+				const mode = {
+					slug: valid ? "review-mode" : "",
+					name: "Review",
+					roleDefinition: "Review code",
+					groups: [],
+				}
+				const update = vi.spyOn(provider.customModesManager, "updateCustomMode").mockResolvedValue(undefined)
+				const eviction = vi.spyOn(provider, "evictCurrentTask")
+				const constructors = vi.mocked(Task).mock.calls.length
+				const creating = provider.createTask(
+					"replacement",
+					undefined,
+					undefined,
+					{ startTask: false },
+					{ customModes: [mode] },
+				)
+				if (valid) {
+					const replacement = await creating
+					expect(provider.getCurrentTask()).toBe(replacement)
+					expect(eviction).toHaveBeenCalledTimes(1)
+					expect(update).toHaveBeenCalledExactlyOnceWith(mode.slug, mode)
+				} else {
+					await expect(creating).rejects.toThrow("Slug")
+					expect(provider.getCurrentTask()).toBe(task)
+					expect(eviction).not.toHaveBeenCalled()
+					expect(update).not.toHaveBeenCalled()
+					expect(Task).toHaveBeenCalledTimes(constructors)
+				}
+			})
+
+			it.each(["eviction", "settings"] as const)("stops replacement when %s rejects", async (boundary) => {
+				const { task } = await setupIncumbent()
+				await provider.contextProxy.setValue("allowedCommands", ["old"])
+				const config = makeWorkspaceConfiguration({ allowedCommands: ["old"] })
+				vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+				const cause = new Error("handoff unavailable")
+				if (boundary === "eviction") vi.spyOn(provider, "evictCurrentTask").mockRejectedValueOnce(cause)
+				else {
+					const write = provider.setValues.bind(provider)
+					vi.spyOn(provider, "setValues").mockImplementation(async (values) => {
+						if ("allowedCommands" in values) throw cause
+						await write(values)
+					})
+				}
+				const constructors = vi.mocked(Task).mock.calls.length
+				await expect(
+					provider.createTask(
+						"replacement",
+						undefined,
+						undefined,
+						{ startTask: false },
+						{
+							currentApiConfigName: "selected",
+							allowedCommands: ["new"],
+						},
+					),
+				).rejects.toBe(cause)
+				expect(Task).toHaveBeenCalledTimes(constructors)
+				expect(config.update).not.toHaveBeenCalled()
+				expect(provider.contextProxy.getValue("allowedCommands")).toEqual(["old"])
+				expect(provider.getCurrentTask()).toBe(boundary === "eviction" ? task : undefined)
+			})
+
 			it("keeps replacement command policy out of live settings until eviction completes", async () => {
 				const { task } = await setupIncumbent()
 				await provider.contextProxy.setValues({
+					disabledTools: ["read_file"],
+					allowedMaxRequests: 5,
+					allowedMaxCost: 5,
+					enableCheckpoints: true,
 					autoApprovalEnabled: false,
 					alwaysAllowExecute: false,
 					allowedCommands: ["old"],
@@ -9722,6 +9791,11 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					{ startTask: false },
 					{
 						currentApiConfigName: "selected",
+						disabledTools: ["execute_command"],
+						allowedMaxRequests: 1,
+						allowedMaxCost: 1,
+						enableCheckpoints: false,
+						checkpointTimeout: 30,
 						autoApprovalEnabled: true,
 						alwaysAllowExecute: true,
 						allowedCommands: ["new"],
@@ -9733,6 +9807,9 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					await started
 					expect(provider.contextProxy.getValue("autoApprovalEnabled")).toBe(false)
 					expect(provider.contextProxy.getValue("alwaysAllowExecute")).toBe(false)
+					expect(provider.contextProxy.getValue("disabledTools")).toEqual(["read_file"])
+					expect(provider.contextProxy.getValue("allowedMaxRequests")).toBe(5)
+					expect(provider.contextProxy.getValue("allowedMaxCost")).toBe(5)
 					expect(provider.getCurrentTask()).toBe(task)
 					expect(provider.contextProxy.getValue("allowedCommands")).toEqual(["old"])
 					expect(provider.contextProxy.getValue("deniedCommands")).toEqual(["blocked"])
@@ -9742,6 +9819,10 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					release()
 					const replacement = await creating
 					expect(provider.getCurrentTask()).toBe(replacement)
+					expect(vi.mocked(Task).mock.calls.at(-1)?.[0]).toMatchObject({
+						enableCheckpoints: false,
+						checkpointTimeout: 30,
+					})
 					expect(provider.contextProxy.getValue("allowedCommands")).toEqual(["new"])
 				} finally {
 					release()

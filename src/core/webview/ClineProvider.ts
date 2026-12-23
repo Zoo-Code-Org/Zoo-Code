@@ -57,6 +57,7 @@ import {
 	type WebviewThemeFixture,
 	type WebviewDiagnosticsSnapshot,
 	type MarketplaceInstalledMetadata,
+	modeConfigSchema,
 	RooCodeEventName,
 	requestyDefaultModelId,
 	openRouterDefaultModelId,
@@ -4374,32 +4375,12 @@ export class ClineProvider
 			throw new Error("Invalid task ID")
 		}
 
-		const policyKeys = new Set<string>([
-			"autoApprovalEnabled",
-			"alwaysAllowReadOnly",
-			"alwaysAllowReadOnlyOutsideWorkspace",
-			"allowedReadFiles",
-			"alwaysAllowWrite",
-			"alwaysAllowWriteOutsideWorkspace",
-			"alwaysAllowWriteProtected",
-			"allowedWriteFiles",
-			"alwaysAllowMcp",
-			"alwaysAllowModeSwitch",
-			"alwaysAllowSubtasks",
-			"alwaysAllowExecute",
-			"alwaysAllowFollowupQuestions",
-			"followupAutoApproveTimeoutMs",
-			"destructiveCommandGuardEnabled",
-			"alwaysDenyUnapprovedCommands",
-			"allowedCommands",
-			"deniedCommands",
-			"commandExecutionTimeout",
-		])
+		for (const mode of configuration?.customModes ?? []) modeConfigSchema.parse(mode)
 
 		let requestedProfile: { name?: string; settings: ProviderSettings } | undefined
 		if (configuration) {
 			const setupConfiguration = Object.fromEntries(
-				Object.entries(configuration).filter(([key]) => !policyKeys.has(key)),
+				Object.entries(configuration).filter(([key]) => isActiveProviderKey(key)),
 			)
 			const { currentApiConfigName, ...settings } = setupConfiguration
 			// A name-only selection belongs to setProviderProfile, not an active-record patch.
@@ -4412,7 +4393,7 @@ export class ClineProvider
 			if (configuration.currentApiConfigName) {
 				await this.activateProviderProfile(
 					{ name: configuration.currentApiConfigName },
-					{ expectedCurrentTaskId: null },
+					{ expectedCurrentTaskId: null, persistModeConfig: false },
 				)
 				requestedProfile = {
 					name: this.contextProxy.getValue("currentApiConfigName"),
@@ -4420,26 +4401,9 @@ export class ClineProvider
 				}
 				requestedProfile.settings.apiProvider ??= providerIdentifiers.anthropic
 			}
-
-			// Register custom modes so the CustomModesManager knows about them.
-			// setValues writes to global state, but the manager overwrites that
-			// when it merges .roomodes + global settings on refresh.  Persisting
-			// via updateCustomMode ensures modes survive the merge cycle.
-			if (configuration.customModes?.length) {
-				for (const mode of configuration.customModes) {
-					await this.customModesManager.updateCustomMode(mode.slug, mode)
-				}
-			}
 		}
 
-		const {
-			apiConfiguration,
-			enableCheckpoints,
-			checkpointTimeout,
-			experiments,
-			organizationAllowList,
-			diffFuzzyThreshold,
-		} = await this.getState()
+		const { apiConfiguration, organizationAllowList, currentApiConfigName } = await this.getState()
 		if (
 			requestedProfile &&
 			(requestedProfile.name !== configuration.currentApiConfigName ||
@@ -4466,8 +4430,18 @@ export class ClineProvider
 
 		if (configuration) {
 			await this.setValues(
-				Object.fromEntries(Object.entries(configuration).filter(([key]) => policyKeys.has(key))),
+				Object.fromEntries(Object.entries(configuration).filter(([key]) => !isActiveProviderKey(key))),
 			)
+			// Register custom modes so the CustomModesManager knows about them.
+			// setValues writes to global state, but the manager overwrites that
+			// when it merges .roomodes + global settings on refresh.  Persisting
+			// via updateCustomMode ensures modes survive the merge cycle.
+			if (configuration.customModes?.length) {
+				for (const mode of configuration.customModes) {
+					await this.customModesManager.updateCustomMode(mode.slug, mode)
+				}
+			}
+
 			// Global target on purpose: these writes set the global layer only. A workspace layer still
 			// affects the task while the workspace-command-lists gate is on; the settings dialog splits the scopes.
 			const rejectCommandPolicy = (cause: unknown): never => {
@@ -4502,6 +4476,18 @@ export class ClineProvider
 			}
 		}
 
+		const {
+			enableCheckpoints,
+			checkpointTimeout,
+			experiments,
+			diffFuzzyThreshold,
+			organizationAllowList: launchOrganizationAllowList,
+		} = await this.getState()
+		// Settings writes can await a newer organization policy after handoff.
+		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, launchOrganizationAllowList)) {
+			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+		}
+
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -4526,7 +4512,7 @@ export class ClineProvider
 		})
 
 		// Keep the checked identity with its settings across the eviction await.
-		if (requestedProfile) task.setTaskApiConfigName(requestedProfile.name)
+		if (!options.handoffExecutionContext) task.setTaskApiConfigName(requestedProfile?.name ?? currentApiConfigName)
 
 		await this.addClineToStack(task)
 		if (options.startTask !== false) {
