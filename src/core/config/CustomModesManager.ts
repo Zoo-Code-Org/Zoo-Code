@@ -624,13 +624,25 @@ export class CustomModesManager {
 		let rulesDir = isGlobalMode ? path.join(baseDir, rulesFolder) : path.join(baseDir, ".roo", rulesFolder)
 		if (!isGlobalMode) {
 			const workspaceRoot = await fs.realpath(baseDir)
-			rulesDir = await fs.realpath(rulesDir)
+			try {
+				rulesDir = await fs.realpath(rulesDir)
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+				throw error
+			}
 			if (!isStrictDescendant(workspaceRoot, rulesDir)) {
 				throw new Error("Project mode rules are outside the workspace")
 			}
 		}
 
-		if (!(await fs.stat(rulesDir)).isDirectory()) {
+		let rulesDirStats: Awaited<ReturnType<typeof fs.stat>>
+		try {
+			rulesDirStats = await fs.stat(rulesDir)
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+			throw error
+		}
+		if (!rulesDirStats.isDirectory()) {
 			return
 		}
 
@@ -785,13 +797,8 @@ export class CustomModesManager {
 			}
 
 			const rulesFiles: RuleFile[] = []
-			try {
-				for await (const rule of this.readModeRules(baseDir, slug, isGlobalMode)) {
-					rulesFiles.push(rule)
-				}
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-				// A missing rules folder is an export without rules.
+			for await (const rule of this.readModeRules(baseDir, slug, isGlobalMode)) {
+				rulesFiles.push(rule)
 			}
 
 			// Create an export mode with rules files preserved
