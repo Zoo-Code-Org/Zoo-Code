@@ -6,7 +6,8 @@
 (* ProviderSecretGate models secret availability, not form pair selection.
    This model checks boundary values. Network and SDK behavior are contracts. *)
 (* Ratchet: one covered (snapshot), two added (empty URL and public properties),
-   two gaps (refresh call order and provider environment fallback). *)
+   three gaps (refresh order, provider fallback, and duplicate test imports).
+   The import gap came from the #3016 Claude review of current-main merge. *)
 (* Cost: about 25 minutes. Fixed config: 36 states pass. Five faults fail.
    Tests: 530 pass across five suites. The unfixed handler fails properties. *)
 (* Functions: requestRouterModels, handlerFor, flushModels, getModels. *)

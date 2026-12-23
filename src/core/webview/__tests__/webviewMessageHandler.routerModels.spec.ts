@@ -10,7 +10,6 @@ import {
 	RouterModelsMessageType,
 } from "@roo-code/types"
 
-import { buildApiHandler } from "../../../api"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 
