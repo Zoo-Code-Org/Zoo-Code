@@ -229,6 +229,18 @@ export const internationalZAiModels = {
 		description:
 			"GLM-5.3-FlashX is the ultra-fast variant of GLM-5.3-Flash with approximately 200 tokens/s inference, the same native multimodal input, 1M context window, 128k max output, and always-on reasoning with configurable effort (Low/High/Max).",
 	},
+	"glm-5.3-flashx-legal": {
+		...glm53FlashModelInfo,
+		// GLM-5.3-FlashX-Legal (GLM-Legal) is the legal-domain variant of
+		// GLM-5.3-FlashX. Like FlashX, it is on the international API line only;
+		// Z.ai does not list it on the Coding Plan or the mainland catalog yet.
+		inputPrice: 0.37,
+		outputPrice: 1.25,
+		cacheWritesPrice: 0,
+		cacheReadsPrice: 0.075,
+		description:
+			"GLM-5.3-FlashX-Legal is the legal-domain variant of GLM-5.3-FlashX, optimized for document understanding, legal reasoning, and task execution in legal research, contract review, and legal document drafting workflows.",
+	},
 	"glm-5.4": {
 		...glm53ModelInfo,
 		// GLM-5.4 accepts image, video, text, and file input.
@@ -602,7 +614,11 @@ export const zaiApiLineConfigs = {
 
 export function getZAiModels(apiLine: ZaiApiLine = "international_coding"): Record<string, ModelInfo> {
 	if (apiLine === "international_coding") {
-		return Object.fromEntries(Object.entries(internationalZAiModels).filter(([id]) => id !== "glm-5.3-flashx"))
+		return Object.fromEntries(
+			Object.entries(internationalZAiModels).filter(
+				([id]) => id !== "glm-5.3-flashx" && id !== "glm-5.3-flashx-legal",
+			),
+		)
 	}
 	const isChina = zaiApiLineConfigs[apiLine].isChina
 	const regionalModels = isChina ? mainlandZAiModels : internationalZAiModels
