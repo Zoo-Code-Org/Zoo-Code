@@ -4174,7 +4174,7 @@ describe("Cline", () => {
 				.mockImplementationOnce(async (_state, _model, collector) => {
 					collector?.push({ sourcePath: "/workspace/rules", code: "EACCES" })
 					if (state === "abort") setAbortLatch(task, true)
-					else task.abandoned = true
+					else task.requestAbort(true)
 					return "rebuilt prompt"
 				})
 			await expect(task.attemptApiRequest().next()).rejects.toThrow(/aborted during request construction/)
@@ -5031,7 +5031,7 @@ describe("Cline", () => {
 				{
 					label: "abandoned",
 					cancel: async (t: Task) => {
-						t.abandoned = true
+						t.requestAbort(true)
 					},
 				},
 			])("does not switch the mode after the task is cancelled ($label)", async ({ cancel }) => {
@@ -6483,7 +6483,6 @@ describe("Cline", () => {
 
 				// Test Case 1: Stream failure should NOT abort task
 				setAbortLatch(task, false)
-				task.abandoned = false
 
 				// Simulate the catch block behavior for stream failure
 				const streamFailureError = new Error("Stream failed mid-execution")
@@ -6899,7 +6898,7 @@ describe("Cline", () => {
 							const request = task.attemptApiRequest(0).next()
 							await building
 							if (flag === "abort") setAbortLatch(task, true)
-							else task[flag] = true
+							else task.requestAbort(true)
 							expect(createMessage).not.toHaveBeenCalled()
 							release()
 							await expect(request).rejects.toThrow("aborted during request construction")
@@ -8186,7 +8185,7 @@ describe("Cline", () => {
 			vi.spyOn(mockProvider, "getState").mockResolvedValue(providerStateWith())
 			vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
 			Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
-			task.abandoned = true
+			task.requestAbort(true)
 			// Only an unstarted prompt build attributes the skip to the entry
 			// checkpoint rather than one of the later cancellation checks.
 			const promptSpy = vi
