@@ -262,6 +262,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	public async shutdown(): Promise<void> {
 		if (this.disposed) return
 		this.lifecycleEpoch += 1
+		// Without consent, a profile change during the wait below cannot start the session again.
+		this.clearConsent()
 		await this.deactivate({ notifyOffline: true })
 		this.releaseResources()
 	}
