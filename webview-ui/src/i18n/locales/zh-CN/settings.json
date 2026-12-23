@@ -211,6 +211,7 @@
 		"qdrantUrlLabel": "Qdrant URL",
 		"qdrantApiKeyLabel": "Qdrant API 密钥",
 		"qdrantApiKeyPlaceholder": "输入你的 Qdrant API 密钥（可选）",
+		"qdrantKeyNeedsReentry": "已保存的 Qdrant 密钥与此 URL 不匹配。请输入新密钥，或清空该字段以使用不需要密钥的服务器。",
 		"setupConfigLabel": "设置",
 		"startIndexingButton": "开始",
 		"clearIndexDataButton": "清除索引",

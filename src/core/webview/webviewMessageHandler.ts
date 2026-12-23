@@ -3605,11 +3605,6 @@ export const webviewMessageHandler = async (
 				const scope = provider.getCurrentWorkspaceCodeIndexScope()
 				const qdrantDestinationChanged =
 					currentConfig.codebaseIndexQdrantUrl?.trim() !== settings.codebaseIndexQdrantUrl?.trim()
-				if (qdrantDestinationChanged) {
-					for (const manager of CodeIndexManagerRegistry.getAllInstances()) {
-						manager.stopIndexing()
-					}
-				}
 
 				// Save global state settings atomically
 				const globalStateConfig = {
@@ -3681,7 +3676,9 @@ export const webviewMessageHandler = async (
 							try {
 								await manager.handleSettingsChange()
 							} catch (error) {
-								provider.log(`Code index settings update failed: ${error instanceof Error ? error.message : String(error)}`)
+								provider.log(
+									`Code index settings update failed: ${error instanceof Error ? error.message : String(error)}`,
+								)
 							}
 						}
 					}
@@ -3820,7 +3817,8 @@ export const webviewMessageHandler = async (
 				qdrantCredential,
 				getGlobalState("codebaseIndexConfig")?.codebaseIndexQdrantUrl,
 			)
-			const hasSavedQdrantKey = !!qdrantCredential || !!(await provider.context.secrets.get("codeIndexQdrantApiKey"))
+			const hasSavedQdrantKey =
+				!!qdrantCredential || !!(await provider.context.secrets.get("codeIndexQdrantApiKey"))
 			const hasOpenAiCompatibleApiKey = !!(await provider.context.secrets.get(
 				"codebaseIndexOpenAiCompatibleApiKey",
 			))

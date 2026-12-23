@@ -491,6 +491,19 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			expect(manager["_searchService"]).toBeInstanceOf(CodeIndexSearchService)
 		})
 
+		it("aborts an old scan before replacing its client", async () => {
+			const stopIndexing = vi.fn()
+			// The old orchestrator double provides the stop method used before recreation.
+			manager["_orchestrator"] = { stopIndexing } as unknown as CodeIndexOrchestrator
+
+			await manager["_recreateServices"]()
+
+			expect(stopIndexing).toHaveBeenCalledOnce()
+			expect(stopIndexing.mock.invocationCallOrder[0]).toBeLessThan(
+				mockServiceFactoryInstance.createServices.mock.invocationCallOrder[0],
+			)
+		})
+
 		it("should handle embedder creation failure", async () => {
 			// Arrange
 			mockServiceFactoryInstance.createServices.mockImplementation(() => {
@@ -655,7 +668,7 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 				getValue: vi.fn(),
 				setValue: vi.fn(),
 				storeSecret: vi.fn(),
-				getSecret: vi.fn(),
+				getSecret: vi.fn((key: string) => (key === "codeIndexOpenAiKey" ? "embedder-key" : undefined)),
 				refreshSecrets: vi.fn().mockResolvedValue(undefined),
 				getGlobalState: vi.fn().mockReturnValue({
 					codebaseIndexEnabled: true,
@@ -866,6 +879,50 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 	})
 
 	describe("handleSettingsChange - disable toggle bug fix", () => {
+		it("shows the Qdrant key action when an upgrade loads a blocked credential", async () => {
+			manager["_configManager"] = {
+				loadConfiguration: vi.fn().mockResolvedValue({ requiresRestart: true }),
+				isFeatureConfigured: false,
+				isFeatureEnabled: true,
+				qdrantConfig: { url: undefined },
+			} as unknown as NonNullable<(typeof manager)["_configManager"]>
+			await manager.setWorkspaceEnabled(true)
+			const setSystemState = vi.spyOn(manager["_stateManager"], "setSystemState")
+			// The configuration manager is already supplied, so initialize does not read the proxy.
+			await manager.initialize({} as ContextProxy)
+
+			expect(setSystemState).toHaveBeenCalledWith(
+				"Standby",
+				"Check the Qdrant URL and key in Code Index settings",
+			)
+			expect(manager["_orchestrator"]).toBeUndefined()
+		})
+
+		it("resumes an active indexer after a Qdrant configuration restart", async () => {
+			const startIndexing = vi.fn().mockResolvedValue(undefined)
+			// The shared state-manager mock does not track state transitions.
+			Object.defineProperty(manager["_stateManager"], "state", { value: "Indexing", configurable: true })
+			manager["_configManager"] = {
+				loadConfiguration: vi.fn().mockResolvedValue({ requiresRestart: true }),
+				isFeatureConfigured: true,
+				isFeatureEnabled: true,
+			} as unknown as NonNullable<(typeof manager)["_configManager"]>
+			// The double prevents disk setup; this test checks the post-recreate start.
+			manager["_cacheManager"] = {} as unknown as NonNullable<(typeof manager)["_cacheManager"]>
+			manager["_recreateServices"] = vi.fn().mockImplementation(async () => {
+				// The new orchestrator provides only the start method used here.
+				manager["_orchestrator"] = { startIndexing } as unknown as CodeIndexOrchestrator
+			})
+			expect(manager["_stateManager"].state).toBe("Indexing")
+
+			await manager.handleSettingsChange()
+			await Promise.resolve()
+
+			expect(manager["_recreateServices"]).toHaveBeenCalledOnce()
+			expect(manager["_orchestrator"]).toBeDefined()
+			expect(startIndexing).toHaveBeenCalledOnce()
+		})
+
 		it("stops an active indexer when the saved credential no longer matches", async () => {
 			const stopIndexing = vi.fn()
 			// The double provides the stop method used by this settings path.
@@ -874,13 +931,16 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 				loadConfiguration: vi.fn().mockResolvedValue({ requiresRestart: true }),
 				isFeatureConfigured: false,
 				isFeatureEnabled: true,
-			} as unknown as NonNullable<typeof manager["_configManager"]>
+			} as unknown as NonNullable<(typeof manager)["_configManager"]>
 			const setSystemState = vi.spyOn(manager["_stateManager"], "setSystemState")
 
 			await manager.handleSettingsChange()
 
 			expect(stopIndexing).toHaveBeenCalledOnce()
-			expect(setSystemState).toHaveBeenCalledWith("Standby", "Code indexing settings need attention")
+			expect(setSystemState).toHaveBeenCalledWith(
+				"Standby",
+				"Check the Qdrant URL and key in Code Index settings",
+			)
 		})
 		it("should abort active indexing when feature is disabled", async () => {
 			const mockOrchestrator = {

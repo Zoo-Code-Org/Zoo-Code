@@ -3,8 +3,9 @@ import React from "react"
 import type { EmbedderProvider, ExtensionState } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types"
 
-import { fireEvent, renderWithExtensionState, screen } from "@/utils/test-utils"
+import { act, fireEvent, renderWithExtensionState, screen } from "@/utils/test-utils"
 import { useOpenRouterModelProviders } from "@src/components/ui/hooks/useOpenRouterModelProviders"
+import { vscode } from "@src/utils/vscode"
 
 import { CodeIndexPopover, createValidationSchema } from "../CodeIndexPopover"
 
@@ -226,5 +227,46 @@ describe("CodeIndexPopover OpenRouter provider lookup", () => {
 		fireEvent.click(screen.getByText("settings:codeIndex.saveSettings"))
 
 		expect(screen.getByText("settings:codeIndex.validation.geminiApiKeyRequired")).toBeInTheDocument()
+	})
+})
+
+describe("CodeIndexPopover Qdrant key preservation", () => {
+	it("omits a saved mismatched key from an ordinary settings save", () => {
+		const postMessage = vi.spyOn(vscode, "postMessage").mockImplementation(() => undefined)
+		try {
+			renderWithExtensionState(
+				<CodeIndexPopover indexingStatus={indexingStatus}>
+					<button>Open code index settings</button>
+				</CodeIndexPopover>,
+				{
+					state: {
+						codebaseIndexConfig: {
+							...baseSettings,
+							codebaseIndexEmbedderProvider: providerIdentifiers.ollama,
+							codebaseIndexEmbedderBaseUrl: "http://localhost:11434",
+						},
+					} as Partial<ExtensionState>,
+				},
+			)
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "codeIndexSecretStatus",
+							values: { hasQdrantApiKey: false, hasSavedQdrantKey: true },
+						},
+					}),
+				)
+			})
+			fireEvent.click(screen.getByText("settings:codeIndex.setupConfigLabel"))
+			fireEvent.input(screen.getByPlaceholderText("settings:codeIndex.qdrantUrlPlaceholder"), {
+				target: { value: "https://new.example" },
+			})
+			fireEvent.click(screen.getByRole("button", { name: /saveSettings/i }))
+			const save = postMessage.mock.calls.find(([message]) => message.type === "saveCodeIndexSettingsAtomic")
+			expect(save?.[0].codeIndexSettings).not.toHaveProperty("codeIndexQdrantApiKey")
+		} finally {
+			postMessage.mockRestore()
+		}
 	})
 })

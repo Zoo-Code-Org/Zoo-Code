@@ -222,6 +222,7 @@
 		"ollamaBaseUrlLabel": "Bazowy URL Ollama",
 		"qdrantApiKeyLabel": "Klucz API Qdrant",
 		"qdrantApiKeyPlaceholder": "Wprowadź swój klucz API Qdrant (opcjonalnie)",
+		"qdrantKeyNeedsReentry": "Zapisany klucz Qdrant nie pasuje do tego adresu URL. Wpisz nowy klucz lub wyczyść pole, aby używać serwera bez klucza.",
 		"setupConfigLabel": "Konfiguracja",
 		"ollamaUrlPlaceholder": "http://localhost:11434",
 		"openAiCompatibleBaseUrlPlaceholder": "https://api.example.com",

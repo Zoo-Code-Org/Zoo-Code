@@ -209,6 +209,7 @@ export const CodeIndexPopover: React.FC<CodeIndexPopoverProps> = ({
 
 	const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle")
 	const [saveError, setSaveError] = useState<string | null>(null)
+	const [hasSavedQdrantKey, setHasSavedQdrantKey] = useState(false)
 	const [qdrantKeyNeedsReentry, setQdrantKeyNeedsReentry] = useState(false)
 
 	// Check if semble is supported on the current platform
@@ -365,6 +366,7 @@ export const CodeIndexPopover: React.FC<CodeIndexPopoverProps> = ({
 			if (event.data.type === "codeIndexSecretStatus") {
 				// Update settings to show placeholders for existing secrets
 				const secretStatus = event.data.values
+				setHasSavedQdrantKey(!!secretStatus.hasSavedQdrantKey)
 				setQdrantKeyNeedsReentry(!!secretStatus.hasSavedQdrantKey && !secretStatus.hasQdrantApiKey)
 
 				// Update both current and initial settings based on what secrets exist
@@ -1508,6 +1510,15 @@ export const CodeIndexPopover: React.FC<CodeIndexPopoverProps> = ({
 														{formErrors.codeIndexQdrantApiKey}
 													</p>
 												)}
+												{(qdrantKeyNeedsReentry ||
+													(hasSavedQdrantKey &&
+														currentSettings.codebaseIndexQdrantUrl.trim() !==
+															initialSettings.codebaseIndexQdrantUrl.trim())) &&
+													currentSettings.codeIndexQdrantApiKey === SECRET_PLACEHOLDER && (
+														<p className="text-xs text-vscode-errorForeground mt-1 mb-0">
+															{t("settings:codeIndex.qdrantKeyNeedsReentry")}
+														</p>
+													)}
 											</div>
 										</>
 									)}
@@ -1695,12 +1706,6 @@ export const CodeIndexPopover: React.FC<CodeIndexPopoverProps> = ({
 										{t("settings:codeIndex.stopIndexingButton")}
 									</Button>
 								)}
-								{qdrantKeyNeedsReentry && currentSettings.codeIndexQdrantApiKey === SECRET_PLACEHOLDER && (
-									<p className="text-xs text-vscode-errorForeground mt-1 mb-0">
-										{t("settings:codeIndex.qdrantKeyNeedsReentry")}
-									</p>
-								)}
-
 								{currentSettings.codebaseIndexEnabled && indexingStatus.systemStatus === "Stopping" && (
 									<Button variant="destructive" disabled>
 										{t("settings:codeIndex.stoppingButton")}

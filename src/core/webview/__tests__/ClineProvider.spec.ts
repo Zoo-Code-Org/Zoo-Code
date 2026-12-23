@@ -7258,19 +7258,39 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 			},
 		})
 		expect(secretStorage.has("codeIndexQdrantCredential")).toBe(false)
+		secretStorage.set("codeIndexQdrantApiKey", "legacy-key")
+		await webviewMessageHandler(provider, { type: "requestCodeIndexSecretStatus" })
+		expect(provider.postMessageToWebview).toHaveBeenLastCalledWith({
+			type: "codeIndexSecretStatus",
+			values: expect.objectContaining({ hasQdrantApiKey: false, hasSavedQdrantKey: true }),
+		})
+		await webviewMessageHandler(provider, {
+			type: "saveCodeIndexSettingsAtomic",
+			codeIndexSettings: {
+				codebaseIndexEnabled: false,
+				codebaseIndexQdrantUrl: "https://other.example",
+				codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+				codebaseIndexEmbedderModelId: "text-embedding-3-small",
+			},
+		})
+		expect(secretStorage.get("codeIndexQdrantApiKey")).toBe("legacy-key")
 	})
-	it("stops all local workspaces before changing the Qdrant destination and refreshes each", async () => {
+	it.each([
+		{ change: "destination", url: "https://new.example", key: undefined },
+		{ change: "key only", url: "https://old.example", key: "new-key" },
+	])("refreshes every local workspace after a Qdrant $change change", async ({ url, key }) => {
 		const { CodeIndexManagerRegistry } = await import("../../../services/code-index/code-index-manager-registry")
 		const current = createIndexManager({ handleSettingsChange: vi.fn().mockResolvedValue(undefined) })
 		const other = createIndexManager({ handleSettingsChange: vi.fn().mockResolvedValue(undefined) })
 		const getAllInstances = vi
 			.spyOn(CodeIndexManagerRegistry, "getAllInstances")
 			.mockReturnValue([current, other] as unknown as ReturnType<typeof CodeIndexManagerRegistry.getAllInstances>)
-		const setValue = vi.fn().mockResolvedValue(undefined)
+		const storeSecret = vi.fn().mockResolvedValue(undefined)
 		const provider = createProvider({
 			contextProxy: {
 				getValue: vi.fn().mockReturnValue({ codebaseIndexQdrantUrl: "https://old.example" }),
-				setValue,
+				setValue: vi.fn().mockResolvedValue(undefined),
+				storeSecret,
 			},
 			getCurrentWorkspaceCodeIndexScope: vi.fn().mockReturnValue({ codeIndexManager: current }),
 		})
@@ -7280,16 +7300,20 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 				type: "saveCodeIndexSettingsAtomic",
 				codeIndexSettings: {
 					codebaseIndexEnabled: false,
-					codebaseIndexQdrantUrl: "https://new.example",
+					codebaseIndexQdrantUrl: url,
 					codebaseIndexEmbedderProvider: providerIdentifiers.openai,
 					codebaseIndexEmbedderModelId: "text-embedding-3-small",
+					codeIndexQdrantApiKey: key,
 				},
 			})
-			expect(current.stopIndexing).toHaveBeenCalledOnce()
-			expect(other.stopIndexing).toHaveBeenCalledOnce()
-			expect(current.stopIndexing.mock.invocationCallOrder[0]).toBeLessThan(setValue.mock.invocationCallOrder[0])
 			expect(other.handleSettingsChange).toHaveBeenCalledOnce()
 			expect(current.handleSettingsChange).toHaveBeenCalledOnce()
+			if (key) {
+				expect(storeSecret).toHaveBeenCalledWith(
+					"codeIndexQdrantCredential",
+					JSON.stringify({ url, apiKey: key }),
+				)
+			}
 		} finally {
 			getAllInstances.mockRestore()
 		}

@@ -157,6 +157,11 @@ export class CodeIndexManager {
 			this._stateManager.setSystemState("Standby", "Indexing not enabled for this workspace")
 			return { requiresRestart }
 		}
+		if (!this.isFeatureConfigured) {
+			this.stopIndexing()
+			this._stateManager.setSystemState("Standby", this.configurationAttentionMessage)
+			return { requiresRestart }
+		}
 
 		// 5. CacheManager Initialization
 		if (!this._cacheManager) {
@@ -354,9 +359,9 @@ export class CodeIndexManager {
 	 * Used by both initialize() and handleSettingsChange().
 	 */
 	private async _recreateServices(): Promise<void> {
-		// Stop watcher if it exists
+		// Abort an active scan before replacing its client and watcher.
 		if (this._orchestrator) {
-			this.stopWatcher()
+			this.stopIndexing()
 		}
 		// Dispose existing semble provider if switching away
 		if (this._sembleProvider) {
@@ -440,14 +445,16 @@ export class CodeIndexManager {
 		this._stateManager.setSystemState("Standby", "")
 	}
 
-	/**
-	 * Handle code index settings changes.
-	 * This method should be called when code index settings are updated
-	 * to ensure the CodeIndexConfigManager picks up the new configuration.
-	 * If the configuration changes require a restart, the service will be restarted.
-	 */
+	private get configurationAttentionMessage(): string {
+		return this._configManager?.qdrantConfig?.url
+			? "Code indexing settings need attention"
+			: "Check the Qdrant URL and key in Code Index settings"
+	}
+
+	/** Refresh the configuration, replace services when needed, and resume active indexing. */
 	public async handleSettingsChange(): Promise<void> {
 		if (this._configManager) {
+			const wasActive = this._stateManager.state === "Indexing" || this._stateManager.state === "Indexed"
 			const { requiresRestart } = await this._configManager.loadConfiguration()
 
 			const isFeatureEnabled = this.isFeatureEnabled
@@ -461,7 +468,7 @@ export class CodeIndexManager {
 			}
 			if (!isFeatureConfigured) {
 				this.stopIndexing()
-				this._stateManager.setSystemState("Standby", "Code indexing settings need attention")
+				this._stateManager.setSystemState("Standby", this.configurationAttentionMessage)
 				return
 			}
 
@@ -475,6 +482,9 @@ export class CodeIndexManager {
 
 					// Recreate services with new configuration
 					await this._recreateServices()
+					if (wasActive && this._orchestrator) {
+						this.startIndexingInBackground()
+					}
 				} catch (error) {
 					// Error state already set in _recreateServices
 					console.error("Failed to recreate services:", error)
