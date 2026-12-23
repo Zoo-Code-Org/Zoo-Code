@@ -459,8 +459,13 @@ export class CodeIndexManager {
 				this._stateManager.setSystemState("Standby", "Code indexing is disabled")
 				return
 			}
+			if (!isFeatureConfigured) {
+				this.stopIndexing()
+				this._stateManager.setSystemState("Standby", "Code indexing settings need attention")
+				return
+			}
 
-			if (requiresRestart && isFeatureEnabled && isFeatureConfigured) {
+			if (requiresRestart) {
 				try {
 					// Ensure cacheManager is initialized before recreating services
 					if (!this._cacheManager) {

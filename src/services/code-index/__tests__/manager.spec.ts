@@ -866,6 +866,22 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 	})
 
 	describe("handleSettingsChange - disable toggle bug fix", () => {
+		it("stops an active indexer when the saved credential no longer matches", async () => {
+			const stopIndexing = vi.fn()
+			// The double provides the stop method used by this settings path.
+			manager["_orchestrator"] = { stopIndexing } as unknown as CodeIndexOrchestrator
+			manager["_configManager"] = {
+				loadConfiguration: vi.fn().mockResolvedValue({ requiresRestart: true }),
+				isFeatureConfigured: false,
+				isFeatureEnabled: true,
+			} as unknown as NonNullable<typeof manager["_configManager"]>
+			const setSystemState = vi.spyOn(manager["_stateManager"], "setSystemState")
+
+			await manager.handleSettingsChange()
+
+			expect(stopIndexing).toHaveBeenCalledOnce()
+			expect(setSystemState).toHaveBeenCalledWith("Standby", "Code indexing settings need attention")
+		})
 		it("should abort active indexing when feature is disabled", async () => {
 			const mockOrchestrator = {
 				stopIndexing: vi.fn(),

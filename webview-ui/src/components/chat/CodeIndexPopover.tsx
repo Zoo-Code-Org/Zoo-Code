@@ -209,6 +209,7 @@ export const CodeIndexPopover: React.FC<CodeIndexPopoverProps> = ({
 
 	const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle")
 	const [saveError, setSaveError] = useState<string | null>(null)
+	const [qdrantKeyNeedsReentry, setQdrantKeyNeedsReentry] = useState(false)
 
 	// Check if semble is supported on the current platform
 	const SEMBLE_SUPPORTED_PLATFORMS = ["linux-x64", "linux-arm64", "darwin-arm64", "win32-x64"]
@@ -364,6 +365,7 @@ export const CodeIndexPopover: React.FC<CodeIndexPopoverProps> = ({
 			if (event.data.type === "codeIndexSecretStatus") {
 				// Update settings to show placeholders for existing secrets
 				const secretStatus = event.data.values
+				setQdrantKeyNeedsReentry(!!secretStatus.hasSavedQdrantKey && !secretStatus.hasQdrantApiKey)
 
 				// Update both current and initial settings based on what secrets exist
 				const updateWithSecrets = (prev: LocalCodeIndexSettings): LocalCodeIndexSettings => {
@@ -375,7 +377,7 @@ export const CodeIndexPopover: React.FC<CodeIndexPopoverProps> = ({
 						updated.codeIndexOpenAiKey = secretStatus.hasOpenAiKey ? SECRET_PLACEHOLDER : ""
 					}
 					if (!prev.codeIndexQdrantApiKey || prev.codeIndexQdrantApiKey === SECRET_PLACEHOLDER) {
-						updated.codeIndexQdrantApiKey = secretStatus.hasQdrantApiKey ? SECRET_PLACEHOLDER : ""
+						updated.codeIndexQdrantApiKey = secretStatus.hasSavedQdrantKey ? SECRET_PLACEHOLDER : ""
 					}
 					if (
 						!prev.codebaseIndexOpenAiCompatibleApiKey ||
@@ -1692,6 +1694,11 @@ export const CodeIndexPopover: React.FC<CodeIndexPopoverProps> = ({
 										onClick={() => vscode.postMessage({ type: "stopIndexing" })}>
 										{t("settings:codeIndex.stopIndexingButton")}
 									</Button>
+								)}
+								{qdrantKeyNeedsReentry && currentSettings.codeIndexQdrantApiKey === SECRET_PLACEHOLDER && (
+									<p className="text-xs text-vscode-errorForeground mt-1 mb-0">
+										{t("settings:codeIndex.qdrantKeyNeedsReentry")}
+									</p>
 								)}
 
 								{currentSettings.codebaseIndexEnabled && indexingStatus.systemStatus === "Stopping" && (

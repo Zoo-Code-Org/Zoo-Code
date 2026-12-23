@@ -3642,6 +3642,14 @@ export const webviewMessageHandler = async (
 				const currentConfig = getGlobalState("codebaseIndexConfig") || {}
 				const embedderProviderChanged =
 					currentConfig.codebaseIndexEmbedderProvider !== settings.codebaseIndexEmbedderProvider
+				const scope = provider.getCurrentWorkspaceCodeIndexScope()
+				const qdrantDestinationChanged =
+					currentConfig.codebaseIndexQdrantUrl?.trim() !== settings.codebaseIndexQdrantUrl?.trim()
+				if (qdrantDestinationChanged) {
+					for (const manager of CodeIndexManagerRegistry.getAllInstances()) {
+						manager.stopIndexing()
+					}
+				}
 
 				// Save global state settings atomically
 				const globalStateConfig = {
@@ -3706,6 +3714,18 @@ export const webviewMessageHandler = async (
 						settings.codebaseIndexOpenRouterApiKey,
 					)
 				}
+				if (qdrantDestinationChanged || settings.codeIndexQdrantApiKey !== undefined) {
+					const currentManager = scope?.codeIndexManager
+					for (const manager of CodeIndexManagerRegistry.getAllInstances()) {
+						if (manager !== currentManager) {
+							try {
+								await manager.handleSettingsChange()
+							} catch (error) {
+								provider.log(`Code index settings update failed: ${error instanceof Error ? error.message : String(error)}`)
+							}
+						}
+					}
+				}
 
 				// Send success response first - settings are saved regardless of validation
 				await provider.postMessageToWebview({
@@ -3718,7 +3738,6 @@ export const webviewMessageHandler = async (
 				await provider.postStateToWebview()
 
 				// Then handle validation and initialization for the current workspace
-				const scope = provider.getCurrentWorkspaceCodeIndexScope()
 				const currentCodeIndexManager = scope?.codeIndexManager
 				if (currentCodeIndexManager) {
 					// If embedder provider changed, perform proactive validation
@@ -3836,10 +3855,12 @@ export const webviewMessageHandler = async (
 		case "requestCodeIndexSecretStatus": {
 			// Check if secrets are set using the VSCode context directly for async access
 			const hasOpenAiKey = !!(await provider.context.secrets.get("codeIndexOpenAiKey"))
+			const qdrantCredential = await provider.context.secrets.get("codeIndexQdrantCredential")
 			const hasQdrantApiKey = !!readQdrantApiKey(
-				await provider.context.secrets.get("codeIndexQdrantCredential"),
+				qdrantCredential,
 				getGlobalState("codebaseIndexConfig")?.codebaseIndexQdrantUrl,
 			)
+			const hasSavedQdrantKey = !!qdrantCredential || !!(await provider.context.secrets.get("codeIndexQdrantApiKey"))
 			const hasOpenAiCompatibleApiKey = !!(await provider.context.secrets.get(
 				"codebaseIndexOpenAiCompatibleApiKey",
 			))
@@ -3855,6 +3876,7 @@ export const webviewMessageHandler = async (
 				values: {
 					hasOpenAiKey,
 					hasQdrantApiKey,
+					hasSavedQdrantKey,
 					hasOpenAiCompatibleApiKey,
 					hasGeminiApiKey,
 					hasMistralApiKey,
