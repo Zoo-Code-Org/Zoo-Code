@@ -11,9 +11,10 @@ import type { ProviderSettings, HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 import { TaskSupersededError } from "../../../utils/errors"
 
-type MockTask = Omit<Partial<Task>, "abortReason"> &
+type MockTask = Omit<Partial<Task>, "abandoned" | "abortReason"> &
 	Pick<Task, "taskId" | "instanceId"> & {
 		abortReason?: ClineApiReqCancelReason
+		abandoned?: boolean
 		parentTaskId?: string
 		rootTask?: { taskId: string }
 		parentTask?: { taskId: string }
