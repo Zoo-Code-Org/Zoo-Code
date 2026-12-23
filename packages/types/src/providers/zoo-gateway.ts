@@ -5,7 +5,7 @@ import { providerIdentifiers } from "../provider-identifiers.js"
 import { baseProviderSettingsShape, createModelIdAccessor, createProviderDefinition } from "./common.js"
 
 // Zoo Gateway uses the same model ID format as Vercel AI Gateway (provider/model-name)
-export const zooGatewayDefaultModelId = "anthropic/claude-sonnet-4"
+export const zooGatewayDefaultModelId = "anthropic/claude-sonnet-4.5"
 
 // Zoo Gateway serves the same models as Vercel AI Gateway, so prompt caching support is identical
 // We reuse VERCEL_AI_GATEWAY_PROMPT_CACHING_MODELS from vercel-ai-gateway.ts
@@ -21,8 +21,6 @@ export const zooGatewayDefaultModelInfo: ModelInfo = {
 	outputPrice: 15,
 	cacheWritesPrice: 3.75,
 	cacheReadsPrice: 0.3,
-	description:
-		"Claude Sonnet 4 significantly improves on Sonnet 3.7's industry-leading capabilities, excelling in coding with a state-of-the-art 72.7% on SWE-bench. The model balances performance and efficiency for internal and external use cases, with enhanced steerability for greater control over implementations.",
 }
 
 export const ZOO_GATEWAY_DEFAULT_TEMPERATURE = 0.7

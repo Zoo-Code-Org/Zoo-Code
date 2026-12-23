@@ -79,8 +79,15 @@ const ZooProviderSettings = ({
 	pickDefaultModelId,
 }: ZooProviderSettingsProps) => {
 	const { t } = useAppTranslation()
-	const { zooCodeIsAuthenticated, zooCodeUserEmail, zooCodeUserName, zooCodeBaseUrl, uriScheme, deviceName } =
-		useExtensionState()
+	const {
+		apiConfiguration: savedApiConfiguration,
+		zooCodeIsAuthenticated,
+		zooCodeUserEmail,
+		zooCodeUserName,
+		zooCodeBaseUrl,
+		uriScheme,
+		deviceName,
+	} = useExtensionState()
 
 	const authUrl = getZooCodeAuthUrl(uriScheme, zooCodeBaseUrl, deviceName)
 	const resolvedDashboardBase = zooCodeBaseUrl?.replace(/\/$/, "") || "https://www.zoocode.dev"
@@ -89,23 +96,32 @@ const ZooProviderSettings = ({
 	const modelIds = useMemo(() => Object.keys(zooModels), [zooModels])
 	const resolvedDefaultModelId = useMemo(() => pickDefaultModelId(modelIds), [modelIds, pickDefaultModelId])
 	const currentModelId = apiConfiguration[modelIdKey]
+	// The welcome view writes its draft to the extension state, so nothing there is a saved ID.
+	const savedModelId = simplifySettings ? undefined : savedApiConfiguration?.[modelIdKey]
 
 	useEffect(() => {
 		if (modelIds.length === 0) {
 			return
 		}
 
-		if (!currentModelId || !modelIds.includes(currentModelId)) {
+		const runtimeDefault =
+			provider === providerIdentifiers.zooGateway ? zooGatewayDefaultModelId : zooPassDefaultModelId
+		// A provider change writes the runtime default before the catalog loads. Until the user saves
+		// that default, the catalog can replace it.
+		const isUnsavedDefault = currentModelId === runtimeDefault && currentModelId !== savedModelId
+		// Requests send the configured ID, even when the model is not available. Zoo Gateway
+		// settings keep that ID, so the user can see which model to change.
+		const replacesUnavailableModel = provider === providerIdentifiers.zooPass || isUnsavedDefault
+
+		if (!currentModelId || (replacesUnavailableModel && !modelIds.includes(currentModelId))) {
 			// Offer Save when the displayed default differs from the runtime's default.
-			const runtimeDefault =
-				provider === providerIdentifiers.zooGateway ? zooGatewayDefaultModelId : zooPassDefaultModelId
 			setApiConfigurationField(
 				modelIdKey,
 				resolvedDefaultModelId,
-				!currentModelId && resolvedDefaultModelId !== runtimeDefault,
+				(!currentModelId || isUnsavedDefault) && resolvedDefaultModelId !== runtimeDefault,
 			)
 		}
-	}, [currentModelId, modelIdKey, modelIds, provider, resolvedDefaultModelId, setApiConfigurationField])
+	}, [currentModelId, modelIdKey, modelIds, provider, resolvedDefaultModelId, savedModelId, setApiConfigurationField])
 
 	return (
 		<>
