@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process"
 import JSZip from "jszip"
 import ExcelJS from "exceljs"
 import mammoth from "mammoth"
@@ -175,6 +176,36 @@ it("uses JSZip's ZIP64 locator interpretation before counting raw entries", asyn
 	])
 	expect(Object.keys((await JSZip.loadAsync(archive)).files)).toHaveLength(1)
 	await expect(checkOfficeArchive(archive)).rejects.toThrow("more than 2048 entries")
+})
+
+it("rejects a ZIP64 extra field with a negative length without hanging", () => {
+	const zip64End = Buffer.alloc(62)
+	zip64End.writeUInt32LE(0x06064b50, 0)
+	zip64End.writeBigUInt64LE(50n, 4)
+	zip64End.writeUInt16LE(45, 12)
+	zip64End.writeUInt16LE(45, 14)
+	zip64End.writeUInt32LE(0xfffffffa, 58)
+	const locator = Buffer.alloc(20)
+	locator.writeUInt32LE(0x07064b50, 0)
+	locator.writeUInt32LE(1, 16)
+	const end = Buffer.alloc(22)
+	end.writeUInt32LE(0x06054b50, 0)
+	end.writeUInt16LE(0xffff, 8)
+	end.writeUInt16LE(0xffff, 10)
+	end.writeUInt32LE(0xffffffff, 12)
+	end.writeUInt32LE(0xffffffff, 16)
+	const archive = Buffer.concat([zip64End, locator, end])
+	const code = `import { checkOfficeArchive } from "./integrations/misc/check-office-archive.ts";
+		try { await checkOfficeArchive(Buffer.from("${archive.toString("base64")}", "base64")); process.exitCode = 1; }
+		catch (error) { if (error.message === "Office archive has an invalid ZIP directory.") console.log("rejected"); else throw error; }`
+	const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], {
+		cwd: process.cwd(),
+		encoding: "utf8",
+		timeout: 4000,
+	})
+	expect(result.error).toBeUndefined()
+	expect(result.status).toBe(0)
+	expect(result.stdout).toContain("rejected")
 })
 
 it("accepts a 32 MiB ZIP input and rejects one byte more", async () => {

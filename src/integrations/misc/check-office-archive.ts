@@ -18,6 +18,13 @@ function checkRawEntries(source: Buffer): void {
 		return Array.prototype.push.apply(directory.files, files)
 	}
 	directory.prepareReader(source)
+	// Pinned JSZip can loop forever when a ZIP64 extra field has a negative
+	// length. Reject it before the reader can move backward.
+	const readData = directory.reader.readData.bind(directory.reader)
+	directory.reader.readData = (size) => {
+		if (size < 0) throw new Error("Office archive has an invalid ZIP directory.")
+		return readData(size)
+	}
 	directory.readEndOfCentral()
 	directory.readCentralDir()
 }
