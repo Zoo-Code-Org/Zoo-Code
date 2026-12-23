@@ -16,6 +16,7 @@ import {
 	chunkRemoteEvents,
 	workspaceNicknameFromFsPath,
 } from "../bridgeHelpers.js"
+import type { ZooRemoteEvent } from "../types.js"
 
 describe("bridgeHelpers", () => {
 	it("keeps valid commands when one entry in the batch is invalid", () => {
@@ -48,11 +49,12 @@ describe("bridgeHelpers", () => {
 	it("acks overflow past the batch limit as failed instead of running it late", () => {
 		const commands = Array.from({ length: 27 }, (_, i) => ({
 			commandId: `c${i}`,
-			type: "start_task",
-			payload: { text: "go" },
+			...(i % 2
+				? { type: "switch_mode", payload: { mode: `mode-${i}` } }
+				: { type: "start_task", payload: { text: `go ${i}` } }),
 		}))
 		const batch = partitionRemoteCommands({ commands: [...commands, { commandId: "", type: "nope" }] })
-		expect(batch?.commands.map((c) => c.commandId)).toEqual(Array.from({ length: 25 }, (_, i) => `c${i}`))
+		expect(batch?.commands).toEqual(commands.slice(0, 25))
 		expect(batch?.invalidCommandIds).toEqual(["c25", "c26"])
 	})
 
@@ -95,19 +97,41 @@ describe("bridgeHelpers", () => {
 		expect(resolveRemoteMessageAction(undefined, false)).toBe("created")
 	})
 
-	it("requeues failed events and keeps the newest under the cap", () => {
-		expect(requeueRemoteEventsKeepingNewest([1, 2], [3, 4], 3)).toEqual([2, 3, 4])
-	})
+	describe("requeueRemoteEventsKeepingNewest", () => {
+		const event = (seq: number, type: ZooRemoteEvent["type"] = "message", taskId = "t1"): ZooRemoteEvent => ({
+			type,
+			taskId,
+			seq,
+			timestamp: seq,
+		})
+		const [one, two, three, four] = [1, 2, 3, 4].map((seq) => event(seq))
 
-	it.each([
-		{ max: 0, kept: [] },
-		{ max: -1, kept: [] },
-		{ max: 0.5, kept: [] },
-		{ max: 1, kept: [4] },
-		{ max: 4, kept: [1, 2, 3, 4] },
-		{ max: 9, kept: [1, 2, 3, 4] },
-	])("never keeps more than $max re-queued events", ({ max, kept }) => {
-		expect(requeueRemoteEventsKeepingNewest([1, 2], [3, 4], max)).toEqual(kept)
+		it.each([
+			{ max: 0, kept: [] },
+			{ max: -1, kept: [] },
+			{ max: 0.5, kept: [] },
+			{ max: 1, kept: [four] },
+			{ max: 3, kept: [two, three, four] },
+			{ max: 4, kept: [one, two, three, four] },
+			{ max: 9, kept: [one, two, three, four] },
+		])("keeps the newest $max events, the failed ones first", ({ max, kept }) => {
+			expect(requeueRemoteEventsKeepingNewest([one, two], [three, four], max)).toEqual(kept)
+		})
+
+		it("keeps the last status of each task when newer messages push the rest out", () => {
+			const started = event(1, "task_active", "child")
+			const done = event(2, "task_completed", "child")
+			const active = event(3, "task_active")
+			const messages = [4, 5, 6].map((seq) => event(seq))
+
+			expect(requeueRemoteEventsKeepingNewest([started, done], [active, ...messages], 4)).toEqual([
+				done,
+				active,
+				messages[1],
+				messages[2],
+			])
+			expect(requeueRemoteEventsKeepingNewest([started, done], [active, ...messages], 1)).toEqual([active])
+		})
 	})
 
 	it("reports a command with an unsupported payload field as invalid instead of dropping the field", () => {
