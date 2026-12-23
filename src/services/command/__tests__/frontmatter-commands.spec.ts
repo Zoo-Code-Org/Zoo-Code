@@ -217,10 +217,11 @@ description: Global setup command
 Global setup instructions.`
 
 			mockFs.stat = vi.fn().mockResolvedValue({ isFile: () => true })
-			mockFs.readFile = vi
+			mockFs.realpath = vi
 				.fn()
-				.mockRejectedValueOnce(new Error("File not found")) // Project command doesn't exist
-				.mockResolvedValueOnce(globalCommandContent) // Global command exists
+				.mockRejectedValueOnce(new Error("File not found")) // Project entry does not exist.
+				.mockImplementation(async (filePath: Parameters<typeof fs.realpath>[0]) => String(filePath))
+			mockFs.readFile = vi.fn().mockResolvedValue(globalCommandContent)
 
 			const result = await getCommand("/test/cwd", "setup")
 

@@ -1,4 +1,5 @@
 import fs from "fs/promises"
+import path from "path"
 
 import { getCommand, getCommands } from "../commands"
 
@@ -38,7 +39,7 @@ description: Symlinked command
 
 			expect(result?.content).toContain("Symlinked Command Content")
 			expect(result?.description).toBe("Symlinked command")
-			expect(result?.filePath).toBe("/test/cwd/.roo/commands/setup.md")
+			expect(result?.filePath).toBe(path.join("/test/cwd", ".roo", "commands", "setup.md"))
 			expect(mockFs.readFile).toHaveBeenCalledExactlyOnceWith(target, "utf-8")
 		})
 
