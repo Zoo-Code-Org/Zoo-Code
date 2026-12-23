@@ -41,7 +41,9 @@ go—and, importantly, where they don't.
   starts, images in it and the model's reasoning. While the session is on, Zoo
   Code also sends your workspace folder's name, your editor's name, the extension
   version, the current model, and the names and descriptions of your modes, so the
-  dashboard can show them. Ending the remote session stops further uploads.
+  dashboard can show them. Ending the remote session stops further uploads, after
+  one last notice that this window is offline. That notice repeats your workspace
+  folder's name, your editor's name and the extension version.
 - **API Keys & Credentials**: If you enter an API key (e.g., to connect an AI
   model), it is stored locally on your device and never sent to us or any third
   party, except the provider you have chosen.

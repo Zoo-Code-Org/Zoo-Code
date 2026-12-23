@@ -543,12 +543,49 @@ describe("TaskHeader", () => {
 		const openRemoteSession = () => fireEvent.click(remoteButton()!)
 		const popover = () => screen.getByTestId("remote-session-popover")
 		const sent = (type: string) => mockPostMessage.mock.calls.filter(([message]) => message.type === type)
-		const reportStarted = (success: boolean) =>
+		const reportStarted = (success: boolean, text = "test-task-id") =>
 			act(() => {
 				window.dispatchEvent(
-					new MessageEvent("message", { data: { type: "remoteControlSessionStarted", success } }),
+					new MessageEvent("message", { data: { type: "remoteControlSessionStarted", success, text } }),
 				)
 			})
+
+		it("ignores a late reply for a task the user has left while another start is pending", () => {
+			const view = renderTaskHeader()
+			openRemoteSession()
+			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
+
+			mockExtensionState.currentTaskItem = { id: "second-task" }
+			view.rerender(<TaskHeader {...defaultProps} tokensIn={101} />)
+			// The second task has its own start; it is not shown as starting because of the first one.
+			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
+
+			reportStarted(true)
+			expect(sent("openExternal")).toHaveLength(0)
+			expect(screen.getByText("chat:task.steerRemotelyStarting")).toBeDisabled()
+
+			reportStarted(true, "second-task")
+			expect(sent("openExternal")).toHaveLength(1)
+			expect(screen.queryByTestId("remote-session-popover")).not.toBeInTheDocument()
+		})
+
+		it("announces when the connection drops and when it comes back, with the popover closed", () => {
+			const view = renderTaskHeader()
+			const announced = () => screen.getByRole("status").textContent
+			expect(announced()).toBe("")
+
+			mockExtensionState.remoteControlEnabled = true
+			const said = [true, false, true].map((available, index) => {
+				mockExtensionState.remoteControlAvailable = available
+				view.rerender(<TaskHeader {...defaultProps} tokensIn={101 + index} />)
+				return announced()
+			})
+			expect(said).toEqual([
+				"chat:task.steerRemotelyActive",
+				"chat:task.steerRemotelyReconnecting",
+				"chat:task.steerRemotelyActive",
+			])
+		})
 
 		it("shares nothing until the notice has been shown and sharing is started from it", () => {
 			mockExtensionState.zooCodeBaseUrl = "https://www.zoocode.dev"

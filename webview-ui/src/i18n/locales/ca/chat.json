@@ -17,7 +17,7 @@
 		"backToParentTask": "Tasca principal",
 		"waitingOnSubtask": "Esperant subtasca",
 		"steerRemotely": "Segueix aquesta tasca a Zoo",
-		"steerRemotelyHint": "Envia la conversa d'aquesta tasca, incloses les subtasques que iniciï, el contingut dels fitxers i la sortida de les ordres al teu compte de Zoo. Zoo conserva aquesta transcripció durant 7 dies perquè puguis seguir la tasca des del tauler.",
+		"steerRemotelyHint": "Envia la conversa d'aquesta tasca, incloses les subtasques que iniciï, el contingut dels fitxers i la sortida de les ordres al teu compte de Zoo. Zoo conserva aquesta transcripció durant 7 dies perquè puguis seguir la tasca des del tauler. També envia el nom de la carpeta de l'espai de treball, l'editor, la versió de l'extensió, el model i els modes.",
 		"steerRemotelyStart": "Comença a compartir",
 		"steerRemotelyStarting": "Iniciant…",
 		"steerRemotelyNeedsGatewayTitle": "Les sessions remotes necessiten Zoo Gateway",

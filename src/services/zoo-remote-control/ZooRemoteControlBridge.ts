@@ -156,7 +156,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.now = deps.now ?? (() => Date.now())
 		this.serverWait = new ZooRemoteServerWait(this.now, this.log)
 		// sessionId is per window. A shared globalState id lets a second window ack the first window's commands.
-		this.instanceId = generateZooRemoteInstanceId(this.now(), vscode.env.sessionId)
+		// The suffix is new after an extension host restart, which keeps the sessionId but forgets which commands already ran.
+		this.instanceId = `${generateZooRemoteInstanceId(this.now(), vscode.env.sessionId)}-${Math.random().toString(36).slice(2, 10)}`
 		this.client =
 			deps.client ??
 			new ZooRemoteControlClient({
@@ -219,11 +220,13 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	/** Shows the current state in the chat. A failed refresh must not change the result of the action before it. */
-	private async refreshChat(): Promise<void> {
+	private async refreshChat(): Promise<boolean> {
 		try {
 			await this.provider.postStateToWebview()
+			return true
 		} catch (error) {
 			this.log(`[ZooRemoteControl] chat refresh failed: ${error}`)
+			return false
 		}
 	}
 
@@ -335,6 +338,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private async syncActiveState(): Promise<void> {
+		// Before waiting: the user can switch back meanwhile, and that must not revive the ended session.
+		this.dropStaleConsent()
 		let release!: () => void
 		const gate = new Promise<void>((resolve) => (release = resolve))
 		const previous = this.syncChain
@@ -351,7 +356,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (this.disposed) return
 
 		try {
-			this.dropStaleConsent()
 			const eligible = this.evaluateEligible()
 			if (eligible && !this.active) {
 				await this.activate()
@@ -511,7 +515,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (this.lastPostedAvailability === available) return
 		this.lastPostedAvailability = available
 		setZooRemoteControlAvailable(available)
-		void this.refreshChat()
+		void this.refreshChat().then((shown) => {
+			// The next server result tries again, so the chat does not keep showing the old state.
+			if (!shown) this.lastPostedAvailability = undefined
+		})
 	}
 
 	private canCallServer(): boolean {
@@ -528,8 +535,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 		const epoch = this.lifecycleEpoch
 		const picker = online ? await this.readPickerState() : {}
-		// The session can end, or the user sign out or leave Zoo Gateway, while the picker is read.
-		if (online && (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible())) return
+		// The session can end, the user sign out or leave Zoo Gateway, or a request fail, while the picker is read.
+		if (online && (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible() || !this.canCallServer())) return
 		// Nickname only — never send an absolute disk path (home dir / username fingerprint).
 		const workspacePath = workspaceNicknameFromFsPath(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)
 		const currentTaskId = this.provider.getCurrentTask()?.taskId
@@ -563,6 +570,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}> {
 		try {
 			const state = await this.provider.getState()
+			// A shared task can run on another profile than the selected one, and the chat box shows the task's.
+			const task = this.provider.getCurrentTask()
+			const configuration =
+				(this.acceptsTaskContent(task?.taskId) && task?.apiConfiguration) || state.apiConfiguration
 			const fits = (slug: string | undefined) => slug !== undefined && slug.length <= PRESENCE_LIMITS.slug
 			return {
 				mode: fits(state.mode) ? state.mode : undefined,
@@ -576,7 +587,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 							? { description: mode.description.slice(0, PRESENCE_LIMITS.description) }
 							: {}),
 					})),
-				modelId: state.apiConfiguration?.zooGatewayModelId,
+				modelId: configuration?.zooGatewayModelId,
 			}
 		} catch {
 			return {}

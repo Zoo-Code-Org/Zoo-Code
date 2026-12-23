@@ -209,7 +209,7 @@ describe("ZooRemoteControlBridge", () => {
 		expect(bridge.isActive()).toBe(true)
 		expect(client.postPresence).toHaveBeenCalledWith(
 			expect.objectContaining({
-				instanceId: "test-session-id",
+				instanceId: expect.stringContaining("test-session-id"),
 				apiProvider: providerIdentifiers.zooGateway,
 				online: true,
 				workspacePath: "project",
@@ -388,7 +388,7 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(100)
 
 		expect(client.postEvents).toHaveBeenCalledWith(
-			"test-session-id",
+			expect.stringContaining("test-session-id"),
 			expect.arrayContaining([
 				expect.objectContaining({
 					type: "message",
@@ -433,7 +433,7 @@ describe("ZooRemoteControlBridge", () => {
 		})
 		await vi.advanceTimersByTimeAsync(100)
 		expect(client.postEvents).toHaveBeenCalledWith(
-			"test-session-id",
+			expect.stringContaining("test-session-id"),
 			expect.arrayContaining([
 				expect.objectContaining({ taskId: "task-1", message: expect.objectContaining({ text: "kept" }) }),
 			]),
@@ -586,7 +586,7 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(100)
 
 		expect(client.postEvents).toHaveBeenCalledWith(
-			"test-session-id",
+			expect.stringContaining("test-session-id"),
 			expect.arrayContaining([
 				expect.objectContaining({ type: "task_interactive", taskId: "task-1" }),
 				expect.objectContaining({ type: "task_idle", taskId: "task-1" }),
@@ -614,7 +614,7 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(200)
 
 		expect(client.postEvents).toHaveBeenCalledWith(
-			"test-session-id",
+			expect.stringContaining("test-session-id"),
 			expect.arrayContaining([expect.objectContaining({ type: "task_idle", taskId: "task-1" })]),
 		)
 		bridge.dispose()
@@ -661,7 +661,7 @@ describe("ZooRemoteControlBridge", () => {
 
 		expect(client.postSnapshot).toHaveBeenCalledWith(
 			expect.objectContaining({
-				instanceId: "test-session-id",
+				instanceId: expect.stringContaining("test-session-id"),
 				taskId: "task-snap",
 				mode: "code",
 				messages: expect.arrayContaining([expect.objectContaining({ text: "hello" })]),
@@ -682,7 +682,7 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(100)
 
 		expect(client.postEvents).toHaveBeenCalledWith(
-			"test-session-id",
+			expect.stringContaining("test-session-id"),
 			expect.arrayContaining([
 				expect.objectContaining({
 					type: "message",
@@ -711,7 +711,7 @@ describe("ZooRemoteControlBridge", () => {
 
 		await vi.advanceTimersByTimeAsync(100)
 		expect(client.postEvents).toHaveBeenCalledTimes(1)
-		expect(client.postEvents).toHaveBeenCalledWith("test-session-id", [
+		expect(client.postEvents).toHaveBeenCalledWith(expect.stringContaining("test-session-id"), [
 			expect.objectContaining({
 				type: "message",
 				taskId: "task-1",
@@ -798,9 +798,18 @@ describe("ZooRemoteControlBridge", () => {
 
 		const bridge = createBridge()
 		await vi.advanceTimersByTimeAsync(0)
-		expect(bridge.getInstanceId()).toBe("test-session-id")
-		expect(client.postPresence).toHaveBeenCalledWith(expect.objectContaining({ instanceId: "test-session-id" }))
+		expect(bridge.getInstanceId()).toMatch(/^test-session-id-/)
+		expect(client.postPresence).toHaveBeenCalledWith(
+			expect.objectContaining({ instanceId: expect.stringContaining("test-session-id") }),
+		)
 		bridge.dispose()
+	})
+
+	it("is a new instance after an extension host restart, which forgets the commands already run", () => {
+		const [first, second] = [createBridge(), createBridge()]
+		expect(first.getInstanceId()).not.toBe(second.getInstanceId())
+		first.dispose()
+		second.dispose()
 	})
 
 	it("numbers events from the clock so a stored snapshot cannot outrank them", async () => {
@@ -999,6 +1008,47 @@ describe("ZooRemoteControlBridge", () => {
 			bridge.dispose()
 		})
 
+		it("ends the session when the profile leaves Zoo Gateway and comes straight back during a sync", async () => {
+			useLiveTask({ taskId: "task-1" })
+			const bridge = await activateEligibleBridge()
+			let finishSync!: (result: { ok: boolean; status: number }) => void
+			client.postPresence.mockReturnValueOnce(new Promise((resolve) => (finishSync = resolve)))
+			provider.emit(RooCodeEventName.ProviderProfileChanged)
+			await vi.advanceTimersByTimeAsync(0)
+
+			for (const apiProvider of [providerIdentifiers.openrouter, providerIdentifiers.zooGateway]) {
+				provider.contextProxy.getProviderSettings.mockReturnValue({ apiProvider })
+				provider.emit(RooCodeEventName.ProviderProfileChanged)
+			}
+			finishSync({ ok: true, status: 200 })
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(isZooRemoteControlTaskConsented("task-1")).toBe(false)
+			expect(bridge.isActive()).toBe(false)
+			bridge.dispose()
+		})
+
+		it("posts no presence when requests start to wait while the picker state is read", async () => {
+			let releaseState!: (state: unknown) => void
+			const bridge = await activateEligibleBridge()
+			Object.assign(provider, {
+				getState: vi.fn(() => new Promise((resolve) => (releaseState = resolve))),
+			})
+			client.postPresence.mockClear()
+			provider.emit(RooCodeEventName.ProviderProfileChanged)
+			await vi.advanceTimersByTimeAsync(0)
+
+			client.postEvents.mockResolvedValue({ ok: false, status: 503 })
+			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			await vi.advanceTimersByTimeAsync(100)
+			expect(client.postEvents).toHaveBeenCalled()
+			releaseState({ mode: "code", customModes: [], apiConfiguration: {} })
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(client.postPresence).not.toHaveBeenCalled()
+			bridge.dispose()
+		})
+
 		it("posts no online presence when the session ends while the picker state is read", async () => {
 			let releaseState!: (state: unknown) => void
 			const bridge = await activateEligibleBridge()
@@ -1146,6 +1196,43 @@ describe("ZooRemoteControlBridge", () => {
 		provider.emit(RooCodeEventName.ModeChanged, "ask")
 		await vi.advanceTimersByTimeAsync(0)
 		expect(client.postPresence.mock.calls.map(([body]) => body.mode)).toEqual(["ask"])
+		bridge.dispose()
+	})
+
+	it.each([
+		["the shared task's own model", "task-1", "model-of-task"],
+		["the selected model while another task is open", "task-2", "model-of-profile"],
+	])("tells the dashboard %s", async (_name, open, expected) => {
+		useLiveTask({ taskId: "task-1" })
+		const bridge = await activateEligibleBridge()
+		Object.assign(provider, {
+			getState: vi.fn(async () => ({
+				mode: "code",
+				customModes: [],
+				apiConfiguration: { zooGatewayModelId: "model-of-profile" },
+			})),
+		})
+		Object.assign(useLiveTask({ taskId: open }), { apiConfiguration: { zooGatewayModelId: "model-of-task" } })
+		client.postPresence.mockClear()
+		provider.emit(RooCodeEventName.ModeChanged, "code")
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(client.postPresence.mock.calls.map(([body]) => body.modelId)).toEqual([expected])
+		bridge.dispose()
+	})
+
+	it("shows the connection state again when the chat could not be refreshed", async () => {
+		useLiveTask()
+		const bridge = await activateEligibleBridge()
+		client.postPresence.mockResolvedValue({ ok: false, status: 404 })
+		provider.postStateToWebview.mockClear()
+		provider.postStateToWebview.mockRejectedValueOnce(new Error("disk error"))
+
+		await vi.advanceTimersByTimeAsync(15_000)
+		expect(provider.postStateToWebview).toHaveBeenCalledTimes(1)
+		await vi.advanceTimersByTimeAsync(75_000)
+		// Shown on the next result, and not repeated once the chat has it.
+		expect(provider.postStateToWebview).toHaveBeenCalledTimes(2)
 		bridge.dispose()
 	})
 

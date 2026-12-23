@@ -6483,6 +6483,24 @@ describe("webviewMessageHandler - remote control session", () => {
 		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
 			type: "remoteControlSessionStarted",
 			success: true,
+			text: "task-1",
+		})
+	})
+
+	it("reports the start only once the session is running", async () => {
+		let finishStart!: () => void
+		mockSetSessionActive.mockReturnValueOnce(new Promise<void>((resolve) => (finishStart = resolve)))
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({ taskId: "task-1" } as never)
+		const handled = webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession", text: "task-1" })
+		await vi.waitFor(() => expect(mockSetSessionActive).toHaveBeenCalled())
+		expect(mockClineProvider.postMessageToWebview).not.toHaveBeenCalled()
+
+		finishStart()
+		await handled
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+			type: "remoteControlSessionStarted",
+			success: true,
+			text: "task-1",
 		})
 	})
 
@@ -6494,6 +6512,7 @@ describe("webviewMessageHandler - remote control session", () => {
 		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
 			type: "remoteControlSessionStarted",
 			success: false,
+			text: "task-1",
 		})
 	})
 
@@ -6508,18 +6527,20 @@ describe("webviewMessageHandler - remote control session", () => {
 		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
 			type: "remoteControlSessionStarted",
 			success: false,
+			text: "task-1",
 		})
 	})
 
 	it("reports a failed start when the bridge is not running", async () => {
 		mockGetZooRemoteControlBridge.mockReturnValue(undefined)
 
-		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession" })
+		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession", text: "task-1" })
 
 		expect(mockSetSessionActive).not.toHaveBeenCalled()
 		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
 			type: "remoteControlSessionStarted",
 			success: false,
+			text: "task-1",
 		})
 	})
 
@@ -6533,6 +6554,7 @@ describe("webviewMessageHandler - remote control session", () => {
 		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
 			type: "remoteControlSessionStarted",
 			success: false,
+			text: "task-1",
 		})
 	})
 })

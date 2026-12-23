@@ -2527,7 +2527,11 @@ export const webviewMessageHandler = async (
 				if (starting) vscode.window.showErrorMessage(t("common:errors.remote_session_start_failed"))
 			}
 			if (starting) {
-				await provider.postMessageToWebview({ type: "remoteControlSessionStarted", success })
+				await provider.postMessageToWebview({
+					type: "remoteControlSessionStarted",
+					success,
+					text: message.text,
+				})
 			}
 			break
 		}

@@ -17,7 +17,7 @@
 		"backToParentTask": "Bovenliggende taak",
 		"waitingOnSubtask": "Wacht op subtaak",
 		"steerRemotely": "Deze taak volgen in Zoo",
-		"steerRemotelyHint": "Stuurt het gesprek van deze taak, inclusief subtaken die ze start, de bestandsinhoud en de opdrachtuitvoer naar je Zoo-account. Zoo bewaart dat verslag 7 dagen zodat je de taak vanuit het dashboard kunt volgen.",
+		"steerRemotelyHint": "Stuurt het gesprek van deze taak, inclusief subtaken die ze start, de bestandsinhoud en de opdrachtuitvoer naar je Zoo-account. Zoo bewaart dat verslag 7 dagen zodat je de taak vanuit het dashboard kunt volgen. Ook de naam van je werkruimtemap, je editor, de extensieversie, het model en de modi worden verstuurd.",
 		"steerRemotelyStart": "Delen starten",
 		"steerRemotelyStarting": "Bezig met starten…",
 		"steerRemotelyNeedsGatewayTitle": "Externe sessies hebben Zoo Gateway nodig",
