@@ -1512,6 +1512,9 @@ describe("CustomModesManager", () => {
 		it("keeps one workspace target while a project import runs", async () => {
 			const otherWorkspace = path.join(path.dirname(mockWorkspacePath), "other-workspace")
 			vi.mocked(getWorkspacePath).mockReturnValueOnce(mockWorkspacePath).mockReturnValue(otherWorkspace)
+			vi.mocked(fs.realpath).mockImplementation(async (target) =>
+				target === path.join(otherWorkspace, ".roo") ? path.dirname(otherWorkspace) : String(target),
+			)
 			vi.mocked(fs.readFile).mockImplementation(async (target) => {
 				if (target === mockSettingsPath || target === mockRoomodes) {
 					return yaml.stringify({ customModes: [] })
