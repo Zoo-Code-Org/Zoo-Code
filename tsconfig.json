@@ -11,5 +11,5 @@
 		"tsBuildInfoFile": "node_modules/.cache/tsc/root.tsbuildinfo"
 	},
 	"exclude": ["node_modules"],
-	"include": ["scripts/*.ts", "src/types/global-agent.d.ts"]
+	"include": ["scripts/*.ts", "src/types/*.d.ts"]
 }
