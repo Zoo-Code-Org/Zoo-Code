@@ -39,6 +39,7 @@ vi.mock("../core/task/Task", () => {
 		public abort = false
 		public abandoned = false
 		public abortTask = vi.fn().mockResolvedValue(undefined)
+		public setTaskApiConfigName = vi.fn<Task["setTaskApiConfigName"]>()
 		constructor(opts: {
 			historyItem?: { id: string }
 			parentTask?: unknown

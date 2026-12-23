@@ -385,7 +385,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect(provider.contextProxy.getProviderSettings().openRouterApiKey).toBeUndefined()
 				expect(add).toHaveBeenCalledWith(task)
 			}
-			expect(provider.contextProxy.getGlobalState("timeFormat")).toBe("24h")
+			expect(provider.contextProxy.getGlobalState("timeFormat")).toBe(missing ? undefined : "24h")
 			expect((await manager.getProfile({ name: "source" })).openRouterApiKey).toBe("original-key")
 		},
 	)
