@@ -266,7 +266,7 @@ async function applySettingsImport(
 		// OpenAI Compatible settings are now correctly stored in codebaseIndexConfig
 		// They will be imported automatically with the config - no special handling needed
 
-		await providerSettingsManager.import(providerProfiles)
+		await providerSettingsManager.import(providerProfiles, Object.keys(validApiConfigs))
 
 		// Read through the same proxy the write below uses, because extension state
 		// is the store this function writes. Captured before either write so a

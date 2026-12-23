@@ -220,7 +220,7 @@ export class ProviderSettingsManager {
 				}
 
 				if (isDirty) {
-					await this.store(providerProfiles)
+					await this.store(providerProfiles, [], true)
 				}
 			})
 		} catch (error) {
@@ -430,6 +430,7 @@ export class ProviderSettingsManager {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
+				const visibleNames = new Set(Object.keys(providerProfiles.apiConfigs))
 				// Preserve the existing ID if this is an update to an existing config.
 				const existing = Object.hasOwn(providerProfiles.apiConfigs, name)
 					? providerProfiles.apiConfigs[name]
@@ -458,12 +459,43 @@ export class ProviderSettingsManager {
 					delete filteredConfig.zooSessionToken
 				}
 				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
-				await this.store(providerProfiles)
+				await this.store(providerProfiles, [name], false, visibleNames)
 				return id
 			})
 		} catch (error) {
 			throw new Error(`Failed to save config: ${error}`)
 		}
+	}
+
+	private findProfile(
+		providerProfiles: ProviderProfiles,
+		params: { name: string } | { id: string },
+	): ProviderSettingsWithId & { name: string } {
+		let name: string
+		let providerSettings: ProviderSettingsWithId
+
+		if ("name" in params) {
+			name = params.name
+
+			if (!providerProfiles.apiConfigs[name]) {
+				throw new Error(`Config with name '${name}' not found`)
+			}
+
+			providerSettings = providerProfiles.apiConfigs[name]
+		} else {
+			const id = params.id
+
+			const entry = Object.entries(providerProfiles.apiConfigs).find(([_, apiConfig]) => apiConfig.id === id)
+
+			if (!entry) {
+				throw new Error(`Config with ID '${id}' not found`)
+			}
+
+			name = entry[0]
+			providerSettings = entry[1]
+		}
+
+		return { name, ...providerSettings }
 	}
 
 	/** Remove only the session token from the current saved profile. */
@@ -490,36 +522,7 @@ export class ProviderSettingsManager {
 		params: { name: string } | { id: string },
 	): Promise<ProviderSettingsWithId & { name: string }> {
 		try {
-			return await this.lock(async () => {
-				const providerProfiles = await this.load()
-				let name: string
-				let providerSettings: ProviderSettingsWithId
-
-				if ("name" in params) {
-					name = params.name
-
-					if (!providerProfiles.apiConfigs[name]) {
-						throw new Error(`Config with name '${name}' not found`)
-					}
-
-					providerSettings = providerProfiles.apiConfigs[name]
-				} else {
-					const id = params.id
-
-					const entry = Object.entries(providerProfiles.apiConfigs).find(
-						([_, apiConfig]) => apiConfig.id === id,
-					)
-
-					if (!entry) {
-						throw new Error(`Config with ID '${id}' not found`)
-					}
-
-					name = entry[0]
-					providerSettings = entry[1]
-				}
-
-				return { name, ...providerSettings }
-			})
+			return await this.lock(async () => this.findProfile(await this.load(), params))
 		} catch (error) {
 			throw new Error(`Failed to get profile: ${error instanceof Error ? error.message : error}`)
 		}
@@ -531,14 +534,13 @@ export class ProviderSettingsManager {
 	public async activateProfile(
 		params: { name: string } | { id: string },
 	): Promise<ProviderSettingsWithId & { name: string }> {
-		const { name, ...providerSettings } = await this.getProfile(params)
-
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
-				providerProfiles.currentApiConfigName = name
+				const profile = this.findProfile(providerProfiles, params)
+				providerProfiles.currentApiConfigName = profile.name
 				await this.store(providerProfiles)
-				return { name, ...providerSettings }
+				return profile
 			})
 		} catch (error) {
 			throw new Error(`Failed to activate profile: ${error instanceof Error ? error.message : error}`)
@@ -562,7 +564,7 @@ export class ProviderSettingsManager {
 				}
 
 				delete providerProfiles.apiConfigs[name]
-				await this.store(providerProfiles)
+				await this.store(providerProfiles, [name])
 			})
 		} catch (error) {
 			throw new Error(`Failed to delete config: ${error}`)
@@ -694,10 +696,10 @@ export class ProviderSettingsManager {
 		}
 	}
 
-	public async import(providerProfiles: ProviderProfiles) {
+	public async import(providerProfiles: ProviderProfiles, replacedNames: readonly string[] = []) {
 		try {
 			await this.lock(async () => {
-				await this.store(providerProfiles)
+				await this.store(providerProfiles, replacedNames)
 				this.onImport?.({ ...providerProfiles.modeApiConfigs })
 			})
 		} catch (error) {
@@ -807,9 +809,61 @@ export class ProviderSettingsManager {
 		return apiConfig
 	}
 
-	private async store(providerProfiles: ProviderProfiles) {
+	private async store(
+		providerProfiles: ProviderProfiles,
+		replacedNames: readonly string[] = [],
+		migrate = false,
+		visibleNames?: ReadonlySet<string>,
+	) {
 		try {
-			await this.context.secrets.store(this.secretsKey, JSON.stringify(providerProfiles, null, 2))
+			// Preserve schema-hidden recovery entries when another profile changes.
+			const raw = await this.context.secrets.get(this.secretsKey)
+			const recovery: Record<string, unknown> = {}
+			if (raw) {
+				const envelope = z.object({ apiConfigs: z.record(z.string(), z.unknown()) }).parse(JSON.parse(raw))
+				for (const [name, config] of Object.entries(envelope.apiConfigs)) {
+					if (replacedNames.includes(name)) {
+						if (
+							visibleNames &&
+							!visibleNames.has(name) &&
+							Object.hasOwn(providerProfiles.apiConfigs, name)
+						) {
+							throw new Error(
+								"A profile with this name exists but did not load. Use a different name, or import a settings file that contains this profile.",
+							)
+						}
+						continue
+					}
+					const parsed = providerSettingsWithIdSchema.safeParse(config)
+					if (!parsed.success) {
+						const loaded = providerSettingsWithIdSchema.safeParse(this.sanitizeProviderConfig(config))
+						const next = providerProfiles.apiConfigs[name]
+						if (migrate && loaded.success && next) {
+							// Keep recovery-only fields and apply changes to the sanitized view.
+							const preserved = z.record(z.string(), z.unknown()).parse(config)
+							const previous: Record<string, unknown> = loaded.data
+							const updated: Record<string, unknown> = next
+							for (const key of new Set([...Object.keys(previous), ...Object.keys(updated)])) {
+								if (deepEqual(previous[key], updated[key])) continue
+								if (Object.hasOwn(updated, key)) preserved[key] = updated[key]
+								else delete preserved[key]
+							}
+							recovery[name] = preserved
+						} else recovery[name] = config
+					}
+				}
+			}
+			await this.context.secrets.store(
+				this.secretsKey,
+				JSON.stringify(
+					{
+						...providerProfiles,
+						apiConfigs: { ...providerProfiles.apiConfigs, ...recovery },
+					},
+					null,
+					2,
+				),
+			)
 		} catch (error) {
 			throw new Error(`Failed to write provider profiles to secrets: ${error}`)
 		}
@@ -844,6 +898,7 @@ export class ProviderSettingsManager {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
+				const visibleNames = new Set(Object.keys(providerProfiles.apiConfigs))
 				const changedProfiles: string[] = []
 				const existingNames = new Set(Object.keys(providerProfiles.apiConfigs))
 
@@ -1006,8 +1061,8 @@ export class ProviderSettingsManager {
 				// Step 7: Update cloudProfileIds
 				providerProfiles.cloudProfileIds = Array.from(newCloudIds)
 
-				// Save the updated profiles
-				await this.store(providerProfiles)
+				// Save explicit cloud updates and deletions without restoring their recovery copies.
+				await this.store(providerProfiles, changedProfiles, false, visibleNames)
 
 				return {
 					hasChanges: changedProfiles.length > 0,

@@ -248,3 +248,28 @@ it.each(["late", "repeat"] as const)("rejects a %s mutation commit without anoth
 	expect(context.secrets.store).not.toHaveBeenCalled()
 	expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(before)
 })
+
+it.each(["invalid", "unreadable"])(
+	"ordinary edits preserve an %s snapshot until explicit recovery",
+	async (outcome) => {
+		const { context, secrets } = await setup()
+		secrets.set(ACTIVE_PROVIDER_SECRET_KEY, "raw-recovery-data")
+		if (outcome === "unreadable") vi.mocked(context.secrets.get).mockRejectedValueOnce(new Error("locked"))
+		const proxy = new ContextProxy(context)
+		await proxy.initialize()
+		vi.mocked(context.secrets.store).mockClear()
+		await expect(proxy.updateGlobalState("modelTemperature", 0)).rejects.toThrow("could not be loaded")
+		const support = vi.fn(async () => {})
+		await expect(proxy.withProviderSettingsMutation(async () => support())).rejects.toThrow("could not be loaded")
+		expect(support).not.toHaveBeenCalled()
+		expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe("raw-recovery-data")
+		expect(context.secrets.store).not.toHaveBeenCalled()
+		await proxy.withProviderSettingsMutation(async (commit) => commit(profiles[0], "repaired"), {
+			allowUnloaded: true,
+		})
+		const fresh = new ContextProxy(context)
+		await fresh.initialize()
+		expect(fresh.getProviderSettings()).toMatchObject(profiles[0])
+		expect(fresh.getGlobalState("currentApiConfigName")).toBe("repaired")
+	},
+)
