@@ -693,6 +693,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-1",
 				rootTaskId: "root-1",
 			}),
+			{ beforeReplace: expect.any(Function) },
 		)
 	})
 
@@ -775,6 +776,7 @@ describe("ClineProvider flicker-free cancel", () => {
 					parentTask: expect.objectContaining({ taskId: "parent-1" }),
 					rootTask: expect.objectContaining({ taskId: "root-1" }),
 				}),
+				{ beforeReplace: expect.any(Function) },
 			)
 			expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(false)
 		},
@@ -855,6 +857,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-race",
 				rootTaskId: "root-race",
 			}),
+			{ beforeReplace: expect.any(Function) },
 		)
 		expect(updateTaskHistorySpy).not.toHaveBeenCalled()
 	})
@@ -931,6 +934,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTask: undefined,
 				rootTask: undefined,
 			}),
+			{ beforeReplace: expect.any(Function) },
 		)
 		expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(true)
 	})
@@ -986,6 +990,48 @@ describe("ClineProvider flicker-free cancel", () => {
 		await expect(provider.cancelTask()).rejects.toThrow("standalone persist failed")
 		expect(createTaskWithHistoryItemSpy).not.toHaveBeenCalled()
 		expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(true)
+	})
+
+	it("leaves a task open that an earlier navigation opened while the cancelled one was about to be restored", async () => {
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		seedRegistry(provider, mockTask1)
+		const opened = { ...mockTask1, taskId: "opened-meanwhile", instanceId: "instance-opened", abortTask: vi.fn() }
+		let finishNavigation!: () => void
+		const navigation = provider["enqueueHistoryTaskTransition"](async () => {
+			await new Promise<void>((resolve) => (finishNavigation = resolve))
+			seedRegistry(provider, opened)
+		})
+		const restore = vi.spyOn(provider, "createTaskWithHistoryItem")
+
+		const cancelled = provider.cancelTask()
+		await vi.waitFor(() => expect(restore).toHaveBeenCalledTimes(1))
+		finishNavigation()
+		await navigation
+		await expect(cancelled).resolves.toBeUndefined()
+
+		expect(mockTask1.abortTask).toHaveBeenCalledTimes(1)
+		expect(provider.getCurrentTask()).toBe(opened)
+		expect(opened.abortTask).not.toHaveBeenCalled()
+	})
+
+	it("reports a restore that fails for another reason", async () => {
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		seedRegistry(provider, mockTask1)
+		vi.spyOn(provider, "createTaskWithHistoryItem").mockRejectedValue(new Error("restore failed"))
+
+		await expect(provider.cancelTask()).rejects.toThrow("restore failed")
 	})
 
 	it("marks a cancelled delegated child as 'interrupted' and keeps parent delegated", async () => {
@@ -1068,6 +1114,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-1",
 				rootTaskId: "root-1",
 			}),
+			{ beforeReplace: expect.any(Function) },
 		)
 	})
 

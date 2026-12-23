@@ -1980,7 +1980,9 @@ export class ClineProvider
 	) {
 		return this.enqueueProviderProfileMutation((signal) => {
 			guard?.beforeApply()
-			return this.handleModeSwitchUnlocked(newMode, targetTask, signal, guard?.expectedCurrentTaskId)
+			// The guard accepts the open task by its ID, and the task can have been restored as a new instance since.
+			const task = guard ? this.getCurrentTask() : targetTask
+			return this.handleModeSwitchUnlocked(newMode, task, signal, guard?.expectedCurrentTaskId)
 		})
 	}
 
@@ -4648,8 +4650,21 @@ export class ClineProvider
 			}
 		}
 
-		// Clears task again, so we need to abortTask manually above.
-		await this.createTaskWithHistoryItem({ ...historyItem, rootTask, parentTask })
+		// Restoring waits for history navigations queued earlier, and must not close the task that one of them opened.
+		let superseded = false
+		const beforeReplace = () => {
+			const open = this.getCurrentTask()
+			superseded = open !== undefined && open.instanceId !== originalInstanceId
+			if (superseded) throw new Error("Another task was opened")
+		}
+
+		try {
+			// Clears task again, so we need to abortTask manually above.
+			await this.createTaskWithHistoryItem({ ...historyItem, rootTask, parentTask }, { beforeReplace })
+		} catch (error) {
+			if (!superseded) throw error
+			this.log(`[cancelTask] Skipping rehydrate of ${task.taskId}: another task was opened`)
+		}
 	}
 
 	// Clear the current task without treating it as a subtask.

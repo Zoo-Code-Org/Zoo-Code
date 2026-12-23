@@ -623,7 +623,15 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			profileName,
 			providerIdentifiers.zooGateway,
 			{ zooGatewayModelId: modelId, reasoningEffort: null, modelMaxTokens: null, modelMaxThinkingTokens: null },
-			{ expectedCurrentTaskId: openTaskId ?? null, beforeApply },
+			{
+				expectedCurrentTaskId: openTaskId ?? null,
+				beforeApply: () => {
+					// The user can pick another profile in the IDE while this change waits, and the later choice wins.
+					const current = this.provider.getCurrentTask()?.taskApiConfigName ?? profileName
+					if (current !== profileName) throw new Error("The task uses another profile now")
+					beforeApply()
+				},
+			},
 		)
 		if (!updated) throw new Error("The model could not be changed on the current profile")
 		await this.publishPresence(true)

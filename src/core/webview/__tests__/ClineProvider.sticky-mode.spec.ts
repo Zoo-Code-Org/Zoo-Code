@@ -361,6 +361,29 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect(setValue).not.toHaveBeenCalled()
 		})
 
+		it("switches the open instance of a task that was restored while the guarded change waited", async () => {
+			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
+			const before = new Task(options)
+			const restored = new Task(options)
+			await provider.addClineToStack(before)
+			let release!: () => void
+			const earlier = provider["enqueueProviderProfileMutation"](
+				() => new Promise<void>((resolve) => (release = resolve)),
+			)
+			const change = provider.handleModeSwitch("architect", undefined, {
+				expectedCurrentTaskId: before.taskId,
+				beforeApply: () => {},
+			})
+			await vi.waitFor(() => expect(release).toBeDefined())
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(restored)
+			release()
+			await earlier
+			await change
+
+			expect(restored["_taskMode"]).toBe("architect")
+			expect(before["_taskMode"]).not.toBe("architect")
+		})
+
 		it("should save mode to task metadata when switching modes", async () => {
 			// Create a mock task
 			const mockTask = new Task({

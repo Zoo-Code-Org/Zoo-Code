@@ -364,6 +364,33 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("does not bring back the earlier profile when the user picks another while a model switch waits", async () => {
+		const task = Object.assign(useLiveTask(), { taskApiConfigName: "first-profile" })
+		const saved = vi.fn()
+		Object.assign(provider, {
+			getState: vi.fn(async () => ({ currentApiConfigName: "first-profile", customModes: [] })),
+			updateProfileModel: vi.fn(async (...args: unknown[]) => {
+				task.taskApiConfigName = "picked-in-the-ide"
+				;(args[3] as { beforeApply: () => void }).beforeApply()
+				saved()
+				return true
+			}),
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "m", type: "switch_model", payload: { modelId: "zai/glm-5.1" } }] },
+		})
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(saved).not.toHaveBeenCalled()
+		expect(client.ackCommand).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ commandId: "m", status: "failed", message: "The task uses another profile now" }),
+		)
+		bridge.dispose()
+	})
+
 	it("reports a failed model switch to the dashboard instead of acking it", async () => {
 		sessionActive = true
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
