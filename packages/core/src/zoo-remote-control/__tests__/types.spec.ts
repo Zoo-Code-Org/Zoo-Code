@@ -41,17 +41,26 @@ describe("remote control wire schemas", () => {
 		expect(accepts(zooRemoteCommandSchema, { commandId: "c1", type: "teleport" })).toBe(false)
 	})
 
-	it("accepts only base64 image data URLs up to the image size limit", () => {
+	it("accepts only base64 PNG, JPEG, GIF and WebP data URLs up to the image size limit", () => {
 		const command = (images: string[]) => ({ commandId: "c1", type: "message", payload: { images } })
 		const prefix = "data:image/png;base64,"
 		const largest = prefix + "A".repeat(REMOTE_COMMAND_IMAGE_MAX_CHARS - prefix.length)
-		for (const image of ["data:image/jpeg;base64,/9j/4AAQ", "data:image/svg+xml;base64,PHN2Zz4=", largest]) {
+		for (const image of [
+			"data:image/jpeg;base64,/9j/4AAQ",
+			"data:image/gif;base64,R0lGOD==",
+			"data:image/webp;base64,UklGRg==",
+			largest,
+		]) {
 			expect(accepts(zooRemoteCommandSchema, command([image]))).toBe(true)
 		}
 		for (const image of [
 			largest + "A",
 			"https://example.com/a.png",
 			"data:text/plain;base64,aGk=",
+			// A task refuses these types, so the command must fail before it replaces the current task.
+			"data:image/svg+xml;base64,PHN2Zz4=",
+			"data:image/jpg;base64,/9j/4AAQ",
+			"data:image/bmp;base64,Qk0=",
 			"data:image/png,raw",
 			"data:image/png;base64,é",
 			'data:image/png;base64,"',
@@ -62,7 +71,7 @@ describe("remote control wire schemas", () => {
 	})
 
 	it("keeps the largest poll of valid commands under the client's response limit", () => {
-		// Text can escape to six bytes a code unit (\u0000); images are ASCII. 2,000 bytes covers ids and keys.
+		// Text can escape to six bytes a code unit (\u0000); images are ASCII with "/" left unescaped. 2,000 bytes covers ids and keys.
 		const largestCommandBytes =
 			REMOTE_COMMAND_IMAGE_MAX_COUNT * (REMOTE_COMMAND_IMAGE_MAX_CHARS + 3) +
 			6 * REMOTE_COMMAND_TEXT_MAX_CHARS +
