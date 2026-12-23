@@ -225,7 +225,16 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				throw new Error("the remote session could not start for this account and provider")
 			}
 		} finally {
+			await this.refreshChat()
+		}
+	}
+
+	/** Shows the current state in the chat. A failed refresh must not change the result of the action before it. */
+	private async refreshChat(): Promise<void> {
+		try {
 			await this.provider.postStateToWebview()
+		} catch (error) {
+			this.log(`[ZooRemoteControl] chat refresh failed: ${error}`)
 		}
 	}
 
@@ -258,7 +267,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (token === this.consentToken && this.getApiProvider() === providerIdentifiers.zooGateway) return
 		this.log("[ZooRemoteControl] session ended: the account or provider changed")
 		this.clearConsent()
-		void this.provider.postStateToWebview()
+		void this.refreshChat()
 	}
 
 	/** The server refused this account (401/403): end the session and drop what was queued for it. */
@@ -266,7 +275,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.log(`[ZooRemoteControl] session ended: the server refused the session (${status})`)
 		this.clearConsent()
 		await this.deactivate({ notifyOffline: false })
-		await this.provider.postStateToWebview()
+		await this.refreshChat()
 	}
 
 	/** Awaitable teardown so offline presence can finish before extension deactivate returns. */
@@ -514,7 +523,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (this.lastPostedAvailability === available) return
 		this.lastPostedAvailability = available
 		setZooRemoteControlAvailable(available)
-		void this.provider.postStateToWebview()
+		void this.refreshChat()
 	}
 
 	private canCallServer(): boolean {

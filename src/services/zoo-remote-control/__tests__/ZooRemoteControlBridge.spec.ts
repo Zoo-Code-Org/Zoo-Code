@@ -1677,6 +1677,17 @@ describe("ZooRemoteControlBridge", () => {
 	}
 
 	describe("starting a session", () => {
+		it("reports a started session as started when only the chat refresh fails", async () => {
+			const bridge = await activateEligibleBridge()
+			provider.postStateToWebview.mockRejectedValue(new Error("disk error"))
+
+			await expect(bridge.setSessionActive(true, "task-1")).resolves.toBeUndefined()
+
+			expect(bridge.isActive()).toBe(true)
+			expect(isZooRemoteControlTaskConsented("task-1")).toBe(true)
+			bridge.dispose()
+		})
+
 		it.each([401, 403])("rejects when the server refuses the account with %s", async (status) => {
 			vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
 			provider.contextProxy.getProviderSettings.mockReturnValue({ apiProvider: providerIdentifiers.zooGateway })
