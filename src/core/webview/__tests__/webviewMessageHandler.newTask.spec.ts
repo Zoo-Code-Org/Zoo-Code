@@ -178,6 +178,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 
 			expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("refused"))
 			expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("disk error"))
+			expect(provider.postMessageToWebview).not.toHaveBeenCalledWith(resetChat)
 		})
 
 		it("resets the chat when no task is open", async () => {
