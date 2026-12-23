@@ -176,3 +176,12 @@ export function classifyRemoteControlHttpResult(result: { ok: boolean; status?: 
 	}
 	return result.ok ? "success" : "failed"
 }
+
+/** The mode of a task that may still be loading it: until then its getter throws. */
+export function readTaskMode(task: { readonly taskMode: string } | undefined): string | undefined {
+	try {
+		return task?.taskMode
+	} catch {
+		return undefined
+	}
+}
