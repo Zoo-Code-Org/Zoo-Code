@@ -5,7 +5,7 @@
 \* Invariant: an empty workspace path never causes a file read.
 \* Expected: the guard passes; removing it yields a counterexample.
 \* Cost: 16 safe states; the missing-guard fault fails after 12 states.
-\* Finding: Claude #2999 empty-cwd test gap is covered. Path links are a gap.
+\* Review ratchet: covered 1 (empty cwd), added 0, gap 2 (path links).
 
 EXTENDS Naturals
 
