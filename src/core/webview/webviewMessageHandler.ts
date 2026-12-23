@@ -683,7 +683,6 @@ export const webviewMessageHandler = async (
 						if (!(await provider.providerSettingsManager.hasConfig(currentConfigName))) {
 							// Current config name not valid, get first config in list.
 							const name = listApiConfig[0]?.name
-							await updateGlobalState("currentApiConfigName", name)
 
 							if (name) {
 								await provider.activateProviderProfile({ name })
@@ -2807,9 +2806,13 @@ export const webviewMessageHandler = async (
 		case "saveApiConfiguration":
 			if (message.text && message.apiConfiguration) {
 				try {
-					await provider.providerSettingsManager.saveConfig(message.text, message.apiConfiguration)
-					const listApiConfig = await provider.providerSettingsManager.listConfig()
-					await updateGlobalState("listApiConfigMeta", listApiConfig)
+					const name = message.text
+					const configuration = message.apiConfiguration
+					await provider.contextProxy.withProviderSettingsMutation(async () => {
+						await provider.providerSettingsManager.saveConfig(name, configuration)
+						const listApiConfig = await provider.providerSettingsManager.listConfig()
+						await updateGlobalState("listApiConfigMeta", listApiConfig)
+					})
 				} catch (error) {
 					provider.log(
 						`Error save api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
@@ -2846,14 +2849,17 @@ export const webviewMessageHandler = async (
 						break
 					}
 
-					// Load the old configuration to get its ID.
-					const { id } = await provider.providerSettingsManager.getProfile({ name: oldName })
+					const configuration = message.apiConfiguration
+					await provider.contextProxy.withProviderSettingsMutation(async () => {
+						// Load the old configuration to get its ID.
+						const { id } = await provider.providerSettingsManager.getProfile({ name: oldName })
 
-					// Create a new configuration with the new name and old ID.
-					await provider.providerSettingsManager.saveConfig(newName, { ...message.apiConfiguration, id })
+						// Create a new configuration with the new name and old ID.
+						await provider.providerSettingsManager.saveConfig(newName, { ...configuration, id })
 
-					// Delete the old configuration.
-					await provider.providerSettingsManager.deleteConfig(oldName)
+						// Delete the old configuration.
+						await provider.providerSettingsManager.deleteConfig(oldName)
+					})
 
 					// Re-activate to update the global settings related to the
 					// currently activated provider profile.
@@ -2870,7 +2876,7 @@ export const webviewMessageHandler = async (
 		case "loadApiConfiguration":
 			if (message.text) {
 				try {
-					await provider.activateProviderProfile({ name: message.text })
+					await provider.activateProviderProfile({ name: message.text }, { allowUnloaded: true })
 				} catch (error) {
 					provider.log(
 						`Error load api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
@@ -2882,7 +2888,7 @@ export const webviewMessageHandler = async (
 		case "loadApiConfigurationById":
 			if (message.text) {
 				try {
-					await provider.activateProviderProfile({ id: message.text })
+					await provider.activateProviderProfile({ id: message.text }, { allowUnloaded: true })
 				} catch (error) {
 					provider.log(
 						`Error load api configuration by ID: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
@@ -2915,7 +2921,9 @@ export const webviewMessageHandler = async (
 				}
 
 				try {
-					await provider.providerSettingsManager.deleteConfig(oldName)
+					await provider.contextProxy.withProviderSettingsMutation(async () => {
+						await provider.providerSettingsManager.deleteConfig(oldName)
+					})
 					await provider.activateProviderProfile({ name: newName })
 				} catch (error) {
 					provider.log(

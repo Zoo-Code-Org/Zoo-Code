@@ -42,6 +42,9 @@ function deferred() {
 
 type Row = { name: string; status: string; error?: string; disabled?: boolean }
 
+// McpHub keeps a WeakRef. The fixture owns its provider until close completes.
+const liveHarnessProviders = new Set<ClineProvider>()
+
 type HarnessOptions = {
 	unsafeRegistration?: boolean
 	variableUrl?: boolean
@@ -224,6 +227,7 @@ async function startHarness(options: HarnessOptions = {}) {
 		completions.push(completion)
 		return completion
 	}
+	liveHarnessProviders.add(provider)
 	return {
 		hub,
 		// McpHub holds only a WeakRef. This reference keeps the double alive during the test.
@@ -248,18 +252,22 @@ async function startHarness(options: HarnessOptions = {}) {
 			await Promise.all(completions)
 		},
 		close: async () => {
-			await hub.dispose()
-			if (options.variableUrl) {
-				if (previousServerUrl === undefined) delete process.env.MCP_REVIEW_PATH
-				else process.env.MCP_REVIEW_PATH = previousServerUrl
+			try {
+				await hub.dispose()
+				if (options.variableUrl) {
+					if (previousServerUrl === undefined) delete process.env.MCP_REVIEW_PATH
+					else process.env.MCP_REVIEW_PATH = previousServerUrl
+				}
+				if (previous === undefined) delete process.env.MCP_OAUTH_TEST_MODE
+				else process.env.MCP_OAUTH_TEST_MODE = previous
+				server.closeAllConnections()
+				await new Promise<void>((resolve) => {
+					server.close(() => resolve())
+				})
+				await rm(directory, { recursive: true, force: true })
+			} finally {
+				liveHarnessProviders.delete(provider)
 			}
-			if (previous === undefined) delete process.env.MCP_OAUTH_TEST_MODE
-			else process.env.MCP_OAUTH_TEST_MODE = previous
-			server.closeAllConnections()
-			await new Promise<void>((resolve) => {
-				server.close(() => resolve())
-			})
-			await rm(directory, { recursive: true, force: true })
 		},
 	}
 }

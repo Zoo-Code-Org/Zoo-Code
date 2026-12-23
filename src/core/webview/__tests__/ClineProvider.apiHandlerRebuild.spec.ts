@@ -1,3 +1,5 @@
+import { flushMacrotasks } from "../../../test-utils/timers"
+import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // npx vitest core/webview/__tests__/ClineProvider.apiHandlerRebuild.spec.ts
 
@@ -12,6 +14,14 @@ import type { Mode } from "../../../shared/modes"
 import { Task, TaskOptions } from "../../task/Task"
 import { ClineProvider } from "../ClineProvider"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
+
+function confirmProfileDeletion() {
+	const modalChoice = async <T extends string>(_message: string, _options: vscode.MessageOptions, choice: T) => choice
+	// The handler uses the modal string-choice overload.
+	vi.spyOn(vscode.window, "showInformationMessage").mockImplementation(
+		modalChoice as typeof vscode.window.showInformationMessage,
+	)
+}
 
 // Mock setup
 vi.mock("fs/promises", () => ({
@@ -239,6 +249,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			new ContextProxy(mockContext),
 			new WebviewFocusTracker(),
 		)
+		await provider.contextProxy.initialize()
 		// Start without the snapshot from initial fixture storage; profile tests seed their own mapping.
 		provider["initialModeConfigIds"] = Promise.resolve({})
 
@@ -290,6 +301,280 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		}
 
 		await provider.resolveWebviewView(mockWebviewView)
+	})
+
+	test("activates a complete fallback after launch finds a missing saved name", async () => {
+		const manager = new ProviderSettingsManager(mockContext)
+		Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+		const first = { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "first-key" }
+		await manager.saveConfig("default", first)
+		await manager.saveConfig("work", { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "work-key" })
+		await provider.contextProxy.setProviderSettings(first, "missing")
+		const tracker = provider.workspaceTracker
+		if (!tracker) throw new Error("Missing workspace tracker fixture")
+		vi.mocked(tracker.initializeFilePaths).mockResolvedValue(undefined)
+		const activate = vi.spyOn(provider, "activateProviderProfile")
+		const partial = vi.spyOn(provider.contextProxy, "updateGlobalState")
+		mockPostMessage.mockClear()
+		const { webviewMessageHandler } = await import("../webviewMessageHandler")
+		await webviewMessageHandler(provider, { type: "webviewDidLaunch" })
+		await vi.waitFor(() => expect(activate).toHaveBeenCalledWith({ name: "default" }))
+		await activate.mock.results[0].value
+		await flushMacrotasks()
+		expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("default")
+		expect(provider.contextProxy.getSecret("openRouterApiKey")).toBe("first-key")
+		expect(partial).not.toHaveBeenCalledWith("currentApiConfigName", expect.anything())
+		expect(mockPostMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "listApiConfig" }))
+	})
+
+	test.each([false, true].flatMap((placeholder) => ["save", "rename"].map((entry) => ({ placeholder, entry }))))(
+		"keeps non-current legacy data for $entry with placeholder $placeholder",
+		async ({ placeholder, entry }) => {
+			const manager = new ProviderSettingsManager(mockContext)
+			Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+			await manager.saveConfig("work", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "saved-key",
+			})
+			const data = {
+				currentApiConfigName: "work",
+				apiConfigs: {
+					work: await manager.getProfile({ name: "work" }),
+					...(placeholder ? { default: { id: "empty" } } : {}),
+				},
+			}
+			await mockContext.secrets.store("roo_cline_config_api_config", JSON.stringify(data))
+			await mockContext.secrets.delete("zoo_active_provider")
+			await provider.contextProxy.initialize()
+			const { webviewMessageHandler } = await import("../webviewMessageHandler")
+			await webviewMessageHandler(provider, {
+				type: entry === "save" ? "saveApiConfiguration" : "renameApiConfiguration",
+				text: "work",
+				values: { oldName: "work", newName: "renamed" },
+				apiConfiguration: provider.contextProxy.getProviderSettings(),
+			})
+			const surviving = await manager.getProfile({ name: (await manager.hasConfig("work")) ? "work" : "renamed" })
+			expect(surviving.apiProvider).toBe(providerIdentifiers.openrouter)
+			expect(surviving.openRouterApiKey).toBe("saved-key")
+		},
+	)
+
+	test("keeps legacy credentials through a rename without an active snapshot", async () => {
+		const manager = new ProviderSettingsManager(mockContext)
+		Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+		await manager.saveConfig("default", {
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterApiKey: "saved-key",
+		})
+		await mockContext.secrets.delete("zoo_active_provider")
+		await provider.contextProxy.initialize()
+		const { webviewMessageHandler } = await import("../webviewMessageHandler")
+		await webviewMessageHandler(provider, {
+			type: "renameApiConfiguration",
+			values: { oldName: "default", newName: "work" },
+		})
+		const surviving = await manager.getProfile({ name: (await manager.hasConfig("default")) ? "default" : "work" })
+		expect(surviving.apiProvider).toBe(providerIdentifiers.openrouter)
+		expect(surviving.openRouterApiKey).toBe("saved-key")
+	})
+
+	test.each(
+		["invalid", "unreadable"].flatMap((kind) => ["save", "rename", "delete"].map((entry) => ({ kind, entry }))),
+	)("preserves real saved profiles for $entry after $kind load", async ({ kind, entry }) => {
+		const manager = new ProviderSettingsManager(mockContext)
+		Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+		await manager.saveConfig("default", {
+			apiProvider: providerIdentifiers.openrouter,
+			openRouterApiKey: "saved-key",
+		})
+		await manager.saveConfig("keep", { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "keep-key" })
+		const raw = await mockContext.secrets.get("roo_cline_config_api_config")
+		await mockContext.secrets.store("zoo_active_provider", "raw-recovery")
+		const get = vi.mocked(mockContext.secrets.get).getMockImplementation()
+		if (!get) throw new Error("Missing storage fixture")
+		if (kind === "unreadable")
+			vi.mocked(mockContext.secrets.get).mockImplementation(async (key) => {
+				if (key === "zoo_active_provider") throw new Error("locked")
+				return get(key)
+			})
+		await provider.contextProxy.initialize()
+		vi.mocked(mockContext.secrets.get).mockImplementation(get)
+		const save = vi.spyOn(manager, "saveConfig")
+		const remove = vi.spyOn(manager, "deleteConfig")
+		vi.mocked(mockContext.secrets.store).mockClear()
+		const { webviewMessageHandler } = await import("../webviewMessageHandler")
+		confirmProfileDeletion()
+		await webviewMessageHandler(provider, {
+			type:
+				entry === "save"
+					? "saveApiConfiguration"
+					: entry === "delete"
+						? "deleteApiConfiguration"
+						: "renameApiConfiguration",
+			text: "default",
+			values: { oldName: "default", newName: "work" },
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+		})
+		expect(save).not.toHaveBeenCalled()
+		expect(remove).not.toHaveBeenCalled()
+		expect(mockContext.secrets.store).not.toHaveBeenCalled()
+		expect(await mockContext.secrets.get("roo_cline_config_api_config")).toBe(raw)
+		expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
+	})
+
+	test.each(["save", "rename", "delete"] as const)(
+		"accepts a loaded profile %s through the real store",
+		async (entry) => {
+			const manager = new ProviderSettingsManager(mockContext)
+			Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+			await manager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "saved-key",
+			})
+			await manager.saveConfig("keep", {
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterApiKey: "keep-key",
+			})
+			await provider.contextProxy.setProviderSettings(
+				{ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "saved-key" },
+				"default",
+			)
+			const { webviewMessageHandler } = await import("../webviewMessageHandler")
+			confirmProfileDeletion()
+			await webviewMessageHandler(provider, {
+				type:
+					entry === "save"
+						? "saveApiConfiguration"
+						: entry === "delete"
+							? "deleteApiConfiguration"
+							: "renameApiConfiguration",
+				text: "default",
+				values: { oldName: "default", newName: "work" },
+				apiConfiguration: { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "changed-key" },
+			})
+			expect(
+				(
+					await manager.getProfile({
+						name: entry === "save" ? "default" : entry === "delete" ? "keep" : "work",
+					})
+				).openRouterApiKey,
+			).toBe(entry === "delete" ? "keep-key" : "changed-key")
+			if (entry !== "save") expect(await manager.hasConfig("default")).toBe(false)
+		},
+	)
+
+	test.each(
+		["invalid", "unreadable"].flatMap((kind) =>
+			[false, true].flatMap((newName) => [false, true].map((activate) => ({ kind, newName, activate }))),
+		),
+	)(
+		"guards saves after $kind load with new name $newName and activation $activate",
+		async ({ kind, newName, activate }) => {
+			const seed = JSON.stringify({
+				currentApiConfigName: "default",
+				apiConfigs: {
+					default: {
+						id: "saved",
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "saved-key",
+					},
+				},
+			})
+			await mockContext.secrets.store("roo_cline_config_api_config", seed)
+			await mockContext.secrets.store("zoo_active_provider", "raw-recovery")
+			const manager = new ProviderSettingsManager(mockContext)
+			await manager.initialize()
+			const raw = await mockContext.secrets.get("roo_cline_config_api_config")
+			Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+			const get = vi.mocked(mockContext.secrets.get).getMockImplementation()
+			if (!get) throw new Error("Missing storage fixture")
+			if (kind === "unreadable")
+				vi.mocked(mockContext.secrets.get).mockImplementation(async (key) => {
+					if (key === "zoo_active_provider") throw new Error("locked")
+					return get(key)
+				})
+			await provider.contextProxy.initialize()
+			vi.mocked(mockContext.secrets.get).mockImplementation(get)
+			vi.mocked(mockContext.secrets.store).mockClear()
+			const save = vi.spyOn(manager, "saveConfig")
+			await provider.upsertProviderProfile(
+				newName ? "new-profile" : "default",
+				{ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "new-key" },
+				activate,
+			)
+			if (newName) {
+				expect(save).toHaveBeenCalledWith(
+					"new-profile",
+					expect.objectContaining({ openRouterApiKey: "new-key" }),
+				)
+				if (activate) expect(provider.contextProxy.getProviderSettings().openRouterApiKey).toBe("new-key")
+				else {
+					expect(provider.contextProxy.isProviderSettingsAvailable).toBe(false)
+					expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
+				}
+			} else {
+				expect(save).not.toHaveBeenCalled()
+				expect(mockContext.secrets.store).not.toHaveBeenCalled()
+				expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
+			}
+			if (newName) {
+				expect((await manager.getProfile({ name: "default" })).openRouterApiKey).toBe("saved-key")
+				expect((await manager.getProfile({ name: "new-profile" })).openRouterApiKey).toBe("new-key")
+			} else expect(await mockContext.secrets.get("roo_cline_config_api_config")).toBe(raw)
+		},
+	)
+
+	test.each([false, true])("requires explicit selection for unavailable-state recovery: %s", async (explicit) => {
+		await mockContext.secrets.store("zoo_active_provider", "raw-recovery")
+		await provider.contextProxy.initialize()
+		const manager = provider.providerSettingsManager
+		vi.mocked(manager.activateProfile).mockClear()
+		const selection = provider.activateProviderProfile({ name: "test-config" }, { allowUnloaded: explicit })
+		if (explicit) {
+			await expect(selection).resolves.toBeUndefined()
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("test-config")
+		} else {
+			await expect(selection).rejects.toThrow("could not be loaded")
+			expect(manager.activateProfile).not.toHaveBeenCalled()
+			expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
+		}
+	})
+
+	test("does not activate a keyless profile during unavailable-state recovery", async () => {
+		await mockContext.secrets.store("zoo_active_provider", "raw-recovery")
+		await provider.contextProxy.initialize()
+		const manager = provider.providerSettingsManager
+		vi.mocked(manager.getProfile).mockResolvedValue({ name: "test-config" })
+		vi.mocked(manager.activateProfile).mockClear()
+		await expect(
+			provider.activateProviderProfile({ name: "test-config" }, { allowUnloaded: true }),
+		).rejects.toThrow("could not be loaded")
+		expect(manager.activateProfile).not.toHaveBeenCalled()
+		expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
+	})
+
+	test.each(["old", "new"])("checks raw saved names before new-name recovery: %s", async (name) => {
+		const raw = JSON.stringify({
+			currentApiConfigName: "old",
+			apiConfigs: { old: { apiProvider: "unknown", apiKey: "recoverable" } },
+		})
+		await mockContext.secrets.store("roo_cline_config_api_config", raw)
+		await mockContext.secrets.store("zoo_active_provider", "raw-recovery")
+		await provider.contextProxy.initialize()
+		vi.mocked(provider.providerSettingsManager.saveConfig).mockClear()
+		const id = await provider.upsertProviderProfile(
+			name,
+			{ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "new-key" },
+			true,
+		)
+		if (name === "new") {
+			expect(id).toBe("test-id")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("new")
+		} else {
+			expect(id).toBeUndefined()
+			expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
+		}
+		expect(await mockContext.secrets.get("roo_cline_config_api_config")).toBe(raw)
 	})
 
 	describe("upsertProviderProfile", () => {
@@ -777,8 +1062,10 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				events.push("activation:failed")
 				throw new Error("activation failed")
 			})
-			vi.spyOn(provider.contextProxy, "setProviderSettings").mockImplementationOnce(async () => {
+			const originalStore = mockContext.secrets.store.bind(mockContext.secrets)
+			vi.spyOn(mockContext.secrets, "store").mockImplementationOnce(async (key, value) => {
 				await contextWrite
+				await originalStore(key, value)
 				events.push("context:written")
 			})
 			vi.mocked(manager.saveConfig).mockImplementation(async (_name, config) => {
@@ -857,8 +1144,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			const first = provider.activateProviderProfile({ name: "first-profile" })
 			const second = provider.activateProviderProfile({ name: "second-profile" })
 
-			await Promise.resolve()
-			expect(events).toEqual(["first:start"])
+			await vi.waitFor(() => expect(events).toEqual(["first:start"]))
 
 			resolveFirst()
 			await first
@@ -869,7 +1155,6 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 
 		test("provider profile mutation rejection does not poison later queued mutations", async () => {
 			const firstError = new Error("first profile failed")
-			const setValueSpy = vi.spyOn(provider.contextProxy, "setValue")
 
 			provider["providerSettingsManager"].activateProfile = vi
 				.fn()
@@ -883,7 +1168,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 
 			await expect(provider.activateProviderProfile({ name: "first-profile" })).rejects.toThrow(firstError)
 			await expect(provider.activateProviderProfile({ name: "second-profile" })).resolves.toBeUndefined()
-			expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")
+			expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("second-profile")
 		})
 
 		test("timed-out mutations abort before writing state and advance the queue", async () => {
@@ -930,7 +1215,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledTimes(2)
 				// Aborted first activation wrote nothing; only second profile is set.
 				expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "first-profile")
-				expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")
+				expect(provider.contextProxy.getGlobalState("currentApiConfigName")).toBe("second-profile")
 				expect(logSpy).toHaveBeenCalledWith("Provider profile mutation timed out; aborting in-flight mutation")
 			} finally {
 				vi.useRealTimers()
@@ -1208,5 +1493,66 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(getModelId({ apiProvider: providerIdentifiers.anthropic })).toBeUndefined()
 			expect(getModelId({})).toBeUndefined()
 		})
+	})
+	test("keeps a queued profile addition when deleting the active profile", async () => {
+		const manager = provider.providerSettingsManager
+		const entries = [
+			{ name: "a", id: "a-id", apiProvider: providerIdentifiers.openrouter },
+			{ name: "c", id: "c-id", apiProvider: providerIdentifiers.openrouter },
+		]
+		await provider.contextProxy.setProviderSettings({ apiProvider: providerIdentifiers.openrouter }, "a")
+		await provider.contextProxy.setValue("listApiConfigMeta", [...entries])
+		let release = () => {}
+		let entered = () => {}
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		const reached = new Promise<void>((resolve) => {
+			entered = resolve
+		})
+		vi.mocked(manager.listConfig).mockImplementation(async () => [...entries])
+		vi.mocked(manager.saveConfig).mockImplementationOnce(async () => {
+			entered()
+			await gate
+			entries.push({ name: "b", id: "b-id", apiProvider: providerIdentifiers.openrouter })
+			return "b-id"
+		})
+		const candidate = { name: "c", id: "c-id", apiProvider: providerIdentifiers.openrouter }
+		vi.mocked(manager.getProfile).mockResolvedValue(candidate)
+		vi.mocked(manager.activateProfile).mockResolvedValue(candidate)
+		const adding = provider.upsertProviderProfile("b", { apiProvider: providerIdentifiers.openrouter }, false)
+		let deleting: Promise<void> | undefined
+		try {
+			await reached
+			deleting = provider.deleteProviderProfile(entries[0])
+			release()
+			await Promise.all([adding, deleting])
+			expect(provider.contextProxy.getGlobalState("listApiConfigMeta")?.map(({ name }) => name)).toEqual([
+				"c",
+				"b",
+			])
+		} finally {
+			release()
+			await Promise.allSettled([adding, deleting])
+		}
+	})
+
+	test("reports an unavailable model save without a false rollback message", async () => {
+		await mockContext.secrets.store(
+			"roo_cline_config_api_config",
+			JSON.stringify({
+				currentApiConfigName: "test-config",
+				apiConfigs: { "test-config": { id: "test-id", apiProvider: providerIdentifiers.openrouter } },
+			}),
+		)
+		await mockContext.secrets.store("zoo_active_provider", "unreadable-record")
+		await provider.contextProxy.initialize()
+		vi.mocked(provider.providerSettingsManager.saveConfig).mockClear()
+		vi.mocked(vscode.window.showErrorMessage).mockClear()
+		await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+			openRouterModelId: "new-model",
+		})
+		expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("could not be loaded"))
 	})
 })

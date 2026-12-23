@@ -137,7 +137,12 @@ import { t } from "../../i18n"
 import { buildApiHandler } from "../../api"
 import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/providers/fetchers/lmstudio"
 
-import { ContextProxy } from "../config/ContextProxy"
+import { ContextProxy, ProviderSettingsUnavailableError } from "../config/ContextProxy"
+import {
+	assertProviderProfileBound,
+	isNewProviderProfileName,
+	parseActiveProviderValues,
+} from "../config/activeProviderSettings"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
 import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
 import { CustomModesManager } from "../config/CustomModesManager"
@@ -2240,6 +2245,7 @@ export class ClineProvider
 					try {
 						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal)
 					} catch (persistError) {
+						if (persistError instanceof ProviderSettingsUnavailableError) throw persistError
 						// Saving and activating are separate writes. Put the previous profile back so
 						// storage, context settings, and the task do not disagree about the model.
 						try {
@@ -2262,7 +2268,8 @@ export class ClineProvider
 			vscode.window.showErrorMessage(
 				partialState
 					? t("common:errors.update_profile_model_partial")
-					: error instanceof OrganizationAllowListViolationError
+					: error instanceof OrganizationAllowListViolationError ||
+						  error instanceof ProviderSettingsUnavailableError
 						? error.message
 						: t("common:errors.create_api_config"),
 			)
@@ -2275,59 +2282,52 @@ export class ClineProvider
 		activate: boolean,
 		signal: AbortSignal,
 	): Promise<string | undefined> {
-		// TODO: Do we need to be calling `activateProfile`? It's not
-		// clear to me what the source of truth should be; in some cases
-		// we rely on the `ContextProxy`'s data store and in other cases
-		// we rely on the `ProviderSettingsManager`'s data store. It might
-		// be simpler to unify these two.
-		const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
-
-		if (signal.aborted) return id
-
-		if (activate) {
-			const { mode } = await this.getState()
+		assertProviderProfileBound(providerSettings)
+		parseActiveProviderValues(providerSettings)
+		const persist = async (commit: (values: ProviderSettings, selectedName?: string) => Promise<void>) => {
+			// Named profiles and mode maps support the complete active snapshot.
+			const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
 
 			if (signal.aborted) return id
 
-			// These promises do the following:
-			// 1. Adds or updates the list of provider profiles.
-			// 2. Sets the current provider profile.
-			// 3. Sets the current mode's provider profile.
-			// 4. Copies the provider settings to the context.
-			//
-			// Note: 1, 2, and 4 can be done in one `ContextProxy` call:
-			// this.contextProxy.setValues({ ...providerSettings, listApiConfigMeta: ..., currentApiConfigName: ... })
-			// We should probably switch to that and verify that it works.
-			// I left the original implementation in just to be safe.
-			// `allSettled` so a caller that rolls back after a failure never races a write still in flight.
-			const activationResults = await Promise.allSettled([
-				this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-				this.updateGlobalState("currentApiConfigName", name),
-				this.setModeConfig(mode, id),
-				this.contextProxy.setProviderSettings(providerSettings),
-			])
-			const failedActivation = activationResults.find(
-				(result): result is PromiseRejectedResult => result.status === "rejected",
-			)
+			if (activate) {
+				const { mode } = await this.getState()
 
-			if (failedActivation) throw failedActivation.reason
+				if (signal.aborted) return id
+
+				// Settle supporting writes and the snapshot commit before returning.
+				const activationResults = await Promise.allSettled([
+					this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
+					this.setModeConfig(mode, id),
+					commit(providerSettings, name),
+				])
+				const failedActivation = activationResults.find(
+					(result): result is PromiseRejectedResult => result.status === "rejected",
+				)
+
+				if (failedActivation) throw failedActivation.reason
+
+				if (signal.aborted) return id
+
+				// Change the provider for the current task.
+				// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
+				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+
+				// Keep the current task's sticky provider profile in sync with the newly-activated profile.
+				await this.persistStickyProviderProfileToCurrentTask(name)
+			} else {
+				await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
+			}
 
 			if (signal.aborted) return id
 
-			// Change the provider for the current task.
-			// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
-			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
-
-			// Keep the current task's sticky provider profile in sync with the newly-activated profile.
-			await this.persistStickyProviderProfileToCurrentTask(name)
-		} else {
-			await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
+			await this.postStateToWebview()
+			return id
 		}
-
-		if (signal.aborted) return id
-
-		await this.postStateToWebview()
-		return id
+		return this.contextProxy.withProviderSettingsMutation(persist, {
+			allowUnloaded: async () =>
+				!!providerSettings.apiProvider && (await isNewProviderProfileName(this.context.secrets, name)),
+		})
 	}
 
 	async deleteProviderProfile(profileToDelete: ProviderSettingsEntry) {
@@ -2342,13 +2342,11 @@ export class ClineProvider
 			throw new Error("You cannot delete the last profile")
 		}
 
+		if (profileToDelete.name === globalSettings.currentApiConfigName) {
+			await this.activateProviderProfile({ name: profileToActivate })
+		}
 		const entries = this.getProviderProfileEntries().filter(({ name }) => name !== profileToDelete.name)
-
-		await this.contextProxy.setValues({
-			...globalSettings,
-			currentApiConfigName: profileToActivate,
-			listApiConfigMeta: entries,
-		})
+		await this.updateGlobalState("listApiConfigMeta", entries)
 
 		await this.postStateToWebview()
 	}
@@ -2386,6 +2384,8 @@ export class ClineProvider
 	async activateProviderProfile(
 		args: { name: string } | { id: string },
 		options?: {
+			/** Only an explicit user selection can repair an unavailable record. */
+			allowUnloaded?: boolean
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
@@ -2401,6 +2401,8 @@ export class ClineProvider
 	private async activateProviderProfileUnlocked(
 		args: { name: string } | { id: string },
 		options?: {
+			/** Only an explicit user selection can repair an unavailable record. */
+			allowUnloaded?: boolean
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
@@ -2408,53 +2410,64 @@ export class ClineProvider
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
-		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
-
+		const candidate = await this.providerSettingsManager.getProfile(args)
+		assertProviderProfileBound(candidate)
+		parseActiveProviderValues(candidate)
 		if (signal?.aborted) return
+		return this.contextProxy.withProviderSettingsMutation(
+			async (commit) => {
+				const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
 
-		const persistModeConfig = options?.persistModeConfig ?? true
-		const persistTaskHistory = options?.persistTaskHistory ?? true
-		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
+				if (signal?.aborted) return
 
-		if (!skipCurrentTaskRebuild) {
-			// See `upsertProviderProfile` for a description of what this is doing.
-			await Promise.all([
-				this.contextProxy.setValue("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-				this.contextProxy.setValue("currentApiConfigName", name),
-				this.contextProxy.setProviderSettings(providerSettings),
-			])
-		}
+				const persistModeConfig = options?.persistModeConfig ?? true
+				const persistTaskHistory = options?.persistTaskHistory ?? true
+				const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
 
-		const { mode } = await this.getState()
+				if (!skipCurrentTaskRebuild) {
+					// See `upsertProviderProfile` for a description of what this is doing.
+					await Promise.all([
+						this.contextProxy.setValue(
+							"listApiConfigMeta",
+							await this.providerSettingsManager.listConfig(),
+						),
+						commit(providerSettings, name),
+					])
+				}
 
-		if (id && persistModeConfig) {
-			await this.setModeConfig(mode, id)
-		}
+				const { mode } = await this.getState()
 
-		// Change the provider for the current task.
-		const expectedCurrentTaskId = options?.expectedCurrentTaskId
-		this.updateTaskApiHandlerIfNeeded(providerSettings, {
-			forceRebuild: true,
-			skipCurrentTaskRebuild,
-			expectedCurrentTaskId,
-		})
+				if (id && persistModeConfig) {
+					await this.setModeConfig(mode, id)
+				}
 
-		// Update the current task's sticky provider profile, unless this activation is
-		// being used purely as a non-persisting restoration (e.g., reopening a task from history).
-		if (persistTaskHistory) {
-			await this.persistStickyProviderProfileToCurrentTask(name, {
-				skipCurrentTaskRebuild,
-				expectedCurrentTaskId,
-			})
-		}
+				// Change the provider for the current task.
+				const expectedCurrentTaskId = options?.expectedCurrentTaskId
+				this.updateTaskApiHandlerIfNeeded(providerSettings, {
+					forceRebuild: true,
+					skipCurrentTaskRebuild,
+					expectedCurrentTaskId,
+				})
 
-		if (!skipCurrentTaskRebuild) {
-			await this.postStateToWebview()
-		}
+				// Update the current task's sticky provider profile, unless this activation is
+				// being used purely as a non-persisting restoration (e.g., reopening a task from history).
+				if (persistTaskHistory) {
+					await this.persistStickyProviderProfileToCurrentTask(name, {
+						skipCurrentTaskRebuild,
+						expectedCurrentTaskId,
+					})
+				}
 
-		if (providerSettings.apiProvider && !skipCurrentTaskRebuild) {
-			this.emit(RooCodeEventName.ProviderProfileChanged, { name, provider: providerSettings.apiProvider })
-		}
+				if (!skipCurrentTaskRebuild) {
+					await this.postStateToWebview()
+				}
+
+				if (providerSettings.apiProvider && !skipCurrentTaskRebuild) {
+					this.emit(RooCodeEventName.ProviderProfileChanged, { name, provider: providerSettings.apiProvider })
+				}
+			},
+			{ allowUnloaded: !!options?.allowUnloaded && !!candidate.apiProvider },
+		)
 	}
 
 	async updateCustomInstructions(instructions?: string) {
