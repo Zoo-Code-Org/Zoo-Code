@@ -45,6 +45,26 @@ export function resolveRemoteMessageAction(
 	return partial ? "updated" : "created"
 }
 
+/**
+ * Drops queued messages that a stored snapshot already holds in a newer version. The answered mark of a
+ * message in the snapshot stays queued, because only an event carries it.
+ */
+export function withoutEventsInSnapshot(
+	events: ZooRemoteEvent[],
+	snapshotTaskId: string,
+	lastCoveredSeq: number,
+	snapshot: { ts: number }[],
+) {
+	const inSnapshot = new Set(snapshot.map(({ ts }) => ts))
+	return events.filter(
+		({ taskId, seq, message }) =>
+			!message ||
+			taskId !== snapshotTaskId ||
+			(seq ?? 0) > lastCoveredSeq ||
+			(message.isAnswered === true && inSnapshot.has(message.ts)),
+	)
+}
+
 /** Keep failed batch ahead of newer events; retain the newest `max` under pressure. */
 export function requeueRemoteEventsKeepingNewest<T>(failedBatch: T[], pending: T[], max: number) {
 	const all = [...failedBatch, ...pending]
@@ -109,6 +129,7 @@ import {
 	zooRemoteCommandSchema,
 	type ZooRemoteCommand,
 	type ZooRemoteCommandsResponse,
+	type ZooRemoteEvent,
 } from "./types.js"
 
 /** How many commands one poll may run. Overflow is acked as failed so it never runs late. */

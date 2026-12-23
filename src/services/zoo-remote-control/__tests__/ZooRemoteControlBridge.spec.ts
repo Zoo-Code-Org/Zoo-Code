@@ -158,9 +158,11 @@ describe("ZooRemoteControlBridge", () => {
 		return bridge
 	}
 
+	let instances = 0
 	function useLiveTask(options?: { taskId?: string; pendingAskTs?: number }) {
 		const task = {
 			taskId: options?.taskId ?? "task-1",
+			instanceId: `instance-${(instances += 1)}`,
 			lastMessageTs: options?.pendingAskTs,
 			clineMessages:
 				options?.pendingAskTs === undefined
@@ -904,6 +906,23 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("sends the messages of a batch the server rejected again as a snapshot, once", async () => {
+		const task = useLiveTask()
+		const bridge = await activateEligibleBridge()
+		client.postSnapshot.mockClear()
+		client.postEvents.mockResolvedValueOnce({ ok: false, status: 400 })
+		// New messages are added to the same list, so only the rejection makes a snapshot due.
+		task.clineMessages.push({ ts: 5, type: "say", say: "text", text: "rejected" } as never)
+		emitMessage(5, "rejected")
+		await vi.advanceTimersByTimeAsync(5_000)
+
+		expect(client.postEvents).toHaveBeenCalledTimes(1)
+		expect(
+			client.postSnapshot.mock.calls.map(([body]) => body.messages.map(({ ts }: { ts: number }) => ts)),
+		).toEqual([[1, 5]])
+		bridge.dispose()
+	})
+
 	it("splits large event batches into requests under the size budget", async () => {
 		const bridge = await activateEligibleBridge()
 		client.postEvents.mockClear()
@@ -1462,6 +1481,50 @@ describe("ZooRemoteControlBridge", () => {
 			finish({ ok: false, status: 413 })
 			await vi.advanceTimersByTimeAsync(200)
 			expect(client.postSnapshot.mock.calls.map(([body]) => body.taskId)).toEqual(["task-1", "child-1"])
+			bridge.dispose()
+		})
+
+		it("clears the dashboard's copy once every message is deleted, but not while a reopened task loads", async () => {
+			const task = useLiveTask()
+			const bridge = await activateEligibleBridge()
+			client.postSnapshot.mockClear()
+
+			task.clineMessages = []
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(client.postSnapshot).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ taskId: "task-1", messages: [] }),
+			)
+
+			const reopened = useLiveTask()
+			reopened.clineMessages = []
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+			bridge.dispose()
+		})
+
+		it("sends the next task's snapshot before its events when sharing moves during a snapshot", async () => {
+			const order: string[] = []
+			let finishFirst!: () => void
+			client.postSnapshot.mockImplementation(async ({ taskId }: { taskId: string }) => {
+				order.push(`snapshot ${taskId}`)
+				if (taskId === "task-1") await new Promise<void>((resolve) => (finishFirst = resolve))
+				return { ok: true, status: 200 }
+			})
+			client.postEvents.mockImplementation(async (_id: string, events: { taskId: string }[]) => {
+				order.push(...events.map(({ taskId }) => `event ${taskId}`))
+				return { ok: true, status: 200 }
+			})
+			useLiveTask({ taskId: "task-1" })
+			const bridge = await activateEligibleBridge()
+			expect(order).toEqual(["snapshot task-1"])
+
+			useLiveTask({ taskId: "task-2" })
+			await bridge.setSessionActive(true, "task-2")
+			api.emit(RooCodeEventName.TaskIdle, "task-2")
+			finishFirst()
+			await vi.advanceTimersByTimeAsync(1_000)
+
+			expect(order).toEqual(["snapshot task-1", "snapshot task-2", "event task-2"])
 			bridge.dispose()
 		})
 

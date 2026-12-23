@@ -15,6 +15,7 @@ import {
 	resolveRemoteMessageAction,
 	setZooRemoteControlAvailable,
 	setZooRemoteControlConsentedTasks,
+	withoutEventsInSnapshot,
 	workspaceNicknameFromFsPath,
 	ZooRemoteControlClient,
 	ZooRemoteServerWait,
@@ -81,6 +82,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	 * due for the same list, because an upload failed or events were dropped.
 	 */
 	private mirroredMessages: ClineMessage[] | undefined
+	/** The copy of the task that list belonged to; reopening a task makes a new copy. */
+	private mirroredInstanceId: string | undefined
 	/** The task the last online presence named. */
 	private announcedTaskId: string | undefined
 	private pendingEvents: ZooRemoteEvent[] = []
@@ -603,13 +606,20 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 	}
 
+	/** The current shared task, when the dashboard's copy of its messages is out of date. */
+	private taskNeedingSnapshot() {
+		const task = this.provider.getCurrentTask()
+		if (!this.acceptsTaskContent(task?.taskId) || !Array.isArray(task?.clineMessages)) return undefined
+		// A reopened copy has no messages until its saved ones load; on a copy already sent, the user deleted them.
+		const loaded = task.clineMessages.length > 0 || task.instanceId === this.mirroredInstanceId
+		return loaded && task.clineMessages !== this.mirroredMessages ? task : undefined
+	}
+
 	/** Sends the current shared task's messages when the dashboard's copy is out of date. False when uploads must wait. */
 	private async publishSnapshot(): Promise<boolean> {
-		const task = this.provider.getCurrentTask()
-		if (!task?.taskId || !this.acceptsTaskContent(task.taskId)) return true
+		const task = this.taskNeedingSnapshot()
+		if (!task) return true
 		const messages = task.clineMessages
-		// A task being reopened has no messages until its saved ones load, and an empty snapshot would erase them.
-		if (!Array.isArray(messages) || messages.length === 0 || messages === this.mirroredMessages) return true
 		if (task.taskId !== this.announcedTaskId) void this.publishPresence(true)
 
 		const epoch = this.lifecycleEpoch
@@ -618,6 +628,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const lastCoveredSeq = this.eventSeq
 		const snapshot = projectClineMessagesForSnapshot(messages)
 		this.mirroredMessages = messages
+		this.mirroredInstanceId = task.instanceId
 		const body = { instanceId: this.instanceId, taskId, messages: snapshot, mode: readTaskMode(task) }
 		const result = await this.serverWait.track(() => this.client.postSnapshot(body))
 		if (!this.isLifecycleCurrent(epoch)) return false
@@ -629,18 +640,11 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 		if (outcome === "drop") {
 			this.log(`[ZooRemoteControl] snapshot rejected with ${result.status}`)
-			return true
+		} else {
+			this.pendingEvents = withoutEventsInSnapshot(this.pendingEvents, taskId, lastCoveredSeq, snapshot)
 		}
-		// Older versions of these messages must not overwrite the snapshot. The answered mark is sent only as an event.
-		const sent = new Set(snapshot.map((message) => message.ts))
-		this.pendingEvents = this.pendingEvents.filter(
-			({ taskId: eventTaskId, seq, message }) =>
-				!message ||
-				eventTaskId !== taskId ||
-				(seq ?? 0) > lastCoveredSeq ||
-				(message.isAnswered === true && sent.has(message.ts)),
-		)
-		return true
+		// Sharing can have moved to another task meanwhile, whose snapshot must also go before its events.
+		return !this.taskNeedingSnapshot()
 	}
 
 	private async flushEvents(): Promise<void> {
@@ -675,6 +679,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				if (outcome === "drop") {
 					// The server will reject this batch every time. Retrying it would block every later event.
 					this.log(`[ZooRemoteControl] dropped ${batch.length} events rejected with ${result.status}`)
+					// The next snapshot brings back the messages this batch held.
+					this.mirroredMessages = undefined
 					continue
 				}
 				if (classifyRemoteControlHttpResult(result) === "unavailable") {

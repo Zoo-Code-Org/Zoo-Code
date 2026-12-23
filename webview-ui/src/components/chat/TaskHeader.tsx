@@ -103,15 +103,15 @@ const TaskHeader = ({
 	}
 
 	// Connecting takes a few seconds; the extension reports when it has finished, whether it worked or not.
-	const [startingTaskId, setStartingTaskId] = useState<string>()
-	const steerStarting = startingTaskId !== undefined && startingTaskId === currentTaskItem?.id
+	const [pendingStart, setPendingStart] = useState<{ taskId?: string; requestId: string }>()
+	const steerStarting = pendingStart !== undefined && pendingStart.taskId === currentTaskItem?.id
 	const [remoteSessionOpen, setRemoteSessionOpen] = useState(false)
 	useEvent("message", (event: MessageEvent) => {
 		const message: ExtensionMessage = event.data
 		if (message.type !== "remoteControlSessionStarted") return
-		// A late reply for a task the user has left must not end or complete a newer start.
-		if (!startingTaskId || message.text !== startingTaskId) return
-		setStartingTaskId(undefined)
+		// A late reply to an earlier start must not end or complete a newer one, also for the same task.
+		if (!pendingStart || message.requestId !== pendingStart.requestId) return
+		setPendingStart(undefined)
 		if (!message.success) return
 		setRemoteSessionOpen(false)
 		// Open the dashboard only once the session runs, so it never shows a task that is not shared.
@@ -119,8 +119,10 @@ const TaskHeader = ({
 	})
 
 	const startRemoteSessionAndOpenDashboard = () => {
-		setStartingTaskId(currentTaskItem?.id)
-		vscode.postMessage({ type: "startRemoteControlSession", text: currentTaskItem?.id })
+		const taskId = currentTaskItem?.id
+		const requestId = crypto.randomUUID()
+		setPendingStart({ taskId, requestId })
+		vscode.postMessage({ type: "startRemoteControlSession", text: taskId, requestId })
 	}
 
 	const endRemoteSession = () => {
