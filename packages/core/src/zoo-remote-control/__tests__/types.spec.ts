@@ -41,9 +41,9 @@ describe("remote control wire schemas", () => {
 		expect(accepts(zooRemoteCommandSchema, { commandId: "c1", type: "teleport" })).toBe(false)
 	})
 
-	it("accepts only base64 PNG, JPEG, GIF and WebP data URLs up to the image size limit", () => {
+	it("accepts only base64 PNG, JPEG, GIF and WebP data URLs that start with their file signature, up to the image size limit", () => {
 		const command = (images: string[]) => ({ commandId: "c1", type: "message", payload: { images } })
-		const prefix = "data:image/png;base64,"
+		const prefix = "data:image/png;base64,iVBORw0KGgo"
 		const largest = prefix + "A".repeat(REMOTE_COMMAND_IMAGE_MAX_CHARS - prefix.length)
 		for (const image of [
 			"data:image/jpeg;base64,/9j/4AAQ",
@@ -62,9 +62,15 @@ describe("remote control wire schemas", () => {
 			"data:image/jpg;base64,/9j/4AAQ",
 			"data:image/bmp;base64,Qk0=",
 			"data:image/png,raw",
-			"data:image/png;base64,é",
-			'data:image/png;base64,"',
-			"data:image/png;base64,AA==\n",
+			// Empty, or not the labelled format.
+			"data:image/png;base64,",
+			"data:image/png;base64,/9j/4AAQ",
+			"data:image/jpeg;base64,AAAA",
+			"data:image/gif;base64,iVBORw0KGgo=",
+			"data:image/webp;base64,R0lGOD==",
+			"data:image/png;base64,iVBORw0KGgoé",
+			'data:image/png;base64,iVBORw0KGgo"',
+			"data:image/png;base64,iVBORw0KGgo=\n",
 		]) {
 			expect(accepts(zooRemoteCommandSchema, command([image]))).toBe(false)
 		}
