@@ -1508,6 +1508,32 @@ describe("CustomModesManager", () => {
 			expect(fs.writeFile).not.toHaveBeenCalled()
 			expect(fs.rm).not.toHaveBeenCalled()
 		})
+
+		it("keeps one workspace target while a project import runs", async () => {
+			const otherWorkspace = path.join(path.dirname(mockWorkspacePath), "other-workspace")
+			vi.mocked(getWorkspacePath).mockReturnValueOnce(mockWorkspacePath).mockReturnValue(otherWorkspace)
+			vi.mocked(fs.readFile).mockImplementation(async (target) => {
+				if (target === mockSettingsPath || target === mockRoomodes) {
+					return yaml.stringify({ customModes: [] })
+				}
+				return ""
+			})
+			const modeYaml = yaml.stringify({
+				customModes: [{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] }],
+			})
+
+			const result = await manager.importModeWithRules(modeYaml, "project")
+			expect(result.success).toBe(true)
+			expect(fs.writeFile).toHaveBeenCalledWith(mockRoomodes, expect.any(String), "utf-8")
+			expect(fs.rm).toHaveBeenCalledWith(path.join(mockWorkspacePath, ".roo", "rules-test-mode"), {
+				recursive: true,
+				force: true,
+			})
+			expect(fs.rm).not.toHaveBeenCalledWith(
+				path.join(otherWorkspace, ".roo", "rules-test-mode"),
+				expect.anything(),
+			)
+		})
 	})
 
 	describe("checkRulesDirectoryHasContent", () => {

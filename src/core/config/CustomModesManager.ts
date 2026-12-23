@@ -406,7 +406,7 @@ export class CustomModesManager {
 		return mergedModes
 	}
 
-	public async updateCustomMode(slug: string, config: ModeConfig): Promise<void> {
+	public async updateCustomMode(slug: string, config: ModeConfig, projectWorkspacePath?: string): Promise<void> {
 		try {
 			// Validate the mode configuration before saving
 			const validationResult = modeConfigSchema.safeParse(config)
@@ -431,7 +431,7 @@ export class CustomModesManager {
 					throw new Error(t("common:customModes.errors.noWorkspaceForProject"))
 				}
 
-				const workspaceRoot = getWorkspacePath()
+				const workspaceRoot = projectWorkspacePath ?? getWorkspacePath()
 				targetPath = path.join(workspaceRoot, ROOMODES_FILENAME)
 				const exists = await fileExistsAtPath(targetPath)
 
@@ -847,6 +847,7 @@ export class CustomModesManager {
 		importMode: ExportedModeConfig,
 		rulesFiles: RuleFile[],
 		source: "global" | "project",
+		projectWorkspacePath?: string,
 	): Promise<void> {
 		// Determine base directory and rules folder path based on source
 		let baseDir: string
@@ -856,7 +857,7 @@ export class CustomModesManager {
 			baseDir = getGlobalRooDirectory()
 			rulesFolderPath = path.join(baseDir, `rules-${importMode.slug}`)
 		} else {
-			const workspacePath = getWorkspacePath()
+			const workspacePath = projectWorkspacePath ?? getWorkspacePath()
 			baseDir = path.join(workspacePath, ".roo")
 			rulesFolderPath = path.join(baseDir, `rules-${importMode.slug}`)
 			await this.assertProjectRulesParentInWorkspace(workspacePath)
@@ -969,11 +970,9 @@ export class CustomModesManager {
 			}
 
 			// Check workspace availability early if importing at project level
-			if (source === "project") {
-				const workspacePath = getWorkspacePath()
-				if (!workspacePath) {
-					return { success: false, error: "No workspace found" }
-				}
+			const projectWorkspacePath = source === "project" ? getWorkspacePath() : undefined
+			if (source === "project" && !projectWorkspacePath) {
+				return { success: false, error: "No workspace found" }
 			}
 
 			// Process each mode in the import
@@ -991,7 +990,7 @@ export class CustomModesManager {
 						error: `Invalid mode configuration for ${modeConfig.slug}: ${validationResult.error.issues.map((e) => e.message).join(", ")}`,
 					}
 				}
-				if (source === "project") await this.assertProjectRulesParentInWorkspace(getWorkspacePath())
+				if (projectWorkspacePath) await this.assertProjectRulesParentInWorkspace(projectWorkspacePath)
 
 				// Check for existing mode conflicts
 				const existingModes = await this.getCustomModes()
@@ -1001,13 +1000,17 @@ export class CustomModesManager {
 				}
 
 				// Import the mode configuration with the specified source
-				await this.updateCustomMode(importMode.slug, {
-					...modeConfig,
-					source: source, // Use the provided source parameter
-				})
+				await this.updateCustomMode(
+					importMode.slug,
+					{
+						...modeConfig,
+						source: source, // Use the provided source parameter
+					},
+					projectWorkspacePath,
+				)
 
 				// Import rules files (this also handles cleanup of existing rules folders)
-				await this.importRulesFiles(importMode, rulesFiles || [], source)
+				await this.importRulesFiles(importMode, rulesFiles || [], source, projectWorkspacePath)
 			}
 
 			// Refresh the modes after import
