@@ -3632,7 +3632,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			const completion = await this.ask("completion_result", "", false)
 			;({ response, text, images, queuedMessageId } = completion)
 			if (response === "yesButtonClicked") {
-				if (completion.askTs !== undefined) {
+				// The pending action can reach disk before its assistant turn.
+				if (
+					completion.askTs !== undefined &&
+					!this.abort &&
+					!this.abandoned &&
+					this.loadedConversationContainsToolUse(action.actionId)
+				) {
 					this.markCompletionAccepted(completion.askTs)
 				}
 				return

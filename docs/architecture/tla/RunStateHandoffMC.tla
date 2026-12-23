@@ -7,7 +7,7 @@
 \* The reducer tests also check a retry that carries the wrong identity.
 \* The kernel model already covers completion of the history recovery prompt.
 \* The completed-stream test checks the turn reset before the stream ends.
-\* Result: twelve states pass. The eight faults fail.
+\* Result: fourteen states pass. The nine faults fail.
 \* Cost: under one minute. First review counts: covered 2, added 1, gap 0.
 \* Second review counts: covered 1, added 1, gap 1. Presenter and Task tests cover the wiring.
 \* PR 3183, discussion_r5027595525. Replay still accepts its fresh completion ask.
@@ -23,6 +23,9 @@
 \* Expect a pending handoff approval to block acceptance until it settles.
 \* Fifth review counts: covered 0, added 3, gap 0.
 \* PR 3183, discussion_r5027866926. The TypeScript checker also runs the fault cases.
+\* PR 3183, pullrequestreview-6473511217. A recovered action alone does not prove a saved turn.
+\* Expect local fallback to complete only when the loaded history contains the matching tool call.
+\* Sixth review counts: covered 0, added 1, gap 0. The Task history-resume test replays both outcomes.
 VARIABLES step, phase, identity
 
 \* Finding PR 3183, discussion_r5027369031. An abort can occur during the retry.
@@ -37,6 +40,7 @@ ReplayPhase(saved) == IF saved THEN "completed" ELSE "running"
 PendingApprovalPhase == "running"
 ReopenedPhase == "running"
 ReplayWaitsForSave == FALSE
+RecoveredPhase(saved) == IF saved THEN "completed" ELSE "running"
 Next ==
     \/ /\ step = "answer" /\ step' = "retry" /\ phase' = PhaseAtAnswer /\ UNCHANGED identity
     \/ /\ step = "retry" /\ step' = "approval" /\ identity' = IdentityAtRetry /\ UNCHANGED phase
@@ -55,6 +59,10 @@ Next ==
     \/ /\ step \in {"done", "replaySaved"}
        /\ step' \in {"dispatchAsk", "preTurnAsk"}
        /\ phase' = ReopenedPhase /\ UNCHANGED identity
+    \/ /\ step = "answer" /\ step' = "recoveredSaved" /\ phase' = RecoveredPhase(TRUE)
+       /\ UNCHANGED identity
+    \/ /\ step = "answer" /\ step' = "recoveredUnsaved" /\ phase' = RecoveredPhase(FALSE)
+       /\ UNCHANGED identity
 Spec == Init /\ [][Next]_Vars
 RetryCanStart == step = "retry" => phase = "running"
 FallbackKeepsIdentity == step \in {"approval", "earlyAccept", "fallback"} => identity = 1
@@ -65,6 +73,8 @@ RecoveryCanAsk == step = "recovery" => phase = "running"
 ReplayAccepts == step = "replaySaved" => phase = "completed"
 UnsavedReplayStaysRunning == step \in {"historyReplay", "replayUnsaved"} => phase = "running"
 ReplayIgnoresDurability(saved) == "completed"
+SavedRecoveryCompletes == step = "recoveredSaved" => phase = "completed"
+UnsavedRecoveryStaysRunning == step = "recoveredUnsaved" => phase = "running"
 BlockingAskReopens == step \in {"dispatchAsk", "preTurnAsk"} => phase = "running"
 ReplayIgnoresSaveFailure == step # "replaySaveError"
 WaitForReplaySave == TRUE

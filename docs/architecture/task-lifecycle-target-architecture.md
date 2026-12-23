@@ -283,7 +283,7 @@ Transition notes:
 7. `reasonSet` is the only writer of `reason`. The first write wins (PR-3). A later write is a no-op, not a rejection. Until RSK-19 merges, the code still overwrites the reason in race R-4.
 8. The completion ask settles in the `finally` block of `Task#ask` before `AttemptCompletionTool` reads the answer. A matching finish-subtask approval in the running phase retains that completion ask identity. The approval must settle before local completion. A successful handoff disposes the child through the provider. A newer unrelated ask or a new stream clears the identity and prevents late acceptance.
 
-9. For a replay of a completed child, the tool returns from acknowledgment without emitting a second public completion event. The kernel observes the current turn's normal save and accepts only a saved, current completion ask. A failed save leaves the kernel running.
+9. For a replay of a completed child, the tool returns from acknowledgment without emitting a second public completion event. The kernel observes the current turn's normal save and accepts only a saved, current completion ask. A failed save leaves the kernel running. If a recovered handoff falls back to local acknowledgment, the loaded history must contain the pending action’s tool call before the kernel accepts completion.
 
 #### Abort sources and reasons
 
