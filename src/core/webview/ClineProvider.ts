@@ -4338,15 +4338,16 @@ export class ClineProvider
 			options.handoffExecutionContext,
 		)
 
+		// Before the current task is closed, so a refused start leaves it running.
+		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
+			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+		}
+
 		// Single-open-task invariant: always enforce for user-initiated top-level tasks.
 		if (!parentTask) {
 			await this.evictCurrentTask().catch(() => {
 				// Non-fatal
 			})
-		}
-
-		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
-			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
 		}
 
 		const task = new Task({
