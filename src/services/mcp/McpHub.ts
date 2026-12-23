@@ -908,7 +908,20 @@ export class McpHub {
 						const headers = new Headers(input instanceof Request ? input.headers : undefined)
 						new Headers(init?.headers).forEach((value, key) => headers.set(key, value))
 						if (requestUrl.origin === new URL(configInjected.url).origin) {
-							new Headers(configInjected.headers).forEach((value, key) => headers.set(key, value))
+							new Headers(configInjected.headers).forEach((value, key) => {
+								if (
+									headers.has(key) &&
+									[
+										"accept",
+										"content-type",
+										"authorization",
+										"mcp-protocol-version",
+										"mcp-session-id",
+									].includes(key)
+								)
+									return
+								headers.set(key, value)
+							})
 						}
 						return fetch(input, { ...init, headers })
 					},

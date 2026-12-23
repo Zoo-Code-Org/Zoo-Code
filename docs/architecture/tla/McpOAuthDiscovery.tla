@@ -2,8 +2,8 @@
 \* Models cached token reuse, SDK registration, and browser sign-in.
 \* Source: fetchOAuthAuthServerMetadata, McpHub transport setup, and openBrowser.
 \* Failure: missing tokens, a second SDK issuer, or a stale 401 lets authorization proceed.
-\* Invariants: BoundClient, BoundSdk, BoundBrowser, Retry401, and NoHeaderLeak.
-\* Cost: Safe passes in 641 states. Seven fault configs fail in 2 to 486 states.
+\* Invariants: BoundClient, TokenAvailable, BoundSdk, BoundBrowser, Retry401, and NoHeaderLeak.
+\* Cost: Safe passes in 641 states. Eight fault configs fail in 2 to 486 states.
 \* Expected before this fix: a skipped-discovery 401 cannot reach validated discovery.
 \* Expected before this fix: SDK registration can use another issuer after local discovery.
 \* SDK discovery and a skipped-discovery 401 are checked as source-to-sink decisions.
@@ -44,7 +44,7 @@ Choose(o, e, s, t, r, a) ==
     /\ headerSent' = (a = "sdk-register" /\ (r = "mcp" \/ Variant = "HeaderLeak"))
     /\ action' = a
     /\ proceeded' =
-        CASE a = "reuse" -> t \/ Variant = "ReuseWithoutToken"
+        CASE a = "reuse" -> (t /\ Variant # "DroppedToken") \/ Variant = "ReuseWithoutToken"
           [] a = "sdk-register" -> (Validated(o) \/ Variant = "SdkWithoutMetadata")
                                    /\ (s = "same" \/ Variant = "SdkOtherIssuer")
           [] a = "retry" -> o = "skipped-401" /\ Variant # "Missed401"
@@ -54,6 +54,7 @@ Choose(o, e, s, t, r, a) ==
 Next == \E o \in Outcomes, e \in Endpoints, s \in SdkIssuers, t \in BOOLEAN, r \in RequestOrigins, a \in Actions : Choose(o, e, s, t, r, a)
 Spec == Init /\ [][Next]_vars
 BoundClient == (action = "reuse" /\ proceeded) => cachedToken
+TokenAvailable == (action = "reuse" /\ cachedToken) => proceeded
 BoundSdk == (action = "sdk-register" /\ proceeded) => (Validated(outcome) /\ sdkIssuer = "same")
 BoundBrowser == (action = "browser" /\ proceeded) => (Validated(outcome) /\ SafeEndpoint(endpoint))
 Retry401 == (action = "retry" /\ outcome = "skipped-401") => proceeded

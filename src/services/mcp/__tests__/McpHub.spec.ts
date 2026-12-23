@@ -3757,7 +3757,12 @@ describe("McpHub", () => {
 
 		it("sends configured headers only to the MCP server origin", async () => {
 			await setupRejectingServer(0)
-			const hub = await createHubWithSavedToken(() => "rejected-token", true, { "X-API-Key": "private" })
+			const hub = await createHubWithSavedToken(() => "rejected-token", true, {
+				"X-API-Key": "private",
+				Accept: "application/json",
+				"Content-Type": "text/plain",
+				Authorization: "Bearer stale-static-token",
+			})
 			const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(null, { status: 202 }))
 			try {
 				const sdk = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
@@ -3778,10 +3783,18 @@ describe("McpHub", () => {
 				await sdkFetch(new URL("https://auth.example.com/register"), {
 					headers: { Accept: "application/json" },
 				})
+				await sdkFetch(new URL(serverUrl), { headers: { Accept: "application/json" } })
 				expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get("X-API-Key")).toBe("private")
 				expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get("Authorization")).toBe("Bearer saved-token")
+				expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get("Accept")).toBe(
+					"application/json, text/event-stream",
+				)
+				expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get("Content-Type")).toBe("application/json")
 				expect(new Headers(fetchSpy.mock.calls[1][1]?.headers).get("X-API-Key")).toBeNull()
 				expect(new Headers(fetchSpy.mock.calls[1][1]?.headers).get("Accept")).toBe("application/json")
+				expect(new Headers(fetchSpy.mock.calls[2][1]?.headers).get("Authorization")).toBe(
+					"Bearer stale-static-token",
+				)
 			} finally {
 				fetchSpy.mockRestore()
 				await hub.dispose()
