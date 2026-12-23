@@ -762,8 +762,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			if (outcome !== "success" || !result.body) return
 
 			for (const commandId of result.body.invalidCommandIds ?? []) {
-				if (!this.isLifecycleCurrent(epoch)) return
-				await this.client.ackCommand({ commandId, status: "failed", errorCode: "invalid_command" })
+				// Not awaited: a slow answer here must not hold back a Stop that came with it.
+				void this.client
+					.ackCommand({ commandId, status: "failed", errorCode: "invalid_command" })
+					.catch(() => {})
 			}
 
 			for (const command of result.body.commands) this.enqueueCommand(command, epoch)
@@ -845,6 +847,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 						await this.refreshChat()
 						throw error
 					}
+					// Stopped or closed in the IDE before it ran: the user no longer wants it, so it is not shared.
+					if (task.abort || task.abandoned) return
 					const taskId = task.taskId
 					// The session may have ended while the task started; a late start must not share it again.
 					if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return

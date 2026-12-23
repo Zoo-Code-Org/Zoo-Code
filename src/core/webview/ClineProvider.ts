@@ -1516,10 +1516,12 @@ export class ClineProvider
 
 		options?.beforeReplace?.()
 
-		if (!isRehydratingCurrentTask) {
-			await this.evictCurrentTask()
-		}
+		// Eviction takes the open task off the stack before it first waits, so any other change is the user's.
+		const eviction = isRehydratingCurrentTask ? undefined : this.evictCurrentTask()
 		const openAfterEviction = this.getCurrentTask()
+		const isSuperseded = () => Boolean(options?.beforeReplace) && this.getCurrentTask() !== openAfterEviction
+		await eviction
+		if (isSuperseded()) throw new TaskSupersededError()
 
 		// If the history item has a saved mode, restore it and its associated API configuration.
 		if (historyItem.mode) {
@@ -1649,6 +1651,7 @@ export class ClineProvider
 			if (oldTask !== currentTask) {
 				removeTaskEventListeners(this.taskEventListeners, task)
 				await task.abortTask(true).catch(() => {})
+				if (options?.beforeReplace) throw new TaskSupersededError()
 				return task
 			}
 
@@ -1684,7 +1687,7 @@ export class ClineProvider
 			}
 		} else {
 			// A task the user opened while this one was being restored is the later choice, so it stays.
-			if (options?.beforeReplace && this.getCurrentTask() !== openAfterEviction) {
+			if (isSuperseded()) {
 				removeTaskEventListeners(this.taskEventListeners, task)
 				await task.abortTask(true).catch(() => {})
 				throw new TaskSupersededError()
@@ -4486,9 +4489,15 @@ export class ClineProvider
 		// Single-open-task invariant: always enforce for user-initiated top-level tasks.
 		if (!parentTask) {
 			options.beforeReplace?.()
-			await this.evictCurrentTask().catch(() => {
+			// Eviction takes the open task off the stack before it first waits, so any other change is the user's.
+			const eviction = this.evictCurrentTask().catch(() => {
 				// Non-fatal
 			})
+			const openAfterEviction = this.taskRegistry.current
+			await eviction
+			if (options.beforeReplace && this.taskRegistry.current !== openAfterEviction) {
+				throw new TaskSupersededError()
+			}
 		}
 
 		const task = new Task({

@@ -1746,6 +1746,54 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("applies a Stop that arrives with an invalid command, without waiting for the answer about that one", async () => {
+		useLiveTask()
+		client.ackCommand.mockImplementation(({ commandId }: { commandId: string }) =>
+			commandId === "bad" ? new Promise(() => {}) : Promise.resolve({ ok: true, status: 200 }),
+		)
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [{ commandId: "stop", type: "cancel_task", taskId: "task-1" }],
+				invalidCommandIds: ["bad"],
+			},
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(api.cancelCurrentTask).toHaveBeenCalledTimes(1)
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "stop", status: "acked" })
+		bridge.dispose()
+	})
+
+	it("does not stop the task when the session ends while the Stop is being prepared", async () => {
+		useLiveTask()
+		let prepared!: () => void
+		const stopped = vi.fn()
+		api.cancelCurrentTask.mockImplementation(async (beforeStop: () => void) => {
+			await new Promise<void>((resolve) => (prepared = resolve))
+			beforeStop()
+			stopped()
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "stop", type: "cancel_task", taskId: "task-1" }] },
+		})
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		await bridge.setSessionActive(false)
+		prepared()
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(api.cancelCurrentTask).toHaveBeenCalledTimes(1)
+		expect(stopped).not.toHaveBeenCalled()
+		bridge.dispose()
+	})
+
 	it("acks unknown command types as failed", async () => {
 		client.getCommands.mockResolvedValueOnce({
 			ok: true,
@@ -1876,6 +1924,26 @@ describe("ZooRemoteControlBridge", () => {
 		expect(sentEvents()).toContainEqual(expect.objectContaining({ type: "task_idle", taskId: "task-new" }))
 		bridge.dispose()
 	})
+
+	it.each(["abort", "abandoned"])(
+		"does not share a task started from the dashboard that the user closed before it ran (%s)",
+		async (closed) => {
+			useLiveTask()
+			provider.createTask.mockResolvedValue({ taskId: "task-new", [closed]: true })
+			client.getCommands.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: { commands: [{ commandId: "s1", type: "start_task", payload: { text: "new work" } }] },
+			})
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(2_000)
+
+			expect(provider.createTask).toHaveBeenCalledTimes(1)
+			expect(isZooRemoteControlTaskConsented("task-new")).toBe(false)
+			expect(isZooRemoteControlTaskConsented("task-1")).toBe(true)
+			bridge.dispose()
+		},
+	)
 
 	it("follows subtasks of the task the user opted in", async () => {
 		useLiveTask({ taskId: "task-1" })

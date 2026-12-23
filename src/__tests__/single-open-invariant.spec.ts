@@ -420,6 +420,102 @@ describe("Single-open-task invariant", () => {
 		}
 	})
 
+	describe("a task the user opens while the open one is still closing", () => {
+		const historyItem = {
+			id: "h",
+			number: 1,
+			ts: 1,
+			task: "T",
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+			mode: "code",
+		}
+
+		function makeProvider() {
+			const registry = new TaskRegistry()
+			registry.push({ taskId: "open", instanceId: "open-1" } as unknown as Task)
+			const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
+			const updateGlobalState = vi.fn().mockResolvedValue(undefined)
+			const schedule = vi.fn().mockResolvedValue(undefined)
+			const provider = Object.assign(Object.create(ClineProvider.prototype) as object, {
+				taskRegistry: registry,
+				taskEventListeners: new WeakMap(),
+				// The real one also takes the task off the stack first, then waits for it to stop.
+				evictCurrentTask: vi.fn(async () => {
+					registry.remove("open")
+					await Promise.resolve()
+					registry.push(newer)
+				}),
+				addClineToStack: vi.fn(async (task: Task) => void registry.push(task)),
+				performPreparationTasks: vi.fn().mockResolvedValue(undefined),
+				updateGlobalState,
+				log: vi.fn(),
+				customModesManager: { getCustomModes: vi.fn().mockResolvedValue([]) },
+				providerSettingsManager: {
+					getModeConfigId: vi.fn().mockResolvedValue(undefined),
+					listConfig: vi.fn().mockResolvedValue([]),
+				},
+				getState: vi.fn().mockResolvedValue({
+					apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+					organizationAllowList: { allowAll: true, providers: {} },
+					experiments: {},
+				}),
+				getPendingEditOperation: vi.fn().mockReturnValue(undefined),
+				taskScheduler: { schedule },
+				context: { workspaceState: { get: vi.fn() } },
+				contextProxy: { getValue: vi.fn(), getProviderSettings: vi.fn(() => ({})), setValues: vi.fn() },
+				setValues: vi.fn(),
+			}) as unknown as ClineProvider
+			return { provider, registry, newer, updateGlobalState, schedule }
+		}
+
+		const beforeReplace = () => {}
+
+		it("stays open when a resume from outside the chat loses to it, and keeps its mode", async () => {
+			const { provider, registry, newer, updateGlobalState, schedule } = makeProvider()
+			await expect(
+				privateClineProvider.createTaskWithHistoryItem.call(provider, { ...historyItem }, { beforeReplace }),
+			).rejects.toBeInstanceOf(TaskSupersededError)
+			expect(registry.getAll()).toEqual([newer])
+			expect(updateGlobalState).not.toHaveBeenCalled()
+			expect(schedule).not.toHaveBeenCalled()
+		})
+
+		it("stays open when a start from outside the chat loses to it", async () => {
+			const { provider, registry, newer, schedule } = makeProvider()
+			await expect(
+				privateClineProvider.createTask.call(provider, "New", undefined, undefined, { beforeReplace }),
+			).rejects.toBeInstanceOf(TaskSupersededError)
+			expect(registry.getAll()).toEqual([newer])
+			expect(schedule).not.toHaveBeenCalled()
+		})
+
+		it("does not get in the way of a start in the chat", async () => {
+			const { provider, schedule } = makeProvider()
+			await privateClineProvider.createTask.call(provider, "New")
+			expect(schedule).toHaveBeenCalledTimes(1)
+		})
+
+		it("is reported as the reason when the task being restored in place was replaced by it", async () => {
+			const { provider, registry, newer, schedule } = makeProvider()
+			vi.mocked(provider.getState).mockImplementationOnce(async () => {
+				registry.remove("open")
+				registry.push(newer)
+				return { apiConfiguration: {}, experiments: {} } as Awaited<ReturnType<ClineProvider["getState"]>>
+			})
+			await expect(
+				privateClineProvider.createTaskWithHistoryItem.call(
+					provider,
+					{ ...historyItem, id: "open", mode: undefined },
+					{ beforeReplace },
+				),
+			).rejects.toBeInstanceOf(TaskSupersededError)
+			expect(registry.getAll()).toEqual([newer])
+			expect(schedule).not.toHaveBeenCalled()
+		})
+	})
+
 	it("History resume path wires scheduler in rehydrating (in-place) case", async () => {
 		const schedulespy = vi.fn().mockResolvedValue(undefined)
 		const removeClineFromStack = vi.fn().mockResolvedValue(undefined)
