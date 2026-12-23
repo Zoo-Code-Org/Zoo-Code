@@ -732,7 +732,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.commandPollInFlight = true
 		const epoch = this.lifecycleEpoch
 		try {
-			const result = await this.client.getCommands(this.instanceId)
+			const result = await this.serverWait.track(() => this.client.getCommands(this.instanceId))
 			if (!this.isLifecycleCurrent(epoch)) return
 
 			const outcome = await this.applyHttpResult(result)

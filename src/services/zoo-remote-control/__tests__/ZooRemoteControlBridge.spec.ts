@@ -1240,6 +1240,23 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("keeps a pause when a command poll sent before it succeeds late", async () => {
+		const bridge = await activateEligibleBridge()
+		let finish!: (result: { ok: boolean; status: number; body: { commands: [] } }) => void
+		client.getCommands.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+		await vi.advanceTimersByTimeAsync(2_000)
+		client.postPresence.mockResolvedValueOnce({ ok: false, status: 404 })
+		await vi.advanceTimersByTimeAsync(13_000)
+		client.getCommands.mockClear()
+
+		finish({ ok: true, status: 200, body: { commands: [] } })
+		await vi.advanceTimersByTimeAsync(58_000)
+		expect(client.getCommands).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(4_000)
+		expect(client.getCommands).toHaveBeenCalled()
+		bridge.dispose()
+	})
+
 	it("deactivates when command polling returns 403", async () => {
 		const bridge = await activateEligibleBridge()
 		client.getCommands.mockResolvedValueOnce({ ok: false, status: 403 })
