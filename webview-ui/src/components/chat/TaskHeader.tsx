@@ -31,6 +31,7 @@ import { ContextWindowProgress } from "./ContextWindowProgress"
 import { Mention } from "./Mention"
 import { TodoListDisplay } from "./TodoListDisplay"
 import { LucideIconButton } from "./LucideIconButton"
+import { RemoteSessionButton, type RemoteSessionState } from "./RemoteSessionButton"
 
 export interface TaskHeaderProps {
 	task: ClineMessage
@@ -88,7 +89,9 @@ const TaskHeader = ({
 
 	const isZooGateway = apiConfiguration?.apiProvider === providerIdentifiers.zooGateway
 	// Remote control follows the sidebar's task; an editor tab runs its own.
-	const canShowRemoteSteer = Boolean(zooCodeIsAuthenticated && currentTaskItem && renderContext !== "editor")
+	const canShowRemoteSession = Boolean(
+		currentTaskItem && renderContext !== "editor" && (zooCodeIsAuthenticated || !isZooGateway),
+	)
 
 	const openRemoteDashboard = () => {
 		const base = (zooCodeBaseUrl || "https://www.zoocode.dev").replace(/\/$/, "")
@@ -101,12 +104,15 @@ const TaskHeader = ({
 
 	// Connecting takes a few seconds; the extension reports when it has finished, whether it worked or not.
 	const [steerStarting, setSteerStarting] = useState(false)
+	const [remoteSessionOpen, setRemoteSessionOpen] = useState(false)
 	useEvent("message", (event: MessageEvent) => {
 		const message: ExtensionMessage = event.data
 		if (message.type !== "remoteControlSessionStarted") return
 		setSteerStarting(false)
+		if (!message.success) return
+		setRemoteSessionOpen(false)
 		// Open the dashboard only once the session runs, so it never shows a task that is not shared.
-		if (message.success) openRemoteDashboard()
+		openRemoteDashboard()
 	})
 
 	const startRemoteSessionAndOpenDashboard = () => {
@@ -117,6 +123,26 @@ const TaskHeader = ({
 	const endRemoteSession = () => {
 		vscode.postMessage({ type: "endRemoteControlSession" })
 	}
+
+	const remoteSessionState = ((): RemoteSessionState => {
+		if (!isZooGateway) return "needs-gateway"
+		// The session turns on before its first contact with Zoo, which would read as a lost connection.
+		if (!remoteControlEnabled || steerStarting) return "offer"
+		return remoteControlAvailable ? "active" : "reconnecting"
+	})()
+
+	const remoteSessionButton = canShowRemoteSession && (
+		<RemoteSessionButton
+			state={remoteSessionState}
+			starting={steerStarting}
+			open={remoteSessionOpen}
+			onOpenChange={setRemoteSessionOpen}
+			onStart={startRemoteSessionAndOpenDashboard}
+			onEnd={endRemoteSession}
+			onOpenDashboard={openRemoteDashboard}
+			onOpenSettings={openProviderSettings}
+		/>
+	)
 
 	// Calculate maxTokens (reserved for output) once for reuse in percentage and tooltip
 	const maxTokens = useMemo(
@@ -186,81 +212,6 @@ const TaskHeader = ({
 						<span className="codicon codicon-sync text-[11px]" />
 						{t("chat:task.waitingOnSubtask")}
 						<ArrowRight className="size-3" />
-					</Button>
-				</div>
-			)}
-			{canShowRemoteSteer && isZooGateway && remoteControlEnabled && remoteControlAvailable && (
-				<div
-					className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded border border-vscode-dropdown-border bg-vscode-badge-background/80 p-2 text-sm text-vscode-badge-foreground"
-					onClick={(e) => e.stopPropagation()}
-					data-testid="remote-steer-active">
-					<span>{t("chat:task.steerRemotelyActive")}</span>
-					<div className="flex flex-wrap items-center gap-2">
-						<button
-							type="button"
-							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
-							onClick={openRemoteDashboard}>
-							{t("chat:task.openRemoteDashboard")}
-						</button>
-						<button
-							type="button"
-							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
-							onClick={endRemoteSession}>
-							{t("chat:task.endRemoteSession")}
-						</button>
-					</div>
-				</div>
-			)}
-			{canShowRemoteSteer && isZooGateway && remoteControlEnabled && !remoteControlAvailable && (
-				<div
-					className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded border border-vscode-dropdown-border bg-vscode-editor-background p-2 text-sm"
-					onClick={(e) => e.stopPropagation()}
-					data-testid="remote-steer-unavailable">
-					<span className="text-vscode-descriptionForeground">{t("chat:task.steerRemotelyUnavailable")}</span>
-					<div className="flex flex-wrap items-center gap-2">
-						<button
-							type="button"
-							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
-							onClick={openRemoteDashboard}>
-							{t("chat:task.openRemoteDashboard")}
-						</button>
-						<button
-							type="button"
-							className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline"
-							onClick={endRemoteSession}>
-							{t("chat:task.endRemoteSession")}
-						</button>
-					</div>
-				</div>
-			)}
-			{canShowRemoteSteer && isZooGateway && !remoteControlEnabled && (
-				<div
-					className="mb-2 flex items-center justify-between gap-2 rounded border border-vscode-dropdown-border bg-vscode-editor-background p-2 text-sm"
-					onClick={(e) => e.stopPropagation()}
-					data-testid="remote-steer-offer">
-					<span className="min-w-0 flex-1 text-vscode-descriptionForeground">
-						{t("chat:task.steerRemotelyHint")}
-					</span>
-					<Button
-						variant="primary"
-						size="sm"
-						disabled={steerStarting}
-						aria-busy={steerStarting}
-						onClick={startRemoteSessionAndOpenDashboard}>
-						{steerStarting ? t("chat:task.steerRemotelyStarting") : t("chat:task.steerRemotely")}
-					</Button>
-				</div>
-			)}
-			{canShowRemoteSteer && !isZooGateway && (
-				<div
-					className="mb-2 flex items-center justify-between gap-2 rounded border border-vscode-dropdown-border bg-vscode-editor-background p-2 text-sm"
-					onClick={(e) => e.stopPropagation()}
-					data-testid="remote-steer-needs-gateway">
-					<span className="text-vscode-descriptionForeground">
-						{t("chat:task.steerRemotelyNeedsGateway")}
-					</span>
-					<Button variant="primary" size="sm" onClick={openProviderSettings}>
-						{t("chat:task.steerRemotelyOpenSettings")}
 					</Button>
 				</div>
 			)}
@@ -447,6 +398,7 @@ const TaskHeader = ({
 								contextTokens={contextTokens || 0}
 								maxTokens={maxTokens ?? undefined}
 							/>
+							{remoteSessionButton}
 							{condenseButton}
 						</div>
 					</div>
@@ -502,6 +454,7 @@ const TaskHeader = ({
 														contextTokens={contextTokens || 0}
 														maxTokens={maxTokens ?? undefined}
 													/>
+													{remoteSessionButton}
 													{condenseButton}
 												</div>
 											</td>
