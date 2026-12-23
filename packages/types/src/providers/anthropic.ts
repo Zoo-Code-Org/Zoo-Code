@@ -50,11 +50,11 @@ export const anthropicModels = {
 		supportsImages: true,
 		supportsPromptCache: true,
 		promptCacheTtlSupport: ["5m", "1h"],
-		inputPrice: 2.0, // $2 per million input tokens (introductory pricing through Aug 31, 2026)
-		outputPrice: 10.0, // $10 per million output tokens (introductory pricing through Aug 31, 2026)
-		cacheWritesPrice: 2.5, // $2.50 per million tokens (introductory pricing through Aug 31, 2026)
+		inputPrice: 2.0, // $2 per million input tokens (standard price; the planned September 2026 increase did not take effect)
+		outputPrice: 10.0, // $10 per million output tokens (standard price; the planned September 2026 increase did not take effect)
+		cacheWritesPrice: 2.5, // $2.50 per million tokens (5m cache writes)
 		cacheWritesPrice1h: 4, // $4.00 per million tokens (2x input price, 1h cache writes)
-		cacheReadsPrice: 0.2, // $0.20 per million tokens (introductory pricing through Aug 31, 2026)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (cache hits and refreshes)
 		// Sonnet 5 uses the same adaptive-thinking / binary-toggle convention as
 		// Opus 4.7+ and Fable 5 on the direct Anthropic provider path. Manual
 		// extended thinking (budget_tokens) is removed and returns a 400, and
