@@ -99,6 +99,22 @@ describe("bridgeHelpers", () => {
 		expect(requeueRemoteEventsKeepingNewest([1, 2], [3, 4], 3)).toEqual([2, 3, 4])
 	})
 
+	it.each([
+		{ max: 0, kept: [] },
+		{ max: -1, kept: [] },
+		{ max: 0.5, kept: [] },
+		{ max: 1, kept: [4] },
+		{ max: 4, kept: [1, 2, 3, 4] },
+		{ max: 9, kept: [1, 2, 3, 4] },
+	])("never keeps more than $max re-queued events", ({ max, kept }) => {
+		expect(requeueRemoteEventsKeepingNewest([1, 2], [3, 4], max)).toEqual(kept)
+	})
+
+	it("reports a command with an unsupported payload field as invalid instead of dropping the field", () => {
+		const start = { commandId: "c1", type: "start_task", payload: { text: "describe this", images: ["a"] } }
+		expect(partitionRemoteCommands({ commands: [start] })).toEqual({ commands: [], invalidCommandIds: ["c1"] })
+	})
+
 	it("decides when partial flushes should arm, wait, or flush", () => {
 		expect(partialFlushDecision(0, 100, 75)).toBe("arm")
 		expect(partialFlushDecision(100, 150, 75)).toBe("wait")

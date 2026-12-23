@@ -40,13 +40,12 @@ describe("remote control wire schemas", () => {
 		expect(accepts(zooRemoteCommandSchema, { commandId: "c1", type: "teleport" })).toBe(false)
 	})
 
-	it("carries text only, so an attachment never reaches a task", () => {
-		const parsed = zooRemoteCommandSchema.parse({
-			commandId: "c1",
-			type: "start_task",
-			payload: { text: "go", images: ["data:image/png;base64,iVBORw0KGgo="] },
-		})
-		expect(parsed.payload).toEqual({ text: "go" })
+	it("refuses a command with an attachment, so a task never starts without part of what was asked", () => {
+		const start = (payload: Record<string, unknown>) => ({ commandId: "c1", type: "start_task", payload })
+		expect(accepts(zooRemoteCommandSchema, start({ text: "go" }))).toBe(true)
+		expect(
+			accepts(zooRemoteCommandSchema, start({ text: "go", images: ["data:image/png;base64,iVBORw0KGgo="] })),
+		).toBe(false)
 	})
 
 	it("keeps twice the largest poll of valid commands under the client's response limit", () => {
