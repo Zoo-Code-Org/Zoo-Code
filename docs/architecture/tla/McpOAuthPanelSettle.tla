@@ -24,30 +24,37 @@
 \* All 41 real HTTP tests pass after the fixture fix; the forced-GC replay also passes.
 \* Main now includes the same fixture ownership fix in #2948; this branch uses that version.
 \* Cost: about 5 minutes for ownership inspection, GC replay, and the two-line fix.
-CONSTANTS NotifyOnFail, KeepRow, FinishBeforeNotify
-VARIABLES row, panel, flow
-vars == <<row, panel, flow>>
+\* CI ratchet: the live HTTP fixture must own the WeakRef target until close.
+\* Expect: collection fails the lifetime invariant without a fixture owner.
+\* GC timing is an oracle. This models the open fixture, not production provider ownership.
+\* Cost: one boolean and one collection action; existing HTTP regressions replay the failure.
+\* Result: base stays at 4 states; weak-owner fault fails at 3. Full services coverage passes 6,175 tests.
+CONSTANTS NotifyOnFail, KeepRow, FinishBeforeNotify, StrongFixtureOwner
+VARIABLES row, panel, flow, providerAlive
+vars == <<row, panel, flow, providerAlive>>
 
-Init == row = "connected" /\ panel = "connected" /\ flow = "none"
+Init == providerAlive = TRUE /\ row = "connected" /\ panel = "connected" /\ flow = "none"
 
 \* A 401 sets "connecting" and starts a flow, or joins the registered flow.
 Reject ==
     /\ row # "none"
     /\ row' = "connecting"
     /\ flow' = IF flow = "none" THEN "running" ELSE flow
-    /\ UNCHANGED panel
+    /\ UNCHANGED <<panel, providerAlive>>
 
 \* The retry limit surfaces an error. The old order ends the flow after the panel update.
 Exhaust ==
     /\ flow = "running"
     /\ row' = "disconnected" /\ panel' = "disconnected"
     /\ flow' = IF FinishBeforeNotify THEN "none" ELSE "surfacing"
+    /\ UNCHANGED providerAlive
 
-FinishExhaust == flow = "surfacing" /\ flow' = "none" /\ UNCHANGED <<row, panel>>
+FinishExhaust == flow = "surfacing" /\ flow' = "none" /\ UNCHANGED <<row, panel, providerAlive>>
 
 ReconnectOk ==
     /\ flow = "running"
     /\ row' = "connected" /\ panel' = "connected" /\ flow' = "none"
+    /\ UNCHANGED providerAlive
 
 \* "pushed" is true when connectToServer added the new row before it failed.
 ReconnectFail ==
@@ -55,8 +62,12 @@ ReconnectFail ==
     /\ \E pushed \in BOOLEAN : row' = IF pushed \/ KeepRow THEN "disconnected" ELSE "none"
     /\ panel' = IF NotifyOnFail THEN row' ELSE "connecting"
     /\ flow' = "none"
+    /\ UNCHANGED providerAlive
 
-Next == Reject \/ Exhaust \/ FinishExhaust \/ ReconnectOk \/ ReconnectFail
+CollectProvider == /\ ~StrongFixtureOwner /\ providerAlive /\ providerAlive' = FALSE
+                   /\ UNCHANGED <<row, panel, flow>>
+FixtureProviderAlive == providerAlive
+Next == Reject \/ Exhaust \/ FinishExhaust \/ ReconnectOk \/ ReconnectFail \/ CollectProvider
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==

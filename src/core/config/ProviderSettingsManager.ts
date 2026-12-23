@@ -23,6 +23,7 @@ import { buildApiHandler } from "../../api"
 import { hasManagedZooCodeSession } from "../../services/zoo-code-auth"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
+import { LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "./activeProviderSettings"
 
 // Type-safe model migrations mapping
 type ModelMigrations = {
@@ -58,7 +59,6 @@ export const providerProfilesSchema = z.object({
 export type ProviderProfiles = z.infer<typeof providerProfilesSchema>
 
 export class ProviderSettingsManager {
-	private static readonly SCOPE_PREFIX = "roo_cline_config_"
 	private readonly defaultConfigId = this.generateId()
 
 	private readonly defaultModeApiConfigs: Record<string, string> = Object.fromEntries(
@@ -715,7 +715,7 @@ export class ProviderSettingsManager {
 	}
 
 	private get secretsKey() {
-		return `${ProviderSettingsManager.SCOPE_PREFIX}api_config`
+		return LEGACY_PROVIDER_PROFILES_SECRET_KEY
 	}
 
 	private async load(): Promise<ProviderProfiles> {

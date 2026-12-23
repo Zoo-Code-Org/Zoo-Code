@@ -1,7 +1,6 @@
-import { describe, expect, it, vi } from "vitest"
 import type * as vscode from "vscode"
 
-import type { RooCodeSettings } from "@roo-code/types"
+import { providerIdentifiers, type RooCodeSettings } from "@roo-code/types"
 
 import { API } from "../api"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
@@ -17,15 +16,24 @@ describe("API - configuration", () => {
 		const saveConfig = vi.fn().mockResolvedValue("default-id")
 		const setModeConfig = vi.fn().mockResolvedValue(undefined)
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		// This double supplies API configuration persistence, event ingress and state-post methods.
 		const provider = {
 			context: {},
 			on: vi.fn(),
 			log: vi.fn(),
-			contextProxy: { setValues },
+			contextProxy: {
+				getGlobalState: vi.fn(() => "default"),
+				getProviderSettings: vi.fn(() => ({
+					apiProvider: providerIdentifiers.openai,
+					openAiApiKey: "saved-key",
+				})),
+				setValues,
+			},
 			providerSettingsManager: { saveConfig },
 			setModeConfig,
 			postStateToWebview,
 		} as unknown as ClineProvider
+		// API only writes to this output channel.
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
 		const api = new API(outputChannel, provider, makeClineProviderFactory())
 
@@ -34,7 +42,7 @@ describe("API - configuration", () => {
 			modeApiConfigs: { code: "code-config", architect: "architect-config" },
 		})
 
-		expect(saveConfig).toHaveBeenCalledWith("default", expect.objectContaining({ currentApiConfigName: "default" }))
+		expect(saveConfig).not.toHaveBeenCalled()
 		expect(setValues).toHaveBeenCalledWith(
 			expect.objectContaining({
 				currentApiConfigName: "default",
@@ -52,15 +60,24 @@ describe("API - configuration", () => {
 		const saveConfig = vi.fn().mockResolvedValue("default-id")
 		const setModeConfig = vi.fn().mockResolvedValue(undefined)
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		// This double supplies API configuration persistence, event ingress and state-post methods.
 		const provider = {
 			context: {},
 			on: vi.fn(),
 			log: vi.fn(),
-			contextProxy: { setValues },
+			contextProxy: {
+				getGlobalState: vi.fn(() => "default"),
+				getProviderSettings: vi.fn(() => ({
+					apiProvider: providerIdentifiers.openai,
+					openAiApiKey: "saved-key",
+				})),
+				setValues,
+			},
 			providerSettingsManager: { saveConfig },
 			setModeConfig,
 			postStateToWebview,
 		} as unknown as ClineProvider
+		// API only writes to this output channel.
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
 		const api = new API(outputChannel, provider, makeClineProviderFactory())
 
@@ -74,17 +91,26 @@ describe("API - configuration", () => {
 		const setup = () => {
 			const setValues = vi.fn().mockResolvedValue(undefined)
 			const log = vi.fn()
+			// This double supplies API configuration persistence, event ingress and state-post methods.
 			const provider = {
 				context: {},
 				on: vi.fn(),
 				log,
-				contextProxy: { setValues },
+				contextProxy: {
+					getGlobalState: vi.fn(() => "default"),
+					getProviderSettings: vi.fn(() => ({
+						apiProvider: providerIdentifiers.openai,
+						openAiApiKey: "saved-key",
+					})),
+					setValues,
+				},
 				providerSettingsManager: {
 					saveConfig: vi.fn().mockResolvedValue("default-id"),
 					setModeConfig: vi.fn(),
 				},
 				postStateToWebview: vi.fn().mockResolvedValue(undefined),
 			} as unknown as ClineProvider
+			// API only writes to this output channel.
 			const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
 			return { api: new API(outputChannel, provider, makeClineProviderFactory()), setValues, log }
 		}
