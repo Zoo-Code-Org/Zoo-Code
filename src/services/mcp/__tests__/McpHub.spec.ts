@@ -3824,14 +3824,16 @@ describe("McpHub", () => {
 			}
 		})
 
-		it("fails a 401 without validated metadata before starting an OAuth flow", async () => {
+		it("bounds saved-token retries when metadata is unavailable", async () => {
 			const { connectCount } = await setupRejectingServer(Number.POSITIVE_INFINITY, false)
 			const hub = await createHubWithSavedToken()
 			try {
-				const connection = hub.connections.find((candidate) => candidate.server.name === serverName)
-				expect(connection?.server.status).toBe("disconnected")
-				expect(connection?.server.error).toContain("metadata is unavailable")
-				expect(connectCount()).toBe(1)
+				await vi.waitFor(() => {
+					const connection = hub.connections.find((candidate) => candidate.server.name === serverName)
+					expect(connection?.server.status).toBe("disconnected")
+					expect(connection?.server.error).toBe(t("mcp:oauth.flow.retriesExhausted", { name: serverName }))
+				})
+				expect(connectCount()).toBe(1 + OAUTH_TOKEN_RETRY_MAX_ATTEMPTS)
 			} finally {
 				await hub.dispose()
 			}

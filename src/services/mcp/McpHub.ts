@@ -1050,9 +1050,6 @@ export class McpHub {
 						await this.reconnectOAuthConnection(connection, config)
 						return
 					}
-					if (!streamableHttpAuthProvider.hasMetadata) {
-						throw new Error("OAuth authorization server metadata is unavailable")
-					}
 
 					// Mark this connection as "connecting" and detach the toast +
 					// browser flow from the initialization path so that
@@ -1258,10 +1255,6 @@ export class McpHub {
 		const oauthClientId = expanded.type === "streamable-http" ? expanded.oauth?.clientId : undefined
 		// The caller ends a flow that returns without an outcome as "failed".
 		if (!serverUrl || !this.secretStorage) return
-		if (!authProvider.hasMetadata) {
-			await this._failOAuthFlow(connection, flow, new Error("OAuth authorization server metadata is unavailable"))
-			return
-		}
 		let tokenChangedDuringRead = false
 		const unsubscribe = flow.addCleanup(
 			this.secretStorage.onDidChange(
@@ -1301,6 +1294,11 @@ export class McpHub {
 			await delay(Math.min(OAUTH_TOKEN_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1), OAUTH_TOKEN_RETRY_MAX_DELAY_MS))
 			const connected = await this.reconnectOAuthConnection(connection, config, flow)
 			flow.finish(connected ? "connected" : "failed")
+			return
+		}
+		if (!authProvider.hasMetadata) {
+			await authProvider.close()
+			await this._failOAuthFlow(connection, flow, new Error("OAuth authorization server metadata is unavailable"))
 			return
 		}
 		await vscode.window.withProgress(
