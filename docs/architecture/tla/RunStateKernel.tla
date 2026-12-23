@@ -125,12 +125,15 @@ AbandonRequested == /\ AbandonGuard /\ abandoned' = TRUE
 DisposeRequested == /\ abort' = DisposeAbort /\ disposed' = TRUE
                     /\ UNCHANGED <<phase, gen, stream, ask, lastComp, abandoned, reason, ghosts>>
 
-Next == \/ Initialized \/ StreamStarted \/ StreamCleanupFinished \/ StreamEnded
-        \/ \E tag \in {"completion", "other"}, t \in AskTimestamps : AskStarted(tag, t)
-        \/ \E k \in 1..n : AskSettled(k) \/ CompletionAccepted(k)
-        \/ \E r \in Reasons : ReasonSet(r)
-        \/ \E b \in BOOLEAN : AbortRequested(b)
-        \/ AbandonRequested \/ DisposeRequested
+NonStreamNext ==
+    \/ Initialized
+    \/ \E tag \in {"completion", "other"}, t \in AskTimestamps : AskStarted(tag, t)
+    \/ \E k \in 1..n : AskSettled(k) \/ CompletionAccepted(k)
+    \/ \E r \in Reasons : ReasonSet(r)
+    \/ \E b \in BOOLEAN : AbortRequested(b)
+    \/ AbandonRequested \/ DisposeRequested
+
+Next == NonStreamNext \/ StreamStarted \/ StreamCleanupFinished \/ StreamEnded
 
 Spec == Init /\ [][Next]_vars
 

@@ -201,6 +201,35 @@ describe("nextRunState", () => {
 		})
 	})
 
+	it.each([
+		{ priorCleanup: false, abandon: false },
+		{ priorCleanup: false, abandon: true },
+		{ priorCleanup: true, abandon: false },
+		{ priorCleanup: true, abandon: true },
+	])("keeps stream reads tied to the current stream ($priorCleanup, $abandon)", ({ priorCleanup, abandon }) => {
+		let state = streaming
+		if (priorCleanup) {
+			state = accept(state, { tag: "streamCleanupFinished" })
+		}
+		if (abandon) {
+			state = run([{ tag: "abortRequested", abandoned: false }, { tag: "abandonRequested" }], state)
+		}
+		expect(isStreaming(state)).toBe(true)
+		expect(didFinishAbortingStream(state)).toBe(priorCleanup)
+
+		state = accept(state, { tag: "streamEnded" })
+		expect(isStreaming(state)).toBe(false)
+		expect(didFinishAbortingStream(state)).toBe(false)
+
+		state = accept(state, { tag: "streamStarted" })
+		expect(isStreaming(state)).toBe(true)
+		expect(didFinishAbortingStream(state)).toBe(false)
+
+		state = accept(state, { tag: "streamCleanupFinished" })
+		expect(isStreaming(state)).toBe(true)
+		expect(didFinishAbortingStream(state)).toBe(true)
+	})
+
 	describe("streamStarted", () => {
 		it("starts a live stream with the next generation and clears the completion ask", () => {
 			const withCompletionAsk = run([{ tag: "askStarted", ask: { tag: "completion", askTs: 5 } }], running)
