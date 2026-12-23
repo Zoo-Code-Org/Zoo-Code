@@ -1,6 +1,6 @@
 // npx vitest src/components/settings/__tests__/ModelPicker.spec.tsx
 
-import { screen, fireEvent, renderWithExtensionState } from "@/utils/test-utils"
+import { screen, fireEvent, within, renderWithExtensionState } from "@/utils/test-utils"
 import { act, type ReactNode } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { type Mock } from "vitest"
@@ -14,6 +14,8 @@ import {
 	providerIdentifiers,
 } from "@roo-code/types"
 
+import { useExtensionState } from "@src/context/ExtensionStateContext"
+
 import { ModelPicker } from "../ModelPicker"
 import {
 	getStaticModelsForProvider,
@@ -21,6 +23,7 @@ import {
 	toBedrockModelId,
 } from "../utils/providerModelConfig"
 import { useRouterModels } from "@src/components/ui/hooks/useRouterModels"
+import { renderTranslated } from "@src/i18n/__tests__/renderTranslated"
 
 type SetApiConfigurationField = <K extends keyof ProviderSettings>(
 	field: K,
@@ -283,6 +286,27 @@ describe("ModelPicker", () => {
 			})
 
 			expect(screen.getByTestId("automatic-fetch-hint")).toBeInTheDocument()
+		})
+	})
+
+	describe("translated automaticFetch hint", () => {
+		it("links to the service and does not recommend a model", async () => {
+			// TranslationProvider reads only `language` from the mocked extension state.
+			vi.mocked(useExtensionState).mockReturnValue({ language: "en" } as ReturnType<typeof useExtensionState>)
+
+			await act(async () => {
+				renderTranslated(<ModelPicker {...defaultProps} />, { queryClient })
+			})
+
+			const hint = screen.getByTestId("automatic-fetch-hint")
+			expect(hint.textContent).toBe(
+				`The extension automatically fetches the latest list of models available on ${defaultProps.serviceName}. You can also try searching "free" for no-cost options currently available.`,
+			)
+			expect(within(hint).getAllByRole("link")).toHaveLength(1)
+			expect(within(hint).getByRole("link", { name: defaultProps.serviceName })).toHaveAttribute(
+				"href",
+				defaultProps.serviceUrl,
+			)
 		})
 	})
 
