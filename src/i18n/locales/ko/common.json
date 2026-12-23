@@ -37,6 +37,7 @@
 		"save_api_config": "API 구성 저장에 실패했습니다",
 		"create_api_config": "API 구성 생성에 실패했습니다",
 		"update_profile_model_partial": "모델을 업데이트하지 못했고 이전 API 구성도 복원하지 못했습니다. 설정에서 API 구성을 확인하세요.",
+		"remote_session_start_failed": "원격 세션을 시작할 수 없습니다. Zoo Code에 로그인되어 있고 Zoo Gateway를 사용 중인지 확인한 후 다시 시도하세요.",
 		"rename_api_config": "API 구성 이름 변경에 실패했습니다",
 		"load_api_config": "API 구성 로드에 실패했습니다",
 		"delete_api_config": "API 구성 삭제에 실패했습니다",
