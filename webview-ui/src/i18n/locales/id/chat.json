@@ -367,11 +367,11 @@
 		"title": "Zoo Code {{version}} Dirilis",
 		"support": "Dukung Zoo Code dengan memberi kami bintang di <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Yang baru di Zoo Code v3.102.0",
-			"highlight0": "🤖 Model baru: Gunakan GPT-6.3 Astra pada penyedia OpenAI dan OpenAI - ChatGPT Plus/Pro (Codex). Menambahkan MiniMax M4 dengan jendela konteks 1M. Menambahkan Claude Fable 5.2 pada penyedia Anthropic.",
+			"heading": "Yang baru di Zoo Code v3.104.0",
+			"highlight0": "🤖 Model baru: Menambahkan Gemini Helium pada penyedia Gemini dan Vertex AI, DeepSeek V4.1 Flash 1214, serta Claude Mythos 5.2 dengan Qwen4 Max di OpenCode Go.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "💻 Inline Terminal: Pilih shell yang digunakan Inline Terminal di Pengaturan → Features → Terminal. Nilai kosong kembali ke shell bawaan VS Code.",
-			"highlight2": "🧰 Tool MCP: Zoo Code memeringkat tool MCP sesuai tugas saat ini dan hanya mengirim kecocokan terbaik saat sebuah server mengekspos banyak tool. Pilihan peringkat tetap tersimpan antar giliran."
+			"highlight1": "🧹 Penghapusan besar: Zoo Code menghapus antarmuka baris perintah, eksperimen tool kustom, proxy debug bawaan, impor pengaturan otomatis saat mulai, dan hot reload webview lokal.",
+			"highlight2": "🛡️ Perbaikan keamanan dan keandalan: Parameter MCP marketplace, pencarian commit Git, dan text-to-speech Linux kini tahan terhadap injeksi. Zoo Code menjaga output perintah dan MCP yang saling berselang serta menjaga kompatibilitas endpoint Databricks."
 		}
 	},
 	"reasoning": {

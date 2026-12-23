@@ -338,11 +338,11 @@
 		"title": "Zoo Code {{version}} リリース",
 		"support": "<githubLink>GitHub</githubLink>でスターを付けて Zoo Code を応援してください。",
 		"release": {
-			"heading": "Zoo Code v3.102.0 の新機能",
-			"highlight0": "🤖 モデル：OpenAI と OpenAI - ChatGPT Plus/Pro (Codex) プロバイダーで GPT-6.3 Astra を利用できます。1M のコンテキストウィンドウを持つ MiniMax M4 を追加しました。Anthropic プロバイダーに Claude Fable 5.2 を追加しました。",
+			"heading": "Zoo Code v3.104.0 の新機能",
+			"highlight0": "🤖 モデル：Gemini と Vertex AI プロバイダーで Gemini Helium と DeepSeek V4.1 Flash 1214 を追加し、OpenCode Go で Qwen4 Max と合わせて Claude Mythos 5.2 を追加しました。",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "💻 Inline Terminal：設定 → Features → Terminal で Inline Terminal が使うシェルを選択できます。空の値は VS Code の既定のシェルにフォールバックします。",
-			"highlight2": "🧰 MCP ツール：Zoo Code は現在のタスクに応じて MCP ツールをランク付けし、サーバーが多くのツールを公開している場合は最も一致するものだけを送ります。ランク付けされた選択はターンをまたいで保持されます。"
+			"highlight1": "🧹 機能削除：Zoo Code からコマンドラインインターフェイス、カスタムツールの実験、組み込みデバッグプロキシ、起動時の設定自動インポート、ローカル webview のホットリロードを削除しました。",
+			"highlight2": "🛡️ セキュリティと信頼性の修正：マーケットプレイスの MCP パラメーター、Git コミット検索、Linux のテキスト読み上げがインジェクションに耐えるようになりました。コマンドと MCP の出力が入り混じっても保持され、Databricks エンドポイントとの互換性を保ちます。"
 		}
 	},
 	"costs": {
