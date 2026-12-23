@@ -29,6 +29,7 @@ import {
 	type TaskProviderLike,
 	type TaskProviderEvents,
 	type GlobalState,
+	type ProviderName,
 	type ProviderSettings,
 	type RooCodeSettings,
 	type ProviderSettingsEntry,
@@ -3405,7 +3406,19 @@ export class ClineProvider
 		const stateValues = this.contextProxy.getValues()
 		const customModes = await this.customModesManager.getCustomModes()
 
-		const providerSettings = this.resolveProviderSettings(this.contextProxy.getValues())
+		// Determine apiProvider with the same logic as before, while filtering retired providers.
+		const apiProvider: ProviderName =
+			stateValues.apiProvider && !isRetiredProvider(stateValues.apiProvider)
+				? stateValues.apiProvider
+				: providerIdentifiers.anthropic
+
+		// Build the apiConfiguration object combining state values and secrets.
+		const providerSettings = this.contextProxy.getProviderSettings()
+
+		// Ensure apiProvider is set properly if not already in state
+		if (!providerSettings.apiProvider) {
+			providerSettings.apiProvider = apiProvider
+		}
 
 		let organizationAllowList = ORGANIZATION_ALLOW_ALL
 
@@ -4267,40 +4280,6 @@ export class ClineProvider
 		return this.recentTasksCache
 	}
 
-	/** The provider settings a task runs with when `values` are the saved settings. */
-	private resolveProviderSettings(values: RooCodeSettings): ProviderSettings {
-		const providerSettings = this.contextProxy.getProviderSettings(values)
-
-		if (!providerSettings.apiProvider) {
-			providerSettings.apiProvider =
-				values.apiProvider && !isRetiredProvider(values.apiProvider)
-					? values.apiProvider
-					: providerIdentifiers.anthropic
-		}
-
-		return providerSettings
-	}
-
-	/** Checks the settings a new task would get from `configuration`, before any of them are saved. */
-	public async assertConfigurationAllowed(
-		configuration: RooCodeSettings = {},
-		handoffExecutionContext?: DelegatedChildContext,
-	): Promise<void> {
-		const { organizationAllowList } = await this.getState({ includeTaskHistory: false })
-		// A named profile is activated last and replaces every provider setting.
-		const requested = configuration.currentApiConfigName
-			? await this.providerSettingsManager.getProfile({ name: configuration.currentApiConfigName })
-			: { ...this.contextProxy.getValues(), ...configuration }
-		const effective = getEffectiveTaskApiConfiguration(
-			this.resolveProviderSettings(requested),
-			handoffExecutionContext,
-		)
-
-		if (!ProfileValidator.isProfileAllowed(effective, organizationAllowList)) {
-			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
-		}
-	}
-
 	// When initializing a new task, (not from history but from a tool command
 	// new_task) there is no need to remove the previous task since the new
 	// task is a subtask of the previous one, and when it finishes it is removed
@@ -4322,10 +4301,6 @@ export class ClineProvider
 		}
 
 		if (configuration) {
-			// Saving the configuration also changes the open task, so a refused start must not get that far.
-			if (Object.keys(configuration).length > 0) {
-				await this.assertConfigurationAllowed(configuration, options.handoffExecutionContext)
-			}
 			await this.setValues(configuration)
 
 			// Global target on purpose: these writes set the global layer only. A workspace layer still
@@ -4380,16 +4355,15 @@ export class ClineProvider
 			options.handoffExecutionContext,
 		)
 
-		// Before the current task is closed, so a refused start leaves it running.
-		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
-			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
-		}
-
 		// Single-open-task invariant: always enforce for user-initiated top-level tasks.
 		if (!parentTask) {
 			await this.evictCurrentTask().catch(() => {
 				// Non-fatal
 			})
+		}
+
+		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
+			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
 		}
 
 		const task = new Task({

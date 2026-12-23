@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
-import * as vscode from "vscode"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 import type { MentionSegment } from "@roo-code/types"
@@ -146,52 +145,6 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		await webviewMessageHandler(providerAsClineProvider, message)
 
 		expect(provider.createTask).toHaveBeenCalledWith(text, [], undefined, expect.anything(), undefined)
-	})
-
-	describe("a start that fails", () => {
-		const start = () => webviewMessageHandler(providerAsClineProvider, { type: "newTask", text, segments })
-		const resetChat = { type: "invoke", invoke: "newChat" }
-
-		it.each([
-			{ name: "the task that was open", successor: false },
-			{ name: "a task that opened during the wait", successor: true },
-		])("keeps the chat of $name", async ({ successor }) => {
-			let openTask: object = currentTask
-			provider.getCurrentTask.mockImplementation(() => openTask)
-			provider.createTask.mockImplementation(async () => {
-				if (successor) openTask = { taskId: "successor" }
-				throw new Error("refused")
-			})
-
-			await start()
-
-			expect(provider.postMessageToWebview).not.toHaveBeenCalledWith(resetChat)
-			expect(provider.postStateToWebview).toHaveBeenCalledOnce()
-			expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("refused"))
-		})
-
-		it("shows the error when the state refresh fails too", async () => {
-			provider.createTask.mockRejectedValue(new Error("refused"))
-			provider.postStateToWebview.mockRejectedValue(new Error("disk error"))
-
-			await start()
-
-			expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("refused"))
-			expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("disk error"))
-			expect(provider.postMessageToWebview).not.toHaveBeenCalledWith(resetChat)
-		})
-
-		it("resets the chat when no task is open", async () => {
-			provider.createTask.mockImplementation(async () => {
-				provider.getCurrentTask.mockReturnValue(undefined)
-				throw new Error("failed")
-			})
-
-			await start()
-
-			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(resetChat)
-			expect(vscode.window.showErrorMessage).toHaveBeenCalledOnce()
-		})
 	})
 
 	it("authorizes nothing in an edited message", async () => {

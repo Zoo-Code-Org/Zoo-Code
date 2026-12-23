@@ -615,11 +615,11 @@ export class ContextProxy {
 
 	/**
 	 * ProviderSettings
-	 *
-	 * Pass `values` to read the provider settings they would give once saved.
 	 */
 
-	public getProviderSettings(values: RooCodeSettings = this.getValues()): ProviderSettings {
+	public getProviderSettings(): ProviderSettings {
+		const values = this.getValues()
+
 		// Sanitize invalid/removed apiProvider values before parsing
 		// This handles cases where a user had a provider selected that was later removed
 		// from the extension (e.g., "glama"). We sanitize here to avoid repeated

@@ -225,10 +225,6 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		},
 		startOptions?: { focusSidebar?: boolean },
 	) {
-		// First, because closing the editors also closes a task that runs in an editor chat. A refused
-		// start must leave the open task running. Every provider reads the same saved settings.
-		await this.sidebarProvider.assertConfigurationAllowed(configuration)
-
 		let provider: ClineProvider
 
 		if (newTab) {
