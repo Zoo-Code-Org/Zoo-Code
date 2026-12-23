@@ -84,8 +84,16 @@ export function nextRunState(state: RunState, event: RunEvent): Transition {
 			}
 			return { ok: { ...state, phase: "running" } }
 
-		case "turnStarted":
-			return { ok: { ...state, turn: { ...initialTurn, waitingForFirstChunk: state.turn.waitingForFirstChunk } } }
+		case "turnStarted": {
+			const reopen = state.phase === "completed" && state.stream.tag === "none"
+			return {
+				ok: {
+					...state,
+					...(reopen && { phase: "running", lastCompletionAskTs: undefined }),
+					turn: { ...initialTurn, waitingForFirstChunk: state.turn.waitingForFirstChunk },
+				},
+			}
+		}
 
 		case "firstChunkAwaitStarted":
 			return { ok: { ...state, turn: { ...state.turn, waitingForFirstChunk: true } } }

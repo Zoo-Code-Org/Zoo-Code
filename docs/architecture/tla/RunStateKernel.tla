@@ -125,8 +125,19 @@ AbandonRequested == /\ AbandonGuard /\ abandoned' = TRUE
 DisposeRequested == /\ abort' = DisposeAbort /\ disposed' = TRUE
                     /\ UNCHANGED <<phase, gen, stream, ask, lastComp, abandoned, reason, ghosts>>
 
+\* The extension-host replay starts another turn on the same Task after acceptance.
+\* The production acceptance caller already settled its ask. A new turn clears that identity.
+\* Expect the next turn to reopen the phase. Keeping it completed must fail.
+\* Result: 5160 states pass. KeepCompletedPhase fails after 231 states.
+\* Cost: under 1 minute. runState.spec.ts replays the next turn and a stale accept.
+ReopenPhase == "running"
+ReopenTurn == /\ phase = "completed" /\ stream = "none" /\ n \notin open
+              /\ phase' = ReopenPhase /\ lastComp' = 0 /\ fresh' = 0 /\ done' = 0
+              /\ UNCHANGED <<gen, stream, ask, latches, n, tsOf, open>>
+CompletedTurnReopens == [][ReopenTurn => phase' = "running"]_vars
+
 NonStreamEvent ==
-    \/ Initialized
+    \/ Initialized \/ ReopenTurn
     \/ \E tag \in {"completion", "other"}, t \in AskTimestamps : AskStarted(tag, t)
     \/ \E k \in 1..n : AskSettled(k) \/ CompletionAccepted(k)
     \/ \E r \in Reasons : ReasonSet(r)

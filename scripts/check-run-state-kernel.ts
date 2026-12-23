@@ -151,6 +151,10 @@ const rows: Rows = {
 	turnStarted: {
 		effect: (f) => {
 			f.toolRejected = f.toolUsed = f.toolFailed = f.streamReadComplete = false
+			if (f.phase === "completed" && !f.streamLive) {
+				f.phase = "running"
+				f.lastCompletionAskTs = null
+			}
 		},
 	},
 	firstChunkAwaitStarted: { effect: (f) => void (f.waitingForFirstChunk = true) },
@@ -251,6 +255,8 @@ function kernelEventTags(): string[] {
 
 const rejectionWitnesses = new Set(["late-completion-accept-rejected-after-new-ask"])
 const semanticWitnesses = {
+	"next-turn-reopens-completed-task": ({ prev, next, event }: WitnessContext) =>
+		event.tag === "turnStarted" && prev.run.phase === "completed" && next.run.phase === "running",
 	"abort-during-pending-approval-in-live-stream": ({ prev, next, event }: WitnessContext) =>
 		event.tag === "abortRequested" &&
 		prev.run.stream.tag === "live" &&
@@ -337,6 +343,10 @@ function replacedAsksIn(trace: TraceStep[]): Set<number> {
 function eventsFor({ run, askCount }: ModelState, trace: TraceStep[]): ModelEvent[] {
 	const replaced = replacedAsksIn(trace)
 	const events: ModelEvent[] = [{ name: "initialized()", source: "init", event: { tag: "initialized" } }]
+	// This turn event can change the lifecycle shape, so BFS must follow it.
+	if (run.phase === "completed" && run.stream.tag === "none") {
+		events.push(turnEvent("turnStarted"))
+	}
 	const streamStartRejects = run.phase !== "running" || run.stream.tag !== "none"
 	if (run.generation < MAX_GENERATION || streamStartRejects) {
 		events.push({ name: "streamStarted()", source: "stream", event: { tag: "streamStarted" } })
@@ -394,7 +404,7 @@ function stateViolations({ run, askCount }: ModelState): string[] {
 	return violations
 }
 
-function transitionViolations(before: RunState, after: RunState): string[] {
+function transitionViolations(before: RunState, after: RunState, event: RunEvent): string[] {
 	const violations: string[] = []
 	for (const latch of ["abort", "abandoned", "disposed"] as const) {
 		if (before.latches[latch] && !after.latches[latch]) violations.push(`latch ${latch} returned to false`)
@@ -403,7 +413,12 @@ function transitionViolations(before: RunState, after: RunState): string[] {
 		violations.push("abort reason changed after the first write")
 	}
 	if (after.generation < before.generation) violations.push("generation decreased")
-	if (phaseOrder[after.phase] < phaseOrder[before.phase]) violations.push("phase moved backwards")
+	const reopened =
+		event.tag === "turnStarted" &&
+		before.phase === "completed" &&
+		before.stream.tag === "none" &&
+		after.phase === "running"
+	if (phaseOrder[after.phase] < phaseOrder[before.phase] && !reopened) violations.push("phase moved backwards")
 	const askChanged = canonical(after.ask) !== canonical(before.ask)
 	if (after.latches.abort && after.ask.tag !== "none" && askChanged) violations.push("an ask started after abort")
 	if (before.phase === "completed" && before.stream.tag === "none" && after.stream.tag === "live") {
@@ -461,7 +476,7 @@ function apply(options: Options, state: ModelState, { event }: ModelEvent): Appl
 	if (!accepted && canonical(actual) !== canonical(state.run)) problems.push(`${event.tag} rejection changed state`)
 	if (!accepted) return { next: state, accepted, problems }
 
-	problems.push(...transitionViolations(state.run, actual))
+	problems.push(...transitionViolations(state.run, actual, event))
 	const next: ModelState = { ...state, run: actual }
 	if (event.tag === "askStarted") {
 		next.askCount = event.ask.askTs

@@ -85,6 +85,14 @@ const allEvents: RunEvent[] = [
 ]
 
 describe("nextRunState", () => {
+	it("opens the next turn after completion and rejects a replay of the old answer", () => {
+		const nextTurn = accept(completed, { tag: "turnStarted" })
+		expect(nextTurn.phase).toBe("running")
+		expect(nextTurn.lastCompletionAskTs).toBeUndefined()
+		expect(accept(nextTurn, { tag: "streamStarted" }).stream.tag).toBe("live")
+		reject(nextTurn, { tag: "completionAccepted", askTs: 10 })
+	})
+
 	describe("turn", () => {
 		const allSet = {
 			waitingForFirstChunk: true,

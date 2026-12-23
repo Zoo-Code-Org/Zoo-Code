@@ -320,7 +320,7 @@ The bounded checker (RSK-02) must prove these in every reachable state:
 2. `disposed` implies `abort`.
 3. No latch returns to false.
 4. After `abort`, no new ask starts.
-5. After `completed`, no new stream starts, and `ask` is none.
+5. While the phase is `completed`, no new stream starts and `ask` is none. A new turn returns to `running` after the prior stream ends and clears the completion ask identity.
 6. `generation` never decreases.
 7. If `ask` is not none, its `askTs` is the newest `askTs` that `askStarted` has carried.
 

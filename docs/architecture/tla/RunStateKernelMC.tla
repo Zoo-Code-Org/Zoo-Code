@@ -25,4 +25,6 @@ ReasonOverwrites == TRUE
 AbandonAnyTime == TRUE
 DisposeKeepsAbort == abort
 
+KeepCompletedPhase == "completed"
+
 ====
