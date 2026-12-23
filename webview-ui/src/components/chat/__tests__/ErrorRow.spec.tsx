@@ -28,6 +28,14 @@ vi.mock("@/components/ui/hooks/useSelectedModel", () => ({
 	}),
 }))
 
+// Mock clipboard copy so the details dialog copy button can be exercised
+vi.mock("@src/utils/clipboard", () => ({
+	useCopyToClipboard: () => ({
+		showCopyFeedback: false,
+		copyWithFeedback: vi.fn().mockResolvedValue(true),
+	}),
+}))
+
 // Mock i18n
 vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
@@ -74,5 +82,20 @@ describe("ErrorRow diagnostics download", () => {
 		})
 		// Timestamp is generated at runtime, but should be a string
 		expect(typeof payload.values.timestamp).toBe("string")
+	})
+
+	it("shows Copy to Clipboard and switches to Copied! after a successful copy", async () => {
+		render(<ErrorRow type="error" message="Something went wrong" errorDetails="Detailed error body" />)
+
+		// Open the Error Details dialog
+		fireEvent.click(screen.getByRole("button", { name: "Error Details" }))
+
+		// The footer copy button is labelled with the copy action
+		const copyButton = screen.getByRole("button", { name: "Copy to Clipboard" })
+		expect(copyButton).toBeInTheDocument()
+
+		// Clicking copy resolves successfully and swaps the label to the copied state
+		fireEvent.click(copyButton)
+		expect(await screen.findByRole("button", { name: "Copied!" })).toBeInTheDocument()
 	})
 })

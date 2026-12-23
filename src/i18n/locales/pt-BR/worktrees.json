@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "Rascunho aberto. Revise os padrões e use Salvar como para salvar {{path}}.",
+	"includeDraftFailed": "Não foi possível abrir o rascunho de inclusão do worktree: {{error}}"
 }

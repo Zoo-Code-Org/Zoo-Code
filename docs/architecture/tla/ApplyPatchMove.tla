@@ -7,6 +7,7 @@
 \* Review ratchet: #3015 Claude 02936a2a found a move display fault.
 \* Claude 6ce416da found unsafe Add/Delete guidance; the error omits it.
 \* Multi-operation partial apply is a gap outside this parser model.
+\* Ratchet count: covered 1, added 1, gap 1. Mode path checks use tests.
 \* Path aliases are an oracle; real-code tests check the parser boundary.
 \* Cost: one small model and one fault check.
 \* Result: base 10 distinct states pass; AcceptMove fails after a write.

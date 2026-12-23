@@ -5,6 +5,7 @@ import { constants as fsConstants } from "fs"
 
 import { Package } from "../shared/package"
 import { t } from "../i18n"
+import { resolveTaskStoragePath } from "./taskStoragePath"
 
 /**
  * Gets the base storage path for conversations
@@ -52,7 +53,7 @@ export async function getStorageBasePath(defaultPath: string): Promise<string> {
  */
 export async function getTaskDirectoryPath(globalStoragePath: string, taskId: string): Promise<string> {
 	const basePath = await getStorageBasePath(globalStoragePath)
-	const taskDir = path.join(basePath, "tasks", taskId)
+	const taskDir = resolveTaskStoragePath(path.join(basePath, "tasks"), taskId)
 	await fs.mkdir(taskDir, { recursive: true })
 	return taskDir
 }

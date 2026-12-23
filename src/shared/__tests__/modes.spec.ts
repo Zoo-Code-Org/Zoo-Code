@@ -316,6 +316,36 @@ describe("isToolAllowedForMode", () => {
 			).toThrow("Move to is not supported")
 		})
 
+		it("rejects an indented patch header instead of treating it as an allowed path", () => {
+			const patch = "*** Begin Patch\n  *** Add File: secret.js\n+secret\n*** End Patch"
+			expect(() =>
+				isToolAllowedForMode("apply_patch", "markdown-editor", customModes, undefined, { patch }, undefined, [
+					"apply_patch",
+				]),
+			).toThrow()
+		})
+
+		it.each([
+			["docs/../src/a.ts", false],
+			["./docs/a.md", true],
+		])("checks the normalized patch path %s", (filePath, allowed) => {
+			const docsMode: ModeConfig[] = [
+				{
+					slug: "docs-editor",
+					name: "Documentation Editor",
+					roleDefinition: "Edit documentation",
+					groups: [["edit", { fileRegex: "^docs/" }]],
+				},
+			]
+			const patch = `*** Begin Patch\n*** Update File: ${filePath}\n@@\n-old\n+new\n*** End Patch`
+			const check = () =>
+				isToolAllowedForMode("apply_patch", "docs-editor", docsMode, undefined, { patch }, undefined, [
+					"apply_patch",
+				])
+			if (allowed) expect(check()).toBe(true)
+			else expect(check).toThrow(FileRestrictionError)
+		})
+
 		it("applies restrictions to search_replace (custom tool)", () => {
 			// Test that search_replace respects file restrictions when included
 			const searchReplaceResult = isToolAllowedForMode(

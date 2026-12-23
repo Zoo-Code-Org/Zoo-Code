@@ -2,7 +2,6 @@ import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import * as path from "path"
 import * as os from "os"
 import * as fs from "fs/promises"
-import { getRooDirectoriesForCwd } from "../../services/roo-config/index.js"
 import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
 
@@ -36,7 +35,6 @@ import {
 	isMcpDynamicLoadKey,
 } from "@roo-code/types"
 import { handleRequestProviderInfo } from "./providerInfoHandler"
-import { customToolRegistry } from "@roo-code/core"
 import { CloudService } from "@roo-code/cloud"
 import { TelemetryService } from "@roo-code/telemetry"
 
@@ -152,7 +150,15 @@ import {
 } from "./worktree"
 
 const handlerFor = (apiConfiguration: ProviderSettings, provider: RouterName): ApiHandler =>
-	buildApiHandler({ ...apiConfiguration, apiProvider: provider })
+	buildApiHandler({
+		...apiConfiguration,
+		apiProvider: provider,
+		...((provider === providerIdentifiers.zooPass || provider === providerIdentifiers.zooGateway) &&
+			apiConfiguration.apiProvider !== provider && {
+				zooSessionToken: undefined,
+				zooGatewayBaseUrl: undefined,
+			}),
+	})
 
 export const webviewMessageHandler = async (
 	provider: ClineProvider,
@@ -1555,6 +1561,8 @@ export const webviewMessageHandler = async (
 			break
 		}
 		case RouterModelsMessageType.requestRouterModels: {
+			const { getCachedZooCodeToken } = await import("../../services/zoo-code-auth")
+			const zooToken = getCachedZooCodeToken()
 			const { apiConfiguration } = await provider.getState()
 
 			// Optional single provider filter from webview
@@ -1569,6 +1577,7 @@ export const webviewMessageHandler = async (
 				: {
 						[providerIdentifiers.openrouter]: {},
 						[providerIdentifiers.vercelAiGateway]: {},
+						[providerIdentifiers.zooPass]: {},
 						[providerIdentifiers.zooGateway]: {},
 						[providerIdentifiers.litellm]: {},
 						[providerIdentifiers.requesty]: {},
@@ -1624,11 +1633,27 @@ export const webviewMessageHandler = async (
 					options: { provider: providerIdentifiers.vercelAiGateway },
 				},
 				{
+					key: providerIdentifiers.zooPass,
+					options: {
+						provider: providerIdentifiers.zooPass,
+						apiKey:
+							apiConfiguration.apiProvider === providerIdentifiers.zooPass
+								? apiConfiguration.zooSessionToken
+								: undefined,
+					},
+				},
+				{
 					key: providerIdentifiers.zooGateway,
 					options: {
 						provider: providerIdentifiers.zooGateway,
-						apiKey: apiConfiguration.zooSessionToken,
-						baseUrl: apiConfiguration.zooGatewayBaseUrl,
+						apiKey:
+							apiConfiguration.apiProvider === providerIdentifiers.zooGateway
+								? apiConfiguration.zooSessionToken
+								: undefined,
+						baseUrl:
+							apiConfiguration.apiProvider === providerIdentifiers.zooGateway
+								? apiConfiguration.zooGatewayBaseUrl
+								: undefined,
 					},
 				},
 			]
@@ -1821,7 +1846,10 @@ export const webviewMessageHandler = async (
 				const routerName = modelFetchPromises[index].key
 
 				if (result.status === "fulfilled") {
-					routerModels[routerName] = result.value.models
+					const isZooCatalog =
+						routerName === providerIdentifiers.zooGateway || routerName === providerIdentifiers.zooPass
+					routerModels[routerName] =
+						isZooCatalog && zooToken !== getCachedZooCodeToken() ? {} : result.value.models
 
 					// Ollama and LM Studio settings pages still need these events. They are not fetched here.
 				} else {
@@ -1842,6 +1870,7 @@ export const webviewMessageHandler = async (
 
 			await provider.postMessageToWebview({
 				type: RouterModelsMessageType.routerModels,
+				...(message.requestId && { requestId: message.requestId }),
 				routerModels,
 				values: providerFilter ? { provider: requestedProvider } : undefined,
 			})
@@ -2799,25 +2828,6 @@ export const webviewMessageHandler = async (
 			}
 			break
 		}
-		case "refreshCustomTools": {
-			try {
-				const toolDirs = getRooDirectoriesForCwd(getCurrentCwd()).map((dir) => path.join(dir, "tools"))
-				await customToolRegistry.loadFromDirectories(toolDirs)
-
-				await provider.postMessageToWebview({
-					type: "customToolsResult",
-					tools: customToolRegistry.getAllSerialized(),
-				})
-			} catch (error) {
-				await provider.postMessageToWebview({
-					type: "customToolsResult",
-					tools: [],
-					error: error instanceof Error ? error.message : String(error),
-				})
-			}
-
-			break
-		}
 		case "saveApiConfiguration":
 			if (message.text && message.apiConfiguration) {
 				try {
@@ -3170,6 +3180,7 @@ export const webviewMessageHandler = async (
 							})
 						}
 					} else {
+						vscode.window.showErrorMessage(result.error ?? "Mode export failed")
 						// Send error message to webview
 						await provider.postMessageToWebview({
 							type: "exportModeResult",
@@ -3181,6 +3192,7 @@ export const webviewMessageHandler = async (
 				} catch (error) {
 					const errorMessage = error instanceof Error ? error.message : String(error)
 					provider.log(`Failed to export mode ${message.slug}: ${errorMessage}`)
+					vscode.window.showErrorMessage(errorMessage)
 
 					// Send error message to webview
 					await provider.postMessageToWebview({
@@ -3535,57 +3547,10 @@ export const webviewMessageHandler = async (
 				const { disconnectZooCode } = await import("../../services/zoo-code-auth")
 				await disconnectZooCode()
 
-				// Clear zooSessionToken from ALL provider profiles with apiProvider === "zoo-gateway".
-				// Profiles are user-renameable, so we cannot rely on a hardcoded name like "Zoo Gateway".
-				// We must scan all profiles and clear tokens from any that use the zoo-gateway provider.
 				try {
-					const allProfiles = await provider.providerSettingsManager.listConfig()
-					// Check if Zoo Gateway is the currently active profile by apiProvider identity
-					const currentSettings = provider.contextProxy.getProviderSettings()
-					const isZooGatewayActive = currentSettings.apiProvider === providerIdentifiers.zooGateway
-					const currentApiConfigName = provider.contextProxy.getValues().currentApiConfigName
-
-					for (const entry of allProfiles) {
-						if (entry.apiProvider !== providerIdentifiers.zooGateway) {
-							continue
-						}
-
-						// Isolate per-profile failures: a corrupted profile or a failed write
-						// for one entry must not abort cleanup of the remaining profiles,
-						// otherwise sign-out would leave later profiles with a stale token.
-						try {
-							const profile = await provider.providerSettingsManager.getProfile({ name: entry.name })
-							const { zooSessionToken: _removed, ...cleanedProfile } = profile
-
-							// If this is the currently active profile, ALWAYS push to the in-memory
-							// handler — even when the persisted profile has already been cleared —
-							// because currentSettings (and therefore the live API handler) may still
-							// carry a stale token from before sign-out. Persisted-only profiles get
-							// rewritten only when they previously had a token to avoid no-op disk writes.
-							const isThisProfileActive = isZooGatewayActive && currentApiConfigName === entry.name
-
-							if (isThisProfileActive) {
-								await provider.upsertProviderProfile(entry.name, cleanedProfile, true)
-								provider.log(
-									`[zooCodeSignOut] Cleared zooSessionToken from "${entry.name}" profile and updated in-memory handler`,
-								)
-							} else if (profile.zooSessionToken) {
-								await provider.providerSettingsManager.saveConfig(entry.name, cleanedProfile)
-								provider.log(`[zooCodeSignOut] Cleared zooSessionToken from "${entry.name}" profile`)
-							}
-						} catch (profileError) {
-							// Log but continue to the next profile so one failure doesn't
-							// leave other profiles holding a stale token.
-							provider.log(
-								`[zooCodeSignOut] Failed to clear profile token for "${entry.name}": ${profileError instanceof Error ? profileError.message : String(profileError)}`,
-							)
-						}
-					}
+					await provider.clearZooProfileTokens()
 				} catch (profileError) {
-					// listConfig itself failed — nothing to iterate.
-					provider.log(
-						`[zooCodeSignOut] Failed to list profiles for token cleanup: ${profileError instanceof Error ? profileError.message : String(profileError)}`,
-					)
+					provider.log(`[zooCodeSignOut] Failed to clear saved profile tokens: ${profileError}`)
 				}
 
 				await provider.postStateToWebview()
@@ -4758,18 +4723,12 @@ export const webviewMessageHandler = async (
 
 		case "createWorktreeInclude": {
 			try {
-				const { success, message: text } = await handleCreateWorktreeInclude(
-					provider,
-					message.worktreeIncludeContent ?? "",
-				)
-
-				await provider.postMessageToWebview({ type: "worktreeResult", success, text })
+				await handleCreateWorktreeInclude(provider)
 			} catch (error) {
 				const errorMessage = error instanceof Error ? error.message : String(error)
-				provider.log(`Error creating worktree include: ${errorMessage}`)
-				await provider.postMessageToWebview({ type: "worktreeResult", success: false, text: errorMessage })
+				provider.log(`Error opening worktree include draft: ${errorMessage}`)
+				void vscode.window.showErrorMessage(errorMessage)
 			}
-
 			break
 		}
 
