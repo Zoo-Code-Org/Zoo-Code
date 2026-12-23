@@ -656,7 +656,7 @@ export class CustomModesManager {
 			const filePath = path.join(rulesDir, entry.name)
 			const resolvedFile = isGlobalMode ? filePath : await fs.realpath(filePath)
 			if (!isGlobalMode && !isStrictDescendant(rulesDir, resolvedFile)) {
-				continue
+				throw new Error("Project mode rules are outside the workspace")
 			}
 
 			const content = (await fs.readFile(resolvedFile, "utf-8")).trim()
@@ -920,17 +920,22 @@ export class CustomModesManager {
 	}
 
 	private async assertProjectRulesParentInWorkspace(workspacePath: string): Promise<void> {
+		const rooDir = path.join(workspacePath, ".roo")
 		try {
-			const [workspaceRoot, resolvedRooDir] = await Promise.all([
-				fs.realpath(workspacePath),
-				fs.realpath(path.join(workspacePath, ".roo")),
-			])
+			const [workspaceRoot, resolvedRooDir] = await Promise.all([fs.realpath(workspacePath), fs.realpath(rooDir)])
 			if (!isStrictDescendant(workspaceRoot, resolvedRooDir)) {
 				throw new Error("Project mode rules are outside the workspace")
 			}
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-			// A missing .roo folder has no existing rules to remove.
+			// Only a missing .roo folder has no existing rules to remove.
+			try {
+				await fs.lstat(rooDir)
+			} catch (lstatError) {
+				if ((lstatError as NodeJS.ErrnoException).code === "ENOENT") return
+				throw lstatError
+			}
+			throw new Error("Project mode rules are outside the workspace")
 		}
 	}
 

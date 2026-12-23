@@ -10,6 +10,8 @@
 \* a real outside link, and valid/invalid .roomodes fallback entries.
 \* CodeRabbit persistence check: a rule or resolved folder that vanishes must fail.
 \* Claude test gaps: project source and cross-drive paths map to inside/outside.
+\* CodeRabbit later outside-file replacement maps to outside; export must fail.
+\* A dangling .roo link maps to outside; import must refuse before writes.
 \* Cost: one small model and focused export/import tests.
 \* Result: base 10 states pass; NoExportGuard 6, NoImportGuard 9,
 \* and NoIncompleteExport 8 fail. TLC 2.19 ran directly; check.sh uses a newer flag.

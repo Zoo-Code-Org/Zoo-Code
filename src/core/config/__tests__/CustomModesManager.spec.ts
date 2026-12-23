@@ -35,6 +35,7 @@ vi.mock("fs/promises", () => ({
 	readFile: vi.fn(),
 	writeFile: vi.fn(),
 	realpath: vi.fn(),
+	lstat: vi.fn(),
 	stat: vi.fn(),
 	readdir: vi.fn(),
 	rm: vi.fn(),
@@ -69,6 +70,7 @@ describe("CustomModesManager", () => {
 			return path === mockSettingsPath || path === mockRoomodes
 		})
 		vi.mocked(fs.realpath).mockImplementation(async (target) => String(target))
+		;(fs.lstat as Mock).mockRejectedValue(Object.assign(new Error("Directory not found"), { code: "ENOENT" }))
 		;(fs.mkdir as Mock).mockResolvedValue(undefined)
 		;(fs.writeFile as Mock).mockResolvedValue(undefined)
 		;(fs.stat as Mock).mockResolvedValue({ isDirectory: () => true })
@@ -1358,7 +1360,7 @@ describe("CustomModesManager", () => {
 			})
 
 			const result = await manager.exportModeWithRules("test-mode")
-			if (!allowed && !file) {
+			if (!allowed) {
 				expect(result).toMatchObject({ success: false, error: "Project mode rules are outside the workspace" })
 			} else {
 				expect(result.success).toBe(true)
@@ -1488,6 +1490,23 @@ describe("CustomModesManager", () => {
 				expect(fs.rm).not.toHaveBeenCalled()
 				expect(fs.writeFile).not.toHaveBeenCalled()
 			}
+		})
+
+		it("refuses a dangling .roo link before changing a project mode", async () => {
+			const rooDir = path.join(mockWorkspacePath, ".roo")
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === rooDir) throw Object.assign(new Error("Dangling link"), { code: "ENOENT" })
+				return String(target)
+			})
+			;(fs.lstat as Mock).mockResolvedValue({ isSymbolicLink: () => true })
+			const modeYaml = yaml.stringify({
+				customModes: [{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] }],
+			})
+
+			const result = await manager.importModeWithRules(modeYaml, "project")
+			expect(result).toMatchObject({ success: false, error: "Project mode rules are outside the workspace" })
+			expect(fs.writeFile).not.toHaveBeenCalled()
+			expect(fs.rm).not.toHaveBeenCalled()
 		})
 	})
 
