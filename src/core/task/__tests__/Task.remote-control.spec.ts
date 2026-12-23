@@ -45,6 +45,7 @@ async function attachQueue(task: Task) {
 async function runRemote(task: Task, command: ZooRemoteCommand) {
 	const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 	await executeRemoteCommand({
+		handledCommands: new Map(),
 		command,
 		epoch: 1,
 		client: { ackCommand },
