@@ -35,12 +35,22 @@ for (const theme of visualThemes) {
 	}
 }
 
-test("keeps the remote session button inside a narrow header", async ({ mount, page }) => {
-	const component = mountedStory(await mount("task-header-remote-session", { state: "active" }))
-	const story = component.getByTestId("task-header-remote-session-story")
-	const button = story.getByTestId("remote-session-button")
-	await page.setViewportSize({ width: 320, height: 640 })
-	const row = button.locator("xpath=..")
-	expect(await row.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
-	await expect(button).toBeInViewport({ ratio: 1 })
-})
+for (const { state } of states) {
+	for (const view of ["collapsed", "expanded"] as const) {
+		test(`keeps the ${state} remote session button inside a narrow ${view} header`, async ({ mount, page }) => {
+			const component = mountedStory(await mount("task-header-remote-session", { state }))
+			const story = component.getByTestId("task-header-remote-session-story")
+			if (view === "expanded") await story.getByText("Fix the login bug in the session store").click()
+			// Counts as long as those of a well-used task; the story's own are one digit.
+			await story.getByTestId("context-tokens-count").evaluate((count) => (count.textContent = "150.0k"))
+			await story.getByTestId("context-window-size").evaluate((size) => (size.textContent = "200.0k"))
+			const button = story.getByTestId("remote-session-button")
+			// The collapsed title is cut off on purpose, so only the context bar and its buttons are checked there.
+			const checked = view === "expanded" ? story : button.locator("xpath=../..")
+			await expectBoundedLayout(page, checked, {
+				actionRows: [button.locator("xpath=..")],
+				focusedControl: button,
+			})
+		})
+	}
+}
