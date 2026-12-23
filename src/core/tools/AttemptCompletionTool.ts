@@ -18,7 +18,7 @@ interface AttemptCompletionParams {
 }
 
 export interface AttemptCompletionCallbacks extends ToolCallbacks {
-	askFinishSubTaskApproval: () => Promise<boolean>
+	askFinishSubTaskApproval: (completionAskTs?: number) => Promise<boolean>
 	toolDescription: () => string
 }
 
@@ -215,9 +215,6 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 			)
 
 			if (response === "yesButtonClicked") {
-				if (askTs !== undefined) {
-					task.markCompletionAccepted(askTs)
-				}
 				// A skipped handoff (a transient gate miss or a failed reopen) used to
 				// land here: the user accepted the completion ask, the provider recorded
 				// the child "completed", and every later attempt_completion then stopped
@@ -235,6 +232,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 							undefined,
 							askFinishSubTaskApproval,
 							pushToolResult,
+							askTs,
 						)
 
 						if (delegation !== "continue") {
@@ -243,6 +241,9 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 						// "continue": the reopen found the parent detached after all.
 						// Fall through to the plain acknowledgment below.
 					}
+				}
+				if (askTs !== undefined) {
+					task.markCompletionAccepted(askTs)
 				}
 				// A stale history replay reruns this handler on a fresh Task instance for a
 				// subtask that already completed (and already emitted TaskCompleted) the first
@@ -289,10 +290,11 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		result: string,
 		provider: DelegationProvider,
 		pendingActionId: string | undefined,
-		askFinishSubTaskApproval: () => Promise<boolean>,
+		askFinishSubTaskApproval: (completionAskTs?: number) => Promise<boolean>,
 		pushToolResult: (result: string) => void,
+		completionAskTs?: number,
 	): Promise<"delegated" | "denied" | "continue" | undefined> {
-		const didApprove = await askFinishSubTaskApproval()
+		const didApprove = await askFinishSubTaskApproval(completionAskTs)
 
 		if (!didApprove) {
 			pushToolResult(formatResponse.toolDenied())

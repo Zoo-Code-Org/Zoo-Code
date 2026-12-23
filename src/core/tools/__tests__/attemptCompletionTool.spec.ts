@@ -1290,8 +1290,12 @@ describe("attemptCompletionTool", () => {
 					parentTaskId: "parent-1",
 					providerRef: { deref: () => mockProvider },
 				})
-				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", text: "", images: [] })
-				mockAskFinishSubTaskApproval.mockResolvedValue(true)
+				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 42 })
+				mockTask.markCompletionAccepted = vi.fn()
+				mockAskFinishSubTaskApproval.mockImplementation(async () => {
+					expect(mockTask.markCompletionAccepted).not.toHaveBeenCalled()
+					return true
+				})
 
 				const callbacks: AttemptCompletionCallbacks = {
 					askApproval: mockAskApproval,
@@ -1307,6 +1311,7 @@ describe("attemptCompletionTool", () => {
 				// The first handoff fails once (transient), the tool falls through to the
 				// completion ask, and the user's yes must re-attempt the delegation instead
 				// of acknowledging a subtask its parent still awaits (issue #2677).
+				expect(mockAskFinishSubTaskApproval).toHaveBeenNthCalledWith(2, 42)
 				expect(mockProvider.reopenParentFromDelegation).toHaveBeenCalledTimes(2)
 				expect(mockProvider.reopenParentFromDelegation).toHaveBeenNthCalledWith(1, {
 					parentTaskId: "parent-1",

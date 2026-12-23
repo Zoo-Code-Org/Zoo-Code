@@ -191,7 +191,10 @@ const rows: Rows = {
 			f.askTs = e.ask.askTs
 			f.toolCallId = (e.ask.tag === "approval" && e.ask.toolCallId) || null
 			f.approvalId = (e.ask.tag === "approval" && e.ask.approvalId) || null
-			f.lastCompletionAskTs = e.ask.tag === "completion" ? e.ask.askTs : null
+			if (e.ask.tag === "completion") f.lastCompletionAskTs = e.ask.askTs
+			else if (e.ask.tag !== "approval" || e.handoffCompletionAskTs !== f.lastCompletionAskTs) {
+				f.lastCompletionAskTs = null
+			}
 		},
 	},
 	askSettled: {
@@ -204,6 +207,7 @@ const rows: Rows = {
 			running: (f) => f.phase === "running",
 			"not aborted": (f) => !f.abort,
 			"latest completion ask": (f, e) => e.askTs === f.lastCompletionAskTs,
+			"no pending approval": (f) => f.askTag !== "approval",
 		},
 		effect: (f) => {
 			f.phase = "completed"
@@ -255,6 +259,11 @@ function kernelEventTags(): string[] {
 
 const rejectionWitnesses = new Set(["late-completion-accept-rejected-after-new-ask"])
 const semanticWitnesses = {
+	"handoff-retry-keeps-completion-identity": ({ prev, next, event }: WitnessContext) =>
+		event.tag === "askStarted" &&
+		event.handoffCompletionAskTs !== undefined &&
+		next.run.ask.tag === "approval" &&
+		next.run.lastCompletionAskTs === prev.run.lastCompletionAskTs,
 	"next-turn-reopens-completed-task": ({ prev, next, event }: WitnessContext) =>
 		event.tag === "turnStarted" && prev.run.phase === "completed" && next.run.phase === "running",
 	"abort-during-pending-approval-in-live-stream": ({ prev, next, event }: WitnessContext) =>
@@ -361,6 +370,17 @@ function eventsFor({ run, askCount }: ModelState, trace: TraceStep[]): ModelEven
 			const ask = build(Math.min(askCount + 1, MAX_ASK_TS))
 			events.push({ name: `askStarted(${kind}, ${ask.askTs})`, source: "ask", event: { tag: "askStarted", ask } })
 		}
+	}
+	if (askCount < MAX_ASK_TS && run.ask.tag === "none" && run.lastCompletionAskTs !== undefined) {
+		events.push({
+			name: "askStarted(handoff retry)",
+			source: "ask",
+			event: {
+				tag: "askStarted",
+				ask: { tag: "approval", askTs: askCount + 1 },
+				handoffCompletionAskTs: run.lastCompletionAskTs,
+			},
+		})
 	}
 	for (let askTs = 1; askTs <= MAX_ASK_TS; askTs++) {
 		const supersededByNewerAsk = run.ask.tag !== "none" && run.ask.askTs > askTs && replaced.has(askTs)

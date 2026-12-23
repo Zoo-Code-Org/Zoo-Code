@@ -2025,7 +2025,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							: type === "command" || type === "tool" || type === "use_mcp_server"
 								? "approval"
 								: "other"
-					this.markAskStarted({ tag, askTs })
+					this.markAskStarted({ tag, askTs }, autoApprovalContext?.handoffCompletionAskTs)
 				},
 				type,
 				text,
@@ -3629,8 +3629,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				await this.resumePendingTaskAction(this.pendingAction)
 				return
 			}
-			;({ response, text, images, queuedMessageId } = await this.ask("completion_result", "", false))
+			const completion = await this.ask("completion_result", "", false)
+			;({ response, text, images, queuedMessageId } = completion)
 			if (response === "yesButtonClicked") {
+				if (completion.askTs !== undefined) {
+					this.markCompletionAccepted(completion.askTs)
+				}
 				return
 			}
 		}
@@ -3723,8 +3727,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.driveRunEvent({ tag: "streamEnded" })
 	}
 
-	markAskStarted(ask: Exclude<Ask, { tag: "none" }>): void {
-		this.driveRunEvent({ tag: "askStarted", ask })
+	markAskStarted(ask: Exclude<Ask, { tag: "none" }>, handoffCompletionAskTs?: number): void {
+		this.driveRunEvent({
+			tag: "askStarted",
+			ask,
+			...(handoffCompletionAskTs !== undefined && { handoffCompletionAskTs }),
+		})
 	}
 
 	markAskSettled(askTs: number): void {

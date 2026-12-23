@@ -282,6 +282,7 @@ Transition notes:
 6. `abortRequested` and `disposeRequested` are legal in every phase, including `uninitialized` and `completed`. Drive `disposeRequested` at `Task.ts:2770`, where the field is set. Dispose does not change `reason`.
 7. `reasonSet` is the only writer of `reason`. The first write wins (PR-3). A later write is a no-op, not a rejection. Until RSK-19 merges, the code still overwrites the reason in race R-4.
 8. `completionAccepted` does not read the ask region. The completion ask settles in the `finally` block of `Task#ask` before `AttemptCompletionTool` reads the answer, so the ask is already `none` when the accept arrives (RSK-10). The event carries the `askTs` of the completion ask it answers, and the guard compares it with `lastCompletionAskTs` (PR-6). A new ask or a new stream clears `lastCompletionAskTs`. So a late accept for the old completion ask is rejected once the next ask or stream starts after feedback. The accept also sets `ask = none`, so an accept that arrives before `askSettled` cannot leave a completed task with a pending ask.
+   A finish-subtask retry can carry the accepted completion ask identity into its approval. The kernel retains it only when it matches the current identity. The approval must settle before local completion. A successful handoff disposes the child through the provider.
 
 #### Abort sources and reasons
 

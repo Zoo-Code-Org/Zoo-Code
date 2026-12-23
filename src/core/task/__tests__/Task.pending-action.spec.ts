@@ -1,6 +1,7 @@
 import type { PendingTaskAction } from "@roo-code/types"
 
 import { Task } from "../Task"
+import { initialRunState } from "../run-state/runState"
 
 type PendingActionAccess = {
 	resumePendingTaskAction(action: PendingTaskAction): Promise<void>
@@ -77,10 +78,11 @@ describe("Task pending action replay", () => {
 			clearPendingTaskAction: vi.fn().mockResolvedValue(true),
 		}
 		const task = createTask(provider)
+		task.runState = { ...initialRunState, phase: "running", lastCompletionAskTs: 42 }
 		task.ask = vi
 			.fn()
 			.mockResolvedValueOnce({ response: "yesButtonClicked" })
-			.mockResolvedValueOnce({ response: "yesButtonClicked" })
+			.mockResolvedValueOnce({ response: "yesButtonClicked", askTs: 42 })
 		const initiateTaskLoop = (task as unknown as { initiateTaskLoop: ReturnType<typeof vi.fn> }).initiateTaskLoop
 
 		await getPendingActionAccess(task).resumePendingTaskAction(finishAction)
@@ -88,6 +90,7 @@ describe("Task pending action replay", () => {
 		expect(provider.clearPendingTaskAction).toHaveBeenCalledWith("task-1", "finish-action")
 		expect(task.ask).toHaveBeenNthCalledWith(2, "completion_result", "", false)
 		expect(initiateTaskLoop).not.toHaveBeenCalled()
+		expect(task.runState.phase).toBe("completed")
 	})
 
 	it("adopts and resumes a newer persisted action at the stale-action recursion boundary", async () => {
