@@ -134,13 +134,15 @@ It cannot relabel the newly selected profile without supplying a complete select
 Task configurations with only a profile name use the existing complete profile-selection command.
 A missing target rejects without a name-only relabel. Inline provider patches keep their supplied name.
 Requested task profile selection completes before VS Code global command-policy writes.
-A named task start retains the selected profile snapshot. If setup observes another selection or changed credentials,
-it rejects before task eviction or construction. A successful start uses the checked launch snapshot.
+A named task start retains the selected profile snapshot. If validation observes another selection or changed credentials,
+it rejects before task eviction. After handoff, the task keeps the checked settings and profile identity together.
 Task setup selects global settings with no existing task as its target. It does not change the running task handler or sticky profile.
 The common creation path checks setup and the organization allowlist before it evicts the incumbent.
 The API adapter leaves that handoff to the common path. Direct profile selection still updates its current or matching task.
 Task setup is not one transaction across profile storage, extension state and VS Code settings.
-If a command-policy write fails, no task is created. The selected profile and acknowledged settings stay in effect.
+Command-policy writes follow successful eviction so the incumbent cannot use replacement policy.
+If a command-policy write fails, no task is created and the incumbent remains evicted.
+The selected profile and acknowledged settings stay in effect.
 The error tells the caller to check command settings before retrying. The flow does not restore an old snapshot over a newer change.
 If import activation cannot acquire its lock, the import keeps its saved profiles and returns a warning.
 Other activation errors still fail the import. A stale view still requires a reload.
