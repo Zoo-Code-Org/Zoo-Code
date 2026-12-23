@@ -6,7 +6,7 @@
 \* Invariant: changed parents attach nothing, attached bytes come from
 \* the verified handle, and valid Windows images remain available.
 \* Expected: original #3009 head fails the Windows case. Each guard fault
-\* fails one invariant. Found: the base passes and all four faults fail.
+\* fails one invariant. Found: the base passes and all seven faults fail.
 \* Review ratchet: #3009 first review, 0 covered, 3 added (Windows
 \* availability, parent boundary, verified bytes), 0 gaps. Next review:
 \* 1 covered (parent fields), 0 added, 2 gaps (count/filter and ignore
