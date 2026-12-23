@@ -133,6 +133,50 @@ it("counts central records that JSZip reads past a declared directory end", asyn
 	await expect(checkOfficeArchive(archive)).rejects.toThrow("more than 2048 entries")
 })
 
+it("uses JSZip's ZIP64 locator interpretation before counting raw entries", async () => {
+	const zip = new JSZip()
+	zip.file("payload", "A")
+	const standard = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" })
+	const centralStart = standard.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
+	const endStart = standard.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+	const record = standard.subarray(centralStart, endStart)
+	const rawCount = 2049
+	const realEndOffset = centralStart + rawCount * record.length
+	const decoyOffset = realEndOffset + 56
+	const zip64End = (size: number, offset: number) => {
+		const result = Buffer.alloc(56)
+		result.writeUInt32LE(0x06064b50, 0)
+		result.writeBigUInt64LE(44n, 4)
+		result.writeUInt16LE(45, 12)
+		result.writeUInt16LE(45, 14)
+		result.writeBigUInt64LE(BigInt(rawCount), 32)
+		result.writeBigUInt64LE(BigInt(size), 40)
+		result.writeBigUInt64LE(BigInt(offset), 48)
+		return result
+	}
+	const locator = Buffer.alloc(20)
+	locator.writeUInt32LE(0x07064b50, 0)
+	locator.writeBigUInt64LE(BigInt(realEndOffset) + (1n << 32n), 8)
+	locator.writeUInt32LE(1, 16)
+	const end = Buffer.alloc(22)
+	end.writeUInt32LE(0x06054b50, 0)
+	end.writeUInt16LE(0xffff, 8)
+	end.writeUInt16LE(0xffff, 10)
+	end.writeUInt32LE(0xffffffff, 12)
+	end.writeUInt32LE(0xffffffff, 16)
+	const archive = Buffer.concat([
+		standard.subarray(0, centralStart),
+		...Array.from({ length: rawCount }, () => record),
+		zip64End(rawCount * record.length + 56 + record.length, centralStart),
+		record,
+		zip64End(record.length, decoyOffset),
+		locator,
+		end,
+	])
+	expect(Object.keys((await JSZip.loadAsync(archive)).files)).toHaveLength(1)
+	await expect(checkOfficeArchive(archive)).rejects.toThrow("more than 2048 entries")
+})
+
 it("accepts a 32 MiB ZIP input and rejects one byte more", async () => {
 	const zip = new JSZip()
 	zip.file("payload", Buffer.alloc(1))
