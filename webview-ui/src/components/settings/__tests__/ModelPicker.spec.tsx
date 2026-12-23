@@ -282,7 +282,9 @@ describe("ModelPicker", () => {
 				)
 			})
 
-			expect(screen.getByTestId("automatic-fetch-hint")).toBeInTheDocument()
+			const hint = screen.getByTestId("automatic-fetch-hint")
+			expect(hint).toBeInTheDocument()
+			expect(hint).not.toHaveTextContent(defaultProps.defaultModelId)
 		})
 	})
 

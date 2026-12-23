@@ -44,7 +44,7 @@ function buildRouterModels(modelIds: string[]): RouterModels {
 
 describe("pickZooGatewayDefaultModelId", () => {
 	it("falls back to the static default when the catalog is empty", () => {
-		expect(pickZooGatewayDefaultModelId([])).toBe("anthropic/claude-sonnet-4")
+		expect(pickZooGatewayDefaultModelId([])).toBe("anthropic/claude-sonnet-4.5")
 	})
 
 	it("prefers an exact anthropic/claude-sonnet-4.5 match", () => {
@@ -100,6 +100,26 @@ describe("ZooGateway component", () => {
 			expect(setApiConfigurationField).toHaveBeenCalledWith(
 				"zooGatewayModelId",
 				"anthropic/claude-sonnet-4.5",
+				false,
+			)
+		})
+	})
+
+	it("offers Save when the resolved default differs from the runtime default", async () => {
+		const setApiConfigurationField = vi.fn()
+		render(
+			<ZooGateway
+				apiConfiguration={{ apiProvider: providerIdentifiers.zooGateway } as ProviderSettings}
+				setApiConfigurationField={setApiConfigurationField}
+				routerModels={buildRouterModels(["anthropic/claude-sonnet-5"])}
+				organizationAllowList={baseProps.organizationAllowList}
+			/>,
+		)
+
+		await waitFor(() => {
+			expect(setApiConfigurationField).toHaveBeenCalledWith(
+				"zooGatewayModelId",
+				"anthropic/claude-sonnet-5",
 				true,
 			)
 		})
