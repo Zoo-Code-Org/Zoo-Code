@@ -100,6 +100,26 @@ describe("moonshot registry", () => {
 		})
 	})
 
+	describe("kimi-k3.2-flash", () => {
+		it("exposes the Flash rates, five reasoning-effort levels, and TTL cache pricing", () => {
+			const info = moonshotModels["kimi-k3.2-flash"]
+			expect(info).toBeDefined()
+			expect(info.maxTokens).toBe(131_072)
+			expect(info.contextWindow).toBe(1_048_576)
+			expect(info.supportsImages).toBe(true)
+			expect(info.supportsPromptCache).toBe(true)
+			expect(info.supportsReasoningEffort).toEqual(["low", "medium", "high", "xhigh", "max"])
+			expect(info.reasoningEffort).toBe("max")
+			expect(info.preserveReasoning).toBe(true)
+			expect(info.defaultTemperature).toBe(1.0)
+			expect(info.inputPrice).toBe(0.3)
+			expect(info.outputPrice).toBe(1.2)
+			expect(info.cacheWritesPrice).toBe(0.3)
+			expect(info.cacheWritesPrice1h).toBe(0.6)
+			expect(info.cacheReadsPrice).toBe(0.006)
+		})
+	})
+
 	describe("defaults", () => {
 		it("the default model id is a curated registry entry", () => {
 			expect(moonshotDefaultModelId).toBe("kimi-k3.1-pro")

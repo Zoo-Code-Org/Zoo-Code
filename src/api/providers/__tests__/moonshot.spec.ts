@@ -72,6 +72,21 @@ describe("MoonshotHandler", () => {
 		expect(create.mock.calls[0]?.[0].reasoning_effort).toBe(effort)
 	})
 
+	it("sends the kimi-k3.2-flash request contract with its default reasoning effort", async () => {
+		const selected = new MoonshotHandler({ ...mockOptions, apiModelId: "kimi-k3.2-flash" })
+		const create = vi.spyOn(selected["client"].chat.completions, "create")
+		create.mockResolvedValueOnce(Stream.fromSSEResponse(new Response("data: [DONE]\n\n"), new AbortController()))
+
+		for await (const chunk of selected.createMessage("system", [])) {
+			void chunk
+		}
+
+		expect(create.mock.calls[0]?.[0]).toEqual(
+			expect.objectContaining({ model: "kimi-k3.2-flash", max_tokens: 131_072 }),
+		)
+		expect(create.mock.calls[0]?.[0].reasoning_effort).toBe("max")
+	})
+
 	describe("getModel", () => {
 		it("should return model info for valid model ID", () => {
 			const model = handler.getModel()

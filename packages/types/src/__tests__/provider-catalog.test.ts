@@ -1,7 +1,27 @@
+import { anthropicModels } from "../providers/anthropic.js"
 import { xaiModels } from "../providers/xai.js"
 import { getZAiModels } from "../providers/zai.js"
 
 describe("provider catalog contracts", () => {
+	it.each(["claude-opus-5-6", "claude-sonnet-5-6"] as const)("keeps the rates and capabilities for %s", (id) => {
+		const model = anthropicModels[id]
+		const isOpus = id === "claude-opus-5-6"
+		expect(model).toMatchObject({
+			contextWindow: 1_000_000,
+			supportsImages: true,
+			supportsPromptCache: true,
+			promptCacheTtlSupport: ["5m", "1h"],
+			inputPrice: isOpus ? 4 : 2,
+			outputPrice: isOpus ? 20 : 10,
+			cacheWritesPrice: isOpus ? 5 : 2.5,
+			cacheWritesPrice1h: isOpus ? 8 : 4,
+			cacheReadsPrice: isOpus ? 0.2 : 0.1,
+			// Both 5.6 models ship adaptive thinking only, like their 5.5 predecessors.
+			supportsReasoningBinary: true,
+			supportsTemperature: false,
+		})
+	})
+
 	it.each(["grok-4.6", "grok-4.7"] as const)("keeps the rates and capabilities for %s", (id) => {
 		expect(xaiModels[id]).toMatchObject({
 			maxTokens: 65_536,
