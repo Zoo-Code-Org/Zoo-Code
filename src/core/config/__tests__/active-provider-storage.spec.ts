@@ -1,3 +1,11 @@
+vi.mock("../providerSettingsLock", async () => {
+	const { makeProviderStorageMock } = await import("../../../test-utils/providerStorage")
+	return makeProviderStorageMock()
+})
+vi.mock("../activeProviderSettings", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../activeProviderSettings")>()
+	return { ...actual, getActiveProviderSecretKey: () => actual.ACTIVE_PROVIDER_SECRET_KEY }
+})
 import { providerIdentifiers, type ProviderSettings } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { ContextProxy } from "../ContextProxy"
@@ -59,7 +67,7 @@ describe("active provider snapshot contract", () => {
 				await write
 				expect(proxy.getProviderSettings()).toEqual(replacement)
 				expect(proxy.getGlobalState("currentApiConfigName")).toBe("next")
-				const loaded = await loadActiveProviderSettings(context.secrets)
+				const loaded = await loadActiveProviderSettings(context.secrets, undefined, ACTIVE_PROVIDER_SECRET_KEY)
 				expect(loaded).toMatchObject({
 					status: "loaded",
 					values: { ...replacement, currentApiConfigName: "next" },
@@ -140,7 +148,9 @@ describe("active provider snapshot contract", () => {
 		async (raw) => {
 			const { context, secrets } = await setup()
 			secrets.set(ACTIVE_PROVIDER_SECRET_KEY, raw)
-			expect((await loadActiveProviderSettings(context.secrets)).status).toBe("invalid")
+			expect(
+				(await loadActiveProviderSettings(context.secrets, undefined, ACTIVE_PROVIDER_SECRET_KEY)).status,
+			).toBe("invalid")
 		},
 	)
 })
@@ -224,7 +234,10 @@ it("rejects a stored credential without a provider on load", async () => {
 	const { proxy, context } = await setup()
 	const raw = JSON.stringify({ version: 1, values: { openAiApiKey: "unbound-key" } })
 	await context.secrets.store(ACTIVE_PROVIDER_SECRET_KEY, raw)
-	expect(await loadActiveProviderSettings(context.secrets)).toEqual({ status: "invalid", record: raw })
+	expect(await loadActiveProviderSettings(context.secrets, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toEqual({
+		status: "invalid",
+		record: raw,
+	})
 	await proxy.initialize()
 	expect(proxy.isProviderSettingsAvailable).toBe(false)
 	expect(await context.secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(raw)

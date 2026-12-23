@@ -19,6 +19,10 @@ Existing raw-name and unchanged-target checks still protect saved recovery copie
 Creating a new name with an explicit provider is permitted recovery when the raw name is absent.
 
 The storage domain combines the client identity with a namespace stored under the host storage root.
+The host-local `zoo-active-provider.namespaces.json` file retains an immutable namespace binding for each client.
+The per-client revision file holds the mutable freshness token. Its namespace field is a second identity copy.
+Each active write binds its namespace before reserving a revision or writing the encrypted record.
+The JSON writer merges new client bindings under its lock. It rejects changes to an existing binding.
 A mutation takes the local mutex and the host file lock. It checks the revision before supporting writes.
 It reserves a new revision before the encrypted store. It publishes the local snapshot after acknowledgement.
 A failed acknowledgement leaves the reservation. Other writers must reload or use explicit recovery.
@@ -30,6 +34,27 @@ It does not prove live SSH or WSL behavior or power-loss durability.
 The combined release gate must check activation, rollback, import, recovery, and reset.
 The #3071 and #3072 public-entry-point changes remain external prerequisites.
 Unbound or mismatched legacy MiMo keys remain recovery data until an exact match or explicit reset.
+
+## Lost domain metadata
+
+A missing revision in an established host is unavailable storage, not a new installation.
+Startup does not activate legacy credentials in that state. Ordinary saves remain blocked.
+Explicit complete profile selection or reset can reserve a new revision before changing the active record.
+A known client keeps its namespace, so reset can clear the correct scoped record.
+An unrecognized client must select a profile explicitly. This includes a changed machine identity on an established host.
+Other clients' bindings remain unchanged. A new client uses a separate namespace and its own SecretStorage.
+MiMo plaintext recovery data stays intact while the revision is missing.
+
+A missing binding file can use a valid reservation to retain the same namespace on the next write.
+Invalid binding content or failed binding I/O blocks writes and reset. Restore that metadata before retrying.
+Bindings are read from host-local files. Cached globalState and SecretStorage values do not decide identity or freshness.
+The writer uses one synchronous existence check under its lock only when creating a previously absent binding file.
+This distinguishes a missing file from damaged content because its merge API uses null for both.
+
+The single-file-loss guarantee requires at least one identity copy to survive.
+Deleting all host metadata makes an old domain indistinguishable from a new host; it cannot recover that domain automatically.
+Unshipped pre-binding records depend on their reservation until their next successful write creates the binding.
+Reset does not erase records from other client identities or unknown orphan namespaces.
 
 ## Simplification basis
 

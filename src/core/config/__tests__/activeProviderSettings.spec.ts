@@ -4,6 +4,7 @@ import {
 	LEGACY_PROVIDER_PROFILES_SECRET_KEY,
 	loadActiveProviderSettings,
 	isNewProviderProfileName,
+	isNewOrEmptyProviderProfileName,
 } from "../activeProviderSettings"
 
 const values = {
@@ -28,7 +29,10 @@ describe("active provider snapshot loading", () => {
 					? legacy
 					: undefined,
 		)
-		expect(await loadActiveProviderSettings({ get })).toMatchObject({ status: "loaded", values })
+		expect(await loadActiveProviderSettings({ get }, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toMatchObject({
+			status: "loaded",
+			values,
+		})
 	})
 	it.each([
 		"",
@@ -37,21 +41,25 @@ describe("active provider snapshot loading", () => {
 		JSON.stringify({ version: 1, values: { apiProvider: "unknown" } }),
 	])("does not fall back from an invalid canonical snapshot: %s", async (canonical) => {
 		const get = vi.fn(async (key: string) => (key === ACTIVE_PROVIDER_SECRET_KEY ? canonical : legacy))
-		expect(await loadActiveProviderSettings({ get })).toMatchObject({ status: "invalid" })
+		expect(await loadActiveProviderSettings({ get }, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toMatchObject({
+			status: "invalid",
+		})
 		expect(get).not.toHaveBeenCalledWith(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
 	})
 	it("does not fall back from an unreadable canonical record", async () => {
 		const get = vi.fn(async () => {
 			throw new Error("keychain unavailable")
 		})
-		expect(await loadActiveProviderSettings({ get })).toEqual({ status: "unreadable" })
+		expect(await loadActiveProviderSettings({ get }, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toEqual({
+			status: "unreadable",
+		})
 		expect(get).toHaveBeenCalledTimes(1)
 	})
 	it.each([undefined, "broken"])("keeps missing or invalid legacy data unconfigured: %s", async (legacyValue) => {
 		const get = vi.fn(async (key: string) =>
 			key === LEGACY_PROVIDER_PROFILES_SECRET_KEY ? legacyValue : undefined,
 		)
-		expect(await loadActiveProviderSettings({ get })).toEqual({
+		expect(await loadActiveProviderSettings({ get }, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toEqual({
 			status: legacyValue === undefined ? "missing" : "invalid",
 		})
 	})
@@ -61,7 +69,9 @@ describe("active provider snapshot loading", () => {
 				? JSON.stringify({ currentApiConfigName: "missing", apiConfigs: {} })
 				: undefined,
 		)
-		expect(await loadActiveProviderSettings({ get })).toEqual({ status: "missing" })
+		expect(await loadActiveProviderSettings({ get }, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toEqual({
+			status: "missing",
+		})
 	})
 	it.each([
 		{ apiKey: "unbound-key" },
@@ -74,7 +84,7 @@ describe("active provider snapshot loading", () => {
 				? JSON.stringify({ currentApiConfigName: "recoverable", apiConfigs: { recoverable: selected } })
 				: undefined,
 		)
-		expect(await loadActiveProviderSettings({ get })).toEqual({
+		expect(await loadActiveProviderSettings({ get }, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toEqual({
 			status: "invalid",
 		})
 	})
@@ -84,7 +94,7 @@ describe("active provider snapshot loading", () => {
 				? JSON.stringify({ currentApiConfigName: "empty", apiConfigs: { empty: { apiKey } } })
 				: undefined,
 		)
-		expect(await loadActiveProviderSettings({ get })).toMatchObject({
+		expect(await loadActiveProviderSettings({ get }, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toMatchObject({
 			status: "loaded",
 			values: { currentApiConfigName: "empty" },
 		})
@@ -102,14 +112,17 @@ describe("active provider snapshot loading", () => {
 					})
 				: undefined,
 		)
-		expect(await loadActiveProviderSettings({ get }, "selected")).toMatchObject({
+		expect(await loadActiveProviderSettings({ get }, "selected", ACTIVE_PROVIDER_SECRET_KEY)).toMatchObject({
 			status: "loaded",
 			values: { ...values, currentApiConfigName: "selected", openAiApiKey: "selected-key" },
 		})
 	})
 	it("uses the saved selection when the legacy API selection no longer exists", async () => {
 		const get = vi.fn(async (key: string) => (key === LEGACY_PROVIDER_PROFILES_SECRET_KEY ? legacy : undefined))
-		expect(await loadActiveProviderSettings({ get }, "missing")).toMatchObject({ status: "loaded", values })
+		expect(await loadActiveProviderSettings({ get }, "missing", ACTIVE_PROVIDER_SECRET_KEY)).toMatchObject({
+			status: "loaded",
+			values,
+		})
 	})
 	it.each([{ apiProvider: "unknown" }, null])(
 		"does not fall back to a valid saved profile when the explicit selection is invalid: %j",
@@ -122,12 +135,16 @@ describe("active provider snapshot loading", () => {
 						})
 					: undefined,
 			)
-			expect(await loadActiveProviderSettings({ get }, "selected")).toEqual({ status: "invalid" })
+			expect(await loadActiveProviderSettings({ get }, "selected", ACTIVE_PROVIDER_SECRET_KEY)).toEqual({
+				status: "invalid",
+			})
 		},
 	)
 	it("does not accept unbound credentials from the canonical record", async () => {
 		const get = vi.fn(async () => JSON.stringify({ version: 1, values: { apiKey: "unbound" } }))
-		expect(await loadActiveProviderSettings({ get })).toMatchObject({ status: "invalid" })
+		expect(await loadActiveProviderSettings({ get }, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toMatchObject({
+			status: "invalid",
+		})
 	})
 
 	it("returns an unreadable legacy result without inventing credentials", async () => {
@@ -135,11 +152,48 @@ describe("active provider snapshot loading", () => {
 			if (key === LEGACY_PROVIDER_PROFILES_SECRET_KEY) throw new Error("unreadable")
 			return undefined
 		})
-		expect(await loadActiveProviderSettings({ get })).toEqual({ status: "unreadable" })
+		expect(await loadActiveProviderSettings({ get }, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toEqual({
+			status: "unreadable",
+		})
 	})
 })
 
 describe("raw profile recovery names", () => {
+	it.each([
+		{ profile: {}, allowed: true },
+		{ profile: { id: "placeholder-id" }, allowed: true },
+		{ profile: { id: "placeholder-id", openAiApiKey: "recovery-key" }, allowed: false },
+		{ profile: { apiProvider: "unknown", apiKey: "recovery-key" }, allowed: false },
+		{ profile: { apiProvider: providerIdentifiers.ollama }, allowed: false },
+		{ profile: { id: 42 }, allowed: false },
+		{ profile: null, allowed: false },
+		{ profile: [], allowed: false },
+	])("permits an explicit provider save only over an empty placeholder: %j", async ({ profile, allowed }) => {
+		const raw = JSON.stringify({ currentApiConfigName: "default", apiConfigs: { default: profile } })
+		const storage = { get: vi.fn(async () => raw) }
+		expect(await isNewOrEmptyProviderProfileName(storage, "default")).toBe(allowed)
+		expect(await isNewProviderProfileName(storage, "default")).toBe(false)
+	})
+	it.each([undefined, "broken-json"])(
+		"checks absent or damaged storage before placeholder recovery: %s",
+		async (raw) => {
+			expect(await isNewOrEmptyProviderProfileName({ get: vi.fn(async () => raw) }, "default")).toBe(
+				raw === undefined,
+			)
+		},
+	)
+	it("rejects placeholder recovery when the raw profile store is unreadable", async () => {
+		expect(
+			await isNewOrEmptyProviderProfileName(
+				{
+					get: vi.fn(async () => {
+						throw new Error("locked")
+					}),
+				},
+				"default",
+			),
+		).toBe(false)
+	})
 	it.each([
 		{ raw: undefined, name: "new", allowed: true },
 		{ raw: "invalid", name: "new", allowed: false },
@@ -182,9 +236,13 @@ it.each([null, "not a profile", []])("rejects a present corrupt selected profile
 			? JSON.stringify({ currentApiConfigName: "selected", apiConfigs: { selected } })
 			: undefined,
 	)
-	expect(await loadActiveProviderSettings({ get })).toEqual({ status: "invalid" })
+	expect(await loadActiveProviderSettings({ get }, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toEqual({
+		status: "invalid",
+	})
 })
 it.each(["{}", "[]", JSON.stringify({ apiConfigs: {} })])("rejects a malformed legacy envelope: %s", async (raw) => {
 	const get = vi.fn(async (key: string) => (key === LEGACY_PROVIDER_PROFILES_SECRET_KEY ? raw : undefined))
-	expect(await loadActiveProviderSettings({ get })).toEqual({ status: "invalid" })
+	expect(await loadActiveProviderSettings({ get }, undefined, ACTIVE_PROVIDER_SECRET_KEY)).toEqual({
+		status: "invalid",
+	})
 })

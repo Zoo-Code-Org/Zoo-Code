@@ -29,6 +29,15 @@ import { safeWriteJson } from "../../../utils/safeWriteJson"
 import type { Mock } from "vitest"
 import { providerIdentifiers, retiredProviderIdentifiers } from "@roo-code/types/provider-identifiers"
 
+vi.mock("../providerSettingsLock", async () => {
+	const { makeProviderStorageMock } = await import("../../../test-utils/providerStorage")
+	return makeProviderStorageMock()
+})
+vi.mock("../activeProviderSettings", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../activeProviderSettings")>()
+	return { ...actual, getActiveProviderSecretKey: () => actual.ACTIVE_PROVIDER_SECRET_KEY }
+})
+
 function createDeferred<T>() {
 	let resolve!: (value: T) => void
 	const promise = new Promise<T>((resolvePromise) => {

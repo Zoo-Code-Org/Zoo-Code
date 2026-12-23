@@ -1,6 +1,10 @@
 ----------------------- MODULE ProviderBootstrap -----------------------
 EXTENDS TLC
 (***************************************************************************
+PR #3112 loader reduction: covered by NoFallback and OneSource. Production supplies the scoped key explicitly.
+Remove only the test-only default argument; keep legacy status and surviving namespace recovery behavior.
+No new input or transition. Run the loader/bootstrap regressions and all existing configurations.
+
 Review #3091 issuecomment-7815219060: covered 1 by LegacyFailureIsReported.
 An invalid explicit selection must not load a different valid saved profile. Legacy validity is an oracle.
 Expected: InvalidSelectedFallback must fail. Two real loader inputs exercise unknown-provider and null selections.

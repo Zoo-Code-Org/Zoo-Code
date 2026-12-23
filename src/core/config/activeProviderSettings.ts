@@ -10,6 +10,13 @@ import {
 	type CodebaseIndexProvider,
 } from "@roo-code/types"
 
+/** Use one encrypted record per client and host storage domain. */
+export function getActiveProviderSecretKey(namespace: string): string
+export function getActiveProviderSecretKey(namespace: string | undefined): string | null
+export function getActiveProviderSecretKey(namespace: string | undefined): string | null {
+	return namespace === undefined ? null : `${ACTIVE_PROVIDER_SECRET_KEY}_${namespace}`
+}
+
 // Internal records must not enter the settings export or webview secret status.
 export const ACTIVE_PROVIDER_SECRET_KEY = "zoo_active_provider"
 // Keep the existing saved-profile key so upgrades retain stored profiles.
@@ -74,8 +81,26 @@ export function pickActiveProviderValues(values: object): ActiveProviderSettings
 }
 
 /** Inspect raw names so schema drift cannot turn recovery data into an apparently new profile. */
-export function isNewProviderProfileName(storage: Pick<SecretStorage, "get">, name: string): Promise<boolean> {
-	return checkProviderProfileName(storage, name)
+export async function isNewProviderProfileName(storage: Pick<SecretStorage, "get">, name: string): Promise<boolean> {
+	return (await readProviderProfileName(storage, name)) === "absent"
+}
+
+/** An explicit provider save may fill an empty placeholder without replacing recovery data. */
+export async function isNewOrEmptyProviderProfileName(
+	storage: Pick<SecretStorage, "get">,
+	name: string,
+): Promise<boolean> {
+	const state = await readProviderProfileName(storage, name)
+	return state === "absent" || state === "empty"
+}
+
+function isEmptyProviderProfile(profile: unknown): boolean {
+	return (
+		typeof profile === "object" &&
+		profile !== null &&
+		!Array.isArray(profile) &&
+		Object.entries(profile).every(([key, value]) => key === "id" && typeof value === "string")
+	)
 }
 
 /** Empty initialization must not expose any saved profile to a partial write. */
@@ -84,31 +109,25 @@ export async function canInitializeEmptyProviderSettings(storage: Pick<SecretSto
 		const raw = await storage.get(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
 		if (raw === undefined) return true
 		const profiles = legacyProfilesSchema.safeParse(JSON.parse(raw))
-		return (
-			profiles.success &&
-			Object.values(profiles.data.apiConfigs).every(
-				(profile) =>
-					typeof profile === "object" &&
-					profile !== null &&
-					!Array.isArray(profile) &&
-					Object.entries(profile).every(([key, value]) => key === "id" && typeof value === "string"),
-			)
-		)
+		return profiles.success && Object.values(profiles.data.apiConfigs).every(isEmptyProviderProfile)
 	} catch {
 		return false
 	}
 }
 
-async function checkProviderProfileName(storage: Pick<SecretStorage, "get">, name: string): Promise<boolean> {
+async function readProviderProfileName(
+	storage: Pick<SecretStorage, "get">,
+	name: string,
+): Promise<"absent" | "empty" | "occupied" | "unreadable"> {
 	try {
 		const raw = await storage.get(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
-		if (raw === undefined) return true
+		if (raw === undefined) return "absent"
 		const profiles = legacyProfilesSchema.safeParse(JSON.parse(raw))
-		if (!profiles.success) return false
-		if (!Object.hasOwn(profiles.data.apiConfigs, name)) return true
-		return false
+		if (!profiles.success) return "unreadable"
+		if (!Object.hasOwn(profiles.data.apiConfigs, name)) return "absent"
+		return isEmptyProviderProfile(profiles.data.apiConfigs[name]) ? "empty" : "occupied"
 	} catch {
-		return false
+		return "unreadable"
 	}
 }
 
@@ -119,8 +138,8 @@ export type ActiveProviderLoad =
 /** Read one complete record. Never combine legacy endpoint and key fields. */
 export async function loadActiveProviderSettings(
 	storage: Pick<SecretStorage, "get">,
-	legacySelectedName?: string,
-	activeKey: string | null = ACTIVE_PROVIDER_SECRET_KEY,
+	legacySelectedName: string | undefined,
+	activeKey: string | null,
 ): Promise<ActiveProviderLoad> {
 	let raw: string | undefined
 	try {
