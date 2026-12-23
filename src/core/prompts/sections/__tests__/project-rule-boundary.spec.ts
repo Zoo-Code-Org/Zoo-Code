@@ -126,6 +126,38 @@ it("rejects a different file handle before reading its content", async () => {
 	for (const opened of handles) expect(opened.fd).toBe(-1)
 })
 
+it.each(["AGENTS.md", ".roo/rules/rule.md"])(
+	"verifies the opened %s file before adding it to the prompt",
+	async (name) => {
+		const local = path.join(workspace, name)
+		const outside = path.join(sibling, "outside.md")
+		await fs.mkdir(path.dirname(local), { recursive: true })
+		await fs.writeFile(local, "inside guidance")
+		await fs.writeFile(outside, "outside guidance")
+		const nativeOpen = fs.open.bind(fs)
+		const opened: Awaited<ReturnType<typeof fs.open>>[] = []
+		vi.spyOn(fs, "open").mockImplementation(async () => {
+			const handle = await nativeOpen(outside, "r")
+			opened.push(handle)
+			return handle
+		})
+
+		const prompt = await addCustomInstructions("", "", workspace, "code", {
+			settings: {
+				useAgentRules: true,
+				enableSubfolderRules: false,
+				todoListEnabled: true,
+				newTaskRequireTodos: false,
+			},
+		})
+
+		expect(opened.length).toBeGreaterThan(0)
+		expect(prompt).not.toContain("inside guidance")
+		expect(prompt).not.toContain("outside guidance")
+		for (const handle of opened) expect(handle.fd).toBe(-1)
+	},
+)
+
 it("accepts a Windows file when path and handle device numbers differ only above 32 bits", async () => {
 	const local = path.join(workspace, "rule.md")
 	await fs.writeFile(local, "local guidance")

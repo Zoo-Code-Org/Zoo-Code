@@ -4,13 +4,14 @@
 \* Failure: a valid Windows file is lost, or a different handle is read.
 \* Invariants: same Windows entry passes; changed or outside entries fail.
 \* Expect: raw Windows dev comparison fails; normalized comparison passes.
-\* Review ratchet: #3005 Claude findings, 0 covered, 2 added, 4 gaps.
+\* Review ratchet: #3005 Claude findings, 0 covered, 2 added, 5 gaps.
 \* Gaps: user warning and mocked handle reuse are UI/test behavior outside
 \* this identity model. Linked-root canonicalization and intermediate-parent
-\* changes also need real-code tests; this model represents file identity only.
+\* changes and each prompt entry point need real-code tests; this model
+\* represents file identity only.
 \* Cost: one bounded identity model and focused reader tests.
 \* Result: 96 base states pass; raw Windows dev and missing target checks fail
-\* at 64 and 63 states. Focused real-code regressions pass (30 tests).
+\* at 64 and 63 states. Focused real-code regressions pass (32 tests).
 \* Limit: descriptor path check is modeled as an oracle; the model does not
 \* prove resistance to a concurrent process replacing paths during reads.
 
