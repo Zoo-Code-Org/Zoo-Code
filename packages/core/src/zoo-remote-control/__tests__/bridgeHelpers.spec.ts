@@ -19,11 +19,15 @@ describe("withoutEventsInSnapshot", () => {
 		const answeredButDeleted = event(3, 99, "t1", true)
 		const status = event(4, undefined)
 		const otherTask = event(5, 10, "t2")
+		const lastCovered = event(6, 10)
 		const newer = event(7, 10)
 
-		const kept = withoutEventsInSnapshot([older, answered, answeredButDeleted, status, otherTask, newer], "t1", 6, [
-			{ ts: 10 },
-		])
+		const kept = withoutEventsInSnapshot(
+			[older, answered, answeredButDeleted, status, otherTask, lastCovered, newer],
+			"t1",
+			6,
+			[{ ts: 10 }],
+		)
 		expect(kept).toEqual([answered, status, otherTask, newer])
 	})
 })
@@ -45,7 +49,6 @@ import {
 	chunkRemoteEvents,
 	workspaceNicknameFromFsPath,
 } from "../bridgeHelpers.js"
-import type { ZooRemoteEvent } from "../types.js"
 
 describe("bridgeHelpers", () => {
 	it("keeps valid commands when one entry in the batch is invalid", () => {
