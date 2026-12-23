@@ -492,57 +492,61 @@ export class ProviderSettingsManager {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
-				let name: string
-				let providerSettings: ProviderSettingsWithId
-
-				if ("name" in params) {
-					name = params.name
-
-					if (!providerProfiles.apiConfigs[name]) {
-						throw new Error(`Config with name '${name}' not found`)
-					}
-
-					providerSettings = providerProfiles.apiConfigs[name]
-				} else {
-					const id = params.id
-
-					const entry = Object.entries(providerProfiles.apiConfigs).find(
-						([_, apiConfig]) => apiConfig.id === id,
-					)
-
-					if (!entry) {
-						throw new Error(`Config with ID '${id}' not found`)
-					}
-
-					name = entry[0]
-					providerSettings = entry[1]
-				}
-
-				return { name, ...providerSettings }
+				return this.findProfile(providerProfiles, params)
 			})
 		} catch (error) {
 			throw new Error(`Failed to get profile: ${error instanceof Error ? error.message : error}`)
 		}
 	}
 
+	private findProfile(providerProfiles: ProviderProfiles, params: { name: string } | { id: string }) {
+		let name: string
+		let providerSettings: ProviderSettingsWithId
+
+		if ("name" in params) {
+			name = params.name
+
+			if (!providerProfiles.apiConfigs[name]) {
+				throw new Error(`Config with name '${name}' not found`)
+			}
+
+			providerSettings = providerProfiles.apiConfigs[name]
+		} else {
+			const id = params.id
+
+			const entry = Object.entries(providerProfiles.apiConfigs).find(([_, apiConfig]) => apiConfig.id === id)
+
+			if (!entry) {
+				throw new Error(`Config with ID '${id}' not found`)
+			}
+
+			name = entry[0]
+			providerSettings = entry[1]
+		}
+
+		return { name, ...providerSettings }
+	}
+
 	/**
-	 * Activate a profile by name or ID.
+	 * Activate a profile by name or ID. Check the same stored snapshot that is activated.
 	 */
 	public async activateProfile(
 		params: { name: string } | { id: string },
+		authorize?: (profile: ProviderSettingsWithId) => void,
 	): Promise<ProviderSettingsWithId & { name: string }> {
-		const { name, ...providerSettings } = await this.getProfile(params)
+		return this.lock(async () => {
+			const providerProfiles = await this.load()
+			const { name, ...providerSettings } = this.findProfile(providerProfiles, params)
+			authorize?.(providerSettings)
 
-		try {
-			return await this.lock(async () => {
-				const providerProfiles = await this.load()
+			try {
 				providerProfiles.currentApiConfigName = name
 				await this.store(providerProfiles)
 				return { name, ...providerSettings }
-			})
-		} catch (error) {
-			throw new Error(`Failed to activate profile: ${error instanceof Error ? error.message : error}`)
-		}
+			} catch (error) {
+				throw new Error(`Failed to activate profile: ${error instanceof Error ? error.message : error}`)
+			}
+		})
 	}
 
 	/**

@@ -31,6 +31,7 @@ import {
 	type GlobalState,
 	type ProviderName,
 	type ProviderSettings,
+	type OrganizationAllowList,
 	type RooCodeSettings,
 	type ProviderSettingsEntry,
 	type StaticAppProperties,
@@ -102,7 +103,7 @@ import { experimentDefault } from "../../shared/experiments"
 import { formatLanguage } from "../../shared/language"
 import { WebviewMessage } from "../../shared/WebviewMessage"
 import { EMBEDDING_MODEL_PROFILES } from "../../shared/embeddingModels"
-import { ProfileValidator } from "../../shared/ProfileValidator"
+import { BEDROCK_CUSTOM_ARN_MODEL_ID, ProfileValidator } from "../../shared/ProfileValidator"
 
 import { Terminal } from "../../integrations/terminal/Terminal"
 import { downloadTask, getTaskFileName } from "../../integrations/misc/export-markdown"
@@ -229,10 +230,7 @@ function scheduleTask(
 // Keys a model-selector patch may touch: model IDs plus settings reset on model change.
 const PROFILE_MODEL_ID_PATCH_KEYS: ReadonlySet<string> = new Set(modelIdKeys)
 
-const BEDROCK_CUSTOM_ARN_MODEL_ID = "custom-arn"
-
-// These keys can only be cleared. Setting `awsCustomArn` would let a patch invoke a Bedrock
-// resource that the organization allow-list never checked, because the allow-list sees `apiModelId`.
+// These keys can only be cleared. A model patch must not introduce or retarget a custom Bedrock ARN.
 const PROFILE_MODEL_RESET_ONLY_KEYS: ReadonlySet<string> = new Set([
 	"reasoningEffort",
 	"modelMaxTokens",
@@ -2140,6 +2138,23 @@ export class ClineProvider
 		return !!this.getProviderProfileEntry(name)
 	}
 
+	private getOrganizationAllowList(): OrganizationAllowList {
+		try {
+			return CloudService.instance.getAllowList()
+		} catch (error) {
+			console.error(
+				`[getOrganizationAllowList] failed to get organization allow list: ${error instanceof Error ? error.message : String(error)}`,
+			)
+			return ORGANIZATION_ALLOW_ALL
+		}
+	}
+
+	private assertProviderProfileAllowed(profile: ProviderSettings, allowList: OrganizationAllowList): void {
+		if (!ProfileValidator.isProfileAllowed(profile, allowList)) {
+			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+		}
+	}
+
 	async upsertProviderProfile(
 		name: string,
 		providerSettings: ProviderSettings,
@@ -2147,7 +2162,14 @@ export class ClineProvider
 	): Promise<string | undefined> {
 		try {
 			return await this.enqueueProviderProfileMutation(
-				(signal) => this.persistProviderProfile(name, providerSettings, activate, signal),
+				async (signal) => {
+					if (signal.aborted) return
+					if (activate) {
+						this.assertProviderProfileAllowed(providerSettings, this.getOrganizationAllowList())
+					}
+
+					return this.persistProviderProfile(name, providerSettings, activate, signal)
+				},
 				{ runToCompletion: true },
 			)
 		} catch (error) {
@@ -2155,7 +2177,11 @@ export class ClineProvider
 				`Error create new api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 			)
 
-			vscode.window.showErrorMessage(t("common:errors.create_api_config"))
+			vscode.window.showErrorMessage(
+				error instanceof OrganizationAllowListViolationError
+					? error.message
+					: t("common:errors.create_api_config"),
+			)
 			return undefined
 		}
 	}
@@ -2204,7 +2230,7 @@ export class ClineProvider
 
 					if (storedProvider === providerIdentifiers.bedrock) {
 						if (merged.apiModelId === BEDROCK_CUSTOM_ARN_MODEL_ID) {
-							// The allow-list only sees apiModelId, so a patch must not select an ARN it cannot supply.
+							// A patch can select the custom route only when the profile already has an ARN.
 							if (typeof merged.awsCustomArn !== "string" || !merged.awsCustomArn.trim()) {
 								throw new Error(
 									`Model "${BEDROCK_CUSTOM_ARN_MODEL_ID}" requires an existing custom ARN`,
@@ -2220,11 +2246,7 @@ export class ClineProvider
 
 					const { organizationAllowList } = await this.getState()
 
-					if (!ProfileValidator.isProfileAllowed(merged as ProviderSettings, organizationAllowList)) {
-						throw new OrganizationAllowListViolationError(
-							t("common:errors.violated_organization_allowlist"),
-						)
-					}
+					this.assertProviderProfileAllowed(merged as ProviderSettings, organizationAllowList)
 
 					if (signal.aborted) return
 
@@ -2399,7 +2421,13 @@ export class ClineProvider
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
-		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
+		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(
+			args,
+			(profile) => {
+				signal?.throwIfAborted()
+				this.assertProviderProfileAllowed(profile, this.getOrganizationAllowList())
+			},
+		)
 
 		if (signal?.aborted) return
 
@@ -3420,15 +3448,7 @@ export class ClineProvider
 			providerSettings.apiProvider = apiProvider
 		}
 
-		let organizationAllowList = ORGANIZATION_ALLOW_ALL
-
-		try {
-			organizationAllowList = await CloudService.instance.getAllowList()
-		} catch (error) {
-			console.error(
-				`[getState] failed to get organization allow list: ${error instanceof Error ? error.message : String(error)}`,
-			)
-		}
+		const organizationAllowList = this.getOrganizationAllowList()
 
 		let cloudUserInfo: CloudUserInfo | null = null
 

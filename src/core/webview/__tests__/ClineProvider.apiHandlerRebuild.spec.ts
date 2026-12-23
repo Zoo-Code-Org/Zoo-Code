@@ -5,12 +5,14 @@ import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 
 import { TelemetryService } from "@roo-code/telemetry"
-import { getModelId, RooCodeEventName } from "@roo-code/types"
+import { getModelId, ORGANIZATION_ALLOW_ALL, RooCodeEventName, type OrganizationAllowList } from "@roo-code/types"
 
+import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { ContextProxy } from "../../config/ContextProxy"
 import type { Mode } from "../../../shared/modes"
 import { Task, TaskOptions } from "../../task/Task"
 import { ClineProvider } from "../ClineProvider"
+import { webviewMessageHandler } from "../webviewMessageHandler"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
 // Mock setup
@@ -133,12 +135,15 @@ vi.mock("../../task/Task", () => ({
 	}),
 }))
 
+const getAllowList = vi.hoisted(() => vi.fn<() => OrganizationAllowList>())
+
 vi.mock("@roo-code/cloud", () => ({
 	CloudService: {
 		hasInstance: vi.fn().mockReturnValue(true),
 		get instance() {
 			return {
 				isAuthenticated: vi.fn().mockReturnValue(false),
+				getAllowList,
 			}
 		},
 	},
@@ -146,6 +151,7 @@ vi.mock("@roo-code/cloud", () => ({
 }))
 
 describe("ClineProvider - API Handler Rebuild Guard", () => {
+	beforeEach(() => getAllowList.mockReturnValue(ORGANIZATION_ALLOW_ALL))
 	let provider: ClineProvider
 	let mockContext: vscode.ExtensionContext
 	let mockOutputChannel: vscode.OutputChannel
@@ -290,6 +296,69 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		}
 
 		await provider.resolveWebviewView(mockWebviewView)
+	})
+
+	describe("organization policy on profile changes", () => {
+		test.each(["upsertApiConfiguration", "loadApiConfiguration", "loadApiConfigurationById"] as const)(
+			"%s preserves the active configuration on denial and applies an allowed profile",
+			async (type) => {
+				const manager = new ProviderSettingsManager(mockContext)
+				Object.defineProperty(provider, "providerSettingsManager", { value: manager })
+				const previous = {
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "openai/gpt-4",
+				}
+				const replacement = {
+					apiProvider: providerIdentifiers.openai,
+					openAiModelId: "custom-model",
+				}
+				const disallowedProvider = {
+					allowAll: false,
+					providers: { [previous.apiProvider]: { allowAll: false, models: [previous.openRouterModelId] } },
+				} satisfies OrganizationAllowList
+				await manager.saveConfig("previous", previous)
+				await manager.activateProfile({ name: "previous" })
+				await provider.contextProxy.setValue("currentApiConfigName", "previous")
+				await provider.contextProxy.setProviderSettings(previous)
+				const task = new Task({ ...defaultTaskOptions, apiConfiguration: previous })
+				await provider.addClineToStack(task)
+				const replacementId = await manager.saveConfig("replacement", replacement)
+				const storedWrites = vi.mocked(mockContext.secrets.store).mock.calls.length
+				const message =
+					type === "upsertApiConfiguration"
+						? { type, text: "previous", apiConfiguration: replacement }
+						: { type, text: type === "loadApiConfiguration" ? "replacement" : replacementId }
+
+				const expectPreviousConfiguration = async () => {
+					expect(mockContext.secrets.store).toHaveBeenCalledTimes(storedWrites)
+					expect(await manager.getProfile({ name: "previous" })).toMatchObject(previous)
+					expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("previous")
+					expect(provider.contextProxy.getProviderSettings()).toMatchObject(previous)
+					expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+				}
+
+				getAllowList.mockReturnValue(disallowedProvider)
+				await webviewMessageHandler(provider, message)
+				await expectPreviousConfiguration()
+
+				const allowReplacementModels = (models: string[]) =>
+					getAllowList.mockReturnValue({
+						...disallowedProvider,
+						providers: {
+							...disallowedProvider.providers,
+							[replacement.apiProvider]: { allowAll: false, models },
+						},
+					})
+				allowReplacementModels(["other-model"])
+				await webviewMessageHandler(provider, message)
+				await expectPreviousConfiguration()
+
+				allowReplacementModels([replacement.openAiModelId])
+				await webviewMessageHandler(provider, message)
+				expect(task.updateApiConfiguration).toHaveBeenCalledWith(expect.objectContaining(replacement))
+				expect(provider.contextProxy.getProviderSettings()).toMatchObject(replacement)
+			},
+		)
 	})
 
 	describe("upsertProviderProfile", () => {
@@ -1015,7 +1084,10 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "ask-profile")
 			expect(setProviderSettingsSpy).not.toHaveBeenCalled()
 			expect(emitSpy).toHaveBeenCalledWith(RooCodeEventName.ModeChanged, "ask")
-			expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledWith({ name: "ask-profile" })
+			expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledWith(
+				{ name: "ask-profile" },
+				expect.any(Function),
+			)
 		})
 
 		test("calls updateApiConfiguration when provider/model unchanged but settings differ (explicit profile switch)", async () => {
