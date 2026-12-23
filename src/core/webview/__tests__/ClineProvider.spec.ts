@@ -332,6 +332,7 @@ vi.mock("../../../api/providers/fetchers/lmstudio", () => ({
 vi.mock("../../../services/zoo-code-auth", () => ({
 	getZooCodeBaseUrl: vi.fn(() => "https://www.zoocode.dev"),
 	getCachedZooCodeToken: vi.fn(),
+	hasManagedZooCodeSession: vi.fn().mockResolvedValue(true),
 	handleAuthCallback: vi.fn(),
 	setZooCodeUserInfo: vi.fn(),
 	disconnectZooCode: vi.fn(),
@@ -9469,87 +9470,62 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 
 		describe("handleZooCodeCallback", () => {
 			it.each([false, true])("seeds Gateway only if its name is available (taken: %s)", async (taken) => {
-				vi.spyOn(provider, "getState").mockResolvedValue({
-					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
-				} as any)
-				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
-					apiProvider: providerIdentifiers.anthropic,
-				} as any)
-				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({
-					currentApiConfigName: "Anthropic",
-				} as any)
-				const saveConfig = vi.fn().mockResolvedValue("profile-id")
+				const manager = provider.providerSettingsManager
+				if (taken) await manager.saveConfig("Zoo Gateway", { apiProvider: providerIdentifiers.zooPass })
+				await provider.contextProxy.setProviderSettings(
+					{ apiProvider: providerIdentifiers.anthropic, zooGatewayModelId: "anthropic/claude-sonnet-4" },
+					"Anthropic",
+				)
+				const save = vi.spyOn(manager, "saveConfig")
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-				const postMessageSpy = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
-				;(provider as any).providerSettingsManager = {
-					saveConfig,
-					listConfig: vi
-						.fn()
-						.mockResolvedValue(
-							taken ? [{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooPass }] : [],
-						),
-				}
-
+				const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 				await provider.handleZooCodeCallback()
+				expect(post).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
+				if (taken) expect(save).not.toHaveBeenCalled()
+				else
+					expect(save).toHaveBeenCalledWith(
+						"Zoo Gateway",
+						{ apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId: "anthropic/claude-sonnet-4" },
+						{ ifAbsent: true },
+					)
+			})
 
-				expect(postMessageSpy).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
-				if (taken) {
-					expect(saveConfig).not.toHaveBeenCalled()
-					return
-				}
-				expect(saveConfig).toHaveBeenCalledWith(
-					"Zoo Gateway",
-					expect.objectContaining({
+			it.each([true, false])(
+				"leaves existing profile and task state alone when active storage is available: %s",
+				async (available) => {
+					const manager = provider.providerSettingsManager
+					const profile = {
 						apiProvider: providerIdentifiers.zooGateway,
-					}),
-					{ ifAbsent: true },
-				)
-			})
-
-			it("clears legacy session tokens for every Zoo Gateway profile", async () => {
-				vi.spyOn(provider, "getState").mockResolvedValue({
-					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
-				} as any)
-				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
-					apiProvider: providerIdentifiers.zooGateway,
-				} as any)
-				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({
-					currentApiConfigName: "Zoo Gateway",
-				} as any)
-				const upsertSpy = vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("profile-id")
-				const saveConfig = vi.fn().mockResolvedValue(undefined)
-				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-				;(provider as any).providerSettingsManager = {
-					listConfig: vi.fn().mockResolvedValue([
-						{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway },
-						{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooGateway },
-					]),
-					getProfile: vi
-						.fn()
-						.mockResolvedValueOnce({
-							apiProvider: providerIdentifiers.zooGateway,
-							zooSessionToken: "old-token",
-							zooGatewayBaseUrl: "https://old.example/api/gateway/v1",
-						})
-						.mockResolvedValueOnce({
-							apiProvider: providerIdentifiers.zooGateway,
-							zooSessionToken: "old-token",
-						}),
-					saveConfig,
-				}
-
-				await provider.handleZooCodeCallback()
-
-				expect(upsertSpy).toHaveBeenCalledWith(
-					"Zoo Gateway",
-					expect.not.objectContaining({ zooSessionToken: "old-token" }),
-					true,
-				)
-				expect(saveConfig).toHaveBeenCalledWith(
-					"Backup Zoo",
-					expect.not.objectContaining({ zooSessionToken: "old-token" }),
-				)
-			})
+						zooGatewayModelId: "saved-model",
+						zooGatewayBaseUrl: "https://previous.example/api/gateway/v1",
+						zooSessionToken: "legacy-token",
+					}
+					await manager.saveConfig("Gateway", profile)
+					await provider.contextProxy.setProviderSettings(
+						{ ...profile, zooGatewayModelId: "active-model" },
+						"Gateway",
+					)
+					const saved = await manager.getProfile({ name: "Gateway" })
+					const active = provider.contextProxy.getProviderSettings()
+					provider.contextProxy["canPatchProviderSettings"] = available
+					const readActive = vi.spyOn(provider.contextProxy, "getProviderSettings")
+					const task = vi.spyOn(provider, "getCurrentTask")
+					const save = vi.spyOn(manager, "saveConfig")
+					const activate = vi.spyOn(provider, "upsertProviderProfile")
+					const queue = provider["providerProfileMutationQueue"]
+					vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+					const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+					await provider.handleZooCodeCallback()
+					expect(save).not.toHaveBeenCalled()
+					expect(activate).not.toHaveBeenCalled()
+					expect(readActive).not.toHaveBeenCalled()
+					expect(task).not.toHaveBeenCalled()
+					expect(provider["providerProfileMutationQueue"]).toBe(queue)
+					expect(await manager.getProfile({ name: "Gateway" })).toEqual(saved)
+					expect(provider.contextProxy.getProviderSettings()).toEqual(active)
+					expect(post).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
+				},
+			)
 
 			it("logs and posts state when profile persistence fails", async () => {
 				vi.spyOn(provider, "getState").mockRejectedValue(new Error("state unavailable"))

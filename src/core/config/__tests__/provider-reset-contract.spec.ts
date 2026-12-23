@@ -140,7 +140,6 @@ describe("provider reset contract", () => {
 	it("holds the shared lock until a failed reset's canonical store settles", async () => {
 		const { proxy: first, context, storedSecrets, store, replacement } = await setup()
 		const second = new ContextProxy(context)
-		await second.initialize()
 		const blocked = gate()
 		store.mockImplementation(async (key, value) => {
 			if (
@@ -159,6 +158,8 @@ describe("provider reset contract", () => {
 			cause: expect.objectContaining({ message: "global reset failed" }),
 		})
 		await blocked.reached
+		// Observe the pending reservation before testing the actual-store fence.
+		await second.initialize()
 		let secondSettled = false
 		const writing = second.setProviderSettings(replacement)
 		void writing.then(

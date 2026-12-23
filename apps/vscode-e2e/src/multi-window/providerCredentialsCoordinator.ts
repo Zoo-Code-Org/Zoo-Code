@@ -19,7 +19,7 @@ export async function runProviderCredentialWindows(
 ) {
 	const scenario = await createScenarioWorkspace()
 	const ownerLog = path.join(scenario.results, "application.log")
-	const roles = ["a", "b", "c"] as const
+	const roles = ["a", "b", "c", "d"] as const
 	const environment = { ...process.env }
 	for (const key of [
 		"VSCODE_IPC_HOOK_CLI",
@@ -107,12 +107,14 @@ export async function runProviderCredentialWindows(
 		await waitForFile(path.join(scenario.results, "a", "02-verify.json"))
 		launch("c")
 		await waitForFile(path.join(scenario.results, "c", "02-verify.json"))
+		launch("d")
+		await waitForFile(path.join(scenario.results, "d", "02-verify.json"))
 		// Read the completed files again: the last role can finish after the wait loop scans it.
 		const finalResults = await Promise.all(roles.map(readResult))
 		const results = finalResults.map((result) => result.values)
 		assert.equal(
 			new Set(results.map((result) => result?.hostPid)).size,
-			3,
+			4,
 			"The probes must run in separate extension hosts",
 		)
 		assert.equal(

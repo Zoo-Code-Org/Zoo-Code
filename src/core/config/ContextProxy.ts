@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import {
 	ProviderRevisionReadError,
 	withProviderSettingsLock,
+	withProviderOperationLock,
 	readProviderRevision,
 	reserveProviderRevision,
 } from "./providerSettingsLock"
@@ -829,7 +830,7 @@ export class ContextProxy {
 		return this.commitProviderSettings(replacement, true)
 	}
 
-	/** Hold the active-record fence before a profile operation changes related storage.
+	/** Serialize supporting writes with cleanup; hold the active fence only for the commit.
 	 * The callback must use commit for active settings and await every storage write.
 	 * This fence covers only windows that share the same storage directory.
 	 */
@@ -838,7 +839,7 @@ export class ContextProxy {
 		options: { allowUnloaded?: boolean | (() => Promise<boolean>) } = {},
 	): Promise<T> {
 		return this.providerSettingsLock.runExclusive(() =>
-			withProviderSettingsLock(this.originalContext, async () => {
+			withProviderOperationLock(this.originalContext, async () => {
 				const reservation = await this.assertProviderSettingsFresh()
 				if (reservation !== undefined && reservation.revision === undefined)
 					this.canPatchProviderSettings = false
@@ -857,7 +858,9 @@ export class ContextProxy {
 						if (!open || pending) throw new Error("The provider mutation commit is no longer available.")
 						const replacement = pickActiveProviderValues(values)
 						if (name !== undefined) replacement.currentApiConfigName = name
-						pending = this.commitProviderSettingsUnlocked(replacement, true)
+						pending = withProviderSettingsLock(this.originalContext, () =>
+							this.commitProviderSettingsUnlocked(replacement, true),
+						)
 						return pending
 					})
 					open = false
@@ -1040,9 +1043,17 @@ export class ContextProxy {
 	 * @returns A promise that resolves when all reset operations are complete
 	 */
 	public resetAllState() {
-		return this.providerSettingsLock.runExclusive(() =>
-			withProviderSettingsLock(this.originalContext, () => this.resetState()),
-		)
+		return this.providerSettingsLock.runExclusive(async () => {
+			await withProviderSettingsLock(this.originalContext, () => this.resetState(), { waitForStaleLock: true })
+			try {
+				await withProviderOperationLock(this.originalContext, () => this.cleanupResetState(), {
+					waitForStaleLock: true,
+				})
+			} catch (error) {
+				if (error instanceof ProviderSettingsResetCleanupError) throw error
+				throw new ProviderSettingsResetCleanupError(error)
+			}
+		})
 	}
 
 	private async resetState() {
@@ -1055,6 +1066,9 @@ export class ContextProxy {
 		this.activeProviderSettings = {}
 		this.activeProviderRecord = record
 		this.canPatchProviderSettings = true
+	}
+
+	private async cleanupResetState() {
 		this.stateCache = {}
 		this.secretCache = {}
 
