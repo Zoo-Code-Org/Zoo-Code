@@ -987,7 +987,10 @@ describe("attemptCompletionTool", () => {
 				)
 			})
 
-			it("does not emit TaskCompleted when persistence is cancelled", async () => {
+			it.each([
+				{ condition: "persistence fails", persistenceReady: false, aborted: false },
+				{ condition: "cancellation follows persistence", persistenceReady: true, aborted: true },
+			])("does not record shadow completion when $condition", async ({ persistenceReady, aborted }) => {
 				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
@@ -995,8 +998,12 @@ describe("attemptCompletionTool", () => {
 					nativeArgs: { result: "2" },
 					partial: false,
 				}
-				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", text: "", images: [] })
-				mockTask.waitForCurrentAssistantMessagePersistence = vi.fn().mockResolvedValue(false)
+				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 42 })
+				mockTask.waitForCurrentAssistantMessagePersistence = vi.fn(async () => {
+					Object.assign(mockTask, { abort: aborted })
+					return persistenceReady
+				})
+				mockTask.markCompletionAccepted = vi.fn()
 
 				await attemptCompletionTool.handle(mockTask as Task, block, {
 					askApproval: mockAskApproval,
@@ -1008,12 +1015,14 @@ describe("attemptCompletionTool", () => {
 				})
 
 				expect(mockHandleError).not.toHaveBeenCalled()
-				expect(mockTask.emit).not.toHaveBeenCalledWith(
-					RooCodeEventName.TaskCompleted,
-					expect.anything(),
-					expect.anything(),
-					expect.anything(),
-				)
+				expect(mockTask.markCompletionAccepted).not.toHaveBeenCalled()
+				if (!persistenceReady)
+					expect(mockTask.emit).not.toHaveBeenCalledWith(
+						RooCodeEventName.TaskCompleted,
+						expect.anything(),
+						expect.anything(),
+						expect.anything(),
+					)
 			})
 
 			it("reports accepted-completion persistence failures with persistence context", async () => {

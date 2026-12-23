@@ -7,21 +7,29 @@
 \* The reducer tests also check a retry that carries the wrong identity.
 \* The kernel model already covers completion of the history recovery prompt.
 \* The completed-stream test checks the turn reset before the stream ends.
-\* Result: four states pass. The early completion and lost identity faults both fail.
-\* Cost: under one minute. Review counts: covered 2, added 1, gap 0.
+\* Result: five states pass. The three faults fail. The tool tests replay failed persistence and cancellation.
+\* Cost: under one minute. First review counts: covered 2, added 1, gap 0.
+\* Second review counts: covered 1, added 1, gap 1. Presenter and Task tests cover the wiring.
 VARIABLES step, phase, identity
 
+\* Finding PR 3183, discussion_r5027369031. An abort can occur during the retry.
+\* Failure: a failed persistence wait leaves the phase completed before recovery.
+\* Expect a failed persistence wait to leave the phase running.
 Vars == <<step, phase, identity>>
 Init == step = "answer" /\ phase = "running" /\ identity = 1
 PhaseAtAnswer == "running"
 IdentityAtRetry == identity
+RecoveryPhase == phase
 Next ==
     \/ /\ step = "answer" /\ step' = "retry" /\ phase' = PhaseAtAnswer /\ UNCHANGED identity
     \/ /\ step = "retry" /\ step' = "fallback" /\ identity' = IdentityAtRetry /\ UNCHANGED phase
     \/ /\ step = "fallback" /\ step' = "done" /\ phase' = "completed" /\ UNCHANGED identity
+    \/ /\ step = "fallback" /\ step' = "recovery" /\ phase' = RecoveryPhase /\ UNCHANGED identity
 Spec == Init /\ [][Next]_Vars
 RetryCanStart == step = "retry" => phase = "running"
 FallbackKeepsIdentity == step = "fallback" => identity = 1
+
+RecoveryCanAsk == step = "recovery" => phase = "running"
 
 CompleteTooEarly == "completed"
 DropIdentity == 0

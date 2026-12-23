@@ -94,6 +94,25 @@ describe("Task.ask queued message drain", () => {
 		})
 	}
 
+	it.each([true, false])("routes the handoff identity when it matches the completion ask (%s)", async (matches) => {
+		const task = await createTask()
+		const postAsk = vi.mocked(task["addToClineMessages"])
+		postAsk.mockImplementation(async () => {
+			task["askResponse"] = "yesButtonClicked"
+		})
+
+		const completion = await task.ask("completion_result", "Done")
+		expect(completion.askTs).toBeTypeOf("number")
+		const handoffCompletionAskTs = completion.askTs! + (matches ? 0 : 1)
+		const approval = await task.ask("tool", JSON.stringify({ tool: "finishTask" }), undefined, undefined, false, {
+			handoffCompletionAskTs,
+		})
+
+		expect(approval.askTs).toBeUndefined()
+		expect(task.runState.ask).toEqual({ tag: "none" })
+		expect(task.runState.lastCompletionAskTs).toBe(matches ? completion.askTs : undefined)
+	})
+
 	it("consumes queued message while blocked on followup ask", async () => {
 		const task = await createTask()
 
