@@ -30,6 +30,8 @@ EXTENDS Naturals, Sequences, FiniteSets
    Added shared-view cleanup after reset. Base: 1477 states; all seven faults fail. No new state variable. *)
 (* Same-ID Task incarnations are a gap. The real cancellation test checks exact instance identity.
    No additional runtime or model generation counter is added. *)
+(* Claude round13 T1: gap 1. Sibling UI posts are outside the registry model.
+   The reset source test requires the peer post and rejects a foreign-context post. *)
 CONSTANT Fault
 Jobs == {"a", "b", "reset"}
 Entities == Jobs \cup {"child"}

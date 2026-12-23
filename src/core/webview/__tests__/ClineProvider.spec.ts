@@ -10009,6 +10009,8 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					expect(provider.getCurrentTask()).toBeUndefined()
 					expect(peer.getCurrentTask()).toBeUndefined()
 					expect(foreign.getCurrentTask()).toBe(foreignTask)
+					expect(peer.postStateToWebview).toHaveBeenCalled()
+					expect(foreign.postStateToWebview).not.toHaveBeenCalled()
 				} finally {
 					await peer.dispose()
 					await foreign.dispose()
