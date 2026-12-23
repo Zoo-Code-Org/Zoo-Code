@@ -390,6 +390,8 @@
 		"opencodeGoApiKey": "Opencode Go API कुंजी",
 		"getOpencodeGoApiKey": "Opencode Go API कुंजी प्राप्त करें",
 		"kenariApiKey": "Kenari API कुंजी",
+		"cloudWiseApiKey": "CloudWise MaaS API कुंजी",
+		"getCloudWiseApiKey": "CloudWise MaaS API कुंजी प्राप्त करें",
 		"getKenariApiKey": "Kenari API कुंजी प्राप्त करें",
 		"nanoGpt": {
 			"provider": "NanoGPT",

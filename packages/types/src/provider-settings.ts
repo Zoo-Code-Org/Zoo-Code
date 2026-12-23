@@ -104,6 +104,7 @@ export const dynamicProviders = [
 	providerIdentifiers.nanogpt,
 	providerIdentifiers.kimiCode,
 	providerIdentifiers.friendli,
+	providerIdentifiers.cloudwise,
 ] as const
 
 export type DynamicProvider = (typeof dynamicProviders)[number]
@@ -319,6 +320,7 @@ export const modelIdKeys = [
 	"nanoGptModelId",
 	"zooPassModelId",
 	"zooGatewayModelId",
+	"cloudWiseModelId",
 ] as const satisfies readonly ModelIdKey[]
 
 /**
@@ -563,6 +565,7 @@ export const MODELS_BY_PROVIDER: Record<
 	[providerIdentifiers.nanogpt]: { id: providerIdentifiers.nanogpt, label: "NanoGPT", models: [] },
 	[providerIdentifiers.zooPass]: { id: providerIdentifiers.zooPass, label: "Zoo Pass", models: [] },
 	[providerIdentifiers.zooGateway]: { id: providerIdentifiers.zooGateway, label: "Zoo Gateway", models: [] },
+	[providerIdentifiers.cloudwise]: { id: providerIdentifiers.cloudwise, label: "CloudWise MaaS", models: [] },
 
 	// Local providers; models discovered from localhost endpoints.
 	[providerIdentifiers.lmstudio]: { id: providerIdentifiers.lmstudio, label: "LM Studio", models: [] },

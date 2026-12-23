@@ -45,6 +45,7 @@ import {
 	VercelAiGatewayHandler,
 	OpencodeGoHandler,
 	KenariHandler,
+	CloudWiseHandler,
 	NanoGptHandler,
 	ZooPassHandler,
 	ZooGatewayHandler,
@@ -291,6 +292,8 @@ export function buildApiHandler(configuration: ProviderSettings): ApiHandler {
 			return new OpencodeGoHandler(options)
 		case providerIdentifiers.kenari:
 			return new KenariHandler(options)
+		case providerIdentifiers.cloudwise:
+			return new CloudWiseHandler(options)
 		case providerIdentifiers.nanogpt:
 			return new NanoGptHandler(options)
 		case providerIdentifiers.zooPass:
