@@ -339,11 +339,11 @@
 		"title": "Zoo Code {{version}} đã phát hành",
 		"support": "Hãy ủng hộ Zoo Code bằng cách tặng sao cho chúng tôi trên <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Điểm mới trong Zoo Code v3.102.0",
-			"highlight0": "🤖 Mô hình mới: Dùng GPT-6.3 Astra trên các nhà cung cấp OpenAI và OpenAI - ChatGPT Plus/Pro (Codex). Thêm MiniMax M4 với cửa sổ ngữ cảnh 1M. Thêm Claude Fable 5.2 trên nhà cung cấp Anthropic.",
+			"heading": "Điểm mới trong Zoo Code v3.104.0",
+			"highlight0": "🤖 Mô hình mới: Thêm Gemini Helium trên các nhà cung cấp Gemini và Vertex AI, DeepSeek V4.1 Flash 1214, và Claude Mythos 5.2 cùng Qwen4 Max trên OpenCode Go.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "💻 Inline Terminal: Chọn shell mà Inline Terminal dùng trong Cài đặt → Features → Terminal. Giá trị trống sẽ quay về shell mặc định của VS Code.",
-			"highlight2": "🧰 Công cụ MCP: Zoo Code xếp hạng công cụ MCP theo tác vụ hiện tại và chỉ gửi các kết quả khớp tốt nhất khi máy chủ để lộ nhiều công cụ. Các lựa chọn đã xếp hạng vẫn được giữ qua các lượt."
+			"highlight1": "🧹 Loại bỏ quan trọng: Zoo Code loại bỏ giao diện dòng lệnh, thử nghiệm công cụ tùy chỉnh, proxy gỡ lỗi tích hợp, tự động nhập cài đặt khi khởi động và hot reload webview cục bộ.",
+			"highlight2": "🛡️ Sửa lỗi bảo mật và độ tin cậy: Tham số MCP từ marketplace, tìm kiếm commit Git và chuyển văn bản thành giọng nói trên Linux giờ đã chống được chèn mã. Zoo Code giữ nguyên đầu ra lệnh và MCP đan xen và giữ tương thích với endpoint Databricks."
 		}
 	},
 	"costs": {

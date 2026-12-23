@@ -1216,11 +1216,10 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 	)
 
 	it.each([providerIdentifiers.zooGateway, providerIdentifiers.zooPass])(
-		"uses only a Gateway profile credential and URL for Gateway discovery (active: %s)",
+		"uses only a Gateway profile credential for Gateway discovery (active: %s)",
 		async (apiProvider) => {
-			const baseUrl = "https://gateway.example"
 			mockClineProvider.getState = vi.fn().mockResolvedValue({
-				apiConfiguration: { apiProvider, zooSessionToken: "profile-token", zooGatewayBaseUrl: baseUrl },
+				apiConfiguration: { apiProvider, zooSessionToken: "profile-token" },
 			})
 			mockGetModels.mockResolvedValue({})
 			await webviewMessageHandler(mockClineProvider, {
@@ -1232,7 +1231,6 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				{
 					provider: providerIdentifiers.zooGateway,
 					apiKey: apiProvider === providerIdentifiers.zooGateway ? "profile-token" : undefined,
-					baseUrl: apiProvider === providerIdentifiers.zooGateway ? baseUrl : undefined,
 				},
 				expect.anything(),
 			)
@@ -6616,6 +6614,22 @@ describe("webviewMessageHandler - collapseCommandOutputByDefault", () => {
 			expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
 		},
 	)
+})
+
+describe("webviewMessageHandler - terminalOutputPreviewSize", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("persists the terminal output preview size without changing terminal mode", async () => {
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { terminalOutputPreviewSize: "large" },
+		})
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("terminalOutputPreviewSize", "large")
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
+	})
 })
 
 describe("updateProfileModel", () => {
