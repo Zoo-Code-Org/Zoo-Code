@@ -763,7 +763,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 						})
 					} catch (error) {
 						// The previous task may already be closed; show the chat as it is now.
-						await this.provider.postStateToWebview()
+						await this.refreshChat()
 						throw error
 					}
 					await this.provider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
