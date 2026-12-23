@@ -142,9 +142,12 @@ function hasText(payload: CommandPayload | undefined): payload is CommandPayload
 /**
  * At-most-once record, kept across sessions because the server can deliver a command again in the
  * next one. An entry resolves to the ack once the host action landed, or to undefined when it did
- * not, so the server may deliver the command again.
+ * not, so the server may deliver the command again. A Stop that failed before it stopped anything
+ * resolves to the copy of the task it was for: the user may have reopened the task since.
  */
-export type ZooRemoteHandledCommands = Map<string, Promise<ZooRemoteCommandAck | undefined>>
+export type ZooRemoteHandledCommands = Map<string, Promise<ZooRemoteCommandAck | UnfinishedStop | undefined>>
+
+type UnfinishedStop = { stopInstanceId: string }
 
 /** Apply one remote command through host callbacks, respecting lifecycle epoch checks. */
 export async function executeRemoteCommand(options: {
@@ -161,14 +164,19 @@ export async function executeRemoteCommand(options: {
 		return
 	}
 
-	const earlier = handledCommands.get(command.commandId)
-	if (earlier) {
+	let unfinishedStop: UnfinishedStop | undefined
+	while (!unfinishedStop) {
+		const earlier = handledCommands.get(command.commandId)
+		if (!earlier) break
 		// A duplicate waits for the first delivery and repeats its result, without applying it again.
-		const ack = await earlier
-		if (ack && host.isLifecycleCurrent(epoch)) {
-			await options.client.ackCommand(ack)
+		const result = await earlier
+		if (!result || !host.isLifecycleCurrent(epoch)) return
+		if ("commandId" in result) {
+			await options.client.ackCommand(result)
+			return
 		}
-		return
+		// Of several duplicates that waited, only the first tries again. The others wait for that one.
+		if (handledCommands.get(command.commandId) === earlier) unfinishedStop = result
 	}
 
 	let lastAck: ZooRemoteCommandAck | undefined
@@ -178,7 +186,7 @@ export async function executeRemoteCommand(options: {
 			return options.client.ackCommand(ack)
 		},
 	}
-	let settle!: (ack: ZooRemoteCommandAck | undefined) => void
+	let settle!: (result: ZooRemoteCommandAck | UnfinishedStop | undefined) => void
 	handledCommands.set(
 		command.commandId,
 		new Promise((resolve) => {
@@ -373,8 +381,12 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					// Once the task is stopping, a second try could stop the copy that was reopened since.
-					await host.cancelCurrentTask(claim)
+					if (unfinishedStop && unfinishedStop.stopInstanceId !== bound.task.instanceId) {
+						await failCommand(client, host, epoch, command.commandId, "task_mismatch")
+						return
+					}
+					unfinishedStop = { stopInstanceId: bound.task.instanceId }
+					await host.cancelCurrentTask(beforeApplyTo(bound.task.taskId, bound.task.instanceId))
 					applied = true
 					unsentAck = { commandId: command.commandId, status: "acked" }
 					break
@@ -472,10 +484,10 @@ export async function executeRemoteCommand(options: {
 		}
 	} finally {
 		const keep = applied || claimed
-		if (!keep) {
+		if (!keep && !unfinishedStop) {
 			handledCommands.delete(command.commandId)
 		}
 		// A session that ended meanwhile sent no ack, but the action landed: a redelivery must not repeat it.
-		settle(keep ? (lastAck ?? unsentAck) : undefined)
+		settle(keep ? (lastAck ?? unsentAck) : unfinishedStop)
 	}
 }

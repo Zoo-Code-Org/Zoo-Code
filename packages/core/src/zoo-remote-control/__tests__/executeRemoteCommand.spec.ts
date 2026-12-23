@@ -1281,15 +1281,20 @@ describe("executeRemoteCommand", () => {
 		expect(task.submitMessage).not.toHaveBeenCalled()
 	})
 
-	it("refuses a reply to an ask that has already closed instead of queuing it", async () => {
+	it.each([
+		["message that names a closed ask", { type: "message", payload: { text: "yes", askTs: 42 } }],
+		["follow-up answer that names a closed ask", { type: "answer_followup", payload: { text: "yes", askTs: 42 } }],
+		["follow-up answer that names no ask", { type: "answer_followup", payload: { text: "yes" } }],
+	] as const)("refuses a %s instead of queuing it", async (_name, partial) => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		const task = liveTask()
 
 		await executeRemoteCommand({
-			command: { commandId: "c1", type: "message", taskId: "t1", payload: { text: "yes", askTs: 42 } },
+			command: { commandId: "c1", taskId: "t1", ...partial },
 			epoch: 1,
 			client: { ackCommand },
 			host: makeHost({ getCurrentTask: () => task }),
+			handledCommands: new Map(),
 		})
 
 		expect(task.submitMessage).not.toHaveBeenCalled()
@@ -1319,6 +1324,81 @@ describe("executeRemoteCommand", () => {
 
 		expect(stopped).toHaveBeenCalledTimes(1)
 		expect(ackCommand).toHaveBeenLastCalledWith({ commandId: "stop", status: "acked" })
+	})
+
+	it("does not stop the task the user reopened after a first try that stopped nothing", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: false, status: 0 })
+		let instanceId = "first"
+		const cancelCurrentTask = vi
+			.fn(async (beforeStop: () => void) => beforeStop())
+			.mockRejectedValueOnce(new Error("history read failed"))
+		const delivery = {
+			command: { commandId: "stop", type: "cancel_task" as const, taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => liveTask({ instanceId }), cancelCurrentTask }),
+			handledCommands: new Map() as ZooRemoteHandledCommands,
+		}
+
+		await executeRemoteCommand(delivery)
+		instanceId = "reopened"
+		await executeRemoteCommand(delivery)
+		await executeRemoteCommand(delivery)
+
+		expect(cancelCurrentTask).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenLastCalledWith({
+			commandId: "stop",
+			status: "failed",
+			errorCode: "task_mismatch",
+		})
+	})
+
+	it("stops the task once when several redeliveries waited for a first try that failed", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const cancelCurrentTask = vi
+			.fn(async (beforeStop: () => void) => beforeStop())
+			.mockRejectedValueOnce(new Error("history read failed"))
+		const delivery = {
+			command: { commandId: "stop", type: "cancel_task" as const, taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => liveTask(), cancelCurrentTask }),
+			handledCommands: new Map() as ZooRemoteHandledCommands,
+		}
+
+		await Promise.all([1, 2, 3].map(() => executeRemoteCommand(delivery)))
+
+		expect(cancelCurrentTask).toHaveBeenCalledTimes(2)
+		expect(ackCommand.mock.calls.map(([ack]) => ack.status)).toEqual(["failed", "acked", "acked"])
+	})
+
+	it.each([
+		["the session ends", { sessionOn: false }],
+		["the user loses access", { eligible: false }],
+		["another task opens", { taskId: "t2" }],
+		["the task is reopened", { instanceId: "reopened" }],
+		["sharing stops", { shared: false }],
+	])("does not stop anything when %s while the host prepares to stop", async (_name, change) => {
+		const now = { sessionOn: true, eligible: true, shared: true, taskId: "t1", instanceId: "i1" }
+		const stopped = vi.fn()
+		await executeRemoteCommand({
+			command: { commandId: "stop", type: "cancel_task", taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand: vi.fn().mockResolvedValue({ ok: true, status: 200 }) },
+			host: makeHost({
+				isLifecycleCurrent: () => now.sessionOn,
+				isEligible: () => now.eligible,
+				isTaskConsented: () => now.shared,
+				getCurrentTask: () => liveTask({ taskId: now.taskId, instanceId: now.instanceId }),
+				cancelCurrentTask: async (beforeStop) => {
+					Object.assign(now, change)
+					beforeStop()
+					stopped()
+				},
+			}),
+			handledCommands: new Map(),
+		})
+		expect(stopped).not.toHaveBeenCalled()
 	})
 
 	it("repeats a cancel's failure instead of stopping the task that was reopened since", async () => {
