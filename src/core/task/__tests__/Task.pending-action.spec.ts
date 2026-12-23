@@ -79,6 +79,12 @@ describe("Task pending action replay", () => {
 		}
 		const task = createTask(provider)
 		task.runState = { ...initialRunState, phase: "running", lastCompletionAskTs: 42 }
+		task["apiConversationHistory"] = [
+			{
+				role: "assistant",
+				content: [{ type: "tool_use", id: finishAction.actionId, name: "attempt_completion", input: {} }],
+			},
+		]
 		task.ask = vi
 			.fn()
 			.mockResolvedValueOnce({ response: "yesButtonClicked" })
