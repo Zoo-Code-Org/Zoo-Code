@@ -3,11 +3,13 @@ import type { ZooRemoteControlClient } from "./ZooRemoteControlClient.js"
 
 export type ZooRemoteCommandHostTask = {
 	taskId: string
+	/** Changes when the task is closed and reopened, which keeps its taskId. */
+	instanceId: string
 	hasPendingAsk: () => boolean
 	/** Timestamp of the ask currently blocking the task, when one is pending. */
 	pendingAskTs: () => number | undefined
-	/** Whether a terminal command is running in the task, so a terminal operation can continue or abort it. */
-	hasRunningCommand: () => boolean
+	/** Timestamp of the ask that started the newest running terminal command, or undefined when none runs. */
+	runningCommandTs: () => number | undefined
 	approveAsk: (payload?: { text?: string }) => void
 	denyAsk: (payload?: { text?: string }) => void
 	handleTerminalOperation: (operation: "continue" | "abort") => Promise<void>
@@ -29,7 +31,8 @@ export type ZooRemoteCommandHost = {
 	/** Pick a model as the IDE's model picker does. The other arguments work as in handleModeSwitch. */
 	switchModel: (modelId: string, openTaskId: string | undefined, beforeApply: () => void) => Promise<void>
 	getCurrentTask: () => ZooRemoteCommandHostTask | undefined
-	cancelCurrentTask: () => Promise<void>
+	/** The host must call `beforeStop` right before it begins to stop the task. Until then a failure may be retried. */
+	cancelCurrentTask: (beforeStop: () => void) => Promise<void>
 	/**
 	 * Resuming and starting close the open task. The host must call `beforeReplace` right before that,
 	 * and let its error through: it throws when the session ended meanwhile, or when the open task or the
@@ -198,9 +201,10 @@ export async function executeRemoteCommand(options: {
 		// A follow-up's mode switch comes after its message, which already set what to repeat.
 		if (!applied) unsentAck = { commandId: command.commandId, status: "failed", errorCode: "execution_failed" }
 	}
-	const beforeApplyTo = (openTaskId: string | undefined) => () => {
+	const beforeApplyTo = (openTaskId: string | undefined, instanceId?: string) => () => {
 		assertSessionOn()
-		if (host.getCurrentTask()?.taskId !== openTaskId) {
+		const task = host.getCurrentTask()
+		if (task?.taskId !== openTaskId || (instanceId !== undefined && task?.instanceId !== instanceId)) {
 			throw new CommandRefusedError("task_mismatch", "Another task was opened")
 		}
 		if (currentTaskIsPrivate(host)) {
@@ -259,13 +263,16 @@ export async function executeRemoteCommand(options: {
 							return
 						}
 						try {
-							if ("errorCode" in bindTask(host, command)) {
+							// A reopened task has the same ID, but it did not get the message.
+							const { instanceId } = bound.task
+							const open = bindTask(host, command)
+							if ("errorCode" in open || open.task.instanceId !== instanceId) {
 								throw new Error("The task that got the message is no longer open")
 							}
 							await host.handleModeSwitch(
 								command.payload.mode,
 								command.taskId,
-								beforeApplyTo(command.taskId),
+								beforeApplyTo(command.taskId, instanceId),
 							)
 							unsentAck = { commandId: command.commandId, status: "acked" }
 						} catch (error) {
@@ -318,8 +325,16 @@ export async function executeRemoteCommand(options: {
 						return
 					}
 					// A running command is not an ask in the extension: its row carries the Abort button.
-					if (!bound.task.hasRunningCommand()) {
+					const runningTs = bound.task.runningCommandTs()
+					if (runningTs === undefined) {
 						await failCommand(client, host, epoch, command.commandId, "no_running_command")
+						return
+					}
+					// The command the user saw can have ended, and the next one started, before this arrives.
+					const askTs = command.payload?.askTs
+					if (askTs !== runningTs) {
+						const errorCode = askTs === undefined ? "missing_ask_id" : "ask_mismatch"
+						await failCommand(client, host, epoch, command.commandId, errorCode)
 						return
 					}
 					if (!host.isLifecycleCurrent(epoch)) {
@@ -358,9 +373,8 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					// Cancelling stops the task before the steps that can fail, so a failed one must not run again either.
-					claim()
-					await host.cancelCurrentTask()
+					// Once the task is stopping, a second try could stop the copy that was reopened since.
+					await host.cancelCurrentTask(claim)
 					applied = true
 					unsentAck = { commandId: command.commandId, status: "acked" }
 					break
