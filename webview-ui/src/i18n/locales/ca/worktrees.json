@@ -7,7 +7,7 @@
 	"gitRoot": "Arrel de Git",
 	"includeFileExists": "S'ha trobat el fitxer .worktreeinclude: es copiaran fitxers als worktrees nous",
 	"noIncludeFile": "No s'ha trobat cap fitxer .worktreeinclude",
-	"createFromGitignore": "Crea a partir de .gitignore",
+	"createFromGitignore": "Obre un esborrany a partir de .gitignore",
 	"primary": "Principal",
 	"locked": "Bloquejat",
 	"detachedHead": "HEAD separat",

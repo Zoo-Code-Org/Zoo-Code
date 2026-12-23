@@ -7,7 +7,7 @@
 	"gitRoot": "Root Git",
 	"includeFileExists": "File .worktreeinclude ditemukan — file akan disalin ke worktrees baru",
 	"noIncludeFile": "File .worktreeinclude tidak ditemukan",
-	"createFromGitignore": "Buat dari .gitignore",
+	"createFromGitignore": "Buka draf dari .gitignore",
 	"primary": "Utama",
 	"locked": "Terkunci",
 	"detachedHead": "Detached HEAD",

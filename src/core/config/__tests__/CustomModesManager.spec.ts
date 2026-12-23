@@ -4,6 +4,7 @@ import type { Mock } from "vitest"
 
 import * as path from "path"
 import * as fs from "fs/promises"
+import os from "os"
 
 import * as yaml from "yaml"
 import * as vscode from "vscode"
@@ -33,6 +34,8 @@ vi.mock("fs/promises", () => ({
 	mkdir: vi.fn(),
 	readFile: vi.fn(),
 	writeFile: vi.fn(),
+	realpath: vi.fn(),
+	lstat: vi.fn(),
 	stat: vi.fn(),
 	readdir: vi.fn(),
 	rm: vi.fn(),
@@ -66,6 +69,8 @@ describe("CustomModesManager", () => {
 		;(fileExistsAtPath as Mock).mockImplementation(async (path: string) => {
 			return path === mockSettingsPath || path === mockRoomodes
 		})
+		vi.mocked(fs.realpath).mockImplementation(async (target) => String(target))
+		;(fs.lstat as Mock).mockRejectedValue(Object.assign(new Error("Directory not found"), { code: "ENOENT" }))
 		;(fs.mkdir as Mock).mockResolvedValue(undefined)
 		;(fs.writeFile as Mock).mockResolvedValue(undefined)
 		;(fs.stat as Mock).mockResolvedValue({ isDirectory: () => true })
@@ -1231,6 +1236,309 @@ describe("CustomModesManager", () => {
 		})
 	})
 
+	describe("project rules containment", () => {
+		const rulesDir = path.join(mockWorkspacePath, ".roo", "rules-test-mode")
+		const canonicalWorkspace = path.join(path.dirname(mockWorkspacePath), "canonical-workspace")
+		const outsideDir = canonicalWorkspace + "-sibling"
+
+		it("fails export when a resolved project rules directory disappears before stat", async () => {
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === mockWorkspacePath) return canonicalWorkspace
+				if (target === rulesDir) return path.join(canonicalWorkspace, "rules-test-mode")
+				return String(target)
+			})
+			vi.mocked(fs.stat).mockRejectedValueOnce(Object.assign(new Error("Missing directory"), { code: "ENOENT" }))
+			vi.mocked(fs.readFile).mockImplementation(async (target) =>
+				target === mockSettingsPath
+					? yaml.stringify({ customModes: [] })
+					: yaml.stringify({
+							customModes: [
+								{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] },
+							],
+						}),
+			)
+
+			const result = await manager.exportModeWithRules("test-mode")
+			expect(result.success).toBe(false)
+			expect(result.yaml).toBeUndefined()
+			expect(fs.stat).toHaveBeenCalled()
+		})
+
+		it.skipIf(process.platform !== "win32")("rejects rules on another Windows drive", async () => {
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === mockWorkspacePath) return "C:\\workspace"
+				if (target === rulesDir) return "D:\\outside\\rules-test-mode"
+				return String(target)
+			})
+			vi.mocked(fs.readFile).mockImplementation(async (target) =>
+				target === mockSettingsPath
+					? yaml.stringify({ customModes: [] })
+					: yaml.stringify({
+							customModes: [
+								{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] },
+							],
+						}),
+			)
+
+			const result = await manager.exportModeWithRules("test-mode")
+			expect(result).toMatchObject({ success: false, error: "Project mode rules are outside the workspace" })
+			expect(fs.readdir).not.toHaveBeenCalled()
+		})
+
+		it.each(["realpath", "readFile"])("fails export when a rule disappears during %s", async (step) => {
+			const listedFile = path.join(canonicalWorkspace, "rules-test-mode", "rule.md")
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === mockWorkspacePath) return canonicalWorkspace
+				if (target === rulesDir) return path.join(canonicalWorkspace, "rules-test-mode")
+				if (target === path.join(canonicalWorkspace, "rules-test-mode", "rule.md")) {
+					if (step === "realpath") throw Object.assign(new Error("Missing rule"), { code: "ENOENT" })
+					return String(target)
+				}
+				return String(target)
+			})
+			;(fs.readdir as Mock).mockResolvedValue([{ name: "rule.md", isFile: () => true }])
+			;(fs.readFile as Mock).mockImplementation(async (target: string) => {
+				if (target === mockSettingsPath) return yaml.stringify({ customModes: [] })
+				if (target === mockRoomodes) {
+					return yaml.stringify({
+						customModes: [
+							{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] },
+						],
+					})
+				}
+				if (step === "readFile") throw Object.assign(new Error("Missing rule"), { code: "ENOENT" })
+				return "rule content"
+			})
+
+			const result = await manager.exportModeWithRules("test-mode")
+			expect(result).toMatchObject({ success: false })
+			expect(result.yaml).toBeUndefined()
+			expect(fs.readdir).toHaveBeenCalled()
+			if (step === "readFile") expect(fs.readFile).toHaveBeenCalledWith(listedFile, "utf-8")
+		})
+
+		it.each([
+			{
+				scenario: "in-workspace directory",
+				directory: path.join(canonicalWorkspace, "shared-rules"),
+				allowed: true,
+			},
+			{ scenario: "outside directory", directory: outsideDir, allowed: false },
+			{ scenario: "parent directory", directory: path.dirname(canonicalWorkspace), allowed: false },
+			{
+				scenario: "in-workspace dot-named directory",
+				directory: path.join(canonicalWorkspace, "..shared"),
+				allowed: true,
+			},
+			{ scenario: "workspace root itself", directory: canonicalWorkspace, allowed: false },
+			{
+				scenario: "outside file",
+				directory: path.join(canonicalWorkspace, "shared-rules"),
+				file: path.join(outsideDir, "rule.md"),
+				allowed: false,
+			},
+		])("checks the canonical path for an $scenario", async ({ directory, file, allowed }) => {
+			const listedFile = path.join(directory, "rule.md")
+			const resolvedFile = file ?? listedFile
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === mockWorkspacePath) return canonicalWorkspace
+				if (target === rulesDir) return directory
+				if (target === listedFile) return resolvedFile
+				return String(target)
+			})
+			;(fs.readdir as Mock).mockResolvedValue([{ name: "rule.md", isFile: () => true }])
+			;(fs.readFile as Mock).mockImplementation(async (target: string) => {
+				if (target === mockRoomodes) {
+					return yaml.stringify({
+						customModes: [
+							{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] },
+						],
+					})
+				}
+				if (target === mockSettingsPath) return yaml.stringify({ customModes: [] })
+				return "Example rule content"
+			})
+
+			const result = await manager.exportModeWithRules("test-mode")
+			if (!allowed) {
+				expect(result).toMatchObject({ success: false, error: "Project mode rules are outside the workspace" })
+			} else {
+				expect(result.success).toBe(true)
+				expect(result.yaml?.includes("rulesFiles")).toBe(allowed)
+				expect(result.yaml?.includes("Example rule content")).toBe(allowed)
+			}
+			expect(await manager.checkRulesDirectoryHasContent("test-mode")).toBe(allowed)
+			if (allowed) {
+				expect(fs.readFile).toHaveBeenCalledWith(resolvedFile, "utf-8")
+			} else {
+				expect(fs.readFile).not.toHaveBeenCalledWith(resolvedFile, "utf-8")
+				expect(fs.readFile).not.toHaveBeenCalledWith(path.join(rulesDir, "rule.md"), "utf-8")
+				if (!file) expect(fs.readdir).not.toHaveBeenCalled()
+			}
+		})
+
+		it.each([
+			{ slug: "valid-mode", allowed: true },
+			{ slug: "invalid-mode", allowed: false },
+		])("validates the selected .roomodes fallback entry $slug", async ({ slug, allowed }) => {
+			vi.mocked(fs.readFile).mockImplementation(async (target) => {
+				if (target === mockRoomodes) {
+					return yaml.stringify({
+						customModes: [
+							{
+								slug: "valid-mode",
+								name: "Valid Mode",
+								roleDefinition: "Valid Role",
+								groups: ["read"],
+								source: "global",
+							},
+							{ slug: "invalid-mode", name: "Invalid Mode", roleDefinition: 3, groups: ["read"] },
+						],
+					})
+				}
+				if (target === mockSettingsPath) return yaml.stringify({ customModes: [] })
+				throw Object.assign(new Error("Not found"), { code: "ENOENT" })
+			})
+
+			const result = await manager.exportModeWithRules(slug)
+
+			expect(result.success).toBe(allowed)
+			if (!allowed) expect(result.error).toBe("Mode not found")
+			if (allowed) expect(fs.realpath).toHaveBeenCalledWith(mockWorkspacePath)
+		})
+
+		it("does not export rules through a real link outside the workspace", async () => {
+			const actual = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			const fixture = await actual.realpath(await actual.mkdtemp(path.join(os.tmpdir(), "mode-rules-boundary-")))
+			try {
+				const workspace = path.join(fixture, "workspace")
+				const outside = path.join(fixture, "outside")
+				await actual.mkdir(path.join(workspace, ".roo"), { recursive: true })
+				await actual.mkdir(outside)
+				await actual.writeFile(path.join(outside, "private.md"), "external rule content")
+				await actual.writeFile(
+					path.join(workspace, ".roomodes"),
+					yaml.stringify({
+						customModes: [
+							{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] },
+						],
+					}),
+				)
+				await actual.symlink(outside, path.join(workspace, ".roo", "rules-test-mode"), "junction")
+				vi.mocked(getWorkspacePath).mockReturnValue(workspace)
+				vi.mocked(fileExistsAtPath).mockImplementation(
+					async (target) =>
+						String(target) === mockSettingsPath || String(target) === path.join(workspace, ".roomodes"),
+				)
+				vi.mocked(fs.realpath).mockImplementation(actual.realpath)
+				vi.mocked(fs.stat).mockImplementation(actual.stat)
+				vi.mocked(fs.readdir).mockImplementation(actual.readdir)
+				vi.mocked(fs.readFile).mockImplementation(async (target) =>
+					String(target) === mockSettingsPath
+						? yaml.stringify({ customModes: [] })
+						: actual.readFile(target, "utf8"),
+				)
+
+				const result = await manager.exportModeWithRules("test-mode")
+
+				expect(result).toMatchObject({ success: false, error: "Project mode rules are outside the workspace" })
+				expect(result.yaml).toBeUndefined()
+			} finally {
+				await actual.rm(fixture, { recursive: true, force: true })
+			}
+		})
+
+		it("refuses to import through an outside .roo link before changing a mode or removing rules", async () => {
+			const rooDir = path.join(mockWorkspacePath, ".roo")
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === mockWorkspacePath) return canonicalWorkspace
+				if (target === rooDir) return outsideDir
+				return String(target)
+			})
+			const modeYaml = yaml.stringify({
+				customModes: [{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] }],
+			})
+			const result = await manager.importModeWithRules(modeYaml, "project")
+			expect(result).toMatchObject({ success: false, error: "Project mode rules are outside the workspace" })
+			expect(fs.rm).not.toHaveBeenCalled()
+			expect(fs.writeFile).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			{ code: "ENOENT", allowed: true },
+			{ code: "EACCES", allowed: false },
+			{ code: "ELOOP", allowed: false },
+		])("handles a .roo realpath error $code before import writes", async ({ code, allowed }) => {
+			const rooDir = path.join(mockWorkspacePath, ".roo")
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === mockWorkspacePath) return canonicalWorkspace
+				if (target === rooDir) {
+					throw Object.assign(new Error(code), { code })
+				}
+				return String(target)
+			})
+			const modeYaml = yaml.stringify({
+				customModes: [{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] }],
+			})
+
+			const result = await manager.importModeWithRules(modeYaml, "project")
+
+			expect(result.success).toBe(allowed)
+			if (allowed) {
+				expect(fs.writeFile).toHaveBeenCalled()
+			} else {
+				expect(fs.rm).not.toHaveBeenCalled()
+				expect(fs.writeFile).not.toHaveBeenCalled()
+			}
+		})
+
+		it("refuses a dangling .roo link before changing a project mode", async () => {
+			const rooDir = path.join(mockWorkspacePath, ".roo")
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === rooDir) throw Object.assign(new Error("Dangling link"), { code: "ENOENT" })
+				return String(target)
+			})
+			;(fs.lstat as Mock).mockResolvedValue({ isSymbolicLink: () => true })
+			const modeYaml = yaml.stringify({
+				customModes: [{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] }],
+			})
+
+			const result = await manager.importModeWithRules(modeYaml, "project")
+			expect(result).toMatchObject({ success: false, error: "Project mode rules are outside the workspace" })
+			expect(fs.writeFile).not.toHaveBeenCalled()
+			expect(fs.rm).not.toHaveBeenCalled()
+		})
+
+		it("keeps one workspace target while a project import runs", async () => {
+			const otherWorkspace = path.join(path.dirname(mockWorkspacePath), "other-workspace")
+			vi.mocked(getWorkspacePath).mockReturnValueOnce(mockWorkspacePath).mockReturnValue(otherWorkspace)
+			vi.mocked(fs.realpath).mockImplementation(async (target) =>
+				target === path.join(otherWorkspace, ".roo") ? path.dirname(otherWorkspace) : String(target),
+			)
+			vi.mocked(fs.readFile).mockImplementation(async (target) => {
+				if (target === mockSettingsPath || target === mockRoomodes) {
+					return yaml.stringify({ customModes: [] })
+				}
+				return ""
+			})
+			const modeYaml = yaml.stringify({
+				customModes: [{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] }],
+			})
+
+			const result = await manager.importModeWithRules(modeYaml, "project")
+			expect(result.success).toBe(true)
+			expect(fs.writeFile).toHaveBeenCalledWith(mockRoomodes, expect.any(String), "utf-8")
+			expect(fs.rm).toHaveBeenCalledWith(path.join(mockWorkspacePath, ".roo", "rules-test-mode"), {
+				recursive: true,
+				force: true,
+			})
+			expect(fs.rm).not.toHaveBeenCalledWith(
+				path.join(otherWorkspace, ".roo", "rules-test-mode"),
+				expect.anything(),
+			)
+		})
+	})
+
 	describe("checkRulesDirectoryHasContent", () => {
 		it("should return false when no workspace is available", async () => {
 			;(getWorkspacePath as Mock).mockReturnValue(null)
@@ -1284,7 +1592,7 @@ describe("CustomModesManager", () => {
 				}
 				throw new Error("File not found")
 			})
-			;(fs.stat as Mock).mockRejectedValue(new Error("Directory not found"))
+			;(fs.stat as Mock).mockRejectedValue(Object.assign(new Error("Directory not found"), { code: "ENOENT" }))
 
 			const result = await manager.checkRulesDirectoryHasContent("test-mode")
 
@@ -1417,7 +1725,13 @@ describe("CustomModesManager", () => {
 				}
 				throw new Error("File not found")
 			})
-			;(fs.stat as Mock).mockRejectedValue(new Error("Directory not found"))
+			;(fs.stat as Mock).mockRejectedValue(Object.assign(new Error("Directory not found"), { code: "ENOENT" }))
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (String(target).endsWith("rules-test-mode")) {
+					throw Object.assign(new Error("Directory not found"), { code: "ENOENT" })
+				}
+				return String(target)
+			})
 
 			const result = await manager.exportModeWithRules("test-mode")
 
@@ -1529,7 +1843,7 @@ describe("CustomModesManager", () => {
 			expect(fs.rm).not.toHaveBeenCalled()
 		})
 
-		it("should handle file read errors gracefully", async () => {
+		it("fails export when a rule file cannot be read", async () => {
 			const roomodesContent = {
 				customModes: [
 					{
@@ -1560,9 +1874,8 @@ describe("CustomModesManager", () => {
 
 			const result = await manager.exportModeWithRules("test-mode")
 
-			// Should still succeed even if file read fails
-			expect(result.success).toBe(true)
-			expect(result.yaml).toContain("test-mode")
+			expect(result.success).toBe(false)
+			expect(result.error).toContain("Permission denied")
 		})
 
 		it("should successfully export global mode with rules from global .roo directory", async () => {
@@ -1633,7 +1946,7 @@ describe("CustomModesManager", () => {
 			;(fileExistsAtPath as Mock).mockImplementation(async (path: string) => {
 				return path === mockSettingsPath
 			})
-			;(fs.stat as Mock).mockRejectedValue(new Error("Directory not found"))
+			;(fs.stat as Mock).mockRejectedValue(Object.assign(new Error("Directory not found"), { code: "ENOENT" }))
 
 			const result = await freshManager.exportModeWithRules("global-test-mode")
 
