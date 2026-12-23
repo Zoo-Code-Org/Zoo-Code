@@ -333,6 +333,7 @@ export const openAiNativeModels = {
 		description: "GPT-6 Luna: The fastest, most affordable member of the GPT-6 family",
 	},
 	"gpt-5.6-sol": {
+		// Pricing updated 2026-12-20 per https://developers.openai.com/api/docs/pricing
 		maxTokens: 128000,
 		contextWindow: 1_050_000,
 		includedTools: ["apply_patch"],
@@ -341,11 +342,11 @@ export const openAiNativeModels = {
 		supportsPromptCache: true,
 		supportsReasoningEffort: ["none", "low", "medium", "high", "xhigh", "max"],
 		reasoningEffort: "medium",
-		inputPrice: 4.0,
-		outputPrice: 20.0,
-		cacheWritesPrice: 5.0,
-		cacheWritesPrice12h: 10, // $10.00 per million tokens (2.5x input price, 12h cache writes)
-		cacheReadsPrice: 0.4,
+		inputPrice: 5.0,
+		outputPrice: 30.0,
+		cacheWritesPrice: 6.25,
+		cacheWritesPrice12h: 12.5, // $12.50 per million tokens (2.5x input price, 12h cache writes)
+		cacheReadsPrice: 0.5,
 		longContextPricing: {
 			thresholdTokens: 272_000,
 			inputPriceMultiplier: 2,
@@ -360,18 +361,20 @@ export const openAiNativeModels = {
 			{
 				name: "flex",
 				contextWindow: 1_050_000,
-				inputPrice: 2.0,
-				outputPrice: 10.0,
-				cacheWritesPrice: 2.5,
-				cacheReadsPrice: 0.2,
+				inputPrice: 2.5,
+				outputPrice: 15.0,
+				cacheWritesPrice: 3.125,
+				cacheWritesPrice12h: 6.25,
+				cacheReadsPrice: 0.25,
 			},
 			{
 				name: "priority",
 				contextWindow: 1_050_000,
-				inputPrice: 8.0,
-				outputPrice: 40.0,
-				cacheWritesPrice: 10.0,
-				cacheReadsPrice: 0.8,
+				inputPrice: 10.0,
+				outputPrice: 60.0,
+				cacheWritesPrice: 12.5,
+				cacheWritesPrice12h: 25,
+				cacheReadsPrice: 1.0,
 			},
 		],
 		description: "GPT-5.6 Sol: OpenAI's flagship model for frontier reasoning, coding, and agentic workflows",
@@ -465,6 +468,9 @@ export const openAiNativeModels = {
 		description: "GPT-5.6 Luna: The fastest, most affordable member of the GPT-5.6 family",
 	},
 	"gpt-5.1-codex-max": {
+		// OpenAI shut this model down on July 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -508,6 +514,31 @@ export const openAiNativeModels = {
 		],
 		description: "GPT-5.5: A new class of intelligence for coding and professional work",
 	},
+	// https://developers.openai.com/api/docs/models/gpt-5.5-pro
+	// Responses API only. No cached-input discount, so no cache rates are set;
+	// cached tokens bill at the input price.
+	"gpt-5.5-pro": {
+		maxTokens: 128_000,
+		contextWindow: 1_050_000,
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["medium", "high", "xhigh"],
+		requiredReasoningEffort: true,
+		reasoningEffort: "high",
+		inputPrice: 30.0,
+		outputPrice: 180.0,
+		longContextPricing: {
+			thresholdTokens: 272_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 1.5,
+			appliesToServiceTiers: ["default"],
+		},
+		supportsTemperature: false,
+		description:
+			"GPT-5.5 Pro: Version of GPT-5.5 that uses more compute for smarter, more precise responses (Responses API only)",
+	},
 	"gpt-5.4": {
 		maxTokens: 128000,
 		contextWindow: 1_050_000,
@@ -534,6 +565,31 @@ export const openAiNativeModels = {
 		],
 		description: "GPT-5.4: Our most capable model for professional work",
 	},
+	// https://developers.openai.com/api/docs/models/gpt-5.4-pro
+	// Responses API only. No cached-input discount, so no cache rates are set;
+	// cached tokens bill at the input price.
+	"gpt-5.4-pro": {
+		maxTokens: 128_000,
+		contextWindow: 1_050_000,
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["medium", "high", "xhigh"],
+		requiredReasoningEffort: true,
+		reasoningEffort: "medium",
+		inputPrice: 30.0,
+		outputPrice: 180.0,
+		longContextPricing: {
+			thresholdTokens: 272_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 1.5,
+			appliesToServiceTiers: ["default"],
+		},
+		supportsTemperature: false,
+		description:
+			"GPT-5.4 Pro: Version of GPT-5.4 that uses more compute for smarter, more precise responses (Responses API only)",
+	},
 	"gpt-5.4-mini": {
 		maxTokens: 128000,
 		contextWindow: 400000,
@@ -555,6 +611,9 @@ export const openAiNativeModels = {
 		description: "GPT-5.4 Mini: A faster, lower-cost GPT-5.4 model for coding and agentic workflows",
 	},
 	"gpt-5.4-nano": {
+		// OpenAI deprecated this model; it shuts down April 1, 2027. Replaced by gpt-6-luna.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -592,7 +651,28 @@ export const openAiNativeModels = {
 		],
 		description: "GPT-5.2: Our flagship model for coding and agentic tasks across industries",
 	},
+	// https://developers.openai.com/api/docs/models/gpt-5.2-pro
+	// Responses API only. Previous pro model; OpenAI recommends gpt-5.5-pro for
+	// new configurations. No cached-input discount, so no cache rates are set.
+	"gpt-5.2-pro": {
+		maxTokens: 128_000,
+		contextWindow: 400_000,
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["medium", "high", "xhigh"],
+		requiredReasoningEffort: true,
+		reasoningEffort: "medium",
+		inputPrice: 21.0,
+		outputPrice: 168.0,
+		supportsTemperature: false,
+		description: "GPT-5.2 Pro: Previous pro model for complex professional work (Responses API only)",
+	},
 	"gpt-5.2-codex": {
+		// OpenAI shut this model down on July 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -611,6 +691,9 @@ export const openAiNativeModels = {
 			"GPT-5.2 Codex: Our most intelligent coding model optimized for long-horizon, agentic coding tasks",
 	},
 	"gpt-5.3-codex": {
+		// OpenAI deprecated this model; it shuts down April 1, 2027. Replaced by gpt-6.2-sol.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -629,6 +712,9 @@ export const openAiNativeModels = {
 			"GPT-5.3 Codex: Our most intelligent coding model optimized for long-horizon, agentic coding tasks",
 	},
 	"gpt-5.2-chat-latest": {
+		// OpenAI shut this model down on August 10, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 128_000,
 		includedTools: ["apply_patch"],
@@ -641,6 +727,9 @@ export const openAiNativeModels = {
 		description: "GPT-5.2 Chat: Optimized for conversational AI and chat use cases",
 	},
 	"gpt-5.3-chat-latest": {
+		// OpenAI shut this model down on August 10, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 128_000,
 		includedTools: ["apply_patch"],
@@ -653,6 +742,9 @@ export const openAiNativeModels = {
 		description: "GPT-5.3 Chat: Optimized for conversational AI and chat use cases",
 	},
 	"gpt-5.1": {
+		// OpenAI deprecated this model; it shuts down April 1, 2027. Replaced by gpt-6.2-sol.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -674,6 +766,9 @@ export const openAiNativeModels = {
 		description: "GPT-5.1: The best model for coding and agentic tasks across domains",
 	},
 	"gpt-5.1-codex": {
+		// OpenAI shut this model down on July 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -691,6 +786,9 @@ export const openAiNativeModels = {
 		description: "GPT-5.1 Codex: A version of GPT-5.1 optimized for agentic coding in Codex",
 	},
 	"gpt-5.1-codex-mini": {
+		// OpenAI shut this model down on July 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -707,6 +805,9 @@ export const openAiNativeModels = {
 		description: "GPT-5.1 Codex mini: A version of GPT-5.1 optimized for agentic coding in Codex",
 	},
 	"gpt-5": {
+		// OpenAI shut this model down on December 11, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -727,6 +828,9 @@ export const openAiNativeModels = {
 		description: "GPT-5: The best model for coding and agentic tasks across domains",
 	},
 	"gpt-5-mini": {
+		// OpenAI shut this model down on December 11, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -747,6 +851,9 @@ export const openAiNativeModels = {
 		description: "GPT-5 Mini: A faster, more cost-efficient version of GPT-5 for well-defined tasks",
 	},
 	"gpt-5-codex": {
+		// OpenAI shut this model down on July 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -763,6 +870,9 @@ export const openAiNativeModels = {
 		description: "GPT-5-Codex: A version of GPT-5 optimized for agentic coding in Codex",
 	},
 	"gpt-5-nano": {
+		// OpenAI shut this model down on December 11, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -780,6 +890,9 @@ export const openAiNativeModels = {
 		description: "GPT-5 Nano: Fastest, most cost-efficient version of GPT-5",
 	},
 	"gpt-5-chat-latest": {
+		// OpenAI shut this model down on July 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -792,6 +905,9 @@ export const openAiNativeModels = {
 		description: "GPT-5 Chat: Optimized for conversational AI and non-reasoning tasks",
 	},
 	"gpt-4.1": {
+		// OpenAI deprecated this model; it shuts down January 14, 2027. Replaced by gpt-6-luna.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 32_768,
 		contextWindow: 1_047_576,
 		includedTools: ["apply_patch"],
@@ -807,6 +923,9 @@ export const openAiNativeModels = {
 		],
 	},
 	"gpt-4.1-mini": {
+		// OpenAI deprecated this model; it shuts down January 14, 2027. Replaced by gpt-6-luna.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 32_768,
 		contextWindow: 1_047_576,
 		includedTools: ["apply_patch"],
@@ -822,6 +941,9 @@ export const openAiNativeModels = {
 		],
 	},
 	"gpt-4.1-nano": {
+		// OpenAI shut this model down on October 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 32_768,
 		contextWindow: 1_047_576,
 		includedTools: ["apply_patch"],
@@ -853,6 +975,9 @@ export const openAiNativeModels = {
 		],
 	},
 	"o3-high": {
+		// OpenAI shut this model down on December 11, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 100_000,
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -864,6 +989,9 @@ export const openAiNativeModels = {
 		supportsTemperature: false,
 	},
 	"o3-low": {
+		// OpenAI shut this model down on December 11, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 100_000,
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -875,6 +1003,9 @@ export const openAiNativeModels = {
 		supportsTemperature: false,
 	},
 	"o4-mini": {
+		// OpenAI shut this model down on October 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 100_000,
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -891,6 +1022,9 @@ export const openAiNativeModels = {
 		],
 	},
 	"o4-mini-high": {
+		// OpenAI shut this model down on October 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 100_000,
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -902,6 +1036,9 @@ export const openAiNativeModels = {
 		supportsTemperature: false,
 	},
 	"o4-mini-low": {
+		// OpenAI shut this model down on October 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 100_000,
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -913,6 +1050,9 @@ export const openAiNativeModels = {
 		supportsTemperature: false,
 	},
 	"o3-mini": {
+		// OpenAI shut this model down on October 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 100_000,
 		contextWindow: 200_000,
 		supportsImages: false,
@@ -925,6 +1065,9 @@ export const openAiNativeModels = {
 		supportsTemperature: false,
 	},
 	"o3-mini-high": {
+		// OpenAI shut this model down on October 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 100_000,
 		contextWindow: 200_000,
 		supportsImages: false,
@@ -936,6 +1079,9 @@ export const openAiNativeModels = {
 		supportsTemperature: false,
 	},
 	"o3-mini-low": {
+		// OpenAI shut this model down on October 23, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 100_000,
 		contextWindow: 200_000,
 		supportsImages: false,
@@ -957,6 +1103,9 @@ export const openAiNativeModels = {
 		supportsTemperature: false,
 	},
 	"o1-preview": {
+		// OpenAI shut this model down on October 27, 2025.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 32_768,
 		contextWindow: 128_000,
 		supportsImages: true,
@@ -967,6 +1116,9 @@ export const openAiNativeModels = {
 		supportsTemperature: false,
 	},
 	"o1-mini": {
+		// OpenAI shut this model down on October 27, 2025.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 65_536,
 		contextWindow: 128_000,
 		supportsImages: true,
@@ -977,6 +1129,9 @@ export const openAiNativeModels = {
 		supportsTemperature: false,
 	},
 	"gpt-4o": {
+		// OpenAI deprecated this model; it shuts down January 14, 2027. Replaced by gpt-6-luna.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 128_000,
 		supportsImages: true,
@@ -990,6 +1145,9 @@ export const openAiNativeModels = {
 		],
 	},
 	"gpt-4o-mini": {
+		// OpenAI deprecated this model; it shuts down January 14, 2027. Replaced by gpt-6-luna.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 128_000,
 		supportsImages: true,
@@ -1003,6 +1161,9 @@ export const openAiNativeModels = {
 		],
 	},
 	"codex-mini-latest": {
+		// OpenAI shut this model down on February 12, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 200_000,
 		supportsImages: false,
@@ -1016,6 +1177,9 @@ export const openAiNativeModels = {
 	},
 	// Dated clones (snapshots) preserved for backward compatibility
 	"gpt-5-2025-08-07": {
+		// OpenAI shut this model down on December 11, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -1036,6 +1200,9 @@ export const openAiNativeModels = {
 		description: "GPT-5: The best model for coding and agentic tasks across domains",
 	},
 	"gpt-5-mini-2025-08-07": {
+		// OpenAI shut this model down on December 11, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],
@@ -1056,6 +1223,9 @@ export const openAiNativeModels = {
 		description: "GPT-5 Mini: A faster, more cost-efficient version of GPT-5 for well-defined tasks",
 	},
 	"gpt-5-nano-2025-08-07": {
+		// OpenAI shut this model down on December 11, 2026.
+		// https://developers.openai.com/api/docs/deprecations
+		deprecated: true,
 		maxTokens: 128000,
 		contextWindow: 400000,
 		includedTools: ["apply_patch"],

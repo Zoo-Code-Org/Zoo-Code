@@ -1,5 +1,6 @@
 import { openAiCodexDefaultModelId, openAiCodexModels } from "../providers/openai-codex.js"
 import { openAiNativeDefaultModelId, openAiNativeModels } from "../providers/openai.js"
+import type { ModelInfo } from "../model.js"
 
 describe("OpenAI native models", () => {
 	it.each([
@@ -335,10 +336,10 @@ describe("OpenAI native models", () => {
 	it("uses current GPT-5.6 base pricing and context metadata", () => {
 		expect(openAiNativeModels["gpt-5.6-sol"]).toMatchObject({
 			contextWindow: 1_050_000,
-			inputPrice: 4,
-			cacheWritesPrice: 5,
-			cacheReadsPrice: 0.4,
-			outputPrice: 20,
+			inputPrice: 5,
+			cacheWritesPrice: 6.25,
+			cacheReadsPrice: 0.5,
+			outputPrice: 30,
 		})
 		expect(openAiNativeModels["gpt-5.6-terra"]).toMatchObject({
 			contextWindow: 1_050_000,
@@ -354,6 +355,103 @@ describe("OpenAI native models", () => {
 			cacheReadsPrice: 0.02,
 			outputPrice: 1.2,
 		})
+	})
+
+	it("exposes the GPT-5.5/5.4/5.2 Pro models with published pro pricing and limits", () => {
+		// https://developers.openai.com/api/docs/models/gpt-5.5-pro
+		expect(openAiNativeModels["gpt-5.5-pro"]).toMatchObject({
+			maxTokens: 128_000,
+			contextWindow: 1_050_000,
+			supportsImages: true,
+			supportsReasoningEffort: ["medium", "high", "xhigh"],
+			reasoningEffort: "high",
+			inputPrice: 30,
+			outputPrice: 180,
+			longContextPricing: {
+				thresholdTokens: 272_000,
+				inputPriceMultiplier: 2,
+				outputPriceMultiplier: 1.5,
+			},
+		})
+		// Pro models have no cached-input discount, so no cache rates are published.
+		expect(openAiNativeModels["gpt-5.5-pro"]).not.toHaveProperty("cacheReadsPrice")
+
+		// https://developers.openai.com/api/docs/models/gpt-5.4-pro
+		expect(openAiNativeModels["gpt-5.4-pro"]).toMatchObject({
+			maxTokens: 128_000,
+			contextWindow: 1_050_000,
+			supportsReasoningEffort: ["medium", "high", "xhigh"],
+			reasoningEffort: "medium",
+			inputPrice: 30,
+			outputPrice: 180,
+		})
+
+		// https://developers.openai.com/api/docs/models/gpt-5.2-pro
+		expect(openAiNativeModels["gpt-5.2-pro"]).toMatchObject({
+			maxTokens: 128_000,
+			contextWindow: 400_000,
+			supportsReasoningEffort: ["medium", "high", "xhigh"],
+			inputPrice: 21,
+			outputPrice: 168,
+		})
+	})
+
+	it("marks models OpenAI already shut down as deprecated", () => {
+		// https://developers.openai.com/api/docs/deprecations
+		const shutDownModelIds = [
+			"gpt-5",
+			"gpt-5-2025-08-07",
+			"gpt-5-mini",
+			"gpt-5-mini-2025-08-07",
+			"gpt-5-nano",
+			"gpt-5-nano-2025-08-07",
+			"gpt-5-codex",
+			"gpt-5-chat-latest",
+			"gpt-5.1-codex",
+			"gpt-5.1-codex-max",
+			"gpt-5.1-codex-mini",
+			"gpt-5.2-codex",
+			"gpt-5.2-chat-latest",
+			"gpt-5.3-chat-latest",
+			"gpt-4.1-nano",
+			"o1-preview",
+			"o1-mini",
+			"o3-high",
+			"o3-low",
+			"o3-mini",
+			"o3-mini-high",
+			"o3-mini-low",
+			"o4-mini",
+			"o4-mini-high",
+			"o4-mini-low",
+			"codex-mini-latest",
+		] as const
+
+		for (const modelId of shutDownModelIds) {
+			const model = openAiNativeModels[modelId] as ModelInfo
+			expect(model, modelId).toBeDefined()
+			expect(model.deprecated, modelId).toBe(true)
+		}
+	})
+
+	it("marks models OpenAI scheduled for retirement as deprecated while keeping active models selectable", () => {
+		const retiringModelIds = [
+			"gpt-4o",
+			"gpt-4o-mini",
+			"gpt-4.1",
+			"gpt-4.1-mini",
+			"gpt-5.1",
+			"gpt-5.3-codex",
+			"gpt-5.4-nano",
+		] as const
+
+		for (const modelId of retiringModelIds) {
+			expect((openAiNativeModels[modelId] as ModelInfo).deprecated, modelId).toBe(true)
+		}
+
+		for (const modelId of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna", "gpt-5.5", "gpt-5.6-sol"] as const) {
+			expect((openAiNativeModels[modelId] as ModelInfo).deprecated, modelId).toBeFalsy()
+		}
 	})
 })
 
