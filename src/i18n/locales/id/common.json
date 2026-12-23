@@ -215,7 +215,10 @@
 			"session_expired": "Sesi Zoo Code kedaluwarsa. Silakan masuk lagi untuk melanjutkan menggunakan Zoo Gateway.",
 			"out_of_credits": "Zoo Gateway: kredit tidak cukup. Tambahkan kredit untuk melanjutkan.",
 			"account_unavailable": "Zoo Gateway: akun Anda sedang tidak tersedia. Silakan hubungi dukungan.",
-			"budget_exceeded": "Zoo Gateway: anggaran penggunaan tercapai. Tunggu reset anggaran atau isi ulang."
+			"budget_exceeded": "Zoo Gateway: anggaran penggunaan tercapai. Tunggu reset anggaran atau isi ulang.",
+			"zoo_pass_required": "Zoo Pass tidak aktif di akun ini. Berlangganan dari dasbor Zoo Code Anda untuk menggunakannya.",
+			"zoo_pass_payment_failed": "Zoo Pass: pembayaran terakhir Anda tidak berhasil. Perbarui kartu Anda untuk terus menggunakannya.",
+			"zoo_pass_paused": "Zoo Pass dijeda selama Anda berada di tim. Model tim Anda tersedia melalui Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Berhasil terhubung! Kamu sekarang bisa menggunakan Zoo Code sebagai penyedia AI.",
@@ -224,7 +227,8 @@
 		"buttons": {
 			"sign_in": "Masuk",
 			"add_credits": "Tambah Kredit",
-			"contact_support": "Hubungi Dukungan"
+			"contact_support": "Hubungi Dukungan",
+			"open_zoo_pass": "Buka Zoo Pass"
 		}
 	},
 	"codeActions": {

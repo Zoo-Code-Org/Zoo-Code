@@ -8,6 +8,7 @@ import {
 	ZOO_GATEWAY_DEFAULT_TEMPERATURE,
 	VERCEL_AI_GATEWAY_PROMPT_CACHING_MODELS,
 	providerIdentifiers,
+	type ModelInfo,
 	type ModelRecord,
 } from "@roo-code/types"
 
@@ -15,6 +16,7 @@ import { ApiHandlerOptions, GetModelsOptions } from "../../shared/api"
 import { clearZooCodeToken, getZooCodeBaseUrl, resolveZooGatewaySessionToken } from "../../services/zoo-code-auth"
 import { Package } from "../../shared/package"
 import { t } from "../../i18n"
+import { ZooGatewaySessionChangedError } from "../../utils/errors"
 
 import { ApiStream } from "../transform/stream"
 import { convertToOpenAiMessages } from "../transform/openai-format"
@@ -27,6 +29,7 @@ import type {
 	CompletePromptOptions,
 	ModelCacheScope,
 } from "../index"
+import { NOT_PROVIDED } from "./constants"
 import { RouterProvider } from "./router-provider"
 import { getTrustedZooGatewayBaseUrl, getZooGatewayModels } from "./fetchers/zoo-gateway"
 import {
@@ -40,7 +43,25 @@ import {
 	toSdkTimeoutMs,
 } from "./utils/abort-signal"
 
-const ZOO_GATEWAY_PROVIDER_NAME = "Zoo Gateway"
+// Zoo Gateway and Zoo Pass share sign-in, request shape and streaming; they differ in endpoint,
+// the settings field that holds the model, and the name shown in errors.
+export type ZooService = {
+	providerId: typeof providerIdentifiers.zooGateway | typeof providerIdentifiers.zooPass
+	name: string
+	apiPath: string
+	modelId: (options: ApiHandlerOptions) => string | undefined
+	defaultModelId: string
+	defaultModelInfo: ModelInfo
+}
+
+export const ZOO_GATEWAY_SERVICE: ZooService = {
+	providerId: providerIdentifiers.zooGateway,
+	name: "Zoo Gateway",
+	apiPath: "/api/gateway/v1",
+	modelId: (options) => options.zooGatewayModelId,
+	defaultModelId: zooGatewayDefaultModelId,
+	defaultModelInfo: zooGatewayDefaultModelInfo,
+}
 
 function getApiErrorStatus(error: unknown): number | undefined {
 	if (typeof error === "object" && error !== null && "status" in error) {
@@ -83,6 +104,7 @@ function buildZooCodeSignInUrl(): string {
 
 type ZooGatewayApiErrorAction =
 	| { kind: "sign_in" }
+	| { kind: "zoo_pass"; code: ZooPassErrorCode }
 	| { kind: "add_credits"; budgetExceeded: boolean }
 	| { kind: "contact_support" }
 	| { kind: "none" }
@@ -92,11 +114,14 @@ type ZooGatewayApiErrorAction =
 // Exported for unit tests.
 export function classifyGatewayApiError(error: unknown): ZooGatewayApiErrorAction {
 	const status = getApiErrorStatus(error)
-	if (status === undefined) return { kind: "none" }
 	const code = getApiErrorCode(error)
 
 	if (status === 401) {
 		return { kind: "sign_in" }
+	}
+
+	if (isZooPassErrorCode(code)) {
+		return { kind: "zoo_pass", code }
 	}
 
 	const isBudgetExceeded = status === 429 && (code === "monthly_budget_exceeded" || code === "daily_budget_exceeded")
@@ -112,13 +137,17 @@ export function classifyGatewayApiError(error: unknown): ZooGatewayApiErrorActio
 }
 
 // Caller must always rethrow — this only surfaces UX, never swallows.
-async function surfaceGatewayApiError(error: unknown): Promise<void> {
+async function surfaceGatewayApiError(
+	error: unknown,
+	requestToken: string | undefined,
+	profileToken?: string,
+): Promise<void> {
 	const action = classifyGatewayApiError(error)
 
 	switch (action.kind) {
 		case "sign_in": {
 			// Wipe before sign-in so the callback rebinds against an empty slot.
-			await clearZooCodeToken()
+			if (!requestToken || !(await clearZooCodeToken(requestToken, profileToken))) return
 			const clicked = await vscode.window.showErrorMessage(
 				t("common:zooAuth.errors.session_expired"),
 				t("common:zooAuth.buttons.sign_in"),
@@ -126,6 +155,20 @@ async function surfaceGatewayApiError(error: unknown): Promise<void> {
 			if (clicked) {
 				void vscode.env.openExternal(vscode.Uri.parse(buildZooCodeSignInUrl()))
 			}
+			return
+		}
+		case "zoo_pass": {
+			void Promise.resolve(
+				vscode.window.showErrorMessage(
+					t(`common:zooAuth.errors.${action.code}`),
+					t("common:zooAuth.buttons.open_zoo_pass"),
+				),
+			)
+				.then(async (clicked) => {
+					if (clicked)
+						await vscode.env.openExternal(vscode.Uri.parse(`${getZooCodeBaseUrl()}/dashboard/zoo-pass`))
+				})
+				.catch(() => console.warn("[Zoo Code] Could not show the Zoo Pass action"))
 			return
 		}
 		case "add_credits": {
@@ -153,20 +196,34 @@ async function surfaceGatewayApiError(error: unknown): Promise<void> {
 	}
 }
 
+const ZOO_PASS_ERROR_CODES = ["zoo_pass_required", "zoo_pass_payment_failed", "zoo_pass_paused"] as const
+type ZooPassErrorCode = (typeof ZOO_PASS_ERROR_CODES)[number]
+
+export function isZooPassSubscriptionError(error: unknown): boolean {
+	return classifyGatewayApiError(error).kind === "zoo_pass"
+}
+
+function isZooPassErrorCode(code: string | undefined): code is ZooPassErrorCode {
+	return (ZOO_PASS_ERROR_CODES as readonly string[]).includes(code ?? "")
+}
+
 // Extend OpenAI's CompletionUsage to include Zoo Gateway specific fields (same as Vercel AI Gateway)
 interface ZooGatewayUsage extends OpenAI.CompletionUsage {
 	cache_creation_input_tokens?: number
 	cost?: number
 }
 
-const ZOO_GATEWAY_AUTH_ERROR = "Zoo Gateway requires authentication. Please sign in to Zoo Code first."
-
 export class ZooGatewayHandler extends RouterProvider implements SingleCompletionHandler {
+	protected readonly service: ZooService
 	private readonly hasTrustedDestination: boolean
 
-	constructor(options: ApiHandlerOptions) {
-		const trustedBaseURL = getTrustedZooGatewayBaseUrl(options.zooGatewayBaseUrl)
-		const sessionToken = trustedBaseURL ? resolveZooGatewaySessionToken(options.zooSessionToken) : undefined
+	constructor(options: ApiHandlerOptions, service: ZooService = ZOO_GATEWAY_SERVICE) {
+		const baseURL =
+			service === ZOO_GATEWAY_SERVICE
+				? getTrustedZooGatewayBaseUrl(options.zooGatewayBaseUrl)
+				: `${getZooCodeBaseUrl()}${service.apiPath}`
+
+		const sessionToken = resolveZooGatewaySessionToken(options.zooSessionToken)
 
 		// Merge Zoo-specific enrichment headers into openAiHeaders so they flow through
 		// the parent's single OpenAI client. We avoid reassigning `this.client` (which
@@ -181,15 +238,16 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 					...(options.openAiHeaders || {}),
 				},
 			},
-			name: providerIdentifiers.zooGateway,
-			baseURL: trustedBaseURL ?? options.zooGatewayBaseUrl ?? "",
+			name: service.providerId,
+			baseURL: baseURL ?? "",
 			fetchOptions: { redirect: "manual" },
-			apiKey: sessionToken,
-			modelId: options.zooGatewayModelId,
-			defaultModelId: zooGatewayDefaultModelId,
-			defaultModelInfo: zooGatewayDefaultModelInfo,
+			apiKey: baseURL ? sessionToken || NOT_PROVIDED : NOT_PROVIDED,
+			modelId: service.modelId(options),
+			defaultModelId: service.defaultModelId,
+			defaultModelInfo: service.defaultModelInfo,
 		})
-		this.hasTrustedDestination = trustedBaseURL !== undefined
+		this.service = service
+		this.hasTrustedDestination = baseURL !== undefined
 	}
 
 	override getModelCacheScope(): ModelCacheScope {
@@ -197,16 +255,65 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 	}
 
 	async fetchModels(options: GetModelsOptions): Promise<ModelRecord> {
-		return getZooGatewayModels({ zooSessionToken: options.apiKey, zooGatewayBaseUrl: options.baseUrl })
+		const baseUrl =
+			this.service === ZOO_GATEWAY_SERVICE && "baseUrl" in options && options.baseUrl
+				? options.baseUrl
+				: `${getZooCodeBaseUrl()}${this.service.apiPath}`
+		const profileToken = "apiKey" in options ? options.apiKey : undefined
+		this.assertCredentialDestination(baseUrl, resolveZooGatewaySessionToken(profileToken))
+		return getZooGatewayModels(
+			{
+				zooSessionToken: profileToken,
+				zooGatewayBaseUrl: baseUrl,
+			},
+			this.service.name,
+		)
 	}
 
-	private ensureAuthenticated(): void {
+	protected override getCatalogApiKey(): string | undefined {
+		return resolveZooGatewaySessionToken(this.options.zooSessionToken)
+	}
+
+	private ensureAuthenticated(): string {
 		if (!this.hasTrustedDestination) {
 			throw new Error("The Zoo Gateway URL must match the gateway for the Zoo Code sign-in server.")
 		}
-		if (!resolveZooGatewaySessionToken(this.options.zooSessionToken)) {
-			throw new Error(ZOO_GATEWAY_AUTH_ERROR)
+		const token = this.getCatalogApiKey()
+		if (!token) {
+			throw new Error(`${this.service.name} requires authentication. Please sign in to Zoo Code first.`)
 		}
+		return token
+	}
+
+	private assertCredentialDestination(baseUrl: string, token: string | undefined): void {
+		if (
+			token &&
+			this.service === ZOO_GATEWAY_SERVICE &&
+			token !== this.apiKey &&
+			new URL(baseUrl).origin !== new URL(getZooCodeBaseUrl()).origin
+		) {
+			throw new ZooGatewaySessionChangedError(
+				"The Zoo session changed. Reload the Gateway profile before retrying.",
+			)
+		}
+	}
+
+	private getRequestAuth(): { requestToken: string | undefined; headers: Record<string, string> } {
+		const currentToken = this.ensureAuthenticated()
+		const hasCustomAuthorization = Object.keys(this.options.openAiHeaders ?? {}).some(
+			(name) => name.toLowerCase() === "authorization",
+		)
+		// A custom Gateway header owns its authorization and cannot clear the Zoo session.
+		if (!hasCustomAuthorization) this.assertCredentialDestination(this.client.baseURL, currentToken)
+		return hasCustomAuthorization
+			? { requestToken: undefined, headers: {} }
+			: {
+					requestToken: currentToken,
+					headers:
+						this.service !== ZOO_GATEWAY_SERVICE || this.apiKey !== currentToken
+							? { Authorization: `Bearer ${currentToken}` }
+							: {},
+				}
 	}
 
 	override async *createMessage(
@@ -230,7 +337,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		}
 
 		// Build request headers with enrichment metadata
-		const requestHeaders: Record<string, string> = {}
+		const { requestToken, headers: requestHeaders } = this.getRequestAuth()
 		if (metadata?.taskId) {
 			requestHeaders["X-Zoo-Task-ID"] = metadata.taskId
 		}
@@ -300,10 +407,10 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 			}
 		} catch (error) {
 			try {
-				await surfaceGatewayApiError(error)
+				await surfaceGatewayApiError(error, requestToken, this.options.zooSessionToken)
 			} catch (surfaceError) {
 				console.error(
-					"Failed to surface Zoo Gateway error:",
+					`Failed to surface ${this.service.name} error:`,
 					surfaceError instanceof Error ? surfaceError.message : surfaceError,
 				)
 			}
@@ -328,11 +435,11 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 			let model: Awaited<ReturnType<ZooGatewayHandler["fetchModel"]>>
 			try {
 				model = requestAbortSignal
-					? await rejectOnAbort(this.fetchModel(), requestAbortSignal, ZOO_GATEWAY_PROVIDER_NAME)
+					? await rejectOnAbort(this.fetchModel(), requestAbortSignal, this.service.name)
 					: await this.fetchModel()
 			} catch (error) {
 				if (isRequestAborted(error, requestAbortSignal)) {
-					throw createAbortError(ZOO_GATEWAY_PROVIDER_NAME)
+					throw createAbortError(this.service.name)
 				}
 				throw error
 			}
@@ -350,7 +457,9 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 
 			requestOptions.max_completion_tokens = info.maxTokens
 
+			const { requestToken, headers } = this.getRequestAuth()
 			const createOptions: OpenAI.RequestOptions = {
+				...(Object.keys(headers).length > 0 && { headers }),
 				...(requestAbortSignal && { signal: requestAbortSignal }),
 				...(hasUsableTimeout(options?.timeoutMs) && { timeout: toSdkTimeoutMs(options.timeoutMs) }),
 			}
@@ -361,39 +470,39 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 				// Race the completion against the signal: the SDK does not observe the signal while it
 				// sleeps between retries, so awaiting the SDK call alone can outlive the cancel.
 				response = requestAbortSignal
-					? await rejectOnAbort(pendingCompletion, requestAbortSignal, ZOO_GATEWAY_PROVIDER_NAME)
+					? await rejectOnAbort(pendingCompletion, requestAbortSignal, this.service.name)
 					: await pendingCompletion
 			} catch (error) {
 				// A cancel or timeout is not a gateway failure: do not show a gateway error for it.
 				if (requestAbortSignal?.aborted) {
-					throw createAbortError(ZOO_GATEWAY_PROVIDER_NAME)
+					throw createAbortError(this.service.name)
 				}
 				try {
 					// The notification can wait for the user. A cancel or timeout must still settle at once.
-					const surfacing = surfaceGatewayApiError(error)
+					const surfacing = surfaceGatewayApiError(error, requestToken, this.options.zooSessionToken)
 					await (requestAbortSignal
-						? rejectOnAbort(surfacing, requestAbortSignal, ZOO_GATEWAY_PROVIDER_NAME)
+						? rejectOnAbort(surfacing, requestAbortSignal, this.service.name)
 						: surfacing)
 				} catch (surfaceError) {
 					if (!requestAbortSignal?.aborted) {
 						console.error(
-							"Failed to surface Zoo Gateway error:",
+							`Failed to surface ${this.service.name} error:`,
 							surfaceError instanceof Error ? surfaceError.message : surfaceError,
 						)
 					}
 				}
 				if (requestAbortSignal?.aborted) {
-					throw createAbortError(ZOO_GATEWAY_PROVIDER_NAME)
+					throw createAbortError(this.service.name)
 				}
 				if (error instanceof Error) {
-					throw new Error(`Zoo Gateway completion error: ${error.message}`)
+					throw new Error(`${this.service.name} completion error: ${error.message}`)
 				}
 				throw error
 			}
 
 			if (requestAbortSignal?.aborted) {
 				// The response resolved after the request was aborted: do not return the late result.
-				throw createAbortError(ZOO_GATEWAY_PROVIDER_NAME)
+				throw createAbortError(this.service.name)
 			}
 			return response.choices[0]?.message.content || ""
 		} finally {

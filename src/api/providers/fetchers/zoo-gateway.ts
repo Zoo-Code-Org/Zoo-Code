@@ -41,7 +41,10 @@ export function getConfiguredZooGatewayBaseUrl(): string {
  * Fetches models from the Zoo Gateway API. Requires authentication via the zoo_ext_ token.
  */
 
-export async function getZooGatewayModels(options?: ApiHandlerOptions): Promise<Record<string, ModelInfo>> {
+export async function getZooGatewayModels(
+	options?: ApiHandlerOptions,
+	serviceName = "Zoo Gateway",
+): Promise<Record<string, ModelInfo>> {
 	const models: Record<string, ModelInfo> = {}
 	const baseURL = getTrustedZooGatewayBaseUrl(options?.zooGatewayBaseUrl)
 	if (!baseURL) {
@@ -66,7 +69,7 @@ export async function getZooGatewayModels(options?: ApiHandlerOptions): Promise<
 		const result = vercelAiGatewayModelsResponseSchema.safeParse(response.data)
 
 		if (!result.success) {
-			console.error(`Zoo Gateway models response is invalid ${JSON.stringify(result.error.format())}`)
+			console.error(`${serviceName} models response is invalid ${JSON.stringify(result.error.format())}`)
 			return models
 		}
 
@@ -91,7 +94,7 @@ export async function getZooGatewayModels(options?: ApiHandlerOptions): Promise<
 			response?: { status?: number; statusText?: string }
 		}
 		console.error(
-			`Error fetching Zoo Gateway models: name=${err.name ?? "Error"} code=${err.code ?? "unknown"} status=${err.response?.status ?? "unknown"} ${err.response?.statusText ?? ""} message=${err.message ?? "unknown error"}`,
+			`Error fetching ${serviceName} models: name=${err.name ?? "Error"} code=${err.code ?? "unknown"} status=${err.response?.status ?? "unknown"} ${err.response?.statusText ?? ""} message=${err.message ?? "unknown error"}`,
 		)
 	}
 

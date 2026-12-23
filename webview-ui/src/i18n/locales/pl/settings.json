@@ -707,6 +707,9 @@
 			"description": "Kontroluje, jak szczegółowe są odpowiedzi modelu. Niska szczegółowość generuje zwięzłe odpowiedzi, podczas gdy wysoka szczegółowość dostarcza dokładnych wyjaśnień."
 		},
 		"setReasoningLevel": "Włącz wysiłek rozumowania",
+		"zooPass": {
+			"signInDescription": "Zaloguj się, aby korzystać z Zoo Pass ze swoim kontem"
+		},
 		"zooGateway": {
 			"account": "Konto Zoo Code",
 			"signInButton": "Zaloguj się do Zoo Code",
@@ -1043,6 +1046,7 @@
 		"modelNotAllowed": "Model '{{model}}' nie jest dozwolony dla dostawcy '{{provider}}' przez Twoją organizację",
 		"profileInvalid": "Ten profil zawiera dostawcę lub model, który nie jest dozwolony przez Twoją organizację",
 		"qwenCodeOauthPath": "Musisz podać prawidłową ścieżkę do poświadczeń OAuth",
+		"zooPassSignIn": "Zaloguj się do Zoo Code, aby korzystać z Zoo Pass.",
 		"zooGatewaySignIn": "Zaloguj się do Zoo Code, aby korzystać z Zoo Gateway.",
 		"bedrockErgoArnInference": "Dla Amazon Ergo 1.0 włącz „{{globalOption}}” lub użyj ARN w regionie USA z opcją „{{crossRegionOption}}”.",
 		"bedrockErgoInference": "Dla Amazon Ergo 1.0 wybierz „{{globalOption}}” lub region USA z opcją „{{crossRegionOption}}”."

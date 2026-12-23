@@ -891,7 +891,7 @@
 	},
 	"core/webview/__tests__/ClineProvider.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 194
+			"count": 186
 		}
 	},
 	"core/webview/__tests__/ClineProvider.sticky-mode.spec.ts": {
@@ -966,7 +966,7 @@
 	},
 	"core/webview/__tests__/webviewMessageHandler.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 28
+			"count": 22
 		}
 	},
 	"core/webview/messageEnhancer.ts": {
@@ -1101,7 +1101,7 @@
 	},
 	"services/code-index/processors/__tests__/scanner.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 26
+			"count": 25
 		}
 	},
 	"services/code-index/processors/file-watcher.ts": {

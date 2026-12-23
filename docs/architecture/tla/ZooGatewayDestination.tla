@@ -12,6 +12,9 @@
 \* Cost: one bounded model and one redirect transport regression.
 \* Result: base 16 states pass; FollowRedirect 13 states and NoProfileGuard
 \* 15 states fail. Focused fetcher/provider tests pass. The model found no new defect.
+\* Current-main merge: cached auth owns the session, and the handler serves
+\* Zoo Gateway and Zoo Pass. This model covers the Gateway destination only;
+\* Zoo Pass uses a fixed endpoint and is checked by real-code tests.
 
 CONSTANT GuardProfile, BlockRedirect
 

@@ -694,6 +694,53 @@ describe("Cline", () => {
 			expect(askSpy).toHaveBeenCalledWith("api_req_failed", expect.stringContaining("Output token limit reached"))
 		})
 
+		it.each([false, true])(
+			"asks before retrying a mid-stream subscription error (auto-approval: %s)",
+			async (autoApprovalEnabled) => {
+				const task = await createAutoApprovedTask()
+				vi.mocked(mockProvider.getState).mockResolvedValue(
+					providerStateWith({ autoApprovalEnabled, requestDelaySeconds: 0 }),
+				)
+				const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+				const backoff = vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce")
+				const attempt = vi.spyOn(task, "attemptApiRequest").mockImplementation(async function* () {
+					yield { type: "text", text: "partial answer" }
+					throw Object.assign(new Error("Pass paused"), { code: "zoo_pass_paused" })
+				})
+
+				await task.recursivelyMakeClineRequests([{ type: "text", text: "request" }])
+
+				expect(attempt).toHaveBeenCalledOnce()
+				expect(backoff).not.toHaveBeenCalled()
+				expect(ask).toHaveBeenCalledWith("api_req_failed", "Pass paused")
+			},
+		)
+
+		it("keeps one saved user turn after a confirmed mid-stream subscription retry", async () => {
+			const task = await createAutoApprovedTask()
+			vi.spyOn(task, "ask").mockResolvedValueOnce({ response: "yesButtonClicked" })
+			const attempt = vi
+				.spyOn(task, "attemptApiRequest")
+				.mockImplementationOnce(async function* () {
+					yield { type: "text", text: "partial answer" }
+					throw Object.assign(new Error("Pass paused"), { code: "zoo_pass_paused" })
+				})
+				.mockImplementation(() => {
+					throw new Error("stop after checking replay")
+				})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
+
+			expect(attempt.mock.calls.slice(0, 2).map(([retry]) => retry)).toEqual([0, 0])
+			expect(
+				task.apiConversationHistory.filter(
+					(message) =>
+						message.role === "user" && JSON.stringify(message.content).includes("original user request"),
+				),
+			).toHaveLength(1)
+			expect(task.messageCounts.user).toBe(1)
+		})
+
 		it("retries from a fresh attempt count when the user confirms", async () => {
 			const task = await createAutoApprovedTask()
 			vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
@@ -7551,6 +7598,29 @@ describe("Cline", () => {
 					await task.dispose()
 				}
 			})
+
+			it.each(["zoo_pass_required", "zoo_pass_payment_failed", "zoo_pass_paused"])(
+				"requires manual retry for %s even with auto-approval",
+				async (code) => {
+					const task = await createRetryForwardingTask({ autoApprovalEnabled: true })
+					const error = Object.assign(new Error("Pass requires action"), { status: 403, code })
+					const create = vi.spyOn(task.api, "createMessage").mockImplementation(() => failingStream(error))
+					const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+					const backoff = vi
+						.spyOn(getTaskTestAccess(task), "backoffAndAnnounce")
+						.mockRejectedValue(new Error("Unexpected automatic retry"))
+					try {
+						await expect(task.attemptApiRequest(0, retryForwardingOptions()).next()).rejects.toThrow(
+							"API request failed",
+						)
+						expect(ask).toHaveBeenCalledExactlyOnceWith("api_req_failed", error.message)
+						expect(backoff).not.toHaveBeenCalled()
+						expect(create).toHaveBeenCalledTimes(1)
+					} finally {
+						await task.dispose()
+					}
+				},
+			)
 
 			it("forwards the caller's options to the context-window retry recursion", async () => {
 				const task = await createRetryForwardingTask()
