@@ -744,8 +744,7 @@ export const webviewMessageHandler = async (
 			// Confirm renderer liveness and advance the watchdog recovery health window.
 			provider.updateWebviewHeartbeat()
 			break
-		case "newTask": {
-			const openTask = provider.getCurrentTask()
+		case "newTask":
 			// Initializing new instance of Cline will make sure that any
 			// agentically running promises in old instance don't affect our new
 			// task. This essentially creates a fresh slate for the new task.
@@ -768,19 +767,19 @@ export const webviewMessageHandler = async (
 				// Task created successfully - notify the UI to reset
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 			} catch (error) {
-				if (openTask && provider.getCurrentTask() === openTask) {
-					// The open task survived, so its draft and pending question must stay.
-					await provider.postStateToWebview()
-				} else {
-					await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
-				}
-				// Show error to user
 				vscode.window.showErrorMessage(
 					`Failed to create task: ${error instanceof Error ? error.message : String(error)}`,
 				)
+				if (provider.getCurrentTask()) {
+					// A reset would clear the draft and pending question of the task that is open now.
+					await provider
+						.postStateToWebview()
+						.catch((refreshError) => provider.log(`[newTask] state refresh failed: ${refreshError}`))
+				} else {
+					await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+				}
 			}
 			break
-		}
 		case "customInstructions":
 			await provider.updateCustomInstructions(message.text)
 			break
