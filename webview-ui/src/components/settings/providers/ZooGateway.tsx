@@ -1,4 +1,4 @@
-import { type MutableRefObject, useEffect, useMemo } from "react"
+import { useEffect, useMemo } from "react"
 import {
 	type ProviderSettings,
 	type OrganizationAllowList,
@@ -17,10 +17,7 @@ import { VSCodeButtonLink } from "@src/components/common/VSCodeButtonLink"
 import { ModelPicker } from "../ModelPicker"
 import { ApiErrorMessage } from "../ApiErrorMessage"
 
-export type AutomaticModelIds = Partial<Record<keyof ProviderSettings, string>>
-
 type ZooGatewayProps = {
-	automaticModelIds?: MutableRefObject<AutomaticModelIds>
 	apiConfiguration: ProviderSettings
 	setApiConfigurationField: (
 		field: keyof ProviderSettings,
@@ -68,7 +65,6 @@ export function pickZooGatewayDefaultModelId(modelIds: string[]) {
 }
 
 const ZooProviderSettings = ({
-	automaticModelIds,
 	apiConfiguration,
 	setApiConfigurationField,
 	routerModels,
@@ -83,8 +79,15 @@ const ZooProviderSettings = ({
 	pickDefaultModelId,
 }: ZooProviderSettingsProps) => {
 	const { t } = useAppTranslation()
-	const { zooCodeIsAuthenticated, zooCodeUserEmail, zooCodeUserName, zooCodeBaseUrl, uriScheme, deviceName } =
-		useExtensionState()
+	const {
+		apiConfiguration: savedApiConfiguration,
+		zooCodeIsAuthenticated,
+		zooCodeUserEmail,
+		zooCodeUserName,
+		zooCodeBaseUrl,
+		uriScheme,
+		deviceName,
+	} = useExtensionState()
 
 	const authUrl = getZooCodeAuthUrl(uriScheme, zooCodeBaseUrl, deviceName)
 	const resolvedDashboardBase = zooCodeBaseUrl?.replace(/\/$/, "") || "https://www.zoocode.dev"
@@ -93,39 +96,32 @@ const ZooProviderSettings = ({
 	const modelIds = useMemo(() => Object.keys(zooModels), [zooModels])
 	const resolvedDefaultModelId = useMemo(() => pickDefaultModelId(modelIds), [modelIds, pickDefaultModelId])
 	const currentModelId = apiConfiguration[modelIdKey]
+	// The welcome view writes its draft to the extension state, so nothing there is a saved ID.
+	const savedModelId = simplifySettings ? undefined : savedApiConfiguration?.[modelIdKey]
 
 	useEffect(() => {
 		if (modelIds.length === 0) {
 			return
 		}
 
+		const runtimeDefault =
+			provider === providerIdentifiers.zooGateway ? zooGatewayDefaultModelId : zooPassDefaultModelId
+		// A provider change writes the runtime default before the catalog loads. Until the user saves
+		// that default, the catalog can replace it.
+		const isUnsavedDefault = currentModelId === runtimeDefault && currentModelId !== savedModelId
 		// Requests send the configured ID, even when the model is not available. Zoo Gateway
-		// settings keep a saved or selected ID, so the user can see which model to change.
-		const isAutomaticModel = automaticModelIds?.current[modelIdKey] === currentModelId
-		const replacesUnavailableModel = provider === providerIdentifiers.zooPass || isAutomaticModel
+		// settings keep that ID, so the user can see which model to change.
+		const replacesUnavailableModel = provider === providerIdentifiers.zooPass || isUnsavedDefault
 
 		if (!currentModelId || (replacesUnavailableModel && !modelIds.includes(currentModelId))) {
 			// Offer Save when the displayed default differs from the runtime's default.
-			const runtimeDefault =
-				provider === providerIdentifiers.zooGateway ? zooGatewayDefaultModelId : zooPassDefaultModelId
-			if (automaticModelIds) {
-				automaticModelIds.current[modelIdKey] = resolvedDefaultModelId
-			}
 			setApiConfigurationField(
 				modelIdKey,
 				resolvedDefaultModelId,
-				(!currentModelId || isAutomaticModel) && resolvedDefaultModelId !== runtimeDefault,
+				(!currentModelId || isUnsavedDefault) && resolvedDefaultModelId !== runtimeDefault,
 			)
 		}
-	}, [
-		automaticModelIds,
-		currentModelId,
-		modelIdKey,
-		modelIds,
-		provider,
-		resolvedDefaultModelId,
-		setApiConfigurationField,
-	])
+	}, [currentModelId, modelIdKey, modelIds, provider, resolvedDefaultModelId, savedModelId, setApiConfigurationField])
 
 	return (
 		<>

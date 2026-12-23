@@ -323,6 +323,54 @@ const renderApiOptions = (props: Partial<ApiOptionsProps> = {}) => {
 	)
 }
 
+const switchToZooGateway = async ({
+	zooGatewayModelId,
+	modelIds,
+	fromWelcomeView,
+}: {
+	zooGatewayModelId?: string
+	modelIds: string[]
+	fromWelcomeView?: boolean
+}) => {
+	const saved: ProviderSettings = { apiProvider: providerIdentifiers.anthropic, zooGatewayModelId }
+	const { zooGateway } = providerIdentifiers
+
+	function SettingsHarness() {
+		const [draft, setDraft] = useState(saved)
+
+		return (
+			<>
+				<ApiOptions
+					uriScheme={undefined}
+					errorMessage={undefined}
+					setErrorMessage={() => {}}
+					apiConfiguration={draft}
+					setApiConfigurationField={(field, value) =>
+						setDraft((previous) => ({ ...previous, [field]: value }))
+					}
+					fromWelcomeView={fromWelcomeView}
+				/>
+				<output data-testid="draft-model">{draft.zooGatewayModelId}</output>
+			</>
+		)
+	}
+
+	const queryClient = createTestQueryClient()
+	queryClient.setQueryData([RouterModelsMessageType.routerModels, zooGateway], {
+		[zooGateway]: Object.fromEntries(modelIds.map((id) => [id, openAiModelInfoSaneDefaults])),
+	})
+	const actual = await vi.importActual<typeof import("@src/components/ui/hooks/useSelectedModel")>(
+		"@src/components/ui/hooks/useSelectedModel",
+	)
+
+	vi.mocked(useSelectedModel).withImplementation(actual.useSelectedModel, () => {
+		renderWithExtensionState(<SettingsHarness />, { queryClient, state: { apiConfiguration: saved } })
+		fireEvent.change(within(screen.getByTestId("provider-select")).getByRole("combobox"), {
+			target: { value: zooGateway },
+		})
+	})
+}
+
 describe("ApiOptions", () => {
 	it.each([
 		{ line: "international_api", expected: "glm-5.3-flashx" },
@@ -428,57 +476,30 @@ describe("ApiOptions", () => {
 	})
 
 	it.each([
-		["replaces an automatic default", undefined, ["vendor/available"], "vendor/available"],
+		["replaces an unsaved default", undefined, ["vendor/available"], "vendor/available"],
 		[
-			"keeps an automatic default that is available",
+			"keeps an unsaved default that is available",
 			undefined,
 			["vendor/available", zooGatewayDefaultModelId],
 			zooGatewayDefaultModelId,
 		],
-		["keeps an automatic default while the catalog is empty", undefined, [], zooGatewayDefaultModelId],
-		["keeps a configured model", "vendor/configured", ["vendor/available"], "vendor/configured"],
-		["keeps a configured default", zooGatewayDefaultModelId, ["vendor/available"], zooGatewayDefaultModelId],
+		["keeps an unsaved default while the catalog is empty", undefined, [], zooGatewayDefaultModelId],
+		["keeps a saved model", "vendor/saved", ["vendor/available"], "vendor/saved"],
+		["keeps a saved default", zooGatewayDefaultModelId, ["vendor/available"], zooGatewayDefaultModelId],
 	])("%s after a switch to Zoo Gateway", async (_case, zooGatewayModelId, modelIds, expected) => {
-		function SettingsHarness() {
-			const [configuration, setConfiguration] = useState<ProviderSettings>({
-				apiProvider: providerIdentifiers.anthropic,
-				zooGatewayModelId,
-			})
+		await switchToZooGateway({ zooGatewayModelId, modelIds })
 
-			return (
-				<>
-					<ApiOptions
-						uriScheme={undefined}
-						errorMessage={undefined}
-						setErrorMessage={() => {}}
-						apiConfiguration={configuration}
-						setApiConfigurationField={(field, value) =>
-							setConfiguration((previous) => ({ ...previous, [field]: value }))
-						}
-					/>
-					<output data-testid="configured-model">{configuration.zooGatewayModelId}</output>
-				</>
-			)
-		}
-		const queryClient = createTestQueryClient()
-		queryClient.setQueryData([RouterModelsMessageType.routerModels, providerIdentifiers.zooGateway], {
-			[providerIdentifiers.zooGateway]: Object.fromEntries(
-				modelIds.map((id) => [id, openAiModelInfoSaneDefaults]),
-			),
+		expect(screen.getByTestId("draft-model").textContent).toBe(expected)
+	})
+
+	it("replaces an unavailable default in the welcome view, which has no saved profile", async () => {
+		await switchToZooGateway({
+			zooGatewayModelId: zooGatewayDefaultModelId,
+			modelIds: ["vendor/available"],
+			fromWelcomeView: true,
 		})
 
-		const actual = await vi.importActual<typeof import("@src/components/ui/hooks/useSelectedModel")>(
-			"@src/components/ui/hooks/useSelectedModel",
-		)
-
-		vi.mocked(useSelectedModel).withImplementation(actual.useSelectedModel, () => {
-			renderWithExtensionState(<SettingsHarness />, { queryClient })
-			fireEvent.change(within(screen.getByTestId("provider-select")).getByRole("combobox"), {
-				target: { value: providerIdentifiers.zooGateway },
-			})
-
-			expect(screen.getByTestId("configured-model").textContent).toBe(expected)
-		})
+		expect(screen.getByTestId("draft-model").textContent).toBe("vendor/available")
 	})
 
 	it("initializes zooPassModelId to its default when switching provider to zoo-pass", () => {
