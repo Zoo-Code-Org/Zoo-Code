@@ -251,7 +251,7 @@
 	},
 	"api/providers/fetchers/__tests__/zoo-gateway.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 8
+			"count": 1
 		}
 	},
 	"api/providers/fetchers/litellm.ts": {
@@ -1101,7 +1101,7 @@
 	},
 	"services/code-index/processors/__tests__/scanner.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 26
+			"count": 25
 		}
 	},
 	"services/code-index/processors/file-watcher.ts": {

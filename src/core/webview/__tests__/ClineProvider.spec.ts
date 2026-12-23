@@ -21,6 +21,7 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 	DEFAULT_WRITE_DELAY_MS,
 	providerIdentifiers,
 	openAiModelInfoSaneDefaults,
@@ -5222,6 +5223,20 @@ describe("ClineProvider", () => {
 		},
 	)
 
+	test.each(["small", "medium", "large", undefined] as const)(
+		"returns the saved terminal output preview size (%s) to the webview",
+		async (value) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("terminalOutputPreviewSize", value)
+			expect((await provider.getState()).terminalOutputPreviewSize).toBe(
+				value ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+			)
+			expect((await provider.getStateToPostToWebview()).terminalOutputPreviewSize).toBe(
+				value ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+			)
+		},
+	)
+
 	test("getState applies fallback defaults for write, diff, and terminal settings", async () => {
 		// Mock globalState.get to return undefined for the fallback settings
 		// (typed reassignment — Memento.get has no mock type, same pattern as the
@@ -6976,6 +6991,8 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 		expect(provider.postMessageToWebview).toHaveBeenCalledWith(
 			expect.objectContaining({ type: "exportModeResult", error: "export failed" }),
 		)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("invalid mode")
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("export failed")
 	})
 
 	it("covers all changed import-mode response paths", async () => {
@@ -9302,13 +9319,12 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					"Zoo Gateway",
 					expect.objectContaining({
 						apiProvider: providerIdentifiers.zooGateway,
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 					}),
 					{ ifAbsent: true },
 				)
 			})
 
-			it("updates the endpoint for every Zoo Gateway profile and activates only the active one", async () => {
+			it("clears legacy session tokens for every Zoo Gateway profile", async () => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
 				} as any)
@@ -9344,16 +9360,12 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 
 				expect(upsertSpy).toHaveBeenCalledWith(
 					"Zoo Gateway",
-					expect.objectContaining({
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
+					expect.not.objectContaining({ zooSessionToken: "old-token" }),
 					true,
 				)
 				expect(saveConfig).toHaveBeenCalledWith(
 					"Backup Zoo",
-					expect.objectContaining({
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
+					expect.not.objectContaining({ zooSessionToken: "old-token" }),
 				)
 			})
 
@@ -9388,7 +9400,6 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			vi.spyOn(manager, "listConfig").mockResolvedValue([entry])
 			vi.spyOn(manager, "getProfile").mockResolvedValue({
 				...entry,
-				zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 			})
 			const save = vi.spyOn(manager, "saveConfig")
 			const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)

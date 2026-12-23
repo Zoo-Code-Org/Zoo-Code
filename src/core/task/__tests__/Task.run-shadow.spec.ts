@@ -263,6 +263,24 @@ describe("Task run-state divergence report", () => {
 		expect(divergenceMetrics()).toHaveLength(1)
 	})
 
+	it.each([
+		{ label: "abort with abandonment", abandonOnAbort: true },
+		{ label: "abandon after abort", abandonOnAbort: false },
+	])("reports no divergence for $label", ({ abandonOnAbort }) => {
+		const task = makeTask(vscode.ExtensionMode.Test)
+
+		task.requestAbort(abandonOnAbort)
+		if (!abandonOnAbort) {
+			task.requestAbandon()
+		} else {
+			task.requestAbort(false)
+		}
+
+		expect(task.abandoned).toBe(true)
+		expect(divergenceWarnings()).toEqual([])
+		expect(divergenceMetrics()).toEqual([])
+	})
+
 	it("reports a rejection and independent mismatch when abandon comes before abort", () => {
 		const task = makeTask(vscode.ExtensionMode.Test)
 
@@ -273,6 +291,31 @@ describe("Task run-state divergence report", () => {
 			expect.objectContaining({ kind: "rejection", mismatched: [] }),
 			expect.objectContaining({ kind: "mismatch", mismatched: ["abandoned"] }),
 		])
+	})
+
+	it.each([false, true])("compares abandonment after a rejected request and abort(%s)", (abandonOnAbort) => {
+		const task = makeTask(vscode.ExtensionMode.Test)
+
+		task.requestAbandon()
+		const reportsBeforeAbort = divergenceWarnings().length
+
+		task.requestAbort(abandonOnAbort)
+
+		expect(task.abandoned).toBe(abandonOnAbort)
+		const reportsAfterAbort = divergenceWarnings()
+			.slice(reportsBeforeAbort)
+			.map(([, report]: unknown[]) => report)
+		expect(reportsAfterAbort).toEqual(
+			abandonOnAbort
+				? []
+				: [
+						expect.objectContaining({
+							kind: "mismatch",
+							event: { tag: "abortRequested", abandoned: false },
+							mismatched: ["abandoned"],
+						}),
+					],
+		)
 	})
 
 	it("stays silent for a production build on the stable channel", () => {
