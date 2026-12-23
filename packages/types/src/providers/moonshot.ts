@@ -65,6 +65,24 @@ export const moonshotModels = {
 		defaultTemperature: 1.0, // temperature is fixed at 1.0
 		description: `Kimi K3 is Kimi's previous-generation flagship and the world's first open-source 3T-class model (2.8 trillion parameters), with native visual understanding and a 1M-token context window, designed for long-horizon coding, knowledge work, and deep reasoning. Thinking is always enabled with configurable reasoning effort (low/high/max, default max).`,
 	},
+	"kimi-k3.2-flash": {
+		maxTokens: 131_072,
+		contextWindow: 1_048_576, // 1M tokens
+		supportsImages: true, // Native visual understanding (image, video)
+		supportsPromptCache: true, // Automatic TTL context caching (5m default, 1h selectable)
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		// Flat pay-as-you-go pricing across the full 1M context window.
+		// https://platform.kimi.ai/docs/pricing/chat
+		inputPrice: 0.3, // $0.30 per million tokens (cache miss)
+		outputPrice: 1.2, // $1.20 per million tokens
+		cacheWritesPrice: 0.3, // $0.30 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 0.6, // $0.60 per million tokens (1h cache writes)
+		cacheReadsPrice: 0.006, // $0.006 per million tokens (cache hit)
+		defaultTemperature: 1.0, // temperature is fixed at 1.0
+		description: `Kimi K3.2 Flash is Kimi's first Flash model, built for speed and cost efficiency on high-volume, latency-sensitive workloads with a 1M-token context window and native image and video input. Thinking is always enabled with configurable reasoning effort (low/medium/high/xhigh/max, default max). Access currently requires contacting Kimi sales.`,
+	},
 	"kimi-k2-0711-preview": {
 		// Moonshot retires the whole K2 series by the end of December 2026 and
 		// already blocks it for newly registered users.

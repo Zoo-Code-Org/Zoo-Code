@@ -131,6 +131,7 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 		switch (modelId) {
 			case "claude-sonnet-5":
 			case "claude-sonnet-5-5":
+			case "claude-sonnet-5-6":
 			case "claude-sonnet-4-6":
 			case "claude-sonnet-4-5":
 			case "claude-sonnet-4-20250514":
@@ -139,6 +140,7 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 			case "claude-opus-4-8":
 			case "claude-opus-5":
 			case "claude-opus-5-5":
+			case "claude-opus-5-6":
 			case "claude-haiku-5-5":
 			case "claude-fable-5-2":
 			case "claude-mythos-5-2":
