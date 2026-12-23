@@ -131,14 +131,15 @@ export const useSelectedModel = (apiConfiguration: ProviderSettings) => {
 
 	// LiteLLM may legitimately have no entry in the router payload (partial
 	// listing, failed fetch, renamed deployment) even though the configured ID
-	// is a valid selection, so it only needs the fetch to settle. Other
-	// dynamic providers require a populated provider entry before the
-	// selection is resolved.
+	// is a valid selection, so it only needs the fetch to settle. Zoo Gateway
+	// sends the configured ID even when the catalog lacks it, so it follows the
+	// same rule. Other dynamic providers require a populated provider entry
+	// before the selection is resolved.
 	const hasValidRouterData =
 		needRouterModels && dynamicProvider
 			? dynamicProvider === providerIdentifiers.friendli
 				? true // static friendliModels cover the window before /v1/models data arrives
-				: dynamicProvider === providerIdentifiers.litellm
+				: dynamicProvider === providerIdentifiers.litellm || dynamicProvider === providerIdentifiers.zooGateway
 					? !routerModels.isLoading
 					: routerModels.data &&
 						routerModels.data[dynamicProvider] !== undefined &&
@@ -589,11 +590,9 @@ function getSelectedModel({
 			return { id, info }
 		}
 		case providerIdentifiers.zooGateway: {
-			const id = getValidatedModelId(
-				apiConfiguration.zooGatewayModelId,
-				routerModels[providerIdentifiers.zooGateway],
-				defaultModelId,
-			)
+			// Requests use the configured ID even when the catalog no longer lists it.
+			// Show that ID, so the user can see which model to change.
+			const id = apiConfiguration.zooGatewayModelId || defaultModelId
 			const info = routerModels[providerIdentifiers.zooGateway]?.[id]
 			return { id, info }
 		}
