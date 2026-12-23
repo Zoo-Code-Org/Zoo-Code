@@ -9,6 +9,7 @@ import { type Task } from "../core/task/Task"
 import { API } from "../extension/api"
 import { OrganizationAllowListViolationError } from "../utils/errors"
 import * as ProfileValidatorMod from "../shared/ProfileValidator"
+import type { OrganizationAllowList, ProviderSettings, RooCodeSettings } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 import { makeClineProviderFactory } from "../test-utils/provider"
 
@@ -119,23 +120,67 @@ describe("Single-open-task invariant", () => {
 		expect(schedulespy).toHaveBeenCalledTimes(1)
 	})
 
-	it("User-initiated create: keeps the existing task when the organization does not allow the profile", async () => {
-		vi.spyOn(ProfileValidatorMod.ProfileValidator, "isProfileAllowed").mockReturnValue(false)
-		const evictCurrentTask = vi.fn().mockResolvedValue(undefined)
-		const provider = {
-			evictCurrentTask,
-			setValues: vi.fn(),
-			getState: vi.fn().mockResolvedValue({
-				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
-				organizationAllowList: "*",
-			}),
-		} as unknown as ClineProvider
+	describe("a start the organization's policy refuses", () => {
+		const allowList: OrganizationAllowList = {
+			allowAll: false,
+			providers: { [providerIdentifiers.anthropic]: { allowAll: false, models: ["allowed-model"] } },
+		}
+		const profile = (apiModelId: string): ProviderSettings => ({
+			apiProvider: providerIdentifiers.anthropic,
+			apiModelId,
+		})
+		const savedProfiles: Record<string, ProviderSettings> = {
+			allowed: profile("allowed-model"),
+			denied: profile("denied-model"),
+		}
 
-		await expect(privateClineProvider.createTask.call(provider, "New task")).rejects.toBeInstanceOf(
-			OrganizationAllowListViolationError,
-		)
+		/** Saving a configuration changes the current settings, as the real provider does. */
+		function makeProvider(current: ProviderSettings) {
+			let apiConfiguration = current
+			const provider = Object.assign(Object.create(ClineProvider.prototype) as ClineProvider, {
+				evictCurrentTask: vi.fn().mockRejectedValue(new Error("evicted")),
+				setValues: vi.fn(async (values: RooCodeSettings) => {
+					apiConfiguration = { ...apiConfiguration, ...values }
+				}),
+				setProviderProfile: vi.fn(async (name: string) => {
+					apiConfiguration = savedProfiles[name]
+				}),
+				getState: vi.fn(async () => ({ apiConfiguration, organizationAllowList: allowList })),
+				providerSettingsManager: {
+					getProfile: vi.fn(async ({ name }: { name: string }) => savedProfiles[name]),
+				},
+			})
+			const start = (configuration?: RooCodeSettings) =>
+				provider.createTask("New task", undefined, undefined, {}, configuration)
+			return { provider, start }
+		}
 
-		expect(evictCurrentTask).not.toHaveBeenCalled()
+		it.each<{ name: string; current: string; configuration?: RooCodeSettings }>([
+			{ name: "the current settings", current: "denied" },
+			{ name: "a named profile", current: "allowed", configuration: { currentApiConfigName: "denied" } },
+			{ name: "settings sent with the request", current: "allowed", configuration: savedProfiles.denied },
+		])("leaves the open task and its settings alone when it refuses $name", async ({ current, configuration }) => {
+			const { provider, start } = makeProvider(savedProfiles[current])
+
+			await expect(start(configuration)).rejects.toBeInstanceOf(OrganizationAllowListViolationError)
+
+			expect(provider.evictCurrentTask).not.toHaveBeenCalled()
+			expect(provider.setProviderProfile).not.toHaveBeenCalled()
+			expect((await provider.getState()).apiConfiguration).toEqual(savedProfiles[current])
+		})
+
+		it.each<{ name: string; configuration: RooCodeSettings }>([
+			{ name: "a named profile", configuration: { currentApiConfigName: "allowed" } },
+			{ name: "settings sent with the request", configuration: savedProfiles.allowed },
+		])("goes on to replace the open task when it allows $name, whatever the current settings", async (request) => {
+			const { provider, start } = makeProvider(savedProfiles.denied)
+
+			await start(request.configuration).catch((error) =>
+				expect(error).not.toBeInstanceOf(OrganizationAllowListViolationError),
+			)
+
+			expect(provider.evictCurrentTask).toHaveBeenCalledTimes(1)
+		})
 	})
 
 	it("Subtask create: keeps existing task open when parentTask is provided", async () => {

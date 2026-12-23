@@ -4279,6 +4279,23 @@ export class ClineProvider
 	// from the stack and the caller is resumed in this way we can have a chain
 	// of tasks, each one being a sub task of the previous one until the main
 	// task is finished.
+	/** Checks the settings a new task would get from `configuration`, before any of them are saved. */
+	private async assertConfigurationAllowed(
+		configuration: RooCodeSettings,
+		handoffExecutionContext?: DelegatedChildContext,
+	): Promise<void> {
+		const { apiConfiguration, organizationAllowList } = await this.getState({ includeTaskHistory: false })
+		// A named profile is activated last and replaces every provider setting.
+		const requested = configuration.currentApiConfigName
+			? await this.providerSettingsManager.getProfile({ name: configuration.currentApiConfigName })
+			: { ...apiConfiguration, ...configuration }
+		const effective = getEffectiveTaskApiConfiguration(requested, handoffExecutionContext)
+
+		if (!ProfileValidator.isProfileAllowed(effective, organizationAllowList)) {
+			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+		}
+	}
+
 	public async createTask(
 		text?: string,
 		images?: string[],
@@ -4290,6 +4307,10 @@ export class ClineProvider
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
 		if (configuration) {
+			// Saving the configuration also changes the open task, so a refused start must not get that far.
+			if (Object.keys(configuration).length > 0) {
+				await this.assertConfigurationAllowed(configuration, options.handoffExecutionContext)
+			}
 			await this.setValues(configuration)
 
 			// Global target on purpose: these writes set the global layer only. A workspace layer still
