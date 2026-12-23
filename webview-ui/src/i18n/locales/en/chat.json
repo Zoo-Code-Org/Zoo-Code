@@ -17,7 +17,7 @@
 		"backToParentTask": "Parent task",
 		"waitingOnSubtask": "Waiting on subtask",
 		"steerRemotely": "Steer this task remotely",
-		"steerRemotelyHint": "Sends this task's conversation, including any subtasks it starts, its file contents and command output to your Zoo account. Zoo keeps that transcript for 7 days so you can approve, reply and continue the task from the dashboard.",
+		"steerRemotelyHint": "Sends this task's conversation, including any subtasks it starts, its file contents and command output to your Zoo account. Zoo keeps that transcript for 7 days so you can approve, reply and continue the task from the dashboard. Tasks you start from the dashboard are shared too. It also sends your workspace folder name, editor, extension version, model and modes.",
 		"steerRemotelyStart": "Start sharing",
 		"steerRemotelyStarting": "Starting…",
 		"steerRemotelyNeedsGatewayTitle": "Remote sessions need Zoo Gateway",
@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "Remote session is active",
 		"steerRemotelyActiveHint": "Control this task from the Zoo dashboard.",
 		"steerRemotelyReconnecting": "Reconnecting to remote session",
-		"steerRemotelyReconnectingHint": "The dashboard isn't getting updates right now. Zoo Code keeps trying on its own and will catch the dashboard up once it's back.",
+		"steerRemotelyReconnectingHint": "The dashboard cannot receive updates right now. Zoo Code keeps trying and will send them when the connection returns.",
 		"remoteSession": "Remote",
 		"openRemoteDashboard": "Open dashboard",
 		"endRemoteSession": "End remote session"

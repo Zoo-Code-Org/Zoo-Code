@@ -55,6 +55,10 @@ export const RemoteSessionButton = ({
 
 	return (
 		<Popover open={open} onOpenChange={onOpenChange}>
+			{/* Always present, so that screen readers announce when the connection drops or comes back. */}
+			<span role="status" className="sr-only">
+				{sharing ? title : ""}
+			</span>
 			<StandardTooltip content={sharing ? title : label}>
 				<PopoverTrigger asChild>
 					<Button
