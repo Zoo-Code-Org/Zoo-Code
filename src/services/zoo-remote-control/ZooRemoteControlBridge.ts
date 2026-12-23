@@ -525,7 +525,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.eventSeq = nextZooRemoteEventSeq(this.eventSeq, this.now())
 		this.pendingEvents.push({ ...event, seq: this.eventSeq })
 		if (this.pendingEvents.length > MAX_PENDING_EVENTS) {
-			this.pendingEvents.splice(0, this.pendingEvents.length - MAX_PENDING_EVENTS)
+			this.pendingEvents = requeueRemoteEventsKeepingNewest([], this.pendingEvents, MAX_PENDING_EVENTS)
 			this.mirroredMessages = undefined
 		}
 	}

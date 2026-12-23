@@ -2431,6 +2431,12 @@ describe("ZooRemoteControlBridge", () => {
 			reopened.clineMessages = []
 			await vi.advanceTimersByTimeAsync(1_000)
 			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+
+			// Every reopened task asks whether to resume once loaded, also one that was saved without messages.
+			reopened.clineMessages.push({ ts: 20, type: "ask", ask: "resume_task", partial: false })
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(2)
+			expect(client.postSnapshot.mock.lastCall![0].messages).toEqual([expect.objectContaining({ ts: 20 })])
 			bridge.dispose()
 		})
 
@@ -2457,6 +2463,18 @@ describe("ZooRemoteControlBridge", () => {
 			await vi.advanceTimersByTimeAsync(1_000)
 
 			expect(order).toEqual(["snapshot task-1", "snapshot task-2", "event task-2"])
+			bridge.dispose()
+		})
+
+		it("still reports that a task finished when more messages follow than the queue holds", async () => {
+			useLiveTask()
+			const bridge = await activateEligibleBridge()
+			api.emit(RooCodeEventName.TaskCompleted, "task-1")
+			for (let ts = 1; ts <= 1_001; ts += 1) emitMessage(ts)
+			await vi.advanceTimersByTimeAsync(200)
+
+			// The snapshot that the overflow makes due covers the messages.
+			expect(sentEvents().map(({ type }) => type)).toEqual(["task_completed"])
 			bridge.dispose()
 		})
 

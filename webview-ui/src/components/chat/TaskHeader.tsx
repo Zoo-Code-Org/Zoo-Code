@@ -130,10 +130,9 @@ const TaskHeader = ({
 	}
 
 	const remoteSessionState = ((): RemoteSessionState => {
-		if (!isZooGateway) return "needs-gateway"
 		// The session turns on before its first contact with Zoo, which would read as a lost connection.
-		if (!remoteControlEnabled || steerStarting) return "offer"
-		return remoteControlAvailable ? "active" : "reconnecting"
+		if (remoteControlEnabled && !steerStarting) return remoteControlAvailable ? "active" : "reconnecting"
+		return isZooGateway ? "offer" : "needs-gateway"
 	})()
 
 	const remoteSessionButton = canShowRemoteSession && (

@@ -539,7 +539,7 @@ describe("TaskHeader", () => {
 			mockExtensionState.renderContext = undefined
 		})
 
-		const remoteButton = () => screen.queryByTestId("remote-session-button")
+		const remoteButton = () => screen.queryByRole("button", { name: /^chat:task\.(steerRemotely|remoteSession)/ })
 		const openRemoteSession = () => fireEvent.click(remoteButton()!)
 		const popover = () => screen.getByTestId("remote-session-popover")
 		const sent = (type: string) => mockPostMessage.mock.calls.filter(([message]) => message.type === type)
@@ -687,6 +687,18 @@ describe("TaskHeader", () => {
 			])
 
 			openRemoteSession()
+			fireEvent.click(screen.getByText("chat:task.endRemoteSession"))
+			expect(sent("endRemoteControlSession")).toHaveLength(1)
+		})
+
+		it("keeps showing a running session, and can end it, while the task uses another provider", () => {
+			mockExtensionState.apiConfiguration = { apiProvider: providerIdentifiers.anthropic } as ProviderSettings
+			mockExtensionState.remoteControlEnabled = true
+			mockExtensionState.remoteControlAvailable = true
+			renderTaskHeader()
+
+			openRemoteSession()
+			expect(popover()).toHaveTextContent("chat:task.steerRemotelyActiveHint")
 			fireEvent.click(screen.getByText("chat:task.endRemoteSession"))
 			expect(sent("endRemoteControlSession")).toHaveLength(1)
 		})
