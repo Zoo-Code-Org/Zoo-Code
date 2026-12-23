@@ -737,7 +737,11 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					await cline.say("user_feedback", text ?? "", images)
 				}
 				if (text || images?.length) {
-					approvalFeedback = { text: text ?? "", images }
+					if (patchResults) {
+						pushToolResult(formatResponse.toolResult(`Approval feedback: ${text ?? ""}`, images))
+					} else {
+						approvalFeedback = { text: text ?? "", images }
+					}
 				}
 
 				return true

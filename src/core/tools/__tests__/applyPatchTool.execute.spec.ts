@@ -415,6 +415,40 @@ describe("ApplyPatchTool.execute deletion", () => {
 		expect(mockHandleError).not.toHaveBeenCalled()
 	})
 
+	it("does not delete a later file after a rejected Update", async () => {
+		const source = path.join(workspaceRoot, "old.md")
+		const toDelete = path.join(workspaceRoot, "src", "keep.md")
+		await fs.writeFile(source, "old\n")
+		await fs.writeFile(toDelete, "keep\n")
+		mockAskApproval.mockResolvedValueOnce(false)
+		const diffViewProvider = { reset: vi.fn() }
+		// The double supplies the provider and diff writer used before Update approval.
+		const task = {
+			...mockTask,
+			diffViewProvider,
+			providerRef: {
+				deref: () => ({
+					getState: async () => ({ experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true } }),
+				}),
+			},
+		} as unknown as Task
+		const patch =
+			"*** Begin Patch\n*** Update File: old.md\n@@\n-old\n+new\n*** Delete File: src/keep.md\n*** End Patch"
+
+		await tool.execute({ patch }, task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "rejected-update-sequence",
+		})
+
+		await expect(fs.readFile(source, "utf8")).resolves.toBe("old\n")
+		await expect(fs.readFile(toDelete, "utf8")).resolves.toBe("keep\n")
+		expect(mockAskApproval).toHaveBeenCalledOnce()
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("1 later file changes were skipped"))
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
 	it("approves and writes an ordinary update", async () => {
 		const source = path.join(workspaceRoot, "old.md")
 		await fs.writeFile(source, "old\n")
