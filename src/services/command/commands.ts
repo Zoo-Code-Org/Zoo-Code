@@ -158,7 +158,8 @@ export async function getCommand(
 
 		const command = await loadCommandFile(filePath, name, source)
 		if (command) {
-			return command
+			// Keep the selected directory entry for open and delete actions.
+			return { ...command, filePath: candidate }
 		}
 	}
 
