@@ -44,6 +44,7 @@ import {
 	isRetiredProvider,
 	getProviderDefaultModelId,
 	providerIdentifiers,
+	resolveZooPassModelId,
 	githubCopilotLanguageModel,
 	vscodeLlmBaselineModelInfo,
 } from "@roo-code/types"
@@ -607,6 +608,11 @@ function getSelectedModel({
 			)
 			const info = routerModels[providerIdentifiers.zooGateway]?.[id]
 			return { id, info }
+		}
+		case providerIdentifiers.zooPass: {
+			const models = routerModels[providerIdentifiers.zooPass]
+			const id = resolveZooPassModelId(Object.keys(models ?? {}), apiConfiguration.zooPassModelId)
+			return { id, info: models?.[id] }
 		}
 		case providerIdentifiers.anthropic:
 		case providerIdentifiers.fakeAi: {

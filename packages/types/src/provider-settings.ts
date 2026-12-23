@@ -91,6 +91,7 @@ export function normalizeToolRepetitionSoftLimit(softLimit: number, hardLimit: n
 export const dynamicProviders = [
 	providerIdentifiers.openrouter,
 	providerIdentifiers.vercelAiGateway,
+	providerIdentifiers.zooPass,
 	providerIdentifiers.zooGateway,
 	providerIdentifiers.litellm,
 	providerIdentifiers.requesty,
@@ -317,6 +318,7 @@ export const modelIdKeys = [
 	"opencodeGoModelId",
 	"kenariModelId",
 	"nanoGptModelId",
+	"zooPassModelId",
 	"zooGatewayModelId",
 	"cloudWiseModelId",
 ] as const satisfies readonly ModelIdKey[]
@@ -383,6 +385,7 @@ export const ANTHROPIC_STYLE_PROVIDERS: ProviderName[] = [
 
 const ANTHROPIC_MODEL_GATEWAY_PROVIDERS: ProviderName[] = [
 	providerIdentifiers.vercelAiGateway,
+	providerIdentifiers.zooPass,
 	providerIdentifiers.zooGateway,
 ]
 
@@ -560,6 +563,7 @@ export const MODELS_BY_PROVIDER: Record<
 	[providerIdentifiers.opencodeGo]: { id: providerIdentifiers.opencodeGo, label: "Opencode Go", models: [] },
 	[providerIdentifiers.kenari]: { id: providerIdentifiers.kenari, label: "Kenari", models: [] },
 	[providerIdentifiers.nanogpt]: { id: providerIdentifiers.nanogpt, label: "NanoGPT", models: [] },
+	[providerIdentifiers.zooPass]: { id: providerIdentifiers.zooPass, label: "Zoo Pass", models: [] },
 	[providerIdentifiers.zooGateway]: { id: providerIdentifiers.zooGateway, label: "Zoo Gateway", models: [] },
 	[providerIdentifiers.cloudwise]: { id: providerIdentifiers.cloudwise, label: "CloudWise MaaS", models: [] },
 

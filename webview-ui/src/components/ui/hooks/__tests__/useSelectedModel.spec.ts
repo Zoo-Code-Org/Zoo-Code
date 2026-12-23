@@ -51,6 +51,7 @@ import {
 	getZAiModels,
 	mainlandZAiDefaultModelId,
 	providerIdentifiers,
+	zooPassDefaultModelId,
 	retiredProviderIdentifiers,
 } from "@roo-code/types"
 
@@ -123,9 +124,46 @@ describe("useSelectedModel", () => {
 		[providerIdentifiers.unbound, "unboundModelId"],
 		[providerIdentifiers.vercelAiGateway, "vercelAiGatewayModelId"],
 		[providerIdentifiers.opencodeGo, "opencodeGoModelId"],
+		[providerIdentifiers.zooPass, "zooPassModelId"],
 		[providerIdentifiers.zooGateway, "zooGatewayModelId"],
 	] as const
 	const configuredModelInfo: ModelInfo = { contextWindow: 1, supportsPromptCache: false }
+
+	it.each([undefined, "unavailable-model"])(
+		"uses the Pass default when the model setting is %s",
+		(zooPassModelId) => {
+			const defaultInfo: ModelInfo = { contextWindow: 120_000, supportsPromptCache: true }
+			mockUseRouterModels.mockReturnValue(
+				createRouterModelsResult({
+					[providerIdentifiers.zooPass]: { [zooPassDefaultModelId]: defaultInfo },
+					[providerIdentifiers.zooGateway]: { [zooPassDefaultModelId]: configuredModelInfo },
+				}),
+			)
+			mockUseOpenRouterModelProviders.mockReturnValue(createOpenRouterModelProvidersResult({}))
+
+			const { result } = renderHook(
+				() => useSelectedModel({ apiProvider: providerIdentifiers.zooPass, zooPassModelId }),
+				{ wrapper: createWrapper() },
+			)
+
+			expect(result.current.id).toBe(zooPassDefaultModelId)
+			expect(result.current.info).toEqual(defaultInfo)
+		},
+	)
+
+	it("selects an available Pass model when the live catalog excludes the default", () => {
+		mockUseRouterModels.mockReturnValue(
+			createRouterModelsResult({
+				[providerIdentifiers.zooPass]: { "vendor/available": configuredModelInfo },
+			}),
+		)
+		mockUseOpenRouterModelProviders.mockReturnValue(createOpenRouterModelProvidersResult({}))
+		const { result } = renderHook(
+			() => useSelectedModel({ apiProvider: providerIdentifiers.zooPass, zooPassModelId: "vendor/unavailable" }),
+			{ wrapper: createWrapper() },
+		)
+		expect(result.current.id).toBe("vendor/available")
+	})
 
 	describe("OpenAI Native model selection", () => {
 		beforeEach(() => {
@@ -2542,7 +2580,7 @@ describe("useSelectedModel", () => {
 					requesty: {},
 					litellm: {},
 					moonshot: {
-						"kimi-k2-0905-preview": routerModelInfo,
+						[moonshotDefaultModelId]: routerModelInfo,
 					},
 				},
 				isLoading: false,

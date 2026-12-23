@@ -8,6 +8,12 @@ import { renderWithExtensionState } from "@/utils/test-utils"
 import { vscode } from "@src/utils/vscode"
 
 import SettingsView from "../SettingsView"
+// Narrow test: the MCP view and provider API options are not asserted, so
+// their heavy import trees (date-fns, the provider catalog) are stubbed with
+// inert stand-ins. Full settings coverage lives in the other SettingsView
+// specs.
+vi.mock("../../mcp/McpView", () => ({ default: () => null }))
+vi.mock("../../settings/ApiOptions", () => ({ default: () => null }))
 
 vi.mock("@src/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
 

@@ -1,3 +1,4 @@
+import { isZooPassSubscriptionError } from "../../api/providers/zoo-gateway"
 import * as path from "path"
 import * as vscode from "vscode"
 import os from "os"
@@ -6,6 +7,8 @@ import { v7 as uuidv7 } from "uuid"
 import EventEmitter from "events"
 
 import { AskIgnoredError } from "./AskIgnoredError"
+import { ZooGatewaySessionChangedError } from "../../utils/errors"
+import { InvalidRequestyUrlError } from "../../shared/utils/requesty"
 import { snapshotHistory } from "../task-persistence/historySnapshot"
 import { RateLimitClock, createRateLimitClock } from "./RateLimitClock"
 
@@ -147,6 +150,7 @@ import { type AutoDenyDetail, AutoApprovalHandler, checkAutoApproval } from "../
 import { MessageManager } from "../message-manager"
 import { validateAndFixToolResultIds } from "./validateToolResultIds"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
+import { hoistToolResultsToFront } from "./hoistToolResultsToFront"
 import { prepareApiConversationMessage } from "./apiConversationHistory"
 import { waitForThoughtSignatureDrain } from "./thoughtSignatureDrain"
 import { detachOnAbort } from "../../api/providers/utils/abort-signal"
@@ -2039,6 +2043,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					isProtected,
 					dcgDecision: autoApprovalContext?.dcgDecision,
 					fileTargets: autoApprovalContext?.fileTargets,
+					// The task's own mode, so a cross-mode `new_task` ask is
+					// judged as the mode switch it is (issue #2906).
+					currentMode: await this.getTaskMode(),
 				})
 		const isAutoAnswered = approval.decision === "approve" || approval.decision === "deny"
 		const autoApprovalDecision = isAutoAnswered ? approval.decision : undefined
@@ -4051,6 +4058,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			pendingContent?: Promise<Anthropic.Messages.ContentBlockParam[]> // Resolved after the request row shows
 			includeFileDetails: boolean
 			retryAttempt?: number
+			userTurnSaved?: boolean
 		}
 
 		const stack: StackItem[] = [
@@ -4162,7 +4170,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				retryAttempt: currentItem.retryAttempt,
 				isEmptyUserContent,
 			})
-			if (shouldAddUserMessage) {
+			if (shouldAddUserMessage && !currentItem.userTurnSaved) {
 				await this.addToApiConversationHistory({ role: "user", content: finalUserContent })
 				this.messageCounts.user++
 			}
@@ -4892,9 +4900,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								retryAttempt: 0,
 							})
 							continue
-						} else if (error instanceof OutputTokenLimitError) {
-							// Truncation repeats on an identical request, so never auto-retry it
-							// (even with auto-approval); let the user decide once.
+						} else if (error instanceof OutputTokenLimitError || isZooPassSubscriptionError(error)) {
+							// These errors need a user decision before repeating the request.
 							const { response } = await this.ask("api_req_failed", rawErrorMessage)
 
 							if (response !== "yesButtonClicked") {
@@ -4906,6 +4913,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								userContent: currentUserContent,
 								includeFileDetails: false,
 								retryAttempt: 0,
+								userTurnSaved: true,
 							})
 							continue
 						} else {
@@ -6219,7 +6227,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			// note that this api_req_failed ask is unique in that we only present this option if the api hasn't streamed any content yet (ie it fails on the first chunk due), as it would allow them to hit a retry button. However if the api failed mid-stream, it could be in any arbitrary state where some tools may have executed, so that error is handled differently and requires cancelling the task entirely.
-			if (autoApprovalEnabled) {
+			if (
+				autoApprovalEnabled &&
+				!(error instanceof InvalidRequestyUrlError) &&
+				!(error instanceof ZooGatewaySessionChangedError) &&
+				!isZooPassSubscriptionError(error)
+			) {
 				// Apply shared exponential backoff and countdown UX
 				await this.backoffAndAnnounce(retryAttempt, error)
 
@@ -6485,9 +6498,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			// Default path for regular messages (no embedded reasoning)
 			if (msg.role) {
+				// Issue 1259: a user turn replayed from an older persisted history
+				// or merged from consecutive user messages can carry a block
+				// between tool_results. The API rejects that ordering, so hoist
+				// the results to the front before sending. Request-shaping only:
+				// the stored history is never rewritten.
+				const hoistedContent =
+					msg.role === "user" && Array.isArray(msg.content)
+						? hoistToolResultsToFront(msg.content as Anthropic.Messages.ContentBlockParam[])
+						: (msg.content as Anthropic.Messages.ContentBlockParam[] | string)
 				cleanConversationHistory.push({
 					role: msg.role,
-					content: msg.content as Anthropic.Messages.ContentBlockParam[] | string,
+					content: hoistedContent,
 				})
 			}
 		}

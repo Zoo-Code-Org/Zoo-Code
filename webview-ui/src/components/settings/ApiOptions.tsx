@@ -89,6 +89,7 @@ import {
 	CloudWise,
 	NanoGPT,
 	ZooGateway,
+	ZooPass,
 	MiniMax,
 	Mimo,
 } from "./providers"
@@ -299,14 +300,6 @@ const ApiOptions = ({
 			return
 		}
 
-		// Zoo Gateway renders its own auth-state error inline (sign-in card in
-		// ZooGateway.tsx) so it can react to zooCodeIsAuthenticated changes
-		// without re-running this effect or threading auth state through validation.
-		if (apiConfiguration.apiProvider === providerIdentifiers.zooGateway) {
-			setErrorMessage(undefined)
-			return
-		}
-
 		const apiValidationResult = validateApiConfigurationExcludingModelErrors(
 			apiConfiguration,
 			t,
@@ -349,8 +342,8 @@ const ApiOptions = ({
 				// newly selected provider).
 				//
 				// Note: We only validate providers with static model lists.
-				const staticModels = MODELS_BY_PROVIDER[provider]
-				if (!staticModels) {
+				const hasStaticModels = !!MODELS_BY_PROVIDER[provider]
+				if (!hasStaticModels) {
 					return
 				}
 
@@ -359,6 +352,7 @@ const ApiOptions = ({
 					return
 				}
 
+				const staticModels = getStaticModelsForProvider(provider, undefined, apiConfiguration)
 				const filteredModels = filterModels(staticModels, provider, organizationAllowList)
 				const isValidModel = !!filteredModels && Object.prototype.hasOwnProperty.call(filteredModels, modelId)
 				if (!isValidModel) {
@@ -437,11 +431,11 @@ const ApiOptions = ({
 			}
 		}
 
-		const zooGatewayIndex = options.findIndex((opt) => opt.value === providerIdentifiers.zooGateway)
-		if (zooGatewayIndex > 0) {
-			const [zooGatewayOption] = options.splice(zooGatewayIndex, 1)
-			options.unshift(zooGatewayOption)
-		}
+		const pinned = [providerIdentifiers.zooGateway, providerIdentifiers.zooPass].flatMap((value) => {
+			const index = options.findIndex((option) => option.value === value)
+			return index >= 0 ? options.splice(index, 1) : []
+		})
+		options.unshift(...pinned)
 
 		return options
 	}, [organizationAllowList, apiConfiguration.apiProvider, fromWelcomeView])
@@ -741,6 +735,17 @@ const ApiOptions = ({
 
 					{selectedProvider === providerIdentifiers.zooGateway && (
 						<ZooGateway
+							apiConfiguration={apiConfiguration}
+							setApiConfigurationField={setApiConfigurationField}
+							routerModels={routerModels}
+							organizationAllowList={organizationAllowList}
+							modelValidationError={modelValidationError}
+							simplifySettings={fromWelcomeView}
+						/>
+					)}
+
+					{selectedProvider === providerIdentifiers.zooPass && (
+						<ZooPass
 							apiConfiguration={apiConfiguration}
 							setApiConfigurationField={setApiConfigurationField}
 							routerModels={routerModels}

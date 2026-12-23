@@ -1,0 +1,252 @@
+vi.mock("../../../i18n", () => ({ t: (key: string) => key }))
+
+vi.mock("vscode", () => ({
+	workspace: {
+		getConfiguration: () => ({
+			get: (_key: string, defaultValue: unknown) => defaultValue,
+		}),
+	},
+	window: { showErrorMessage },
+	env: { openExternal: vi.fn(), uriScheme: "vscode", appName: "VS Code" },
+	Uri: { parse: (value: string) => value },
+}))
+
+const { getZooGatewayModels, resolveSession, showErrorMessage } = vi.hoisted(() => ({
+	getZooGatewayModels: vi.fn(),
+	showErrorMessage: vi
+		.fn<(message: string, ...items: string[]) => Promise<string | undefined>>()
+		.mockResolvedValue(undefined),
+	resolveSession: vi.fn((token?: string) => token),
+}))
+
+vi.mock("@roo-code/telemetry", () => ({ TelemetryService: { instance: { captureEvent: vi.fn() } } }))
+
+vi.mock("../fetchers/zoo-gateway", () => ({ getZooGatewayModels }))
+vi.mock("../../../services/zoo-code-auth", () => ({
+	clearZooCodeToken: vi.fn(),
+	getZooCodeBaseUrl: () => "https://zoo.example",
+	resolveZooGatewaySessionToken: resolveSession,
+}))
+
+import * as vscode from "vscode"
+
+import { providerIdentifiers, zooPassDefaultModelId } from "@roo-code/types"
+
+import { clearZooCodeToken } from "../../../services/zoo-code-auth"
+import { clearAllMocks } from "../../../test-utils/reset"
+import { collectStream, sseResponse } from "../../../test-utils/stream"
+import { classifyGatewayApiError, isZooPassSubscriptionError, ZooGatewayHandler } from "../zoo-gateway"
+import { ZooPassHandler } from "../zoo-pass"
+
+describe("ZooPassHandler", () => {
+	beforeEach(() => {
+		getZooGatewayModels.mockReset()
+		resolveSession.mockImplementation((token) => token)
+		clearAllMocks()
+	})
+
+	it("sends requests to the Zoo Pass endpoint with the configured model", () => {
+		const handler = new ZooPassHandler({
+			zooSessionToken: "zoo_ext_test_token",
+			zooPassModelId: "deepseek/deepseek-v4.1-flash-1214",
+		})
+
+		expect(handler["client"].baseURL).toBe("https://zoo.example/api/zoo-pass/v1")
+		expect(handler.getModel().id).toBe("deepseek/deepseek-v4.1-flash-1214")
+	})
+
+	afterEach(() => vi.restoreAllMocks())
+
+	it("streams with the current session and omits foreign headers", async () => {
+		getZooGatewayModels.mockResolvedValue({})
+		const fetch = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () =>
+				sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n'),
+			)
+		const model = "deepseek/deepseek-v4.1-flash-1214"
+		const handler = new ZooPassHandler({
+			zooSessionToken: "old-token",
+			zooPassModelId: model,
+			openAiHeaders: { Authorization: "Bearer foreign", "X-Foreign": "secret" },
+		})
+		resolveSession.mockReturnValue("new-token")
+
+		await expect(collectStream(handler.createMessage("prompt", []))).resolves.toEqual([
+			{ type: "text", text: "answer" },
+		])
+		expect(getZooGatewayModels).toHaveBeenCalledTimes(1)
+		const [url, init] = fetch.mock.calls[0]
+		expect(String(url)).toBe("https://zoo.example/api/zoo-pass/v1/chat/completions")
+		expect(JSON.parse(String(init?.body))).toMatchObject({ model, stream: true })
+		const headers = new Headers(init?.headers)
+		expect(headers.get("authorization")).toBe("Bearer new-token")
+		expect(headers.has("X-Foreign")).toBe(false)
+	})
+
+	it.each(["zoo_pass_required", "zoo_pass_payment_failed", "zoo_pass_paused"])(
+		"surfaces %s and opens the Pass dashboard when selected",
+		async (code) => {
+			getZooGatewayModels.mockResolvedValue({})
+			vi.spyOn(globalThis, "fetch").mockResolvedValue(
+				Response.json({ error: { code, message: "Subscription rejected" } }, { status: 403 }),
+			)
+			showErrorMessage.mockResolvedValueOnce("Open Zoo Pass")
+			const handler = new ZooPassHandler({ zooSessionToken: "session-token" })
+
+			const result = collectStream(handler.createMessage("prompt", []))
+			await expect(result).rejects.toMatchObject({ code })
+			expect(isZooPassSubscriptionError(await result.catch((error: unknown) => error))).toBe(true)
+			expect(showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+				`common:zooAuth.errors.${code}`,
+				"common:zooAuth.buttons.open_zoo_pass",
+			)
+			expect(vscode.env.openExternal).toHaveBeenCalledExactlyOnceWith("https://zoo.example/dashboard/zoo-pass")
+		},
+	)
+
+	it("surfaces a statusless subscription error in a stream and leaves the dashboard closed on dismissal", async () => {
+		getZooGatewayModels.mockResolvedValue({})
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+			sseResponse('data: {"error":{"message":"Pass paused","code":"zoo_pass_paused"}}\n\n'),
+		)
+		const handler = new ZooPassHandler({ zooSessionToken: "session-token" })
+
+		await expect(collectStream(handler.createMessage("prompt", []))).rejects.toMatchObject({
+			code: "zoo_pass_paused",
+		})
+		expect(showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+			"common:zooAuth.errors.zoo_pass_paused",
+			"common:zooAuth.buttons.open_zoo_pass",
+		)
+		expect(vscode.env.openExternal).not.toHaveBeenCalled()
+	})
+
+	it("uses the current session when handling a 401 from a Pass stream", async () => {
+		getZooGatewayModels.mockResolvedValue({})
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			Response.json({ error: { message: "Expired" } }, { status: 401 }),
+		)
+		vi.mocked(clearZooCodeToken).mockResolvedValueOnce(true)
+		const handler = new ZooPassHandler({ zooSessionToken: "profile-token" })
+		resolveSession.mockReturnValue("sent-token")
+
+		await expect(collectStream(handler.createMessage("prompt", []))).rejects.toThrow()
+		expect(clearZooCodeToken).toHaveBeenCalledExactlyOnceWith("sent-token", "profile-token")
+	})
+
+	it("reads the configured model metadata from the current session", async () => {
+		const previousModel = "vendor/previous-model"
+		const currentInfo = { contextWindow: 400_000, supportsPromptCache: false }
+		const info = { contextWindow: 300_000, supportsPromptCache: false }
+		const handler = new ZooPassHandler({
+			zooSessionToken: "old-token",
+			zooPassModelId: previousModel,
+		})
+		getZooGatewayModels
+			.mockImplementationOnce(async () => {
+				resolveSession.mockReturnValue("new-token")
+				return { [previousModel]: info }
+			})
+			.mockResolvedValueOnce({ [previousModel]: currentInfo })
+
+		await expect(handler.fetchModel()).resolves.toEqual({ id: previousModel, info: currentInfo })
+		expect(getZooGatewayModels).toHaveBeenCalledTimes(2)
+	})
+
+	it("keeps a rotated managed session away from an existing custom Gateway origin", async () => {
+		getZooGatewayModels.mockResolvedValue({})
+		const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ choices: [] }))
+		const baseUrl = "https://custom.example/api/gateway/v1"
+		const handler = new ZooGatewayHandler({ zooSessionToken: "old-session", zooGatewayBaseUrl: baseUrl })
+		resolveSession.mockReturnValue("new-session")
+
+		await expect(collectStream(handler.createMessage("prompt", []))).rejects.toThrow("The Zoo session changed")
+		await expect(handler.completePrompt("prompt")).rejects.toThrow("The Zoo session changed")
+		await expect(
+			handler.fetchModels({
+				provider: providerIdentifiers.zooGateway,
+				baseUrl,
+				apiKey: "new-session",
+			}),
+		).rejects.toThrow("The Zoo session changed")
+		expect(getZooGatewayModels).not.toHaveBeenCalled()
+		expect(fetch).not.toHaveBeenCalled()
+	})
+
+	it("keeps the configured Pass model for a single completion when absent from the catalog", async () => {
+		const configured = "vendor/configured"
+		const handlerOptions = { zooSessionToken: "session-token", zooPassModelId: configured }
+		getZooGatewayModels.mockResolvedValue({
+			"vendor/available": { contextWindow: 300_000, supportsPromptCache: false },
+		})
+		const fetch = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValue(Response.json({ choices: [{ message: { content: "answer" } }] }))
+		const handler = new ZooPassHandler(handlerOptions)
+
+		await expect(handler.completePrompt("prompt")).resolves.toBe("answer")
+		expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({ model: configured })
+	})
+
+	it("keeps the configured Pass model for a stream when absent from the catalog", async () => {
+		const preferred = "vendor/configured"
+		const fallback = "vendor/available"
+		getZooGatewayModels.mockResolvedValue({ [fallback]: { contextWindow: 300_000, supportsPromptCache: false } })
+		const fetch = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () =>
+				sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n'),
+			)
+		const handler = new ZooPassHandler({ zooSessionToken: "session-token", zooPassModelId: preferred })
+		await expect(collectStream(handler.createMessage("prompt", []))).resolves.toEqual([
+			{ type: "text", text: "answer" },
+		])
+		expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({ model: preferred })
+	})
+
+	it("falls back to the Zoo Pass default model", () => {
+		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
+
+		expect(handler.getModel().id).toBe(zooPassDefaultModelId)
+	})
+
+	it("lists models from the Zoo Pass endpoint with the signed-in session", async () => {
+		const models = { [zooPassDefaultModelId]: { maxTokens: 8192, contextWindow: 200000 } }
+		getZooGatewayModels.mockResolvedValue(models)
+		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
+
+		await expect(
+			handler.fetchModels({ provider: providerIdentifiers.zooPass, apiKey: "zoo_ext_test_token" }),
+		).resolves.toBe(models)
+		expect(getZooGatewayModels).toHaveBeenCalledWith(
+			{
+				zooSessionToken: "zoo_ext_test_token",
+				zooGatewayBaseUrl: "https://zoo.example/api/zoo-pass/v1",
+			},
+			"Zoo Pass",
+		)
+	})
+
+	it("refuses to send a prompt without a Zoo Code session", async () => {
+		const handler = new ZooPassHandler({})
+
+		await expect(handler.completePrompt("prompt")).rejects.toThrow(
+			"Zoo Pass requires authentication. Please sign in to Zoo Code first.",
+		)
+	})
+})
+
+describe("classifyGatewayApiError for Zoo Pass", () => {
+	it.each(["zoo_pass_required", "zoo_pass_payment_failed", "zoo_pass_paused"])("routes %s to Zoo Pass", (code) => {
+		const status = code === "zoo_pass_paused" ? 403 : 402
+		expect(classifyGatewayApiError({ status, code })).toEqual({ kind: "zoo_pass", code })
+	})
+
+	it("keeps the credits prompt for other 402s", () => {
+		expect(classifyGatewayApiError({ status: 402, code: "insufficient_credits" })).toEqual({
+			kind: "add_credits",
+			budgetExceeded: false,
+		})
+	})
+})

@@ -10,6 +10,59 @@ import { setAbortLatch } from "../../../test-utils/run-state"
 // The streaming-loop drive below never asserts on environment details; the
 // real collector reaches into the VS Code window API, which this file's
 // lightweight task stub does not model.
+// Narrow test: this file exercises one `Task.ask` behavior through an
+// `Object.create(Task.prototype)` double, so the heavy dependency subtrees
+// that only the full constructor path touches are stubbed out to cut their
+// import cost. Factories keep the real modules from executing.
+vi.mock("../../../api", () => ({
+	buildApiHandler: vi.fn(() => ({
+		getModel: () => ({ info: {}, id: "test-model" }),
+	})),
+}))
+vi.mock("../../../api/providers/zoo-gateway", () => ({
+	isZooPassSubscriptionError: vi.fn(() => false),
+	ZOO_GATEWAY_SERVICE: {},
+	toGatewayStreamError: vi.fn((raw: unknown) => new Error(String(raw))),
+	classifyGatewayApiError: vi.fn(),
+	ZooGatewayHandler: vi.fn(),
+}))
+vi.mock("../../prompts/system", () => ({
+	getPromptComponent: vi.fn(),
+	SYSTEM_PROMPT: vi.fn(async () => ""),
+}))
+vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
+	CodeIndexManagerRegistry: {
+		getOrCreate: vi.fn(),
+	},
+}))
+vi.mock("../../../integrations/terminal/TerminalRegistry", () => ({
+	TerminalRegistry: {
+		releaseTerminalsForTask: vi.fn(),
+	},
+}))
+vi.mock("../../../integrations/misc/extract-text", () => ({
+	getSupportedBinaryFormats: vi.fn(() => [] as string[]),
+	extractTextFromFileWithMetadata: vi.fn(),
+	extractTextFromFile: vi.fn(),
+	extractTextFromBuffer: vi.fn(),
+	addLineNumbers: vi.fn(),
+	everyLineHasLineNumbers: vi.fn(),
+	stripLineNumbers: vi.fn(),
+	truncateOutput: vi.fn(),
+	applyRunLengthEncoding: vi.fn(),
+	processCarriageReturns: vi.fn(),
+	processBackspaces: vi.fn(),
+}))
+vi.mock("../../../services/mcp/McpServerManager", () => ({
+	McpServerManager: {
+		getInstance: vi.fn(async () => undefined),
+	},
+}))
+vi.mock("../../mentions/processUserContentMentions", () => ({
+	wrapUserMessage: vi.fn((segments: unknown) => segments),
+	expandUserMentions: vi.fn(async () => undefined),
+}))
+
 vi.mock("../../environment/getEnvironmentDetails", () => ({
 	getEnvironmentDetails: vi.fn().mockResolvedValue(""),
 }))
