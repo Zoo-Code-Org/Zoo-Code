@@ -562,7 +562,7 @@ The existing history queue now has this shared scope; there is no second queue o
 
 An admitted operation calls private bodies for nested installation. It does not enqueue again.
 Parent-only updates can retain their parent lock if they never wait for admission.
-The cancel tail enters admission after releasing its parent lock.
+Cancellation restoration enters admission after releasing its parent lock. It checks the exact cancelled Task instance there.
 The order is admission, parent transition, then leaf owners. No parent holder can wait for admission.
 Queued publications reject a disposed provider. Delegation checks the current parent instance before removal.
 Parent return rejects when its completing child is no longer current or runnable.
@@ -570,34 +570,39 @@ Existing lifecycle reducers retain the persisted transition checks. Failed-histo
 
 Reset can wait for earlier admitted I/O; no new deadline is added.
 Once reset finishes, an earlier admitted start cannot publish a task with the cleared credentials.
-Reset releases admission before an error message waits for user input. Required auth cleanup stays ordered.
+Reset clears tasks and cached mode mappings in all views sharing its context, then refreshes their state.
+It releases admission before an error message waits for user input. Required auth cleanup stays ordered.
 Another window can retain an already loaded task. Reset does not revoke its loaded credentials.
 Later starts use reset state or explicitly supplied settings.
 Inactive Zoo sign-in stays outside both admission and active-settings mutation queues.
 
 The provider name and settings are captured together before asynchronous state reads.
-The task retains that pair through handoff. Organization policy is read again before construction.
+Named starts compare live settings after the asynchronous state read and before eviction.
+The task retains its checked pair through handoff. Organization policy is read again before construction.
 
 ### Model and source evidence
 
 `TaskAdmission` owns publication, reset and admission/parent lock order. Its base has 1477 states;
-all six fault configurations fail. Its lock case has two actors and one parent owner.
+all seven fault configurations fail. Its lock case has two actors and one parent owner.
 It does not prove scheduler progress, general deadlock freedom, history deletion versus restore,
 or peer-window task cancellation. Disposal uses the drain contract; disposal-specific outcomes are a model gap.
 `ApiConfiguration` owns selection and command policy. Deriving its input domain from existing sets
-preserves all 282 states and all 35 fault failures. Storage outcomes remain oracles in these models.
+preserves all 282 states and all 36 fault failures. Storage outcomes remain oracles in these models.
 The model results do not prove source correctness.
 
-| Requirement                                                                   | `ClineProvider.spec.ts` regression                                |
-| ----------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Start before reset, peer reset, another start, delegation, return or disposal | `orders a pending start before a later %s`                        |
-| Cancellation during delegate flush                                            | `rejects delegation when the parent is cancelled during flush`    |
-| Name/settings coherence                                                       | `captures an unnamed profile before custom-mode I/O`              |
-| Fresh organization policy                                                     | `uses the updated organization policy after handoff`              |
-| Valid and invalid modes before writes                                         | `validates custom modes before handoff`                           |
-| Successful return, rollback and stale return through real installation bodies | `installs delegated history without queue reentry (%s)`           |
-| Return holding the parent owner while a new start arrives                     | The `return` row parks history I/O and checks the following start |
-| Error notification after admission release                                    | `releases reset admission before a pending cleanup error message` |
+| Requirement                                                                   | `ClineProvider.spec.ts` regression                                                                  |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Start before reset, peer reset, another start, delegation, return or disposal | `orders a pending start before a later %s`                                                          |
+| Conditional cancellation restoration                                          | `checks cancellation ownership inside admission (%s)`, unchanged, replacement and same-ID instances |
+| Live named credentials                                                        | `checks live named credentials after custom-mode I/O (changed: %s)`                                 |
+| Reset context scope                                                           | `resets all task views in its context and preserves another context`                                |
+| Cancellation during delegate flush                                            | `rejects delegation when the parent is cancelled during flush`                                      |
+| Name/settings coherence                                                       | `captures an unnamed profile before custom-mode I/O`                                                |
+| Fresh organization policy                                                     | `uses the updated organization policy after handoff`                                                |
+| Valid and invalid modes before writes                                         | `validates custom modes before handoff`                                                             |
+| Successful return, rollback and stale return through real installation bodies | `installs delegated history without queue reentry (%s)`                                             |
+| Return holding the parent owner while a new start arrives                     | The `return` row parks history I/O and checks the following start                                   |
+| Error notification after admission release                                    | `releases reset admission before a pending cleanup error message`                                   |
 
 The earlier primitive lock probe is counterexample evidence only. Public regressions check the source boundary.
 Run `pnpm lifecycle:model-check` for this ordering change. The shared lifecycle reducers do not change.

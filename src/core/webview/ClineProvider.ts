@@ -3837,12 +3837,18 @@ export class ClineProvider
 		} catch (error) {
 			cleanupError ??= new ProviderSettingsResetCleanupError(error)
 		}
-		// Cached choices point at profiles that no longer exist; re-read the reset mapping.
-		this.localModeConfigIds.clear()
-		this.captureInitialModeConfigIds()
+		const providers = ClineProvider.getAllInstances().filter(
+			(provider) => provider.contextProxy === this.contextProxy,
+		)
+		for (const provider of providers) {
+			provider.localModeConfigIds.clear()
+			provider.captureInitialModeConfigIds()
+		}
 		await this.customModesManager.resetCustomModes()
-		await this.removeClineFromStack()
-		await this.postStateToWebview()
+		for (const provider of providers) {
+			while (provider.getCurrentTask()) await provider.removeClineFromStack()
+		}
+		await Promise.all(providers.map((provider) => provider.postStateToWebview()))
 		await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
 		return cleanupError
 	}
@@ -4406,11 +4412,14 @@ export class ClineProvider
 		}
 
 		const { apiConfiguration, organizationAllowList, currentApiConfigName } = await this.getState()
+		const liveProviderSettings = requestedProfile ? this.contextProxy.getProviderSettings() : undefined
+		if (liveProviderSettings) liveProviderSettings.apiProvider ??= providerIdentifiers.anthropic
 		if (
 			requestedProfile &&
 			(requestedProfile.name !== configuration.currentApiConfigName ||
 				this.contextProxy.getValue("currentApiConfigName") !== configuration.currentApiConfigName ||
-				!deepEqual(apiConfiguration, requestedProfile.settings))
+				!deepEqual(apiConfiguration, requestedProfile.settings) ||
+				!deepEqual(liveProviderSettings, requestedProfile.settings))
 		) {
 			throw new Error(
 				"Task was not created because the profile changed during task setup. Select a profile and try again.",
@@ -4562,9 +4571,6 @@ export class ClineProvider
 		// Mark this as a user-initiated cancellation so provider-only rehydration can occur
 		task.setAbortReason("user_cancelled")
 
-		// Capture the current instance to detect if rehydrate already occurred elsewhere
-		const originalInstanceId = task.instanceId
-
 		// Immediately cancel the underlying HTTP request if one is in progress
 		// This ensures the stream fails quickly rather than waiting for network timeout
 		task.cancelCurrentRequest()
@@ -4598,25 +4604,7 @@ export class ClineProvider
 		// before we persist "interrupted", so our write is always the last one.
 		await abortPromise.catch(() => {})
 
-		// Defensive safeguard: if current instance already changed, skip rehydrate
-		const current = this.getCurrentTask()
-		if (current && current.instanceId !== originalInstanceId) {
-			this.log(
-				`[cancelTask] Skipping rehydrate: current instance ${current.instanceId} != original ${originalInstanceId}`,
-			)
-			return
-		}
-
-		// Final race check before rehydrate to avoid duplicate rehydration
-		{
-			const currentAfterCheck = this.getCurrentTask()
-			if (currentAfterCheck && currentAfterCheck.instanceId !== originalInstanceId) {
-				this.log(
-					`[cancelTask] Skipping rehydrate after final check: current instance ${currentAfterCheck.instanceId} != original ${originalInstanceId}`,
-				)
-				return
-			}
-		}
+		if (this.getCurrentTask() !== task) return
 
 		if (!historyItem) {
 			return
@@ -4683,8 +4671,14 @@ export class ClineProvider
 			}
 		}
 
-		// Clears task again, so we need to abortTask manually above.
-		await this.createTaskWithHistoryItem({ ...historyItem, rootTask, parentTask })
+		const cancelledHistory = { ...historyItem, rootTask, parentTask }
+		await ClineProvider.prototype.enqueueTaskTransition.call<ClineProvider, [() => Promise<void>], Promise<void>>(
+			this,
+			async () => {
+				if (this.getCurrentTask() !== task) return
+				await this.createTaskWithHistoryItemUnlocked(cancelledHistory)
+			},
+		)
 	}
 
 	// Clear the current task without treating it as a subtask.

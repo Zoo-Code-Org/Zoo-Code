@@ -300,6 +300,7 @@ vi.mock("../../task/Task", () => ({
 		return {
 			api: undefined,
 			abortTask: vi.fn(),
+			run: vi.fn().mockResolvedValue(undefined),
 			dispose: vi.fn().mockResolvedValue(undefined),
 			handleWebviewAskResponse: vi.fn(),
 			clineMessages: [],
@@ -472,6 +473,7 @@ describe("ClineProvider", () => {
 			const task: any = {
 				api: undefined,
 				abortTask: vi.fn(),
+				run: vi.fn().mockResolvedValue(undefined),
 				dispose: vi.fn().mockResolvedValue(undefined),
 				handleWebviewAskResponse: vi.fn(),
 				clineMessages: [],
@@ -9836,8 +9838,8 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 								await expect(provider.createTask("after disposal")).rejects.toThrow("disposed")
 							} else if (next === "reset" || next === "peer-reset") {
 								expect(provider.contextProxy.getProviderSettings().apiKey).toBeUndefined()
-								if (next === "reset") expect(provider.getCurrentTask()).toBeUndefined()
-								else expect(peer?.getCurrentTask()).toBeUndefined()
+								expect(provider.getCurrentTask()).toBeUndefined()
+								if (peer) expect(peer.getCurrentTask()).toBeUndefined()
 							} else
 								expect(provider["taskRegistry"].getAll().map((task) => task.taskId)).toEqual([
 									"second-start",
@@ -9852,6 +9854,166 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					}
 				},
 			)
+
+			it.each([false, true])(
+				"checks live named credentials after custom-mode I/O (changed: %s)",
+				async (changed) => {
+					const { task } = await setupIncumbent()
+					let release = () => {}
+					let entered = () => {}
+					const blocked = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					const select = provider.activateProviderProfile.bind(provider)
+					vi.spyOn(provider, "activateProviderProfile").mockImplementation(async (...args) => {
+						await select(...args)
+						vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+							entered()
+							await blocked
+							return []
+						})
+					})
+					const evict = vi.spyOn(provider, "evictCurrentTask")
+					const creating = provider.createTask(
+						"named",
+						undefined,
+						undefined,
+						{ startTask: false },
+						{ currentApiConfigName: "selected" },
+					)
+					try {
+						await started
+						if (changed)
+							await replaceProviderSettings(
+								provider.contextProxy,
+								{ ...provider.contextProxy.getProviderSettings(), apiKey: "newer-key" },
+								"selected",
+							)
+						release()
+						if (changed) {
+							await expect(creating).rejects.toThrow("profile changed during task setup")
+							expect(evict).not.toHaveBeenCalled()
+							expect(provider.getCurrentTask()).toBe(task)
+						} else {
+							const replacement = await creating
+							expect(provider.getCurrentTask()).toBe(replacement)
+							expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration.apiKey).toBe("selected-key")
+						}
+					} finally {
+						release()
+						await Promise.allSettled([creating])
+					}
+				},
+			)
+
+			it.each(["unchanged", "replacement", "same-id"] as const)(
+				"checks cancellation ownership inside admission (%s)",
+				async (outcome) => {
+					const { task } = await setupIncumbent()
+					Object.assign(task, {
+						instanceId: "cancel-original",
+						setAbortReason: vi.fn(),
+						cancelCurrentRequest: vi.fn(),
+						requestAbandon: vi.fn(),
+						abortTask: vi.fn().mockResolvedValue(undefined),
+					})
+					await vi.waitFor(() => expect(provider["taskHistoryStoreInitialized"]).toBe(true))
+					provider.taskHistoryStore["cache"].set(task.taskId, {
+						id: task.taskId,
+						number: 1,
+						ts: 1,
+						task: "original",
+						tokensIn: 0,
+						tokensOut: 0,
+						totalCost: 0,
+					})
+					let release = () => {}
+					let entered = () => {}
+					const blocked = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					if (outcome !== "unchanged")
+						vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+							entered()
+							await blocked
+							return []
+						})
+					const creating =
+						outcome === "unchanged"
+							? undefined
+							: provider.createTask("replacement", undefined, undefined, {
+									taskId: outcome === "same-id" ? task.taskId : "cancel-replacement",
+									startTask: false,
+								})
+					if (creating) await started
+					const admission = vi.spyOn(ClineProvider["taskAdmissions"], "set")
+					const cancelling = provider.cancelTask()
+					try {
+						await vi.waitFor(() => expect(admission).toHaveBeenCalled())
+						expect(task.abortTask).toHaveBeenCalled()
+						release()
+						const replacement = await creating
+						await cancelling
+						if (replacement) expect(provider.getCurrentTask()).toBe(replacement)
+						else {
+							expect(provider.getCurrentTask()?.taskId).toBe(task.taskId)
+							expect(provider.getCurrentTask()).not.toBe(task)
+						}
+					} finally {
+						release()
+						await Promise.allSettled([creating, cancelling])
+						admission.mockRestore()
+					}
+				},
+			)
+
+			it("resets all task views in its context and preserves another context", async () => {
+				await setupIncumbent()
+				const { CloudService } = await import("@roo-code/cloud")
+				vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
+				const peer = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					provider.contextProxy,
+					new WebviewFocusTracker(),
+				)
+				const foreignContext = { ...mockContext, globalStorageUri: makeUri("/test/other-context") }
+				const foreignProxy = new ContextProxy(foreignContext)
+				await foreignProxy.initialize()
+				const foreign = new ClineProvider(
+					foreignContext,
+					mockOutputChannel,
+					"editor",
+					foreignProxy,
+					new WebviewFocusTracker(),
+				)
+				vi.spyOn(peer, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(foreign, "postStateToWebview").mockResolvedValue(undefined)
+				try {
+					await peer.createTask("peer", undefined, undefined, { taskId: "peer-loaded", startTask: false })
+					const foreignTask = await foreign.createTask("foreign", undefined, undefined, {
+						taskId: "foreign-loaded",
+						startTask: false,
+					})
+					vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(
+						t("common:answers.yes") as never,
+					)
+					await provider.resetState()
+					expect(provider.getCurrentTask()).toBeUndefined()
+					expect(peer.getCurrentTask()).toBeUndefined()
+					expect(foreign.getCurrentTask()).toBe(foreignTask)
+				} finally {
+					await peer.dispose()
+					await foreign.dispose()
+				}
+			})
 
 			it("releases reset admission before a pending cleanup error message", async () => {
 				await setupIncumbent()

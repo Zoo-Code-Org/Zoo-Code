@@ -143,6 +143,8 @@ The API adapter leaves that handoff to the common path. Direct profile selection
 
 Task publication and reset share the [task admission contract](./task-lifecycle-target-architecture.md#task-admission-contract-3112).
 All publication entries use shared-context admission before parent locks. Nested installations call private bodies.
+Reset clears task views sharing that context. Cancellation restoration checks the exact Task instance after admission.
+Named starts compare live provider settings after asynchronous state reads and before eviction.
 
 Task setup is not one transaction across profile storage, extension state and VS Code settings.
 All non-provider settings and custom-mode writes follow successful eviction.
@@ -206,7 +208,7 @@ A lease alone cannot stop a paused writer after lock loss. Treat this as a platf
 
 ## Validation record
 
-The #3112 simplification retains API resolution, recovery permission and reset ordering. ApiConfiguration passes in 282 states with 35 fault configurations, ProviderRecovery in 152 with five, and ProviderReset in 108 with 11. All 51 fault configurations fail as expected. ActiveProviderStorage passes in 336 states and ProviderRevision in 1011; all nine of their fault configurations fail. These bounded models do not prove the complete caller system. The named-cleanup regression rejects removal of the manager operation fence.
+The earlier #3112 gate retained API resolution, recovery permission and reset ordering. ApiConfiguration passed in 282 states with 35 fault configurations, ProviderRecovery in 152 with five, and ProviderReset in 108 with 11. All 51 fault configurations failed as expected in that gate. ActiveProviderStorage passes in 336 states and ProviderRevision in 1011; all nine of their fault configurations fail. These bounded models do not prove the complete caller system. The named-cleanup regression rejects removal of the manager operation fence.
 
 Snapshot: TLC passes in 336 states. Publication, mixed-credential, partial-named-save and unavailable-write faults fail in 7, 40, 11 and 12 states. Schema-invalid and invalid-lease faults fail in 13 and 5 states. The recovery model passes in 152 states in the combined candidate (72 in #3094). The namespace model passes in 992 states. All fault configs fail. These bounded results check the models only.
 The CI repair passes the full core coverage lane (6,277 tests) and services coverage lane (6,805 tests). The schema-invalid write and restore tests also pass at their PR layer. Individual PR-prefix regressions pass.
