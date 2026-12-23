@@ -11,6 +11,10 @@ declare module "exceljs" {
 }
 
 const ROW_LIMIT = 50000
+// Bound both the sparse column spans ExcelJS scans and the text we retain across sheets.
+const CELL_LIMIT = 250_000
+const TEXT_LIMIT = 1024 * 1024
+const WORKBOOK_TRUNCATED = "[... workbook text truncated ...]"
 
 function formatCellValue(cell: ExcelJS.Cell): string {
 	const value = cell.value
@@ -59,40 +63,95 @@ export async function extractTextFromXLSX(source: Buffer): Promise<string> {
 
 export function formatWorkbook(workbook: ExcelJS.Workbook): string {
 	let excelText = ""
+	let remainingCells = CELL_LIMIT
+	const workbookLimitReached = Symbol()
+	// Keep room for the truncation notice inside the text limit.
+	const textLimit = TEXT_LIMIT - WORKBOOK_TRUNCATED.length - 1
 
-	workbook.eachSheet((worksheet, _sheetId) => {
-		if (worksheet.state === "hidden" || worksheet.state === "veryHidden") {
-			return
+	const append = (text: string) => {
+		if (text.length > textLimit - excelText.length) {
+			throw workbookLimitReached
 		}
+		excelText += text
+	}
 
-		excelText += `--- Sheet: ${worksheet.name} ---\n`
-
-		worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-			if (rowNumber > ROW_LIMIT) {
-				excelText += `[... truncated at row ${rowNumber} ...]\n`
-				return false
+	try {
+		for (const worksheet of workbook.worksheets) {
+			if (worksheet.state === "hidden" || worksheet.state === "veryHidden") {
+				continue
 			}
 
-			const rowTexts: string[] = []
-			let hasContent = false
+			append(`--- Sheet: ${worksheet.name} ---\n`)
 
-			row.eachCell({ includeEmpty: true }, (cell, _colNumber) => {
-				const cellText = formatCellValue(cell)
-				if (cellText.trim()) {
-					hasContent = true
+			// findRow skips gaps without creating them. eachRow filters styled blank
+			// rows through hasValues before the cell budget can count them.
+			for (let rowNumber = 1; rowNumber <= Math.min(worksheet.rowCount, ROW_LIMIT); rowNumber++) {
+				const row = worksheet.findRow(rowNumber)
+				if (!row) {
+					continue
 				}
-				rowTexts.push(cellText)
-			})
 
-			if (hasContent) {
-				excelText += rowTexts.join("\t") + "\n"
+				remainingCells -= row.cellCount
+				if (remainingCells < 0) {
+					throw workbookLimitReached
+				}
+
+				const remainingText = textLimit - excelText.length
+				let rowText = ""
+				let previousColumn = 1
+				let hasContent = false
+				let draftTooLong = false
+				row.eachCell((cell, column) => {
+					const cellText = formatCellValue(cell)
+					const gap = column - previousColumn
+					if (!draftTooLong) {
+						if (gap + cellText.length > remainingText - rowText.length) {
+							draftTooLong = true
+						} else {
+							rowText += "\t".repeat(gap) + cellText
+						}
+					}
+					previousColumn = column
+					hasContent ||= cellText.trim().length > 0
+				})
+
+				if (hasContent) {
+					if (draftTooLong) throw workbookLimitReached
+					// Keep trailing empty fields if the row already has cells in those columns.
+					const trailing = row.cellCount - previousColumn
+					if (trailing + 1 > remainingText - rowText.length) {
+						throw workbookLimitReached
+					}
+					append(rowText + "\t".repeat(trailing) + "\n")
+				}
 			}
 
-			return true
-		})
+			if (worksheet.rowCount > ROW_LIMIT) {
+				// ExcelJS eachRow skips styled blank rows. Its sparse row array lets us
+				// charge only materialized tail rows without probing every row number.
+				const rows = (worksheet as ExcelJS.Worksheet & { _rows: Array<ExcelJS.Row | undefined> })._rows
+				for (const key of Object.keys(rows)) {
+					const rowNumber = Number(key) + 1
+					if (rowNumber <= ROW_LIMIT) continue
+					const row = rows[Number(key)]
+					if (!row) continue
+					remainingCells -= row.cellCount
+					if (remainingCells < 0) throw workbookLimitReached
+					if (row.hasValues) {
+						append(`[... truncated at row ${rowNumber} ...]\n`)
+						break
+					}
+				}
+			}
 
-		excelText += "\n"
-	})
+			append("\n")
+		}
+	} catch (error) {
+		if (error !== workbookLimitReached) {
+			throw error
+		}
+		return excelText + WORKBOOK_TRUNCATED
+	}
 
 	return excelText.trim()
 }

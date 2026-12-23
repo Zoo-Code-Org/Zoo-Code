@@ -14,15 +14,23 @@ import {
 // Bound model discovery so a network stall can't hang provider initialization paths.
 const MODEL_DISCOVERY_TIMEOUT_MS = 15_000
 
+export function getConfiguredZooServiceBaseUrl(apiPath = "/api/gateway/v1"): string {
+	return `${getZooCodeBaseUrl().replace(/\/+$/, "")}${apiPath}`
+}
+
 /**
  * getZooGatewayModels
  *
  * Fetches models from the Zoo Gateway API. Requires authentication via the zoo_ext_ token.
  */
 
-export async function getZooGatewayModels(options?: ApiHandlerOptions): Promise<Record<string, ModelInfo>> {
+export async function getZooGatewayModels(
+	options?: ApiHandlerOptions,
+	serviceName = "Zoo Gateway",
+	apiPath = "/api/gateway/v1",
+): Promise<Record<string, ModelInfo>> {
 	const models: Record<string, ModelInfo> = {}
-	const baseURL = options?.zooGatewayBaseUrl ?? `${getZooCodeBaseUrl()}/api/gateway/v1`
+	const baseURL = getConfiguredZooServiceBaseUrl(apiPath)
 
 	const sessionToken = resolveZooGatewaySessionToken(options?.zooSessionToken)
 	if (!sessionToken) {
@@ -37,11 +45,12 @@ export async function getZooGatewayModels(options?: ApiHandlerOptions): Promise<
 		const response = await axios.get(`${baseURL}/models`, {
 			headers,
 			timeout: MODEL_DISCOVERY_TIMEOUT_MS,
+			maxRedirects: 0,
 		})
 		const result = vercelAiGatewayModelsResponseSchema.safeParse(response.data)
 
 		if (!result.success) {
-			console.error(`Zoo Gateway models response is invalid ${JSON.stringify(result.error.format())}`)
+			console.error(`${serviceName} models response is invalid ${JSON.stringify(result.error.format())}`)
 			return models
 		}
 
@@ -66,7 +75,7 @@ export async function getZooGatewayModels(options?: ApiHandlerOptions): Promise<
 			response?: { status?: number; statusText?: string }
 		}
 		console.error(
-			`Error fetching Zoo Gateway models: name=${err.name ?? "Error"} code=${err.code ?? "unknown"} status=${err.response?.status ?? "unknown"} ${err.response?.statusText ?? ""} message=${err.message ?? "unknown error"}`,
+			`Error fetching ${serviceName} models: name=${err.name ?? "Error"} code=${err.code ?? "unknown"} status=${err.response?.status ?? "unknown"} ${err.response?.statusText ?? ""} message=${err.message ?? "unknown error"}`,
 		)
 	}
 

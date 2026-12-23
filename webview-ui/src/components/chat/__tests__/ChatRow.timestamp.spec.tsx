@@ -59,6 +59,13 @@ vi.mock("@src/components/ui/hooks/useSelectedModel", () => ({
 	useSelectedModel: () => ({ info: { supportsImages: true } }),
 }))
 
+// Narrow test: only timestamps are asserted, so MarkdownBlock's heavy
+// markdown pipeline (react-markdown, katex, shiki, mermaid) is stubbed with a
+// plain-text stand-in. The full rendering tests live in ChatView.spec.tsx.
+vi.mock("../../common/MarkdownBlock", () => ({
+	default: ({ markdown }: { markdown?: string }) => <div data-testid="stub-markdown">{markdown}</div>,
+}))
+
 const renderRow = (message: ClineMessage, isStreaming = false) =>
 	render(
 		<ChatRowContent
