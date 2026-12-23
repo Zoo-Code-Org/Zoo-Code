@@ -192,9 +192,7 @@ export function isToolAllowedForMode(
 			if (tool === "apply_patch" && typeof toolParams?.patch === "string") {
 				// Authorize the same hunks that execution will use.
 				const { hunks } = parsePatch(toolParams.patch)
-				const patchFilePaths = hunks.flatMap((hunk) =>
-					hunk.type === "UpdateFile" && hunk.movePath ? [hunk.path, hunk.movePath] : [hunk.path],
-				)
+				const patchFilePaths = hunks.map((hunk) => hunk.path)
 				for (const patchFilePath of patchFilePaths) {
 					if (
 						!doesFileMatchRegex(path.normalize(patchFilePath).split(path.sep).join("/"), options.fileRegex)

@@ -307,21 +307,13 @@ describe("isToolAllowedForMode", () => {
 			).toThrow(/\\.md\$/)
 		})
 
-		it("checks mode restrictions for both paths in a patch move", () => {
-			const canMove = (destination: string) => {
-				const patch = `*** Begin Patch\n*** Update File: old.md\n*** Move to: ${destination}\n@@\n-old\n+new\n*** End Patch`
-				return isToolAllowedForMode(
+		it("rejects a patch move before mode restrictions", () => {
+			const patch = "*** Begin Patch\n*** Update File: old.md\n*** Move to: new.md\n@@\n-old\n+new\n*** End Patch"
+			expect(() =>
+				isToolAllowedForMode("apply_patch", "markdown-editor", customModes, undefined, { patch }, undefined, [
 					"apply_patch",
-					"markdown-editor",
-					customModes,
-					undefined,
-					{ patch },
-					undefined,
-					["apply_patch"],
-				)
-			}
-			expect(canMove("new.md")).toBe(true)
-			expect(() => canMove("new.txt")).toThrow(FileRestrictionError)
+				]),
+			).toThrow("Move to is not supported")
 		})
 
 		it("applies restrictions to search_replace (custom tool)", () => {

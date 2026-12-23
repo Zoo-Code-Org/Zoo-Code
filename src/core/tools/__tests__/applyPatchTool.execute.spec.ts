@@ -8,10 +8,7 @@ import { fileExistsAtPath } from "../../../utils/fs"
 import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
 import type { Task } from "../../task/Task"
 import { ApplyPatchTool } from "../ApplyPatchTool"
-import { checkAutoApproval } from "../../auto-approval"
-import { baseState } from "../../auto-approval/__tests__/fixtures"
 import { EXPERIMENT_IDS } from "../../../shared/experiments"
-import type { ToolCallbacks } from "../BaseTool"
 
 vi.mock("fs/promises", () => ({
 	default: {
@@ -102,57 +99,54 @@ describe("ApplyPatchTool.execute", () => {
 		expect(mockTask.recordToolUsage).not.toHaveBeenCalled()
 		expect(mockTask.recordToolError).not.toHaveBeenCalled()
 	})
-	it.each([
-		{ direct: false, destination: "existing content\n", action: "Overwrite existing destination file." },
-		{ direct: true, destination: undefined, action: "Create destination file." },
-	])("requests approval for both move paths (direct: $direct)", async ({ direct, destination, action }) => {
-		vi.mocked(fs.readFile).mockResolvedValueOnce("original file content\n")
-		if (destination === undefined) {
-			vi.mocked(fs.readFile).mockRejectedValueOnce(Object.assign(new Error("Missing file"), { code: "ENOENT" }))
-		} else {
-			vi.mocked(fs.readFile).mockResolvedValueOnce(destination)
-		}
+	it("rejects Move to before reading or changing files", async () => {
+		const patch =
+			"*** Begin Patch\n*** Update File: old.md\n*** Move to: new.md\n@@\n-original file content\n+updated\n*** End Patch"
+		await tool.execute({ patch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "move-tool-call",
+		})
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("Move to is not supported"))
+		expect(fs.readFile).not.toHaveBeenCalled()
+		expect(fs.writeFile).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(mockAskApproval).not.toHaveBeenCalled()
+	})
 
-		const diffViewProvider = { reset: vi.fn(), saveDirectly: vi.fn() }
-		// Only task members used before writing are present in this fixture.
+	it("still approves and writes an ordinary update", async () => {
+		const diffViewProvider = {
+			reset: vi.fn(),
+			saveDirectly: vi.fn(),
+			pushToolWriteResult: vi.fn().mockResolvedValue("saved"),
+		}
 		const task = {
 			...mockTask,
 			diffViewProvider,
 			providerRef: {
 				deref: () => ({
-					getState: async () => ({ experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: direct } }),
+					getState: async () => ({
+						diagnosticsEnabled: false,
+						writeDelayMs: 0,
+						experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true },
+					}),
 				}),
 			},
+			fileContextTracker: { trackFileContext: vi.fn() },
 		} as unknown as Task
-		const askApproval = vi.fn<ToolCallbacks["askApproval"]>(async (ask, text, _, isProtected, context) => {
-			const input = { ask, text, cwd: task.cwd, isProtected, fileTargets: context?.fileTargets }
-			const state = { ...baseState, allowedWriteFiles: ["old.md"] }
-			expect(await checkAutoApproval({ ...input, state })).toEqual({ decision: "ask" })
-			expect(
-				await checkAutoApproval({ ...input, state: { ...state, allowedWriteFiles: ["old.md", "new.md"] } }),
-			).toEqual({ decision: "approve" })
-			expect(JSON.parse(text ?? "{}")).toMatchObject({
-				batchDiffs: [
-					{ path: "old.md", content: expect.stringContaining("Delete source file.") },
-					{ path: "new.md", content: expect.stringContaining(action) },
-				],
-			})
-			return false
-		})
-		const patch =
-			"*** Begin Patch\n*** Update File: old.md\n*** Move to: new.md\n@@\n-original file content\n+updated\n*** End Patch"
+		const patch = "*** Begin Patch\n*** Update File: old.md\n@@\n-original file content\n+updated\n*** End Patch"
 
 		await tool.execute({ patch }, task, {
-			askApproval,
+			askApproval: mockAskApproval,
 			handleError: mockHandleError,
 			pushToolResult: mockPushToolResult,
-			toolCallId: "move-tool-call",
+			toolCallId: "update-tool-call",
 		})
 
-		expect(askApproval).toHaveBeenCalledOnce()
-		expect(mockHandleError).not.toHaveBeenCalled()
-		expect(fs.writeFile).not.toHaveBeenCalled()
-		expect(diffViewProvider.saveDirectly).not.toHaveBeenCalled()
+		expect(mockAskApproval).toHaveBeenCalledOnce()
+		expect(diffViewProvider.saveDirectly).toHaveBeenCalledWith("old.md", "updated\n", false, false, 0)
 		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(mockPushToolResult).toHaveBeenCalledWith("saved")
 	})
 })

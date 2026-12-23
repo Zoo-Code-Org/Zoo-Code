@@ -15,7 +15,6 @@ import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ToolUse } from "../../shared/tools"
 import { parsePatch, ParseError, processAllHunks } from "./apply-patch"
 import type { ApplyPatchFileChange } from "./apply-patch"
-import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 
 interface ApplyPatchParams {
 	patch: string
@@ -312,89 +311,13 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		const newContent = change.newContent || ""
 		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
 
-		const movePath = change.movePath
-		const moveTarget = movePath ? resolveApprovalFileTarget(task.cwd, movePath) : undefined
-		let moveApproval: ClineSayTool | undefined
-		if (movePath && moveTarget) {
-			if (moveTarget.absolutePath === absolutePath) {
-				pushToolResult(formatResponse.toolError("Move destination must differ from the source."))
-				return
-			}
-
-			// Validate destination path access permissions
-			const moveAccessAllowed = task.rooIgnoreController?.validateAccess(movePath)
-			if (!moveAccessAllowed) {
-				await task.say("rooignore_error", movePath)
-				pushToolResult(formatResponse.rooIgnoreError(movePath))
-				return
-			}
-
-			// Check if destination path is write-protected
-			const isMovePathWriteProtected = task.rooProtectedController?.isWriteProtected(movePath) || false
-			if (isMovePathWriteProtected) {
-				task.consecutiveMistakeCount++
-				task.recordToolError("apply_patch")
-				const errorMessage = `Cannot move file to write-protected path: ${movePath}`
-				await task.say("error", errorMessage)
-				pushToolResult(formatResponse.toolError(errorMessage))
-				return
-			}
-
-			// Check if destination path is outside workspace
-			if (moveTarget.isOutsideWorkspace) {
-				task.consecutiveMistakeCount++
-				task.recordToolError("apply_patch")
-				const errorMessage = `Cannot move file to path outside workspace: ${movePath}`
-				await task.say("error", errorMessage)
-				pushToolResult(formatResponse.toolError(errorMessage))
-				return
-			}
-
-			let destinationContent: string | undefined
-			try {
-				destinationContent = await fs.readFile(moveTarget.absolutePath, "utf8")
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-					throw error
-				}
-			}
-
-			const batchDiff = (filePath: string, before: string, after: string, action: string) => {
-				const diff = sanitizeUnifiedDiff(formatResponse.createPrettyPatch(filePath, before, after))
-				return {
-					path: getReadablePath(task.cwd, filePath),
-					key: filePath,
-					changeCount: 1,
-					content: `${action}\n${diff}`,
-					diffStats: computeDiffStats(diff) || undefined,
-				}
-			}
-
-			moveApproval = {
-				tool: "appliedDiff",
-				isOutsideWorkspace,
-				isProtected: isWriteProtected,
-				batchDiffs: [
-					batchDiff(relPath, originalContent, "", "Delete source file."),
-					batchDiff(
-						movePath,
-						destinationContent ?? "",
-						newContent,
-						destinationContent === undefined
-							? "Create destination file."
-							: "Overwrite existing destination file.",
-					),
-				],
-			}
-		}
-
 		// Initialize diff view
 		task.diffViewProvider.editType = "modify"
 		task.diffViewProvider.originalContent = originalContent
 
 		// Generate and validate diff
 		const diff = formatResponse.createPrettyPatch(relPath, originalContent, newContent)
-		if (!diff && !moveApproval) {
+		if (!diff) {
 			pushToolResult(`No changes needed for '${relPath}'`)
 			await task.diffViewProvider.reset()
 			return
@@ -429,22 +352,16 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		} satisfies ClineSayTool)
 
 		// Show diff view if focus disruption prevention is disabled
-		if (!isPreventFocusDisruptionEnabled && !moveApproval) {
+		if (!isPreventFocusDisruptionEnabled) {
 			await task.diffViewProvider.open(relPath)
 			await task.diffViewProvider.update(newContent, true)
 			task.diffViewProvider.scrollToFirstDiff()
 		}
 
-		const didApprove = await askApproval(
-			"tool",
-			moveApproval ? JSON.stringify(moveApproval) : completeMessage,
-			undefined,
-			isWriteProtected,
-			moveTarget ? { fileTargets: [{ absolutePath, isOutsideWorkspace }, moveTarget] } : undefined,
-		)
+		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
 
 		if (!didApprove) {
-			if (!isPreventFocusDisruptionEnabled && !moveApproval) {
+			if (!isPreventFocusDisruptionEnabled) {
 				await task.diffViewProvider.revertChanges()
 			}
 			pushToolResult("Changes were rejected by the user.")
@@ -452,39 +369,17 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			return
 		}
 
-		if (movePath && moveTarget) {
-			const moveAbsolutePath = moveTarget.absolutePath
-			// Save new content to the new path
-			if (isPreventFocusDisruptionEnabled) {
-				await task.diffViewProvider.saveDirectly(movePath, newContent, false, diagnosticsEnabled, writeDelayMs)
-			} else {
-				// Write to new path and delete old file
-				const parentDir = path.dirname(moveAbsolutePath)
-				await fs.mkdir(parentDir, { recursive: true })
-				await fs.writeFile(moveAbsolutePath, newContent, "utf8")
-			}
-
-			// Delete the source only after the destination has been written.
-			await fs.unlink(absolutePath)
-
-			await task.fileContextTracker.trackFileContext(movePath, "roo_edited" as RecordSource)
+		// Save changes to the same file
+		if (isPreventFocusDisruptionEnabled) {
+			await task.diffViewProvider.saveDirectly(relPath, newContent, false, diagnosticsEnabled, writeDelayMs)
 		} else {
-			// Save changes to the same file
-			if (isPreventFocusDisruptionEnabled) {
-				await task.diffViewProvider.saveDirectly(relPath, newContent, false, diagnosticsEnabled, writeDelayMs)
-			} else {
-				await task.diffViewProvider.saveChanges(diagnosticsEnabled, writeDelayMs)
-			}
-
-			await task.fileContextTracker.trackFileContext(relPath, "roo_edited" as RecordSource)
+			await task.diffViewProvider.saveChanges(diagnosticsEnabled, writeDelayMs)
 		}
+		await task.fileContextTracker.trackFileContext(relPath, "roo_edited" as RecordSource)
 
 		task.didEditFile = true
 
-		const message =
-			movePath && !isPreventFocusDisruptionEnabled
-				? `Successfully moved ${relPath} to ${movePath}`
-				: await task.diffViewProvider.pushToolWriteResult(task, task.cwd, false)
+		const message = await task.diffViewProvider.pushToolWriteResult(task, task.cwd, false)
 		pushToolResult(message)
 		await task.diffViewProvider.reset()
 		task.processQueuedMessages()
