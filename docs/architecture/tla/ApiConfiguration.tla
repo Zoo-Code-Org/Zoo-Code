@@ -43,6 +43,10 @@ EXTENDS TLC
    Base: 282 states; all 35 fault configurations fail as expected. *)
 (* Claude S1: gap 1. The permission oracle does not model list freshness.
    Real-validator accept/reject tests detect stale-list substitution and a deleted late check. *)
+(* CodeRabbit6472873769: added 2 admission outcomes and 2 lock-order checks in TaskAdmission.
+   Covered 1 invalid-mode rejection. Name/settings read coherence remains an oracle gap, checked by real owner tests. *)
+(* Simplification: derive the input domain from the existing kind sets. Keep every input and invariant.
+   Observed: unchanged 282 base states; all 35 faults fail. No new model finding. *)
 CONSTANT Fault
 VARIABLES incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase
 vars == <<incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase>>
@@ -55,7 +59,8 @@ TaskKinds == LaunchKinds \cup {"taskSelect", "taskMissing", "taskMissingValues",
 ImportKinds == {"import", "importBusy", "importFatal"}
 LatestTarget == [Target EXCEPT !.key = "new-target"]
 InitialSaved == [work |-> [Work EXCEPT !.key = "new-work"], target |-> Target]
-Init == /\ kind \in LaunchKinds \cup {"global", "same", "switch", "create", "repair", "missingLegacy", "import", "targetRace", "currentRace", "deletedTargetRace", "recreateTargetRace", "relabelRace", "namelessRace", "sameProviderChange", "taskSelect", "taskMissing", "taskMissingValues", "taskPolicyFailure", "importBusy", "importFatal"} /\ targetKey \in {"target-key", ""}
+Init == /\ kind \in TaskKinds \cup ResolutionKinds \cup ImportKinds \cup
+                     {"global", "same", "switch", "create", "repair", "missingLegacy", "sameProviderChange"} /\ targetKey \in {"target-key", ""}
         /\ rawName \in IF kind = "create" THEN {"absent", "hidden", "corrupt", "unreadable"} ELSE {"absent"}
         /\ targetBound \in IF kind \in {"switch", "import"} THEN BOOLEAN ELSE {TRUE}
         /\ (targetBound \/ targetKey = "")

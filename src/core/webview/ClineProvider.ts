@@ -355,7 +355,7 @@ export class ClineProvider
 	private taskHistoryStoreInitialized = false
 	public static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
 	private providerProfileMutationQueue = Promise.resolve()
-	private historyTaskCreationQueue = Promise.resolve()
+	private static readonly taskAdmissions = new WeakMap<ContextProxy, Promise<void>>()
 
 	private runDelegationTransition<T>(parentTaskId: string, fn: () => Promise<T>): Promise<T> {
 		return runDelegationTransition(ClineProvider.delegationTransitionLocks, parentTaskId, fn)
@@ -1047,6 +1047,8 @@ export class ClineProvider
 		// Reject any tasks still waiting for a scheduler permit so they don't
 		// hold the event loop after the provider is torn down.
 		this.taskScheduler.cancelQueued()
+		// Finish an admitted installation before teardown removes its task. New admissions reject disposal.
+		await ClineProvider.taskAdmissions.get(this.contextProxy)
 
 		// Clear all tasks from the stack. The first pop goes through evictCurrentTask()
 		// so an active delegated child is marked interrupted before the extension shuts down,
@@ -1453,9 +1455,7 @@ export class ClineProvider
 			await this.removeClineFromStack()
 		}
 
-		// Ensure zoo-gateway profile is seeded for users who signed in before this feature existed.
-		// Without this, users with a valid cached token but no zoo-gateway profile would need to
-		// re-authenticate to use Zoo Gateway. Fire-and-forget to avoid blocking webview init.
+		// Refresh model catalogs for a cached managed session without writing provider profiles.
 		void this.handleZooCodeCallback().catch((error) => {
 			this.log(`[handleZooCodeCallback] ${error}`)
 		})
@@ -1470,11 +1470,10 @@ export class ClineProvider
 		// transition so both callers cannot observe the same previous registry
 		// state and schedule distinct Task instances for one history item.
 		// Fail forward so one rejected restoration does not poison the queue.
-		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
-			ClineProvider,
-			[() => Promise<Task>],
-			Promise<Task>
-		>(this, () => ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem, options))
+		return ClineProvider.prototype.enqueueTaskTransition.call<ClineProvider, [() => Promise<Task>], Promise<Task>>(
+			this,
+			() => ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem, options),
+		)
 	}
 
 	/**
@@ -1482,7 +1481,7 @@ export class ClineProvider
 	 * step runs, so a navigation queued earlier is never evicted.
 	 */
 	public restartTaskIfCurrent(task: Task): Promise<boolean> {
-		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
+		return ClineProvider.prototype.enqueueTaskTransition.call<
 			ClineProvider,
 			[() => Promise<boolean>],
 			Promise<boolean>
@@ -1499,12 +1498,18 @@ export class ClineProvider
 		})
 	}
 
-	private enqueueHistoryTaskTransition<T>(transition: () => Promise<T>): Promise<T> {
-		const previous = this.historyTaskCreationQueue ?? Promise.resolve()
-		const run = previous.then(transition, transition)
-		this.historyTaskCreationQueue = run.then(
-			() => {},
-			() => {},
+	private enqueueTaskTransition<T>(transition: () => Promise<T>): Promise<T> {
+		const previous = ClineProvider.taskAdmissions.get(this.contextProxy) ?? Promise.resolve()
+		const run = previous.then(() => {
+			if (this._disposed) throw new Error("Task provider is disposed")
+			return transition()
+		})
+		ClineProvider.taskAdmissions.set(
+			this.contextProxy,
+			run.then(
+				() => {},
+				() => {},
+			),
 		)
 		return run
 	}
@@ -2628,29 +2633,6 @@ export class ClineProvider
 		const { getCachedZooCodeToken } = await import("../../services/zoo-code-auth")
 		if (!getCachedZooCodeToken()) return
 
-		try {
-			const gatewayName = "Zoo Gateway"
-			const profiles = await this.providerSettingsManager.listConfig()
-			const gatewayProfiles = profiles.filter((profile) => profile.apiProvider === providerIdentifiers.zooGateway)
-
-			if (!gatewayProfiles.length && !profiles.some((profile) => profile.name === gatewayName)) {
-				const { apiConfiguration } = await this.getState()
-				await this.providerSettingsManager.saveConfig(
-					gatewayName,
-					{
-						apiProvider: providerIdentifiers.zooGateway,
-						zooGatewayModelId: apiConfiguration.zooGatewayModelId,
-					},
-					{ ifAbsent: true },
-				)
-				await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
-			}
-		} catch (error) {
-			this.log(
-				`[handleZooCodeCallback] Failed to save zoo-gateway profile: ${error instanceof Error ? error.message : String(error)}`,
-			)
-		}
-
 		await this.postStateToWebview()
 		const { postZooGatewayCredentialsReady } = await import("../../services/zoo-gateway-credentials-sync")
 		postZooGatewayCredentialsReady((message) => this.postMessageToWebview(message))
@@ -3461,8 +3443,6 @@ export class ClineProvider
 			McpDynamicLoadSettings
 	> {
 		const stateValues = this.contextProxy.getValues()
-		const customModes = await this.customModesManager.getCustomModes()
-
 		// Determine apiProvider with the same logic as before, while filtering retired providers.
 		const apiProvider: ProviderName =
 			stateValues.apiProvider && !isRetiredProvider(stateValues.apiProvider)
@@ -3476,6 +3456,8 @@ export class ClineProvider
 		if (!providerSettings.apiProvider) {
 			providerSettings.apiProvider = apiProvider
 		}
+
+		const customModes = await this.customModesManager.getCustomModes()
 
 		let organizationAllowList = ORGANIZATION_ALLOW_ALL
 
@@ -3815,6 +3797,15 @@ export class ClineProvider
 			return
 		}
 
+		const cleanupError = await ClineProvider.prototype.enqueueTaskTransition.call<
+			ClineProvider,
+			[() => Promise<ProviderSettingsResetCleanupError | undefined>],
+			Promise<ProviderSettingsResetCleanupError | undefined>
+		>(this, () => ClineProvider.prototype.resetStateUnlocked.call(this))
+		if (cleanupError) await vscode.window.showErrorMessage(cleanupError.message)
+	}
+
+	private async resetStateUnlocked() {
 		let cleanupError: ProviderSettingsResetCleanupError | undefined
 		await queueTelemetryConsentUpdate(async () => {
 			if (TelemetryService.hasInstance()) {
@@ -3853,7 +3844,7 @@ export class ClineProvider
 		await this.removeClineFromStack()
 		await this.postStateToWebview()
 		await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
-		if (cleanupError) await vscode.window.showErrorMessage(cleanupError.message)
+		return cleanupError
 	}
 
 	// logging
@@ -4377,6 +4368,17 @@ export class ClineProvider
 
 		for (const mode of configuration?.customModes ?? []) modeConfigSchema.parse(mode)
 
+		const create = () =>
+			ClineProvider.prototype.createTaskUnlocked.call(this, text, images, parentTask, options, configuration)
+		return ClineProvider.prototype.enqueueTaskTransition.call<ClineProvider, [() => Promise<Task>], Promise<Task>>(
+			this,
+			create,
+		)
+	}
+
+	private async createTaskUnlocked(
+		...[text, images, parentTask, options = {}, configuration = {}]: Parameters<ClineProvider["createTask"]>
+	): Promise<Task> {
 		let requestedProfile: { name?: string; settings: ProviderSettings } | undefined
 		if (configuration) {
 			const setupConfiguration = Object.fromEntries(
@@ -4858,8 +4860,12 @@ export class ClineProvider
 		mode: string
 		pendingActionId?: string
 	}): Promise<Task> {
-		return runDelegationTransition(ClineProvider.delegationTransitionLocks, params.parentTaskId, () =>
-			ClineProvider.prototype.delegateParentAndOpenChildUnlocked.call(this, params),
+		return ClineProvider.prototype.enqueueTaskTransition.call<ClineProvider, [() => Promise<Task>], Promise<Task>>(
+			this,
+			() =>
+				runDelegationTransition(ClineProvider.delegationTransitionLocks, params.parentTaskId, () =>
+					ClineProvider.prototype.delegateParentAndOpenChildUnlocked.call(this, params),
+				),
 		)
 	}
 
@@ -4975,6 +4981,10 @@ export class ClineProvider
 			)
 		}
 
+		if (this.getCurrentTask() !== parent || parent.abort || parent.abandoned) {
+			throw new Error("Delegating task is no longer current")
+		}
+
 		// 3) Enforce single-open invariant by closing/disposing the parent first
 		//    This ensures we never have >1 tasks open at any time during delegation.
 		//    Await abort completion to ensure clean disposal and prevent unhandled rejections.
@@ -5002,7 +5012,7 @@ export class ClineProvider
 		// Without this, the child's fire-and-forget startTask() races with step 5,
 		// and the last writer to globalState overwrites the other's changes—
 		// causing the parent's delegation fields to be lost.
-		const child = await this.createTask(message, undefined, parent as any, {
+		const child = await this.createTaskUnlocked(message, undefined, parent, {
 			initialTodos,
 			initialStatus: "active",
 			startTask: false,
@@ -5106,7 +5116,7 @@ export class ClineProvider
 				// settles interrupted create-subtask actions before allowing replay.
 				if (!settlementFailed) {
 					const { historyItem: parentHistory } = await this.getTaskWithId(parentTaskId)
-					await this.createTaskWithHistoryItem(parentHistory)
+					await this.createTaskWithHistoryItemUnlocked(parentHistory)
 				}
 			} catch (rollbackError) {
 				this.log(
@@ -5178,8 +5188,23 @@ export class ClineProvider
 		completionResultSummary: string
 		pendingActionId?: string
 	}): Promise<boolean> {
+		return ClineProvider.prototype.enqueueTaskTransition.call<
+			ClineProvider,
+			[() => Promise<boolean>],
+			Promise<boolean>
+		>(this, () => ClineProvider.prototype.reopenParentFromDelegationUnlocked.call(this, params))
+	}
+
+	private reopenParentFromDelegationUnlocked(
+		params: Parameters<ClineProvider["reopenParentFromDelegation"]>[0],
+	): Promise<boolean> {
 		const { parentTaskId, childTaskId, completionResultSummary, pendingActionId } = params
 		return this.runDelegationTransition(parentTaskId, async () => {
+			const currentChild = this.getCurrentTask()
+			if (!currentChild || currentChild.taskId !== childTaskId || currentChild.abort || currentChild.abandoned) {
+				this.log(`[reopenParentFromDelegation] Aborting: child ${childTaskId} is no longer current`)
+				return false
+			}
 			const globalStoragePath = this.contextProxy.globalStorageUri.fsPath
 
 			// 1) Load parent from history and current persisted messages
@@ -5408,10 +5433,16 @@ export class ClineProvider
 				const updatedChild = this.taskHistoryStore.get(childTaskId)
 				const updatedParent = this.taskHistoryStore.get(parentTaskId)
 				if (updatedChild) {
-					await this.postMessageToWebview({ type: "taskHistoryItemUpdated", taskHistoryItem: updatedChild })
+					await this.postMessageToWebview({
+						type: "taskHistoryItemUpdated",
+						taskHistoryItem: updatedChild,
+					})
 				}
 				if (updatedParent) {
-					await this.postMessageToWebview({ type: "taskHistoryItemUpdated", taskHistoryItem: updatedParent })
+					await this.postMessageToWebview({
+						type: "taskHistoryItemUpdated",
+						taskHistoryItem: updatedParent,
+					})
 				}
 			}
 
@@ -5424,7 +5455,9 @@ export class ClineProvider
 
 			// 7) Reopen the parent from history as the sole active task (restores saved mode)
 			//    IMPORTANT: startTask=false to suppress resume-from-history ask scheduling
-			const parentInstance = await this.createTaskWithHistoryItem(updatedHistory, { startTask: false })
+			const parentInstance = await this.createTaskWithHistoryItemUnlocked(updatedHistory, {
+				startTask: false,
+			})
 
 			// 8) Inject restored histories into the in-memory instance before resuming
 			if (parentInstance) {

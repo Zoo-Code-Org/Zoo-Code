@@ -421,13 +421,8 @@ export class ProviderSettingsManager {
 	 * Save a config with the given name.
 	 * Preserves the ID from the input 'config' object if it exists,
 	 * otherwise generates a new one (for creation scenarios).
-	 * When ifAbsent is set, return the existing profile ID without updating that profile.
 	 */
-	public async saveConfig(
-		name: string,
-		config: ProviderSettingsWithId,
-		options: { ifAbsent?: boolean } = {},
-	): Promise<string> {
+	public async saveConfig(name: string, config: ProviderSettingsWithId): Promise<string> {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
@@ -436,7 +431,6 @@ export class ProviderSettingsManager {
 				const existing = Object.hasOwn(providerProfiles.apiConfigs, name)
 					? providerProfiles.apiConfigs[name]
 					: undefined
-				if (options.ifAbsent && existing) return existing.id || ""
 
 				const existingId = existing?.id
 				const id = config.id || existingId || this.generateId()

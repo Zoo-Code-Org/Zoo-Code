@@ -544,3 +544,76 @@ Record each major choice as a numbered ADR in Nygard format (Status, Context, De
 - Strangler Fig: https://martinfowler.com/bliki/StranglerFigApplication.html
 - Things You Should Never Do: https://www.joelonsoftware.com/2000/04/06/things-you-should-never-do-part-i/
 - VS Code webview guide: https://code.visualstudio.com/api/extension-guides/webview
+
+## Task admission contract (#3112)
+
+Task publication and confirmed reset share one admission owner for each `ContextProxy`.
+The sidebar and editor use that same context. Their task registries remain separate.
+The existing history queue now has this shared scope; there is no second queue or reset counter.
+
+| Entry                                               | Order                                                                  |
+| --------------------------------------------------- | ---------------------------------------------------------------------- |
+| `createTask`, including parent-bearing calls        | Admission, then eviction and installation                              |
+| `createTaskWithHistoryItem`, `restartTaskIfCurrent` | Admission, then history installation                                   |
+| `delegateParentAndOpenChild`                        | Admission, then parent transition; private child creation and rollback |
+| `reopenParentFromDelegation`                        | Admission, then parent transition; private parent installation         |
+| Confirmed `resetState`                              | Admission, then storage reset, auth cleanup and task removal           |
+| `dispose`                                           | Reject new admissions, wait for admitted work, then remove tasks       |
+
+An admitted operation calls private bodies for nested installation. It does not enqueue again.
+Parent-only updates can retain their parent lock if they never wait for admission.
+The cancel tail enters admission after releasing its parent lock.
+The order is admission, parent transition, then leaf owners. No parent holder can wait for admission.
+Queued publications reject a disposed provider. Delegation checks the current parent instance before removal.
+Parent return rejects when its completing child is no longer current or runnable.
+Existing lifecycle reducers retain the persisted transition checks. Failed-history fallback stays unchanged.
+
+Reset can wait for earlier admitted I/O; no new deadline is added.
+Once reset finishes, an earlier admitted start cannot publish a task with the cleared credentials.
+Reset releases admission before an error message waits for user input. Required auth cleanup stays ordered.
+Another window can retain an already loaded task. Reset does not revoke its loaded credentials.
+Later starts use reset state or explicitly supplied settings.
+Inactive Zoo sign-in stays outside both admission and active-settings mutation queues.
+
+The provider name and settings are captured together before asynchronous state reads.
+The task retains that pair through handoff. Organization policy is read again before construction.
+
+### Model and source evidence
+
+`TaskAdmission` owns publication, reset and admission/parent lock order. Its base has 1477 states;
+all six fault configurations fail. Its lock case has two actors and one parent owner.
+It does not prove scheduler progress, general deadlock freedom, history deletion versus restore,
+or peer-window task cancellation. Disposal uses the drain contract; disposal-specific outcomes are a model gap.
+`ApiConfiguration` owns selection and command policy. Deriving its input domain from existing sets
+preserves all 282 states and all 35 fault failures. Storage outcomes remain oracles in these models.
+The model results do not prove source correctness.
+
+| Requirement                                                                   | `ClineProvider.spec.ts` regression                                |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Start before reset, peer reset, another start, delegation, return or disposal | `orders a pending start before a later %s`                        |
+| Name/settings coherence                                                       | `captures an unnamed profile before custom-mode I/O`              |
+| Fresh organization policy                                                     | `uses the updated organization policy after handoff`              |
+| Valid and invalid modes before writes                                         | `validates custom modes before handoff`                           |
+| Successful return, rollback and stale return through real installation bodies | `installs delegated history without queue reentry (%s)`           |
+| Return holding the parent owner while a new start arrives                     | The `return` row parks history I/O and checks the following start |
+| Error notification after admission release                                    | `releases reset admission before a pending cleanup error message` |
+
+The earlier primitive lock probe is counterexample evidence only. Public regressions check the source boundary.
+Run `pnpm lifecycle:model-check` for this ordering change. The shared lifecycle reducers do not change.
+
+### Design sources and simplification
+
+[ECMAScript jobs](https://tc39.es/ecma262/2026/#sec-jobs) and [Await](https://tc39.es/ecma262/2026/#await)
+separate synchronous execution from asynchronous suspension.
+[SEI lock ordering](https://cmu-sei.github.io/secure-coding-standards/sei-cert-c-coding-standard/rules/posix-pos/pos51-c/)
+supports one order for nested owners. Its example uses POSIX locks; this design applies the order to promise owners.
+[Fowler's command/query separation](https://martinfowler.com/bliki/CommandQuerySeparation.html)
+supports removing implicit writes from reads and notifications where callers permit it.
+Sign-in no longer creates a Gateway preset. The model-catalog notification and logout privacy cleanup remain.
+[Lamport's modeling guide](https://lamport.azurewebsites.net/tla/high-level-view.html)
+supports models of the contract above source details. Keep each guarantee in one model.
+
+A revision check alone does not arbitrate competing task publications.
+Replacing admission with optimistic publication would also need task-instance ownership and configuration-write checks.
+[Conditional updates in RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1)
+provide a reference for freshness checks. Keep the existing storage freshness fence.
