@@ -5,7 +5,7 @@
 \* Expect a shared route or model setting to fail provider isolation.
 \* Model requests must use the selected provider's endpoint and model setting.
 \* Review ratchet for PR 3130: 4 covered, 16 added, 2 gaps.
-\* Fixed run: 1034 states. Each of 17 fault configs failed as expected.
+\* Earlier fixed run: 1034 states. Each of 17 fault configs failed as expected.
 \* TLC cost: about 10 seconds for the full gate. The model found no new issue.
 \* Focused tests replay the review cases at the request, profile and UI entry points.
 \* TLC checks bounded choices and action order. Tests check the code and the SDK.

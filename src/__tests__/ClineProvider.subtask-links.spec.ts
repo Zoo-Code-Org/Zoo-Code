@@ -27,7 +27,7 @@ function newTask(ts: number, childTaskId?: string, content = "Do work"): ClineMe
 	}
 }
 
-function makeLinkProvider() {
+function makeLinkProvider(currentTask: "parent" | "child" = "parent") {
 	const parentHistory: HistoryItem = {
 		id: "parent",
 		number: 1,
@@ -73,7 +73,7 @@ function makeLinkProvider() {
 	}
 	const provider = makeProviderStub({
 		contextProxy: { globalStorageUri: { fsPath: "/storage" } },
-		getCurrentTask: vi.fn(() => parent),
+		getCurrentTask: vi.fn(() => (currentTask === "parent" ? parent : child)),
 		getTaskWithId: vi.fn(async (taskId: string) => ({ historyItem: records.get(taskId) })),
 		removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 		createTask: vi.fn().mockResolvedValue(child),
@@ -204,7 +204,7 @@ describe("persisted subtask links", () => {
 	it.each([undefined, "child", "earlier-child"])(
 		"stamps resumed results without conflating identical summaries from child %s",
 		async (previousChildId) => {
-			const { provider, records, reopenedParent } = makeLinkProvider()
+			const { provider, records, reopenedParent } = makeLinkProvider("child")
 			const parent = records.get("parent")!
 			records.set("parent", { ...parent, status: "delegated", awaitingChildId: "child", childIds: ["child"] })
 			records.set("child", { ...parent, id: "child", parentTaskId: "parent" })
@@ -235,7 +235,7 @@ describe("persisted subtask links", () => {
 		{ ts: 1, type: "say", say: "text", text: "Done" },
 		{ ts: 1, type: "say", say: "subtask_result", text: "Earlier result", childTaskId: "child" },
 	])("appends the result after a non-duplicate last message: %j", async (previous) => {
-		const { provider, records } = makeLinkProvider()
+		const { provider, records } = makeLinkProvider("child")
 		const parent = records.get("parent")!
 		records.set("parent", { ...parent, status: "delegated", awaitingChildId: "child", childIds: ["child"] })
 		records.set("child", { ...parent, id: "child", parentTaskId: "parent" })
