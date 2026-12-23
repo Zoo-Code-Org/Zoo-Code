@@ -5,6 +5,9 @@
 \* Invariants: outside rules cannot export successfully or be removed.
 \* Expect: the original behavior fails both checks; guarded behavior passes.
 \* Review ratchet: #2994 Claude finding, 0 covered, 2 added, 0 gaps.
+\* Later Claude review 17f7e14b: 2 containment guards covered, 3 input/test gaps.
+\* Real-code tests now cover ENOENT/EACCES/ELOOP, strict descendants,
+\* a real outside link, and valid/invalid .roomodes fallback entries.
 \* Cost: one small model and focused export/import tests.
 \* Result: base 9 states pass; NoExportGuard 5 and NoImportGuard 8 fail.
 \* Real-code replay: focused manager and webview response tests pass.
