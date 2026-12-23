@@ -1,57 +1,60 @@
 ---- MODULE CommandWorkingDirectory ----
-\* Source: ExecuteCommandTool resolves the requested command directory.
-\* Sink: RooIgnoreController policy and terminal spawn use that directory.
-\* Failure: policy checks a different directory from terminal execution.
-\* Invariant: spawned commands use the directory checked by policy.
-\* Expect: the base passes and the TaskRootPolicy fault fails.
-\* Review ratchet: pending the current-main review of #3013.
-\* Cost: one bounded model and two TLC runs.
-\* Result: base 20 states pass; TaskRootPolicy violates SameDirectory.
+\* Source: ExecuteCommandTool resolves a requested command directory.
+\* Sink: RooIgnoreController checks operands before terminal execution.
+\* Failure: policy checks the task root while the terminal reads an ignored file.
+\* Invariants: an ignored physical directory stops; spawned policy paths match.
+\* Expect: the base passes and the TaskRootPolicy fault leaks.
+\* Review ratchet: #3013 Claude 49e47e53 found the first model vacuous.
+\* Count: covered 0, added 1, gap 1. Shell syntax is checked in code tests.
+\* Cost: five state variables and two TLC runs.
+\* Result: base 28 states pass; the fault violates ProtectedTargetStops.
 
 CONSTANT TaskRootPolicy
-VARIABLES physical, allowed, stage, policyDirectory, spawnDirectory
-vars == <<physical, allowed, stage, policyDirectory, spawnDirectory>>
+VARIABLES requestedDirectory, ignoredDirectory, stage, policyDirectory, spawnDirectory
+vars == <<requestedDirectory, ignoredDirectory, stage, policyDirectory, spawnDirectory>>
+
+PhysicalDirectory == IF requestedDirectory = "link" THEN "custom" ELSE requestedDirectory
 
 Init ==
-    /\ physical \in {"task", "custom", "error"}
-    /\ allowed \in BOOLEAN
+    /\ requestedDirectory \in {"task", "custom", "link", "error"}
+    /\ ignoredDirectory \in {"task", "custom"}
     /\ stage = "start"
     /\ policyDirectory = "none"
     /\ spawnDirectory = "none"
 
 Resolve ==
     /\ stage = "start"
-    /\ stage' = IF physical = "error" THEN "rejected" ELSE "resolved"
-    /\ UNCHANGED <<physical, allowed, policyDirectory, spawnDirectory>>
+    /\ stage' = IF requestedDirectory = "error" THEN "rejected" ELSE "resolved"
+    /\ UNCHANGED <<requestedDirectory, ignoredDirectory, policyDirectory, spawnDirectory>>
 
 Check ==
     /\ stage = "resolved"
-    /\ policyDirectory' = IF TaskRootPolicy THEN "task" ELSE physical
-    /\ stage' = IF allowed THEN "checked" ELSE "rejected"
-    /\ UNCHANGED <<physical, allowed, spawnDirectory>>
+    /\ policyDirectory' = IF TaskRootPolicy THEN "task" ELSE PhysicalDirectory
+    /\ stage' = IF policyDirectory' = ignoredDirectory THEN "rejected" ELSE "checked"
+    /\ UNCHANGED <<requestedDirectory, ignoredDirectory, spawnDirectory>>
 
 Approve ==
     /\ stage = "checked"
     /\ stage' = "approved"
-    /\ UNCHANGED <<physical, allowed, policyDirectory, spawnDirectory>>
+    /\ UNCHANGED <<requestedDirectory, ignoredDirectory, policyDirectory, spawnDirectory>>
 
 Spawn ==
     /\ stage = "approved"
     /\ stage' = "spawned"
-    /\ spawnDirectory' = physical
-    /\ UNCHANGED <<physical, allowed, policyDirectory>>
+    /\ spawnDirectory' = PhysicalDirectory
+    /\ UNCHANGED <<requestedDirectory, ignoredDirectory, policyDirectory>>
 
 Next == Resolve \/ Check \/ Approve \/ Spawn
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-    /\ physical \in {"task", "custom", "error"}
-    /\ allowed \in BOOLEAN
+    /\ requestedDirectory \in {"task", "custom", "link", "error"}
+    /\ ignoredDirectory \in {"task", "custom"}
     /\ stage \in {"start", "resolved", "checked", "approved", "spawned", "rejected"}
     /\ policyDirectory \in {"none", "task", "custom"}
     /\ spawnDirectory \in {"none", "task", "custom"}
+ProtectedTargetStops == PhysicalDirectory = ignoredDirectory => stage # "spawned"
 SameDirectory == stage = "spawned" => policyDirectory = spawnDirectory
-BadDirectoryStops == physical = "error" => stage # "spawned"
-DeniedOperandStops == ~allowed => stage # "spawned"
-ApprovedCommandCanSpawn == stage = "approved" => ENABLED Spawn
+BadDirectoryStops == requestedDirectory = "error" => stage # "spawned"
+AllowedCommandCanAdvance == stage = "checked" => ENABLED Approve
 ====
