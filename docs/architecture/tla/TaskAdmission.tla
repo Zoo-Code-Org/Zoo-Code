@@ -24,6 +24,8 @@ EXTENDS Naturals, Sequences, FiniteSets
    Add a stale return after an intervening root. Base: 1477 states; all six faults fail. *)
 (* The lock case checks only admission and one parent owner. It does not prove general deadlock freedom.
    Scheduler permits, two-parent interactions, disposal and history deletion remain separate model gaps. *)
+(* Claude round12 M1: gap 1. Task abort during delegation flush is outside these actors.
+   The public cancellation test checks rejection before removal and child construction. *)
 CONSTANT Fault
 Jobs == {"a", "b", "reset"}
 Entities == Jobs \cup {"child"}
