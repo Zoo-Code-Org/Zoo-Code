@@ -105,8 +105,9 @@ function hasText(payload: CommandPayload | undefined): payload is CommandPayload
 }
 
 /**
- * Session-scoped at-most-once record. An entry resolves to the ack the first delivery sent once the
- * host action landed, or to undefined when it did not, so the server may deliver the command again.
+ * At-most-once record, kept across sessions because the server can deliver a command again in the
+ * next one. An entry resolves to the ack once the host action landed, or to undefined when it did
+ * not, so the server may deliver the command again.
  */
 export type ZooRemoteHandledCommands = Map<string, Promise<ZooRemoteCommandAck | undefined>>
 
@@ -351,6 +352,7 @@ export async function executeRemoteCommand(options: {
 		if (!applied) {
 			handledCommands?.delete(command.commandId)
 		}
-		settle?.(applied ? lastAck : undefined)
+		// A session that ended meanwhile sent no ack, but the action landed: a redelivery must not repeat it.
+		settle?.(applied ? (lastAck ?? { commandId: command.commandId, status: "acked" }) : undefined)
 	}
 }
