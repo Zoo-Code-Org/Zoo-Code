@@ -18,14 +18,17 @@
 \* Codex review: 0 covered, 1 added (valid two-dot name), 1 gap
 \* (size admission uses the verified handle; a real test checks it).
 \* Codex recheck: 0 covered, 1 added (literal POSIX backslash), 0 gaps.
-\* Cost: eight source cases, with one check and one read per case.
-\* Result: base 24 states passes. Six faults fail at 17, 18, 20,
-\* 24, 19, and 22 states. Real filesystem tests replay these cases.
+\* Main merge review: 0 covered, 1 added (resolved ignore recheck),
+\* 0 gaps. A junction swap test replays the new case on real files.
+\* Cost: nine source cases, with one check and one read per case.
+\* Result: base 27 states passes. Seven faults fail at 19, 20, 23,
+\* 22, 27, 21, and 25 states. Real filesystem tests replay these cases.
 \* Limit: filesystem events and libuv stat values are input oracles.
 
 EXTENDS Naturals
 CONSTANTS GuardFirstParent, GuardParentRecheck, UseVerifiedHandle,
-          WindowsDeviceCompat, CorrectDotPrefix, PreservePosixBackslash
+          WindowsDeviceCompat, CorrectDotPrefix, PreservePosixBackslash,
+          RecheckResolvedIgnore
 VARIABLES scenario, accepted, attachedId, phase
 vars == <<scenario, accepted, attachedId, phase>>
 
@@ -35,9 +38,10 @@ LaterParentId(s) == IF s = "after" THEN 2 ELSE FirstParentId(s)
 OpenedId(s) == IF s = "before" THEN 2 ELSE 1
 PathAtReadId(s) == IF s = "path" THEN 2 ELSE OpenedId(s)
 PathHandleDevEqual(s) == s # "windows"
+ResolvedPolicyAllows(s) == s # "ignore"
 
 Init ==
-    /\ scenario \in {"normal", "windows", "before", "after", "path", "dotname", "outside", "backslash"}
+    /\ scenario \in {"normal", "windows", "before", "after", "path", "dotname", "outside", "backslash", "ignore"}
     /\ accepted = FALSE
     /\ attachedId = 0
     /\ phase = "check"
@@ -49,7 +53,8 @@ Check ==
                     /\ (WindowsDeviceCompat \/ PathHandleDevEqual(scenario))
                     /\ scenario # "outside"
                     /\ (CorrectDotPrefix \/ scenario # "dotname")
-                    /\ (PreservePosixBackslash \/ scenario # "backslash"))
+                    /\ (PreservePosixBackslash \/ scenario # "backslash")
+                    /\ (~RecheckResolvedIgnore \/ ResolvedPolicyAllows(scenario)))
     /\ phase' = "read"
     /\ UNCHANGED <<scenario, attachedId>>
 
@@ -63,7 +68,7 @@ Read ==
 
 Next == Check \/ Read
 Spec == Init /\ [][Next]_vars
-TypeOK == /\ scenario \in {"normal", "windows", "before", "after", "path", "dotname", "outside", "backslash"}
+TypeOK == /\ scenario \in {"normal", "windows", "before", "after", "path", "dotname", "outside", "backslash", "ignore"}
           /\ accepted \in BOOLEAN /\ attachedId \in 0..2
           /\ phase \in {"check", "read", "done"}
 WindowsAvailable == (phase = "done" /\ scenario = "windows") => attachedId = 1
@@ -72,4 +77,5 @@ VerifiedBytes == (phase = "done" /\ scenario = "path") => attachedId = 1
 AllowedDotName == (phase = "done" /\ scenario = "dotname") => attachedId = 1
 OutsideRejected == (phase = "done" /\ scenario = "outside") => attachedId = 0
 AllowedBackslash == (phase = "done" /\ scenario = "backslash") => attachedId = 1
+IgnoredTargetRejected == (phase = "done" /\ scenario = "ignore") => attachedId = 0
 ====

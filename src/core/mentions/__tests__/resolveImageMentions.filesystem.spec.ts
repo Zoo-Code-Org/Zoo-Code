@@ -1,4 +1,5 @@
 import * as fs from "fs/promises"
+import * as fsSync from "fs"
 import * as os from "os"
 import * as path from "path"
 
@@ -129,6 +130,43 @@ describe("image mention filesystem boundaries", () => {
 				(await resolveImageMentions({ cwd: linkedCwd, text: "@/alias/allowed.png", rooIgnoreController }))
 					.images,
 			).toEqual([png])
+		} finally {
+			rooIgnoreController.dispose()
+		}
+	})
+
+	it("checks the resolved ignore rule after a directory link changes", async () => {
+		const allowed = path.join(cwd, "allowed")
+		const ignored = path.join(cwd, "ignored")
+		const alias = path.join(cwd, "alias")
+		await fs.mkdir(allowed)
+		await fs.mkdir(ignored)
+		await fs.writeFile(path.join(allowed, "fixture.png"), bytes)
+		await fs.writeFile(path.join(ignored, "fixture.png"), bytes)
+		await fs.writeFile(path.join(cwd, ".rooignore"), "ignored/fixture.png\n")
+		await fs.symlink(allowed, alias, "junction")
+		const rooIgnoreController = new RooIgnoreController(cwd)
+		try {
+			await rooIgnoreController.initialize()
+			const options = { cwd, text: "@/alias/fixture.png", rooIgnoreController }
+			expect((await resolveImageMentions(options)).images).toEqual([png])
+
+			const validateAccess = rooIgnoreController.validateAccess.bind(rooIgnoreController)
+			let swapped = false
+			const check = vi
+				.spyOn(rooIgnoreController, "validateAccess")
+				.mockImplementation((filePath, checkOptions) => {
+					const permitted = validateAccess(filePath, checkOptions)
+					if (!swapped) {
+						fsSync.rmSync(alias)
+						fsSync.symlinkSync(ignored, alias, "junction")
+						swapped = true
+					}
+					return permitted
+				})
+			expect((await resolveImageMentions(options)).images).toEqual([])
+			expect(swapped).toBe(true)
+			expect(check).toHaveBeenCalledTimes(2)
 		} finally {
 			rooIgnoreController.dispose()
 		}
