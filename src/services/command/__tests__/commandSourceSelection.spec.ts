@@ -1,0 +1,36 @@
+import fs from "fs/promises"
+import os from "os"
+import path from "path"
+
+import { getCommand } from "../commands"
+
+const roots = vi.hoisted(() => ({ global: "" }))
+vi.mock("../../roo-config", async () => {
+	const path = await import("node:path")
+	return {
+		getGlobalRooDirectory: () => roots.global,
+		getProjectRooDirectoryForCwd: (cwd: string) => path.join(cwd, ".roo"),
+	}
+})
+
+it("selects an empty project command for deletion and preserves a same-named global command", async () => {
+	const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "command-source-")))
+	try {
+		const cwd = path.join(root, "workspace")
+		roots.global = path.join(root, "global", ".roo")
+		const projectEntry = path.join(cwd, ".roo", "commands", "shared.md")
+		const globalEntry = path.join(roots.global, "commands", "shared.md")
+		await fs.mkdir(path.dirname(projectEntry), { recursive: true })
+		await fs.mkdir(path.dirname(globalEntry), { recursive: true })
+		await fs.writeFile(projectEntry, "")
+		await fs.writeFile(globalEntry, "Global content")
+
+		const selected = await getCommand(cwd, "shared")
+		expect(selected).toMatchObject({ source: "project", filePath: projectEntry, content: "" })
+		if (!selected) throw new Error("Expected the project command")
+		await fs.unlink(selected.filePath)
+		await expect(fs.readFile(globalEntry, "utf8")).resolves.toBe("Global content")
+	} finally {
+		await fs.rm(root, { recursive: true, force: true })
+	}
+})

@@ -71,6 +71,15 @@ description: Symlinked command
 			})
 			expect(mockFs.readFile).not.toHaveBeenCalled()
 		})
+
+		it("does not fall through to a global command when a project entry cannot be read", async () => {
+			mockFs.realpath = vi.fn().mockImplementation((candidate: string) => Promise.resolve(candidate))
+			mockFs.stat = vi.fn().mockResolvedValue({ isFile: () => true })
+			mockFs.readFile = vi.fn().mockRejectedValueOnce(new Error("EACCES")).mockResolvedValue("Global content")
+
+			await expect(getCommand("/test/cwd", "shared")).resolves.toBeUndefined()
+			expect(mockFs.readFile).toHaveBeenCalledTimes(1)
+		})
 	})
 
 	describe("getCommands with symlinks", () => {

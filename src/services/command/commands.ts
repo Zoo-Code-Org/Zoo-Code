@@ -161,6 +161,8 @@ export async function getCommand(
 			// Keep the selected directory entry for open and delete actions.
 			return { ...command, filePath: candidate }
 		}
+		// An unreadable higher-priority entry still shadows lower-priority names.
+		return undefined
 	}
 
 	return getBuiltInCommand(name)
@@ -196,10 +198,6 @@ async function loadCommandFile(
 ): Promise<Command | undefined> {
 	try {
 		const content = await fs.readFile(filePath, "utf-8")
-
-		if (!content) {
-			return undefined
-		}
 
 		return parseCommandFile(content, filePath, name, source)
 	} catch {
