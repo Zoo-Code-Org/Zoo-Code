@@ -547,6 +547,10 @@
 			"off": "Disattivato",
 			"description": "Invia nuovamente al modello il ragionamento precedente in testo semplice. Automatico segue il rilevamento del modello; Attivato lo invia sempre; Disattivato non lo invia mai. Non attiva la generazione del ragionamento né lo nasconde nella chat."
 		},
+		"litellmMaxOutputTokens": {
+			"label": "Token di output massimi",
+			"description": "Sostituisce il limite di output inviato con ogni richiesta. Un valore pari o superiore alla finestra di contesto viene ignorato, e la richiesta parte senza limite di output."
+		},
 		"litellmApiKey": "Chiave API LiteLLM",
 		"litellmBaseUrl": "URL base LiteLLM",
 		"awsCredentials": "Credenziali AWS",
