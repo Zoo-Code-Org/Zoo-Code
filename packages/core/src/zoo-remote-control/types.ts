@@ -36,7 +36,7 @@ export const zooRemoteCommandSchema = z.object({
 		.object({
 			text: z.string().max(REMOTE_COMMAND_TEXT_MAX_CHARS).optional(),
 			mode: z.string().max(64).optional(),
-			/** Timestamp of the ask the user approved or denied. */
+			/** Timestamp of the ask the user answered; the command is refused once a different ask is pending. */
 			askTs: z.number().optional(),
 			/** What the user chose while a command is still running. */
 			terminalOperation: z.enum(["continue", "abort"]).optional(),
