@@ -685,13 +685,11 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.flushPendingPartials()
 		if (this.pendingEvents.length === 0) return
 
-		// Check each event's task again: sharing can move to another task while events wait.
-		const sendable = this.pendingEvents
-			.splice(0, this.pendingEvents.length)
-			.filter((event) => this.acceptsTaskContent(event.taskId))
-		const chunks = chunkRemoteEvents(sendable, EVENT_BATCH_MAX_CHARS)
+		const chunks = chunkRemoteEvents(this.pendingEvents.splice(0), EVENT_BATCH_MAX_CHARS)
 		for (let index = 0; index < chunks.length; index += 1) {
-			const batch = chunks[index]
+			// Sharing can move to another task while events wait, also during the upload before this one.
+			const batch = chunks[index].filter((event) => this.acceptsTaskContent(event.taskId))
+			if (batch.length === 0) continue
 			if (!this.evaluateEligible()) return
 			// An overlapping presence can start a wait at any point; the batch then stays queued.
 			if (this.canCallServer()) {

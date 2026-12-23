@@ -1862,6 +1862,26 @@ describe("ZooRemoteControlBridge", () => {
 	})
 
 	describe("moving the session to another task", () => {
+		it("uploads no further batch of the first task once sharing moved during an upload", async () => {
+			const bridge = await activateEligibleBridge()
+			let finish!: (result: { ok: boolean; status: number }) => void
+			client.postEvents.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+			for (let ts = 0; ts < 60; ts += 1) emitMessage(ts, "x".repeat(80_000))
+			await vi.advanceTimersByTimeAsync(100)
+			expect(client.postEvents).toHaveBeenCalledTimes(1)
+			expect(sentEvents().length).toBeLessThan(60)
+			client.postEvents.mockClear()
+
+			useLiveTask({ taskId: "task-2" })
+			await bridge.setSessionActive(true, "task-2")
+			api.emit(RooCodeEventName.TaskIdle, "task-2")
+			finish({ ok: true, status: 200 })
+			await vi.advanceTimersByTimeAsync(1_000)
+
+			expect(sentEvents().map((event) => event.taskId)).toEqual(["task-2"])
+			bridge.dispose()
+		})
+
 		it("uploads nothing queued for the task that is no longer shared, and sends the new task's history", async () => {
 			const bridge = await activateEligibleBridge()
 			client.postEvents.mockResolvedValue({ ok: false, status: 503 })
@@ -1935,6 +1955,32 @@ describe("ZooRemoteControlBridge", () => {
 			const ended = bridge.setSessionActive(false)
 			await expect(Promise.all([started, ended])).resolves.toBeDefined()
 			expect(bridge.isActive()).toBe(false)
+			bridge.dispose()
+		})
+
+		it("stops sharing at once when the user ends the session while its first request is on its way", async () => {
+			vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+			provider.contextProxy.getProviderSettings.mockReturnValue({ apiProvider: providerIdentifiers.zooGateway })
+			useLiveTask()
+			let answer!: (result: { ok: boolean; status: number }) => void
+			client.postPresence.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+			const bridge = createBridge()
+
+			const started = bridge.setSessionActive(true, "task-1")
+			await vi.advanceTimersByTimeAsync(0)
+			expect(client.postPresence).toHaveBeenCalledTimes(1)
+			const ended = bridge.setSessionActive(false)
+			expect(bridge.isSessionActive()).toBe(false)
+			expect(isZooRemoteControlTaskConsented("task-1")).toBe(false)
+			emitMessage(5)
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(client.postEvents).not.toHaveBeenCalled()
+			expect(client.postSnapshot).not.toHaveBeenCalled()
+
+			answer({ ok: true, status: 200 })
+			await expect(Promise.all([started, ended])).resolves.toBeDefined()
+			expect(bridge.isActive()).toBe(false)
+			expect(client.postPresence).toHaveBeenLastCalledWith(expect.objectContaining({ online: false }))
 			bridge.dispose()
 		})
 	})

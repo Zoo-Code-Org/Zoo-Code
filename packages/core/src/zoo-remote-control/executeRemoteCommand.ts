@@ -358,8 +358,11 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
+					// Cancelling stops the task before the steps that can fail, so a failed one must not run again either.
+					claim()
 					await host.cancelCurrentTask()
 					applied = true
+					unsentAck = { commandId: command.commandId, status: "acked" }
 					break
 				}
 				case "resume_task":
