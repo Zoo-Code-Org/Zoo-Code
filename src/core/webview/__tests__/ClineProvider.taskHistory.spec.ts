@@ -191,6 +191,7 @@ vi.mock("../../task/Task", () => ({
 	Task: vi.fn().mockImplementation(function (options: any) {
 		return {
 			api: undefined,
+			setTaskApiConfigName: vi.fn<Task["setTaskApiConfigName"]>(),
 			abortTask: vi.fn(),
 			handleWebviewAskResponse: vi.fn(),
 			clineMessages: [],
@@ -923,7 +924,7 @@ describe("ClineProvider Task History Synchronization", () => {
 			const isProfileAllowed = vi.spyOn(ProfileValidator, "isProfileAllowed").mockReturnValue(true)
 			const parentTask = { taskId: "parent", workspacePath: "/test/workspace" } as Task
 
-			await provider.createTask("child", undefined, parentTask, {
+			const child = await provider.createTask("child", undefined, parentTask, {
 				startTask: false,
 				handoffExecutionContext: {
 					mode: "ask",
@@ -932,6 +933,7 @@ describe("ClineProvider Task History Synchronization", () => {
 				},
 			})
 
+			expect(child.setTaskApiConfigName).not.toHaveBeenCalled()
 			expect(isProfileAllowed).toHaveBeenCalledWith(effectiveConfiguration, expect.anything())
 			expect(vi.mocked(Task)).toHaveBeenCalledWith(
 				expect.objectContaining({ consecutiveMistakeLimit: 7, toolRepetitionSoftLimit: 4 }),
