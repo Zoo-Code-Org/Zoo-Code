@@ -89,7 +89,7 @@ describe("executeRemoteCommand", () => {
 			host: makeHost({ switchModel }),
 		})
 
-		expect(switchModel).toHaveBeenCalledWith("zai/glm-5.3-flash", undefined)
+		expect(switchModel).toHaveBeenCalledWith("zai/glm-5.3-flash", undefined, expect.any(Function))
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "m1", status: "acked" })
 	})
 
@@ -240,7 +240,7 @@ describe("executeRemoteCommand", () => {
 		})
 
 		expect(task.submitMessage).toHaveBeenCalledWith("hi")
-		expect(host.handleModeSwitch).toHaveBeenCalledWith("code", "t1")
+		expect(host.handleModeSwitch).toHaveBeenCalledWith("code", "t1", expect.any(Function))
 		expect(ackCommand).toHaveBeenCalledTimes(1)
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c7", status: "acked" })
 		// Entry, before the send, before the mode switch, and before the ack.
@@ -318,7 +318,7 @@ describe("executeRemoteCommand", () => {
 			host: makeHost({ handleModeSwitch, getCurrentTask: () => liveTask() }),
 		})
 
-		expect(handleModeSwitch).toHaveBeenCalledWith("code", "t1")
+		expect(handleModeSwitch).toHaveBeenCalledWith("code", "t1", expect.any(Function))
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
 	})
 
@@ -665,7 +665,7 @@ describe("executeRemoteCommand", () => {
 			host: makeHost({ handleModeSwitch }),
 		})
 
-		expect(handleModeSwitch).toHaveBeenCalledWith("architect", undefined)
+		expect(handleModeSwitch).toHaveBeenCalledWith("architect", undefined, expect.any(Function))
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
 	})
 
@@ -795,6 +795,182 @@ describe("executeRemoteCommand", () => {
 			errorCode: "task_not_consented",
 			message: "A task that is not shared is open",
 		})
+	})
+
+	describe.each([
+		{ type: "switch_mode" as const, payload: { mode: "code" } },
+		{ type: "switch_model" as const, payload: { modelId: "m1" } },
+	])("$type that waits before it applies", (command) => {
+		const run = async (
+			change: (state: { current: boolean; open: string | undefined; shared: string[] }) => void,
+			open = "t1",
+		) => {
+			const state: { current: boolean; open: string | undefined; shared: string[] } = {
+				current: true,
+				open,
+				shared: ["t1", "t2"],
+			}
+			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+			const write = vi.fn()
+			const apply = async (_value: string, _openTaskId: string | undefined, beforeApply: () => void) => {
+				change(state)
+				beforeApply()
+				write()
+			}
+			await executeRemoteCommand({
+				command: { commandId: "c", ...command },
+				epoch: 1,
+				client: { ackCommand },
+				host: makeHost({
+					isLifecycleCurrent: () => state.current,
+					isTaskConsented: (taskId) => state.shared.includes(taskId),
+					getCurrentTask: () => (state.open ? liveTask({ taskId: state.open }) : undefined),
+					handleModeSwitch: apply,
+					switchModel: apply,
+				}),
+			})
+			return { writes: write.mock.calls.length, results: ackCommand.mock.calls.map(([ack]) => ack.errorCode) }
+		}
+
+		it("applies when nothing changed, with or without an open task", async () => {
+			expect(await run(() => {})).toEqual({ writes: 1, results: [undefined] })
+			expect(await run(() => {}, "")).toEqual({
+				writes: 1,
+				results: [undefined],
+			})
+		})
+
+		it.each([
+			["the session ended", (state: { current: boolean }) => (state.current = false), []],
+			["another shared task opened", (state: { open?: string }) => (state.open = "t2"), ["task_mismatch"]],
+			["the open task was closed", (state: { open?: string }) => (state.open = undefined), ["task_mismatch"]],
+			[
+				"the task stopped being shared",
+				(state: { shared: string[] }) => (state.shared = []),
+				["task_not_consented"],
+			],
+		])("changes nothing when %s", async (_name, change, results) => {
+			expect(await run(change)).toEqual({ writes: 0, results })
+		})
+	})
+
+	it.each([
+		{ type: "switch_mode" as const, payload: { mode: "code" } },
+		{ type: "switch_model" as const, payload: { modelId: "m1" } },
+	])("refuses $type that names a task other than the open one", async (command) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const host = makeHost({ getCurrentTask: () => liveTask() })
+		const run = (taskId: string) =>
+			executeRemoteCommand({
+				command: { commandId: taskId, taskId, ...command },
+				epoch: 1,
+				client: { ackCommand },
+				host,
+			})
+
+		await run("t2")
+		expect(host.handleModeSwitch).not.toHaveBeenCalled()
+		expect(host.switchModel).not.toHaveBeenCalled()
+		await run("t1")
+		expect(ackCommand.mock.calls).toEqual([
+			[{ commandId: "t2", status: "failed", errorCode: "task_mismatch" }],
+			[{ commandId: "t1", status: "acked" }],
+		])
+	})
+
+	it.each([
+		{ type: "start_task" as const, payload: { text: "go" } },
+		{ type: "resume_task" as const, taskId: "t2" },
+	])("leaves the open task alone when the session ends while $type is being prepared", async (command) => {
+		for (const ended of ["lifecycle", "eligibility"]) {
+			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+			let running = true
+			const closeOpenTask = vi.fn()
+			const replace = async (_target: string, beforeReplace: () => void) => {
+				running = false
+				beforeReplace()
+				closeOpenTask()
+			}
+			const handledCommands: ZooRemoteHandledCommands = new Map()
+
+			await executeRemoteCommand({
+				command: { commandId: "c", ...command },
+				epoch: 1,
+				client: { ackCommand },
+				host: makeHost({
+					isLifecycleCurrent: () => ended !== "lifecycle" || running,
+					isEligible: () => ended !== "eligibility" || running,
+					getCurrentTask: () => liveTask(),
+					startNewTask: replace,
+					resumeTask: replace,
+				}),
+				handledCommands,
+			})
+
+			expect(closeOpenTask).not.toHaveBeenCalled()
+			expect(handledCommands.size).toBe(0)
+			// Nothing is sent for a session that is over.
+			expect(ackCommand.mock.calls.map(([ack]) => ack.errorCode)).toEqual(
+				ended === "lifecycle" ? [] : ["not_eligible"],
+			)
+		}
+	})
+
+	it("does not resume a task that stops being shared while the resume is being prepared", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const shared = new Set(["t1", "t2"])
+		const closeOpenTask = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c", type: "resume_task", taskId: "t2" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				isTaskConsented: (taskId) => shared.has(taskId),
+				getCurrentTask: () => liveTask(),
+				resumeTask: async (_taskId, beforeReplace) => {
+					shared.delete("t2")
+					beforeReplace()
+					closeOpenTask()
+				},
+			}),
+		})
+
+		expect(closeOpenTask).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({
+			commandId: "c",
+			status: "failed",
+			errorCode: "task_not_consented",
+			message: "The task to resume is no longer shared",
+		})
+	})
+
+	it.each([
+		["a message", undefined],
+		["a message and its mode switch", "code"],
+	])("reports %s as done on redelivery when the session ended before the ack", async (_name, mode) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+		let currentEpoch = 1
+		const end = async () => {
+			currentEpoch = 2
+		}
+		const submitMessage = vi.fn(mode ? async () => {} : end)
+		const handleModeSwitch = vi.fn(end)
+		const host = makeHost({
+			isLifecycleCurrent: (epoch) => epoch === currentEpoch,
+			getCurrentTask: () => liveTask({ submitMessage }),
+			handleModeSwitch,
+		})
+		const command = { commandId: "c", type: "message" as const, taskId: "t1", payload: { text: "hi", mode } }
+
+		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+		expect(ackCommand).not.toHaveBeenCalled()
+		await executeRemoteCommand({ command, epoch: 2, client: { ackCommand }, host, handledCommands })
+
+		expect(submitMessage).toHaveBeenCalledTimes(1)
+		expect(handleModeSwitch).toHaveBeenCalledTimes(mode ? 1 : 0)
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({ commandId: "c", status: "acked" })
 	})
 
 	it.each([
