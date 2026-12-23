@@ -5,10 +5,10 @@
    Review added refresh and empty saved URL test cases. No new defect found. *)
 (* ProviderSecretGate models secret availability, not form pair selection.
    This model checks boundary values. Network and SDK behavior are contracts. *)
-(* Ratchet: one covered (snapshot), two added (empty URL and public properties),
-   four gaps. The model does not express refresh order, provider environment
-   fallback, the SDK shared store, or TypeScript imports. A review of the
-   current-main merge found the import gap. *)
+(* #3016 review ratchet: covered 1 (snapshot); added 2 (empty URL, handler sink).
+   Gaps 4: refresh order, provider fallback, shared store, TypeScript imports. *)
+(* The model does not express these four gaps. The current-main merge found
+   the import gap. One spec finding corrected the Unfixed.cfg URL constant. *)
 (* Cost: about 25 minutes. Fixed config: 36 states pass. Five faults fail.
    Tests: 541 pass across five suites. The unfixed handler fails properties. *)
 (* Functions: requestRouterModels, handlerFor, flushModels, getModels. *)
