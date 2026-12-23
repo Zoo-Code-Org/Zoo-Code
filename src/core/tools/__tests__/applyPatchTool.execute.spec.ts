@@ -340,7 +340,7 @@ describe("ApplyPatchTool.execute deletion", () => {
 		const destination = path.join(workspaceRoot, "new.md")
 		await fs.writeFile(source, "source\n")
 		if (outcome === "existing") await fs.writeFile(destination, "existing\n")
-		else mockAskApproval.mockResolvedValue(false)
+		else mockAskApproval.mockResolvedValueOnce(false)
 
 		const diffViewProvider = {
 			reset: vi.fn(),
@@ -370,7 +370,48 @@ describe("ApplyPatchTool.execute deletion", () => {
 		await expect(fs.readFile(source, "utf8")).resolves.toBe("source\n")
 		if (outcome === "existing") await expect(fs.readFile(destination, "utf8")).resolves.toBe("existing\n")
 		else await expect(fs.lstat(destination)).rejects.toMatchObject({ code: "ENOENT" })
+		expect(mockAskApproval).toHaveBeenCalledTimes(outcome === "existing" ? 0 : 1)
 		expect(mockPushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("Successfully deleted"))
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("1 later file changes were skipped"))
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("continues from a successful Add to a Delete", async () => {
+		const source = path.join(workspaceRoot, "old.md")
+		const destination = path.join(workspaceRoot, "new.md")
+		await fs.writeFile(source, "source\n")
+		const diffViewProvider = {
+			reset: vi.fn(),
+			saveDirectly: vi.fn(async (relativePath: string, content: string) => {
+				await fs.writeFile(path.join(workspaceRoot, relativePath), content)
+			}),
+			pushToolWriteResult: vi.fn().mockResolvedValue("saved new.md"),
+		}
+		// The double supplies the provider, diff writer, and tracker used by Add.
+		const task = {
+			...mockTask,
+			diffViewProvider,
+			providerRef: {
+				deref: () => ({
+					getState: async () => ({ experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true } }),
+				}),
+			},
+			fileContextTracker: { trackFileContext: vi.fn() },
+		} as unknown as Task
+		const patch = "*** Begin Patch\n*** Add File: new.md\n+new\n*** Delete File: old.md\n*** End Patch"
+
+		await tool.execute({ patch }, task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "sequence-success-tool-call",
+		})
+
+		await expect(fs.readFile(destination, "utf8")).resolves.toBe("new\n")
+		await expect(fs.lstat(source)).rejects.toMatchObject({ code: "ENOENT" })
+		expect(mockAskApproval).toHaveBeenCalledTimes(2)
+		expect(mockPushToolResult).toHaveBeenCalledWith("saved new.md")
+		expect(mockPushToolResult).toHaveBeenCalledWith("Successfully deleted old.md")
 		expect(mockHandleError).not.toHaveBeenCalled()
 	})
 

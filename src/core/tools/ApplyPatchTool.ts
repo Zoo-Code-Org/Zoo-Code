@@ -104,7 +104,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			}
 
 			// Process each file change
-			for (const change of changes) {
+			for (const [index, change] of changes.entries()) {
 				const relPath = change.path
 				const absolutePath = path.resolve(task.cwd, relPath)
 
@@ -113,6 +113,9 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				if (!accessAllowed) {
 					await task.say("rooignore_error", relPath)
 					pushToolResult(formatResponse.rooIgnoreError(relPath))
+					pushToolResult(
+						`Patch stopped at ${relPath}; ${changes.length - index - 1} later file changes were skipped.`,
+					)
 					return
 				}
 
@@ -147,6 +150,9 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					continue
 				}
 				if (!completed) {
+					pushToolResult(
+						`Patch stopped at ${relPath}; ${changes.length - index - 1} later file changes were skipped.`,
+					)
 					return
 				}
 			}
