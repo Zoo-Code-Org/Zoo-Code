@@ -1047,6 +1047,7 @@ describe("ZooRemoteControlBridge", () => {
 
 	describe("starting a session", () => {
 		it("reports a started session as started when only the chat refresh fails", async () => {
+			useLiveTask()
 			const bridge = await activateEligibleBridge()
 			provider.postStateToWebview.mockRejectedValue(new Error("disk error"))
 
