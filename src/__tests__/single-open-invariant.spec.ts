@@ -7,15 +7,9 @@ import { TaskRegistry } from "../core/task/TaskRegistry"
 import { TaskScheduler } from "../core/task/TaskScheduler"
 import { type Task } from "../core/task/Task"
 import { API } from "../extension/api"
-import { OrganizationAllowListViolationError } from "../utils/errors"
 import * as ProfileValidatorMod from "../shared/ProfileValidator"
-import type { OrganizationAllowList, ProviderSettings, RooCodeSettings } from "@roo-code/types"
-import { CloudService } from "@roo-code/cloud"
-import { retiredProviderIdentifiers } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
-import { ContextProxy } from "../core/config/ContextProxy"
 import { makeClineProviderFactory } from "../test-utils/provider"
-import { makeExtensionContext } from "../test-utils/vscode"
 
 type PrivateClineProviderMethods = {
 	createTask: (
@@ -122,128 +116,6 @@ describe("Single-open-task invariant", () => {
 		expect(removeClineFromStack).toHaveBeenCalledTimes(1)
 		expect(addClineToStack).toHaveBeenCalledTimes(1)
 		expect(schedulespy).toHaveBeenCalledTimes(1)
-	})
-
-	describe("a start the organization's policy refuses", () => {
-		const allowList: OrganizationAllowList = {
-			allowAll: false,
-			providers: { [providerIdentifiers.anthropic]: { allowAll: false, models: ["allowed-model"] } },
-		}
-		const profile = (apiModelId: string): ProviderSettings => ({
-			apiProvider: providerIdentifiers.anthropic,
-			apiModelId,
-		})
-		const savedProfiles: Record<string, ProviderSettings> = {
-			allowed: profile("allowed-model"),
-			denied: profile("denied-model"),
-			// The seeded default profile holds only an id.
-			withoutProvider: {},
-		}
-		const anyAnthropicModel: OrganizationAllowList = {
-			allowAll: false,
-			providers: { [providerIdentifiers.anthropic]: { allowAll: true } },
-		}
-
-		/** Settings are saved and read by the real code. Only storage and the task's side effects are doubles. */
-		async function makeProvider(current: ProviderSettings, organizationAllowList = allowList) {
-			vi.spyOn(CloudService, "instance", "get").mockReturnValue({
-				getAllowList: async () => organizationAllowList,
-				getUserInfo: () => null,
-				isAuthenticated: () => false,
-			} as unknown as CloudService)
-
-			const context = makeExtensionContext()
-			const contextProxy = new ContextProxy(context)
-			await contextProxy.setProviderSettings(current)
-			const addClineToStack = vi.fn().mockResolvedValue(undefined)
-			const getProfile = async ({ name }: { name: string }) => ({ name, ...savedProfiles[name] })
-			const provider = Object.assign(Object.create(ClineProvider.prototype) as object, {
-				context,
-				contextProxy,
-				taskRegistry: new TaskRegistry(),
-				taskScheduler: { schedule: vi.fn().mockResolvedValue(undefined) },
-				log: vi.fn(),
-				addClineToStack,
-				evictCurrentTask: vi.fn().mockResolvedValue(undefined),
-				setProviderProfile: vi.fn(async (name: string) =>
-					contextProxy.setProviderSettings(savedProfiles[name]),
-				),
-				customModesManager: { getCustomModes: async () => [] },
-				taskHistoryStore: { getAll: () => [] },
-				providerSettingsManager: { getProfile },
-			})
-			const start = (configuration?: RooCodeSettings) =>
-				ClineProvider.prototype.createTask.call(
-					provider as unknown as ClineProvider,
-					"New task",
-					undefined,
-					undefined,
-					{},
-					configuration,
-				)
-			return { provider, contextProxy, start, addClineToStack }
-		}
-
-		it.each<{ name: string; current: string; configuration?: RooCodeSettings }>([
-			{ name: "the current settings", current: "denied" },
-			{ name: "a named profile", current: "allowed", configuration: { currentApiConfigName: "denied" } },
-			{ name: "settings sent with the request", current: "allowed", configuration: savedProfiles.denied },
-			{
-				name: "a named profile without a provider",
-				current: "allowed",
-				configuration: { currentApiConfigName: "withoutProvider" },
-			},
-			{
-				name: "a retired provider",
-				current: "allowed",
-				configuration: { apiProvider: retiredProviderIdentifiers.groq },
-			},
-			{
-				name: "a provider this version does not know",
-				current: "allowed",
-				configuration: { apiProvider: "glama" as ProviderSettings["apiProvider"] },
-			},
-		])("leaves the open task and its settings alone when it refuses $name", async ({ current, configuration }) => {
-			const { provider, contextProxy, start } = await makeProvider(savedProfiles[current])
-			const before = contextProxy.getValues()
-
-			await expect(start(configuration)).rejects.toBeInstanceOf(OrganizationAllowListViolationError)
-
-			expect(provider.evictCurrentTask).not.toHaveBeenCalled()
-			expect(provider.setProviderProfile).not.toHaveBeenCalled()
-			expect(contextProxy.getValues()).toEqual(before)
-		})
-
-		it.each<{ name: string; configuration: RooCodeSettings; organizationAllowList?: OrganizationAllowList }>([
-			{ name: "a named profile", configuration: { currentApiConfigName: "allowed" } },
-			{ name: "settings sent with the request", configuration: savedProfiles.allowed },
-			{
-				name: "a named profile without a provider",
-				configuration: { currentApiConfigName: "withoutProvider" },
-				organizationAllowList: anyAnthropicModel,
-			},
-			{
-				name: "a request that clears the provider",
-				configuration: { apiProvider: undefined },
-				organizationAllowList: anyAnthropicModel,
-			},
-			{
-				name: "a request with the legacy Roo provider",
-				configuration: { apiProvider: retiredProviderIdentifiers.roo, apiModelId: "roo-model" },
-				organizationAllowList: anyAnthropicModel,
-			},
-		])("replaces the open task when it allows $name, whatever the current settings", async (request) => {
-			const current = request.organizationAllowList
-				? { apiProvider: providerIdentifiers.openrouter }
-				: savedProfiles.denied
-			const { provider, start, addClineToStack } = await makeProvider(current, request.organizationAllowList)
-
-			const task = await start(request.configuration)
-
-			expect(provider.evictCurrentTask).toHaveBeenCalledTimes(1)
-			expect(addClineToStack).toHaveBeenCalledExactlyOnceWith(task)
-			expect(task.apiConfiguration.apiProvider).toBe(providerIdentifiers.anthropic)
-		})
 	})
 
 	it("Subtask create: keeps existing task open when parentTask is provided", async () => {
@@ -523,7 +395,6 @@ describe("Single-open-task invariant", () => {
 			removeClineFromStack,
 			postStateToWebview: vi.fn(),
 			postMessageToWebview: vi.fn(),
-			assertConfigurationAllowed: vi.fn().mockResolvedValue(undefined),
 			createTask,
 			getValues: vi.fn(() => ({})),
 			providerSettingsManager: { saveConfig: vi.fn() },

@@ -767,17 +767,12 @@ export const webviewMessageHandler = async (
 				// Task created successfully - notify the UI to reset
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 			} catch (error) {
+				// For all errors, reset the UI and show error
+				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+				// Show error to user
 				vscode.window.showErrorMessage(
 					`Failed to create task: ${error instanceof Error ? error.message : String(error)}`,
 				)
-				if (provider.getCurrentTask()) {
-					// A reset would clear the draft and pending question of the task that is open now.
-					await provider
-						.postStateToWebview()
-						.catch((refreshError) => provider.log(`[newTask] state refresh failed: ${refreshError}`))
-				} else {
-					await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
-				}
 			}
 			break
 		case "customInstructions":
