@@ -140,7 +140,9 @@ Task setup selects global settings with no existing task as its target. It does 
 The common creation path checks setup and the organization allowlist before it evicts the incumbent.
 The API adapter leaves that handoff to the common path. Direct profile selection still updates its current or matching task.
 Task setup is not one transaction across profile storage, extension state and VS Code settings.
-Command-policy writes follow successful eviction so the incumbent cannot use replacement policy.
+All non-provider settings and custom-mode writes follow successful eviction.
+The replacement then reads its constructor settings, while its checked provider snapshot stays fixed.
+New-task profile selection does not change a shared mode mapping during preparation.
 If a command-policy write fails, no task is created and the incumbent remains evicted.
 The selected profile and acknowledged settings stay in effect.
 The error tells the caller to check command settings before retrying. The flow does not restore an old snapshot over a newer change.

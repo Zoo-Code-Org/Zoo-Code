@@ -34,9 +34,11 @@ EXTENDS TLC
    Permission rejection also failed before the fix. One bounded incumbent record is independent of global selection. *)
 (* Round 9 M1: gap 1. A stale test assertion is outside this model; the IPC test now delegates cleanup.
    The common-owner acceptance test remains. No model action changes. *)
+(* Claude round10: added 1 companion-write ordering check. Provider preparation alone may precede handoff. *)
+(* Mode schema validation is an input-oracle gap. Real entry tests accept valid modes and reject invalid modes before eviction. *)
 (* CodeRabbit6472063360: added policy-after-handoff and captured identity checks.
    Expected: live policy, late identity and retained-incumbent faults fail.
-   Base: 266 states; all 33 faults fail. Cost: about 35 seconds; two source faults fail assertions. *)
+   Base: 266 states; all 34 faults fail. Cost: about 35 seconds; four source faults fail assertions. *)
 CONSTANT Fault
 VARIABLES incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase
 vars == <<incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase>>
@@ -126,13 +128,14 @@ ApplyTask == /\ kind \in (TaskKinds \ LaunchKinds) /\ phase = "ready"
                         ELSE IF kind = "taskMissingValues" THEN
                           [(IF Fault = "stripTaskPatchName" THEN Work ELSE Target) EXCEPT !.key = "inline-key"]
                         ELSE live
-             /\ companionGlobals' = (Fault # "skipTaskCompanions")
+             /\ companionGlobals' = IF phase' = "failed" THEN (Fault = "earlyTaskCompanions") ELSE (Fault # "skipTaskCompanions")
              /\ commandPolicy' \in IF kind = "taskPolicyFailure" THEN BOOLEAN
                                     ELSE {phase' = "done" \/ Fault = "earlyTaskCommandPolicy"}
              /\ incumbent' = IF kind = "taskPolicyFailure" /\ Fault # "keepPolicyIncumbent"
                               THEN [incumbent EXCEPT !.present = FALSE] ELSE incumbent
              /\ UNCHANGED <<kind,targetKey,targetBound,globalField,fresh,rawName,available,saved>>
-TaskCompanionsSaved == kind \notin TaskKinds \/ phase = "ready" \/ companionGlobals
+TaskCompanionsSaved == kind \notin TaskKinds \/ phase \notin {"done", "policy-failed", "task-created"} \/ companionGlobals
+RejectedTaskKeepsCompanions == kind \notin TaskKinds \/ phase # "failed" \/ ~companionGlobals
 TaskSelectionCompletes == kind # "taskSelect" \/ phase # "failed"
 MissingTaskSelectionStays == kind # "taskMissing" \/ live = Work
 InlineTaskNameStays == kind # "taskMissingValues" \/ phase # "failed" \/ live.name = "target"
@@ -148,7 +151,7 @@ TaskPolicyFailureKeepsSelection == kind # "taskPolicyFailure" \/ phase # "policy
 DeferredImportKeepsActive == kind \notin {"importBusy", "importFatal"} \/ live = Work
 FatalImportFails == kind # "importFatal" \/ phase # "done"
 PrepareLaunch == /\ kind \in LaunchKinds /\ phase = "ready" /\ phase' = "selected"
-                 /\ live' = Target /\ companionGlobals' = TRUE
+                 /\ live' = Target /\ companionGlobals' = (Fault = "earlyTaskCompanions")
                  /\ UNCHANGED <<incumbent, commandPolicy,kind,targetKey,targetBound,globalField,fresh,rawName,available,saved>>
 PeerDuringPolicy == /\ kind \in LaunchKinds /\ phase = "selected" /\ phase' = "launch-ready"
                     /\ commandPolicy' = (Fault = "incumbentPolicy")
@@ -179,8 +182,9 @@ DeniedTaskKeepsIncumbent == kind # "taskDenied" \/ phase \notin {"handoff", "tas
 (* The replacement record uses the captured selection. Global peers may change during handoff. *)
 TaskPolicy == /\ kind \in LaunchKinds /\ phase = "handoff" /\ phase' = "policy"
               /\ incumbent' = [incumbent EXCEPT !.present = FALSE] /\ commandPolicy' = TRUE
+              /\ companionGlobals' = TRUE
               /\ live' \in {live, Work}
-              /\ UNCHANGED <<kind,targetKey,targetBound,globalField,fresh,companionGlobals,rawName,available,saved>>
+              /\ UNCHANGED <<kind,targetKey,targetBound,globalField,fresh,rawName,available,saved>>
 IncumbentPolicyStays == kind \notin LaunchKinds \/ phase \notin {"selected", "launch-ready", "failed"} \/ ~commandPolicy
 ConstructTask == /\ kind \in LaunchKinds /\ phase = "policy" /\ phase' = "task-created"
                  /\ incumbent' = [config |-> Target, name |-> IF Fault = "lateTaskIdentity" THEN live.name ELSE Target.name, present |-> TRUE]
