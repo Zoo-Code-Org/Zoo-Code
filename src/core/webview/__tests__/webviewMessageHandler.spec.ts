@@ -6475,7 +6475,11 @@ describe("webviewMessageHandler - remote control session", () => {
 
 	it("starts and ends a remote session through the bridge", async () => {
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({ taskId: "task-1" } as never)
-		await webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession", text: "task-1" })
+		await webviewMessageHandler(mockClineProvider, {
+			type: "startRemoteControlSession",
+			text: "task-1",
+			requestId: "start-1",
+		})
 		await webviewMessageHandler(mockClineProvider, { type: "endRemoteControlSession" })
 
 		expect(mockSetSessionActive).toHaveBeenNthCalledWith(1, true, "task-1")
@@ -6484,6 +6488,7 @@ describe("webviewMessageHandler - remote control session", () => {
 			type: "remoteControlSessionStarted",
 			success: true,
 			text: "task-1",
+			requestId: "start-1",
 		})
 	})
 

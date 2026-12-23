@@ -364,7 +364,9 @@ describe("ClineProvider - Sticky Mode", () => {
 		it("switches the open instance of a task that was restored while the guarded change waited", async () => {
 			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
 			const before = new Task(options)
-			const restored = new Task(options)
+			const restored = new Task({ ...options, taskId: before.taskId })
+			expect(restored).not.toBe(before)
+			expect(restored.taskId).toBe(before.taskId)
 			await provider.addClineToStack(before)
 			let release!: () => void
 			const earlier = provider["enqueueProviderProfileMutation"](
@@ -382,6 +384,69 @@ describe("ClineProvider - Sticky Mode", () => {
 
 			expect(restored["_taskMode"]).toBe("architect")
 			expect(before["_taskMode"]).not.toBe("architect")
+		})
+
+		it("gives the new mode to a copy of the task that was restored while the mode was being saved", async () => {
+			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
+			const before = new Task(options)
+			const restored = new Task({ ...options, taskId: before.taskId })
+			await provider.addClineToStack(before)
+			await seedTaskHistory([
+				{ id: before.taskId, ts: 1, task: "Task", number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 },
+			])
+			vi.spyOn(provider, "updateTaskHistory").mockImplementationOnce(async () => {
+				vi.spyOn(provider, "getCurrentTask").mockReturnValue(restored)
+				return []
+			})
+
+			await provider.handleModeSwitch("architect", undefined, {
+				expectedCurrentTaskId: before.taskId,
+				beforeApply: () => {},
+			})
+
+			expect(restored["_taskMode"]).toBe("architect")
+		})
+
+		it.each([
+			["refuses", "a profile the organization blocks", false, false],
+			["applies", "a profile the organization allows", false, true],
+			["applies", "a blocked profile that stays unused because the profile is locked", true, false],
+		])("%s a remote switch to a mode with %s", async (verdict, _profile, locked, allowed) => {
+			const profile = { id: "architect-id", name: "architect-profile" }
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([profile])
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(profile.id)
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				...profile,
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId: "blocked/model",
+			})
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue({
+				...profile,
+				apiProvider: providerIdentifiers.openrouter,
+			})
+			provider["localModeConfigIds"].set("architect", profile.id)
+			vi.mocked(mockContext.workspaceState.get).mockReturnValue(locked)
+			const state = await provider.getState()
+			vi.spyOn(provider, "getState").mockResolvedValue({
+				...state,
+				organizationAllowList: { allowAll: allowed, providers: {} },
+			})
+			const setValue = vi.spyOn(provider.contextProxy, "setValue")
+			const beforeApply = vi.fn()
+
+			const change = provider.handleModeSwitch("architect", undefined, {
+				expectedCurrentTaskId: null,
+				beforeApply,
+			})
+			if (verdict === "refuses") {
+				await expect(change).rejects.toThrow("violated_organization_allowlist")
+				expect(beforeApply).not.toHaveBeenCalled()
+				expect(setValue).not.toHaveBeenCalled()
+			} else {
+				await change
+				expect(beforeApply).toHaveBeenCalledTimes(1)
+				expect(setValue).toHaveBeenCalledWith("mode", "architect")
+			}
 		})
 
 		it("should save mode to task metadata when switching modes", async () => {

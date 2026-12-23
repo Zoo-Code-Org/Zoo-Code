@@ -1,5 +1,33 @@
 import { describe, expect, it } from "vitest"
 
+import type { ZooRemoteEvent } from "../types.js"
+import { withoutEventsInSnapshot } from "../bridgeHelpers.js"
+
+describe("withoutEventsInSnapshot", () => {
+	const event = (seq: number, ts: number | undefined, taskId = "t1", isAnswered?: boolean) =>
+		({
+			type: ts === undefined ? "task_idle" : "message",
+			taskId,
+			seq,
+			timestamp: seq,
+			...(ts === undefined ? {} : { message: { ts, type: "ask", ...(isAnswered ? { isAnswered } : {}) } }),
+		}) as ZooRemoteEvent
+
+	it("drops only older versions of the task's messages, and keeps an answered mark the snapshot needs", () => {
+		const older = event(1, 10)
+		const answered = event(2, 10, "t1", true)
+		const answeredButDeleted = event(3, 99, "t1", true)
+		const status = event(4, undefined)
+		const otherTask = event(5, 10, "t2")
+		const newer = event(7, 10)
+
+		const kept = withoutEventsInSnapshot([older, answered, answeredButDeleted, status, otherTask, newer], "t1", 6, [
+			{ ts: 10 },
+		])
+		expect(kept).toEqual([answered, status, otherTask, newer])
+	})
+})
+
 import {
 	classifyRemoteControlHttpResult,
 	generateZooRemoteInstanceId,

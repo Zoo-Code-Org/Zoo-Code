@@ -7,7 +7,13 @@ import { toRemoteHostTask } from "../remoteHostTask"
 function setup({ pendingAsk = false, running = false } = {}) {
 	const task = {
 		taskId: "task-1",
+		instanceId: "instance-1",
 		lastMessageTs: 42,
+		clineMessages: [
+			{ ts: 20, type: "ask", ask: "command" },
+			{ ts: 30, type: "ask", ask: "command" },
+			{ ts: 42, type: "say", say: "command_output" },
+		],
 		hasPendingAsk: () => pendingAsk,
 		terminalProcesses: new Map(running ? [["command", {}]] : []),
 		approveAsk: vi.fn(),
@@ -20,8 +26,13 @@ function setup({ pendingAsk = false, running = false } = {}) {
 }
 
 describe("toRemoteHostTask", () => {
-	it.each([true, false])("reports a running command: %s", (running) => {
-		expect(setup({ running }).host.hasRunningCommand()).toBe(running)
+	it("names the newest command only while one is running", () => {
+		expect(setup({ running: true }).host.runningCommandTs()).toBe(30)
+		expect(setup({ running: false }).host.runningCommandTs()).toBeUndefined()
+	})
+
+	it("names the copy of the task, which changes when the task is reopened", () => {
+		expect(setup().host.instanceId).toBe("instance-1")
 	})
 
 	it("names the waiting ask only while one is waiting", () => {

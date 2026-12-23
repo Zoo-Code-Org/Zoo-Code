@@ -16,6 +16,7 @@ import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 import { ContextProxy } from "../core/config/ContextProxy"
 import { makeClineProviderFactory } from "../test-utils/provider"
 import { makeExtensionContext } from "../test-utils/vscode"
+import { TaskSupersededError } from "../utils/errors"
 
 type PrivateClineProviderMethods = {
 	createTask: (
@@ -127,8 +128,13 @@ describe("Single-open-task invariant", () => {
 		expect(removeClineFromStack).not.toHaveBeenCalled()
 		expect(addClineToStack).not.toHaveBeenCalled()
 
-		await privateClineProvider.createTask.call(provider, "New task")
+		const beforeRun = vi.fn(async () => {
+			expect(addClineToStack).toHaveBeenCalledTimes(1)
+			expect(schedulespy).not.toHaveBeenCalled()
+		})
+		await privateClineProvider.createTask.call(provider, "New task", undefined, undefined, { beforeRun })
 
+		expect(beforeRun).toHaveBeenCalledTimes(1)
 		expect(removeClineFromStack).toHaveBeenCalledTimes(1)
 		expect(addClineToStack).toHaveBeenCalledTimes(1)
 		expect(schedulespy).toHaveBeenCalledTimes(1)
@@ -366,6 +372,52 @@ describe("Single-open-task invariant", () => {
 		expect(removeClineFromStack).toHaveBeenCalledTimes(1)
 		expect(addClineToStack).toHaveBeenCalledTimes(1)
 		expect(schedulespy).toHaveBeenCalledTimes(1)
+	})
+
+	it.each([
+		["a resume asked for from outside the chat", true],
+		["a resume in the chat", false],
+	])("a task opened while %s is being restored (guarded: %s)", async (_name, guarded) => {
+		const registry = new TaskRegistry()
+		const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
+		const schedule = vi.fn().mockResolvedValue(undefined)
+		const addClineToStack = vi.fn(async (task: Task) => void registry.push(task))
+		const provider = {
+			getCurrentTask: vi.fn(() => registry.current),
+			taskEventListeners: new WeakMap(),
+			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
+			addClineToStack,
+			updateGlobalState: vi.fn().mockResolvedValue(undefined),
+			log: vi.fn(),
+			customModesManager: { getCustomModes: vi.fn().mockResolvedValue([]) },
+			providerSettingsManager: {
+				getModeConfigId: vi.fn().mockResolvedValue(undefined),
+				listConfig: vi.fn().mockResolvedValue([]),
+			},
+			getState: vi.fn(async () => {
+				if (!registry.current) registry.push(newer)
+				return { apiConfiguration: { apiProvider: providerIdentifiers.anthropic }, experiments: {} }
+			}),
+			getPendingEditOperation: vi.fn().mockReturnValue(undefined),
+			taskScheduler: { schedule },
+			context: { extension: { packageJSON: {} }, globalStorageUri: { fsPath: "/tmp" } },
+			contextProxy: { getValue: vi.fn(), getProviderSettings: vi.fn(() => ({})) },
+		} as unknown as ClineProvider
+		const historyItem = { id: "h", number: 1, ts: 1, task: "T", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+		const resumed = privateClineProvider.createTaskWithHistoryItem.call(
+			provider,
+			historyItem,
+			guarded ? { beforeReplace: () => {} } : undefined,
+		)
+
+		if (guarded) {
+			await expect(resumed).rejects.toBeInstanceOf(TaskSupersededError)
+			expect(registry.current).toBe(newer)
+			expect(schedule).not.toHaveBeenCalled()
+		} else {
+			await resumed
+			expect(schedule).toHaveBeenCalledTimes(1)
+		}
 	})
 
 	it("History resume path wires scheduler in rehydrating (in-place) case", async () => {

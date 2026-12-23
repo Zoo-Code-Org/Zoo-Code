@@ -127,7 +127,7 @@ import {
 import { setTtsEnabled, setTtsSpeed } from "../../utils/tts"
 import { getWorkspaceGitInfo } from "../../utils/git"
 import { getWorkspacePath } from "../../utils/path"
-import { OrganizationAllowListViolationError } from "../../utils/errors"
+import { OrganizationAllowListViolationError, TaskSupersededError } from "../../utils/errors"
 import { isValidTaskStorageId } from "../../utils/taskStoragePath"
 
 import { getPanel, setPanel } from "../../activate/registerCommands"
@@ -1519,6 +1519,7 @@ export class ClineProvider
 		if (!isRehydratingCurrentTask) {
 			await this.evictCurrentTask()
 		}
+		const openAfterEviction = this.getCurrentTask()
 
 		// If the history item has a saved mode, restore it and its associated API configuration.
 		if (historyItem.mode) {
@@ -1682,6 +1683,12 @@ export class ClineProvider
 				)
 			}
 		} else {
+			// A task the user opened while this one was being restored is the later choice, so it stays.
+			if (options?.beforeReplace && this.getCurrentTask() !== openAfterEviction) {
+				removeTaskEventListeners(this.taskEventListeners, task)
+				await task.abortTask(true).catch(() => {})
+				throw new TaskSupersededError()
+			}
 			await this.addClineToStack(task)
 
 			this.log(
@@ -1978,12 +1985,31 @@ export class ClineProvider
 		targetTask: Task | null | undefined = this.getCurrentTask(),
 		guard?: QueuedChangeGuard,
 	) {
-		return this.enqueueProviderProfileMutation((signal) => {
-			guard?.beforeApply()
+		return this.enqueueProviderProfileMutation(async (signal) => {
+			if (guard) {
+				await this.assertModeProfileAllowed(newMode)
+				if (signal.aborted) return
+				guard.beforeApply()
+			}
 			// The guard accepts the open task by its ID, and the task can have been restored as a new instance since.
 			const task = guard ? this.getCurrentTask() : targetTask
 			return this.handleModeSwitchUnlocked(newMode, task, signal, guard?.expectedCurrentTaskId)
 		})
+	}
+
+	/** A mode switch activates the mode's own profile, which the organization may not allow. */
+	private async assertModeProfileAllowed(mode: Mode): Promise<void> {
+		if (this.context.workspaceState.get("lockApiConfigAcrossModes", false)) return
+		const id = await this.getModeConfigId(mode)
+		const entry = (await this.providerSettingsManager.listConfig()).find((config) => config.id === id)
+		if (!id || !entry) return
+		const profile = await this.providerSettingsManager.getProfile({ name: entry.name })
+		// A profile without a provider is never activated.
+		if (!profile.apiProvider) return
+		const { organizationAllowList } = await this.getState()
+		if (!ProfileValidator.isProfileAllowed(profile, organizationAllowList)) {
+			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+		}
 	}
 
 	private async handleModeSwitchUnlocked(
@@ -2006,8 +2032,11 @@ export class ClineProvider
 					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
 				}
 
-				// Only update the task's mode after successful persistence.
-				;(task as any)._taskMode = newMode
+				// Only update the task's mode after successful persistence. The task can have been restored
+				// as a new instance meanwhile, which read the earlier mode.
+				for (const instance of new Set([task, this.getCurrentTask()])) {
+					if (instance?.taskId === task.taskId) (instance as any)._taskMode = newMode
+				}
 			} catch (error) {
 				// If persistence fails, log the error but don't update the in-memory state.
 				this.log(
@@ -4381,6 +4410,8 @@ export class ClineProvider
 			segments?: MentionSegment[]
 			/** Called right before the open task closes; throwing leaves it open. */
 			beforeReplace?: () => void
+			/** Awaited once the new task is open and before it runs. */
+			beforeRun?: () => Promise<void>
 		} = {},
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
@@ -4484,6 +4515,7 @@ export class ClineProvider
 		})
 
 		await this.addClineToStack(task)
+		await options.beforeRun?.()
 		if (options.startTask !== false) {
 			scheduleTask(this.taskScheduler, task, "createTask")
 		}
@@ -4495,7 +4527,7 @@ export class ClineProvider
 		return task
 	}
 
-	public async cancelTask(): Promise<void> {
+	public async cancelTask(beforeStop?: () => void): Promise<void> {
 		const task = this.getCurrentTask()
 
 		if (!task) {
@@ -4503,10 +4535,10 @@ export class ClineProvider
 		}
 
 		console.log(`[cancelTask] cancelling task ${task.taskId}.${task.instanceId}`)
-		await this.cancelTaskInternal(task)
+		await this.cancelTaskInternal(task, beforeStop)
 	}
 
-	private async cancelTaskInternal(task: Task): Promise<void> {
+	private async cancelTaskInternal(task: Task, beforeStop?: () => void): Promise<void> {
 		let historyItem: HistoryItem | undefined
 		try {
 			const history = await this.getTaskWithId(task.taskId)
@@ -4525,6 +4557,8 @@ export class ClineProvider
 		// Preserve parent and root task information for history item.
 		let rootTask = task.rootTask
 		let parentTask = task.parentTask
+
+		beforeStop?.()
 
 		// Mark this as a user-initiated cancellation so provider-only rehydration can occur
 		task.setAbortReason("user_cancelled")
@@ -4651,18 +4685,16 @@ export class ClineProvider
 		}
 
 		// Restoring waits for history navigations queued earlier, and must not close the task that one of them opened.
-		let superseded = false
 		const beforeReplace = () => {
 			const open = this.getCurrentTask()
-			superseded = open !== undefined && open.instanceId !== originalInstanceId
-			if (superseded) throw new Error("Another task was opened")
+			if (open && open.instanceId !== originalInstanceId) throw new TaskSupersededError()
 		}
 
 		try {
 			// Clears task again, so we need to abortTask manually above.
 			await this.createTaskWithHistoryItem({ ...historyItem, rootTask, parentTask }, { beforeReplace })
 		} catch (error) {
-			if (!superseded) throw error
+			if (!(error instanceof TaskSupersededError)) throw error
 			this.log(`[cancelTask] Skipping rehydrate of ${task.taskId}: another task was opened`)
 		}
 	}

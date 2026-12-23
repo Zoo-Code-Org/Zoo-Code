@@ -1,16 +1,22 @@
 import type { ZooRemoteCommandHostTask } from "@roo-code/core"
 
 import type { Task } from "../../core/task/Task"
+import { findLast } from "../../shared/array"
 import { userSegments } from "../../shared/mentionSegments"
 
 /** How remote commands see a live task: the same answers and messages the chat box gives it. */
 export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
 	return {
 		taskId: task.taskId,
+		instanceId: task.instanceId,
 		hasPendingAsk: () => task.hasPendingAsk(),
 		pendingAskTs: () =>
 			task.hasPendingAsk() && typeof task.lastMessageTs === "number" ? task.lastMessageTs : undefined,
-		hasRunningCommand: () => task.terminalProcesses.size > 0,
+		// A task runs one command at a time, so the running one is the last that was asked for.
+		runningCommandTs: () =>
+			task.terminalProcesses.size > 0
+				? findLast(task.clineMessages, ({ ask }) => ask === "command")?.ts
+				: undefined,
 		approveAsk: (payload) => task.approveAsk(payload),
 		denyAsk: (payload) => task.denyAsk(payload),
 		handleTerminalOperation: (operation) => task.handleTerminalOperation(operation),

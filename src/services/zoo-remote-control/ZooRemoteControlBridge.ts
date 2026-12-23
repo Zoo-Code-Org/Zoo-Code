@@ -17,6 +17,7 @@ import {
 	resolveRemoteMessageAction,
 	setZooRemoteControlAvailable,
 	setZooRemoteControlConsentedTasks,
+	withoutEventsInSnapshot,
 	workspaceNicknameFromFsPath,
 	ZooRemoteControlClient,
 	ZooRemoteServerWait,
@@ -42,6 +43,9 @@ import { toRemoteHostTask } from "./remoteHostTask"
 
 const PRESENCE_INTERVAL_MS = 15_000
 const COMMAND_POLL_INTERVAL_MS = 2_000
+/** Commands that stop something wait for the ones before them only this long, so a slow one cannot hold them up. */
+const STOP_COMMANDS: ReadonlySet<string> = new Set(["terminal_operation", "cancel_task", "end_remote_session"])
+const STOP_COMMAND_MAX_WAIT_MS = 1_000
 const EVENT_FLUSH_INTERVAL_MS = 100
 const PARTIAL_EVENT_MIN_INTERVAL_MS = 75
 const EVENT_BATCH_MAX_CHARS = 1_500_000
@@ -51,7 +55,7 @@ const MAX_PENDING_EVENTS = 1_000
 const PRESENCE_LIMITS = { modes: 100, slug: 64, name: 120, description: 500 }
 
 export type ZooRemoteControlBridgeDeps = {
-	api: Pick<RooCodeAPI, "on" | "off" | "cancelCurrentTask"> & Pick<API, "resumeTask">
+	api: Pick<RooCodeAPI, "on" | "off"> & Pick<API, "cancelCurrentTask" | "resumeTask">
 	provider: ClineProvider
 	context: vscode.ExtensionContext
 	log?: (message: string) => void
@@ -89,6 +93,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	 * due for the same list, because an upload failed or events were dropped.
 	 */
 	private mirroredMessages: ClineMessage[] | undefined
+	/** The copy of the task that list belonged to; reopening a task makes a new copy. */
+	private mirroredInstanceId: string | undefined
 	/** The task the last online presence named. */
 	private announcedTaskId: string | undefined
 	private pendingEvents: ZooRemoteEvent[] = []
@@ -99,6 +105,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** Serializes eligibility sync so activate and deactivate cannot overlap. */
 	private syncChain: Promise<void> = Promise.resolve()
 	private commandPollInFlight = false
+	/** Settles once every command received so far has run; the next one waits for it. */
+	private commandsDone: Promise<unknown> = Promise.resolve()
+	/** Commands that wait or run. The server can deliver them again meanwhile. */
+	private readonly acceptedCommandIds = new Set<string>()
 	/** Commands already carried out, kept for the window's lifetime: the server can deliver one again in a later session. */
 	private readonly handledCommands: ZooRemoteHandledCommands = new Map()
 	/** One upload at a time: a snapshot replaces the task's stored messages, so events must not overtake it. */
@@ -618,9 +628,12 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	/** Same change the chat box's model picker makes, on the profile the open task runs on. */
 	private async switchModel(modelId: string, openTaskId: string | undefined, beforeApply: () => void): Promise<void> {
-		const profileName =
-			this.provider.getCurrentTask()?.taskApiConfigName ?? (await this.provider.getState()).currentApiConfigName
-		if (!profileName) throw new Error("No provider profile is selected")
+		// Without a task, or before the task has its own profile, the selected one applies.
+		const readProfileName = () =>
+			this.provider.getCurrentTask()?.taskApiConfigName ??
+			this.provider.contextProxy.getValue("currentApiConfigName") ??
+			"default"
+		const profileName = readProfileName()
 		const updated = await this.provider.updateProfileModel(
 			profileName,
 			providerIdentifiers.zooGateway,
@@ -629,8 +642,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				expectedCurrentTaskId: openTaskId ?? null,
 				beforeApply: () => {
 					// The user can pick another profile in the IDE while this change waits, and the later choice wins.
-					const current = this.provider.getCurrentTask()?.taskApiConfigName ?? profileName
-					if (current !== profileName) throw new Error("The task uses another profile now")
+					if (readProfileName() !== profileName) throw new Error("Another profile is in use now")
 					beforeApply()
 				},
 			},
@@ -639,13 +651,20 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		await this.publishPresence(true)
 	}
 
+	/** The current shared task, when the dashboard's copy of its messages is out of date. */
+	private taskNeedingSnapshot() {
+		const task = this.provider.getCurrentTask()
+		if (!this.acceptsTaskContent(task?.taskId) || !Array.isArray(task?.clineMessages)) return undefined
+		// A reopened copy has no messages until its saved ones load; on a copy already sent, the user deleted them.
+		const loaded = task.clineMessages.length > 0 || task.instanceId === this.mirroredInstanceId
+		return loaded && task.clineMessages !== this.mirroredMessages ? task : undefined
+	}
+
 	/** Sends the current shared task's messages when the dashboard's copy is out of date. False when uploads must wait. */
 	private async publishSnapshot(): Promise<boolean> {
-		const task = this.provider.getCurrentTask()
-		if (!task?.taskId || !this.acceptsTaskContent(task.taskId)) return true
+		const task = this.taskNeedingSnapshot()
+		if (!task) return true
 		const messages = task.clineMessages
-		// A task being reopened has no messages until its saved ones load, and an empty snapshot would erase them.
-		if (!Array.isArray(messages) || messages.length === 0 || messages === this.mirroredMessages) return true
 		if (task.taskId !== this.announcedTaskId) void this.publishPresence(true)
 
 		const epoch = this.lifecycleEpoch
@@ -654,6 +673,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const lastCoveredSeq = this.eventSeq
 		const snapshot = projectClineMessagesForSnapshot(messages)
 		this.mirroredMessages = messages
+		this.mirroredInstanceId = task.instanceId
 		const body = { instanceId: this.instanceId, taskId, messages: snapshot, mode: readTaskMode(task) }
 		const result = await this.serverWait.track(() => this.client.postSnapshot(body))
 		if (!this.isLifecycleCurrent(epoch)) return false
@@ -665,18 +685,11 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 		if (outcome === "drop") {
 			this.log(`[ZooRemoteControl] snapshot rejected with ${result.status}`)
-			return true
+		} else {
+			this.pendingEvents = withoutEventsInSnapshot(this.pendingEvents, taskId, lastCoveredSeq, snapshot)
 		}
-		// Older versions of these messages must not overwrite the snapshot. The answered mark is sent only as an event.
-		const sent = new Set(snapshot.map((message) => message.ts))
-		this.pendingEvents = this.pendingEvents.filter(
-			({ taskId: eventTaskId, seq, message }) =>
-				!message ||
-				eventTaskId !== taskId ||
-				(seq ?? 0) > lastCoveredSeq ||
-				(message.isAnswered === true && sent.has(message.ts)),
-		)
-		return true
+		// Sharing can have moved to another task meanwhile, whose snapshot must also go before its events.
+		return !this.taskNeedingSnapshot()
 	}
 
 	private async flushEvents(): Promise<void> {
@@ -711,6 +724,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				if (outcome === "drop") {
 					// The server will reject this batch every time. Retrying it would block every later event.
 					this.log(`[ZooRemoteControl] dropped ${batch.length} events rejected with ${result.status}`)
+					// The next snapshot brings back the messages this batch held.
+					this.mirroredMessages = undefined
 					continue
 				}
 				if (classifyRemoteControlHttpResult(result) === "unavailable") {
@@ -751,13 +766,35 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				await this.client.ackCommand({ commandId, status: "failed", errorCode: "invalid_command" })
 			}
 
-			for (const command of result.body.commands) {
-				if (!this.isLifecycleCurrent(epoch)) return
-				await this.executeCommand(command, epoch)
-			}
+			for (const command of result.body.commands) this.enqueueCommand(command, epoch)
 		} finally {
 			this.commandPollInFlight = false
 		}
+	}
+
+	/** Runs commands in the order they arrive. Polling goes on meanwhile, so a later Stop or Abort still gets through. */
+	private enqueueCommand(command: ZooRemoteCommand, epoch: number): void {
+		if (this.acceptedCommandIds.has(command.commandId)) return
+		this.acceptedCommandIds.add(command.commandId)
+		const earlier = this.commandsDone
+		const run = async () => {
+			let timer: ReturnType<typeof setTimeout> | undefined
+			try {
+				await (STOP_COMMANDS.has(command.type)
+					? Promise.race([
+							earlier,
+							new Promise((resolve) => (timer = setTimeout(resolve, STOP_COMMAND_MAX_WAIT_MS))),
+						])
+					: earlier)
+				if (this.isLifecycleCurrent(epoch)) await this.executeCommand(command, epoch)
+			} catch (error) {
+				this.log(`[ZooRemoteControl] command ${command.type} failed: ${error}`)
+			} finally {
+				clearTimeout(timer)
+				this.acceptedCommandIds.delete(command.commandId)
+			}
+		}
+		this.commandsDone = Promise.all([earlier, run()])
 	}
 
 	private async executeCommand(command: ZooRemoteCommand, epoch: number): Promise<void> {
@@ -780,7 +817,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					const task = this.provider.getCurrentTask()
 					return task ? toRemoteHostTask(task) : undefined
 				},
-				cancelCurrentTask: () => this.api.cancelCurrentTask(),
+				cancelCurrentTask: (beforeStop) => this.api.cancelCurrentTask(beforeStop),
 				resumeTask: (taskId, beforeReplace) => this.api.resumeTask(taskId, beforeReplace),
 				startNewTask: async (text, beforeReplace) => {
 					// Same start as the chat box, so the task keeps the usual mistake and repetition limits.
@@ -789,14 +826,25 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 						task = await this.provider.createTask(text, undefined, undefined, {
 							segments: userSegments(text),
 							beforeReplace,
+							// Once the task runs it can ask something, and a reset would disable the buttons of that ask.
+							beforeRun: async () => {
+								try {
+									await this.provider.postMessageToWebview({
+										type: "action",
+										action: "chatButtonClicked",
+									})
+									await this.provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+								} catch (error) {
+									// The task is open by now, so it must still run.
+									this.log(`[ZooRemoteControl] chat reset failed: ${error}`)
+								}
+							},
 						})
 					} catch (error) {
 						// The previous task may already be closed; show the chat as it is now.
 						await this.refreshChat()
 						throw error
 					}
-					await this.provider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
-					await this.provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 					const taskId = task.taskId
 					// The session may have ended while the task started; a late start must not share it again.
 					if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return

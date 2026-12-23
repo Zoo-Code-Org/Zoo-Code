@@ -9,6 +9,7 @@ import { TaskRegistry } from "../../task/TaskRegistry"
 import { ContextProxy } from "../../config/ContextProxy"
 import type { ProviderSettings, HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
+import { TaskSupersededError } from "../../../utils/errors"
 
 type MockTask = Omit<Partial<Task>, "abortReason"> &
 	Pick<Task, "taskId" | "instanceId"> & {
@@ -1018,6 +1019,44 @@ describe("ClineProvider flicker-free cancel", () => {
 		expect(mockTask1.abortTask).toHaveBeenCalledTimes(1)
 		expect(provider.getCurrentTask()).toBe(opened)
 		expect(opened.abortTask).not.toHaveBeenCalled()
+	})
+
+	it("does not report an error when another task opens while the cancelled one is being restored", async () => {
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		seedRegistry(provider, mockTask1)
+		vi.spyOn(provider, "createTaskWithHistoryItem").mockRejectedValue(new TaskSupersededError())
+
+		await expect(provider.cancelTask()).resolves.toBeUndefined()
+	})
+
+	it("calls beforeStop right before the task stops, and not when reading its history fails first", async () => {
+		const order: string[] = []
+		const task = {
+			taskId: "task-1",
+			instanceId: "instance-1",
+			setAbortReason: vi.fn(() => void order.push("stops")),
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		}
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task as unknown as Task)
+		vi.spyOn(provider, "createTaskWithHistoryItem").mockResolvedValue(task as unknown as Task)
+		const beforeStop = () => void order.push("beforeStop")
+
+		vi.spyOn(provider, "getTaskWithId").mockRejectedValueOnce(new Error("disk error"))
+		await expect(provider.cancelTask(beforeStop)).rejects.toThrow("disk error")
+		expect(order).toEqual([])
+
+		vi.spyOn(provider, "getTaskWithId").mockResolvedValue({ historyItem: { id: "task-1" } } as never)
+		await provider.cancelTask(beforeStop)
+		expect(order).toEqual(["beforeStop", "stops"])
 	})
 
 	it("reports a restore that fails for another reason", async () => {

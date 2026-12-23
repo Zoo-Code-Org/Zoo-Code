@@ -2531,6 +2531,7 @@ export const webviewMessageHandler = async (
 					type: "remoteControlSessionStarted",
 					success,
 					text: message.text,
+					requestId: message.requestId,
 				})
 			}
 			break

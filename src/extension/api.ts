@@ -398,8 +398,9 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		await this.sidebarProvider.postStateToWebview()
 	}
 
-	public async cancelCurrentTask() {
-		await this.sidebarProvider.cancelTask()
+	/** `beforeStop` runs right before the task begins to stop; an error before that leaves it running. */
+	public async cancelCurrentTask(beforeStop?: () => void) {
+		await this.sidebarProvider.cancelTask(beforeStop)
 	}
 
 	public async abandonSubtask(childTaskId: string): Promise<boolean> {

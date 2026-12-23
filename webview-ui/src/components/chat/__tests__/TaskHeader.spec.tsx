@@ -543,12 +543,36 @@ describe("TaskHeader", () => {
 		const openRemoteSession = () => fireEvent.click(remoteButton()!)
 		const popover = () => screen.getByTestId("remote-session-popover")
 		const sent = (type: string) => mockPostMessage.mock.calls.filter(([message]) => message.type === type)
-		const reportStarted = (success: boolean, text = "test-task-id") =>
+		/** Answers one of the starts that were sent, by default the newest, as the extension does. */
+		const reportStarted = (success: boolean, start = sent("startRemoteControlSession").length - 1) => {
+			const { text, requestId } = sent("startRemoteControlSession")[start][0]
 			act(() => {
 				window.dispatchEvent(
-					new MessageEvent("message", { data: { type: "remoteControlSessionStarted", success, text } }),
+					new MessageEvent("message", {
+						data: { type: "remoteControlSessionStarted", success, text, requestId },
+					}),
 				)
 			})
+		}
+
+		it("ignores the reply to an earlier start of the same task while a newer one is pending", () => {
+			const view = renderTaskHeader()
+			const showTask = (id: string, tokensIn: number) => {
+				mockExtensionState.currentTaskItem = { id }
+				view.rerender(<TaskHeader {...defaultProps} tokensIn={tokensIn} />)
+			}
+			openRemoteSession()
+			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
+			showTask("second-task", 101)
+			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
+			showTask("test-task-id", 102)
+			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
+
+			reportStarted(false, 0)
+			expect(screen.getByText("chat:task.steerRemotelyStarting")).toBeDisabled()
+			reportStarted(true, 2)
+			expect(sent("openExternal")).toHaveLength(1)
+		})
 
 		it("ignores a late reply for a task the user has left while another start is pending", () => {
 			const view = renderTaskHeader()
@@ -560,11 +584,11 @@ describe("TaskHeader", () => {
 			// The second task has its own start; it is not shown as starting because of the first one.
 			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
 
-			reportStarted(true)
+			reportStarted(true, 0)
 			expect(sent("openExternal")).toHaveLength(0)
 			expect(screen.getByText("chat:task.steerRemotelyStarting")).toBeDisabled()
 
-			reportStarted(true, "second-task")
+			reportStarted(true, 1)
 			expect(sent("openExternal")).toHaveLength(1)
 			expect(screen.queryByTestId("remote-session-popover")).not.toBeInTheDocument()
 		})
@@ -598,7 +622,7 @@ describe("TaskHeader", () => {
 
 			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
 			expect(sent("startRemoteControlSession")).toEqual([
-				[{ type: "startRemoteControlSession", text: "test-task-id" }],
+				[{ type: "startRemoteControlSession", text: "test-task-id", requestId: expect.any(String) }],
 			])
 			// The dashboard opens only once the extension reports the session running.
 			expect(sent("openExternal")).toHaveLength(0)
