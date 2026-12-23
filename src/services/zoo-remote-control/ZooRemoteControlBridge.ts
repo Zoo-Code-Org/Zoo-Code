@@ -740,10 +740,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				},
 				cancelCurrentTask: () => this.api.cancelCurrentTask(),
 				resumeTask: (taskId) => this.api.resumeTask(taskId),
-				startNewTask: async ({ text, images }) => {
+				startNewTask: async (text) => {
 					// Same start as the chat box, so the task keeps the usual mistake and repetition limits.
-					const task = await this.provider.createTask(text, images, undefined, {
-						segments: userSegments(text ?? ""),
+					const task = await this.provider.createTask(text, undefined, undefined, {
+						segments: userSegments(text),
 					})
 					await this.provider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
 					await this.provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })

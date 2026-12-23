@@ -13,14 +13,14 @@ export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
 		approveAsk: (payload) => task.approveAsk(payload),
 		denyAsk: (payload) => task.denyAsk(payload),
 		handleTerminalOperation: (operation) => task.handleTerminalOperation(operation),
-		submitMessage: async (text, images) => {
+		submitMessage: async (text) => {
 			if (task.hasPendingAsk()) {
-				await task.submitUserMessage(text, images)
+				await task.submitUserMessage(text)
 				return
 			}
 			// Nothing is waiting for an answer, so the text would be lost. Queue it
 			// the way the chat box does while the agent is busy.
-			task.messageQueueService.addMessage(text, images)
+			task.messageQueueService.addMessage(text)
 		},
 	}
 }

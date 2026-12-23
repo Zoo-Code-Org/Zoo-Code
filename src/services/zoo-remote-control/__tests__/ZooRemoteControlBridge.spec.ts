@@ -466,7 +466,7 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(2_000)
 
 		// Nothing is waiting for an answer, so the message is queued like one typed while the agent works.
-		expect(queueMessage).toHaveBeenCalledWith("hello from remote", undefined)
+		expect(queueMessage).toHaveBeenCalledWith("hello from remote")
 		expect(api.sendMessage).not.toHaveBeenCalled()
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "cmd-1", status: "acked" })
 		bridge.dispose()
@@ -754,8 +754,8 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = await activateEligibleBridge()
 		await vi.advanceTimersByTimeAsync(2_000)
 
-		expect(task.approveAsk).toHaveBeenCalledWith({ text: "ok", images: undefined })
-		expect(task.denyAsk).toHaveBeenCalledWith({ text: "no", images: undefined })
+		expect(task.approveAsk).toHaveBeenCalledWith({ text: "ok" })
+		expect(task.denyAsk).toHaveBeenCalledWith({ text: "no" })
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "a1", status: "acked" })
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "d1", status: "acked" })
 		bridge.dispose()
@@ -983,16 +983,14 @@ describe("ZooRemoteControlBridge", () => {
 			ok: true,
 			status: 200,
 			body: {
-				commands: [
-					{ commandId: "m1", type: "message", taskId: "task-1", payload: { text: "hello", images: ["img"] } },
-				],
+				commands: [{ commandId: "m1", type: "message", taskId: "task-1", payload: { text: "hello" } }],
 			},
 		})
 
 		const bridge = await activateEligibleBridge()
 		await vi.advanceTimersByTimeAsync(2_000)
 
-		expect(queueMessage).toHaveBeenCalledWith("hello", ["img"])
+		expect(queueMessage).toHaveBeenCalledWith("hello")
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "m1", status: "acked" })
 		bridge.dispose()
 	})
@@ -1018,7 +1016,7 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = await activateEligibleBridge()
 		await vi.advanceTimersByTimeAsync(2_000)
 
-		expect(api.sendMessage).toHaveBeenCalledWith("option a", undefined)
+		expect(api.sendMessage).toHaveBeenCalledWith("option a")
 		expect(provider.handleModeSwitch).toHaveBeenCalledWith("architect")
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "f1", status: "acked" })
 		bridge.dispose()
@@ -1415,7 +1413,7 @@ describe("ZooRemoteControlBridge", () => {
 			status: "failed",
 			errorCode: "invalid_command",
 		})
-		expect(queueMessage).toHaveBeenCalledWith("hi", undefined)
+		expect(queueMessage).toHaveBeenCalledWith("hi")
 		bridge.dispose()
 	})
 
