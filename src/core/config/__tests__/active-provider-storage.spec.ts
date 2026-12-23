@@ -1,3 +1,4 @@
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
 vi.mock("../providerSettingsLock", async () => {
 	const { makeProviderStorageMock } = await import("../../../test-utils/providerStorage")
 	return makeProviderStorageMock()
@@ -8,7 +9,7 @@ vi.mock("../activeProviderSettings", async (importOriginal) => {
 })
 import { providerIdentifiers, type ProviderSettings } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
-import { ContextProxy } from "../ContextProxy"
+import { ContextProxy, type ProviderSettingsMutationIntent } from "../ContextProxy"
 import { ACTIVE_PROVIDER_SECRET_KEY, loadActiveProviderSettings } from "../activeProviderSettings"
 
 vi.mock("vscode", () => ({ ExtensionMode: { Development: 1, Production: 2, Test: 3 } }))
@@ -34,6 +35,128 @@ const profiles: ProviderSettings[] = [
 	{ apiProvider: providerIdentifiers.ollama, ollamaBaseUrl: "http://localhost:11434" },
 ]
 
+describe("imported provider selection", () => {
+	it.each([true, false].flatMap((available) => [true, false].map((bound) => ({ available, bound }))))(
+		"returns the selection outcome without changing rejected data: available=$available, provider=$bound",
+		async ({ available, bound }) => {
+			const { proxy, context, secrets } = await setup()
+			await replaceProviderSettings(proxy, profiles[0], "existing")
+			if (!available) {
+				secrets.set(ACTIVE_PROVIDER_SECRET_KEY, "raw-recovery-data")
+				await proxy.initialize()
+			}
+			const profile = bound ? profiles[1] : {}
+			// Import saves named profiles before it asks the owner to activate its selection.
+			secrets.set(
+				"roo_cline_config_api_config",
+				JSON.stringify({
+					currentApiConfigName: "imported",
+					apiConfigs: { existing: profiles[0], imported: profile },
+				}),
+			)
+			const beforeSecrets = new Map(secrets)
+			const beforeValues = proxy.getValues()
+			const mutation = vi.spyOn(proxy, "withProviderSettingsMutation")
+			vi.mocked(context.globalState.update).mockClear()
+			vi.mocked(context.secrets.store).mockClear()
+			vi.mocked(context.secrets.delete).mockClear()
+			await expect(proxy.selectImportedProviderSettings(profile, "imported")).resolves.toBe(available || bound)
+			if (available || bound) {
+				expect(mutation).toHaveBeenCalledOnce()
+				expect(proxy.getGlobalState("currentApiConfigName")).toBe("imported")
+				expect(proxy.getProviderSettings()).toEqual(profile)
+				expect(
+					await loadActiveProviderSettings(context.secrets, undefined, ACTIVE_PROVIDER_SECRET_KEY),
+				).toMatchObject({
+					status: "loaded",
+					values: { ...profile, currentApiConfigName: "imported" },
+				})
+			} else {
+				expect(mutation).not.toHaveBeenCalled()
+				expect(context.globalState.update).not.toHaveBeenCalled()
+				expect(context.secrets.store).not.toHaveBeenCalled()
+				expect(context.secrets.delete).not.toHaveBeenCalled()
+				expect(secrets).toEqual(beforeSecrets)
+				expect(proxy.getValues()).toEqual(beforeValues)
+			}
+		},
+	)
+	it("propagates a stale import conflict without reporting an ineligible selection", async () => {
+		const { proxy, secrets } = await setup()
+		secrets.set(ACTIVE_PROVIDER_SECRET_KEY, "raw-recovery-data")
+		await proxy.initialize()
+		secrets.set(ACTIVE_PROVIDER_SECRET_KEY, "newer-recovery-data")
+		const before = new Map(secrets)
+		await expect(proxy.selectImportedProviderSettings(profiles[1], "imported")).rejects.toThrow("another window")
+		expect(secrets).toEqual(before)
+		expect(proxy.isProviderSettingsAvailable).toBe(false)
+	})
+})
+
+const intentCases: { label: string; intent: ProviderSettingsMutationIntent; accepts: [boolean, boolean] }[] = [
+	{ label: "edit", intent: { kind: "edit" }, accepts: [true, false] },
+	{
+		label: "select bound",
+		intent: { kind: "select", name: "existing", profile: profiles[0] },
+		accepts: [true, true],
+	},
+	{ label: "select empty", intent: { kind: "select", name: "existing", profile: {} }, accepts: [true, false] },
+	{
+		label: "select with changes",
+		intent: { kind: "select", name: "existing", profile: profiles[0], changes: { openAiApiKey: "changed-key" } },
+		accepts: [true, false],
+	},
+	{ label: "save new bound", intent: { kind: "save", name: "new", profile: profiles[0] }, accepts: [true, true] },
+	{
+		label: "save existing",
+		intent: { kind: "save", name: "existing", profile: profiles[0] },
+		accepts: [true, false],
+	},
+	{ label: "save empty", intent: { kind: "save", name: "new", profile: {} }, accepts: [true, false] },
+	{ label: "create bound", intent: { kind: "create", name: "new", profile: profiles[0] }, accepts: [true, true] },
+	{
+		label: "create existing",
+		intent: { kind: "create", name: "existing", profile: profiles[0] },
+		accepts: [false, false],
+	},
+	{ label: "create empty", intent: { kind: "create", name: "new", profile: {} }, accepts: [false, false] },
+]
+
+it.each(intentCases.flatMap((testCase) => [true, false].map((available) => ({ ...testCase, available }))))(
+	"checks $label intent before supporting writes, available=$available",
+	async ({ intent, accepts, available }) => {
+		const { proxy, context, secrets } = await setup()
+		await replaceProviderSettings(proxy, profiles[0], "existing")
+		const saved = JSON.stringify({ currentApiConfigName: "existing", apiConfigs: { existing: profiles[0] } })
+		secrets.set("roo_cline_config_api_config", saved)
+		if (!available) {
+			secrets.set(ACTIVE_PROVIDER_SECRET_KEY, "raw-recovery-data")
+			await proxy.initialize()
+		}
+		const before = secrets.get(ACTIVE_PROVIDER_SECRET_KEY)
+		vi.mocked(context.globalState.update).mockClear()
+		vi.mocked(context.secrets.store).mockClear()
+		const name = intent.kind === "edit" ? "existing" : intent.name
+		const operation = vi.fn(async (commit: (values: ProviderSettings, name?: string) => Promise<void>) => {
+			await proxy.setValue("timeFormat", "24h")
+			await commit(intent.kind === "edit" ? profiles[0] : intent.profile, name)
+		})
+		const write = proxy.withProviderSettingsMutation(operation, intent)
+		if (accepts[available ? 0 : 1]) {
+			await write
+			expect(proxy.getValue("timeFormat")).toBe("24h")
+			expect(proxy.getGlobalState("currentApiConfigName")).toBe(name)
+		} else {
+			await expect(write).rejects.toThrow("could not be loaded")
+			expect(operation).not.toHaveBeenCalled()
+			expect(context.globalState.update).not.toHaveBeenCalled()
+			expect(context.secrets.store).not.toHaveBeenCalled()
+			expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(before)
+		}
+		expect(secrets.get("roo_cline_config_api_config")).toBe(saved)
+	},
+)
+
 describe("active provider snapshot contract", () => {
 	it.each(
 		(["fresh", "loaded", "invalid", "unreadable"] as const).flatMap((state) =>
@@ -45,7 +168,7 @@ describe("active provider snapshot contract", () => {
 		"allows empty replacement only with available storage: $state, provider=$bound, lease=$lease",
 		async ({ state, bound, lease }) => {
 			const { proxy, context, secrets } = await setup()
-			if (state === "loaded") await proxy.setProviderSettings(profiles[0], "prior")
+			if (state === "loaded") await replaceProviderSettings(proxy, profiles[0], "prior")
 			if (state === "invalid" || state === "unreadable") {
 				secrets.set(ACTIVE_PROVIDER_SECRET_KEY, "raw-recovery-data")
 				if (state === "unreadable")
@@ -59,10 +182,13 @@ describe("active provider snapshot contract", () => {
 			vi.mocked(context.secrets.store).mockClear()
 			const replacement = bound ? profiles[2] : {}
 			const allowed = bound || state === "fresh" || state === "loaded"
-			expect(proxy.canReplaceProviderSettings(replacement)).toBe(allowed)
 			const write = lease
-				? proxy.withProviderSettingsMutation((commit) => commit(replacement, "next"), { allowUnloaded: true })
-				: proxy.setProviderSettings(replacement, "next")
+				? proxy.withProviderSettingsMutation((commit) => commit(replacement, "next"), {
+						kind: "select",
+						name: "next",
+						profile: replacement,
+					})
+				: replaceProviderSettings(proxy, replacement, "next")
 			if (allowed) {
 				await write
 				expect(proxy.getProviderSettings()).toEqual(replacement)
@@ -88,8 +214,8 @@ describe("active provider snapshot contract", () => {
 		async ({ source, target, i, j }) => {
 			const { proxy, context } = await setup()
 			await proxy.setValues({ codeIndexOpenAiKey: "index-key", openRouterImageApiKey: "image-key" })
-			await proxy.setProviderSettings(source, `source-${i}`)
-			await proxy.setProviderSettings(target, `target-${j}`)
+			await replaceProviderSettings(proxy, source, `source-${i}`)
+			await replaceProviderSettings(proxy, target, `target-${j}`)
 			const fresh = new ContextProxy(context)
 			await fresh.initialize()
 			for (const reader of [proxy, fresh]) {
@@ -99,7 +225,7 @@ describe("active provider snapshot contract", () => {
 				expect(reader.getSecret("codeIndexOpenAiKey")).toBe("index-key")
 				expect(reader.getSecret("openRouterImageApiKey")).toBe("image-key")
 			}
-			await fresh.setProviderSettings(source, `source-${i}`)
+			await replaceProviderSettings(fresh, source, `source-${i}`)
 			expect(fresh.getProviderSettings().openAiApiKey).toBe(source.openAiApiKey)
 			expect(fresh.getProviderSettings().openAiBaseUrl).toBe(source.openAiBaseUrl)
 			expect(context.globalState.update).not.toHaveBeenCalledWith("openAiApiKey", expect.anything())
@@ -108,7 +234,7 @@ describe("active provider snapshot contract", () => {
 
 	it.each(["reject", "pending"])("publishes only an acknowledged record: %s", async (outcome) => {
 		const { proxy, context } = await setup()
-		await proxy.setProviderSettings(profiles[0], "original")
+		await replaceProviderSettings(proxy, profiles[0], "original")
 		let release = () => {}
 		const gate = new Promise<void>((resolve) => {
 			release = resolve
@@ -117,7 +243,7 @@ describe("active provider snapshot contract", () => {
 			await gate
 			if (outcome === "reject") throw new Error("storage unavailable")
 		})
-		const write = proxy.setProviderSettings(profiles[1], "replacement")
+		const write = replaceProviderSettings(proxy, profiles[1], "replacement")
 		const settled = write.then(
 			() => "ok",
 			() => "failed",
@@ -137,9 +263,9 @@ describe("active provider snapshot contract", () => {
 	it("rejects unbound credentials and accepts an explicit keyless provider", async () => {
 		const { proxy, context } = await setup()
 		vi.mocked(context.secrets.store).mockClear()
-		await expect(proxy.setProviderSettings({ openAiApiKey: "orphan" })).rejects.toThrow("without a provider")
+		await expect(replaceProviderSettings(proxy, { openAiApiKey: "orphan" })).rejects.toThrow("without a provider")
 		expect(context.secrets.store).not.toHaveBeenCalled()
-		await proxy.setProviderSettings(profiles[2], "keyless")
+		await replaceProviderSettings(proxy, profiles[2], "keyless")
 		expect(proxy.getProviderSettings().apiProvider).toBe(providerIdentifiers.ollama)
 	})
 
@@ -180,7 +306,7 @@ it.each(
 
 it("commits an empty active snapshot on reset and on a fresh read", async () => {
 	const { proxy, context, secrets } = await setup()
-	await proxy.setProviderSettings(profiles[0], "work")
+	await replaceProviderSettings(proxy, profiles[0], "work")
 	await proxy.resetAllState()
 	expect((await loadActiveProviderSettings(context.secrets, undefined, ACTIVE_PROVIDER_SECRET_KEY)).status).toBe(
 		"loaded",
@@ -194,7 +320,7 @@ it("commits an empty active snapshot on reset and on a fresh read", async () => 
 
 it("refreshes global secrets without importing a provider key alone", async () => {
 	const { proxy, context, secrets } = await setup()
-	await proxy.setProviderSettings(profiles[0], "work")
+	await replaceProviderSettings(proxy, profiles[0], "work")
 	secrets.set("openAiApiKey", "other-window-key")
 	secrets.set("openRouterImageApiKey", "fresh-image-key")
 	vi.mocked(context.secrets.get).mockClear()
@@ -208,7 +334,7 @@ it.each(["replace", "patch"].flatMap((entry) => ["endpoint", "provider"].map((fa
 	"rejects a schema-invalid $fault through $entry before storage or publication",
 	async ({ entry, fault }) => {
 		const { proxy, context, secrets } = await setup()
-		await proxy.setProviderSettings(profiles[0], "prior")
+		await replaceProviderSettings(proxy, profiles[0], "prior")
 		const before = secrets.get(ACTIVE_PROVIDER_SECRET_KEY)
 		const invalid: ProviderSettings = { ...profiles[1], openAiApiKey: "private-test-value" }
 		// Model malformed runtime input without weakening the public TypeScript type.
@@ -219,7 +345,7 @@ it.each(["replace", "patch"].flatMap((entry) => ["endpoint", "provider"].map((fa
 		)
 		vi.mocked(context.secrets.store).mockClear()
 		const result: unknown = await (
-			entry === "replace" ? proxy.setProviderSettings(invalid, "bad") : proxy.setValues(invalid)
+			entry === "replace" ? replaceProviderSettings(proxy, invalid, "bad") : proxy.setValues(invalid)
 		).catch((error: unknown) => error)
 		expect(result).toBeInstanceOf(Error)
 		if (!(result instanceof Error)) throw new Error("Expected schema rejection")
@@ -247,7 +373,7 @@ it("rejects a stored credential without a provider on load", async () => {
 
 it.each(["late", "repeat"] as const)("rejects a %s mutation commit without another write", async (kind) => {
 	const { proxy, context, secrets } = await setup()
-	await proxy.setProviderSettings(profiles[0], "original")
+	await replaceProviderSettings(proxy, profiles[0], "original")
 	let savedCommit: ((values: ProviderSettings, name?: string) => Promise<void>) | undefined
 	await proxy.withProviderSettingsMutation(async (commit) => {
 		savedCommit = commit
@@ -280,7 +406,9 @@ it.each(["invalid", "unreadable"])(
 		expect(secrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe("raw-recovery-data")
 		expect(context.secrets.store).not.toHaveBeenCalled()
 		await proxy.withProviderSettingsMutation(async (commit) => commit(profiles[0], "repaired"), {
-			allowUnloaded: true,
+			kind: "select",
+			name: "repaired",
+			profile: profiles[0],
 		})
 		const fresh = new ContextProxy(context)
 		await fresh.initialize()

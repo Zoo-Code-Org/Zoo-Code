@@ -1,3 +1,4 @@
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
 vi.mock("../providerSettingsLock", async () => {
 	const { makeProviderStorageMock } = await import("../../../test-utils/providerStorage")
 	return makeProviderStorageMock()
@@ -11,7 +12,12 @@ import { MimoHandler } from "../../../api/providers/mimo"
 import { NOT_PROVIDED } from "../../../api/providers/constants"
 import { providerIdentifiers, providerSettingsSchema, type RooCodeSettings } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
-import { ContextProxy, ProviderSettingsConflictError, SettingsWriteError } from "../ContextProxy"
+import {
+	ContextProxy,
+	ProviderSettingsConflictError,
+	SettingsWriteError,
+	type ProviderSettingsMutationIntent,
+} from "../ContextProxy"
 import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
 
 vi.mock("../../../api/providers/utils/timeout-config", () => ({ getApiRequestTimeout: () => 300000 }))
@@ -64,7 +70,7 @@ describe("provider protocol contract", () => {
 		"replaces a profile without inheriting omitted credentials: %s",
 		async (openAiApiKey) => {
 			const { proxy, context, replacement } = await setup()
-			await proxy.setProviderSettings({ ...replacement, openAiApiKey }, "replacement")
+			await replaceProviderSettings(proxy, { ...replacement, openAiApiKey }, "replacement")
 			const reopened = new ContextProxy(context)
 			await reopened.initialize()
 			for (const reader of [proxy, reopened]) {
@@ -84,7 +90,7 @@ describe("provider protocol contract", () => {
 		const unbound = { apiKey: "unbound-donor" }
 		await expect(
 			route === "replacement"
-				? proxy.setProviderSettings(unbound, "unbound-profile")
+				? replaceProviderSettings(proxy, unbound, "unbound-profile")
 				: proxy.withProviderSettingsMutation(async (commit) => commit(unbound, "unbound-profile")),
 		).rejects.toThrow(/without a provider/)
 		expect(store).not.toHaveBeenCalled()
@@ -93,7 +99,7 @@ describe("provider protocol contract", () => {
 	it("keeps the old complete profile if a snapshot store fails", async () => {
 		const { proxy, context, store, original, replacement } = await setup()
 		store.mockRejectedValueOnce(new Error("store unavailable"))
-		await expect(proxy.setProviderSettings(replacement, "replacement")).rejects.toThrow("store unavailable")
+		await expect(replaceProviderSettings(proxy, replacement, "replacement")).rejects.toThrow("store unavailable")
 		const reopened = new ContextProxy(context)
 		await reopened.initialize()
 		expect(proxy.getProviderSettings()).toMatchObject(original)
@@ -108,7 +114,7 @@ describe("provider protocol contract", () => {
 			storedSecrets.set(key, value)
 			throw failure
 		})
-		await expect(proxy.setProviderSettings(replacement, "replacement")).rejects.toBe(failure)
+		await expect(replaceProviderSettings(proxy, replacement, "replacement")).rejects.toBe(failure)
 		expect(proxy.getProviderSettings()).toMatchObject(original)
 		expect(proxy.getGlobalState("currentApiConfigName")).toBe("original")
 		await expect(proxy.updateGlobalState("modelTemperature", 0)).rejects.toBeInstanceOf(
@@ -158,7 +164,7 @@ describe("provider protocol contract", () => {
 			}
 			storedSecrets.set(key, value)
 		})
-		const switching = proxy.setProviderSettings(replacement, "replacement")
+		const switching = replaceProviderSettings(proxy, replacement, "replacement")
 		await blocked.reached
 		try {
 			expect(proxy.getProviderSettings()).toMatchObject(original)
@@ -175,7 +181,7 @@ describe("provider protocol contract", () => {
 		const { proxy: first, context, original, replacement } = await setup()
 		const second = new ContextProxy(context)
 		await second.initialize()
-		await second.setProviderSettings(replacement, "replacement")
+		await replaceProviderSettings(second, replacement, "replacement")
 		await second.storeSecret("codeIndexOpenAiKey", "updated-global-index-key")
 		await first.refreshSecrets()
 		expect(first.getSecret("codeIndexOpenAiKey")).toBe("updated-global-index-key")
@@ -203,9 +209,9 @@ describe("provider protocol contract", () => {
 		})
 		const a = { ...replacement, openAiBaseUrl: "https://a.example/v1", openAiApiKey: "key-a" }
 		const b = { ...replacement, openAiBaseUrl: "https://b.example/v1", openAiApiKey: "key-b" }
-		const writing = first.setProviderSettings(a, "a")
+		const writing = replaceProviderSettings(first, a, "a")
 		await blocked.reached
-		const secondWriting = second.setProviderSettings(b, "b")
+		const secondWriting = replaceProviderSettings(second, b, "b")
 		const rejected = expect(secondWriting).rejects.toThrow("another window")
 		blocked.release()
 		await rejected
@@ -213,7 +219,7 @@ describe("provider protocol contract", () => {
 		expect(first.getProviderSettings()).toMatchObject(a)
 		expect(second.getGlobalState("currentApiConfigName")).toBe("original")
 		await second.initialize()
-		await second.setProviderSettings(b, "b")
+		await replaceProviderSettings(second, b, "b")
 		const reopened = new ContextProxy(context)
 		await reopened.initialize()
 		expect(reopened.getProviderSettings()).toMatchObject(b)
@@ -243,7 +249,7 @@ describe("provider protocol contract", () => {
 		const order = reverse ? [1, 0] : [0, 1]
 		for (const index of order) {
 			await windows[index].initialize()
-			await windows[index].setProviderSettings(intents[index])
+			await replaceProviderSettings(windows[index], intents[index])
 		}
 		for (const window of windows) await window.refreshSecrets()
 		for (const index of [0, 1]) expect(windows[index].getProviderSettings()).toMatchObject(intents[index])
@@ -395,7 +401,7 @@ describe("provider protocol contract", () => {
 		if (status === "stale") {
 			const other = new ContextProxy(context)
 			await other.initialize()
-			await other.setProviderSettings(replacement, "replacement")
+			await replaceProviderSettings(other, replacement, "replacement")
 		}
 		const before = storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)
 		store.mockClear()
@@ -420,11 +426,91 @@ describe("provider protocol contract", () => {
 			expect(storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(before)
 		}
 	})
+	it.each(
+		[
+			{
+				entry: "setValue",
+				write: (proxy: ContextProxy, name: string) => proxy.setValue("currentApiConfigName", name),
+			},
+			{
+				entry: "updateGlobalState",
+				write: (proxy: ContextProxy, name: string) => proxy.updateGlobalState("currentApiConfigName", name),
+			},
+			{
+				entry: "setValues",
+				write: (proxy: ContextProxy, name: string) => proxy.setValues({ currentApiConfigName: name }),
+			},
+		].flatMap((entry) => ["same", "different", "first"].map((status) => ({ ...entry, status }))),
+	)("keeps a name-only $status edit bound through $entry", async ({ write, status }) => {
+		const { proxy, storedSecrets, store } = await setup(status !== "first")
+		const name = status === "same" ? "original" : "other"
+		const before = storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)
+		store.mockClear()
+		if (status === "different") {
+			await expect(write(proxy, name)).rejects.toThrow("another window")
+			expect(store).not.toHaveBeenCalled()
+			expect(storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe(before)
+			expect(proxy.getGlobalState("currentApiConfigName")).toBe("original")
+		} else {
+			await expect(write(proxy, name)).resolves.toBeUndefined()
+			expect(proxy.getGlobalState("currentApiConfigName")).toBe(name)
+			expect(store).toHaveBeenCalledWith(ACTIVE_PROVIDER_SECRET_KEY, expect.any(String))
+		}
+	})
+
+	it.each([true, false])(
+		"checks prepared-operation eligibility before its callback, available=%s",
+		async (available) => {
+			const { proxy, storedSecrets } = await setup()
+			if (!available) {
+				storedSecrets.set(ACTIVE_PROVIDER_SECRET_KEY, "invalid")
+				await proxy.initialize()
+			}
+			const operation = vi.fn(async () => {
+				await proxy.setValue("timeFormat", "24h")
+			})
+			const preparing = proxy.withProviderSettingsMutation({
+				prepare: async () => ({ intent: { kind: "edit" } satisfies ProviderSettingsMutationIntent, operation }),
+			})
+			if (available) {
+				await expect(preparing).resolves.toBeUndefined()
+				expect(operation).toHaveBeenCalledOnce()
+				expect(proxy.getGlobalState("timeFormat")).toBe("24h")
+			} else {
+				await expect(preparing).rejects.toThrow("could not be loaded")
+				expect(operation).not.toHaveBeenCalled()
+				expect(proxy.getGlobalState("timeFormat")).toBeUndefined()
+				expect(storedSecrets.get(ACTIVE_PROVIDER_SECRET_KEY)).toBe("invalid")
+			}
+		},
+	)
+
+	it("releases the mutation fence when preparation fails", async () => {
+		const { proxy, replacement } = await setup()
+		const failure = new Error("profile lookup failed")
+		await expect(
+			proxy.withProviderSettingsMutation({
+				prepare: async () => {
+					throw failure
+				},
+			}),
+		).rejects.toBe(failure)
+		await expect(
+			proxy.withProviderSettingsMutation({
+				prepare: async () => ({
+					intent: { kind: "select", name: "replacement", profile: replacement },
+					operation: async (commit) => commit(replacement, "replacement"),
+				}),
+			}),
+		).resolves.toBeUndefined()
+		expect(proxy.getProviderSettings()).toMatchObject(replacement)
+	})
+
 	it("rejects a stale profile operation before its callback can change named storage", async () => {
 		const { proxy, context, replacement } = await setup()
 		const other = new ContextProxy(context)
 		await other.initialize()
-		await other.setProviderSettings(replacement, "replacement")
+		await replaceProviderSettings(other, replacement, "replacement")
 		const mutate = vi.fn(async () => {})
 		await expect(proxy.withProviderSettingsMutation(mutate)).rejects.toBeInstanceOf(ProviderSettingsConflictError)
 		expect(mutate).not.toHaveBeenCalled()
@@ -454,7 +540,9 @@ describe("provider protocol contract", () => {
 			expect(save).not.toHaveBeenCalled()
 			if (status === "unreadable") await proxy.initialize()
 			await proxy.withProviderSettingsMutation((commit) => commit(replacement, "selected"), {
-				allowUnloaded: true,
+				kind: "select",
+				name: "selected",
+				profile: replacement,
 			})
 			await proxy.withProviderSettingsMutation(save)
 			expect(save).toHaveBeenCalledOnce()
@@ -471,7 +559,7 @@ describe("provider protocol contract", () => {
 			}),
 		).rejects.toBe(failure)
 		await proxy.initialize()
-		await expect(proxy.setProviderSettings(replacement, "retry")).resolves.toBeUndefined()
+		await expect(replaceProviderSettings(proxy, replacement, "retry")).resolves.toBeUndefined()
 	})
 	it("preserves the callback error when its pending commit also fails", async () => {
 		const { proxy, store, replacement } = await setup()
@@ -484,7 +572,7 @@ describe("provider protocol contract", () => {
 			}),
 		).rejects.toBe(primary)
 		await proxy.initialize()
-		await expect(proxy.setProviderSettings(replacement, "retry")).resolves.toBeUndefined()
+		await expect(replaceProviderSettings(proxy, replacement, "retry")).resolves.toBeUndefined()
 	})
 	it("permits only one active commit in a profile mutation", async () => {
 		const { proxy, replacement } = await setup()
@@ -521,7 +609,7 @@ describe("provider protocol contract", () => {
 			{
 				entry: "replacement",
 				write: (proxy: ContextProxy, values: RooCodeSettings) =>
-					proxy.setProviderSettings(values, "replacement"),
+					replaceProviderSettings(proxy, values, "replacement"),
 			},
 			{
 				entry: "locked commit",
@@ -571,7 +659,7 @@ describe("provider protocol contract", () => {
 		storedSecrets.set(ACTIVE_PROVIDER_SECRET_KEY, "invalid record")
 		const proxy = new ContextProxy(context)
 		await proxy.initialize()
-		await proxy.setProviderSettings(replacement, "repaired")
+		await replaceProviderSettings(proxy, replacement, "repaired")
 		await proxy.updateGlobalState("modelTemperature", 0.2)
 		const reopened = new ContextProxy(context)
 		await reopened.initialize()
@@ -624,7 +712,8 @@ describe("provider protocol contract", () => {
 		await proxy.initialize()
 		expect(proxy.getSecret("mimoApiKey")).toBeUndefined()
 		expect(globals.get("mimoApiKey")).toBe("legacy-key")
-		await proxy.setProviderSettings(
+		await replaceProviderSettings(
+			proxy,
 			{
 				apiProvider: providerIdentifiers.mimo,
 				mimoBaseUrl: "https://token-plan-sgp.xiaomimimo.com/v1",
@@ -676,7 +765,7 @@ describe("provider protocol contract", () => {
 	it("owns submitted objects and never returns mutable snapshot references", async () => {
 		const { proxy, replacement } = await setup()
 		const values = { ...replacement, openAiHeaders: { "X-Test": "original" } }
-		const pending = proxy.setProviderSettings(values)
+		const pending = replaceProviderSettings(proxy, values)
 		values.openAiHeaders["X-Test"] = "changed"
 		await pending
 		const read = proxy.getGlobalState("openAiHeaders")

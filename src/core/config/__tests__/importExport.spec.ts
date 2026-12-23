@@ -159,8 +159,7 @@ describe("importExport", () => {
 			export: vi.fn().mockImplementation(() => {
 				return Promise.resolve({})
 			}),
-			setProviderSettings: vi.fn(),
-			canReplaceProviderSettings: vi.fn().mockReturnValue(true),
+			selectImportedProviderSettings: vi.fn().mockResolvedValue(true),
 			getValue: vi.fn(),
 		} as unknown as ReturnType<typeof vi.mocked<ContextProxy>>
 
@@ -232,7 +231,7 @@ describe("importExport", () => {
 			mockProviderSettingsManager.listConfig.mockResolvedValue(profileMetadata)
 			mockContextProxy.setValues.mockResolvedValue(undefined)
 			mockContextProxy.setValue.mockResolvedValue(undefined)
-			mockContextProxy.setProviderSettings.mockResolvedValue(undefined)
+			mockContextProxy.selectImportedProviderSettings.mockResolvedValue(true)
 		})
 
 		it("rejects stale imports before any supporting write", async () => {
@@ -299,11 +298,11 @@ describe("importExport", () => {
 			})
 			expect(result.success).toBe(true)
 			if (hasProfile)
-				expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(
+				expect(mockContextProxy.selectImportedProviderSettings).toHaveBeenCalledWith(
 					{ id: "saved-id", apiProvider: providerIdentifiers.openai },
 					"saved",
 				)
-			else expect(mockContextProxy.setProviderSettings).not.toHaveBeenCalled()
+			else expect(mockContextProxy.selectImportedProviderSettings).not.toHaveBeenCalled()
 			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("currentApiConfigName", expect.anything())
 			expect(mockContextProxy.setValue).toHaveBeenCalledWith("listApiConfigMeta", profileMetadata)
 		})
@@ -357,7 +356,7 @@ describe("importExport", () => {
 					globalSettings: { mode: "code" },
 				}),
 			)
-			mockContextProxy.canReplaceProviderSettings.mockReturnValue(false)
+			mockContextProxy.selectImportedProviderSettings.mockResolvedValue(false)
 			const result = await importSettingsFromPath("/test/settings.json", {
 				providerSettingsManager: mockProviderSettingsManager,
 				contextProxy: mockContextProxy,
@@ -366,20 +365,20 @@ describe("importExport", () => {
 			expect(result.success).toBe(true)
 			expect(result.providerProfiles?.apiConfigs.empty).toEqual({ id: "empty-id" })
 			expect(result.warnings).toEqual([
-				"The imported profile was saved but not activated. Select a profile with an explicit provider to restore unavailable settings.",
+				"The imported profile was saved but not activated. When storage is available, select a saved profile with an explicit provider.",
 			])
 			expect(mockProviderSettingsManager.import.mock.calls[0]?.[0].apiConfigs.empty).toEqual({ id: "empty-id" })
-			expect(mockContextProxy.setProviderSettings).not.toHaveBeenCalled()
+			expect(mockContextProxy.selectImportedProviderSettings).toHaveBeenCalledWith({ id: "empty-id" }, "empty")
 		})
 
 		it("waits for each provider-state write before reporting success", async () => {
-			const providerSettingsWrite = createDeferred<void>()
+			const providerSettingsWrite = createDeferred<boolean>()
 			const profileMetadataWrite = createDeferred<void>()
 			mockContextProxy.setValue.mockImplementation((key) => {
 				if (key === "listApiConfigMeta") return profileMetadataWrite.promise
 				return Promise.resolve()
 			})
-			mockContextProxy.setProviderSettings.mockReturnValue(providerSettingsWrite.promise)
+			mockContextProxy.selectImportedProviderSettings.mockReturnValue(providerSettingsWrite.promise)
 
 			const resultPromise = importSettingsFromPath("/mock/path/settings.json", {
 				providerSettingsManager: mockProviderSettingsManager,
@@ -392,7 +391,7 @@ describe("importExport", () => {
 			})
 
 			await vi.waitFor(() =>
-				expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(
+				expect(mockContextProxy.selectImportedProviderSettings).toHaveBeenCalledWith(
 					expect.objectContaining({ apiProvider: providerIdentifiers.openai }),
 					"test",
 				),
@@ -401,7 +400,7 @@ describe("importExport", () => {
 			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("listApiConfigMeta", expect.anything())
 			expect(settled).toBe(false)
 
-			providerSettingsWrite.resolve()
+			providerSettingsWrite.resolve(true)
 			await vi.waitFor(() =>
 				expect(mockContextProxy.setValue).toHaveBeenCalledWith("listApiConfigMeta", profileMetadata),
 			)
@@ -412,7 +411,9 @@ describe("importExport", () => {
 		})
 
 		it("reports failure without continuing after a provider-state write rejects", async () => {
-			mockContextProxy.setProviderSettings.mockRejectedValueOnce(new Error("current profile write failed"))
+			mockContextProxy.selectImportedProviderSettings.mockRejectedValueOnce(
+				new Error("current profile write failed"),
+			)
 
 			const result = await importSettingsFromPath("/mock/path/settings.json", {
 				providerSettingsManager: mockProviderSettingsManager,
@@ -421,7 +422,7 @@ describe("importExport", () => {
 			})
 
 			expect(result).toEqual({ success: false, error: "current profile write failed" })
-			expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.anything(), "test")
+			expect(mockContextProxy.selectImportedProviderSettings).toHaveBeenCalledWith(expect.anything(), "test")
 			expect(mockContextProxy.setValue).not.toHaveBeenCalledWith("listApiConfigMeta", expect.anything())
 		})
 
@@ -570,7 +571,7 @@ describe("importExport", () => {
 
 			expect(mockProviderSettingsManager.import.mock.calls[0]?.[1]).toEqual(["test"])
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith({ mode: "code", autoApprovalEnabled: true })
-			expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.anything(), "test")
+			expect(mockContextProxy.selectImportedProviderSettings).toHaveBeenCalledWith(expect.anything(), "test")
 
 			expect(mockContextProxy.setValue).toHaveBeenCalledWith("listApiConfigMeta", [
 				{ name: "test", id: "test-id", apiProvider: providerIdentifiers.openai },
@@ -715,7 +716,7 @@ describe("importExport", () => {
 
 			// Should call setValues with an empty object since globalSettings is missing.
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith({})
-			expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.anything(), "test")
+			expect(mockContextProxy.selectImportedProviderSettings).toHaveBeenCalledWith(expect.anything(), "test")
 			expect(mockContextProxy.setValue).toHaveBeenCalledWith("listApiConfigMeta", [
 				{ name: "test", id: "test-id", apiProvider: providerIdentifiers.openai },
 				{ name: "default", id: "default-id", apiProvider: providerIdentifiers.anthropic },
@@ -1065,7 +1066,7 @@ describe("importExport", () => {
 			stubValidProviderProfiles()
 			mockContextProxy.setValues.mockResolvedValue(undefined)
 			mockContextProxy.setValue.mockResolvedValue(undefined)
-			mockContextProxy.setProviderSettings.mockResolvedValue(undefined)
+			mockContextProxy.selectImportedProviderSettings.mockResolvedValue(true)
 
 			const result = await importSettingsFromPath(filePath, {
 				providerSettingsManager: mockProviderSettingsManager,
@@ -1649,7 +1650,10 @@ describe("importExport", () => {
 			)
 
 			expect(mockContextProxy.setValues).toHaveBeenCalledWith({ mode: "code", autoApprovalEnabled: true })
-			expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(expect.anything(), "openai-provider")
+			expect(mockContextProxy.selectImportedProviderSettings).toHaveBeenCalledWith(
+				expect.anything(),
+				"openai-provider",
+			)
 		})
 
 		describe("lenient import with invalid providers", () => {
@@ -2109,7 +2113,7 @@ describe("importExport", () => {
 				expect(importedProfiles.currentApiConfigName).toBe("valid-fallback-profile")
 
 				// contextProxy should also be set with the fallback profile name
-				expect(mockContextProxy.setProviderSettings).toHaveBeenCalledWith(
+				expect(mockContextProxy.selectImportedProviderSettings).toHaveBeenCalledWith(
 					expect.anything(),
 					"valid-fallback-profile",
 				)

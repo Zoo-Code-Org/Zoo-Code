@@ -1,3 +1,4 @@
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
 vi.mock("../providerSettingsLock", async () => {
 	const { makeProviderStorageMock } = await import("../../../test-utils/providerStorage")
 	return makeProviderStorageMock()
@@ -74,7 +75,7 @@ it.each(
 	await proxy.initialize()
 	expect(state.get("mimoApiKey")).toBe("recovery")
 	if (failure) vi.mocked(context.secrets.store).mockRejectedValueOnce(new Error("active write failed"))
-	const save = proxy.setProviderSettings({ apiProvider, mimoApiKey: "recovery" }, "selected")
+	const save = replaceProviderSettings(proxy, { apiProvider, mimoApiKey: "recovery" }, "selected")
 	if (failure) await expect(save).rejects.toThrow("active write failed")
 	else await save
 	expect(state.get("mimoApiKey")).toBe(!failure && apiProvider === providerIdentifiers.mimo ? undefined : "recovery")

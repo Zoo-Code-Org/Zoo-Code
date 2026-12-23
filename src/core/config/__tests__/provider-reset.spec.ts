@@ -1,3 +1,4 @@
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
 import * as fs from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -30,17 +31,22 @@ it("fails closed on a corrupt revision and repairs it through explicit reset", a
 	try {
 		const proxy = new ContextProxy(context)
 		await proxy.initialize()
-		await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "fabricated-secret" })
+		await replaceProviderSettings(proxy, {
+			apiProvider: providerIdentifiers.openai,
+			openAiApiKey: "fabricated-secret",
+		})
 		await fs.writeFile(getProviderRevisionPath(context), "corrupt fabricated-secret")
 		const fresh = new ContextProxy(context)
 		await fresh.initialize()
 		expect(fresh.getSecret("openAiApiKey")).toBeUndefined()
-		await expect(fresh.setProviderSettings({ apiProvider: providerIdentifiers.openai })).rejects.toThrow(
+		await expect(replaceProviderSettings(fresh, { apiProvider: providerIdentifiers.openai })).rejects.toThrow(
 			"revision could not be read",
 		)
 		await expect(fresh.resetAllState()).resolves.toBeUndefined()
 		expect(fresh.getSecret("openAiApiKey")).toBeUndefined()
-		await expect(fresh.setProviderSettings({ apiProvider: providerIdentifiers.openai })).resolves.toBeUndefined()
+		await expect(
+			replaceProviderSettings(fresh, { apiProvider: providerIdentifiers.openai }),
+		).resolves.toBeUndefined()
 	} finally {
 		await fs.rm(root, { recursive: true, force: true })
 	}
@@ -83,7 +89,7 @@ it.each(["missing", "corrupt"])("keeps the known namespace during reset when met
 	try {
 		const proxy = new ContextProxy(context)
 		await proxy.initialize()
-		await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "erasure-key" })
+		await replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.openai, openAiApiKey: "erasure-key" })
 		const namespace = proxy["activeProviderNamespace"]
 		const file = getProviderRevisionPath(context)
 		if (damage === "missing") await fs.unlink(file)

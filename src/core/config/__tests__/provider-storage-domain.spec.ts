@@ -1,3 +1,4 @@
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
 import * as fs from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -42,7 +43,8 @@ it.each(["missing-revision", "changed-client"] as const)(
 		try {
 			const original = new ContextProxy(context)
 			await original.initialize()
-			await original.setProviderSettings(
+			await replaceProviderSettings(
+				original,
 				{ apiProvider: providerIdentifiers.openai, openAiApiKey: "latest-active-key" },
 				"active",
 			)
@@ -102,7 +104,11 @@ it.each([
 		const { root, context, secrets, proxy } = await domainFixture()
 		try {
 			await proxy.initialize()
-			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" }, "old")
+			await replaceProviderSettings(
+				proxy,
+				{ apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" },
+				"old",
+			)
 			const before = await readProviderRevision(context)
 			if (!before?.namespace) throw new Error("Missing saved namespace")
 			const key = getActiveProviderSecretKey(before.namespace)
@@ -113,7 +119,8 @@ it.each([
 			await fresh.initialize()
 			expect(fresh.isProviderSettingsAvailable).toBe(false)
 			if (operation === "selection")
-				await fresh.setProviderSettings(
+				await replaceProviderSettings(
+					fresh,
 					{ apiProvider: providerIdentifiers.openai, openAiApiKey: "selected-key" },
 					"selected",
 				)
@@ -134,7 +141,8 @@ it("does not clear MiMo plaintext recovery when its revision is missing", async 
 	const { root, context, state, proxy } = await domainFixture()
 	try {
 		await proxy.initialize()
-		await proxy.setProviderSettings(
+		await replaceProviderSettings(
+			proxy,
 			{ apiProvider: providerIdentifiers.mimo, mimoApiKey: "recovery-key" },
 			"mimo-profile",
 		)
@@ -153,7 +161,7 @@ it("restores a missing binding from the reservation before the next active write
 	const { root, context, proxy } = await domainFixture()
 	try {
 		await proxy.initialize()
-		await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "saved-key" })
+		await replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.openai, openAiApiKey: "saved-key" })
 		const before = await readProviderRevision(context)
 		await fs.unlink(getProviderNamespacePath(context))
 		const fresh = new ContextProxy(context)
@@ -174,7 +182,7 @@ it.each(["invalid", "invalid-schema", "duplicate", "unreadable"] as const)(
 		let restoreRead = () => {}
 		try {
 			await proxy.initialize()
-			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "saved-key" })
+			await replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.openai, openAiApiKey: "saved-key" })
 			secrets.set(
 				"roo_cline_config_api_config",
 				JSON.stringify({
@@ -208,7 +216,7 @@ it.each(["invalid", "invalid-schema", "duplicate", "unreadable"] as const)(
 			const fresh = new ContextProxy(context)
 			await fresh.initialize()
 			await expect(
-				fresh.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" }),
+				replaceProviderSettings(fresh, { apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" }),
 			).rejects.toMatchObject({ source: "namespace" })
 			await expect(
 				reserveProviderRevision(
@@ -296,11 +304,12 @@ it("does not acknowledge active settings before the namespace binding", async ()
 		return actual(file, data, options)
 	})
 	let completed = false
-	const write = proxy
-		.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" })
-		.then(() => {
-			completed = true
-		})
+	const write = replaceProviderSettings(proxy, {
+		apiProvider: providerIdentifiers.openai,
+		openAiApiKey: "new-key",
+	}).then(() => {
+		completed = true
+	})
 	try {
 		await entered
 		await flushMacrotasks()
@@ -324,7 +333,7 @@ it.each(["binding", "reservation"] as const)(
 		const { root, context, secrets, proxy } = await domainFixture()
 		try {
 			await proxy.initialize()
-			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "local-key" })
+			await replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.openai, openAiApiKey: "local-key" })
 			const local = await readProviderRevision(context)
 			const remoteContext = makeExtensionContext({ globalStorageUri: makeUri(path.join(root, "remote")) })
 			vi.mocked(remoteContext.secrets.get).mockImplementation(async (key) => secrets.get(key))
@@ -333,7 +342,10 @@ it.each(["binding", "reservation"] as const)(
 			})
 			const remote = new ContextProxy(remoteContext)
 			await remote.initialize()
-			await remote.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "remote-key" })
+			await replaceProviderSettings(remote, {
+				apiProvider: providerIdentifiers.openai,
+				openAiApiKey: "remote-key",
+			})
 			const other = await readProviderRevision(remoteContext)
 			if (!local?.namespace || !other?.namespace) throw new Error("Missing host namespace")
 			const file = copy === "binding" ? getProviderNamespacePath(context) : getProviderRevisionPath(context)
@@ -361,7 +373,7 @@ it("does not replace a binding file damaged after the preflight read", async () 
 	try {
 		await proxy.initialize()
 		await expect(
-			proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" }),
+			replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" }),
 		).rejects.toMatchObject({ source: "namespace" })
 		expect(secrets.size).toBe(0)
 		expect(await fs.readFile(getProviderNamespacePath(context), "utf8")).toBe("broken-json")
@@ -386,9 +398,9 @@ it("keeps separate host roots independent when the client SecretStorage is share
 		const a = host("local")
 		const b = host("remote")
 		await a.proxy.initialize()
-		await a.proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "local-key" })
+		await replaceProviderSettings(a.proxy, { apiProvider: providerIdentifiers.openai, openAiApiKey: "local-key" })
 		await b.proxy.initialize()
-		await b.proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "remote-key" })
+		await replaceProviderSettings(b.proxy, { apiProvider: providerIdentifiers.openai, openAiApiKey: "remote-key" })
 		const freshA = new ContextProxy(a.context)
 		await freshA.initialize()
 		expect(freshA.getSecret("openAiApiKey")).toBe("local-key")
@@ -417,11 +429,17 @@ it("keeps clients on one host root independent when their SecretStorage differs"
 		identity.mockReturnValue("client-a")
 		const a = client()
 		await a.proxy.initialize()
-		await a.proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "client-a-key" })
+		await replaceProviderSettings(a.proxy, {
+			apiProvider: providerIdentifiers.openai,
+			openAiApiKey: "client-a-key",
+		})
 		identity.mockReturnValue("client-b")
 		const b = client()
 		await b.proxy.initialize()
-		await b.proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "client-b-key" })
+		await replaceProviderSettings(b.proxy, {
+			apiProvider: providerIdentifiers.openai,
+			openAiApiKey: "client-b-key",
+		})
 		identity.mockReturnValue("client-a")
 		const freshA = new ContextProxy(a.context)
 		await freshA.initialize()
@@ -458,7 +476,7 @@ it.each(["callback", "direct"] as const)(
 			})
 			const other = new ContextProxy(otherContext)
 			await other.initialize()
-			await other.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "other-key" })
+			await replaceProviderSettings(other, { apiProvider: providerIdentifiers.openai, openAiApiKey: "other-key" })
 			const otherNamespace = (await readProviderRevision(otherContext))?.namespace
 			identity.mockReturnValue("client-a")
 			const operation = vi.fn(async () => {
@@ -482,7 +500,7 @@ it.each(["callback", "direct"] as const)(
 			expect(secrets.get("roo_cline_config_api_config")).toBe(saved)
 			const fresh = new ContextProxy(context)
 			await fresh.initialize()
-			await fresh.setProviderSettings(profile, "saved")
+			await replaceProviderSettings(fresh, profile, "saved")
 			expect(fresh.getSecret("openAiApiKey")).toBe("legacy-key")
 			expect((await readProviderRevision(context))?.namespace).not.toBe(otherNamespace)
 		} finally {
@@ -511,7 +529,7 @@ it.each(["saved", "missing", "damaged"] as const)("resets the real storage domai
 		await proxy.initialize()
 		let key: string | null = null
 		if (kind !== "missing") {
-			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
+			await replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
 			const metadata: unknown = JSON.parse(await fs.readFile(getProviderRevisionPath(context), "utf8"))
 			if (
 				typeof metadata !== "object" ||
@@ -574,7 +592,7 @@ it.each(["delete-retry", "read-reset", "read-replacement"] as const)(
 		try {
 			let proxy = new ContextProxy(context)
 			await proxy.initialize()
-			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
+			await replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
 			const key = [...secrets.keys()].find((name) => name.startsWith("zoo_active_provider_"))
 			if (!key) throw new Error("Missing saved domain")
 			if (kind === "delete-retry") {
@@ -596,12 +614,12 @@ it.each(["delete-retry", "read-reset", "read-replacement"] as const)(
 			}
 			if (kind === "read-replacement") {
 				const replacement = { apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" }
-				const [result] = await Promise.allSettled([proxy.setProviderSettings(replacement)])
+				const [result] = await Promise.allSettled([replaceProviderSettings(proxy, replacement)])
 				if (result.status === "rejected") {
 					expect(result.reason).toBeInstanceOf(Error)
 					expect(secrets.get(key)).toContain("old-key")
 					await proxy.initialize()
-					await proxy.setProviderSettings(replacement)
+					await replaceProviderSettings(proxy, replacement)
 				}
 				expect([...secrets.keys()].filter((name) => name.startsWith("zoo_active_provider_"))).toEqual([key])
 				expect(secrets.get(key)).toContain("new-key")
@@ -633,7 +651,7 @@ it("does not replace a valid unknown domain when metadata I/O remains unavailabl
 	try {
 		const original = new ContextProxy(context)
 		await original.initialize()
-		await original.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
+		await replaceProviderSettings(original, { apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
 		const file = getProviderRevisionPath(context)
 		const before = await fs.readFile(file, "utf8")
 		const keys = [...secrets.keys()]
@@ -673,7 +691,7 @@ it.each(["store", "reserve", "unreadable-reset"] as const)(
 		try {
 			const proxy = new ContextProxy(context)
 			await proxy.initialize()
-			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
+			await replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" })
 			const before = await readProviderRevision(context)
 			const oldSecrets = [...secrets.entries()]
 			vi.mocked(context.secrets.store).mockClear()
@@ -697,7 +715,10 @@ it.each(["store", "reserve", "unreadable-reset"] as const)(
 				restoreRead?.()
 			} else
 				await expect(
-					proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" }),
+					replaceProviderSettings(proxy, {
+						apiProvider: providerIdentifiers.openai,
+						openAiApiKey: "new-key",
+					}),
 				).rejects.toThrow("failed")
 			expect(proxy.getSecret("openAiApiKey")).toBe("old-key")
 			expect([...secrets.entries()]).toEqual(oldSecrets)

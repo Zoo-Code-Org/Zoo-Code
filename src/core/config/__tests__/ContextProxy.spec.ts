@@ -1,3 +1,4 @@
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
 // npx vitest core/config/__tests__/ContextProxy.spec.ts
 
 import * as vscode from "vscode"
@@ -242,7 +243,7 @@ describe("ContextProxy", () => {
 	describe("getSecret", () => {
 		it("should return value from cache when it exists", async () => {
 			// Store a key with its explicit provider.
-			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.anthropic })
+			await replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.anthropic })
 			await proxy.storeSecret("apiKey", "cached-secret")
 
 			// Should return the cached value
@@ -281,7 +282,7 @@ describe("ContextProxy", () => {
 			const storeSecretSpy = vi.spyOn(proxy, "storeSecret")
 
 			// Test with a known secret key
-			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai })
+			await replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.openai })
 			await proxy.setValue("openAiApiKey", "test-api-key")
 
 			// Should have called storeSecret
@@ -793,9 +794,9 @@ describe("ContextProxy", () => {
 		})
 	})
 
-	describe("setProviderSettings", () => {
+	describe("complete provider selection", () => {
 		it("stores and returns the complete NanoGPT configuration across secret and global state", async () => {
-			await proxy.setProviderSettings({
+			await replaceProviderSettings(proxy, {
 				apiProvider: providerIdentifiers.nanogpt,
 				nanoGptApiKey: "nanogpt-secret",
 				nanoGptModelId: "openai/model",
@@ -819,8 +820,8 @@ describe("ContextProxy", () => {
 
 			// Spy on setValues
 
-			// Call setProviderSettings with new configuration
-			await proxy.setProviderSettings({
+			// Select the complete new configuration.
+			await replaceProviderSettings(proxy, {
 				apiModelId: "new-model",
 				apiProvider: providerIdentifiers.anthropic,
 				// Note: openAiBaseUrl is not included in the new config
@@ -852,7 +853,7 @@ describe("ContextProxy", () => {
 					...(replacementKey === undefined ? {} : { openAiApiKey: replacementKey }),
 				}
 
-				await proxy.setProviderSettings(replacement)
+				await replaceProviderSettings(proxy, replacement)
 
 				expect(proxy.getProviderSettings().openAiBaseUrl).toBe(replacement.openAiBaseUrl)
 				expect(proxy.getProviderSettings().openAiApiKey).toBe(replacementKey)
@@ -874,7 +875,7 @@ describe("ContextProxy", () => {
 			mockSecrets.store.mockRejectedValue(new Error("Secret storage unavailable"))
 
 			await expect(
-				proxy.setProviderSettings({
+				replaceProviderSettings(proxy, {
 					apiProvider: providerIdentifiers.openai,
 					openAiBaseUrl: "https://replacement.example/v1",
 				}),
@@ -891,8 +892,8 @@ describe("ContextProxy", () => {
 
 			// Spy on setValues
 
-			// Call setProviderSettings with empty configuration
-			await proxy.setProviderSettings({})
+			// Select an empty configuration.
+			await replaceProviderSettings(proxy, {})
 
 			// Verify setValues was called with undefined for all existing API config keys
 
@@ -951,7 +952,7 @@ describe("ContextProxy", () => {
 
 		it("should delete all secrets", async () => {
 			// Setup initial secrets
-			await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai })
+			await replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.openai })
 			await proxy.storeSecret("apiKey", "test-api-key")
 			await proxy.storeSecret("openAiApiKey", "test-openai-key")
 
