@@ -17,6 +17,8 @@ export type ToolResponse = string | Array<Anthropic.TextBlockParam | Anthropic.I
 export type ApprovalFileTarget = {
 	/** Absolute path in the platform's native spelling, exactly as the tool accesses it. */
 	absolutePath: string
+	/** Requested absolute path when an alias can change which write rule applies. */
+	requestedAbsolutePath?: string
 	isOutsideWorkspace: boolean
 }
 
