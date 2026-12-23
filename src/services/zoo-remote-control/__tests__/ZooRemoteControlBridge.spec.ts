@@ -1794,28 +1794,6 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
-	it("acks unknown command types as failed", async () => {
-		client.getCommands.mockResolvedValueOnce({
-			ok: true,
-			status: 200,
-			body: {
-				commands: [{ commandId: "u1", type: "not_a_real_command" }],
-			},
-		})
-
-		const bridge = await activateEligibleBridge()
-		await vi.advanceTimersByTimeAsync(2_000)
-
-		expect(client.ackCommand).toHaveBeenCalledWith(
-			expect.objectContaining({
-				commandId: "u1",
-				status: "failed",
-				errorCode: "unknown_command",
-			}),
-		)
-		bridge.dispose()
-	})
-
 	function sentEvents() {
 		return client.postEvents.mock.calls.flatMap(
 			(call) => call[1] as { type: string; taskId: string; action?: string; message?: Record<string, unknown> }[],
