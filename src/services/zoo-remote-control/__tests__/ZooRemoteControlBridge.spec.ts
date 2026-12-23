@@ -1735,6 +1735,23 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("does not start again when the profile changes while shutdown is telling the dashboard", async () => {
+		useLiveTask()
+		const bridge = await activateEligibleBridge()
+		let finish!: (result: { ok: boolean; status: number }) => void
+		client.postPresence.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+
+		const stopped = bridge.shutdown()
+		provider.emit(RooCodeEventName.ProviderProfileChanged)
+		await vi.advanceTimersByTimeAsync(0)
+		expect(bridge.isActive()).toBe(false)
+		finish({ ok: true, status: 200 })
+		await stopped
+
+		expect(api.listenerCount(RooCodeEventName.Message)).toBe(0)
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
 	it("publishes the new mode once it is stored", async () => {
 		const bridge = await activateEligibleBridge()
 		const state = { mode: "code", customModes: [], apiConfiguration: {} }
