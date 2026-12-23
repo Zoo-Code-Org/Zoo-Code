@@ -38,6 +38,5 @@ export const zooGatewayProviderDefinition = createProviderDefinition({
 		...baseProviderSettingsShape,
 		zooSessionToken: z.string().optional(),
 		[ZOO_GATEWAY_MODEL_ID_FIELD]: z.string().optional(),
-		zooGatewayBaseUrl: z.string().optional(),
 	},
 })

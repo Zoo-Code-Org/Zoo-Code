@@ -287,7 +287,7 @@ describe("ClineProvider - stale view lifecycle", () => {
 			const first = createSidebarView()
 			const second = createSidebarView()
 			const htmlDeferred = makeDeferred<string>()
-			provider["getHtmlContent"] = vi
+			provider["getWebviewHtml"] = vi
 				.fn<(webview: vscode.Webview) => Promise<string>>()
 				.mockImplementationOnce(() => htmlDeferred.promise)
 				.mockImplementation(() => Promise.resolve(`<!DOCTYPE html><html><body>current view</body></html>`))
@@ -308,7 +308,7 @@ describe("ClineProvider - stale view lifecycle", () => {
 		test("a resolve that finishes after the provider was disposed assigns no HTML and installs no listeners", async () => {
 			const first = createSidebarView()
 			const htmlDeferred = makeDeferred<string>()
-			provider["getHtmlContent"] = vi
+			provider["getWebviewHtml"] = vi
 				.fn<(webview: vscode.Webview) => Promise<string>>()
 				.mockImplementation(() => htmlDeferred.promise)
 
@@ -329,7 +329,7 @@ describe("ClineProvider - stale view lifecycle", () => {
 			const second = createSidebarView()
 			// Resolve HTML immediately: the deferral under test is the resolve-level
 			// await this.getState() that runs before the HTML assignment.
-			provider["getHtmlContent"] = vi
+			provider["getWebviewHtml"] = vi
 				.fn<(webview: vscode.Webview) => Promise<string>>()
 				.mockResolvedValue(`<!DOCTYPE html><html><body>sidebar</body></html>`)
 			const stateDeferred = makeDeferred<ProviderState>()
@@ -359,8 +359,8 @@ describe("ClineProvider - stale view lifecycle", () => {
 		test("a resolve that finishes after the provider was disposed during state hydration assigns no HTML and installs no listeners", async () => {
 			const first = createSidebarView()
 			// Resolve HTML immediately so the deferred await this.getState() is the
-			// resolve-level hydration, not the one inside getHtmlContent.
-			provider["getHtmlContent"] = vi
+			// resolve-level hydration, not the one inside getWebviewHtml.
+			provider["getWebviewHtml"] = vi
 				.fn<(webview: vscode.Webview) => Promise<string>>()
 				.mockResolvedValue(`<!DOCTYPE html><html><body>sidebar</body></html>`)
 			const stateDeferred = makeDeferred<ProviderState>()
@@ -383,7 +383,7 @@ describe("ClineProvider - stale view lifecycle", () => {
 
 		test("a resolve made stale by a recovery epoch bump during state hydration assigns no HTML and installs no listeners", async () => {
 			const first = createSidebarView()
-			provider["getHtmlContent"] = vi
+			provider["getWebviewHtml"] = vi
 				.fn<(webview: vscode.Webview) => Promise<string>>()
 				.mockResolvedValue(`<!DOCTYPE html><html><body>sidebar</body></html>`)
 			const stateDeferred = makeDeferred<ProviderState>()
@@ -463,7 +463,7 @@ describe("ClineProvider - stale view lifecycle", () => {
 		const html = makeDeferred<string>()
 		const state = makeDeferred<ProviderState>()
 		const realState = await provider.getState()
-		provider["getHtmlContent"] = vi
+		provider["getWebviewHtml"] = vi
 			.fn()
 			.mockImplementation(() => (stage === "html" ? html.promise : Promise.resolve("document")))
 		const stateSpy = vi.spyOn(provider, "getState").mockImplementation(() => state.promise)

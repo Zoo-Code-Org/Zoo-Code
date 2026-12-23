@@ -531,6 +531,7 @@
 		"unboundApiKey": "Unbound API Key",
 		"getUnboundApiKey": "Get Unbound API Key",
 		"requestyApiKey": "Requesty API Key",
+		"requestyInvalidBaseUrl": "Enter a valid HTTP or HTTPS base URL without a username or password.",
 		"refreshModels": {
 			"label": "Refresh Models",
 			"loading": "Refreshing models list...",
@@ -715,6 +716,9 @@
 			"signInDescription": "Sign in to use Zoo Gateway with your account",
 			"authenticated": "Authenticated",
 			"authenticatedAs": "Authenticated as {{name}}"
+		},
+		"zooPass": {
+			"signInDescription": "Sign in to use Zoo Pass with your account"
 		},
 		"customModel": {
 			"capabilities": "Configure the capabilities and pricing for your custom OpenAI-compatible model. Be careful when specifying the model capabilities, as they can affect how Zoo Code performs.",
@@ -1022,18 +1026,6 @@
 			"name": "Enable model-initiated slash commands",
 			"description": "When enabled, Zoo can run your slash commands to execute workflows."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Enable custom tools",
-			"description": "When enabled, Zoo can load and use custom TypeScript/JavaScript tools from your project's .roo/tools directory or ~/.roo/tools for global tools. Note: these tools will automatically be auto-approved.",
-			"toolsHeader": "Available Custom Tools",
-			"noTools": "No custom tools loaded. Add .ts or .js files to your project's .roo/tools directory or ~/.roo/tools for global tools.",
-			"refreshButton": "Refresh",
-			"refreshing": "Refreshing...",
-			"refreshSuccess": "Tools refreshed successfully",
-			"refreshError": "Failed to refresh tools",
-			"toolParameters": "Parameters",
-			"required": "required"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dynamic thinking effort",
 			"description": "Prepares the set_thinking_effort tool for later support: this setting stores the preference only, and the tool's per-request behavior arrives in follow-up work. (experimental)"
@@ -1122,6 +1114,7 @@
 		"modelNotAllowed": "Model '{{model}}' is not allowed for provider '{{provider}}' by your organization",
 		"profileInvalid": "This profile contains a provider or model that is not allowed by your organization",
 		"qwenCodeOauthPath": "You must provide a valid OAuth credentials path.",
+		"zooPassSignIn": "Sign in to Zoo Code to use Zoo Pass.",
 		"zooGatewaySignIn": "Sign in to Zoo Code to use Zoo Gateway.",
 		"bedrockErgoArnInference": "Amazon Ergo 1.0 requires \"{{globalOption}}\", or an ARN in a US region with \"{{crossRegionOption}}\".",
 		"bedrockErgoInference": "Amazon Ergo 1.0 requires \"{{globalOption}}\", or a US region with \"{{crossRegionOption}}\"."
