@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react"
+import { type MutableRefObject, useEffect, useMemo } from "react"
 import {
 	type ProviderSettings,
 	type OrganizationAllowList,
@@ -17,7 +17,10 @@ import { VSCodeButtonLink } from "@src/components/common/VSCodeButtonLink"
 import { ModelPicker } from "../ModelPicker"
 import { ApiErrorMessage } from "../ApiErrorMessage"
 
+export type AutomaticModelIds = Partial<Record<keyof ProviderSettings, string>>
+
 type ZooGatewayProps = {
+	automaticModelIds?: MutableRefObject<AutomaticModelIds>
 	apiConfiguration: ProviderSettings
 	setApiConfigurationField: (
 		field: keyof ProviderSettings,
@@ -65,6 +68,7 @@ export function pickZooGatewayDefaultModelId(modelIds: string[]) {
 }
 
 const ZooProviderSettings = ({
+	automaticModelIds,
 	apiConfiguration,
 	setApiConfigurationField,
 	routerModels,
@@ -95,15 +99,28 @@ const ZooProviderSettings = ({
 			return
 		}
 
-		// Requests send the configured ID, even when the model is not available. Keep that ID,
-		// so the user can see which model to change.
-		if (!currentModelId) {
+		// Requests send the configured ID, even when the model is not available. Keep a saved or
+		// selected ID, so the user can see which model to change.
+		const isAutomaticModel = automaticModelIds?.current[modelIdKey] === currentModelId
+
+		if (!currentModelId || (isAutomaticModel && !modelIds.includes(currentModelId))) {
 			// Offer Save when the displayed default differs from the runtime's default.
 			const runtimeDefault =
 				provider === providerIdentifiers.zooGateway ? zooGatewayDefaultModelId : zooPassDefaultModelId
+			if (automaticModelIds) {
+				automaticModelIds.current[modelIdKey] = resolvedDefaultModelId
+			}
 			setApiConfigurationField(modelIdKey, resolvedDefaultModelId, resolvedDefaultModelId !== runtimeDefault)
 		}
-	}, [currentModelId, modelIdKey, modelIds, provider, resolvedDefaultModelId, setApiConfigurationField])
+	}, [
+		automaticModelIds,
+		currentModelId,
+		modelIdKey,
+		modelIds,
+		provider,
+		resolvedDefaultModelId,
+		setApiConfigurationField,
+	])
 
 	return (
 		<>
