@@ -67,6 +67,12 @@ function bindTask(host: ZooRemoteCommandHost, command: ZooRemoteCommand): TaskBi
 	return { task }
 }
 
+/** The mode and model apply to whatever task is open, so they may not change under one the user did not share. */
+function currentTaskIsPrivate(host: ZooRemoteCommandHost): boolean {
+	const task = host.getCurrentTask()
+	return task !== undefined && !host.isTaskConsented(task.taskId)
+}
+
 /** A message that can answer an ask must name that ask, so a late delivery cannot hit a newer one. */
 function messageAskError(task: ZooRemoteCommandHostTask, command: ZooRemoteCommand): string | undefined {
 	const pending = task.hasPendingAsk()
@@ -254,6 +260,10 @@ export async function executeRemoteCommand(options: {
 						await failCommand(client, host, epoch, command.commandId, "missing_model")
 						return
 					}
+					if (currentTaskIsPrivate(host)) {
+						await failCommand(client, host, epoch, command.commandId, "task_not_consented")
+						return
+					}
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
@@ -305,6 +315,10 @@ export async function executeRemoteCommand(options: {
 					const mode = command.payload?.mode
 					if (!mode) {
 						await failCommand(client, host, epoch, command.commandId, "missing_mode")
+						return
+					}
+					if (currentTaskIsPrivate(host)) {
+						await failCommand(client, host, epoch, command.commandId, "task_not_consented")
 						return
 					}
 					if (!host.isLifecycleCurrent(epoch)) {

@@ -728,6 +728,36 @@ describe("executeRemoteCommand", () => {
 		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({ commandId: "start", status: "acked" })
 	})
 
+	it.each([
+		{ type: "switch_mode" as const, payload: { mode: "code" } },
+		{ type: "switch_model" as const, payload: { modelId: "m1" } },
+	])("refuses $type while a task the user did not share is open, and allows it otherwise", async (command) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const isTaskConsented = (taskId: string) => taskId === "shared"
+		const run = async (open: string | undefined) => {
+			const host = makeHost({
+				isTaskConsented,
+				getCurrentTask: () => (open ? liveTask({ taskId: open }) : undefined),
+			})
+			await executeRemoteCommand({
+				command: { commandId: "c", ...command },
+				epoch: 1,
+				client: { ackCommand },
+				host,
+			})
+			return vi.mocked(host.handleModeSwitch).mock.calls.length + vi.mocked(host.switchModel).mock.calls.length
+		}
+
+		expect(await run("private")).toBe(0)
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({
+			commandId: "c",
+			status: "failed",
+			errorCode: "task_not_consented",
+		})
+		expect(await run("shared")).toBe(1)
+		expect(await run(undefined)).toBe(1)
+	})
+
 	it("sends no ack for a duplicate whose first delivery fails, so the server can deliver it again", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		let failStart: (error: Error) => void = () => {}
