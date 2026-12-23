@@ -45,11 +45,11 @@ Zoo Code는 Roo Code가 만든 기반 위에서 다음 기능을 더하며 계�
 - **더 안정적인 터미널 및 편집 워크플로우** — 터미널 조기 완료, 작업 상태 경합, 컨텍스트 관리, diff 편집, 프로바이더별 도구 사용 문제를 수정.
 - **워크스페이스를 더 세밀하게 제어** — 규칙 관리, 모드별 MCP 제한, 멀티 루트 경로 제어, 모델 reasoning 옵션, 완료 시 변경 사항 검토 작업을 제공.
 
-## Zoo Code v3.102.0의 새로운 기능
+## Zoo Code v3.104.0의 새로운 기능
 
-- 🤖 새 모델: OpenAI 및 OpenAI - ChatGPT Plus/Pro (Codex) 제공업체에서 GPT-6.3 Astra를 사용할 수 있습니다. 1M 컨텍스트 윈도우를 갖춘 MiniMax M4를 추가했습니다. Anthropic 제공업체에 Claude Fable 5.2를 추가했습니다.
-- 💻 Inline Terminal: 설정 → Features → Terminal에서 Inline Terminal이 사용할 셸을 선택하세요. 빈 값은 VS Code의 기본 셸로 대체됩니다.
-- 🧰 MCP 도구: Zoo Code는 현재 작업에 맞춰 MCP 도구의 우선순위를 정하고 서버가 많은 도구를 노출할 때 가장 잘 맞는 도구만 보냅니다. 순위가 지정된 선택은 턴이 바뀌어도 유지됩니다.
+- 🤖 새 모델: Gemini 및 Vertex AI 제공업체에 Gemini Helium과 DeepSeek V4.1 Flash 1214를 추가하고, OpenCode Go에 Qwen4 Max와 함께 Claude Mythos 5.2를 추가했습니다.
+- 🧹 기능 제거: Zoo Code에서 명령줄 인터페이스, 사용자 지정 도구 실험, 내장 디버그 프록시, 시작 시 설정 자동 가져오기, 로컬 webview 핫 리로드를 제거했습니다.
+- 🛡️ 보안 및 안정성 수정: Marketplace MCP 매개변수, Git 커밋 검색, Linux 텍스트 음성 변환이 이제 삽입 공격을 방어합니다. Zoo Code는 명령과 MCP 출력이 섞여도 보존하며 Databricks 엔드포인트와의 호환성을 유지합니다.
 
 ## Zoo Code가 당신을 위해 무엇을 할 수 있을까요?
 
