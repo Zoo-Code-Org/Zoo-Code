@@ -680,7 +680,8 @@ export const stories: Record<string, Story> = {
 	"task-header-remote-session": async (props) => {
 		const { TaskHeaderRemoteSessionStory } =
 			await import("@/components/chat/__tests__/TaskHeaderRemoteSession.visual.fixture")
-		const state = props?.state === "active" || props?.state === "unavailable" ? props.state : "offer"
+		const states = ["needs-gateway", "offer", "active", "reconnecting"] as const
+		const state = states.find((candidate) => candidate === props?.state) ?? "offer"
 		return <TaskHeaderRemoteSessionStory state={state} />
 	},
 	"task-item-footer-absolute": async () => {

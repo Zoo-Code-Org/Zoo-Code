@@ -4,29 +4,43 @@ import { mountedStory } from "../../../../playwright/mounted-story"
 import { applyVisualTheme, visualThemes } from "../../../../playwright/themes"
 
 const states = [
-	{ state: "offer", testId: "remote-steer-offer", action: "Steer this task remotely" },
-	{ state: "active", testId: "remote-steer-active", action: "End remote session" },
-	{ state: "unavailable", testId: "remote-steer-unavailable", action: "End remote session" },
+	{ state: "needs-gateway", action: "Open settings" },
+	{ state: "offer", action: "Start sharing" },
+	{ state: "active", action: "Open dashboard" },
+	{ state: "reconnecting", action: "End remote session" },
 ] as const
 
 for (const theme of visualThemes) {
-	for (const { state, testId, action } of states) {
-		test(`renders the ${state} remote session strip in the VS Code ${theme.name} theme`, async ({
+	for (const { state, action } of states) {
+		test(`renders the ${state} remote session button in the VS Code ${theme.name} theme`, async ({
 			mount,
 			page,
 		}) => {
+			await page.setViewportSize({ width: 500, height: 340 })
 			const component = mountedStory(await mount("task-header-remote-session", { state }))
 			await applyVisualTheme(page, theme)
 			const story = component.getByTestId("task-header-remote-session-story")
-			const strip = story.getByTestId(testId)
-			const button = strip.getByRole("button", { name: action })
-
-			await expect(strip).toBeVisible()
+			await story.getByTestId("remote-session-button").click()
+			const popover = page.getByTestId("remote-session-popover")
+			const button = popover.getByRole("button", { name: action })
 			await expect(button).toBeVisible()
-			await expect(story).toHaveScreenshot(`task-header-remote-${state}-${theme.name}.png`)
-			// The collapsed title row is checked by the task header's own story; check the strip with the header expanded.
-			await story.getByText("Fix the login bug in the session store").first().click()
-			await expectBoundedLayout(page, story, { actionRows: [button.locator("xpath=..")], focusedControl: button })
+			// The popover is drawn outside the story, over it.
+			await expect(page).toHaveScreenshot(`task-header-remote-${state}-${theme.name}.png`)
+
+			await expectBoundedLayout(page, popover, {
+				actionRows: [button.locator("xpath=..")],
+				focusedControl: button,
+			})
 		})
 	}
 }
+
+test("keeps the remote session button inside a narrow header", async ({ mount, page }) => {
+	const component = mountedStory(await mount("task-header-remote-session", { state: "active" }))
+	const story = component.getByTestId("task-header-remote-session-story")
+	const button = story.getByTestId("remote-session-button")
+	await page.setViewportSize({ width: 320, height: 640 })
+	const row = button.locator("xpath=..")
+	expect(await row.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+	await expect(button).toBeInViewport({ ratio: 1 })
+})

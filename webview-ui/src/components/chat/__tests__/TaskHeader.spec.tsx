@@ -539,109 +539,141 @@ describe("TaskHeader", () => {
 			mockExtensionState.renderContext = undefined
 		})
 
-		it("shows an immediate control to start a remote session, including on completed tasks", () => {
-			mockExtensionState.zooCodeBaseUrl = "https://www.zoocode.dev"
-			renderTaskHeader()
-			const offer = screen.getByTestId("remote-steer-offer")
-			expect(offer).toHaveTextContent("chat:task.steerRemotelyHint")
-			fireEvent.click(screen.getByRole("button", { name: "chat:task.steerRemotely" }))
-			expect(mockPostMessage).toHaveBeenCalledWith({ type: "startRemoteControlSession", text: "test-task-id" })
-			// The dashboard opens only once the extension reports the session running.
-			expect(mockPostMessage.mock.calls.filter(([message]) => message.type === "openExternal")).toHaveLength(0)
-
+		const remoteButton = () => screen.queryByTestId("remote-session-button")
+		const openRemoteSession = () => fireEvent.click(remoteButton()!)
+		const popover = () => screen.getByTestId("remote-session-popover")
+		const sent = (type: string) => mockPostMessage.mock.calls.filter(([message]) => message.type === type)
+		const reportStarted = (success: boolean) =>
 			act(() => {
 				window.dispatchEvent(
-					new MessageEvent("message", { data: { type: "remoteControlSessionStarted", success: true } }),
+					new MessageEvent("message", { data: { type: "remoteControlSessionStarted", success } }),
 				)
 			})
-			expect(mockPostMessage.mock.calls.filter(([message]) => message.type === "openExternal")).toEqual([
+
+		it("shares nothing until the notice has been shown and sharing is started from it", () => {
+			mockExtensionState.zooCodeBaseUrl = "https://www.zoocode.dev"
+			renderTaskHeader()
+			expect(screen.queryByText("chat:task.steerRemotelyHint")).not.toBeInTheDocument()
+
+			openRemoteSession()
+			expect(popover()).toHaveTextContent("chat:task.steerRemotelyHint")
+			expect(sent("startRemoteControlSession")).toHaveLength(0)
+
+			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
+			expect(sent("startRemoteControlSession")).toEqual([
+				[{ type: "startRemoteControlSession", text: "test-task-id" }],
+			])
+			// The dashboard opens only once the extension reports the session running.
+			expect(sent("openExternal")).toHaveLength(0)
+
+			reportStarted(true)
+			expect(sent("openExternal")).toEqual([
 				[{ type: "openExternal", url: "https://www.zoocode.dev/dashboard/agents/ide" }],
 			])
+			expect(screen.queryByTestId("remote-session-popover")).not.toBeInTheDocument()
+		})
+
+		it("shares nothing when the notice is cancelled", () => {
+			renderTaskHeader()
+			openRemoteSession()
+			fireEvent.click(screen.getByText("common:answers.cancel"))
+			expect(screen.queryByTestId("remote-session-popover")).not.toBeInTheDocument()
+			expect(sent("startRemoteControlSession")).toHaveLength(0)
 		})
 
 		it("offers no remote session in an editor tab, whose task remote control does not follow", () => {
 			mockExtensionState.renderContext = "editor"
 			renderTaskHeader()
-			expect(screen.queryByTestId("remote-steer-offer")).not.toBeInTheDocument()
-			expect(screen.queryByTestId("remote-steer-needs-gateway")).not.toBeInTheDocument()
+			expect(remoteButton()).not.toBeInTheDocument()
 		})
 
 		it("shows that the remote session is starting until the extension reports it on", () => {
 			renderTaskHeader()
-			fireEvent.click(screen.getByRole("button", { name: "chat:task.steerRemotely" }))
-			const starting = screen.getByRole("button", { name: "chat:task.steerRemotelyStarting" })
+			openRemoteSession()
+			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
+			const starting = screen.getByText("chat:task.steerRemotelyStarting")
 			expect(starting).toBeDisabled()
 			fireEvent.click(starting)
-			expect(
-				mockPostMessage.mock.calls.filter(([message]) => message.type === "startRemoteControlSession"),
-			).toHaveLength(1)
+			expect(sent("startRemoteControlSession")).toHaveLength(1)
 
-			act(() => {
-				window.dispatchEvent(
-					new MessageEvent("message", { data: { type: "remoteControlSessionStarted", success: false } }),
-				)
-			})
-			expect(screen.getByRole("button", { name: "chat:task.steerRemotely" })).toBeEnabled()
-			expect(mockPostMessage.mock.calls.filter(([message]) => message.type === "openExternal")).toHaveLength(0)
+			reportStarted(false)
+			expect(screen.getByText("chat:task.steerRemotelyStart")).toBeEnabled()
+			expect(sent("openExternal")).toHaveLength(0)
 		})
 
-		it("shows the active remote session strip with dashboard and end-session actions", () => {
+		it("does not call a session that is still starting a lost connection", () => {
+			const view = renderTaskHeader()
+			openRemoteSession()
+			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
+			mockExtensionState.remoteControlEnabled = true
+			view.rerender(<TaskHeader {...defaultProps} tokensIn={101} />)
+			expect(screen.getByText("chat:task.steerRemotelyStarting")).toBeInTheDocument()
+			expect(screen.queryByText("chat:task.steerRemotelyReconnecting")).not.toBeInTheDocument()
+		})
+
+		it("keeps a visible label on the header while the task is shared", () => {
 			mockExtensionState.remoteControlEnabled = true
 			mockExtensionState.remoteControlAvailable = true
 			mockExtensionState.zooCodeBaseUrl = "https://www.zoocode.dev"
 			renderTaskHeader()
+			expect(remoteButton()).toHaveTextContent("chat:task.remoteSession")
 
-			expect(screen.getByTestId("remote-steer-active")).toHaveTextContent("chat:task.steerRemotelyActive")
+			openRemoteSession()
+			expect(popover()).toHaveTextContent("chat:task.steerRemotelyActiveHint")
 			fireEvent.click(screen.getByText("chat:task.openRemoteDashboard"))
-			expect(mockPostMessage).toHaveBeenCalledWith({
-				type: "openExternal",
-				url: "https://www.zoocode.dev/dashboard/agents/ide",
-			})
+			expect(sent("openExternal")).toEqual([
+				[{ type: "openExternal", url: "https://www.zoocode.dev/dashboard/agents/ide" }],
+			])
+
+			openRemoteSession()
 			fireEvent.click(screen.getByText("chat:task.endRemoteSession"))
-			expect(mockPostMessage).toHaveBeenCalledWith({ type: "endRemoteControlSession" })
+			expect(sent("endRemoteControlSession")).toHaveLength(1)
 		})
 
-		it("shows unavailable state when remote control is enabled but the bridge is down", () => {
+		it("says it is reconnecting, and can still end the session, when Zoo cannot be reached", () => {
 			mockExtensionState.remoteControlEnabled = true
-			mockExtensionState.remoteControlAvailable = false
 			renderTaskHeader()
+			expect(remoteButton()).toHaveTextContent("chat:task.remoteSession")
 
-			expect(screen.getByTestId("remote-steer-unavailable")).toHaveTextContent(
-				"chat:task.steerRemotelyUnavailable",
-			)
-			expect(screen.queryByTestId("remote-steer-active")).not.toBeInTheDocument()
+			openRemoteSession()
+			expect(popover()).toHaveTextContent("chat:task.steerRemotelyReconnectingHint")
+			expect(screen.queryByText("chat:task.openRemoteDashboard")).not.toBeInTheDocument()
+			fireEvent.click(screen.getByText("chat:task.endRemoteSession"))
+			expect(sent("endRemoteControlSession")).toHaveLength(1)
 		})
 
-		it("prompts to switch to Zoo Gateway when the active profile is not eligible", () => {
-			mockExtensionState.apiConfiguration = {
-				apiProvider: providerIdentifiers.anthropic,
-				apiKey: "test-api-key",
-				apiModelId: "claude-3-opus-20240229",
-			} as ProviderSettings
-			renderTaskHeader()
+		it.each([true, false])(
+			"explains that Zoo Gateway is needed on another provider (signed in: %s)",
+			(signedIn) => {
+				mockExtensionState.apiConfiguration = { apiProvider: providerIdentifiers.anthropic } as ProviderSettings
+				mockExtensionState.zooCodeIsAuthenticated = signedIn
+				renderTaskHeader()
 
-			expect(screen.getByTestId("remote-steer-needs-gateway")).toHaveTextContent(
-				"chat:task.steerRemotelyNeedsGateway",
-			)
-			fireEvent.click(screen.getByRole("button", { name: "chat:task.steerRemotelyOpenSettings" }))
-			expect(mockPostMessage).toHaveBeenCalledWith({ type: "switchTab", tab: "settings" })
-		})
+				openRemoteSession()
+				expect(popover()).toHaveTextContent("chat:task.steerRemotelyNeedsGateway")
+				expect(screen.queryByText("chat:task.steerRemotelyStart")).not.toBeInTheDocument()
+				fireEvent.click(screen.getByText("chat:task.steerRemotelyOpenSettings"))
+				expect(mockPostMessage).toHaveBeenCalledWith({ type: "switchTab", tab: "settings" })
+			},
+		)
 
-		it("hides all remote-steer banners when unauthenticated or there is no current task", () => {
+		it("shows no button on a signed-out Zoo Gateway profile or without a current task", () => {
 			mockExtensionState.zooCodeIsAuthenticated = false
-			renderTaskHeader()
-			expect(screen.queryByTestId("remote-steer-offer")).not.toBeInTheDocument()
-			expect(screen.queryByTestId("remote-steer-active")).not.toBeInTheDocument()
-			expect(screen.queryByTestId("remote-steer-unavailable")).not.toBeInTheDocument()
-			expect(screen.queryByTestId("remote-steer-needs-gateway")).not.toBeInTheDocument()
+			const view = renderTaskHeader()
+			expect(remoteButton()).not.toBeInTheDocument()
+			view.unmount()
 
 			mockExtensionState.zooCodeIsAuthenticated = true
 			mockExtensionState.currentTaskItem = null as never
 			renderTaskHeader()
-			expect(screen.queryByTestId("remote-steer-offer")).not.toBeInTheDocument()
-			expect(screen.queryByTestId("remote-steer-active")).not.toBeInTheDocument()
-			expect(screen.queryByTestId("remote-steer-unavailable")).not.toBeInTheDocument()
-			expect(screen.queryByTestId("remote-steer-needs-gateway")).not.toBeInTheDocument()
+			expect(remoteButton()).not.toBeInTheDocument()
+		})
+
+		it("does not expand the task when the button or its popover is clicked", () => {
+			renderTaskHeader()
+			openRemoteSession()
+			fireEvent.click(screen.getByText("chat:task.steerRemotelyHint"))
+			expect(screen.queryByText("chat:task.title")).not.toBeInTheDocument()
 		})
 
 		it("normalizes a trailing slash on the Zoo base URL for dashboard links", () => {
@@ -649,11 +681,11 @@ describe("TaskHeader", () => {
 			mockExtensionState.remoteControlAvailable = true
 			mockExtensionState.zooCodeBaseUrl = "https://www.zoocode.dev/"
 			renderTaskHeader()
+			openRemoteSession()
 			fireEvent.click(screen.getByText("chat:task.openRemoteDashboard"))
-			expect(mockPostMessage).toHaveBeenCalledWith({
-				type: "openExternal",
-				url: "https://www.zoocode.dev/dashboard/agents/ide",
-			})
+			expect(sent("openExternal")).toEqual([
+				[{ type: "openExternal", url: "https://www.zoocode.dev/dashboard/agents/ide" }],
+			])
 		})
 	})
 })
