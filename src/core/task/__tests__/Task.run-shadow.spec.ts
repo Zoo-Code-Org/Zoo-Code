@@ -7,6 +7,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { Task } from "../Task"
+import { DispatchState } from "../dispatchState"
 import { ClineProvider } from "../../webview/ClineProvider"
 import { initialRunState } from "../run-state/runState"
 
@@ -161,6 +162,24 @@ describe("Task run-state write helpers", () => {
 		task.markAskStarted({ tag: "completion", askTs: 20 })
 		task.markCompletionAccepted(20)
 		expect(task.runState.phase).toBe("completed")
+		expect(task.runRejections).toEqual([])
+	})
+
+	it.each([true, false])("tracks a later approval in active dispatch with stream live = %s", (live) => {
+		task.markInitialized()
+		task.markStreamStarted()
+		task.dispatchState = DispatchState.SERIAL
+		task.markAskStarted({ tag: "completion", askTs: 20 })
+		task.markAskSettled(20)
+		task.markCompletionAccepted(20)
+		if (!live) task.markStreamEnded()
+
+		task.markAskStarted({ tag: "approval", askTs: 21 })
+		expect(task.runState.phase).toBe("running")
+		expect(task.runState.ask).toEqual({ tag: "approval", askTs: 21 })
+		expect(task.runState.lastCompletionAskTs).toBeUndefined()
+		task.markAskSettled(21)
+		expect(task.runState.ask).toEqual({ tag: "none" })
 		expect(task.runRejections).toEqual([])
 	})
 

@@ -245,12 +245,18 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 				// A stale history replay reruns this handler on a fresh Task instance for a
 				// subtask that already completed (and already emitted TaskCompleted) the first
 				// time through -- re-acknowledging it from history must not emit it again.
-				if (!isStaleHistoryReplay) {
-					try {
-						await this.emitPublicTaskCompleted(task, askTs)
-					} catch (error) {
-						await handleError("persisting task completion", error as Error)
+				try {
+					const persistenceReady = await task.waitForCurrentAssistantMessagePersistence()
+					if (persistenceReady) {
+						if (askTs !== undefined && !task.abort && !task.abandoned) {
+							task.markCompletionAccepted(askTs)
+						}
+						if (!isStaleHistoryReplay) {
+							this.emitPublicTaskCompleted(task)
+						}
 					}
+				} catch (error) {
+					await handleError("persisting task completion", error as Error)
 				}
 				return
 			}
@@ -362,14 +368,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 	 * back to its parent) and the matching assistant turn is restart-visible -- unlike the
 	 * PostHog telemetry flush, which reports on every model-initiated attempt_completion call.
 	 */
-	private async emitPublicTaskCompleted(task: Task, askTs?: number): Promise<void> {
-		const persistenceReady = await task.waitForCurrentAssistantMessagePersistence()
-		if (!persistenceReady) return
-
-		if (askTs !== undefined && !task.abort && !task.abandoned) {
-			task.markCompletionAccepted(askTs)
-		}
-
+	private emitPublicTaskCompleted(task: Task): void {
 		// Force final token usage update before emitting TaskCompleted.
 		// This ensures the latest stats are captured regardless of throttle timer.
 		task.emitFinalTokenUsageUpdate()

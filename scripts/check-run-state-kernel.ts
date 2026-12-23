@@ -185,8 +185,13 @@ const rows: Rows = {
 		},
 	},
 	askStarted: {
-		guard: { running: (f) => f.phase === "running", "not aborted": (f) => !f.abort },
+		guard: {
+			"running or dispatching after completion": (f, e) =>
+				f.phase === "running" || (f.phase === "completed" && e.duringDispatch === true),
+			"not aborted": (f) => !f.abort,
+		},
 		effect: (f, e) => {
+			f.phase = "running"
 			f.askTag = e.ask.tag
 			f.askTs = e.ask.askTs
 			f.toolCallId = (e.ask.tag === "approval" && e.ask.toolCallId) || null
@@ -266,6 +271,14 @@ const semanticWitnesses = {
 		next.run.lastCompletionAskTs === prev.run.lastCompletionAskTs,
 	"next-turn-reopens-completed-task": ({ prev, next, event }: WitnessContext) =>
 		event.tag === "turnStarted" && prev.run.phase === "completed" && next.run.phase === "running",
+	"dispatch-approval-after-completion-and-stream-end": ({ prev, next, event }: WitnessContext) =>
+		event.tag === "askStarted" &&
+		event.duringDispatch === true &&
+		prev.run.phase === "completed" &&
+		prev.run.stream.tag === "none" &&
+		prev.run.generation > 0 &&
+		next.run.phase === "running" &&
+		next.run.ask.tag === "approval",
 	"abort-during-pending-approval-in-live-stream": ({ prev, next, event }: WitnessContext) =>
 		event.tag === "abortRequested" &&
 		prev.run.stream.tag === "live" &&
@@ -371,6 +384,13 @@ function eventsFor({ run, askCount }: ModelState, trace: TraceStep[]): ModelEven
 			events.push({ name: `askStarted(${kind}, ${ask.askTs})`, source: "ask", event: { tag: "askStarted", ask } })
 		}
 	}
+	if (askCount < MAX_ASK_TS && run.phase === "completed") {
+		events.push({
+			name: "askStarted(during dispatch)",
+			source: "ask",
+			event: { tag: "askStarted", ask: { tag: "approval", askTs: askCount + 1 }, duringDispatch: true },
+		})
+	}
 	if (askCount < MAX_ASK_TS && run.ask.tag === "none" && run.lastCompletionAskTs !== undefined) {
 		events.push({
 			name: "askStarted(handoff retry)",
@@ -434,10 +454,10 @@ function transitionViolations(before: RunState, after: RunState, event: RunEvent
 	}
 	if (after.generation < before.generation) violations.push("generation decreased")
 	const reopened =
-		event.tag === "turnStarted" &&
 		before.phase === "completed" &&
-		before.stream.tag === "none" &&
-		after.phase === "running"
+		after.phase === "running" &&
+		((event.tag === "turnStarted" && before.stream.tag === "none") ||
+			(event.tag === "askStarted" && event.duringDispatch === true))
 	if (phaseOrder[after.phase] < phaseOrder[before.phase] && !reopened) violations.push("phase moved backwards")
 	const askChanged = canonical(after.ask) !== canonical(before.ask)
 	if (after.latches.abort && after.ask.tag !== "none" && askChanged) violations.push("an ask started after abort")
