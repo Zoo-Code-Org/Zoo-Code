@@ -1672,6 +1672,40 @@ describe("ZooRemoteControlBridge", () => {
 			bridge.dispose()
 		})
 
+		it.each([
+			["presence", 401],
+			["events", 403],
+		] as const)("keeps a new account's session when a late %s answer refuses the old one", async (kind, status) => {
+			const bridge = await activateEligibleBridge()
+			let refuse!: () => void
+			const late = new Promise((resolve) => (refuse = () => resolve({ ok: false, status })))
+			if (kind === "events") api.emit(RooCodeEventName.TaskIdle, "task-1")
+			client[kind === "events" ? "postEvents" : "postPresence"].mockReturnValueOnce(late)
+			// A presence sent by a sync also holds back the syncs that follow it.
+			if (kind === "presence") provider.emit(RooCodeEventName.ProviderProfileChanged)
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(client[kind === "events" ? "postEvents" : "postPresence"]).toHaveBeenCalled()
+
+			vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_other_account")
+			provider.getCurrentTask.mockReturnValue({ taskId: "task-1" })
+			client.postPresence.mockClear()
+			// The user shares again before the sync that ends the old session has run.
+			fireTokenChange()
+			const started = bridge.setSessionActive(true, "task-1")
+			refuse()
+			await vi.advanceTimersByTimeAsync(0)
+			await started
+
+			expect(bridge.isActive()).toBe(true)
+			expect(bridge.isSessionActive()).toBe(true)
+			expect(client.postPresence).toHaveBeenCalledWith(expect.objectContaining({ online: true }))
+			expect(client.postPresence).not.toHaveBeenCalledWith(expect.objectContaining({ online: false }))
+			// The session runs on the new account's token, so ending it tells that account.
+			await bridge.setSessionActive(false)
+			expect(client.postPresence).toHaveBeenLastCalledWith(expect.objectContaining({ online: false }))
+			bridge.dispose()
+		})
+
 		it("ends the session on sign-out without waiting for the next presence", async () => {
 			const bridge = await activateEligibleBridge()
 			vi.mocked(getCachedZooCodeToken).mockReturnValue("")

@@ -131,6 +131,19 @@ describe("ZooRemoteServerWait", () => {
 		expect(wait.available).toBe(true)
 	})
 
+	it.each([404, 503])("keeps waiting after a %s when a request sent before it succeeds late", async (status) => {
+		const { wait } = setup()
+		let answer!: (result: { ok: boolean; status: number }) => void
+		const early = wait.track(() => new Promise<{ ok: boolean; status: number }>((resolve) => (answer = resolve)))
+		wait.record(await wait.track(async () => ({ ok: false, status })))
+		answer({ ok: true, status: 200 })
+		expect(wait.record(await early)).toBe("success")
+		expect(wait.canCall()).toBe(false)
+
+		wait.record(await wait.track(async () => ({ ok: true, status: 200 })))
+		expect(wait.canCall()).toBe(true)
+	})
+
 	it.each([401, 403])("refuses status %s without waiting", (status) => {
 		const { wait, logs } = setup()
 		expect(wait.record({ ok: false, status })).toBe("refused")

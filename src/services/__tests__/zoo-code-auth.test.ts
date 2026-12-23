@@ -230,6 +230,26 @@ describe("zoo-code-auth", () => {
 			expect(seen).toEqual(["second-token", ""])
 		})
 
+		it("stores the token and tells the other listeners when one listener fails", async () => {
+			await initZooCodeAuth(mockContext)
+			await setZooCodeToken("first-token")
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+			const failing = onZooCodeTokenChanged(() => {
+				throw new Error("listener failed")
+			})
+			const listener = vi.fn()
+			const other = onZooCodeTokenChanged(listener)
+
+			await expect(setZooCodeToken("second-token")).resolves.toBeUndefined()
+
+			expect(getCachedZooCodeToken()).toBe("second-token")
+			expect(listener).toHaveBeenCalledTimes(1)
+			expect(warn).toHaveBeenCalledTimes(1)
+			failing.dispose()
+			other.dispose()
+			warn.mockRestore()
+		})
+
 		it("tells listeners about a change made in another window once the new token is cached", async () => {
 			let secretChange!: (event: { key: string }) => void
 			mockSecrets.onDidChange.mockImplementation((listener: (event: { key: string }) => void) => {

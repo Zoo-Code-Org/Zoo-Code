@@ -225,6 +225,7 @@ export const mergeExtensionState = (prevState: ExtensionState, newState: Partial
 		if (newState.currentTaskId !== prevState.currentTaskId) {
 			rest.currentTaskItem = prevState.currentTaskItem
 			rest.mcpToolStatus = prevState.mcpToolStatus
+			rest.remoteControlEnabled = prevState.remoteControlEnabled
 		}
 		rest.currentTaskId = prevState.currentTaskId
 	} else {

@@ -21,6 +21,8 @@ export class ZooRemoteServerWait {
 	private pausedUntil = 0
 	private retryAt = 0
 	private failures = 0
+	/** Counts recorded failures, so an answer to a request sent before the latest one is recognised as old. */
+	private failureCount = 0
 	/** Why requests are waiting, so entering and leaving the wait is logged once each. */
 	private reason: string | undefined
 
@@ -43,12 +45,20 @@ export class ZooRemoteServerWait {
 		return now >= this.retryAt && (this.available || now >= this.pausedUntil)
 	}
 
-	record(result: { ok: boolean; status?: number }): ZooRemoteRequestOutcome {
+	/** Marks a request's result with the failures known when it was sent, for `record`. */
+	async track<T extends object>(send: () => Promise<T>): Promise<T & { sentAfterFailure: number }> {
+		const sentAfterFailure = this.failureCount
+		return { ...(await send()), sentAfterFailure }
+	}
+
+	record(result: { ok: boolean; status?: number; sentAfterFailure?: number }): ZooRemoteRequestOutcome {
 		const kind = classifyRemoteControlHttpResult(result)
 		if (kind === "success") {
-			this.succeed()
+			// Requests overlap: a success sent before the latest failure says nothing about the wait that failure started.
+			if ((result.sentAfterFailure ?? this.failureCount) === this.failureCount) this.succeed()
 			return "success"
 		}
+		this.failureCount += 1
 		if (kind === "unavailable") {
 			this.pause(String(result.status), UNAVAILABLE_WAIT_MS)
 			return "paused"
