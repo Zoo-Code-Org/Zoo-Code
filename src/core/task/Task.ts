@@ -432,7 +432,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	metadataFetchAbortController?: AbortController
 	skipPrevResponseIdOnce: boolean = false
-	// Set when a condensation installs a summary; requests collect instruction read failures until a first chunk arrives.
+	// Set when a condensation installs a summary; requests collect read failures until a first chunk arrives.
 	private pendingInstructionRefresh = false
 	private instructionRefreshWarned = false
 	// Lets a request's first chunk end only the refresh its own prompt served, not a newer one.
@@ -5870,7 +5870,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		let systemPrompt = await this.getSystemPrompt(
 			state,
 			requestModelInfo,
-			this.pendingInstructionRefresh ? instructionFailures : undefined,
+			this.pendingInstructionRefresh || !this.instructionRefreshWarned ? instructionFailures : undefined,
 		)
 
 		// A cancellation landing during the rate-limit countdown, the bounded metadata
@@ -6148,12 +6148,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// Reset the flag after using it
 		this.skipPrevResponseIdOnce = false
 
-		// Failures from a superseded refresh must not mark a newer refresh as warned.
-		if (
-			servedRefreshGeneration === this.instructionRefreshGeneration &&
-			this.pendingInstructionRefresh &&
-			!this.instructionRefreshWarned
-		) {
+		// Failures from a superseded prompt must not mark the current generation as warned.
+		if (servedRefreshGeneration === this.instructionRefreshGeneration && !this.instructionRefreshWarned) {
 			if (instructionFailures.length > 0) {
 				this.instructionRefreshWarned = true
 				await this.say(

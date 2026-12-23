@@ -3605,6 +3605,19 @@ describe("Cline", () => {
 		const warningCalls = (saySpy: { mock: { calls: unknown[][] } }) =>
 			saySpy.mock.calls.filter(([type]) => type === "instruction_refresh_warning")
 
+		it("reports a rejected rule on the initial prompt before the model call", async () => {
+			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([
+				{ sourcePath: "/workspace/.roorules", code: "ERR_RULE_PATH" },
+			])
+			task["pendingInstructionRefresh"] = false
+
+			await task.attemptApiRequest(0).next()
+
+			expect(Array.isArray(promptSpy.mock.calls[0][2])).toBe(true)
+			expect(warningCalls(saySpy).map(([, text]) => text)).toEqual(["/workspace/.roorules (ERR_RULE_PATH)"])
+			expect(saySpy.mock.invocationCallOrder[0]).toBeLessThan(createSpy.mock.invocationCallOrder[0])
+		})
+
 		it("settles an aborted first read even while the provider is still pending", async () => {
 			const { task, createSpy } = await armRefreshRequest([])
 			const { default: realWaitFor } = await vi.importActual<typeof import("p-wait-for")>("p-wait-for")
