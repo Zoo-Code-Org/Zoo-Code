@@ -1683,6 +1683,49 @@ describe("AnthropicHandler", () => {
 			expect(model.reasoningBudget).toBeUndefined()
 		})
 
+		it("should handle Claude Sonnet 5.6 model correctly", () => {
+			const handler = new AnthropicHandler({
+				apiKey: "test-api-key",
+				apiModelId: "claude-sonnet-5-6",
+			})
+			const model = handler.getModel()
+			expect(model.id).toBe("claude-sonnet-5-6")
+			expect(model.info.maxTokens).toBe(128000)
+			expect(model.info.contextWindow).toBe(1000000)
+			expect(model.info.inputPrice).toBe(2.0)
+			expect(model.info.outputPrice).toBe(10.0)
+			expect(model.info.cacheWritesPrice).toBe(2.5)
+			expect(model.info.cacheWritesPrice1h).toBe(4.0)
+			expect(model.info.cacheReadsPrice).toBe(0.1)
+			expect(model.maxTokens).toBe(128000)
+			expect(model.info.supportsReasoningBinary).toBe(true)
+			expect(model.info.supportsReasoningBudget).toBeUndefined()
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsTemperature).toBe(false)
+			expect(model.reasoningBudget).toBeUndefined()
+		})
+
+		it("should handle Claude Opus 5.6 model correctly", () => {
+			const handler = new AnthropicHandler({
+				apiKey: "test-api-key",
+				apiModelId: "claude-opus-5-6",
+			})
+			const model = handler.getModel()
+			expect(model.id).toBe("claude-opus-5-6")
+			expect(model.info.maxTokens).toBe(128000)
+			expect(model.info.contextWindow).toBe(1000000)
+			expect(model.info.inputPrice).toBe(4.0)
+			expect(model.info.outputPrice).toBe(20.0)
+			expect(model.info.cacheWritesPrice).toBe(5.0)
+			expect(model.info.cacheReadsPrice).toBe(0.2)
+			expect(model.maxTokens).toBe(128000)
+			expect(model.info.supportsReasoningBinary).toBe(true)
+			expect(model.info.supportsReasoningBudget).toBeUndefined()
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsTemperature).toBe(false)
+			expect(model.reasoningBudget).toBeUndefined()
+		})
+
 		it("should handle Claude Haiku 5.5 model correctly", () => {
 			const handler = new AnthropicHandler({
 				apiKey: "test-api-key",
@@ -2070,32 +2113,57 @@ describe("AnthropicHandler", () => {
 			)
 		})
 
-		describe.each(["claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2"])("%s tool choice", (apiModelId) => {
-			it.each([
-				["required with default parallel calls", "required" as const, undefined, false],
-				[
-					"named with default parallel calls",
-					{ type: "function" as const, function: { name: "get_weather" } },
-					undefined,
-					false,
-				],
-				["required with parallel calls", "required" as const, true, false],
-				[
-					"named with parallel calls",
-					{ type: "function" as const, function: { name: "get_weather" } },
-					true,
-					false,
-				],
-				["required without parallel calls", "required" as const, false, true],
-				[
-					"named without parallel calls",
-					{ type: "function" as const, function: { name: "get_weather" } },
-					false,
-					true,
-				],
-			])(
-				"should normalize %s tool_choice to auto for Fable",
-				async (_, toolChoice, parallelToolCalls, disableParallelToolUse) => {
+		describe.each(["claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-sonnet-5-6"])(
+			"%s tool choice",
+			(apiModelId) => {
+				it.each([
+					["required with default parallel calls", "required" as const, undefined, false],
+					[
+						"named with default parallel calls",
+						{ type: "function" as const, function: { name: "get_weather" } },
+						undefined,
+						false,
+					],
+					["required with parallel calls", "required" as const, true, false],
+					[
+						"named with parallel calls",
+						{ type: "function" as const, function: { name: "get_weather" } },
+						true,
+						false,
+					],
+					["required without parallel calls", "required" as const, false, true],
+					[
+						"named without parallel calls",
+						{ type: "function" as const, function: { name: "get_weather" } },
+						false,
+						true,
+					],
+				])(
+					"should normalize %s tool_choice to auto for Fable",
+					async (_, toolChoice, parallelToolCalls, disableParallelToolUse) => {
+						const fableHandler = new AnthropicHandler({
+							apiKey: "test-api-key",
+							apiModelId,
+						})
+						const stream = fableHandler.createMessage(systemPrompt, messages, {
+							taskId: "test-task",
+							tools: mockTools,
+							tool_choice: toolChoice,
+							parallelToolCalls,
+						})
+
+						await collectStream(stream)
+
+						expect(mockCreate).toHaveBeenCalledWith(
+							expect.objectContaining({
+								tool_choice: { type: "auto", disable_parallel_tool_use: disableParallelToolUse },
+							}),
+							expect.anything(),
+						)
+					},
+				)
+
+				it("should preserve an omitted tool_choice for Fable", async () => {
 					const fableHandler = new AnthropicHandler({
 						apiKey: "test-api-key",
 						apiModelId,
@@ -2103,79 +2171,57 @@ describe("AnthropicHandler", () => {
 					const stream = fableHandler.createMessage(systemPrompt, messages, {
 						taskId: "test-task",
 						tools: mockTools,
-						tool_choice: toolChoice,
-						parallelToolCalls,
+					})
+
+					await collectStream(stream)
+
+					expect(mockCreate).toHaveBeenCalledWith(
+						expect.objectContaining({ tool_choice: undefined }),
+						expect.anything(),
+					)
+				})
+
+				it("should disable parallel tool calls when tool_choice is omitted for Fable", async () => {
+					const fableHandler = new AnthropicHandler({
+						apiKey: "test-api-key",
+						apiModelId,
+					})
+					const stream = fableHandler.createMessage(systemPrompt, messages, {
+						taskId: "test-task",
+						tools: mockTools,
+						parallelToolCalls: false,
 					})
 
 					await collectStream(stream)
 
 					expect(mockCreate).toHaveBeenCalledWith(
 						expect.objectContaining({
-							tool_choice: { type: "auto", disable_parallel_tool_use: disableParallelToolUse },
+							tool_choice: { type: "auto", disable_parallel_tool_use: true },
 						}),
 						expect.anything(),
 					)
-				},
-			)
-
-			it("should preserve an omitted tool_choice for Fable", async () => {
-				const fableHandler = new AnthropicHandler({
-					apiKey: "test-api-key",
-					apiModelId,
-				})
-				const stream = fableHandler.createMessage(systemPrompt, messages, {
-					taskId: "test-task",
-					tools: mockTools,
 				})
 
-				await collectStream(stream)
+				it("should preserve an explicit none tool_choice for Fable", async () => {
+					const fableHandler = new AnthropicHandler({
+						apiKey: "test-api-key",
+						apiModelId,
+					})
+					const stream = fableHandler.createMessage(systemPrompt, messages, {
+						taskId: "test-task",
+						tools: mockTools,
+						tool_choice: "none",
+					})
 
-				expect(mockCreate).toHaveBeenCalledWith(
-					expect.objectContaining({ tool_choice: undefined }),
-					expect.anything(),
-				)
-			})
+					await collectStream(stream)
 
-			it("should disable parallel tool calls when tool_choice is omitted for Fable", async () => {
-				const fableHandler = new AnthropicHandler({
-					apiKey: "test-api-key",
-					apiModelId,
+					expect(mockCreate).toHaveBeenCalledWith(
+						expect.objectContaining({ tool_choice: { type: "none" } }),
+						expect.anything(),
+					)
 				})
-				const stream = fableHandler.createMessage(systemPrompt, messages, {
-					taskId: "test-task",
-					tools: mockTools,
-					parallelToolCalls: false,
-				})
-
-				await collectStream(stream)
-
-				expect(mockCreate).toHaveBeenCalledWith(
-					expect.objectContaining({
-						tool_choice: { type: "auto", disable_parallel_tool_use: true },
-					}),
-					expect.anything(),
-				)
-			})
-
-			it("should preserve an explicit none tool_choice for Fable", async () => {
-				const fableHandler = new AnthropicHandler({
-					apiKey: "test-api-key",
-					apiModelId,
-				})
-				const stream = fableHandler.createMessage(systemPrompt, messages, {
-					taskId: "test-task",
-					tools: mockTools,
-					tool_choice: "none",
-				})
-
-				await collectStream(stream)
-
-				expect(mockCreate).toHaveBeenCalledWith(
-					expect.objectContaining({ tool_choice: { type: "none" } }),
-					expect.anything(),
-				)
-			})
-		})
+			},
+		)
 
 		it.each([
 			["required", "required" as const, { type: "any", disable_parallel_tool_use: false }],
@@ -2429,7 +2475,7 @@ describe("AnthropicHandler", () => {
 		const lastRequestOptions = () => mockCreate.mock.calls[mockCreate.mock.calls.length - 1]?.[1]
 
 		it.each(
-			["claude-fable-5-2", "claude-mythos-5-2"].flatMap((apiModelId) =>
+			["claude-fable-5-2", "claude-mythos-5-2", "claude-sonnet-5-6", "claude-opus-5-6"].flatMap((apiModelId) =>
 				[true, false, undefined].map((enableReasoningEffort) => ({ apiModelId, enableReasoningEffort })),
 			),
 		)(

@@ -556,11 +556,12 @@ describe("reasoning.ts", () => {
 			expect(result).toEqual({ type: "enabled", budget_tokens: 1000 })
 		})
 
-		// Fable 5.2 and Mythos 5.2 enforce the thinking prefix check with a 400 error, so every
-		// selection maps to adaptive thinking with the documented drop_block
-		// stopgap. The reasoning toggle only controls thinking text display.
+		// Fable 5.2, Mythos 5.2, Sonnet 5.6, and Opus 5.6 enforce the thinking prefix
+		// check with a 400 error, so every selection maps to adaptive thinking with
+		// the documented drop_block stopgap. The reasoning toggle only controls
+		// thinking text display.
 		it.each(
-			["claude-fable-5-2", "claude-mythos-5-2"].flatMap((modelId) =>
+			["claude-fable-5-2", "claude-mythos-5-2", "claude-sonnet-5-6", "claude-opus-5-6"].flatMap((modelId) =>
 				[true, false, undefined].flatMap((enabled) =>
 					[undefined, 1024, 32768].map((budget) => ({ modelId, enabled, budget })),
 				),
