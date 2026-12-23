@@ -47,6 +47,8 @@ EXTENDS TLC
    Covered 1 invalid-mode rejection. Name/settings read coherence remains an oracle gap, checked by real owner tests. *)
 (* Simplification: derive the input domain from the existing kind sets. Keep every input and invariant.
    Observed: unchanged 282 base states; all 35 faults fail. No new model finding. *)
+(* CR6474334020: same-name credential changes are covered by TaskLaunchUsesSelection.
+   The cached-snapshot fault fails the existing case. Base: 282 states; all 36 faults fail. No new variable. *)
 CONSTANT Fault
 VARIABLES incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase
 vars == <<incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase>>
@@ -170,7 +172,7 @@ PeerDuringPolicy == /\ kind \in LaunchKinds /\ phase = "selected" /\ phase' = "l
                                     [] OTHER -> live
                     /\ UNCHANGED <<incumbent, kind,targetKey,targetBound,globalField,fresh,companionGlobals,rawName,available,saved>>
 LaunchTask == /\ kind \in LaunchKinds /\ phase = "launch-ready"
-              /\ phase' = IF ((live = Target /\ Fault # "rejectUnchangedLaunch") \/ Fault = "ignoreLaunchSelection") /\
+              /\ phase' = IF ((live = Target /\ Fault # "rejectUnchangedLaunch") \/ Fault = "ignoreLaunchSelection" \/ (Fault = "cachedLaunchSnapshot" /\ kind = "taskLaunchSameName")) /\
                               (kind # "taskDenied" \/ Fault = "lateTaskPermission") THEN "handoff" ELSE "failed"
               /\ UNCHANGED <<incumbent, commandPolicy,kind,targetKey,targetBound,globalField,fresh,companionGlobals,rawName,available,live,saved>>
 TaskLaunchUsesSelection == kind \notin LaunchKinds \/

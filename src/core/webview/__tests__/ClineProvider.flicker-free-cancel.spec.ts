@@ -22,7 +22,13 @@ type MockTask = Omit<Partial<Task>, "abandoned" | "abortReason"> &
 		didFinishAbortingStream?: boolean
 		isWaitingForFirstChunk?: boolean
 	}
-type CreatedHistoryTask = Awaited<ReturnType<ClineProvider["createTaskWithHistoryItem"]>>
+function mockHistoryInstallation(provider: ClineProvider) {
+	const task = provider.getCurrentTask()
+	if (!task) throw new Error("The cancellation fixture needs a current task")
+	const install = vi.fn<ClineProvider["createTaskWithHistoryItem"]>().mockResolvedValue(task)
+	provider["createTaskWithHistoryItemUnlocked"] = install
+	return install
+}
 
 function seedRegistry(provider: ClineProvider, ...tasks: unknown[]) {
 	const registry = new TaskRegistry()
@@ -663,9 +669,7 @@ describe("ClineProvider flicker-free cancel", () => {
 		}) as unknown as ClineProvider["getTaskWithId"]
 
 		const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-		const createTaskWithHistoryItemSpy = vi
-			.spyOn(provider, "createTaskWithHistoryItem")
-			.mockResolvedValue(undefined as unknown as CreatedHistoryTask)
+		const createTaskWithHistoryItemSpy = mockHistoryInstallation(provider)
 
 		const setAbortReasonSpy = vi.spyOn(mockTask1, "setAbortReason")
 		const abortTaskSpy = vi.spyOn(mockTask1, "abortTask")
@@ -758,9 +762,7 @@ describe("ClineProvider flicker-free cancel", () => {
 			}) as unknown as ClineProvider["getTaskWithId"]
 
 			const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-			const createTaskWithHistoryItemSpy = vi
-				.spyOn(provider, "createTaskWithHistoryItem")
-				.mockResolvedValue(undefined as unknown as CreatedHistoryTask)
+			const createTaskWithHistoryItemSpy = mockHistoryInstallation(provider)
 			if (seedGuard) provider["cancelledDelegationChildIds"].add("child-1")
 			expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(seedGuard)
 
@@ -842,9 +844,7 @@ describe("ClineProvider flicker-free cancel", () => {
 		}) as unknown as ClineProvider["getTaskWithId"]
 
 		const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-		const createTaskWithHistoryItemSpy = vi
-			.spyOn(provider, "createTaskWithHistoryItem")
-			.mockResolvedValue(undefined as unknown as CreatedHistoryTask)
+		const createTaskWithHistoryItemSpy = mockHistoryInstallation(provider)
 
 		await provider.cancelTask()
 
@@ -908,9 +908,7 @@ describe("ClineProvider flicker-free cancel", () => {
 		}) as unknown as ClineProvider["getTaskWithId"]
 
 		const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-		const createTaskWithHistoryItemSpy = vi
-			.spyOn(provider, "createTaskWithHistoryItem")
-			.mockResolvedValue(undefined as unknown as CreatedHistoryTask)
+		const createTaskWithHistoryItemSpy = mockHistoryInstallation(provider)
 
 		await provider.cancelTask()
 
@@ -980,9 +978,7 @@ describe("ClineProvider flicker-free cancel", () => {
 		}) as unknown as ClineProvider["getTaskWithId"]
 
 		vi.spyOn(provider, "updateTaskHistory").mockRejectedValue(new Error("standalone persist failed"))
-		const createTaskWithHistoryItemSpy = vi
-			.spyOn(provider, "createTaskWithHistoryItem")
-			.mockResolvedValue(undefined as unknown as CreatedHistoryTask)
+		const createTaskWithHistoryItemSpy = mockHistoryInstallation(provider)
 
 		await expect(provider.cancelTask()).rejects.toThrow("standalone persist failed")
 		expect(createTaskWithHistoryItemSpy).not.toHaveBeenCalled()
@@ -1045,9 +1041,7 @@ describe("ClineProvider flicker-free cancel", () => {
 		}) as unknown as ClineProvider["getTaskWithId"]
 
 		const updateTaskHistorySpy = vi.spyOn(provider, "updateTaskHistory").mockResolvedValue([])
-		const createTaskWithHistoryItemSpy = vi
-			.spyOn(provider, "createTaskWithHistoryItem")
-			.mockResolvedValue(undefined as unknown as CreatedHistoryTask)
+		const createTaskWithHistoryItemSpy = mockHistoryInstallation(provider)
 
 		await provider.cancelTask()
 

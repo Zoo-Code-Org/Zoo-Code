@@ -18,7 +18,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 (* The base describes the contract. The earlier partial draft mapped to the parent-before-admission fault.
    Real owner primitives replay that cycle. Public entry tests now cover success, rollback, stale return and a following start. *)
 (* Shared-context expectation: a per-view owner fails when another view resets during a pending launch.
-   Loaded tasks in another view are not revoked. Construction compares captured and observed reset boundaries. *)
+   Reset clears all views sharing this context. Other windows remain outside these actors. *)
 (* Earlier shared-context base: 996 states. Five faults failed at 304, 406, 52, 53 and 278 states. *)
 (* Review ratchet: model reentry as a second acquire while holding admission.
    Add a stale return after an intervening root. Base: 1477 states; all six faults fail. *)
@@ -26,6 +26,10 @@ EXTENDS Naturals, Sequences, FiniteSets
    Scheduler permits, two-parent interactions, disposal and history deletion remain separate model gaps. *)
 (* Claude round12 M1: gap 1. Task abort during delegation flush is outside these actors.
    The public cancellation test checks rejection before removal and child construction. *)
+(* CR6474334020: cancel restoration across roots is covered by owner validation at admission.
+   Added shared-view cleanup after reset. Base: 1477 states; all seven faults fail. No new state variable. *)
+(* Same-ID Task incarnations are a gap. The real cancellation test checks exact instance identity.
+   No additional runtime or model generation counter is added. *)
 CONSTANT Fault
 Jobs == {"a", "b", "reset"}
 Entities == Jobs \cup {"child"}
@@ -70,7 +74,7 @@ Finish(j) == /\ j \in Starts /\ phase[j] = "installed"
 ResetStore == /\ phase["reset"] = "reset-store" /\ resetBoundary' = resetBoundary + 1
               /\ phase' = [phase EXCEPT !["reset"] = "reset-cleanup"]
               /\ UNCHANGED <<waiting, captured, launched, registry>>
-ResetFinish == /\ phase["reset"] = "reset-cleanup" /\ registry' = {k \in registry : viewOf[k] # viewOf["reset"]}
+ResetFinish == /\ phase["reset"] = "reset-cleanup" /\ registry' = IF Fault = "perViewCleanup" THEN {k \in registry : viewOf[k] # viewOf["reset"]} ELSE {}
                /\ phase' = [phase EXCEPT !["reset"] = "done"]
                /\ UNCHANGED <<waiting, captured, launched, resetBoundary>>
 Fail(j) == /\ j \in Active /\ phase' = [phase EXCEPT ![j] = "failed"]
@@ -80,6 +84,7 @@ AdmissionNext == (\E j \in Jobs : Admit(j) \/ Snapshot(j) \/ Evict(j) \/ Install
 OneTopLevel == \A v \in Views : Cardinality({j \in registry : viewOf[j] = v}) <= 1
 ResetStopsEarlierSnapshot == \A j \in Starts : launched[j] = 0 \/ captured[j].boundary = launched[j]
 NoStaleReturn == \A j \in Starts : launched[j] = 0 \/ captured[j].eligible
+ResetClearsSharedViews == phase["reset"] = "done" => \A j \in (registry \cap Starts) : launched[j] = resetBoundary
 EmptyLocks == [admission |-> "", parent |-> ""]
 Init == /\ scenario \in {"admission", "lock-order"} /\ locks = EmptyLocks
         /\ IF scenario = "admission" THEN AdmissionInit
