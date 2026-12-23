@@ -4270,12 +4270,6 @@ export class ClineProvider
 		return this.recentTasksCache
 	}
 
-	// When initializing a new task, (not from history but from a tool command
-	// new_task) there is no need to remove the previous task since the new
-	// task is a subtask of the previous one, and when it finishes it is removed
-	// from the stack and the caller is resumed in this way we can have a chain
-	// of tasks, each one being a sub task of the previous one until the main
-	// task is finished.
 	/** Checks the settings a new task would get from `configuration`, before any of them are saved. */
 	private async assertConfigurationAllowed(
 		configuration: RooCodeSettings,
@@ -4286,13 +4280,23 @@ export class ClineProvider
 		const requested = configuration.currentApiConfigName
 			? await this.providerSettingsManager.getProfile({ name: configuration.currentApiConfigName })
 			: { ...apiConfiguration, ...configuration }
-		const effective = getEffectiveTaskApiConfiguration(requested, handoffExecutionContext)
+		const effective = getEffectiveTaskApiConfiguration(
+			// The default `getState` gives settings without a provider, such as the seeded default profile.
+			{ ...requested, apiProvider: requested.apiProvider || providerIdentifiers.anthropic },
+			handoffExecutionContext,
+		)
 
 		if (!ProfileValidator.isProfileAllowed(effective, organizationAllowList)) {
 			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
 		}
 	}
 
+	// When initializing a new task, (not from history but from a tool command
+	// new_task) there is no need to remove the previous task since the new
+	// task is a subtask of the previous one, and when it finishes it is removed
+	// from the stack and the caller is resumed in this way we can have a chain
+	// of tasks, each one being a sub task of the previous one until the main
+	// task is finished.
 	public async createTask(
 		text?: string,
 		images?: string[],
