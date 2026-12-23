@@ -7,7 +7,7 @@
 \* The reducer tests also check a retry that carries the wrong identity.
 \* The kernel model already covers completion of the history recovery prompt.
 \* The completed-stream test checks the turn reset before the stream ends.
-\* Result: eight states pass. The six faults fail.
+\* Result: twelve states pass. The eight faults fail.
 \* Cost: under one minute. First review counts: covered 2, added 1, gap 0.
 \* Second review counts: covered 1, added 1, gap 1. Presenter and Task tests cover the wiring.
 \* PR 3183, discussion_r5027595525. Replay still accepts its fresh completion ask.
@@ -19,6 +19,10 @@
 \* Expect history acknowledgment to finish even if the replayed turn cannot be saved.
 \* Fourth review counts: covered 0, added 2, gap 2. The two documentation findings
 \* concern the transition table. Runtime model checks cover the guards and effects.
+\* PR 3183, pullrequestreview-6473419333. Completion requires the current replay turn to be saved.
+\* Expect a pending handoff approval to block acceptance until it settles.
+\* Fifth review counts: covered 0, added 3, gap 0.
+\* PR 3183, discussion_r5027866926. The TypeScript checker also runs the fault cases.
 VARIABLES step, phase, identity
 
 \* Finding PR 3183, discussion_r5027369031. An abort can occur during the retry.
@@ -29,32 +33,43 @@ Init == step = "answer" /\ phase = "running" /\ identity = 1
 PhaseAtAnswer == "running"
 IdentityAtRetry == identity
 RecoveryPhase == phase
-ReplayPhase == "completed"
+ReplayPhase(saved) == IF saved THEN "completed" ELSE "running"
+PendingApprovalPhase == "running"
 ReopenedPhase == "running"
 ReplayWaitsForSave == FALSE
 Next ==
     \/ /\ step = "answer" /\ step' = "retry" /\ phase' = PhaseAtAnswer /\ UNCHANGED identity
-    \/ /\ step = "retry" /\ step' = "fallback" /\ identity' = IdentityAtRetry /\ UNCHANGED phase
+    \/ /\ step = "retry" /\ step' = "approval" /\ identity' = IdentityAtRetry /\ UNCHANGED phase
+    \/ /\ step = "approval" /\ step' = "earlyAccept" /\ phase' = PendingApprovalPhase
+       /\ UNCHANGED identity
+    \/ /\ step \in {"approval", "earlyAccept"} /\ step' = "fallback" /\ UNCHANGED <<phase, identity>>
     \/ /\ step = "fallback" /\ step' = "done" /\ phase' = "completed" /\ UNCHANGED identity
     \/ /\ step = "fallback" /\ step' = "recovery" /\ phase' = RecoveryPhase /\ UNCHANGED identity
-    \/ /\ step = "answer" /\ step' = "historyReplay" /\ phase' = ReplayPhase /\ UNCHANGED identity
+    \/ /\ step = "answer" /\ step' = "historyReplay" /\ UNCHANGED <<phase, identity>>
+    \/ /\ step = "historyReplay" /\ step' = "replaySaved" /\ phase' = ReplayPhase(TRUE)
+       /\ UNCHANGED identity
+    \/ /\ step = "historyReplay" /\ step' = "replayUnsaved" /\ phase' = ReplayPhase(FALSE)
+       /\ UNCHANGED identity
     \/ /\ step = "answer" /\ ReplayWaitsForSave /\ step' = "replaySaveError"
        /\ UNCHANGED <<phase, identity>>
-    \/ /\ step \in {"done", "historyReplay"}
+    \/ /\ step \in {"done", "replaySaved"}
        /\ step' \in {"dispatchAsk", "preTurnAsk"}
        /\ phase' = ReopenedPhase /\ UNCHANGED identity
 Spec == Init /\ [][Next]_Vars
 RetryCanStart == step = "retry" => phase = "running"
-FallbackKeepsIdentity == step = "fallback" => identity = 1
+FallbackKeepsIdentity == step \in {"approval", "earlyAccept", "fallback"} => identity = 1
+ApprovalBlocksCompletion == step = "earlyAccept" => phase = "running"
 
 RecoveryCanAsk == step = "recovery" => phase = "running"
 
-ReplayAccepts == step = "historyReplay" => phase = "completed"
+ReplayAccepts == step = "replaySaved" => phase = "completed"
+UnsavedReplayStaysRunning == step \in {"historyReplay", "replayUnsaved"} => phase = "running"
+ReplayIgnoresDurability(saved) == "completed"
 BlockingAskReopens == step \in {"dispatchAsk", "preTurnAsk"} => phase = "running"
 ReplayIgnoresSaveFailure == step # "replaySaveError"
 WaitForReplaySave == TRUE
 
-KeepRunning == "running"
+KeepReplayRunning(saved) == "running"
 CompleteTooEarly == "completed"
 DropIdentity == 0
 

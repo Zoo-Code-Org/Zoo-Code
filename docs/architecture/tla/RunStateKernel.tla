@@ -48,6 +48,8 @@
 \* Cost: TLC takes under 10 seconds per config. Agent time is not measured.
 \* PR 3183: expect reopening to preserve the prior invariants. The base passes with 10260 states.
 \* All 12 fault configs fail. The pre-turn recovery test exercises the reopened ask on Task.
+\* PR 3183, pullrequestreview-6473419333. Expect handoff to preserve the prior invariants.
+\* The base passes with 12390 states. All 13 fault configs fail, including IgnorePendingApproval.
 
 EXTENDS Naturals
 
@@ -70,7 +72,7 @@ StreamStartGuard == phase = "running"
 StreamEndGen == gen
 AskStartGuard == phase # "uninitialized" /\ ~abort
 SettleMatches(k) == ask.ts = tsOf[k]
-AcceptGuard(k) == phase = "running" /\ ~abort /\ lastComp = tsOf[k]
+AcceptGuard(k) == phase = "running" /\ ~abort /\ lastComp = tsOf[k] /\ ask.tag # "handoff"
 AcceptAsk == NoAsk
 ReasonGuard == reason = ""
 AbandonGuard == abort
@@ -96,13 +98,14 @@ StreamEnded == /\ stream # "none" /\ stream' = "none" /\ gen' = StreamEndGen
                /\ UNCHANGED <<phase, ask, lastComp, latches, ghosts>>
 
 \* PR 3183, pullrequestreview-6473296614. A new blocking ask reopens completion.
-\* This model groups approvals with other asks. The TypeScript checker covers retries.
+\* A handoff approval retains the completion identity so acceptance must check the pending ask.
 AskStarted(tag, t) ==
     /\ AskStartGuard /\ AskTsFresh(t) /\ phase' = "running"
+    /\ (tag = "handoff" => phase = "running" /\ ask.tag = "none" /\ lastComp # 0)
     /\ n' = n + 1 /\ tsOf' = [k \in 1..(n + 1) |-> IF k = n + 1 THEN t ELSE tsOf[k]] /\ open' = open \cup {n + 1}
     /\ ask' = [id |-> n + 1, tag |-> tag, ts |-> t]
-    /\ lastComp' = IF tag = "completion" THEN t ELSE 0
-    /\ fresh' = IF tag = "completion" THEN n + 1 ELSE 0
+    /\ lastComp' = IF tag = "completion" THEN t ELSE IF tag = "handoff" THEN lastComp ELSE 0
+    /\ fresh' = IF tag = "completion" THEN n + 1 ELSE IF tag = "handoff" THEN fresh ELSE 0
     /\ UNCHANGED <<gen, stream, latches, done>>
 
 \* Each started ask exits once: the abort throw, superseded or the return. Each exit sends askSettled.
@@ -141,7 +144,7 @@ CompletedTurnReopens == [][ReopenTurn => phase' = "running"]_vars
 
 NonStreamEvent ==
     \/ Initialized \/ ReopenTurn
-    \/ \E tag \in {"completion", "other"}, t \in AskTimestamps : AskStarted(tag, t)
+    \/ \E tag \in {"completion", "other", "handoff"}, t \in AskTimestamps : AskStarted(tag, t)
     \/ \E k \in 1..n : AskSettled(k) \/ CompletionAccepted(k)
     \/ \E r \in Reasons : ReasonSet(r)
     \/ \E b \in BOOLEAN : AbortRequested(b)
@@ -150,6 +153,9 @@ NonStreamEvent ==
 Next == NonStreamEvent \/ StreamStarted \/ StreamCleanupFinished \/ StreamEnded
 
 Spec == Init /\ [][Next]_vars
+
+\* PR 3183, pullrequestreview-6473419333. An open handoff approval blocks local acceptance.
+ApprovalBlocksAccept == [][(ask.tag = "handoff") => phase' # "completed"]_vars
 
 TypeOK == /\ phase \in {"uninitialized", "running", "completed"} /\ gen \in Nat
           /\ stream \in {"none", "live", "clean"} /\ lastComp \in Nat

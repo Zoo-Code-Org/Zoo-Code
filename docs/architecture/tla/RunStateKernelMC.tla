@@ -20,6 +20,7 @@ StreamEndResetsGen == 0
 AskStartIgnoresAbort == phase = "running"
 SettleAny(k) == TRUE
 AcceptIgnoresTs(k) == phase = "running" /\ ~abort
+AcceptIgnoresApproval(k) == phase = "running" /\ ~abort /\ lastComp = tsOf[k]
 AcceptKeepsAsk == ask
 ReasonOverwrites == TRUE
 AbandonAnyTime == TRUE

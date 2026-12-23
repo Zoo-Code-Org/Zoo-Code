@@ -1536,7 +1536,7 @@ describe("attemptCompletionTool telemetry invariants", () => {
 		expect(task.flushTelemetryInstallment).not.toHaveBeenCalled()
 	})
 
-	it("accepts a fresh completion ask during history replay without emitting TaskCompleted", async () => {
+	it("returns from a replay acknowledgment while observing the turn save", async () => {
 		const block: ToolUse<"attempt_completion"> = {
 			type: "tool_use",
 			name: "attempt_completion",
@@ -1553,11 +1553,15 @@ describe("attemptCompletionTool telemetry invariants", () => {
 			reopenParentFromDelegation: vi.fn(),
 		}
 
+		let finishObservation!: () => void
+		const observation = new Promise<void>((resolve) => {
+			finishObservation = resolve
+		})
 		const task = makeTask({
 			taskId: "child-1",
 			parentTaskId: "parent-1",
 			ask: vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 42 }),
-			markCompletionAccepted: vi.fn(),
+			recordReplayCompletionAfterSave: vi.fn(() => observation),
 		})
 		Object.assign(task, { providerRef: { deref: () => mockProvider } })
 
@@ -1571,7 +1575,8 @@ describe("attemptCompletionTool telemetry invariants", () => {
 		} as AttemptCompletionCallbacks)
 
 		expect(task.waitForCurrentAssistantMessagePersistence).not.toHaveBeenCalled()
-		expect(task.markCompletionAccepted).toHaveBeenCalledExactlyOnceWith(42)
+		expect(task.recordReplayCompletionAfterSave).toHaveBeenCalledExactlyOnceWith(42)
+		finishObservation()
 		expect(task.emit).not.toHaveBeenCalledWith(
 			RooCodeEventName.TaskCompleted,
 			expect.anything(),

@@ -3743,6 +3743,25 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.driveRunEvent({ tag: "completionAccepted", askTs })
 	}
 
+	/** Observe the current turn's save without delaying or retrying the history acknowledgment. */
+	async recordReplayCompletionAfterSave(askTs: number): Promise<void> {
+		const cancellation = this.assistantMessagePersistenceCancellation
+		if (!cancellation) return
+
+		const saved = await Promise.race([this.assistantMessagePersistencePromise, cancellation.promise])
+		if (
+			saved &&
+			!cancellation.cancelled &&
+			!this.abort &&
+			!this.abandoned &&
+			this.runState.phase === "running" &&
+			this.runState.ask.tag !== "approval" &&
+			this.runState.lastCompletionAskTs === askTs
+		) {
+			this.markCompletionAccepted(askTs)
+		}
+	}
+
 	get abort(): boolean {
 		return abort(this.runState)
 	}

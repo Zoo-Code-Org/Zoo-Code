@@ -183,6 +183,25 @@ describe("Task run-state write helpers", () => {
 		expect(task.runRejections).toEqual([])
 	})
 
+	it.each(["saved", "failed", "cancelled", "superseded"] as const)(
+		"records a replay only for a saved, current turn (%s)",
+		async (outcome) => {
+			task.markInitialized()
+			task.markAskStarted({ tag: "completion", askTs: 20 })
+			task.markAskSettled(20)
+
+			const observation = task.recordReplayCompletionAfterSave(20)
+			expect(task.runState.phase).toBe("running")
+			if (outcome === "cancelled") task["resetAssistantMessagePersistence"]()
+			if (outcome === "superseded") task.markAskStarted({ tag: "other", askTs: 21 })
+			task["resolveAssistantMessagePersistence"](outcome !== "failed")
+			await observation
+
+			expect(task.runState.phase).toBe(outcome === "saved" ? "completed" : "running")
+			expect(task.runRejections).toEqual([])
+		},
+	)
+
 	it("keeps the field write and records the event when the kernel rejects it", () => {
 		task.requestAbandon()
 

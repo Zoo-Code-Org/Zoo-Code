@@ -745,6 +745,46 @@ interface UnsafeKernel {
 const differsFor = (tag: EventTag) =>
 	new RegExp(`${tag} (result differs from the table|(accepted|rejected) against the table)`)
 const unsafeKernels: Record<string, UnsafeKernel> = {
+	"handoff-approval-drops-completion-identity": {
+		step: (state, event) => {
+			const result = nextRunState(state, event)
+			return event.tag === "askStarted" && event.handoffCompletionAskTs !== undefined && "ok" in result
+				? { ok: { ...result.ok, lastCompletionAskTs: undefined } }
+				: result
+		},
+		caughtBy: differsFor("askStarted"),
+		useTable: true,
+	},
+	"ask-does-not-reopen-completion": {
+		step: (state, event) =>
+			event.tag === "askStarted" && state.phase === "completed"
+				? { rejected: state }
+				: nextRunState(state, event),
+		caughtBy: differsFor("askStarted"),
+		useTable: true,
+	},
+	"turn-does-not-reopen-completion": {
+		step: (state, event) => {
+			const result = nextRunState(state, event)
+			return event.tag === "turnStarted" && state.phase === "completed" && "ok" in result
+				? { ok: { ...result.ok, phase: "completed", lastCompletionAskTs: state.lastCompletionAskTs } }
+				: result
+		},
+		caughtBy: differsFor("turnStarted"),
+		useTable: true,
+	},
+	"accept-during-pending-handoff-approval": {
+		step: (state, event) =>
+			event.tag === "completionAccepted" &&
+			state.phase === "running" &&
+			!state.latches.abort &&
+			state.ask.tag === "approval" &&
+			state.lastCompletionAskTs === event.askTs
+				? { ok: { ...state, phase: "completed", ask: { tag: "none" } } }
+				: nextRunState(state, event),
+		caughtBy: differsFor("completionAccepted"),
+		useTable: true,
+	},
 	"second-stream-replaces-live-stream": {
 		step: (state, event) =>
 			event.tag === "streamStarted" && state.phase === "running" && state.stream.tag === "live"

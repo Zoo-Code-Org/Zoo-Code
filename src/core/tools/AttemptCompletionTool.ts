@@ -242,19 +242,23 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 						// Fall through to the plain acknowledgment below.
 					}
 				}
-				// A stale history replay reruns this handler on a fresh Task instance for a
-				// subtask that already completed (and already emitted TaskCompleted) the first
-				// time through. Use the saved completion to acknowledge the fresh ask.
-				try {
-					if (!isStaleHistoryReplay && !(await task.waitForCurrentAssistantMessagePersistence())) {
-						return
+				// A completed history record suppresses duplicate public events. The
+				// freshly accepted turn still needs its own save for the shadow state.
+				if (isStaleHistoryReplay) {
+					if (askTs !== undefined) {
+						void task.recordReplayCompletionAfterSave(askTs).catch((error) => {
+							console.warn("[AttemptCompletionTool] Failed to record replay completion", error)
+						})
 					}
+					return
+				}
+
+				try {
+					if (!(await task.waitForCurrentAssistantMessagePersistence())) return
 					if (askTs !== undefined && !task.abort && !task.abandoned) {
 						task.markCompletionAccepted(askTs)
 					}
-					if (!isStaleHistoryReplay) {
-						this.emitPublicTaskCompleted(task)
-					}
+					this.emitPublicTaskCompleted(task)
 				} catch (error) {
 					await handleError("persisting task completion", error as Error)
 				}
