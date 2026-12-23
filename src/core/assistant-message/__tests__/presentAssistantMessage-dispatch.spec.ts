@@ -338,6 +338,69 @@ describe("presentAssistantMessage dispatch and validation", () => {
 	})
 
 	describe("Regular tool recording", () => {
+		it("waits for a complete apply_patch block before sending a result", async () => {
+			const patch = "*** Begin Patch\n*** Add File: note.md\n+note\n*** End Patch"
+			const block = {
+				type: "tool_use",
+				id: "streamed-patch",
+				name: "apply_patch",
+				params: { patch },
+				nativeArgs: { patch },
+				partial: true,
+			}
+			mockTask.assistantMessageContent = [block]
+			const handleSpy = vi
+				.spyOn(applyPatchTool, "handle")
+				.mockImplementation(async (_task, toolBlock, callbacks) => {
+					if (!toolBlock.partial) callbacks.pushToolResult("Patch complete")
+				})
+
+			try {
+				await presentAssistantMessage(asTask(mockTask), baseSnapshot)
+				expect(handleSpy).toHaveBeenCalledWith(
+					mockTask,
+					expect.objectContaining({ partial: true }),
+					expect.any(Object),
+				)
+				expect(mockTask.userMessageContent.filter((result) => result.type === "tool_result")).toHaveLength(0)
+				block.partial = false
+				await presentAssistantMessage(asTask(mockTask), baseSnapshot)
+				const results = mockTask.userMessageContent.filter((result) => result.type === "tool_result")
+				expect(results).toHaveLength(1)
+				expect(results[0].content).toBe("Patch complete")
+			} finally {
+				handleSpy.mockRestore()
+			}
+		})
+
+		it("sends the only result from an apply_patch call", async () => {
+			const patch = "*** Begin Patch\n*** Add File: note.md\n+note\n*** End Patch"
+			mockTask.assistantMessageContent = [
+				{
+					type: "tool_use",
+					id: "single-result-patch",
+					name: "apply_patch",
+					params: { patch },
+					nativeArgs: { patch },
+					partial: false,
+				},
+			]
+			const handleSpy = vi
+				.spyOn(applyPatchTool, "handle")
+				.mockImplementation(async (_task, _block, callbacks) => {
+					callbacks.pushToolResult("One file saved")
+				})
+
+			try {
+				await presentAssistantMessage(asTask(mockTask), baseSnapshot)
+				const results = mockTask.userMessageContent.filter((result) => result.type === "tool_result")
+				expect(results).toHaveLength(1)
+				expect(results[0].content).toBe("One file saved")
+			} finally {
+				handleSpy.mockRestore()
+			}
+		})
+
 		it("reports each approval and a stopped file through the real patch tool", async () => {
 			const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "patch-dispatch-"))
 			try {

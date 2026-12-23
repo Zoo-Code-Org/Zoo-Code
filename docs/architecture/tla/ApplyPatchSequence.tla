@@ -6,8 +6,8 @@
 \* Expect: the base passes; the ContinueOnFailure fault fails.
 \* Review: #3015 Claude 40127a03 found sequence and result faults.
 \* Ratchet: covered 1, added 1, gap 2. Mode paths need parser tests.
-\* Feedback text and images need a real dispatch test.
-\* Cost: six state variables, three TLC runs, and three code test suites.
+\* Feedback text and images are checked by real dispatch tests.
+\* Cost: six state variables, three TLC runs, and four code test suites.
 \* Result: base 30 states pass; each fault violates its invariant.
 
 CONSTANTS ContinueOnFailure, FirstOnlyReport
