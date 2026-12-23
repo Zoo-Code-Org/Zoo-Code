@@ -591,6 +591,7 @@ The model results do not prove source correctness.
 | Requirement                                                                   | `ClineProvider.spec.ts` regression                                |
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | Start before reset, peer reset, another start, delegation, return or disposal | `orders a pending start before a later %s`                        |
+| Cancellation during delegate flush                                            | `rejects delegation when the parent is cancelled during flush`    |
 | Name/settings coherence                                                       | `captures an unnamed profile before custom-mode I/O`              |
 | Fresh organization policy                                                     | `uses the updated organization policy after handoff`              |
 | Valid and invalid modes before writes                                         | `validates custom modes before handoff`                           |

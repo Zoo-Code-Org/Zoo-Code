@@ -9881,6 +9881,45 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				}
 			})
 
+			it("rejects delegation when the parent is cancelled during flush", async () => {
+				const { task: parent } = await setupIncumbent()
+				parent.getTaskMode = vi.fn().mockResolvedValue("code")
+				parent.getTaskApiConfigName = vi.fn().mockResolvedValue("original")
+				vi.spyOn(provider.taskHistoryStore, "invalidate").mockResolvedValue(undefined)
+				let release = () => {}
+				let entered = () => {}
+				const blocked = new Promise<boolean>((resolve) => {
+					release = () => resolve(true)
+				})
+				const flushing = new Promise<void>((resolve) => {
+					entered = resolve
+				})
+				parent.flushPendingToolResultsToHistory = vi.fn(async () => {
+					entered()
+					return blocked
+				})
+				const remove = vi.spyOn(provider, "removeClineFromStack")
+				const constructors = vi.mocked(Task).mock.calls.length
+				const delegation = provider.delegateParentAndOpenChild({
+					parentTaskId: parent.taskId,
+					message: "child",
+					initialTodos: [],
+					mode: "code",
+				})
+				try {
+					await flushing
+					Object.defineProperty(parent, "abort", { get: () => true, configurable: true })
+					release()
+					await expect(delegation).rejects.toThrow("Delegating task is no longer current")
+					expect(remove).not.toHaveBeenCalled()
+					expect(Task).toHaveBeenCalledTimes(constructors)
+					expect(provider.getCurrentTask()).toBe(parent)
+				} finally {
+					release()
+					await Promise.allSettled([delegation])
+				}
+			})
+
 			it.each(["return", "rollback", "stale-return"] as const)(
 				"installs delegated history without queue reentry (%s)",
 				async (outcome) => {
