@@ -39,6 +39,8 @@ EXTENDS TLC
 (* CodeRabbit6472063360: added policy-after-handoff and captured identity checks.
    Expected: live policy, late identity and retained-incumbent faults fail.
    Base: 266 states; all 34 faults fail. Cost: about 35 seconds; four source faults fail assertions. *)
+(* G1: late organization-policy denial is a second permission oracle at construction.
+   Base: 282 states; all 35 fault configurations fail as expected. *)
 CONSTANT Fault
 VARIABLES incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase
 vars == <<incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase>>
@@ -46,7 +48,7 @@ Work == [name |-> "work", destination |-> "w", key |-> "old-work"]
 InitialIncumbent == [config |-> Work, name |-> "work", present |-> TRUE]
 Target == [name |-> "target", destination |-> "t", key |-> targetKey]
 ResolutionKinds == {"targetRace", "currentRace", "deletedTargetRace", "recreateTargetRace", "relabelRace", "namelessRace"}
-LaunchKinds == {"taskLaunchRace", "taskLaunchSameName", "taskLaunchUnchanged", "taskLaunchSameValues", "taskDenied"}
+LaunchKinds == {"taskLaunchRace", "taskLaunchSameName", "taskLaunchUnchanged", "taskLaunchSameValues", "taskDenied", "taskLateDenied"}
 TaskKinds == LaunchKinds \cup {"taskSelect", "taskMissing", "taskMissingValues", "taskPolicyFailure"}
 ImportKinds == {"import", "importBusy", "importFatal"}
 LatestTarget == [Target EXCEPT !.key = "new-target"]
@@ -177,7 +179,7 @@ TaskSetupEffect ==
                          [] OTHER -> [incumbent EXCEPT !.present = FALSE]
   /\ live' = IF Fault = "earlyAdapterEviction" THEN live ELSE Target
   /\ UNCHANGED <<commandPolicy,kind,targetKey,targetBound,globalField,fresh,companionGlobals,rawName,available,saved,phase>>
-TaskSetupKeepsIncumbent == phase \in {"handoff", "policy", "policy-failed", "task-created"} \/ incumbent = InitialIncumbent
+TaskSetupKeepsIncumbent == phase \in {"handoff", "policy", "policy-failed", "post-handoff-failed", "task-created"} \/ incumbent = InitialIncumbent
 DeniedTaskKeepsIncumbent == kind # "taskDenied" \/ phase \notin {"handoff", "task-created"}
 (* The replacement record uses the captured selection. Global peers may change during handoff. *)
 TaskPolicy == /\ kind \in LaunchKinds /\ phase = "handoff" /\ phase' = "policy"
@@ -186,8 +188,11 @@ TaskPolicy == /\ kind \in LaunchKinds /\ phase = "handoff" /\ phase' = "policy"
               /\ live' \in {live, Work}
               /\ UNCHANGED <<kind,targetKey,targetBound,globalField,fresh,rawName,available,saved>>
 IncumbentPolicyStays == kind \notin LaunchKinds \/ phase \notin {"selected", "launch-ready", "failed"} \/ ~commandPolicy
-ConstructTask == /\ kind \in LaunchKinds /\ phase = "policy" /\ phase' = "task-created"
-                 /\ incumbent' = [config |-> Target, name |-> IF Fault = "lateTaskIdentity" THEN live.name ELSE Target.name, present |-> TRUE]
+LateDeniedStopsCreation == kind # "taskLateDenied" \/ phase # "task-created"
+ConstructTask == /\ kind \in LaunchKinds /\ phase = "policy"
+                 /\ phase' = IF kind = "taskLateDenied" /\ Fault # "ignoreLateTaskPermission" THEN "post-handoff-failed" ELSE "task-created"
+                 /\ incumbent' = IF phase' = "post-handoff-failed" THEN incumbent
+                                  ELSE [config |-> Target, name |-> IF Fault = "lateTaskIdentity" THEN live.name ELSE Target.name, present |-> TRUE]
                  /\ UNCHANGED <<commandPolicy,kind,targetKey,targetBound,globalField,fresh,companionGlobals,rawName,available,live,saved>>
 Next == TaskPolicy \/ ConstructTask \/ TaskSetupEffect \/ PrepareLaunch \/ PeerDuringPolicy \/ LaunchTask \/ StartAfterPolicyFailure \/ ApplyTask \/ ResolutionPeerChange \/ ResolveAndApply \/ RejectStale \/ Import \/ Hydrate \/ Apply \/ Save \/ Reject
 TargetSource == kind # "switch" \/ phase \in {"ready", "failed"} \/ live = Target

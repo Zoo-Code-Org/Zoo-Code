@@ -9686,8 +9686,53 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				return { task, original, update, sticky }
 			}
 
+			it("binds an unnamed start to the checked profile identity", async () => {
+				await setupIncumbent()
+				const replacement = await provider.createTask("replacement", undefined, undefined, { startTask: false })
+				expect(replacement.setTaskApiConfigName).toHaveBeenCalledExactlyOnceWith("original")
+			})
+
+			it("rejects a newly forbidden profile after handoff", async () => {
+				await setupIncumbent()
+				const { ProfileValidator } = await import("../../../shared/ProfileValidator")
+				const { OrganizationAllowListViolationError } = await import("../../../utils/errors")
+				vi.spyOn(ProfileValidator, "isProfileAllowed").mockReturnValueOnce(true).mockReturnValueOnce(false)
+				const constructors = vi.mocked(Task).mock.calls.length
+				await expect(
+					provider.createTask(
+						"replacement",
+						undefined,
+						undefined,
+						{ startTask: false },
+						{
+							currentApiConfigName: "selected",
+						},
+					),
+				).rejects.toBeInstanceOf(OrganizationAllowListViolationError)
+				expect(provider.getCurrentTask()).toBeUndefined()
+				expect(Task).toHaveBeenCalledTimes(constructors)
+			})
+
+			it("keeps the old shared mode mapping during new-task preparation", async () => {
+				await setupIncumbent()
+				const mapping = vi.spyOn(provider, "setModeConfig")
+				await provider.createTask(
+					"replacement",
+					undefined,
+					undefined,
+					{ startTask: false },
+					{
+						currentApiConfigName: "selected",
+						mode: "architect",
+					},
+				)
+				expect(mapping).not.toHaveBeenCalled()
+				expect(provider.contextProxy.getValue("mode")).toBe("architect")
+			})
+
 			it.each([false, true])("validates custom modes before handoff (valid: %s)", async (valid) => {
 				const { task } = await setupIncumbent()
+				const before = provider.contextProxy.getProviderSettings()
 				const mode = {
 					slug: valid ? "review-mode" : "",
 					name: "Review",
@@ -9702,7 +9747,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					undefined,
 					undefined,
 					{ startTask: false },
-					{ customModes: [mode] },
+					{ apiKey: "changed-key", customModes: [mode] },
 				)
 				if (valid) {
 					const replacement = await creating
@@ -9711,6 +9756,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					expect(update).toHaveBeenCalledExactlyOnceWith(mode.slug, mode)
 				} else {
 					await expect(creating).rejects.toThrow("Slug")
+					expect(provider.contextProxy.getProviderSettings()).toEqual(before)
 					expect(provider.getCurrentTask()).toBe(task)
 					expect(eviction).not.toHaveBeenCalled()
 					expect(update).not.toHaveBeenCalled()
@@ -9753,7 +9799,13 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 
 			it("keeps replacement command policy out of live settings until eviction completes", async () => {
 				const { task } = await setupIncumbent()
+				const mode = { slug: "review-mode", name: "Review", roleDefinition: "Review code", groups: [] }
+				const modes = vi.spyOn(provider.customModesManager, "updateCustomMode").mockResolvedValue(undefined)
 				await provider.contextProxy.setValues({
+					customModes: [],
+					experiments: { parallelToolExecution: false },
+					mcpEnabled: false,
+					diffFuzzyThreshold: 0.5,
 					disabledTools: ["read_file"],
 					allowedMaxRequests: 5,
 					allowedMaxCost: 5,
@@ -9791,6 +9843,10 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					{ startTask: false },
 					{
 						currentApiConfigName: "selected",
+						customModes: [mode],
+						experiments: { parallelToolExecution: true },
+						mcpEnabled: true,
+						diffFuzzyThreshold: 0.9,
 						disabledTools: ["execute_command"],
 						allowedMaxRequests: 1,
 						allowedMaxCost: 1,
@@ -9815,6 +9871,10 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					expect(provider.contextProxy.getValue("deniedCommands")).toEqual(["blocked"])
 					expect(provider.contextProxy.getValue("commandExecutionTimeout")).toBe(10)
 					expect(config.get("allowedCommands")).toEqual(["old"])
+					expect(modes).not.toHaveBeenCalled()
+					expect(provider.contextProxy.getValue("customModes")).toEqual([])
+					expect(provider.contextProxy.getValue("experiments")).toEqual({ parallelToolExecution: false })
+					expect(provider.contextProxy.getValue("mcpEnabled")).toBe(false)
 					expect(config.update).not.toHaveBeenCalled()
 					release()
 					const replacement = await creating
@@ -9822,7 +9882,10 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					expect(vi.mocked(Task).mock.calls.at(-1)?.[0]).toMatchObject({
 						enableCheckpoints: false,
 						checkpointTimeout: 30,
+						experiments: expect.objectContaining({ parallelToolExecution: true }),
+						diffFuzzyThreshold: 0.9,
 					})
+					expect(modes).toHaveBeenCalledExactlyOnceWith(mode.slug, mode)
 					expect(provider.contextProxy.getValue("allowedCommands")).toEqual(["new"])
 				} finally {
 					release()
