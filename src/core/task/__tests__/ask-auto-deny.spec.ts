@@ -125,7 +125,7 @@ async function attachQueue(task: Task) {
 function attachTurnHarness(task: Task) {
 	task.messageCounts = { user: 0, assistant: 0 }
 	task.apiConversationHistory = []
-	task["abandoned"] = true
+	vi.spyOn(task, "abandoned", "get").mockReturnValue(true)
 	Object.defineProperty(task, "api", {
 		value: { getModel: () => ({ id: "gpt-4.1", info: {} }) },
 	})
