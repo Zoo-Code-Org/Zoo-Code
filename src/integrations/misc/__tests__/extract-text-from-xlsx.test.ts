@@ -8,11 +8,11 @@ describe("XLSX buffer decoding", () => {
 		const worksheet = workbook.addWorksheet("Sparse")
 		worksheet.getCell("A1").value = null
 		worksheet.getCell("B1").value = "middle"
-		worksheet.getCell("C1").value = undefined
 		worksheet.getCell("D1").value = "end"
 
 		const expected = "--- Sheet: Sparse ---\n\tmiddle\t\tend"
 		expect(formatWorkbook(workbook)).toBe(expected)
+		expect(worksheet.getRow(1).findCell(3)).toBeUndefined()
 		const source = Buffer.from(await workbook.xlsx.writeBuffer())
 		expect(await extractTextFromXLSX(source)).toBe(expected)
 	})
@@ -222,6 +222,7 @@ describe("formatWorkbook", () => {
 			const worksheet = workbook.addWorksheet("Large")
 			worksheet.getCell("A50000").value = "last included row"
 			worksheet.getCell("A50001").value = "excluded row content"
+			worksheet.getCell("A50002").value = "also excluded"
 			workbook.addWorksheet("Next").getCell("A1").value = "next sheet content"
 
 			expect(formatWorkbook(workbook)).toBe(
@@ -254,6 +255,174 @@ describe("formatWorkbook", () => {
 			// Should not contain any data rows since empty strings don't count as content
 			const lines = result.split("\n").filter((line) => line.trim() && !line.startsWith("---"))
 			expect(lines).toHaveLength(0)
+		})
+	})
+
+	describe("workbook formatting limits", () => {
+		it("does not create missing rows while scanning a sparse sheet", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Sparse rows")
+			sheet.getCell("A50000").value = "last row"
+
+			expect(sheet.findRow(1)).toBeUndefined()
+			expect(formatWorkbook(workbook)).toContain("last row")
+			expect(sheet.findRow(1)).toBeUndefined()
+		})
+
+		it("does not mark a styled blank row past the row limit as truncated", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Styled tail")
+			sheet.getCell("A1").value = "kept"
+			sheet.getCell("A60000").font = { bold: true }
+
+			expect(formatWorkbook(workbook)).toBe("--- Sheet: Styled tail ---\nkept")
+		})
+
+		it("charges styled blank rows after the row limit", async () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Styled tail")
+			sheet.getCell("A1").value = "kept"
+			for (let row = 50001; row <= 50016; row++) {
+				sheet.getCell(`XFD${row}`).font = { bold: true }
+			}
+			workbook.addWorksheet("Later").getCell("A1").value = "must not appear"
+
+			const source = Buffer.from(await workbook.xlsx.writeBuffer())
+			const result = await extractTextFromXLSX(source)
+			expect(result).toBe("--- Sheet: Styled tail ---\nkept\n[... workbook text truncated ...]")
+		})
+
+		it("reports the first populated row beyond the row limit", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Sparse tail")
+			sheet.getCell("A100000").value = "excluded"
+
+			expect(formatWorkbook(workbook)).toBe("--- Sheet: Sparse tail ---\n[... truncated at row 100000 ...]")
+		})
+
+		it("does not probe every missing row above the row limit", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("High row")
+			sheet.getCell("A1048576").value = "excluded"
+			const findRow = sheet.findRow.bind(sheet)
+			let calls = 0
+			sheet.findRow = (rowNumber) => {
+				calls++
+				return findRow(rowNumber)
+			}
+
+			expect(formatWorkbook(workbook)).toBe("--- Sheet: High row ---\n[... truncated at row 1048576 ...]")
+			expect(calls).toBeLessThanOrEqual(50000)
+		})
+
+		it("charges styled blank rows before scanning a later populated row", async () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Styled blanks")
+			for (let row = 1; row <= 16; row++) {
+				const cell = sheet.getCell(`XFD${row}`)
+				cell.value = null
+				cell.font = { bold: true }
+			}
+			sheet.getCell("A17").value = "must not be read"
+
+			const source = Buffer.from(await workbook.xlsx.writeBuffer())
+			const result = await extractTextFromXLSX(source)
+			expect(result).toBe("--- Sheet: Styled blanks ---\n[... workbook text truncated ...]")
+		})
+
+		it("counts sparse column spans toward the workbook cell budget", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Sparse")
+			for (let row = 1; row <= 16; row++) {
+				sheet.getCell(`XFD${row}`).value = "end"
+			}
+
+			const result = formatWorkbook(workbook)
+			expect(result.match(/end/g)).toHaveLength(15)
+			expect(result).toContain("[... workbook text truncated ...]")
+		})
+
+		it("counts cells across sheets even in rows that emit no text", () => {
+			const workbook = new ExcelJS.Workbook()
+			const blankRow = Array<string>(500).fill("")
+			for (const name of ["First", "Second"]) {
+				const sheet = workbook.addWorksheet(name)
+				sheet.addRows(Array.from({ length: 250 }, () => blankRow))
+			}
+			workbook.getWorksheet("First")!.getCell("A1").value = "kept"
+			workbook.getWorksheet("Second")!.getCell("A251").value = "omitted"
+			workbook.addWorksheet("Later")
+
+			expect(formatWorkbook(workbook)).toBe(
+				`--- Sheet: First ---\nkept${"\t".repeat(499)}\n\n--- Sheet: Second ---\n[... workbook text truncated ...]`,
+			)
+		})
+
+		it("caps total text across sheets and keeps complete rows", () => {
+			const workbook = new ExcelJS.Workbook()
+			const value = "a".repeat(32_000)
+			for (const name of ["First", "Second"]) {
+				const sheet = workbook.addWorksheet(name)
+				sheet.addRows(Array.from({ length: 17 }, () => [value]))
+			}
+			workbook.addWorksheet("Later")
+
+			const result = formatWorkbook(workbook)
+			expect(result.length).toBeLessThanOrEqual(1024 * 1024)
+			expect(result.split("\n")).toEqual([
+				"--- Sheet: First ---",
+				...Array<string>(17).fill(value),
+				"",
+				"--- Sheet: Second ---",
+				...Array<string>(15).fill(value),
+				"[... workbook text truncated ...]",
+			])
+		})
+
+		it("skips a long blank row and keeps later text that fits", async () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Near limit")
+			for (let row = 0; row < 32; row++) sheet.addRow(["x".repeat(32_000)])
+			sheet.addRow([" ".repeat(25_000)])
+			sheet.addRow(["total: 42"])
+
+			const source = Buffer.from(await workbook.xlsx.writeBuffer())
+			const result = await extractTextFromXLSX(source)
+			expect(result).toContain("total: 42")
+			expect(result).not.toContain("[... workbook text truncated ...]")
+		})
+
+		it("preserves trailing fields in the last accepted row before truncation", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("Fields")
+			sheet.getCell("A1").value = "a"
+			sheet.getCell("D1").font = { bold: true }
+			sheet.getCell("A2").value = "b"
+			sheet.getCell("A3").value = "x".repeat(1024 * 1024)
+
+			const result = formatWorkbook(workbook)
+			expect(result).toBe("--- Sheet: Fields ---\na\t\t\t\nb\n[... workbook text truncated ...]")
+		})
+
+		it("rethrows invalid cell values instead of reporting truncation", () => {
+			const workbook = new ExcelJS.Workbook()
+			workbook.addWorksheet("Invalid").getCell("A1").value = new Date(Number.NaN)
+			expect(() => formatWorkbook(workbook)).toThrow(RangeError)
+		})
+
+		it("reserves notice space at the exact output boundary", () => {
+			const workbook = new ExcelJS.Workbook()
+			const sheet = workbook.addWorksheet("A")
+			const header = "--- Sheet: A ---\n"
+			const notice = "[... workbook text truncated ...]"
+			const value = "x".repeat(1024 * 1024 - notice.length - 1 - header.length - 1)
+			sheet.addRow([value])
+			workbook.addWorksheet("Later")
+
+			const result = formatWorkbook(workbook)
+			expect(result.startsWith(`${header}${value}\n`)).toBe(true)
+			expect(result.endsWith(notice)).toBe(true)
+			expect(result.length).toBe(1024 * 1024 - 1)
 		})
 	})
 

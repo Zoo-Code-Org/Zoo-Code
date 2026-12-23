@@ -1584,13 +1584,13 @@ describe("AnthropicHandler", () => {
 			expect(model.reasoningBudget).toBeUndefined()
 		})
 
-		it("should handle Claude Fable 5.2 model correctly", () => {
+		it.each(["claude-fable-5-2", "claude-mythos-5-2"])("returns limits and pricing for %s", (apiModelId) => {
 			const handler = new AnthropicHandler({
 				apiKey: "test-api-key",
-				apiModelId: "claude-fable-5-2",
+				apiModelId,
 			})
 			const model = handler.getModel()
-			expect(model.id).toBe("claude-fable-5-2")
+			expect(model.id).toBe(apiModelId)
 			expect(model.info.maxTokens).toBe(128000)
 			expect(model.info.contextWindow).toBe(1000000)
 			expect(model.maxTokens).toBe(8192)
@@ -2070,7 +2070,7 @@ describe("AnthropicHandler", () => {
 			)
 		})
 
-		describe.each(["claude-fable-5-1", "claude-fable-5-2"])("%s tool choice", (apiModelId) => {
+		describe.each(["claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2"])("%s tool choice", (apiModelId) => {
 			it.each([
 				["required with default parallel calls", "required" as const, undefined, false],
 				[
@@ -2428,15 +2428,19 @@ describe("AnthropicHandler", () => {
 		const lastRequestBody = () => mockCreate.mock.calls[mockCreate.mock.calls.length - 1]?.[0]
 		const lastRequestOptions = () => mockCreate.mock.calls[mockCreate.mock.calls.length - 1]?.[1]
 
-		it.each([true, false, undefined])(
-			"sends valid thinking params for Claude Fable 5.2 with enableReasoningEffort=%s",
-			async (enableReasoningEffort) => {
-				const fableHandler = new AnthropicHandler({
+		it.each(
+			["claude-fable-5-2", "claude-mythos-5-2"].flatMap((apiModelId) =>
+				[true, false, undefined].map((enableReasoningEffort) => ({ apiModelId, enableReasoningEffort })),
+			),
+		)(
+			"sends valid thinking params for $apiModelId with enableReasoningEffort=$enableReasoningEffort",
+			async ({ apiModelId, enableReasoningEffort }) => {
+				const modelHandler = new AnthropicHandler({
 					apiKey: "test-api-key",
-					apiModelId: "claude-fable-5-2",
+					apiModelId,
 					enableReasoningEffort,
 				})
-				const stream = fableHandler.createMessage(systemPrompt, [
+				const stream = modelHandler.createMessage(systemPrompt, [
 					{ role: "user", content: [{ type: "text" as const, text: "Hello" }] },
 				])
 				await collectStream(stream)
