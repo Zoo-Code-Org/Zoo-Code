@@ -8,7 +8,7 @@
 \* Later Claude review 17f7e14b: 2 containment guards covered, 3 input/test gaps.
 \* Real-code tests now cover ENOENT/EACCES/ELOOP, strict descendants,
 \* a real outside link, and valid/invalid .roomodes fallback entries.
-\* CodeRabbit persistence check: a rule that vanishes during export must fail.
+\* CodeRabbit persistence check: a rule or resolved folder that vanishes must fail.
 \* Cost: one small model and focused export/import tests.
 \* Result: base 10 states pass; NoExportGuard 6, NoImportGuard 9,
 \* and NoIncompleteExport 8 fail. TLC 2.19 ran directly; check.sh uses a newer flag.

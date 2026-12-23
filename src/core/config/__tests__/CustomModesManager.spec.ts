@@ -1239,6 +1239,29 @@ describe("CustomModesManager", () => {
 		const canonicalWorkspace = path.join(path.dirname(mockWorkspacePath), "canonical-workspace")
 		const outsideDir = canonicalWorkspace + "-sibling"
 
+		it("fails export when a resolved project rules directory disappears before stat", async () => {
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === mockWorkspacePath) return canonicalWorkspace
+				if (target === rulesDir) return path.join(canonicalWorkspace, "rules-test-mode")
+				return String(target)
+			})
+			vi.mocked(fs.stat).mockRejectedValueOnce(Object.assign(new Error("Missing directory"), { code: "ENOENT" }))
+			vi.mocked(fs.readFile).mockImplementation(async (target) =>
+				target === mockSettingsPath
+					? yaml.stringify({ customModes: [] })
+					: yaml.stringify({
+							customModes: [
+								{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] },
+							],
+						}),
+			)
+
+			const result = await manager.exportModeWithRules("test-mode")
+			expect(result.success).toBe(false)
+			expect(result.yaml).toBeUndefined()
+			expect(fs.stat).toHaveBeenCalled()
+		})
+
 		it.each(["realpath", "readFile"])("fails export when a rule disappears during %s", async (step) => {
 			const listedFile = path.join(canonicalWorkspace, "rules-test-mode", "rule.md")
 			vi.mocked(fs.realpath).mockImplementation(async (target) => {
@@ -1627,6 +1650,12 @@ describe("CustomModesManager", () => {
 				throw new Error("File not found")
 			})
 			;(fs.stat as Mock).mockRejectedValue(Object.assign(new Error("Directory not found"), { code: "ENOENT" }))
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (String(target).endsWith("rules-test-mode")) {
+					throw Object.assign(new Error("Directory not found"), { code: "ENOENT" })
+				}
+				return String(target)
+			})
 
 			const result = await manager.exportModeWithRules("test-mode")
 

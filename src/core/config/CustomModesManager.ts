@@ -639,7 +639,8 @@ export class CustomModesManager {
 		try {
 			rulesDirStats = await fs.stat(rulesDir)
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+			// A project directory that resolved above has disappeared during export.
+			if (isGlobalMode && (error as NodeJS.ErrnoException).code === "ENOENT") return
 			throw error
 		}
 		if (!rulesDirStats.isDirectory()) {
