@@ -6,7 +6,6 @@ import {
 	executeRemoteCommand,
 	type ZooRemoteHandledCommands,
 	generateZooRemoteInstanceId,
-	isRemoteRetryableStatus,
 	isZooRemoteControlEligible,
 	nextZooRemoteEventSeq,
 	partialFlushDecision,
@@ -19,6 +18,7 @@ import {
 	setZooRemoteControlConsentedTasks,
 	workspaceNicknameFromFsPath,
 	ZooRemoteControlClient,
+	ZooRemoteServerWait,
 	type ZooRemoteCommand,
 	type ZooRemoteEvent,
 } from "@roo-code/core"
@@ -41,16 +41,9 @@ const PRESENCE_INTERVAL_MS = 15_000
 const COMMAND_POLL_INTERVAL_MS = 2_000
 const EVENT_FLUSH_INTERVAL_MS = 100
 const PARTIAL_EVENT_MIN_INTERVAL_MS = 75
-const UNAVAILABLE_BACKOFF_MS = 60_000
-const NOT_ELIGIBLE_BACKOFF_MS = 30_000
 const EVENT_BATCH_MAX_CHARS = 1_500_000
-const RETRY_BASE_MS = 1_000
-const RETRY_MAX_MS = 60_000
-/** A retry wait this long or longer shows the session as unreachable in the task header. */
-const RETRY_SHOWN_UNAVAILABLE_MS = 8_000
 /** Events kept while uploads wait; older ones are dropped and the next snapshot covers them. */
 const MAX_PENDING_EVENTS = 1_000
-const HTTP_PAYMENT_REQUIRED = 402
 
 export type ZooRemoteControlBridgeDeps = {
 	api: Pick<RooCodeAPI, "on" | "off" | "sendMessage" | "cancelCurrentTask" | "resumeTask">
@@ -73,14 +66,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private disposed = false
 	private active = false
-	private serverAvailable = true
+	private readonly serverWait: ZooRemoteServerWait
 	private lastPostedAvailability: boolean | undefined
-	private unavailableUntil = 0
-	/** Retry wait for network errors, timeouts, rate limits and server errors. */
-	private retryAt = 0
-	private retryFailures = 0
-	/** Why uploads are waiting, so entering and leaving the wait is logged once each. */
-	private backoffReason: string | undefined
 	private eventSeq = 0
 	/**
 	 * Tasks the user opted in, plus subtasks they spawn and tasks started from the dashboard.
@@ -173,6 +160,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.context = deps.context
 		this.log = deps.log ?? (() => {})
 		this.now = deps.now ?? (() => Date.now())
+		this.serverWait = new ZooRemoteServerWait(this.now, this.log)
 		// sessionId is per window. A shared globalState id lets a second window ack the first window's commands.
 		this.instanceId = generateZooRemoteInstanceId(this.now(), vscode.env.sessionId)
 		this.client =
@@ -380,12 +368,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			this.active = true
 			this.activeToken = getCachedZooCodeToken() || undefined
 			this.snapshotOwed = true
-			// Allow requests now, but report the connection only once one succeeds.
-			this.serverAvailable = false
-			this.unavailableUntil = 0
-			this.retryAt = 0
-			this.retryFailures = 0
-			this.backoffReason = undefined
+			this.serverWait.reset()
 			this.bindApiListeners(true)
 			this.presenceTimer = setInterval(() => void this.publishPresence(true), PRESENCE_INTERVAL_MS)
 			this.commandTimer = setInterval(() => void this.pollCommands(), COMMAND_POLL_INTERVAL_MS)
@@ -523,78 +506,18 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 	}
 
-	private markBackoff(reason: string, ms: number): void {
-		this.serverAvailable = false
-		this.unavailableUntil = this.now() + ms
-		this.logBackoff(reason, ms)
-		this.publishAvailabilityToWebview()
-	}
-
-	/** Network errors, timeouts, rate limits and server errors wait 1s, 2s, 4s, … up to a minute. */
-	private markRetry(status: number | undefined): void {
-		this.retryFailures += 1
-		const delay = Math.min(RETRY_BASE_MS * 2 ** (this.retryFailures - 1), RETRY_MAX_MS)
-		this.retryAt = this.now() + delay
-		this.logBackoff(!status ? "network error" : String(status), delay)
-		if (delay >= RETRY_SHOWN_UNAVAILABLE_MS) {
-			this.serverAvailable = false
-			this.publishAvailabilityToWebview()
-		}
-	}
-
-	private logBackoff(reason: string, ms: number): void {
-		if (this.backoffReason === reason) return
-		this.backoffReason = reason
-		this.log(`[ZooRemoteControl] server unavailable (${reason}), retrying in ${Math.round(ms / 1000)}s`)
-	}
-
-	private noteSuccess(): void {
-		this.retryAt = 0
-		this.retryFailures = 0
-		if (this.backoffReason !== undefined) {
-			this.backoffReason = undefined
-			this.log("[ZooRemoteControl] server reachable again")
-		}
-		this.serverAvailable = true
-		this.unavailableUntil = 0
-		this.publishAvailabilityToWebview()
-	}
-
-	/**
-	 * Applies a request's result to the session. "retry" keeps the work for after the wait,
-	 * "drop" means the server will refuse it every time, "stop" means the session is waiting or ended.
-	 */
 	private async applyHttpResult(result: {
 		ok: boolean
 		status?: number
 	}): Promise<"success" | "retry" | "drop" | "stop"> {
-		const kind = classifyRemoteControlHttpResult(result)
-		if (kind === "success") {
-			this.noteSuccess()
-			return "success"
-		}
-		if (kind === "unavailable") {
-			this.markBackoff(String(result.status), UNAVAILABLE_BACKOFF_MS)
-			return "stop"
-		}
-		if (kind === "auth_blocked") {
-			// Out of credit is the same account: pause and keep the session.
-			if (result.status === HTTP_PAYMENT_REQUIRED) {
-				this.markBackoff(String(result.status), NOT_ELIGIBLE_BACKOFF_MS)
-			} else if (this.active) {
-				await this.endSessionForAuth(result.status)
-			}
-			return "stop"
-		}
-		if (isRemoteRetryableStatus(result.status)) {
-			this.markRetry(result.status)
-			return "retry"
-		}
-		return "drop"
+		const outcome = this.serverWait.record(result)
+		this.publishAvailabilityToWebview()
+		if (outcome === "refused" && this.active) await this.endSessionForAuth(result.status)
+		return outcome === "paused" || outcome === "refused" ? "stop" : outcome
 	}
 
 	private publishAvailabilityToWebview(): void {
-		const available = this.active && this.serverAvailable
+		const available = this.active && this.serverWait.available
 		if (this.lastPostedAvailability === available) return
 		this.lastPostedAvailability = available
 		setZooRemoteControlAvailable(available)
@@ -602,8 +525,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private canCallServer(): boolean {
-		const now = this.now()
-		return now >= this.retryAt && (this.serverAvailable || now >= this.unavailableUntil)
+		return this.serverWait.canCall()
 	}
 
 	private async publishPresence(online: boolean, options?: { force?: boolean }): Promise<void> {
