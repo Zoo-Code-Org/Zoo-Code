@@ -723,6 +723,21 @@ describe("Model Validation Functions", () => {
 			expect(result).toBeUndefined()
 		})
 
+		it.each([
+			{ label: "a catalog with one other model", catalog: { "vendor/available": {} }, flagged: true },
+			{ label: "a catalog that lists only that model", catalog: { "vendor/configured": {} }, flagged: false },
+			{ label: "an empty catalog", catalog: {}, flagged: false },
+		])("handles a configured Zoo Gateway model with $label", ({ catalog, flagged }) => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.zooGateway,
+				zooGatewayModelId: "vendor/configured",
+			}
+			const routerModels = { ...mockRouterModels, [providerIdentifiers.zooGateway]: catalog } as RouterModels
+
+			const result = getModelValidationError(config, t, routerModels, allowAllOrganization)
+			expect(result?.startsWith("settings:validation.modelAvailability") ?? false).toBe(flagged)
+		})
+
 		// The live catalog is authoritative: a static-only ID it no longer serves is flagged,
 		// while an empty catalog (failed fetch) keeps the static fallback valid.
 		it.each([

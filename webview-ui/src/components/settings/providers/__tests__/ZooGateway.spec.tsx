@@ -145,7 +145,7 @@ describe("ZooGateway component", () => {
 		)
 
 		expect(setApiConfigurationField).not.toHaveBeenCalled()
-		expect(screen.getByTestId("model-picker-button")).toHaveTextContent("anthropic/claude-sonnet-4")
+		expect(screen.getByTestId("model-picker-button").textContent).toBe("anthropic/claude-sonnet-4")
 	})
 
 	it("replaces a stored Zoo Pass model id that the catalog no longer lists", async () => {

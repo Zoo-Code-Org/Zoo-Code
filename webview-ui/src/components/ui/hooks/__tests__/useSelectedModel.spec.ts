@@ -154,6 +154,7 @@ describe("useSelectedModel", () => {
 		["lists other models", { [providerIdentifiers.zooGateway]: { "vendor/available": configuredModelInfo } }, {}],
 		["is empty", {}, {}],
 		["fails to load", undefined, { isError: true }],
+		["is still loading", undefined, { isLoading: true }],
 	])("keeps the configured Zoo Gateway model when the catalog %s", (_case, data, state) => {
 		mockUseRouterModels.mockReturnValue(createRouterModelsResult(data, state))
 		mockUseOpenRouterModelProviders.mockReturnValue(createOpenRouterModelProvidersResult({}))
