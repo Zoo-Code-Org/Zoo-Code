@@ -1515,6 +1515,9 @@ describe("Cline", () => {
 				startTask: false,
 			})
 
+			task.markInitialized()
+			const cleanup = vi.spyOn(task, "markStreamCleanupFinished")
+
 			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
 			vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
 			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
@@ -1563,6 +1566,9 @@ describe("Cline", () => {
 				const firstApiReq = task.clineMessages.find((message) => message.say === "api_req_started")
 				expect(JSON.parse(firstApiReq?.text ?? "{}")).toMatchObject({ cancelReason: "streaming_failed" })
 				expect(attemptApiRequestSpy).toHaveBeenCalledTimes(2)
+				expect(cleanup).toHaveBeenCalledTimes(1)
+				expect(task.runState.stream).toEqual({ tag: "live", generation: 2, cleanupFinished: false })
+				expect(task.runRejections).toEqual([])
 
 				let markCancelWaiting: (() => void) | undefined
 				const cancelWaiting = new Promise<void>((resolve) => {

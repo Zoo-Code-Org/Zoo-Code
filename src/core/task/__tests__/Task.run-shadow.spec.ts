@@ -62,6 +62,29 @@ describe("Task run-state write helpers", () => {
 		expect(task.runRejections).toEqual([])
 	})
 
+	it("routes turn writes and keeps a pending first-chunk wait across the turn reset", () => {
+		task["markFirstChunkAwait"](true)
+		task.didRejectTool = true
+		task.didAlreadyUseTool = true
+		task.didToolFailInCurrentTurn = true
+		task["markStreamReadCompleted"]()
+
+		expect(task.runState.turn).toEqual({
+			waitingForFirstChunk: true,
+			toolRejected: true,
+			toolUsed: true,
+			toolFailed: true,
+			streamReadComplete: true,
+		})
+
+		task["markTurnStarted"]()
+		expect(task.runState.turn).toEqual({ ...initialRunState.turn, waitingForFirstChunk: true })
+		expect(task.didToolFailInCurrentTurn).toBe(false)
+
+		task["markFirstChunkAwait"](false)
+		expect(task.runState.turn).toEqual(initialRunState.turn)
+	})
+
 	it("keeps the cancelTask order: reason, abort, then abandon, with no rejections", async () => {
 		task.setAbortReason("user_cancelled")
 		await task.abortTask()

@@ -94,6 +94,8 @@ describe("attemptCompletionTool", () => {
 			}
 
 			mockTask.todoList = undefined
+			mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 42 })
+			mockTask.markCompletionAccepted = vi.fn()
 
 			const callbacks: AttemptCompletionCallbacks = {
 				askApproval: mockAskApproval,
@@ -104,6 +106,8 @@ describe("attemptCompletionTool", () => {
 				toolDescription: mockToolDescription,
 			}
 			await attemptCompletionTool.handle(mockTask as Task, block, callbacks)
+
+			expect(mockTask.markCompletionAccepted).toHaveBeenCalledExactlyOnceWith(42)
 
 			// Should not call pushToolResult with an error for empty todo list
 			expect(mockTask.consecutiveMistakeCount).toBe(0)

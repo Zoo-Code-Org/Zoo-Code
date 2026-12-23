@@ -66,6 +66,7 @@ vi.mock("../../auto-approval", async (importOriginal) => {
 function buildTask(getState: () => Promise<Record<string, unknown>>) {
 	const task = Object.create(Task.prototype) as Task
 	setAbortLatch(task, false)
+	task.markInitialized()
 	task["clineMessages"] = []
 	task["lastMessageTs"] = undefined
 	task["addToClineMessages"] = vi.fn(async () => {})
@@ -84,6 +85,29 @@ function deferred() {
 	})
 	return { promise, release }
 }
+
+describe("Task.ask shadow writes", () => {
+	it("settles the blocking ask when posting its row fails", async () => {
+		const task = buildTask(async () => ({}))
+		vi.mocked(task["addToClineMessages"]).mockImplementationOnce(async () => {
+			expect(task.runState.ask).toEqual({ tag: "other", askTs: task["lastMessageTs"] })
+			throw new Error("could not post ask")
+		})
+
+		await expect(task.ask("followup", "Question", false)).rejects.toThrow("could not post ask")
+		expect(task.runState.ask).toEqual({ tag: "none" })
+	})
+
+	it("keeps partial asks out of the kernel", async () => {
+		const task = buildTask(async () => ({}))
+		const start = vi.spyOn(task, "markAskStarted")
+
+		await expect(task.ask("followup", "Partial", true)).rejects.toThrow("new partial")
+
+		expect(start).not.toHaveBeenCalled()
+		expect(task.runState.ask).toEqual({ tag: "none" })
+	})
+})
 
 describe("Task.ask abort during the auto-approval await", () => {
 	it.each([

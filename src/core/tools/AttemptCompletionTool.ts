@@ -208,9 +208,16 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 				task.flushTelemetryInstallment("attempt_completion")
 			}
 
-			const { response, text, images, queuedMessageId, segments } = await task.ask("completion_result", "", false)
+			const { response, text, images, queuedMessageId, segments, askTs } = await task.ask(
+				"completion_result",
+				"",
+				false,
+			)
 
 			if (response === "yesButtonClicked") {
+				if (askTs !== undefined) {
+					task.markCompletionAccepted(askTs)
+				}
 				// A skipped handoff (a transient gate miss or a failed reopen) used to
 				// land here: the user accepted the completion ask, the provider recorded
 				// the child "completed", and every later attempt_completion then stopped

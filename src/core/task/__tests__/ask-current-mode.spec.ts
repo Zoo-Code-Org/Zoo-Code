@@ -71,6 +71,7 @@ describe("Task.ask forwards the task's own mode to checkAutoApproval", () => {
 			instanceId: { value: "instance-current-mode", enumerable: true },
 		}) as Task
 		setAbortLatch(task, false)
+		task.markInitialized()
 		// Private ask-flow fields, set through bracket notation.
 		const fields = task as unknown as Record<string, unknown>
 		fields["clineMessages"] = []

@@ -703,9 +703,45 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		return toolUseCount > 0
 	}
-	didRejectTool = false
-	didAlreadyUseTool = false
-	didToolFailInCurrentTurn = false
+	private _didRejectTool = false
+
+	get didRejectTool(): boolean {
+		return this._didRejectTool
+	}
+
+	set didRejectTool(value: boolean) {
+		this._didRejectTool = value
+		if (value) {
+			this.driveRunEvent({ tag: "toolRejected" })
+		}
+	}
+
+	private _didAlreadyUseTool = false
+
+	get didAlreadyUseTool(): boolean {
+		return this._didAlreadyUseTool
+	}
+
+	set didAlreadyUseTool(value: boolean) {
+		this._didAlreadyUseTool = value
+		if (value) {
+			this.driveRunEvent({ tag: "toolUsed" })
+		}
+	}
+
+	private _didToolFailInCurrentTurn = false
+
+	get didToolFailInCurrentTurn(): boolean {
+		return this._didToolFailInCurrentTurn
+	}
+
+	set didToolFailInCurrentTurn(value: boolean) {
+		this._didToolFailInCurrentTurn = value
+		if (value) {
+			this.driveRunEvent({ tag: "toolFailed" })
+		}
+	}
+
 	didCompleteReadingStream = false
 	private _started = false
 	private _runPromise: Promise<void> | undefined
@@ -1970,6 +2006,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		/** Origin of each part of `text`. */
 		segments?: MentionSegment[]
 		queuedMessageId?: string
+		askTs?: number
 		/**
 		 * Present when the ask was resolved by an automatic (policy) denial
 		 * rather than a user click. Consumers must not treat this as a user
@@ -1977,6 +2014,42 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		 */
 		autoDenyDetail?: AutoDenyDetail
 	}> {
+		let blockingAskTs: number | undefined
+		try {
+			return await this.askWithShadowState(
+				(askTs) => {
+					blockingAskTs = askTs
+					const tag =
+						type === "completion_result"
+							? "completion"
+							: type === "command" || type === "tool" || type === "use_mcp_server"
+								? "approval"
+								: "other"
+					this.markAskStarted({ tag, askTs })
+				},
+				type,
+				text,
+				partial,
+				progressStatus,
+				isProtected,
+				autoApprovalContext,
+			)
+		} finally {
+			if (blockingAskTs !== undefined) {
+				this.markAskSettled(blockingAskTs)
+			}
+		}
+	}
+
+	private async askWithShadowState(
+		onStart: (askTs: number) => void,
+		type: ClineAsk,
+		text?: string,
+		partial?: boolean,
+		progressStatus?: ToolProgressStatus,
+		isProtected?: boolean,
+		autoApprovalContext?: AutoApprovalContext,
+	): ReturnType<Task["ask"]> {
 		// If this Cline instance was aborted by the provider, then the only
 		// thing keeping us alive is a promise still running in the background,
 		// in which case we don't want to send its result to the webview as it
@@ -2107,6 +2180,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// never altered after first setting it.
 					askTs = lastMessage.ts
 					this.lastMessageTs = askTs
+					onStart(askTs)
 					lastMessage.text = text
 					lastMessage.partial = false
 					lastMessage.progressStatus = progressStatus
@@ -2128,6 +2202,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.askResponseImages = undefined
 					askTs = Date.now()
 					this.lastMessageTs = askTs
+					onStart(askTs)
 					await this.addToClineMessages({
 						ts: askTs,
 						type: "ask",
@@ -2146,6 +2221,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.askResponseImages = undefined
 			askTs = Date.now()
 			this.lastMessageTs = askTs
+			onStart(askTs)
 			await this.addToClineMessages({
 				ts: askTs,
 				type: "ask",
@@ -2496,6 +2572,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				images: this.askResponseImages,
 				segments: this.askResponseSegments,
 				queuedMessageId,
+				...(type === "completion_result" && { askTs }),
 				autoDenyDetail: this.pendingAutoDenyDetail,
 			}
 			this.askResponse = undefined
@@ -3613,6 +3690,24 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.driveRunEvent({ tag: "initialized" })
 	}
 
+	private markTurnStarted(): void {
+		this.didRejectTool = false
+		this.didAlreadyUseTool = false
+		this.didToolFailInCurrentTurn = false
+		this.didCompleteReadingStream = false
+		this.driveRunEvent({ tag: "turnStarted" })
+	}
+
+	private markFirstChunkAwait(waiting: boolean): void {
+		this.isWaitingForFirstChunk = waiting
+		this.driveRunEvent({ tag: waiting ? "firstChunkAwaitStarted" : "firstChunkAwaitEnded" })
+	}
+
+	private markStreamReadCompleted(): void {
+		this.didCompleteReadingStream = true
+		this.driveRunEvent({ tag: "streamReadCompleted" })
+	}
+
 	markStreamStarted(): void {
 		this.isStreaming = true
 		this.driveRunEvent({ tag: "streamStarted" })
@@ -3691,6 +3786,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				isInitialized: this.isInitialized,
 				isStreaming: this.isStreaming,
 				didFinishAbortingStream: this.didFinishAbortingStream,
+				isWaitingForFirstChunk: this.isWaitingForFirstChunk,
+				didRejectTool: this.didRejectTool,
+				didAlreadyUseTool: this.didAlreadyUseTool,
+				didToolFailInCurrentTurn: this.didToolFailInCurrentTurn,
+				didCompleteReadingStream: this.didCompleteReadingStream,
 			}
 			for (const divergence of findDivergences({ event, state, fields, rejected })) {
 				if (this.reportedDivergences.has(divergenceKey(divergence))) {
@@ -3915,11 +4015,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.idleAsk = undefined
 		this.resumableAsk = undefined
 		this.interactiveAsk = undefined
-
-		// Reset streaming state to ensure clean continuation
-		this.didFinishAbortingStream = false
-		this.isStreaming = false
-		this.isWaitingForFirstChunk = false
 
 		// Ensure next API call includes full context after delegation
 		this.skipPrevResponseIdOnce = true
@@ -4273,26 +4368,23 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 					// Signals to provider that it can retrieve the saved messages
 					// from disk, as abortTask can not be awaited on in nature.
-					this.didFinishAbortingStream = true
+					this.markStreamCleanupFinished()
 				}
 
 				// Reset streaming state for each new API request
 				this.currentStreamingContentIndex = 0
 				this.currentStreamingDidCheckpoint = false
 				this.assistantMessageContent = []
-				this.didCompleteReadingStream = false
 				this.userMessageContent = []
 				this.userMessageContentReady = false
 				this.activeToolContexts.clear()
-				this.didRejectTool = false
-				this.didAlreadyUseTool = false
 				this.assistantMessageSavedToHistory = false
 				this.didFinishAbortingStream = false
 				this.resetAssistantMessagePersistence()
 				// Reset tool failure flag for each new assistant turn - this ensures that tool failures
 				// only prevent attempt_completion within the same assistant message, not across turns
 				// (e.g., if a tool fails, then user sends a message saying "just complete anyway")
-				this.didToolFailInCurrentTurn = false
+				this.markTurnStarted()
 				// A blanket command denial only suppresses queued-message approval
 				// for the turn that earned it: a message the user queues afterward
 				// (a new turn) is fair game for the next ask to answer.
@@ -4324,7 +4416,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				let assistantMessage = ""
 				let reasoningMessage = ""
 				const pendingGroundingSources: GroundingSource[] = []
-				this.isStreaming = true
+				this.markStreamStarted()
 
 				try {
 					const iterator = stream[Symbol.asyncIterator]()
@@ -4842,7 +4934,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						) {
 							// Release completion and delegation waits before joining the presenter for this failed turn.
 							this.cancelAssistantMessagePersistence()
-							this.isStreaming = false
+							this.markStreamEnded()
 							await pWaitFor(
 								() => this.dispatchState === DispatchState.IDLE || this.abort || this.abandoned,
 								{ interval: 100 },
@@ -4950,7 +5042,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						}
 					}
 				} finally {
-					this.isStreaming = false
+					if (this.isStreaming) {
+						this.markStreamEnded()
+					}
 					// Clean up the abort controller when streaming completes
 					this.currentRequestAbortController = undefined
 				}
@@ -4962,7 +5056,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					)
 				}
 
-				this.didCompleteReadingStream = true
+				this.markStreamReadCompleted()
 
 				// Set any blocks to be complete to allow `presentAssistantMessage`
 				// to finish and set `userMessageContentReady` to true.
@@ -6195,7 +6289,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		try {
 			// Awaiting first chunk to see if it will throw an error.
-			this.isWaitingForFirstChunk = true
+			this.markFirstChunkAwait(true)
 
 			const firstChunk = await detachOnAbort(iterator.next(), abortSignal)
 			// Retries after a first-chunk failure or an empty stream keep tolerance; it ends only on a real chunk.
@@ -6203,9 +6297,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				this.pendingInstructionRefresh = false
 			}
 			yield firstChunk.value
-			this.isWaitingForFirstChunk = false
+			this.markFirstChunkAwait(false)
 		} catch (error) {
-			this.isWaitingForFirstChunk = false
+			this.markFirstChunkAwait(false)
 			const isContextWindowExceededError = checkContextWindowExceededError(error)
 
 			if (!isContextWindowExceededError) {

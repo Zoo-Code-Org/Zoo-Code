@@ -18,6 +18,11 @@ export type RunStateFields = {
 	isInitialized: boolean
 	isStreaming: boolean
 	didFinishAbortingStream: boolean
+	isWaitingForFirstChunk: boolean
+	didRejectTool: boolean
+	didAlreadyUseTool: boolean
+	didToolFailInCurrentTurn: boolean
+	didCompleteReadingStream: boolean
 }
 
 export type RunRejection = { event: RunEvent; state: RunState }
@@ -31,6 +36,11 @@ export const readRunStateFields = (state: RunState): RunStateFields => ({
 	isInitialized: isInitialized(state),
 	isStreaming: isStreaming(state),
 	didFinishAbortingStream: didFinishAbortingStream(state),
+	isWaitingForFirstChunk: state.turn.waitingForFirstChunk,
+	didRejectTool: state.turn.toolRejected,
+	didAlreadyUseTool: state.turn.toolUsed,
+	didToolFailInCurrentTurn: state.turn.toolFailed,
+	didCompleteReadingStream: state.turn.streamReadComplete,
 })
 
 // The kernel reports didFinishAbortingStream only for a live stream, so a leftover field (race R-1) projects false.

@@ -75,6 +75,7 @@ describe("Task.ask queued message drain", () => {
 			instanceId: { value: "instance-ask-drain", enumerable: true },
 		}) as Task
 		setAbortLatch(task, false)
+		task.markInitialized()
 		;(task as any).clineMessages = []
 		;(task as any).askResponse = undefined
 		;(task as any).askResponseText = undefined
