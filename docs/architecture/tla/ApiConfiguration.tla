@@ -41,6 +41,8 @@ EXTENDS TLC
    Base: 266 states; all 34 faults fail. Cost: about 35 seconds; four source faults fail assertions. *)
 (* G1: late organization-policy denial is a second permission oracle at construction.
    Base: 282 states; all 35 fault configurations fail as expected. *)
+(* Claude S1: gap 1. The permission oracle does not model list freshness.
+   Real-validator accept/reject tests detect stale-list substitution and a deleted late check. *)
 CONSTANT Fault
 VARIABLES incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase
 vars == <<incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase>>
