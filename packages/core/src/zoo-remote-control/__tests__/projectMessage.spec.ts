@@ -140,8 +140,9 @@ describe("projectClineMessageForRemote", () => {
 	})
 
 	it("keeps the leading items of a top-level array that is still over budget after string halving", () => {
-		const grid = Array.from({ length: 20 }, () =>
-			Array.from({ length: 20 }, () => Array.from({ length: 20 }, () => Array.from({ length: 20 }, () => 1))),
+		// Each top-level item holds its own index, so a tail or reordered result would not match.
+		const grid = Array.from({ length: 20 }, (_, index) =>
+			Array.from({ length: 20 }, () => Array.from({ length: 20 }, () => Array.from({ length: 20 }, () => index))),
 		)
 		const text = projectClineMessageForRemote({ ts: 1, type: "ask", ask: "tool", text: JSON.stringify(grid) }).text!
 		expect(text.length).toBeLessThanOrEqual(REMOTE_MESSAGE_JSON_MAX_CHARS)
