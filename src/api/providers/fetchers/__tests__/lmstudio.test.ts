@@ -3,7 +3,13 @@ import { LMStudioClient, LLMInstanceInfo, LLMInfo } from "@lmstudio/sdk"
 
 import { ModelInfo, lMStudioDefaultModelInfo, providerIdentifiers } from "@roo-code/types"
 
-import { forceFullModelDetailsLoad, getLMStudioModels, hasLoadedFullDetails, parseLMStudioModel } from "../lmstudio"
+import {
+	forceFullModelDetailsLoad,
+	getLMStudioModels,
+	hasLoadedFullDetails,
+	parseLMStudioModel,
+	parseLMStudioRestModels,
+} from "../lmstudio"
 import type { ApiHandler } from "../../../index"
 
 const mockFlushModels = vi.hoisted(() => vi.fn())
@@ -134,6 +140,35 @@ describe("LMStudio Fetcher", () => {
 
 			const result = parseLMStudioModel(rawModel)
 			expect(result).toEqual(expectedModelInfo)
+		})
+	})
+
+	describe("parseLMStudioRestModels", () => {
+		const expectedRestModel = (id: string): ModelInfo => ({
+			...lMStudioDefaultModelInfo,
+			description: id,
+			// A REST listing carries no vision metadata: image support must
+			// not be assumed for an id-only entry.
+			supportsImages: false,
+		})
+
+		it("keeps valid ids, rejects malformed entries, and dedupes repeated ids", () => {
+			const result = parseLMStudioRestModels({
+				data: {
+					data: [null, {}, { id: 123 }, { id: "" }, { id: "m1" }, { id: "m1" }, { id: "m2" }],
+				},
+			})
+
+			expect(result).toStrictEqual({
+				m1: expectedRestModel("m1"),
+				m2: expectedRestModel("m2"),
+			})
+		})
+
+		it("rejects a non-array data field instead of building a catalog", () => {
+			expect(parseLMStudioRestModels({ data: { data: "m1,m2" } })).toStrictEqual({})
+			expect(parseLMStudioRestModels({ data: {} })).toStrictEqual({})
+			expect(parseLMStudioRestModels({})).toStrictEqual({})
 		})
 	})
 
@@ -511,11 +546,13 @@ describe("LMStudio Fetcher", () => {
 			warnSpy.mockRestore()
 		})
 
-		it("should return an empty object and log error if listDownloadedModels fails", async () => {
+		it("keeps an empty catalog and warns when both SDK listings fail", async () => {
+			const consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(function () {})
 			const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(function () {})
 			const listError = new Error("LMStudio SDK internal error")
 
 			mockedAxios.get.mockResolvedValueOnce({ data: {} })
+			mockListDownloadedModels.mockRejectedValueOnce(new Error("Method not available"))
 			mockListLoaded.mockRejectedValueOnce(listError)
 
 			const result = await getLMStudioModels(baseUrl)
@@ -524,11 +561,224 @@ describe("LMStudio Fetcher", () => {
 			expect(MockedLMStudioClientConstructor).toHaveBeenCalledTimes(1)
 			expect(MockedLMStudioClientConstructor).toHaveBeenCalledWith({ baseUrl: lmsUrl })
 			expect(mockListLoaded).toHaveBeenCalledTimes(1)
-			expect(consoleErrorSpy).toHaveBeenCalledWith(
-				`Error fetching LMStudio models: ${JSON.stringify(listError, Object.getOwnPropertyNames(listError), 2)}`,
-			)
+			expect(consoleWarnSpy).toHaveBeenCalledTimes(2)
+			expect(consoleErrorSpy).not.toHaveBeenCalled()
 			expect(result).toEqual({})
+			consoleWarnSpy.mockRestore()
 			consoleErrorSpy.mockRestore()
+		})
+
+		it("keeps downloaded models when listing loaded models fails", async () => {
+			const consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(function () {})
+			const mockLLMInfo: LLMInfo = {
+				type: "llm" as const,
+				modelKey: "mistralai/devstral-small-2505",
+				format: "safetensors",
+				displayName: "Devstral Small 2505",
+				path: "mistralai/devstral-small-2505",
+				sizeBytes: 13277565112,
+				architecture: "mistral",
+				vision: false,
+				trainedForToolUse: false,
+				maxContextLength: 131072,
+			}
+
+			mockedAxios.get.mockResolvedValueOnce({ data: {} })
+			mockListDownloadedModels.mockResolvedValueOnce([mockLLMInfo])
+			mockListLoaded.mockRejectedValueOnce(new Error("channel closed"))
+
+			const result = await getLMStudioModels(baseUrl)
+
+			const expectedParsedModel = parseLMStudioModel(mockLLMInfo)
+			expect(result).toEqual({ [mockLLMInfo.path]: expectedParsedModel })
+			consoleWarnSpy.mockRestore()
+		})
+
+		it("falls back to the OpenAI-compatible catalog when the SDK channel yields nothing", async () => {
+			const consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(function () {})
+			const fallbackModel = { ...lMStudioDefaultModelInfo, description: "m1", supportsImages: false }
+
+			mockedAxios.get.mockResolvedValueOnce({ data: { data: [{ id: "m1" }] } })
+			mockListDownloadedModels.mockRejectedValueOnce(new Error("ws unavailable"))
+			mockListLoaded.mockRejectedValueOnce(new Error("ws unavailable"))
+
+			const result = await getLMStudioModels(baseUrl)
+
+			expect(result).toEqual({ m1: fallbackModel })
+			consoleWarnSpy.mockRestore()
+		})
+
+		it("does not replace the SDK catalog with the OpenAI-compatible one", async () => {
+			const mockLLMInfo: LLMInfo = {
+				type: "llm" as const,
+				modelKey: "mistralai/devstral-small-2505",
+				format: "safetensors",
+				displayName: "Devstral Small 2505",
+				path: "mistralai/devstral-small-2505",
+				sizeBytes: 13277565112,
+				architecture: "mistral",
+				vision: false,
+				trainedForToolUse: false,
+				maxContextLength: 131072,
+			}
+
+			mockedAxios.get.mockResolvedValueOnce({ data: { data: [{ id: "m1" }] } })
+			mockListDownloadedModels.mockResolvedValueOnce([mockLLMInfo])
+			mockListLoaded.mockResolvedValueOnce([])
+
+			const result = await getLMStudioModels(baseUrl)
+
+			expect(Object.keys(result)).toEqual(["mistralai/devstral-small-2505"])
+		})
+
+		// Property table for the LmStudioCatalogReply spec invariants: the
+		// reply catalog is a function of the probe answer and the SDK listing
+		// outcomes. A failed loaded listing must not lose downloaded models,
+		// and an empty SDK catalog must fall back to the probe catalog.
+		const makeTableDownloaded = (): LLMInfo =>
+			({
+				type: "llm" as const,
+				modelKey: "d1",
+				format: "safetensors",
+				displayName: "Downloaded One",
+				path: "d1",
+				sizeBytes: 1000,
+				architecture: "test",
+				vision: false,
+				trainedForToolUse: false,
+				maxContextLength: 4096,
+			}) satisfies LLMInfo
+
+		const makeTableLoaded = (): LLMInstanceInfo =>
+			({
+				architecture: "test-arch",
+				identifier: "d1",
+				instanceReference: "ref-1",
+				modelKey: "d1",
+				path: "d1",
+				type: "llm",
+				displayName: "Loaded One",
+				maxContextLength: 4096,
+				contextLength: 4096,
+				paramsString: "1B params",
+				vision: false,
+				format: "gguf",
+				sizeBytes: 1000,
+				trainedForToolUse: false,
+			}) satisfies LLMInstanceInfo
+
+		it.each([
+			{
+				name: "downloaded and loaded succeed with the probe listing ids",
+				probe: "ids",
+				sdkUp: true,
+				downloaded: "ids",
+				loaded: "ok",
+				expected: ["d1"],
+			},
+			{
+				name: "a failed loaded listing keeps the downloaded catalog",
+				probe: "ids",
+				sdkUp: true,
+				downloaded: "ids",
+				loaded: "fail",
+				expected: ["d1"],
+			},
+			{
+				name: "a loaded model fills an empty downloaded listing",
+				probe: "ids",
+				sdkUp: true,
+				downloaded: "empty",
+				loaded: "ok",
+				expected: ["d1"],
+			},
+			{
+				name: "a successful empty loaded listing still falls back to the probe ids",
+				probe: "ids",
+				sdkUp: true,
+				downloaded: "empty",
+				loaded: "empty",
+				expected: ["m1"],
+			},
+			{
+				name: "an empty SDK catalog falls back to the probe ids",
+				probe: "ids",
+				sdkUp: true,
+				downloaded: "empty",
+				loaded: "fail",
+				expected: ["m1"],
+			},
+			{
+				name: "failed SDK listings fall back to the probe ids",
+				probe: "ids",
+				sdkUp: true,
+				downloaded: "fail",
+				loaded: "fail",
+				expected: ["m1"],
+			},
+			{
+				name: "downloaded models survive without probe ids",
+				probe: "empty",
+				sdkUp: true,
+				downloaded: "ids",
+				loaded: "ok",
+				expected: ["d1"],
+			},
+			{
+				name: "nothing anywhere yields an empty catalog",
+				probe: "empty",
+				sdkUp: true,
+				downloaded: "empty",
+				loaded: "fail",
+				expected: [],
+			},
+			{
+				name: "a dead SDK channel still serves the probe ids",
+				probe: "ids",
+				sdkUp: false,
+				downloaded: "fail",
+				loaded: "fail",
+				expected: ["m1"],
+			},
+			{
+				name: "an unreachable server yields an empty catalog",
+				probe: "fail",
+				sdkUp: true,
+				downloaded: "fail",
+				loaded: "fail",
+				expected: [],
+			},
+		])("catalog reply: $name", async ({ probe, sdkUp, downloaded, loaded, expected }) => {
+			if (probe === "ids") {
+				mockedAxios.get.mockResolvedValueOnce({ data: { data: [{ id: "m1" }] } })
+			} else if (probe === "empty") {
+				mockedAxios.get.mockResolvedValueOnce({ data: {} })
+			} else {
+				mockedAxios.get.mockRejectedValueOnce(new Error("Connection refused"))
+			}
+
+			if (probe !== "fail") {
+				if (!sdkUp || downloaded === "fail") {
+					mockListDownloadedModels.mockRejectedValueOnce(new Error("ws unavailable"))
+				} else if (downloaded === "ids") {
+					mockListDownloadedModels.mockResolvedValueOnce([makeTableDownloaded()])
+				} else {
+					mockListDownloadedModels.mockResolvedValueOnce([])
+				}
+
+				if (!sdkUp || loaded === "fail") {
+					mockListLoaded.mockRejectedValueOnce(new Error("ws unavailable"))
+				} else if (loaded === "empty") {
+					mockListLoaded.mockResolvedValueOnce([])
+				} else {
+					mockGetModelInfo.mockResolvedValueOnce(makeTableLoaded())
+					mockListLoaded.mockResolvedValueOnce([{ getModelInfo: mockGetModelInfo }])
+				}
+			}
+
+			const result = await getLMStudioModels(baseUrl)
+
+			expect(Object.keys(result).sort()).toEqual(expected)
 		})
 
 		it("should pass the caller's abort signal to the connection probe", async () => {
