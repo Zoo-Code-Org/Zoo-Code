@@ -43,12 +43,18 @@ describe("remote control wire schemas", () => {
 
 	it("accepts only base64 PNG, JPEG, GIF and WebP data URLs that start with their file signature, up to the image size limit", () => {
 		const command = (images: string[]) => ({ commandId: "c1", type: "message", payload: { images } })
+		const header = (type: string, bytes: string) =>
+			`data:image/${type};base64,${Buffer.from(bytes, "latin1").toString("base64")}`
 		const prefix = "data:image/png;base64,iVBORw0KGgo"
 		const largest = prefix + "A".repeat(REMOTE_COMMAND_IMAGE_MAX_CHARS - prefix.length)
 		for (const image of [
 			"data:image/jpeg;base64,/9j/4AAQ",
-			"data:image/gif;base64,R0lGOD==",
-			"data:image/webp;base64,UklGRg==",
+			header("gif", "GIF87a"),
+			header("gif", "GIF89a"),
+			// The size field sits between RIFF and WEBP and can hold any bytes.
+			header("webp", "RIFF\x00\x00\x00\x00WEBP"),
+			header("webp", "RIFF\xff\xff\xff\xffWEBP"),
+			header("webp", "RIFF\x22\x5a\x81\xc3WEBPVP8 "),
 			largest,
 		]) {
 			expect(accepts(zooRemoteCommandSchema, command([image]))).toBe(true)
@@ -68,6 +74,13 @@ describe("remote control wire schemas", () => {
 			"data:image/jpeg;base64,AAAA",
 			"data:image/gif;base64,iVBORw0KGgo=",
 			"data:image/webp;base64,R0lGOD==",
+			header("gif", "GIF88a"),
+			header("gif", "GIF8"),
+			header("webp", "RIFF"),
+			header("webp", "RIFD\x22\x00\x00\x00WEBP"),
+			header("webp", "RIFF\x22\x00\x00\x00WAVE"),
+			header("webp", "RIFF\x22\x00\x00\x00WEB"),
+			header("webp", "RIFF\x22\x00\x00\x00VEBP"),
 			"data:image/png;base64,iVBORw0KGgoé",
 			'data:image/png;base64,iVBORw0KGgo"',
 			"data:image/png;base64,iVBORw0KGgo=\n",

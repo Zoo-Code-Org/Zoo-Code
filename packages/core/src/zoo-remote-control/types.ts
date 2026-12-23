@@ -40,7 +40,7 @@ export const zooRemoteCommandImageSchema = z
 	.string()
 	.max(REMOTE_COMMAND_IMAGE_MAX_CHARS)
 	.regex(
-		/^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/|gif;base64,R0lGOD|webp;base64,UklGR)[A-Za-z0-9+/]*={0,2}$/,
+		/^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/|gif;base64,R0lGOD[dl]h|webp;base64,UklGR[g-v][A-Za-z0-9+/]{4}[BFJNRVZdhlptx159]XRUJQ)[A-Za-z0-9+/]*={0,2}$/,
 	)
 
 export const zooRemoteCommandSchema = z.object({
