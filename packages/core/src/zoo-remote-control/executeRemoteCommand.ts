@@ -31,7 +31,8 @@ export type ZooRemoteCommandHost = {
 	cancelCurrentTask: () => Promise<void>
 	/**
 	 * Resuming and starting close the open task. The host must call `beforeReplace` right before that,
-	 * and let its error through: it throws when the open task is one the user did not share.
+	 * and let its error through: it throws when the session ended meanwhile, or when the open task or the
+	 * one to resume is not shared.
 	 */
 	resumeTask: (taskId: string, beforeReplace: () => void) => Promise<void>
 	startNewTask: (text: string, beforeReplace: () => void) => Promise<void>
@@ -81,9 +82,12 @@ function currentTaskIsPrivate(host: ZooRemoteCommandHost): boolean {
 	return task !== undefined && !host.isTaskConsented(task.taskId)
 }
 
-class PrivateTaskOpenError extends Error {
-	constructor() {
-		super("A task that is not shared is open")
+class CommandRefusedError extends Error {
+	constructor(
+		readonly errorCode: string,
+		message: string,
+	) {
+		super(message)
 	}
 }
 
@@ -175,7 +179,15 @@ export async function executeRemoteCommand(options: {
 	/** What a redelivery repeats when the action landed but no ack was sent, because the session had ended. */
 	let unsentAck: ZooRemoteCommandAck = { commandId: command.commandId, status: "acked" }
 	const beforeReplace = () => {
-		if (currentTaskIsPrivate(host)) throw new PrivateTaskOpenError()
+		if (!host.isLifecycleCurrent(epoch) || !host.isEligible()) {
+			throw new CommandRefusedError("not_eligible", "The remote session ended")
+		}
+		if (currentTaskIsPrivate(host)) {
+			throw new CommandRefusedError("task_not_consented", "A task that is not shared is open")
+		}
+		if (command.type === "resume_task" && command.taskId && !host.isTaskConsented(command.taskId)) {
+			throw new CommandRefusedError("task_not_consented", "The task to resume is no longer shared")
+		}
 		claimed = true
 		unsentAck = { commandId: command.commandId, status: "failed", errorCode: "execution_failed" }
 	}
@@ -399,7 +411,7 @@ export async function executeRemoteCommand(options: {
 					host,
 					epoch,
 					command.commandId,
-					error instanceof PrivateTaskOpenError ? "task_not_consented" : "execution_failed",
+					error instanceof CommandRefusedError ? error.errorCode : "execution_failed",
 					error instanceof Error ? error.message : String(error),
 				)
 			}
