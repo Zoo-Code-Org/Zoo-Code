@@ -50,7 +50,8 @@ Unbound or mismatched legacy MiMo keys remain recovery data until an exact match
 Zoo Gateway and Zoo Pass use the Zoo auth service for their session and environment.
 Each request reads the current session. Each provider keeps its own service path and model setting.
 Sign-in does not copy connection fields into existing saved profiles, the active record or tasks.
-It can create a missing default Gateway profile with model settings only. A failed profile list or seed does not block the session.
+Sign-in publishes the credentials-ready notification so the webview can refresh Gateway and Pass model catalogs.
+It does not list or save profiles. Sign-in no longer creates a saved Gateway preset. Existing profiles remain.
 
 The `ZOO_CODE_BASE_URL` environment variable selects the Zoo environment. Reload the extension after changing it.
 The provider schema removes the stored Gateway URL, as established by #3000. Requests use the configured Zoo environment.
@@ -139,6 +140,10 @@ it rejects before task eviction. After handoff, the task keeps the checked setti
 Task setup selects global settings with no existing task as its target. It does not change the running task handler or sticky profile.
 The common creation path checks setup and the organization allowlist before it evicts the incumbent.
 The API adapter leaves that handoff to the common path. Direct profile selection still updates its current or matching task.
+
+Task publication and reset share the [task admission contract](./task-lifecycle-target-architecture.md#task-admission-contract-3112).
+All publication entries use shared-context admission before parent locks. Nested installations call private bodies.
+
 Task setup is not one transaction across profile storage, extension state and VS Code settings.
 All non-provider settings and custom-mode writes follow successful eviction.
 The replacement then reads its constructor settings, while its checked provider snapshot stays fixed.
@@ -201,7 +206,7 @@ A lease alone cannot stop a paused writer after lock loss. Treat this as a platf
 
 ## Validation record
 
-The #3112 simplification retains API resolution, recovery permission and reset ordering. ApiConfiguration passes in 260 states with 30 fault configurations, ProviderRecovery in 152 with five, and ProviderReset in 108 with 11. All 46 fault configurations fail as expected. ActiveProviderStorage passes in 336 states and ProviderRevision in 1011; all nine of their fault configurations fail. These bounded models do not prove the complete caller system. The named-cleanup regression rejects removal of the manager operation fence.
+The #3112 simplification retains API resolution, recovery permission and reset ordering. ApiConfiguration passes in 282 states with 35 fault configurations, ProviderRecovery in 152 with five, and ProviderReset in 108 with 11. All 51 fault configurations fail as expected. ActiveProviderStorage passes in 336 states and ProviderRevision in 1011; all nine of their fault configurations fail. These bounded models do not prove the complete caller system. The named-cleanup regression rejects removal of the manager operation fence.
 
 Snapshot: TLC passes in 336 states. Publication, mixed-credential, partial-named-save and unavailable-write faults fail in 7, 40, 11 and 12 states. Schema-invalid and invalid-lease faults fail in 13 and 5 states. The recovery model passes in 152 states in the combined candidate (72 in #3094). The namespace model passes in 992 states. All fault configs fail. These bounded results check the models only.
 The CI repair passes the full core coverage lane (6,277 tests) and services coverage lane (6,805 tests). The schema-invalid write and restore tests also pass at their PR layer. Individual PR-prefix regressions pass.

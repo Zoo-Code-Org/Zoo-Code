@@ -3,6 +3,11 @@ import { TaskRegistry } from "../../core/task/TaskRegistry"
 import { type Task } from "../../core/task/Task"
 
 type ProviderStubFields = {
+	contextProxy?: object
+	createTask?: unknown
+	createTaskUnlocked?: unknown
+	createTaskWithHistoryItem?: unknown
+	createTaskWithHistoryItemUnlocked?: unknown
 	cancelledDelegationChildIds?: Set<string>
 	log?: ReturnType<typeof vi.fn>
 	taskHistoryStore?: { get: (id: string) => unknown; invalidate?: (id: string) => Promise<void> }
@@ -34,6 +39,9 @@ type PrivateProviderMethods = {
 export function makeProviderStub<T extends object>(stub: T): ClineProvider {
 	const s = stub as T & ProviderStubFields
 	const proto = ClineProvider.prototype as unknown as PrivateProviderMethods
+	s.contextProxy ??= {}
+	s.createTaskUnlocked ??= s.createTask
+	s.createTaskWithHistoryItemUnlocked ??= s.createTaskWithHistoryItem
 	s.cancelledDelegationChildIds ??= new Set()
 	s.log ??= vi.fn()
 	s.taskHistoryStore ??= { get: () => undefined }

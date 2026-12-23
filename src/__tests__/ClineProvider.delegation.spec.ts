@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from "vitest"
 import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers, RooCodeEventName } from "@roo-code/types"
 import { ClineProvider } from "../core/webview/ClineProvider"
+import { makeProviderStub } from "./helpers/provider-stub"
 import { TaskScheduler } from "../core/task/TaskScheduler"
 import { LifecycleTransitionError } from "../core/task-persistence"
 
@@ -78,7 +79,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		} as unknown as ClineProvider
 
 		await expect(
-			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 				parentTaskId: "parent-1",
 				message: "Do something",
 				initialTodos: [],
@@ -126,7 +127,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			taskHistoryStore,
 		} as unknown as ClineProvider
 
-		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+		await ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 			parentTaskId: "parent-1",
 			message: "Do something",
 			initialTodos: [],
@@ -180,7 +181,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		} as unknown as ClineProvider
 
 		await expect(
-			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 				parentTaskId: "parent-1",
 				message: "Do something",
 				initialTodos: [],
@@ -217,7 +218,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			taskHistoryStore,
 		} as unknown as ClineProvider
 
-		const child = await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+		const child = await ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 			parentTaskId: "parent-1",
 			message: "Do something",
 			initialTodos: [],
@@ -299,7 +300,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			context: { workspaceState: { get: workspaceGet } },
 		} as unknown as ClineProvider
 
-		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+		await ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 			parentTaskId: "parent-1",
 			message: "Ask child",
 			initialTodos: [],
@@ -354,7 +355,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			context: { workspaceState: { get: vi.fn().mockReturnValue(false) } },
 		} as unknown as ClineProvider
 
-		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+		await ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 			parentTaskId: "parent-1",
 			message: "Local child",
 			initialTodos: [],
@@ -411,7 +412,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			context: { workspaceState: { get: vi.fn().mockReturnValue(false) } },
 		} as unknown as ClineProvider
 
-		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+		await ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 			parentTaskId: "parent-1",
 			message: "Fallback child",
 			initialTodos: [],
@@ -464,7 +465,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			taskHistoryStore,
 		} as unknown as ClineProvider
 
-		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+		await ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 			parentTaskId: "parent-1",
 			message: "Do something",
 			initialTodos: [],
@@ -498,7 +499,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			taskHistoryStore,
 		} as unknown as ClineProvider
 
-		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+		await ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 			parentTaskId: "parent-1",
 			message: "Do something",
 			initialTodos: [],
@@ -539,7 +540,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			taskHistoryStore,
 		} as unknown as ClineProvider
 
-		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+		await ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 			parentTaskId: "parent-1",
 			message: "Do something",
 			initialTodos: [],
@@ -573,10 +574,11 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			}),
 		})
 
+		const parent = makeParentTask()
 		const provider = {
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
-			getCurrentTask: vi.fn(() => makeParentTask()),
+			getCurrentTask: vi.fn(() => parent),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTask: vi.fn().mockResolvedValue({ taskId: "child-2", start: vi.fn(), run: () => Promise.resolve() }),
 			handleModeSwitch: vi.fn().mockResolvedValue(undefined),
@@ -586,7 +588,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			taskHistoryStore,
 		} as unknown as ClineProvider
 
-		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+		await ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 			parentTaskId: "parent-1",
 			message: "Continue",
 			initialTodos: [],
@@ -651,7 +653,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		} as unknown as ClineProvider
 
 		await expect(
-			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 				parentTaskId: "parent-1",
 				message: "Continue",
 				initialTodos: [],
@@ -678,7 +680,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		} as unknown as ClineProvider
 
 		await expect(
-			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 				parentTaskId: "parent-1",
 				message: "Continue",
 				initialTodos: [],
@@ -728,19 +730,25 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 
 		const first = makeProvider("child-1")
 		const second = makeProvider("child-2")
-		const firstDelegation = ClineProvider.prototype.delegateParentAndOpenChild.call(first.provider, {
-			parentTaskId: "parent-1",
-			message: "First",
-			initialTodos: [],
-			mode: "code",
-		})
+		const firstDelegation = ClineProvider.prototype.delegateParentAndOpenChild.call(
+			makeProviderStub(first.provider),
+			{
+				parentTaskId: "parent-1",
+				message: "First",
+				initialTodos: [],
+				mode: "code",
+			},
+		)
 		await commitStarted
-		const secondDelegation = ClineProvider.prototype.delegateParentAndOpenChild.call(second.provider, {
-			parentTaskId: "parent-1",
-			message: "Second",
-			initialTodos: [],
-			mode: "ask",
-		})
+		const secondDelegation = ClineProvider.prototype.delegateParentAndOpenChild.call(
+			makeProviderStub(second.provider),
+			{
+				parentTaskId: "parent-1",
+				message: "Second",
+				initialTodos: [],
+				mode: "ask",
+			},
+		)
 
 		expect(second.removeClineFromStack).not.toHaveBeenCalled()
 		releaseCommit()
@@ -792,7 +800,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		} as unknown as ClineProvider
 
 		await expect(
-			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 				parentTaskId: "parent-1",
 				message: "Do something",
 				initialTodos: [],
@@ -859,7 +867,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		} as unknown as ClineProvider
 
 		await expect(
-			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 				parentTaskId: "parent-1",
 				message: pendingAction.message,
 				initialTodos: pendingAction.todos,
@@ -927,7 +935,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 
 		let rejection: unknown
 		try {
-			await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			await ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 				parentTaskId: "parent-1",
 				message: "Do something",
 				initialTodos: [],
@@ -990,7 +998,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		} as unknown as ClineProvider
 
 		await expect(
-			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 				parentTaskId: "parent-1",
 				message: pendingAction.message,
 				initialTodos: pendingAction.todos,
@@ -1055,7 +1063,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		} as unknown as ClineProvider
 
 		await expect(
-			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 				parentTaskId: "parent-1",
 				message: pendingAction.message,
 				initialTodos: pendingAction.todos,
@@ -1122,7 +1130,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		} as unknown as ClineProvider
 
 		await expect(
-			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 				parentTaskId: "parent-1",
 				message: pendingAction.message,
 				initialTodos: pendingAction.todos,
@@ -1189,7 +1197,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		} as unknown as ClineProvider
 
 		await expect(
-			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 				parentTaskId: "parent-1",
 				message: pendingAction.message,
 				initialTodos: pendingAction.todos,
@@ -1275,7 +1283,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 
 		try {
 			await expect(
-				ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+				ClineProvider.prototype.delegateParentAndOpenChild.call(makeProviderStub(provider), {
 					parentTaskId: "parent-1",
 					message: pendingAction.message,
 					initialTodos: pendingAction.todos,

@@ -215,7 +215,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 		const provider = makeProviderStub({
 			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentHistoryItem }),
-			getCurrentTask: vi.fn(() => undefined),
+			getCurrentTask: vi.fn(() => ({ taskId: "child-1" })),
 			removeClineFromStack: vi.fn(),
 			createTaskWithHistoryItem,
 			taskHistoryStore,
@@ -942,7 +942,9 @@ describe("History resume delegation - parent metadata transitions", () => {
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: emitSpy,
 			log,
-			getCurrentTask: vi.fn(() => parentInstance),
+			getCurrentTask: vi
+				.fn(() => parentInstance)
+				.mockReturnValueOnce({ ...parentInstance, taskId: "child-resume-failure" }),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem: vi.fn().mockResolvedValue(parentInstance),
 			taskScheduler: {
@@ -1008,7 +1010,9 @@ describe("History resume delegation - parent metadata transitions", () => {
 			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit,
-			getCurrentTask: vi.fn(() => parentInstance),
+			getCurrentTask: vi
+				.fn(() => parentInstance)
+				.mockReturnValueOnce({ ...parentInstance, taskId: "child-scheduler-rejection" }),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem: vi.fn().mockResolvedValue(parentInstance),
 			taskScheduler: {
@@ -1140,25 +1144,8 @@ describe("History resume delegation - parent metadata transitions", () => {
 
 		expect(removeClineFromStack).not.toHaveBeenCalled()
 
-		// Verify atomicUpdatePair called with child first (completed) and parent second (active)
-		expect(taskHistoryStore.atomicUpdatePair).toHaveBeenCalledTimes(1)
-		const [firstId, secondId, firstUpdater, secondUpdater] = taskHistoryStore.atomicUpdatePair.mock.calls[0]
-		expect(firstId).toBe("child-rpd02")
-		expect(secondId).toBe("parent-rpd02")
-		const updatedChild = firstUpdater({ id: "child-rpd02", status: "active" } as HistoryItem)
-		expect(updatedChild.status).toBe("completed")
-		const updatedParent = secondUpdater(parentItem as HistoryItem)
-		expect(updatedParent).toMatchObject({ id: "parent-rpd02", status: "active", completedByChildId: "child-rpd02" })
-
-		expect(createTaskWithHistoryItem).toHaveBeenCalledWith(
-			expect.objectContaining({
-				id: "parent-rpd02",
-				status: "active",
-				completedByChildId: "child-rpd02",
-			}),
-			{ startTask: false },
-		)
-		await vi.waitFor(() => expect(taskHistoryStore.invalidate).toHaveBeenCalledWith("parent-rpd02"))
+		expect(taskHistoryStore.atomicUpdatePair).not.toHaveBeenCalled()
+		expect(createTaskWithHistoryItem).not.toHaveBeenCalled()
 		expect(parentInstance.resumeAfterDelegation).not.toHaveBeenCalled()
 	})
 
