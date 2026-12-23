@@ -258,6 +258,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const token = getCachedZooCodeToken() || undefined
 		if (token === this.consentToken && this.getApiProvider() === providerIdentifiers.zooGateway) return
 		this.log("[ZooRemoteControl] session ended: the account or provider changed")
+		// A late refusal of the ended session must not end one the user starts meanwhile.
+		this.lifecycleEpoch += 1
 		this.clearConsent()
 		void this.refreshChat()
 	}
@@ -356,12 +358,14 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (this.disposed) return
 
 		try {
-			const eligible = this.evaluateEligible()
-			if (eligible && !this.active) {
-				await this.activate()
-			} else if (!eligible && this.active) {
+			// A session shared under another account since then starts over, on its own token.
+			if (this.active && (!this.evaluateEligible() || this.activeToken !== this.consentToken)) {
 				await this.deactivate({ notifyOffline: true })
-			} else if (eligible && this.active) {
+			}
+			if (!this.evaluateEligible()) return
+			if (!this.active) {
+				await this.activate()
+			} else {
 				await this.publishPresence(true)
 				void this.flushEvents()
 			}
@@ -541,7 +545,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const workspacePath = workspaceNicknameFromFsPath(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)
 		const currentTaskId = this.provider.getCurrentTask()?.taskId
 		const taskId = this.acceptsTaskContent(currentTaskId) ? currentTaskId : undefined
-		const result = await this.client.postPresence({
+		const body = {
 			instanceId: this.instanceId,
 			apiProvider: this.getApiProvider() ?? providerIdentifiers.zooGateway,
 			workspacePath,
@@ -550,7 +554,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			editorName: vscode.env.appName,
 			extensionVersion: Package.version,
 			...picker,
-		})
+		}
+		const result = await this.serverWait.track(() => this.client.postPresence(body))
 
 		// Online publishes must still belong to the active lifecycle. Offline notify is allowed
 		// after deactivate (active=false) as long as a newer activation has not started.
@@ -616,7 +621,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const lastCoveredSeq = this.eventSeq
 		const snapshot = projectClineMessagesForSnapshot(messages)
 		this.mirroredMessages = messages
-		const result = await this.client.postSnapshot({ instanceId: this.instanceId, taskId, messages: snapshot, mode })
+		const body = { instanceId: this.instanceId, taskId, messages: snapshot, mode }
+		const result = await this.serverWait.track(() => this.client.postSnapshot(body))
 		if (!this.isLifecycleCurrent(epoch)) return false
 
 		const outcome = await this.applyHttpResult(result)
@@ -664,7 +670,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		for (let index = 0; index < chunks.length; index += 1) {
 			const batch = chunks[index]
 			if (!this.evaluateEligible()) return
-			const result = await this.client.postEvents(this.instanceId, batch)
+			const result = await this.serverWait.track(() => this.client.postEvents(this.instanceId, batch))
 			if (!this.isLifecycleCurrent(epoch)) return
 
 			const outcome = await this.applyHttpResult(result)
