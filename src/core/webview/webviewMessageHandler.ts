@@ -3596,6 +3596,9 @@ export const webviewMessageHandler = async (
 			}
 
 			const settings = message.codeIndexSettings
+			let settingsCommitted = false
+			let compatibleDestinationChanged = false
+			let compatibleKeyCommitted = false
 
 			try {
 				// Check if embedder provider has changed
@@ -3605,6 +3608,9 @@ export const webviewMessageHandler = async (
 				const scope = provider.getCurrentWorkspaceCodeIndexScope()
 				const qdrantDestinationChanged =
 					currentConfig.codebaseIndexQdrantUrl?.trim() !== settings.codebaseIndexQdrantUrl?.trim()
+				compatibleDestinationChanged =
+					(currentConfig.codebaseIndexOpenAiCompatibleBaseUrl ?? "").trim() !==
+					(settings.codebaseIndexOpenAiCompatibleBaseUrl ?? "").trim()
 
 				// Save global state settings atomically
 				const globalStateConfig = {
@@ -3625,6 +3631,7 @@ export const webviewMessageHandler = async (
 
 				// Save global state first
 				await updateGlobalState("codebaseIndexConfig", globalStateConfig)
+				settingsCommitted = true
 
 				// Save secrets directly using context proxy
 				if (settings.codeIndexOpenAiKey !== undefined) {
@@ -3644,6 +3651,7 @@ export const webviewMessageHandler = async (
 						"codebaseIndexOpenAiCompatibleApiKey",
 						settings.codebaseIndexOpenAiCompatibleApiKey,
 					)
+					compatibleKeyCommitted = true
 				}
 				if (settings.codebaseIndexGeminiApiKey !== undefined) {
 					await provider.contextProxy.storeSecret(
@@ -3763,11 +3771,38 @@ export const webviewMessageHandler = async (
 					})
 				}
 			} catch (error) {
-				provider.log(`Error saving code index settings: ${error.message || error}`)
+				// A later secret write can fail after the settings or bound key has changed.
+				// Reconcile every manager before reporting the partial save.
+				if (settingsCommitted) {
+					for (const manager of CodeIndexManagerRegistry.getAllInstances()) {
+						try {
+							if (compatibleDestinationChanged && !compatibleKeyCommitted) {
+								// The old key must not reach a newly saved compatible endpoint.
+								await manager.stopIndexing()
+							} else {
+								await manager.handleSettingsChange()
+							}
+						} catch (refreshError) {
+							provider.log(
+								`Code index settings refresh failed: ${refreshError instanceof Error ? refreshError.message : String(refreshError)}`,
+							)
+							try {
+								await manager.stopIndexing()
+							} catch (stopError) {
+								provider.log(
+									`Code index stop failed: ${stopError instanceof Error ? stopError.message : String(stopError)}`,
+								)
+							}
+						}
+					}
+				}
+				provider.log(
+					`Error saving code index settings: ${error instanceof Error ? error.message : String(error)}`,
+				)
 				await provider.postMessageToWebview({
 					type: "codeIndexSettingsSaved",
 					success: false,
-					error: error.message || "Failed to save settings",
+					error: error instanceof Error ? error.message : "Failed to save settings",
 				})
 			}
 			break
