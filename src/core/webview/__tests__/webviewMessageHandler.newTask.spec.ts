@@ -152,30 +152,43 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		const start = () => webviewMessageHandler(providerAsClineProvider, { type: "newTask", text, segments })
 		const resetChat = { type: "invoke", invoke: "newChat" }
 
-		it("keeps the chat of an open task that is still running", async () => {
-			provider.createTask.mockRejectedValue(new Error("refused"))
+		it.each([
+			{ name: "the task that was open", successor: false },
+			{ name: "a task that opened during the wait", successor: true },
+		])("keeps the chat of $name", async ({ successor }) => {
+			let openTask: object = currentTask
+			provider.getCurrentTask.mockImplementation(() => openTask)
+			provider.createTask.mockImplementation(async () => {
+				if (successor) openTask = { taskId: "successor" }
+				throw new Error("refused")
+			})
 
 			await start()
 
 			expect(provider.postMessageToWebview).not.toHaveBeenCalledWith(resetChat)
 			expect(provider.postStateToWebview).toHaveBeenCalledOnce()
-			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("refused"))
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("refused"))
 		})
 
-		it.each([
-			{ name: "no task was open", before: false },
-			{ name: "the open task was closed", before: true },
-		])("resets the chat when $name", async ({ before }) => {
-			let openTask = before ? currentTask : undefined
-			provider.getCurrentTask.mockImplementation(() => openTask)
+		it("shows the error when the state refresh fails too", async () => {
+			provider.createTask.mockRejectedValue(new Error("refused"))
+			provider.postStateToWebview.mockRejectedValue(new Error("disk error"))
+
+			await start()
+
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("refused"))
+			expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("disk error"))
+		})
+
+		it("resets the chat when no task is open", async () => {
 			provider.createTask.mockImplementation(async () => {
-				openTask = undefined
+				provider.getCurrentTask.mockReturnValue(undefined)
 				throw new Error("failed")
 			})
 
 			await start()
 
-			expect(provider.postMessageToWebview).toHaveBeenCalledWith(resetChat)
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(resetChat)
 			expect(vscode.window.showErrorMessage).toHaveBeenCalledOnce()
 		})
 	})
