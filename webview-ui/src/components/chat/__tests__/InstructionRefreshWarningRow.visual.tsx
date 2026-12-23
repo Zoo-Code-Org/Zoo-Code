@@ -7,7 +7,7 @@ for (const theme of visualThemes) {
 		const component = mountedStory(await mount("instruction-refresh-warning"))
 		await applyVisualTheme(page, theme)
 
-		await expect(component.getByText("Some instructions could not be reloaded", { exact: true })).toBeVisible()
+		await expect(component.getByText("Some instructions could not be loaded", { exact: true })).toBeVisible()
 		await expect(component.getByText(/\/workspace\/\.roorules \(EACCES\)/)).toBeVisible()
 
 		await expect(component).toHaveScreenshot(`instruction-refresh-warning-${theme.name}.png`)

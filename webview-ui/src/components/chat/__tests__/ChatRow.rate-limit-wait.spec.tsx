@@ -9,7 +9,7 @@ vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
 		t: (key: string, options?: { defaultValue?: string }) => {
 			const map: Record<string, string> = {
-				"chat:instructionRefresh.warningHeader": "Some instructions could not be reloaded",
+				"chat:instructionRefresh.warningHeader": "Some instructions could not be loaded",
 				"chat:instructionRefresh.description": "Continuing with the instructions that could be loaded.",
 				"chat:apiRequest.rateLimitWait": "Rate limiting",
 				"chat:apiRequest.failed": "API Request Failed",
@@ -51,7 +51,7 @@ describe("ChatRow - instruction refresh warning", () => {
 			ts: Date.now(),
 			text: "/workspace/.roorules (EACCES)\n/workspace/AGENTS.md (UNKNOWN)",
 		})
-		expect(screen.getByText("Some instructions could not be reloaded")).toBeInTheDocument()
+		expect(screen.getByText("Some instructions could not be loaded")).toBeInTheDocument()
 		expect(screen.getByText("Continuing with the instructions that could be loaded.")).toBeInTheDocument()
 		expect(screen.getByText(/\.roorules \(EACCES\)/)).toHaveTextContent("AGENTS.md (UNKNOWN)")
 		expect(screen.queryByRole("button")).toBeNull()
