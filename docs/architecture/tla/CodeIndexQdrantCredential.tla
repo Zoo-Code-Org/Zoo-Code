@@ -11,7 +11,7 @@
 \* and NoLateHash.
 \* Expect before the first spec: old status hides a mismatched key; old reload leaves a blocked scan.
 \* Result before review: first base passed 195 states, and three sabotage configs failed.
-\* Review ratchet: Claude PR 3051 session 02c91f4c found missing restart and old-scan abort.
+\* Review ratchet: PR #3051 review found missing restart and old-scan abort.
 \* Added ActiveIndexerResumes and OldScanAborted: 0 covered, 2 added, 6 gaps.
 \* Gaps: locale text, initial status, UI save test, legacy test, manager fan-out
 \* test, and old cache reuse. The first five have real-code or translation checks.
@@ -19,7 +19,7 @@
 \* Second review ratchet: added DisabledWorkspaceStaysStopped and NoLateHash.
 \* The model uses one pending batch; the code caps the queue at 20. Two batches
 \* are not needed to show the late-hash failure.
-\* Cost after second review: one model, seven sabotage configs, 890 base states.
+\* Cost after the second review: one model, seven sabotage configs, 890 base states.
 \* Result: base passes; all seven variants fail. No new model bug found.
 \* Replay: delayed embedding test failed before the guard (late upsert). It and
 \* the in-flight upsert test pass after the guard; manager tests pass too.
