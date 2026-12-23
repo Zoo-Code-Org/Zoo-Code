@@ -17,6 +17,7 @@ function createProvider(taskId: string) {
 	const task = { taskId } as Task
 	return Object.assign(Object.create(ClineProvider.prototype) as ClineProvider, {
 		on: vi.fn<ClineProvider["on"]>(),
+		assertConfigurationAllowed: vi.fn<ClineProvider["assertConfigurationAllowed"]>().mockResolvedValue(undefined),
 		evictCurrentTask: vi.fn<ClineProvider["evictCurrentTask"]>().mockResolvedValue(undefined),
 		postStateToWebview: vi.fn<ClineProvider["postStateToWebview"]>().mockResolvedValue(undefined),
 		postMessageToWebview: vi.fn<ClineProvider["postMessageToWebview"]>().mockResolvedValue(undefined),
@@ -111,6 +112,19 @@ describe("API - startNewTask routing", () => {
 		expect(sidebar.createTask).not.toHaveBeenCalled()
 		expect(editor.createTask).not.toHaveBeenCalled()
 		expect(editor.on).not.toHaveBeenCalled()
+	})
+
+	it("leaves the open task running when the organization's policy refuses the start", async () => {
+		const error = new Error("Refused by policy")
+		const configuration = { currentApiConfigName: "denied-profile" }
+		sidebar.assertConfigurationAllowed.mockRejectedValueOnce(error)
+
+		await expect(api.startNewTask({ configuration, text: "blocked task" })).rejects.toBe(error)
+
+		expect(sidebar.assertConfigurationAllowed).toHaveBeenCalledExactlyOnceWith(configuration)
+		expect(sidebar.evictCurrentTask).not.toHaveBeenCalled()
+		expect(sidebar.postMessageToWebview).not.toHaveBeenCalled()
+		expect(sidebar.createTask).not.toHaveBeenCalled()
 	})
 
 	it.each([true, false])("propagates task-creation failures without falling back with newTab=%s", async (newTab) => {
