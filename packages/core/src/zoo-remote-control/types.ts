@@ -26,14 +26,27 @@ export type ZooRemoteCommandType = z.infer<typeof zooRemoteCommandTypeSchema>
 /** Command ids go into URL paths, so only characters that need no encoding and cannot form a dot segment. */
 export const zooRemoteCommandIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/)
 
+export const REMOTE_COMMAND_TEXT_MAX_CHARS = 100_000
+export const REMOTE_COMMAND_IMAGE_MAX_CHARS = 1_500_000
+export const REMOTE_COMMAND_IMAGE_MAX_COUNT = 8
+
+/**
+ * Images arrive as base64 data URLs, which are plain ASCII and need no JSON escaping, so their
+ * length bounds their size on the wire and a full poll stays under the client's response limit.
+ */
+export const zooRemoteCommandImageSchema = z
+	.string()
+	.max(REMOTE_COMMAND_IMAGE_MAX_CHARS)
+	.regex(/^data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/]*={0,2}$/)
+
 export const zooRemoteCommandSchema = z.object({
 	commandId: zooRemoteCommandIdSchema,
 	type: zooRemoteCommandTypeSchema,
 	taskId: z.string().max(200).optional(),
 	payload: z
 		.object({
-			text: z.string().max(100_000).optional(),
-			images: z.array(z.string().max(1_500_000)).max(8).optional(),
+			text: z.string().max(REMOTE_COMMAND_TEXT_MAX_CHARS).optional(),
+			images: z.array(zooRemoteCommandImageSchema).max(REMOTE_COMMAND_IMAGE_MAX_COUNT).optional(),
 			mode: z.string().max(64).optional(),
 			/** Timestamp of the ask the user approved or denied. */
 			askTs: z.number().optional(),

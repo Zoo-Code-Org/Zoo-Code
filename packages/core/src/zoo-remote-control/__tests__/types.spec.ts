@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest"
 
+import { MAX_REMOTE_COMMAND_BATCH } from "../bridgeHelpers.js"
 import {
+	REMOTE_COMMAND_IMAGE_MAX_CHARS,
+	REMOTE_COMMAND_IMAGE_MAX_COUNT,
+	REMOTE_COMMAND_TEXT_MAX_CHARS,
 	zooRemoteCommandAckSchema,
 	zooRemoteCommandSchema,
 	zooRemoteEventSchema,
 	zooRemotePresenceSchema,
 	zooRemoteSnapshotSchema,
 } from "../types.js"
+import { MAX_RESPONSE_BYTES } from "../ZooRemoteControlClient.js"
 
 const accepts = (schema: { safeParse: (value: unknown) => { success: boolean } }, value: unknown) =>
 	schema.safeParse(value).success
@@ -26,13 +31,43 @@ describe("remote control wire schemas", () => {
 
 	it("limits command payloads", () => {
 		const command = (payload: Record<string, unknown>) => ({ commandId: "c1", type: "message", payload })
-		expect(accepts(zooRemoteCommandSchema, command({ images: Array.from({ length: 8 }, () => "i") }))).toBe(true)
-		expect(accepts(zooRemoteCommandSchema, command({ images: Array.from({ length: 9 }, () => "i") }))).toBe(false)
+		const image = "data:image/png;base64,iVBORw0KGgo="
+		expect(accepts(zooRemoteCommandSchema, command({ images: Array.from({ length: 8 }, () => image) }))).toBe(true)
+		expect(accepts(zooRemoteCommandSchema, command({ images: Array.from({ length: 9 }, () => image) }))).toBe(false)
 		expect(accepts(zooRemoteCommandSchema, command({ mode: "m".repeat(64) }))).toBe(true)
 		expect(accepts(zooRemoteCommandSchema, command({ mode: "m".repeat(65) }))).toBe(false)
 		expect(accepts(zooRemoteCommandSchema, command({ terminalOperation: "abort" }))).toBe(true)
 		expect(accepts(zooRemoteCommandSchema, command({ terminalOperation: "kill" }))).toBe(false)
 		expect(accepts(zooRemoteCommandSchema, { commandId: "c1", type: "teleport" })).toBe(false)
+	})
+
+	it("accepts only base64 image data URLs up to the image size limit", () => {
+		const command = (images: string[]) => ({ commandId: "c1", type: "message", payload: { images } })
+		const prefix = "data:image/png;base64,"
+		const largest = prefix + "A".repeat(REMOTE_COMMAND_IMAGE_MAX_CHARS - prefix.length)
+		for (const image of ["data:image/jpeg;base64,/9j/4AAQ", "data:image/svg+xml;base64,PHN2Zz4=", largest]) {
+			expect(accepts(zooRemoteCommandSchema, command([image]))).toBe(true)
+		}
+		for (const image of [
+			largest + "A",
+			"https://example.com/a.png",
+			"data:text/plain;base64,aGk=",
+			"data:image/png,raw",
+			"data:image/png;base64,é",
+			'data:image/png;base64,"',
+			"data:image/png;base64,AA==\n",
+		]) {
+			expect(accepts(zooRemoteCommandSchema, command([image]))).toBe(false)
+		}
+	})
+
+	it("keeps the largest poll of valid commands under the client's response limit", () => {
+		// Text can escape to six bytes a code unit (\u0000); images are ASCII. 2,000 bytes covers ids and keys.
+		const largestCommandBytes =
+			REMOTE_COMMAND_IMAGE_MAX_COUNT * (REMOTE_COMMAND_IMAGE_MAX_CHARS + 3) +
+			6 * REMOTE_COMMAND_TEXT_MAX_CHARS +
+			2_000
+		expect(MAX_REMOTE_COMMAND_BATCH * largestCommandBytes).toBeLessThan(MAX_RESPONSE_BYTES)
 	})
 
 	it("validates events", () => {
