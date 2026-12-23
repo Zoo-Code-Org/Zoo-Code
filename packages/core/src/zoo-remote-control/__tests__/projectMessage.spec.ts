@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
 	projectClineMessageForRemote,
 	projectClineMessagesForSnapshot,
+	REMOTE_MESSAGE_ARRAY_MAX_ITEMS,
 	REMOTE_MESSAGE_IMAGE_MAX_CHARS,
 	REMOTE_MESSAGE_IMAGE_MAX_COUNT,
 	REMOTE_MESSAGE_JSON_MAX_CHARS,
@@ -147,6 +148,19 @@ describe("projectClineMessageForRemote", () => {
 		const text = projectClineMessageForRemote({ ts: 1, type: "ask", ask: "tool", text: JSON.stringify(grid) }).text!
 		expect(text.length).toBeLessThanOrEqual(REMOTE_MESSAGE_JSON_MAX_CHARS)
 		expect(JSON.parse(text)).toEqual(grid.slice(0, 5))
+	})
+
+	it("keeps only the leading items of a long nested array that is well inside the budget", () => {
+		const files = Array.from({ length: REMOTE_MESSAGE_ARRAY_MAX_ITEMS + 5 }, (_, index) => `file-${index}`)
+		const text = JSON.stringify({ tool: "readFile", meta: { files } })
+		expect(text.length).toBeLessThan(REMOTE_MESSAGE_JSON_MAX_CHARS)
+
+		const shaped = projectClineMessageForRemote({ ts: 1, type: "ask", ask: "tool", text })
+
+		expect(JSON.parse(shaped.text!)).toEqual({
+			tool: "readFile",
+			meta: { files: files.slice(0, REMOTE_MESSAGE_ARRAY_MAX_ITEMS) },
+		})
 	})
 
 	it("recursively truncates nested tool JSON strings beyond top-level keys", () => {
