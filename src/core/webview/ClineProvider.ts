@@ -140,7 +140,7 @@ import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/provi
 import { ContextProxy, ProviderSettingsUnavailableError } from "../config/ContextProxy"
 import {
 	assertProviderProfileBound,
-	isNewProviderProfileName,
+	isNewOrEmptyProviderProfileName,
 	parseActiveProviderValues,
 } from "../config/activeProviderSettings"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
@@ -2326,7 +2326,7 @@ export class ClineProvider
 		}
 		return this.contextProxy.withProviderSettingsMutation(persist, {
 			allowUnloaded: async () =>
-				!!providerSettings.apiProvider && (await isNewProviderProfileName(this.context.secrets, name)),
+				!!providerSettings.apiProvider && (await isNewOrEmptyProviderProfileName(this.context.secrets, name)),
 		})
 	}
 
