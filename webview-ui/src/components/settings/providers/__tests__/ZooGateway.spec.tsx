@@ -1,6 +1,6 @@
-import { providerIdentifiers, resolveZooPassModelId } from "@roo-code/types"
+import { RouterModelsMessageType, providerIdentifiers, resolveZooPassModelId } from "@roo-code/types"
 import React from "react"
-import { fireEvent, render, screen, waitFor } from "@/utils/test-utils"
+import { createTestQueryClient, fireEvent, render, renderWithExtensionState, screen, waitFor } from "@/utils/test-utils"
 import type { ModelInfo, ProviderSettings, RouterModels } from "@roo-code/types"
 
 import { ZooGateway, ZooPass, pickZooGatewayDefaultModelId } from "../ZooGateway"
@@ -22,6 +22,7 @@ const extensionStateMock = {
 
 vi.mock("@src/context/ExtensionStateContext", () => ({
 	useExtensionState: () => extensionStateMock,
+	ExtensionStateContextProvider: ({ children }: { children: React.ReactNode }) => children,
 }))
 
 vi.mock("@src/oauth/urls", () => ({
@@ -125,27 +126,38 @@ describe("ZooGateway component", () => {
 		})
 	})
 
-	it("keeps a stored model id that the catalog no longer lists", () => {
+	it.each([
+		["while the catalog loads", false],
+		["after the catalog loads", true],
+	])("keeps a stored model id that the catalog no longer lists %s", (_case, isLoaded) => {
 		const setApiConfigurationField = vi.fn()
-		render(
+		const routerModels = buildRouterModels([
+			"anthropic.claude-sonnet-4-5-20250929-v1:0",
+			"anthropic.claude-sonnet-4-20250514-v1:0",
+		])
+		const queryClient = createTestQueryClient()
+		if (isLoaded) {
+			queryClient.setQueryData(
+				[RouterModelsMessageType.routerModels, providerIdentifiers.zooGateway],
+				routerModels,
+			)
+		}
+
+		renderWithExtensionState(
 			<ZooGateway
-				apiConfiguration={
-					{
-						apiProvider: providerIdentifiers.zooGateway,
-						zooGatewayModelId: "anthropic/claude-sonnet-4",
-					} as ProviderSettings
-				}
+				apiConfiguration={{
+					apiProvider: providerIdentifiers.zooGateway,
+					zooGatewayModelId: "anthropic/claude-sonnet-4",
+				}}
 				setApiConfigurationField={setApiConfigurationField}
-				routerModels={buildRouterModels([
-					"anthropic.claude-sonnet-4-5-20250929-v1:0",
-					"anthropic.claude-sonnet-4-20250514-v1:0",
-				])}
+				routerModels={routerModels}
 				organizationAllowList={baseProps.organizationAllowList}
 			/>,
+			{ queryClient },
 		)
 
-		expect(setApiConfigurationField).not.toHaveBeenCalled()
 		expect(screen.getByTestId("model-picker-button").textContent).toBe("anthropic/claude-sonnet-4")
+		expect(setApiConfigurationField).not.toHaveBeenCalled()
 	})
 
 	it("replaces a stored Zoo Pass model id that the catalog no longer lists", async () => {
