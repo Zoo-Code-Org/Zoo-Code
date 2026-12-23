@@ -105,6 +105,34 @@ it("accepts an outer archive with a prepended ZIP stub", async () => {
 	await expect(checkOfficeArchive(archive)).resolves.toBeUndefined()
 })
 
+it("counts central records that JSZip reads past a declared directory end", async () => {
+	const zip = new JSZip()
+	zip.file("payload", "A")
+	const standard = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" })
+	const centralStart = standard.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
+	const endStart = standard.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+	const record = standard.subarray(centralStart, endStart)
+	const crossingRecord = Buffer.alloc(47)
+	record.copy(crossingRecord, 0, 0, 12)
+	const embeddedEnd = Buffer.alloc(22)
+	embeddedEnd.writeUInt32LE(0x06054b50, 0)
+	embeddedEnd.writeUInt16LE(1, 8)
+	embeddedEnd.writeUInt16LE(1, 10)
+	embeddedEnd.writeUInt32LE(record.length + 12, 12)
+	embeddedEnd.writeUInt32LE(65536, 16)
+	embeddedEnd.copy(crossingRecord, 12)
+	const archive = Buffer.concat([
+		standard.subarray(0, centralStart),
+		Buffer.alloc(65536 - centralStart),
+		record,
+		crossingRecord,
+		...Array.from({ length: 2047 }, () => record),
+		Buffer.alloc(4),
+	])
+	expect(Object.keys((await JSZip.loadAsync(archive)).files)).toHaveLength(1)
+	await expect(checkOfficeArchive(archive)).rejects.toThrow("more than 2048 entries")
+})
+
 it("accepts a 32 MiB ZIP input and rejects one byte more", async () => {
 	const zip = new JSZip()
 	zip.file("payload", Buffer.alloc(1))
