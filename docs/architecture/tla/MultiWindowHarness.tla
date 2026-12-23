@@ -15,8 +15,9 @@
    Replay: real Electron Node children ignore SIGTERM. The E2E checks each
    process closes for child counts one, two, and three before cleanup returns.
    Authored after the first helper edit. Cost: about five minutes with replay.
-   Results: base passes (25 states); owner-only sabotage fails (20 states).
-   Real three-host E2E and Node process-count tests pass. Owner-only replay fails the
+   Historical results: base passed in 25 states; owner-only fault failed in 20.
+   Current results: base passes in 49 states; owner-only fault fails in 36.
+   Historical #2990: three-host E2E and Node process-count tests passed. Owner-only replay fails the
    real process assertion, with an independent test cleanup to prevent leaks.
    Review ratchet: process cleanup now runs as a Node test, without VS Code.
    The three-host test retains the storage boundary. The coordinator consumes
@@ -41,19 +42,22 @@
    The model checks its abstraction.
    Claude crash diagnosis: Chromium ring-buffer allocation fails before host C
    starts in a container with 64 MB shared memory. Expected: use temporary
-   files on Linux so all three hosts can start. Runtime allocation is outside
+   files on Linux so all four hosts can start. Runtime allocation is outside
    this ownership model (1 gap); the real three-host E2E is the replay.
    Source: Chromium base/base_switches.cc, kDisableDevShmUsage.
    Failure: a renderer crash prevents the third credential probe from running.
    Required result: all three distinct hosts complete and cleanup closes them.
-   Cost: about ten minutes for logs, review, source checks, and the replay.
+   Milestone: the three-host immediate-handoff and fresh-host workflow passed.
+   The owned-process Node test passed. The four-host reset and fresh-host check passed.
+   Cost: reused model, Node process tests and real VS Code replay.
+   Review #3095: added explicit attribution of historical evidence.
    The ownership base and sabotage run again for this change.
    CI #3095 exposed in-memory secrets in the old restart launcher.
    RestartStorage models the installed driver and its assertion-before-setup rule.
    The two-host restart, four-host storage workflow and owned-process test passed.
 *)
 CONSTANTS OnlyOwner, SkipSignalCleanup, OnceSignalHandler
-Children == {"a","b","c"}
+Children == {"a","b","c","d"}
 VARIABLES live, phase
 vars == <<live,phase>>
 Init == /\ live \in SUBSET Children /\ phase = "shutdown"

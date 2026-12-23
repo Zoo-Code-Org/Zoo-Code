@@ -1,47 +1,68 @@
 -------------------------- MODULE ProviderReset --------------------------
 EXTENDS TLC
-(***************************************************************************
-Source: ContextProxy.resetAllState and ClineProvider.resetState.
-Sink: empty active record, supporting cleanup and automatic profile restoration.
-Expected: expose early cleanup and restore from profiles left by failed cleanup.
-Failure: cleanup removes the only source before the tombstone commits.
-Failure: automatic mode or history activation revives an acknowledged empty reset.
-Failure: a context cleanup error skips the named-profile cleanup attempt.
-Store and cleanup outcomes are oracles. Explicit user selections are outside this run.
-TLC: 20 states; auto-restore, early-cleanup, skip-named and stale-eligibility faults fail at 17, 6, 7 and 21 states. Review #3096 adds caller cleanup and restore checks.
-The model does not cover MiMo migration interleavings or physical orphan erasure.
-Cost: extended the reset model and replayed cleanup failures in caller tests.
-Review ratchet #3096: covered 1, added 3, gap 1 (unknown orphan erasure).
-The candidate-read action checks eligibility again after reset acquires the fence.
-An explicitly selected empty named profile is not an empty reset record.
-Production tests cover that input distinction; parsing remains an oracle.
-***************************************************************************)
+(* Source: ContextProxy mutation and reset, ProviderSettingsManager reset and ClineProvider activation.
+   Sink: empty active record before supporting cleanup. PR #3096 owns the two host fences. *)
+(* Expected: pending supporting stores permit the empty reset commit; cleanup cannot be undone by them.
+   Started active stores retain their fence. Store outcomes are oracles. *)
+(* Cost: reuse the reset model with supporting owners and a cleared set. Base42 passes; all seven faults fail.
+   Preparation deadlines, same-window explicit restoration, bare writers and loaded credentials are gaps. *)
+(* F1 from Claude session 7de6ebea: gap. A single owner cannot model concurrent metadata and commit promises.
+   The integration regression checks that activation awaits both before releasing the cleanup fence. *)
+(* Review ratchet: added2 for supporting stores, covered1 for active-store fencing, gap1 for F1.
+   The lower integration test edits the current profile; switching into the owner belongs to #3112. *)
+(* Round2: covered1 for T1 through StoreKeepsFence; gap1 for T2 because there is no manager queue.
+   Ported regressions check the mutation commit fence and the blocked manager queue at this layer. *)
 CONSTANT Fault
-VARIABLES phase, empty, recovery, named, acknowledged, namedAttempted, candidateEligible
-vars == <<phase, empty, recovery, named, acknowledged, namedAttempted, candidateEligible>>
+VARIABLES phase, empty, recovery, named, acknowledged, namedAttempted, candidateEligible, owner, cleared
+vars == <<phase, empty, recovery, named, acknowledged, namedAttempted, candidateEligible, owner, cleared>>
 Init == /\ phase = "ready" /\ empty = FALSE /\ recovery = TRUE
         /\ named = TRUE /\ acknowledged = FALSE /\ namedAttempted = FALSE /\ candidateEligible = FALSE
-Reserve == /\ phase = "ready" /\ phase' = "reserved"
-           /\ UNCHANGED <<empty, recovery, named, acknowledged, namedAttempted, candidateEligible>>
+        /\ owner \in {"none", "write", "global", "named"} /\ cleared = {}
+Reserve == /\ phase \in {"ready", "waiting"}
+           /\ owner # "write"
+           /\ (Fault # "supportingFence" \/ owner \notin {"global", "named"})
+           /\ phase' = "reserved"
+           /\ UNCHANGED <<empty, recovery, named, acknowledged, namedAttempted, candidateEligible, owner, cleared>>
 Commit == /\ phase = "reserved" /\ phase' = "committed" /\ empty' = TRUE /\ acknowledged' = TRUE
-          /\ UNCHANGED <<recovery, named, namedAttempted, candidateEligible>>
-Cleanup == /\ phase = "committed" /\ recovery' \in {recovery, FALSE}
+          /\ UNCHANGED <<recovery, named, namedAttempted, candidateEligible, owner, cleared>>
+Cleanup == /\ phase = "committed"
+           /\ (owner \notin {"global", "named"} \/ Fault = "lateSupport")
+           /\ recovery' \in {recovery, FALSE}
+           /\ cleared' = IF recovery' THEN cleared ELSE cleared \cup {"recovery"}
            /\ phase' = IF Fault = "skipNamed" THEN "done" ELSE "named"
-           /\ UNCHANGED <<empty, named, acknowledged, namedAttempted, candidateEligible>>
+           /\ UNCHANGED <<empty, named, acknowledged, namedAttempted, candidateEligible, owner>>
 NamedCleanup == /\ phase = "named" /\ named' \in {named, FALSE}
                 /\ namedAttempted' = TRUE /\ phase' = "done"
-                /\ UNCHANGED <<empty, recovery, acknowledged, candidateEligible>>
+                /\ cleared' = IF named' THEN cleared ELSE cleared \cup {"named"}
+                /\ UNCHANGED <<empty, recovery, acknowledged, candidateEligible, owner>>
 Fail == /\ phase = "reserved" /\ phase' = "done"
-        /\ UNCHANGED <<empty, recovery, named, acknowledged, namedAttempted, candidateEligible>>
+        /\ UNCHANGED <<empty, recovery, named, acknowledged, namedAttempted, candidateEligible, owner, cleared>>
 EarlyCleanup == /\ Fault = "early" /\ phase = "reserved" /\ recovery' = FALSE /\ phase' = "done"
-                /\ UNCHANGED <<empty, named, acknowledged, namedAttempted, candidateEligible>>
+                /\ UNCHANGED <<empty, named, acknowledged, namedAttempted, candidateEligible, owner, cleared>>
 ReadCandidate == /\ ~candidateEligible /\ ~acknowledged /\ candidateEligible' = TRUE
-                 /\ UNCHANGED <<phase, empty, recovery, named, acknowledged, namedAttempted>>
+                 /\ UNCHANGED <<phase, empty, recovery, named, acknowledged, namedAttempted, owner, cleared>>
 AutoRestore == /\ phase = "done" /\ named /\ (~acknowledged \/ Fault = "autoRestore" \/ (Fault = "staleEligibility" /\ candidateEligible))
-               /\ empty' = FALSE /\ UNCHANGED <<phase, recovery, named, acknowledged, namedAttempted, candidateEligible>>
-Next == Reserve \/ Commit \/ Cleanup \/ NamedCleanup \/ Fail \/ EarlyCleanup \/ AutoRestore \/ ReadCandidate
+               /\ empty' = FALSE /\ UNCHANGED <<phase, recovery, named, acknowledged, namedAttempted, candidateEligible, owner, cleared>>
+WaitForOwner == /\ phase = "ready" /\ owner = "write" /\ phase' = "waiting"
+                /\ UNCHANGED <<empty,recovery,named,acknowledged,namedAttempted,candidateEligible,owner,cleared>>
+StoreSettles == /\ owner = "write" /\ owner' = "none"
+                /\ UNCHANGED <<phase,empty,recovery,named,acknowledged,namedAttempted,candidateEligible,cleared>>
+ExpireStore == /\ Fault = "expireStore" /\ phase = "waiting" /\ owner = "write" /\ owner' = "abandoned-write"
+               /\ UNCHANGED <<phase,empty,recovery,named,acknowledged,namedAttempted,candidateEligible,cleared>>
+StoreKeepsFence == owner \in {"write", "abandoned-write"} => ~acknowledged
+SupportingWorkAllowsReservation == (owner \in {"global", "named"}) ~>
+                            (phase \in {"reserved", "committed", "named", "done"})
+CleanupNotUndone == /\ ("recovery" \in cleared => ~recovery)
+                    /\ ("named" \in cleared => ~named)
+SupportSettles == /\ owner \in {"global", "named"}
+                  /\ recovery' = IF owner = "global" THEN TRUE ELSE recovery
+                  /\ named' = IF owner = "named" THEN TRUE ELSE named
+                  /\ owner' = "none"
+                  /\ UNCHANGED <<phase,empty,acknowledged,namedAttempted,candidateEligible,cleared>>
+Next == WaitForOwner \/ StoreSettles \/ ExpireStore \/ SupportSettles \/ Reserve \/ Commit \/ Cleanup \/
+        NamedCleanup \/ Fail \/ EarlyCleanup \/ AutoRestore \/ ReadCandidate
 RecoverySafe == ~recovery => acknowledged /\ empty
 ResetStaysEmpty == acknowledged => empty
 NamedCleanupAttempted == phase # "done" \/ ~acknowledged \/ namedAttempted
-Spec == Init /\ [][Next]_vars
+Spec == Init /\ [][Next]_vars  /\ WF_vars(Reserve) /\ WF_vars(Commit)
 =============================================================================

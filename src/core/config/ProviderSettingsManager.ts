@@ -23,6 +23,7 @@ import { buildApiHandler } from "../../api"
 import { hasManagedZooCodeSession } from "../../services/zoo-code-auth"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
+import { withProviderOperationLock } from "./providerSettingsLock"
 import { LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "./activeProviderSettings"
 
 // Type-safe model migrations mapping
@@ -711,9 +712,15 @@ export class ProviderSettingsManager {
 	 * Reset provider profiles by deleting them from secrets.
 	 */
 	public async resetAllConfigs() {
-		return await this.lock(async () => {
-			await this.context.secrets.delete(this.secretsKey)
-		})
+		await this._lock
+		return withProviderOperationLock(
+			this.context,
+			() =>
+				this.lock(async () => {
+					await this.context.secrets.delete(this.secretsKey)
+				}),
+			{ waitForStaleLock: true },
+		)
 	}
 
 	private get secretsKey() {

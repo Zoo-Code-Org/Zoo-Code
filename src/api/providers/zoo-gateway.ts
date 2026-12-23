@@ -16,6 +16,7 @@ import { ApiHandlerOptions, GetModelsOptions } from "../../shared/api"
 import { clearZooCodeToken, getZooCodeBaseUrl, resolveZooGatewaySessionToken } from "../../services/zoo-code-auth"
 import { Package } from "../../shared/package"
 import { t } from "../../i18n"
+import { ZooGatewaySessionChangedError } from "../../utils/errors"
 
 import { ApiStream } from "../transform/stream"
 import { convertToOpenAiMessages } from "../transform/openai-format"
@@ -220,17 +221,14 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 
 		const sessionToken = resolveZooGatewaySessionToken(options.zooSessionToken)
 
-		// Merge Zoo-specific enrichment headers into openAiHeaders so they flow through
-		// the parent's single OpenAI client. We avoid reassigning `this.client` (which
-		// is declared readonly on RouterProvider) and the wasted client allocation it
-		// caused. Per-request headers (task id / mode) are set in createMessage below.
+		// Use only Zoo-owned headers. Stored custom headers can belong to another host.
+		// Per-request headers (task ID and mode) are set in createMessage below.
 		super({
 			options: {
 				...options,
 				openAiHeaders: {
 					"X-Zoo-Editor": "vscode",
 					"X-Zoo-Extension-Version": Package.version,
-					...(options.openAiHeaders || {}),
 				},
 			},
 			name: service.providerId,
@@ -271,21 +269,19 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		return token
 	}
 
-	private getRequestAuth(): { requestToken: string | undefined; headers: Record<string, string> } {
+	private assertCredentialDestination(baseUrl: string, token: string | undefined): void {
+		if (token && token !== this.apiKey && new URL(baseUrl).origin !== new URL(getZooCodeBaseUrl()).origin) {
+			throw new ZooGatewaySessionChangedError("The Zoo session changed. Reload the extension before retrying.")
+		}
+	}
+
+	private getRequestAuth(): { requestToken: string; headers: Record<string, string> } {
 		const currentToken = this.ensureAuthenticated()
-		const hasCustomAuthorization = Object.keys(this.options.openAiHeaders ?? {}).some(
-			(name) => name.toLowerCase() === "authorization",
-		)
-		// A custom Gateway header owns its authorization and cannot clear the Zoo session.
-		return hasCustomAuthorization
-			? { requestToken: undefined, headers: {} }
-			: {
-					requestToken: currentToken,
-					headers:
-						this.service !== ZOO_GATEWAY_SERVICE || this.apiKey !== currentToken
-							? { Authorization: `Bearer ${currentToken}` }
-							: {},
-				}
+		this.assertCredentialDestination(this.client.baseURL, currentToken)
+		return {
+			requestToken: currentToken,
+			headers: { Authorization: `Bearer ${currentToken}` },
+		}
 	}
 
 	override async *createMessage(

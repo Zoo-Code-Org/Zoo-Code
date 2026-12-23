@@ -35,6 +35,7 @@ import * as vscode from "vscode"
 
 import { providerIdentifiers, zooPassDefaultModelId } from "@roo-code/types"
 
+import * as zooAuth from "../../../services/zoo-code-auth"
 import { clearZooCodeToken } from "../../../services/zoo-code-auth"
 import { clearAllMocks } from "../../../test-utils/reset"
 import { collectStream, sseResponse } from "../../../test-utils/stream"
@@ -176,6 +177,21 @@ describe("ZooPassHandler", () => {
 			"/api/gateway/v1",
 		)
 	})
+
+	it.each([ZooGatewayHandler, ZooPassHandler])(
+		"requires reload for a live %s in the previous managed environment",
+		async (Handler) => {
+			getZooGatewayModels.mockResolvedValue({})
+			const base = vi.spyOn(zooAuth, "getZooCodeBaseUrl")
+			const handler = new Handler({ zooSessionToken: "old-session" })
+			const fetch = vi.spyOn(globalThis, "fetch")
+			base.mockReturnValue("https://next-zoo.example")
+			resolveSession.mockReturnValue("new-session")
+			await expect(collectStream(handler.createMessage("prompt", []))).rejects.toThrow("The Zoo session changed")
+			await expect(handler.completePrompt("prompt")).rejects.toThrow("The Zoo session changed")
+			expect(fetch).not.toHaveBeenCalled()
+		},
+	)
 
 	it("keeps the configured Pass model for a single completion when absent from the catalog", async () => {
 		const configured = "vendor/configured"

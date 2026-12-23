@@ -5,10 +5,21 @@
 \* CodeRabbit 4990981744 adds the error after the first stream chunk.
 \* Sources are SecretStorage, profile saves, and stream position.
 \* Sinks are getRequestAuth, clearZooCodeToken, and Task retry decisions.
-\* Fixed run: 104 states. All five fault configs fail as expected.
+\* Earlier fixed run: 104 states. All five fault configs fail as expected.
 \* TLC cost: about 3 seconds. The model found no issue beyond the review.
 \* Review ratchet: four added behaviors. The older-writer downgrade is outside this model.
 \* The clear action is atomic here. SecretStorage uses separate read and write operations.
+\* #3096 managed connection: expect profile URL/header overrides and active-store gating to fail.
+\* Source: Zoo auth cache and legacy inputs. Sinks: Gateway/Pass requests and catalogs.
+\* The new decision reads no profile store. Parsing and network results are oracles.
+\* One input models storage failure; connection resolution must not depend on it.
+\* Earlier managed run: 5288 states; all nine fault configs failed. Gate cost: about 30 seconds.
+\* No new model variable is added. The model found no new issue beyond the expected faults.
+\* Managed ratchet: 4 added rules, 0 covered, 0 gaps; baseline tests replay old routing and writes.
+\* Tests cover the real auth service, handlers, catalog fetcher and callback. Network calls are mocked.
+\* Rebase on #3000: the schema drops stored URLs. Legacy token fallback retains the upstream contract.
+\* Superseded 1 legacy-origin rule and its fault. Managed endpoint, session and header rules remain.
+\* Expected: base and remaining faults pass their gates. No new state variable.
 CONSTANT fault
 VARIABLES stored, cached, profile, pending, sent, retry
 
@@ -61,7 +72,34 @@ DiscoverPass(activeProvider) ==
        sent' = <<"passCatalog", <<activeProvider, fallback>>>>
     /\ UNCHANGED <<stored, cached, profile, pending, retry>>
 
-Next == (\E activeProvider \in {"gateway", "pass"} : DiscoverPass(activeProvider))
+ManagedToken(cache, legacy) ==
+    IF cache = "managed" THEN "new"
+    ELSE IF cache = "signed-out" \/ ~legacy THEN "none"
+    ELSE "old"
+
+ObserveConnection(provider, cache, origin, legacy, headers, storage) ==
+    /\ (provider = "gateway" \/ origin \in {"none", "same"})
+    /\ LET token == IF fault = "storageGate" /\ storage # "available" THEN "none"
+                     ELSE ManagedToken(cache, legacy)
+            destination == IF fault = "profileEndpoint" /\ origin = "foreign" THEN "foreign"
+                           ELSE IF provider = "gateway" THEN "managed-gateway" ELSE "managed-pass"
+            forwarded == IF fault = "managedHeaders" /\ headers THEN "custom" ELSE "generated"
+       IN sent' = <<"connection", <<provider, cache, origin, legacy, headers, storage>>,
+                    <<destination, token, forwarded>>>>
+    /\ UNCHANGED <<stored, cached, profile, pending, retry>>
+
+ManagedConnection == sent[1] = "connection" =>
+    /\ sent[3][1] = (IF sent[2][1] = "gateway" THEN "managed-gateway" ELSE "managed-pass")
+    /\ sent[3][2] = (IF sent[2][2] = "managed" THEN "new"
+                      ELSE IF sent[2][2] = "signed-out" \/ ~sent[2][4] THEN "none"
+                      ELSE "old")
+    /\ sent[3][3] = "generated"
+
+Next == (\E provider \in {"gateway", "pass"}, cache \in {"managed", "unset", "signed-out"},
+              origin \in {"none", "same", "foreign", "invalid"}, legacy, headers \in BOOLEAN,
+              storage \in {"available", "unavailable", "failed"} :
+              ObserveConnection(provider, cache, origin, legacy, headers, storage))
+        \/ (\E activeProvider \in {"gateway", "pass"} : DiscoverPass(activeProvider))
         \/ Rotate \/ Reload \/ Send \/ FinishClear \/ SaveStaleProfile
         \/ (\E position \in {"before", "after"}, kind \in {"subscription", "transient"} :
              StreamError(position, kind))

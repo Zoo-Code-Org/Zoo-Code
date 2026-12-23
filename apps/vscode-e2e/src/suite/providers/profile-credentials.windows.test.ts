@@ -4,7 +4,7 @@ import { runProviderCredentialWindows } from "../../multi-window/providerCredent
 
 suite("Provider credentials across VS Code windows", function () {
 	this.timeout(120_000)
-	test("keeps endpoint and key pairs intact across live windows and a fresh host", async () => {
+	test("keeps endpoint and key pairs intact across windows and reset with a fresh host", async () => {
 		const extension = vscode.extensions.getExtension("ZooCodeOrganization.zoo-code")
 		assert.ok(extension)
 		const version: unknown = extension.packageJSON.version
