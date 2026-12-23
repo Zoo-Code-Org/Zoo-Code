@@ -27,16 +27,18 @@ describe("RooIgnoreController command directory", () => {
 		let controller: RooIgnoreController | undefined
 		try {
 			const privateDirectory = path.join(root, "private")
-			await fs.mkdir(privateDirectory)
+			const innerDirectory = path.join(privateDirectory, "inner")
+			await fs.mkdir(innerDirectory, { recursive: true })
 			await fs.writeFile(path.join(root, ".rooignore"), "private/**\n")
 			await fs.writeFile(path.join(privateDirectory, "notes.txt"), "secret")
-			await fs.symlink(privateDirectory, path.join(root, "alias"), "junction")
+			const alias = path.join(root, "alias")
+			await fs.symlink(innerDirectory, alias, "junction")
 			controller = new RooIgnoreController(root)
 			await controller.initialize()
 
-			const physicalDirectory = await fs.realpath(path.join(root, "alias"))
-			expect(controller.validateCommand("cat notes.txt", physicalDirectory)).toBe("notes.txt")
-			expect(controller.validateCommand("cat notes.txt")).toBeUndefined()
+			const physicalDirectory = await fs.realpath(alias)
+			expect(controller.validateCommand("cat ../notes.txt", physicalDirectory)).toBe("../notes.txt")
+			expect(controller.validateCommand("cat ../notes.txt", alias)).toBeUndefined()
 		} finally {
 			controller?.dispose()
 			await fs.rm(root, { recursive: true, force: true })
