@@ -25,6 +25,7 @@ import { logger } from "../../utils/logging"
 import { supportPrompt } from "../../shared/support-prompt"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
 import {
+	LEGACY_PROVIDER_PROFILES_SECRET_KEY,
 	ACTIVE_PROVIDER_SECRET_KEY,
 	isActiveProviderKey,
 	loadActiveProviderSettings,
@@ -895,6 +896,7 @@ export class ContextProxy {
 	public resetAllState() {
 		return this.providerSettingsLock.runExclusive(async () => {
 			await this.originalContext.secrets.delete(ACTIVE_PROVIDER_SECRET_KEY)
+			await this.originalContext.secrets.delete(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
 			// Clear in-memory caches
 			this.stateCache = {}
 			this.secretCache = {}
