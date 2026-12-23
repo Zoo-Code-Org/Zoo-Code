@@ -742,7 +742,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				resumeTask: (taskId) => this.api.resumeTask(taskId),
 				startNewTask: async ({ text, images }) => {
 					// Same start as the chat box, so the task keeps the usual mistake and repetition limits.
-					await this.provider.evictCurrentTask()
 					const task = await this.provider.createTask(text, images, undefined, {
 						segments: userSegments(text ?? ""),
 					})

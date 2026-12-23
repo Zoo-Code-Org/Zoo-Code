@@ -835,7 +835,8 @@ describe("ZooRemoteControlBridge", () => {
 		expect(api.cancelCurrentTask).toHaveBeenCalled()
 		expect(api.resumeTask).toHaveBeenCalledWith("task-1")
 		// The chat box's start: no relaxed mistake or repetition limits, and the chat view resets.
-		expect(provider.evictCurrentTask).toHaveBeenCalledTimes(1)
+		// createTask closes the current task itself, once it knows the new one is allowed.
+		expect(provider.evictCurrentTask).not.toHaveBeenCalled()
 		expect(provider.createTask).toHaveBeenCalledWith("new work", undefined, undefined, {
 			segments: userSegments("new work"),
 		})
