@@ -1241,6 +1241,64 @@ describe("executeRemoteCommand", () => {
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "failed", errorCode: "no_pending_ask" })
 	})
 
+	it("repeats a cancel's failure instead of stopping the task that was reopened since", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: false, status: 0 })
+		const cancelCurrentTask = vi.fn().mockRejectedValue(new Error("history write failed"))
+		const delivery = {
+			command: { commandId: "stop", type: "cancel_task" as const, taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => liveTask(), cancelCurrentTask }),
+			handledCommands: new Map() as ZooRemoteHandledCommands,
+		}
+
+		await executeRemoteCommand(delivery)
+		await executeRemoteCommand(delivery)
+
+		expect(cancelCurrentTask).toHaveBeenCalledTimes(1)
+		const failed = {
+			commandId: "stop",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "history write failed",
+		}
+		expect(ackCommand.mock.calls).toEqual([[failed], [failed]])
+	})
+
+	it("repeats that only the mode switch failed when a message with one is delivered again", async () => {
+		let sessionOn = true
+		const task = liveTask()
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const handleModeSwitch = vi.fn(async (_mode: string, _open: string | undefined, beforeApply: () => void) => {
+			beforeApply()
+			sessionOn = false
+			throw new Error("profile write failed")
+		})
+		const delivery = {
+			command: {
+				commandId: "msg",
+				type: "message" as const,
+				taskId: "t1",
+				payload: { text: "hi", mode: "code" },
+			},
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ isLifecycleCurrent: () => sessionOn, getCurrentTask: () => task, handleModeSwitch }),
+			handledCommands: new Map() as ZooRemoteHandledCommands,
+		}
+
+		await executeRemoteCommand(delivery)
+		expect(ackCommand).not.toHaveBeenCalled()
+		sessionOn = true
+		await executeRemoteCommand(delivery)
+
+		expect(task.submitMessage).toHaveBeenCalledTimes(1)
+		expect(handleModeSwitch).toHaveBeenCalledTimes(1)
+		expect(ackCommand.mock.calls).toEqual([
+			[{ commandId: "msg", status: "failed", errorCode: "mode_switch_failed" }],
+		])
+	})
+
 	it("releases a failed commandId so redelivery can retry", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		const startNewTask = vi.fn().mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce(undefined)
