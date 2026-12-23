@@ -1,11 +1,18 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { executeRemoteCommand } from "../executeRemoteCommand.js"
+import { executeRemoteCommand as executeWithHandledCommands } from "../executeRemoteCommand.js"
 import type {
 	ZooRemoteCommandHost,
 	ZooRemoteCommandHostTask,
 	ZooRemoteHandledCommands,
 } from "../executeRemoteCommand.js"
+
+type ExecuteOptions = Parameters<typeof executeWithHandledCommands>[0]
+
+/** Runs one delivery. Tests of redelivery pass the map that the deliveries share. */
+function executeRemoteCommand(options: Omit<ExecuteOptions, "handledCommands"> & Partial<ExecuteOptions>) {
+	return executeWithHandledCommands({ handledCommands: new Map(), ...options })
+}
 
 function liveTask(overrides: Partial<ZooRemoteCommandHostTask> = {}): ZooRemoteCommandHostTask {
 	return {
@@ -851,6 +858,50 @@ describe("executeRemoteCommand", () => {
 			],
 		])("changes nothing when %s", async (_name, change, results) => {
 			expect(await run(change)).toEqual({ writes: 0, results })
+		})
+	})
+
+	describe.each([
+		{ type: "switch_mode" as const, payload: { mode: "code" } },
+		{ type: "switch_model" as const, payload: { modelId: "m1" } },
+	])("$type that is delivered again while another shared task is open", (command) => {
+		const failed = expect.objectContaining({ commandId: "c", status: "failed", errorCode: "execution_failed" })
+
+		it.each([
+			["failed after its first write", true, false, [[failed], [failed]]],
+			["failed after its first write and after the session ended", true, true, [[failed]]],
+			["landed after the session ended", false, true, [[{ commandId: "c", status: "acked" }]]],
+		])("repeats the first result when that one %s", async (_name, fails, ends, acks) => {
+			let open = "t1"
+			let sessionOn = true
+			const written: string[] = []
+			const apply = async (_value: string, _openTaskId: string | undefined, beforeApply: () => void) => {
+				beforeApply()
+				written.push(open)
+				if (ends) sessionOn = false
+				if (fails) throw new Error("profile write failed")
+			}
+			const ackCommand = vi.fn().mockResolvedValue({ ok: false, status: 0 })
+			const delivery = {
+				command: { commandId: "c", ...command },
+				epoch: 1,
+				client: { ackCommand },
+				handledCommands: new Map() as ZooRemoteHandledCommands,
+				host: makeHost({
+					isLifecycleCurrent: () => sessionOn,
+					getCurrentTask: () => liveTask({ taskId: open }),
+					handleModeSwitch: apply,
+					switchModel: apply,
+				}),
+			}
+
+			await executeRemoteCommand(delivery)
+			open = "t2"
+			sessionOn = true
+			await executeRemoteCommand(delivery)
+
+			expect(written).toEqual(["t1"])
+			expect(ackCommand.mock.calls).toEqual(acks)
 		})
 	})
 
