@@ -21,7 +21,7 @@ export class ZooRemoteServerWait {
 	private pausedUntil = 0
 	private retryAt = 0
 	private failures = 0
-	/** Counts recorded failures, so an answer to a request sent before the latest one is recognised as old. */
+	/** Counts the failures that started a wait, so an answer to a request sent before the latest one is recognised as old. */
 	private failureCount = 0
 	/** Why requests are waiting, so entering and leaving the wait is logged once each. */
 	private reason: string | undefined
@@ -58,7 +58,6 @@ export class ZooRemoteServerWait {
 			if ((result.sentAfterFailure ?? this.failureCount) === this.failureCount) this.succeed()
 			return "success"
 		}
-		this.failureCount += 1
 		if (kind === "unavailable") {
 			this.pause(String(result.status), UNAVAILABLE_WAIT_MS)
 			return "paused"
@@ -71,6 +70,7 @@ export class ZooRemoteServerWait {
 		}
 		if (!isRemoteRetryableStatus(result.status)) return "drop"
 		// Network errors, timeouts, rate limits and server errors wait 1s, 2s, 4s, … up to a minute.
+		this.failureCount += 1
 		this.failures += 1
 		const delay = Math.min(RETRY_BASE_MS * 2 ** (this.failures - 1), RETRY_MAX_MS)
 		this.retryAt = this.now() + delay
@@ -80,8 +80,10 @@ export class ZooRemoteServerWait {
 	}
 
 	private pause(reason: string, ms: number): void {
+		this.failureCount += 1
 		this.available = false
-		this.pausedUntil = this.now() + ms
+		// Requests overlap: a shorter pause must not end a longer one early.
+		this.pausedUntil = Math.max(this.pausedUntil, this.now() + ms)
 		this.noteWait(reason, ms)
 	}
 

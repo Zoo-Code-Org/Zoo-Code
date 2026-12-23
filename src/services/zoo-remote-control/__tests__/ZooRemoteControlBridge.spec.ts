@@ -132,7 +132,7 @@ describe("ZooRemoteControlBridge", () => {
 				provider: provider as never,
 				context: { extensionMode } as never,
 			})
-			results.push(await (bridge as unknown as { client: ZooRemoteControlClient }).client.postPresence(presence))
+			results.push(await bridge["client"].postPresence(presence))
 			bridge.dispose()
 		}
 		vi.unstubAllGlobals()
@@ -1977,9 +1977,9 @@ describe("ZooRemoteControlBridge", () => {
 	})
 
 	it.each([
-		["the shared task's own model", "task-1", "model-of-task"],
-		["the selected model while another task is open", "task-2", "model-of-profile"],
-	])("tells the dashboard %s", async (_name, open, expected) => {
+		["the shared task's own model and mode", "task-1", "model-of-task", "architect"],
+		["the selected model and mode while another task is open", "task-2", "model-of-profile", "code"],
+	])("tells the dashboard %s", async (_name, open, modelId, mode) => {
 		useLiveTask({ taskId: "task-1" })
 		const bridge = await activateEligibleBridge()
 		Object.assign(provider, {
@@ -1989,12 +1989,15 @@ describe("ZooRemoteControlBridge", () => {
 				apiConfiguration: { zooGatewayModelId: "model-of-profile" },
 			})),
 		})
-		Object.assign(useLiveTask({ taskId: open }), { apiConfiguration: { zooGatewayModelId: "model-of-task" } })
+		Object.assign(useLiveTask({ taskId: open }), {
+			apiConfiguration: { zooGatewayModelId: "model-of-task" },
+			taskMode: "architect",
+		})
 		client.postPresence.mockClear()
 		provider.emit(RooCodeEventName.ModeChanged, "code")
 		await vi.advanceTimersByTimeAsync(0)
 
-		expect(client.postPresence.mock.calls.map(([body]) => body.modelId)).toEqual([expected])
+		expect(client.postPresence).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ modelId, mode }))
 		bridge.dispose()
 	})
 
@@ -2062,6 +2065,43 @@ describe("ZooRemoteControlBridge", () => {
 			expect(sentEvents().map((event) => event.message?.ts ?? event.type)).toEqual([42, "task_active", 50])
 			expect(sentEvents()[0].message).toMatchObject({ ts: 42, isAnswered: true })
 			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+			bridge.dispose()
+		})
+
+		it("keeps events queued when a pause starts while a snapshot is on its way", async () => {
+			const task = useLiveTask()
+			const bridge = await activateEligibleBridge()
+			let finish!: (result: { ok: boolean; status: number }) => void
+			client.postSnapshot.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			task.clineMessages = [...task.clineMessages]
+			await vi.advanceTimersByTimeAsync(100)
+			client.postPresence.mockResolvedValueOnce({ ok: false, status: 404 })
+			await vi.advanceTimersByTimeAsync(15_000)
+
+			finish({ ok: true, status: 200 })
+			await vi.advanceTimersByTimeAsync(55_000)
+			expect(client.postEvents).not.toHaveBeenCalled()
+			await vi.advanceTimersByTimeAsync(6_000)
+			expect(sentEvents().map((event) => event.type)).toEqual(["task_idle"])
+			bridge.dispose()
+		})
+
+		it("keeps the remaining batches queued, in order, when a pause starts between two uploads", async () => {
+			const bridge = await activateEligibleBridge()
+			let finish!: (result: { ok: boolean; status: number }) => void
+			client.postEvents.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+			for (let ts = 0; ts < 60; ts += 1) emitMessage(ts, "x".repeat(80_000))
+			await vi.advanceTimersByTimeAsync(100)
+			client.postPresence.mockResolvedValueOnce({ ok: false, status: 402 })
+			await vi.advanceTimersByTimeAsync(15_000)
+
+			finish({ ok: true, status: 200 })
+			await vi.advanceTimersByTimeAsync(25_000)
+			expect(client.postEvents).toHaveBeenCalledTimes(1)
+			await vi.advanceTimersByTimeAsync(6_000)
+			expect(client.postEvents).toHaveBeenCalledTimes(2)
+			expect(sentEvents().map((event) => event.message?.ts)).toEqual(Array.from({ length: 60 }, (_, ts) => ts))
 			bridge.dispose()
 		})
 

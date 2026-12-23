@@ -144,6 +144,26 @@ describe("ZooRemoteServerWait", () => {
 		expect(wait.canCall()).toBe(true)
 	})
 
+	it.each([
+		[404, 402],
+		[402, 404],
+	])("keeps the longer pause when a %s and then a %s arrive a second apart", (first, second) => {
+		const { wait, advance } = setup()
+		wait.record({ ok: false, status: first })
+		advance(1_000)
+		wait.record({ ok: false, status: second })
+		expect(waitLength(wait, advance)).toBe(first === 404 ? 59_000 : 60_000)
+	})
+
+	it("ends the wait on a success even when a rejected request was answered meanwhile", async () => {
+		const { wait } = setup()
+		wait.record({ ok: false, status: 404 })
+		const recovery = wait.track(async () => ({ ok: true, status: 200 }))
+		expect(wait.record({ ok: false, status: 400 })).toBe("drop")
+		wait.record(await recovery)
+		expect(wait.canCall()).toBe(true)
+	})
+
 	it.each([401, 403])("refuses status %s without waiting", (status) => {
 		const { wait, logs } = setup()
 		expect(wait.record({ ok: false, status })).toBe("refused")

@@ -149,7 +149,8 @@ export async function executeRemoteCommand(options: {
 	epoch: number
 	client: Pick<ZooRemoteControlClient, "ackCommand">
 	host: ZooRemoteCommandHost
-	handledCommands?: ZooRemoteHandledCommands
+	/** Share one map between all deliveries. Without it a redelivery would run the command again. */
+	handledCommands: ZooRemoteHandledCommands
 }): Promise<void> {
 	const { command, epoch, host, handledCommands } = options
 
@@ -157,7 +158,7 @@ export async function executeRemoteCommand(options: {
 		return
 	}
 
-	const earlier = handledCommands?.get(command.commandId)
+	const earlier = handledCommands.get(command.commandId)
 	if (earlier) {
 		// A duplicate waits for the first delivery and repeats its result, without applying it again.
 		const ack = await earlier
@@ -175,14 +176,14 @@ export async function executeRemoteCommand(options: {
 		},
 	}
 	let settle!: (ack: ZooRemoteCommandAck | undefined) => void
-	handledCommands?.set(
+	handledCommands.set(
 		command.commandId,
 		new Promise((resolve) => {
 			settle = resolve
 		}),
 	)
 	let applied = false
-	/** Set once a start or resume begins to close the open task: a second try could close another one. */
+	/** Set once the host begins to change or close the open task: a second try could reach another one. */
 	let claimed = false
 	/** What a redelivery repeats when the action landed but no ack was sent, because the session had ended. */
 	let unsentAck: ZooRemoteCommandAck = { commandId: command.commandId, status: "acked" }
@@ -192,6 +193,11 @@ export async function executeRemoteCommand(options: {
 			throw new CommandRefusedError("not_eligible", "The remote session ended")
 		}
 	}
+	const claim = () => {
+		claimed = true
+		// A follow-up's mode switch comes after its message, which already set what to repeat.
+		if (!applied) unsentAck = { commandId: command.commandId, status: "failed", errorCode: "execution_failed" }
+	}
 	const beforeApplyTo = (openTaskId: string | undefined) => () => {
 		assertSessionOn()
 		if (host.getCurrentTask()?.taskId !== openTaskId) {
@@ -200,6 +206,7 @@ export async function executeRemoteCommand(options: {
 		if (currentTaskIsPrivate(host)) {
 			throw new CommandRefusedError("task_not_consented", "The open task is no longer shared")
 		}
+		claim()
 	}
 	const beforeReplace = () => {
 		assertSessionOn()
@@ -209,8 +216,7 @@ export async function executeRemoteCommand(options: {
 		if (command.type === "resume_task" && command.taskId && !host.isTaskConsented(command.taskId)) {
 			throw new CommandRefusedError("task_not_consented", "The task to resume is no longer shared")
 		}
-		claimed = true
-		unsentAck = { commandId: command.commandId, status: "failed", errorCode: "execution_failed" }
+		claim()
 	}
 
 	try {
@@ -340,6 +346,7 @@ export async function executeRemoteCommand(options: {
 					const openTaskId = host.getCurrentTask()?.taskId
 					await host.switchModel(modelId, openTaskId, beforeApplyTo(openTaskId))
 					applied = true
+					unsentAck = { commandId: command.commandId, status: "acked" }
 					break
 				}
 				case "cancel_task": {
@@ -409,6 +416,7 @@ export async function executeRemoteCommand(options: {
 					const openTaskId = host.getCurrentTask()?.taskId
 					await host.handleModeSwitch(mode, openTaskId, beforeApplyTo(openTaskId))
 					applied = true
+					unsentAck = { commandId: command.commandId, status: "acked" }
 					break
 				}
 				case "end_remote_session":
@@ -448,9 +456,9 @@ export async function executeRemoteCommand(options: {
 	} finally {
 		const keep = applied || claimed
 		if (!keep) {
-			handledCommands?.delete(command.commandId)
+			handledCommands.delete(command.commandId)
 		}
 		// A session that ended meanwhile sent no ack, but the action landed: a redelivery must not repeat it.
-		settle?.(keep ? (lastAck ?? unsentAck) : undefined)
+		settle(keep ? (lastAck ?? unsentAck) : undefined)
 	}
 }

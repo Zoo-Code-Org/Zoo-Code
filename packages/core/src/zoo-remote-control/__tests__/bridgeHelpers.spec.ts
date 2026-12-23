@@ -6,6 +6,7 @@ import {
 	isRemoteAuthBlockedStatus,
 	isRemoteNotFoundStatus,
 	partialFlushDecision,
+	readTaskMode,
 	remoteMessageKey,
 	requeueRemoteEventsKeepingNewest,
 	resolveRemoteMessageAction,
@@ -167,6 +168,17 @@ describe("bridgeHelpers", () => {
 		expect(chunkRemoteEvents([event, other], 2 * size + 3)).toEqual([[event, other]])
 		expect(chunkRemoteEvents([event, other], 2 * size + 2)).toEqual([[event], [other]])
 		expect(chunkRemoteEvents([event, other, third], 2 * size + 3)).toEqual([[event, other], [third]])
+	})
+
+	it("reads no mode from a task that is still loading it", () => {
+		const loading = {
+			get taskMode(): string {
+				throw new Error("Task mode accessed before initialization")
+			},
+		}
+		expect(readTaskMode(loading)).toBeUndefined()
+		expect(readTaskMode(undefined)).toBeUndefined()
+		expect(readTaskMode({ taskMode: "ask" })).toBe("ask")
 	})
 
 	it("normalizes instance ids", () => {

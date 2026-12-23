@@ -11,6 +11,7 @@ import {
 	partialFlushDecision,
 	projectClineMessageForRemote,
 	projectClineMessagesForSnapshot,
+	readTaskMode,
 	remoteMessageKey,
 	requeueRemoteEventsKeepingNewest,
 	resolveRemoteMessageAction,
@@ -588,13 +589,14 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}> {
 		try {
 			const state = await this.provider.getState()
-			// A shared task can run on another profile than the selected one, and the chat box shows the task's.
+			// A shared task can run on another profile and mode than the selected ones, and the chat box shows the task's.
 			const task = this.provider.getCurrentTask()
-			const configuration =
-				(this.acceptsTaskContent(task?.taskId) && task?.apiConfiguration) || state.apiConfiguration
+			const shared = this.acceptsTaskContent(task?.taskId) ? task : undefined
+			const configuration = shared?.apiConfiguration ?? state.apiConfiguration
+			const mode = readTaskMode(shared) ?? state.mode
 			const fits = (slug: string | undefined) => slug !== undefined && slug.length <= PRESENCE_LIMITS.slug
 			return {
-				mode: fits(state.mode) ? state.mode : undefined,
+				mode: fits(mode) ? mode : undefined,
 				modes: getAllModes(state.customModes)
 					.filter((mode) => fits(mode.slug))
 					.slice(0, PRESENCE_LIMITS.modes)
@@ -636,20 +638,13 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (!Array.isArray(messages) || messages.length === 0 || messages === this.mirroredMessages) return true
 		if (task.taskId !== this.announcedTaskId) void this.publishPresence(true)
 
-		let mode: string | undefined
-		try {
-			mode = task.taskMode
-		} catch {
-			mode = undefined
-		}
-
 		const epoch = this.lifecycleEpoch
 		const { taskId } = task
 		this.flushPendingPartials()
 		const lastCoveredSeq = this.eventSeq
 		const snapshot = projectClineMessagesForSnapshot(messages)
 		this.mirroredMessages = messages
-		const body = { instanceId: this.instanceId, taskId, messages: snapshot, mode }
+		const body = { instanceId: this.instanceId, taskId, messages: snapshot, mode: readTaskMode(task) }
 		const result = await this.serverWait.track(() => this.client.postSnapshot(body))
 		if (!this.isLifecycleCurrent(epoch)) return false
 
@@ -698,22 +693,25 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		for (let index = 0; index < chunks.length; index += 1) {
 			const batch = chunks[index]
 			if (!this.evaluateEligible()) return
-			const result = await this.serverWait.track(() => this.client.postEvents(this.instanceId, batch))
-			if (!this.isLifecycleCurrent(epoch)) return
+			// An overlapping presence can start a wait at any point; the batch then stays queued.
+			if (this.canCallServer()) {
+				const result = await this.serverWait.track(() => this.client.postEvents(this.instanceId, batch))
+				if (!this.isLifecycleCurrent(epoch)) return
 
-			const outcome = await this.applyHttpResult(result)
-			if (outcome === "success") continue
-			if (outcome === "drop") {
-				// The server will reject this batch every time. Retrying it would block every later event.
-				this.log(`[ZooRemoteControl] dropped ${batch.length} events rejected with ${result.status}`)
-				continue
+				const outcome = await this.applyHttpResult(result)
+				if (outcome === "success") continue
+				if (outcome === "drop") {
+					// The server will reject this batch every time. Retrying it would block every later event.
+					this.log(`[ZooRemoteControl] dropped ${batch.length} events rejected with ${result.status}`)
+					continue
+				}
+				if (classifyRemoteControlHttpResult(result) === "unavailable") {
+					// Drop events while the public endpoint is not available yet; the snapshot after recovery covers them.
+					this.mirroredMessages = undefined
+					return
+				}
+				if (!this.isLifecycleCurrent(epoch)) return
 			}
-			if (classifyRemoteControlHttpResult(result) === "unavailable") {
-				// Drop events while the public endpoint is not available yet; the snapshot after recovery covers them.
-				this.mirroredMessages = undefined
-				return
-			}
-			if (!this.isLifecycleCurrent(epoch)) return
 			// Keep the unsent batches ahead of anything enqueued during the await; cap from the
 			// tail so the newest events survive under pressure.
 			const waiting = chunks.slice(index).flat()
