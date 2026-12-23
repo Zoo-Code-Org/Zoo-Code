@@ -1262,6 +1262,27 @@ describe("CustomModesManager", () => {
 			expect(fs.stat).toHaveBeenCalled()
 		})
 
+		it.skipIf(process.platform !== "win32")("rejects rules on another Windows drive", async () => {
+			vi.mocked(fs.realpath).mockImplementation(async (target) => {
+				if (target === mockWorkspacePath) return "C:\\workspace"
+				if (target === rulesDir) return "D:\\outside\\rules-test-mode"
+				return String(target)
+			})
+			vi.mocked(fs.readFile).mockImplementation(async (target) =>
+				target === mockSettingsPath
+					? yaml.stringify({ customModes: [] })
+					: yaml.stringify({
+							customModes: [
+								{ slug: "test-mode", name: "Test Mode", roleDefinition: "Test Role", groups: ["read"] },
+							],
+						}),
+			)
+
+			const result = await manager.exportModeWithRules("test-mode")
+			expect(result).toMatchObject({ success: false, error: "Project mode rules are outside the workspace" })
+			expect(fs.readdir).not.toHaveBeenCalled()
+		})
+
 		it.each(["realpath", "readFile"])("fails export when a rule disappears during %s", async (step) => {
 			const listedFile = path.join(canonicalWorkspace, "rules-test-mode", "rule.md")
 			vi.mocked(fs.realpath).mockImplementation(async (target) => {
@@ -1362,7 +1383,13 @@ describe("CustomModesManager", () => {
 				if (target === mockRoomodes) {
 					return yaml.stringify({
 						customModes: [
-							{ slug: "valid-mode", name: "Valid Mode", roleDefinition: "Valid Role", groups: ["read"] },
+							{
+								slug: "valid-mode",
+								name: "Valid Mode",
+								roleDefinition: "Valid Role",
+								groups: ["read"],
+								source: "global",
+							},
 							{ slug: "invalid-mode", name: "Invalid Mode", roleDefinition: 3, groups: ["read"] },
 						],
 					})
@@ -1375,6 +1402,7 @@ describe("CustomModesManager", () => {
 
 			expect(result.success).toBe(allowed)
 			if (!allowed) expect(result.error).toBe("Mode not found")
+			if (allowed) expect(fs.realpath).toHaveBeenCalledWith(mockWorkspacePath)
 		})
 
 		it("does not export rules through a real link outside the workspace", async () => {
