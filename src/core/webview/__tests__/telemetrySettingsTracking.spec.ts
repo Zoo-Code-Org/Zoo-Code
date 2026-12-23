@@ -50,7 +50,7 @@ describe("Telemetry Settings Tracking", () => {
 			expect(mockTelemetryService.updateTelemetryState).toHaveBeenCalledWith(false)
 		})
 
-		it("should fire an opt-out event when going from unset to disabled (explicit Decline)", () => {
+		it("should not fire an event when going from unset to disabled (explicit Decline)", () => {
 			const previousSetting = "unset" as TelemetrySetting
 			const newSetting = "disabled" as TelemetrySetting
 
@@ -63,9 +63,9 @@ describe("Telemetry Settings Tracking", () => {
 
 			TelemetryService.instance.updateTelemetryState(isOptedIn)
 
-			// "unset" is opted in under the disclosed opt-out default, so unset -> disabled
-			// is a genuine opt-out transition.
-			expect(mockTelemetryService.captureTelemetrySettingsChanged).toHaveBeenCalledWith("unset", "disabled")
+			// "unset" is opted out under the opt-in default, so unset -> disabled records no
+			// transition: telemetry was already off, and Decline just keeps it off.
+			expect(mockTelemetryService.captureTelemetrySettingsChanged).not.toHaveBeenCalled()
 			expect(mockTelemetryService.updateTelemetryState).toHaveBeenCalledWith(false)
 		})
 	})
@@ -117,38 +117,37 @@ describe("Telemetry Settings Tracking", () => {
 			expect(mockTelemetryService.updateTelemetryState).toHaveBeenCalledWith(true)
 		})
 
-		it("should not fire an event when going from unset to enabled (already opted in by default)", () => {
+		it("should fire an opt-in event when going from unset to enabled (explicit Accept)", () => {
 			const previousSetting = "unset" as TelemetrySetting
 			const newSetting = "enabled" as TelemetrySetting
 
 			const isOptedIn = isTelemetryOptedIn(newSetting)
 			const wasPreviouslyOptedIn = isTelemetryOptedIn(previousSetting)
 
-			if (wasPreviouslyOptedIn && !isOptedIn && TelemetryService.hasInstance()) {
-				TelemetryService.instance.captureTelemetrySettingsChanged(previousSetting, newSetting)
-			}
-
+			// Update the telemetry state first
 			TelemetryService.instance.updateTelemetryState(isOptedIn)
 
 			if (!wasPreviouslyOptedIn && isOptedIn && TelemetryService.hasInstance()) {
 				TelemetryService.instance.captureTelemetrySettingsChanged(previousSetting, newSetting)
 			}
 
-			// "unset" is already opted in under the disclosed opt-out default, so explicit
-			// Accept (unset -> enabled) is a no-op transition, not a new opt-in.
-			expect(mockTelemetryService.captureTelemetrySettingsChanged).not.toHaveBeenCalled()
+			// "unset" is opted out under the opt-in default, so explicit Accept (unset ->
+			// enabled) is a genuine opt-in transition, and the event fires after enabling.
 			expect(mockTelemetryService.updateTelemetryState).toHaveBeenCalledWith(true)
+			expect(mockTelemetryService.captureTelemetrySettingsChanged).toHaveBeenCalledWith("unset", "enabled")
+			expect(mockTelemetryService.updateTelemetryState.mock.invocationCallOrder[0]).toBeLessThan(
+				mockTelemetryService.captureTelemetrySettingsChanged.mock.invocationCallOrder[0],
+			)
 		})
 	})
 
 	describe("neutral banner dismiss ('unset' left as-is)", () => {
-		it("leaves the disclosed opt-out default in effect while the setting remains unset", () => {
+		it("keeps telemetry off while the setting remains unset", () => {
 			// A neutral dismiss of the consent banner sends no telemetrySetting message at
 			// all, so the stored setting stays "unset". Confirm "unset" alone -- with no
-			// transition, and no affirmative choice recorded either way -- resolves to the
-			// disclosed default (telemetry on) rather than silently opting the user in via
-			// dismissal itself.
-			expect(isTelemetryOptedIn("unset" as TelemetrySetting)).toBe(true)
+			// transition, and no affirmative choice recorded either way -- stays opted out
+			// (telemetry off) rather than silently sending events before the user answers.
+			expect(isTelemetryOptedIn("unset" as TelemetrySetting)).toBe(false)
 		})
 	})
 

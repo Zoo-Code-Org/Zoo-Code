@@ -6288,7 +6288,7 @@ describe("webviewMessageHandler - telemetrySetting", () => {
 		vi.mocked(TelemetryService.hasInstance).mockReturnValue(true)
 		vi.mocked(vscode.env).isTelemetryEnabled = true
 
-		// webviewDidLaunch starts out "unset" (disclosed opt-out default -- opted in). Scoped to
+		// webviewDidLaunch starts out "unset" (opt-in default -- opted out). Scoped to
 		// the "telemetrySetting" key specifically -- webviewDidLaunch also calls
 		// updateGlobalState("customModes", ...) through the same contextProxy mock, which must
 		// not clobber storedSetting.

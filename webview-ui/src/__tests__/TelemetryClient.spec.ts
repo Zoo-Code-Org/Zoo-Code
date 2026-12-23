@@ -77,26 +77,18 @@ describe("TelemetryClient", () => {
 			expect(posthog.init).not.toHaveBeenCalled()
 		})
 
-		it("initializes PostHog when telemetry is unset and credentials are present (disclosed opt-out default)", () => {
-			// Arrange
+		it("doesn't initialize PostHog when telemetry is unset, even with credentials present (opt-in default)", () => {
+			// "unset" means the user has not answered the consent banner yet, so the webview
+			// must not initialize PostHog -- telemetry is opt-in, and only "enabled" sends.
 			const API_KEY = "test-api-key"
 			const DISTINCT_ID = "test-user-id"
 
-			// Act
 			telemetryClient.updateTelemetryState("unset", API_KEY, DISTINCT_ID)
 
-			// Assert
-			expect(posthog.init).toHaveBeenCalledWith(
-				API_KEY,
-				expect.objectContaining({
-					api_host: "https://us.i.posthog.com",
-					persistence: "localStorage",
-					loaded: expect.any(Function),
-				}),
-			)
+			expect(posthog.init).not.toHaveBeenCalled()
 		})
 
-		it("doesn't initialize PostHog when telemetry is unset but credentials are missing", () => {
+		it("doesn't initialize PostHog when telemetry is unset and credentials are missing", () => {
 			// Act
 			telemetryClient.updateTelemetryState("unset")
 

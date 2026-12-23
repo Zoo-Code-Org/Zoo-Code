@@ -12,7 +12,7 @@
 	},
 	"telemetry": {
 		"helpImprove": "Zoo Code'u iyileştirmeye yardımcı ol",
-		"helpImproveMessage": "Zoo Code, hataları düzeltmemize ve uzantıyı iyileştirmemize yardımcı olmak için, kuruluma bağlı bir tanımlayıcıyla ilişkilendirilmiş hata ve kullanım verilerini toplar. Bu telemetri kodunu veya istemlerini toplamaz. Bunu <settingsLink>ayarlardan</settingsLink> devre dışı bırakabilirsin.",
+		"helpImproveMessage": "Zoo Code, hataları düzeltmemize ve uzantıyı iyileştirmemize yardımcı olmak için, kuruluma bağlı bir tanımlayıcıyla ilişkilendirilmiş hata ve kullanım verilerini toplar. Bu telemetri kodunu veya istemlerini toplamaz. Telemetri, siz kabul edene kadar kapalı kalır. Bunu istediğiniz zaman <settingsLink>ayarlardan</settingsLink> değiştirebilirsin.",
 		"accept": "Kabul et",
 		"decline": "Reddet"
 	},

@@ -707,8 +707,8 @@ export const webviewMessageHandler = async (
 					),
 				)
 
-			// Telemetry is on by disclosed default: "unset" (no choice made yet) leaves that
-			// default in effect, same as "enabled". Only an explicit "disabled" opts out.
+			// Telemetry is opt-in: "unset" (no choice made yet) is treated the same as
+			// "disabled", so no events are sent until the user explicitly enables it.
 			// vscode.env.isTelemetryEnabled is ANDed in (matching extension.ts's
 			// onDidChangeTelemetryEnabled listener) so a webview reload can't re-enable
 			// telemetry while VS Code's global toggle is off.
