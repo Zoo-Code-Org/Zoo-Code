@@ -40,7 +40,7 @@ export function TaskHeaderRemoteSessionStory({ state }: { state: RemoteSessionSt
 					tokensIn={1200}
 					tokensOut={800}
 					totalCost={0.12}
-					contextTokens={2000}
+					contextTokens={0}
 					buttonsDisabled={false}
 					handleCondenseContext={() => undefined}
 				/>
