@@ -1199,11 +1199,10 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 	)
 
 	it.each([providerIdentifiers.zooGateway, providerIdentifiers.zooPass])(
-		"uses only a Gateway profile credential and URL for Gateway discovery (active: %s)",
+		"uses only a Gateway profile credential for Gateway discovery (active: %s)",
 		async (apiProvider) => {
-			const baseUrl = "https://gateway.example"
 			mockClineProvider.getState = vi.fn().mockResolvedValue({
-				apiConfiguration: { apiProvider, zooSessionToken: "profile-token", zooGatewayBaseUrl: baseUrl },
+				apiConfiguration: { apiProvider, zooSessionToken: "profile-token" },
 			})
 			mockGetModels.mockResolvedValue({})
 			await webviewMessageHandler(mockClineProvider, {
@@ -1215,7 +1214,6 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				{
 					provider: providerIdentifiers.zooGateway,
 					apiKey: apiProvider === providerIdentifiers.zooGateway ? "profile-token" : undefined,
-					baseUrl: apiProvider === providerIdentifiers.zooGateway ? baseUrl : undefined,
 				},
 				expect.anything(),
 			)

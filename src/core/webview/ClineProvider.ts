@@ -2555,12 +2555,11 @@ export class ClineProvider
 	}
 
 	async handleZooCodeCallback() {
-		const { getCachedZooCodeToken, getZooCodeBaseUrl } = await import("../../services/zoo-code-auth")
+		const { getCachedZooCodeToken } = await import("../../services/zoo-code-auth")
 		if (!getCachedZooCodeToken()) return
 
 		try {
 			const gatewayName = "Zoo Gateway"
-			const baseUrl = `${getZooCodeBaseUrl()}/api/gateway/v1`
 			const profiles = await this.providerSettingsManager.listConfig()
 			const gatewayProfiles = profiles.filter((profile) => profile.apiProvider === providerIdentifiers.zooGateway)
 
@@ -2571,7 +2570,6 @@ export class ClineProvider
 					{
 						apiProvider: providerIdentifiers.zooGateway,
 						zooGatewayModelId: apiConfiguration.zooGatewayModelId,
-						zooGatewayBaseUrl: baseUrl,
 					},
 					{ ifAbsent: true },
 				)
@@ -2582,14 +2580,13 @@ export class ClineProvider
 				const { zooSessionToken, ...settings } = await this.providerSettingsManager.getProfile({
 					name: entry.name,
 				})
-				if (settings.zooGatewayBaseUrl === baseUrl && !zooSessionToken) continue
+				if (!zooSessionToken) continue
 
-				const updated = { ...settings, zooGatewayBaseUrl: baseUrl }
 				const active =
 					this.contextProxy.getProviderSettings().apiProvider === providerIdentifiers.zooGateway &&
 					this.contextProxy.getValues().currentApiConfigName === entry.name
-				if (active) await this.upsertProviderProfile(entry.name, updated, true)
-				else await this.providerSettingsManager.saveConfig(entry.name, updated)
+				if (active) await this.upsertProviderProfile(entry.name, settings, true)
+				else await this.providerSettingsManager.saveConfig(entry.name, settings)
 			}
 		} catch (error) {
 			this.log(
