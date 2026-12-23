@@ -168,6 +168,14 @@ const TaskHeader = ({
 		/>
 	)
 
+	// Kept together, so that both move below the context bar when a narrow sidebar has no room beside it.
+	const headerButtons = (
+		<div className="ml-auto flex shrink-0 items-center gap-1">
+			{remoteSessionButton}
+			{condenseButton}
+		</div>
+	)
+
 	const hasTodos = todos && Array.isArray(todos) && todos.length > 0
 
 	// Determine if this is a subtask (has a parent)
@@ -391,15 +399,14 @@ const TaskHeader = ({
 							)}
 						</div>
 						<div
-							className="flex items-center gap-1 ml-8 w-60 min-w-[120px] shrink"
+							className="flex flex-wrap items-center gap-1 ml-8 w-60 min-w-[120px] shrink"
 							onClick={(e) => e.stopPropagation()}>
 							<ContextWindowProgress
 								contextWindow={contextWindow}
 								contextTokens={contextTokens || 0}
 								maxTokens={maxTokens ?? undefined}
 							/>
-							{remoteSessionButton}
-							{condenseButton}
+							{headerButtons}
 						</div>
 					</div>
 				)}
@@ -448,14 +455,13 @@ const TaskHeader = ({
 												{t("chat:task.contextWindow")}
 											</th>
 											<td className="font-light align-top">
-												<div className={`max-w-md -mt-1.5 flex flex-nowrap gap-1`}>
+												<div className="max-w-md -mt-1.5 flex flex-wrap gap-1">
 													<ContextWindowProgress
 														contextWindow={contextWindow}
 														contextTokens={contextTokens || 0}
 														maxTokens={maxTokens ?? undefined}
 													/>
-													{remoteSessionButton}
-													{condenseButton}
+													{headerButtons}
 												</div>
 											</td>
 										</tr>
