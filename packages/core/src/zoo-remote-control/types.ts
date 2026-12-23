@@ -31,15 +31,17 @@ export const REMOTE_COMMAND_IMAGE_MAX_CHARS = 1_500_000
 export const REMOTE_COMMAND_IMAGE_MAX_COUNT = 8
 
 /**
- * Images arrive as base64 data URLs of the types a task accepts, checked here so a command whose image
- * a task would refuse fails before it replaces the current task. They are plain ASCII, and the poll
- * response is standard JSON that does not escape "/", so their length is their size on the wire and a
- * full poll stays under the client's response limit.
+ * Images arrive as base64 data URLs of the types a task accepts, and the data must start with that
+ * type's file signature, so an empty or mislabelled image fails before it replaces the current task.
+ * They are plain ASCII, and the poll response is standard JSON that does not escape "/", so their
+ * length is their size on the wire and a full poll stays under the client's response limit.
  */
 export const zooRemoteCommandImageSchema = z
 	.string()
 	.max(REMOTE_COMMAND_IMAGE_MAX_CHARS)
-	.regex(/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]*={0,2}$/)
+	.regex(
+		/^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/|gif;base64,R0lGOD|webp;base64,UklGR)[A-Za-z0-9+/]*={0,2}$/,
+	)
 
 export const zooRemoteCommandSchema = z.object({
 	commandId: zooRemoteCommandIdSchema,
