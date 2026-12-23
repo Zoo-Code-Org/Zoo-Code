@@ -436,6 +436,17 @@ describe("Single-open-task invariant", () => {
 			workspace: "/tmp",
 		}
 
+		await expect(
+			privateClineProvider.createTaskWithHistoryItem.call(provider, historyItem, {
+				beforeReplace: () => {
+					throw new Error("keep the open task")
+				},
+			}),
+		).rejects.toThrow("keep the open task")
+		expect(existingTask.abortTask).not.toHaveBeenCalled()
+		expect(registry.current).toBe(existingTask)
+		expect(schedulespy).not.toHaveBeenCalled()
+
 		await privateClineProvider.createTaskWithHistoryItem.call(provider, historyItem)
 
 		expect(schedulespy).toHaveBeenCalledTimes(1)

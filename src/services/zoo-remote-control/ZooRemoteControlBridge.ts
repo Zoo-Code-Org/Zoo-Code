@@ -613,7 +613,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	/** Same change the chat box's model picker makes, on the profile the open task runs on. */
-	private async switchModel(modelId: string, openTaskId: string | undefined): Promise<void> {
+	private async switchModel(modelId: string, openTaskId: string | undefined, beforeApply: () => void): Promise<void> {
 		const profileName =
 			this.provider.getCurrentTask()?.taskApiConfigName ?? (await this.provider.getState()).currentApiConfigName
 		if (!profileName) throw new Error("No provider profile is selected")
@@ -621,7 +621,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			profileName,
 			providerIdentifiers.zooGateway,
 			{ zooGatewayModelId: modelId, reasoningEffort: null, modelMaxTokens: null, modelMaxThinkingTokens: null },
-			openTaskId ?? null,
+			{ expectedCurrentTaskId: openTaskId ?? null, beforeApply },
 		)
 		if (!updated) throw new Error("The model could not be changed on the current profile")
 		await this.publishPresence(true)
@@ -764,9 +764,12 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				isLifecycleCurrent: (value) => this.isLifecycleCurrent(value),
 				isEligible: () => this.evaluateEligible(),
 				isTaskConsented: (taskId) => this.consentedTaskIds.has(taskId),
-				handleModeSwitch: (mode, openTaskId) =>
-					this.provider.handleModeSwitch(mode, undefined, openTaskId ?? null),
-				switchModel: (modelId, openTaskId) => this.switchModel(modelId, openTaskId),
+				handleModeSwitch: (mode, openTaskId, beforeApply) =>
+					this.provider.handleModeSwitch(mode, undefined, {
+						expectedCurrentTaskId: openTaskId ?? null,
+						beforeApply,
+					}),
+				switchModel: (modelId, openTaskId, beforeApply) => this.switchModel(modelId, openTaskId, beforeApply),
 				getCurrentTask: () => {
 					const task = this.provider.getCurrentTask()
 					return task ? toRemoteHostTask(task) : undefined

@@ -59,6 +59,7 @@ describe("ZooRemoteControlBridge", () => {
 		contextProxy: { getProviderSettings: ReturnType<typeof vi.fn> }
 		getCurrentTask: ReturnType<typeof vi.fn>
 		handleModeSwitch: ReturnType<typeof vi.fn>
+		updateProfileModel?: ReturnType<typeof vi.fn>
 		postStateToWebview: ReturnType<typeof vi.fn>
 		createTask: ReturnType<typeof vi.fn>
 		evictCurrentTask: ReturnType<typeof vi.fn>
@@ -328,7 +329,7 @@ describe("ZooRemoteControlBridge", () => {
 				modelMaxTokens: null,
 				modelMaxThinkingTokens: null,
 			},
-			"task-1",
+			{ expectedCurrentTaskId: "task-1", beforeApply: expect.any(Function) },
 		)
 		expect(client.postPresence).toHaveBeenCalledWith(expect.objectContaining({ modelId: "zai/glm-5.1" }))
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "cmd-model", status: "acked" })
@@ -358,7 +359,7 @@ describe("ZooRemoteControlBridge", () => {
 			profile,
 			providerIdentifiers.zooGateway,
 			expect.objectContaining({ zooGatewayModelId: "zai/glm-5.1" }),
-			expectedTaskId,
+			{ expectedCurrentTaskId: expectedTaskId, beforeApply: expect.any(Function) },
 		)
 		bridge.dispose()
 	})
@@ -388,6 +389,47 @@ describe("ZooRemoteControlBridge", () => {
 			expect.objectContaining({ commandId: "cmd-model", status: "failed", errorCode: "execution_failed" }),
 		)
 		expect(client.ackCommand).not.toHaveBeenCalledWith({ commandId: "cmd-model", status: "acked" })
+		bridge.dispose()
+	})
+
+	it.each([
+		["start_task", { text: "go" }, () => provider.createTask],
+		["resume_task", undefined, () => api.resumeTask],
+		["switch_mode", { mode: "architect" }, () => provider.handleModeSwitch],
+		["switch_model", { modelId: "zai/glm-5.1" }, () => provider.updateProfileModel!],
+	] as const)("refuses a %s that gets its turn after the user ended the session", async (type, payload, change) => {
+		useLiveTask()
+		Object.assign(provider, {
+			getState: vi.fn(async () => ({ currentApiConfigName: "default", customModes: [] })),
+			updateProfileModel: vi.fn(),
+		})
+		let takeTurn!: () => void
+		const turn = new Promise<void>((resolve) => (takeTurn = resolve))
+		const applied = vi.fn()
+		change().mockImplementation(async (...args: unknown[]) => {
+			await turn
+			// The provider's own tests cover that it makes this call before it changes anything.
+			const last = args[args.length - 1] as
+				(() => void) | { beforeReplace?: () => void; beforeApply?: () => void }
+			const check = typeof last === "function" ? last : (last.beforeReplace ?? last.beforeApply)
+			check!()
+			applied()
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "late", type, payload, taskId: "task-1" }] },
+		})
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(change()).toHaveBeenCalledTimes(1)
+
+		await bridge.setSessionActive(false)
+		takeTurn()
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(applied).not.toHaveBeenCalled()
+		expect(client.ackCommand).not.toHaveBeenCalledWith({ commandId: "late", status: "acked" })
 		bridge.dispose()
 	})
 
@@ -880,7 +922,10 @@ describe("ZooRemoteControlBridge", () => {
 			[{ type: "action", action: "chatButtonClicked" }],
 			[{ type: "invoke", invoke: "newChat" }],
 		])
-		expect(provider.handleModeSwitch).toHaveBeenCalledWith("code", undefined, "task-1")
+		expect(provider.handleModeSwitch).toHaveBeenCalledWith("code", undefined, {
+			expectedCurrentTaskId: "task-1",
+			beforeApply: expect.any(Function),
+		})
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "r1", status: "acked" })
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "s1", status: "acked" })
@@ -1102,7 +1147,10 @@ describe("ZooRemoteControlBridge", () => {
 		expect(api.sendMessage).toHaveBeenCalledWith("option a", undefined, undefined, undefined, [
 			{ text: "option a", source: "user" },
 		])
-		expect(provider.handleModeSwitch).toHaveBeenCalledWith("architect", undefined, "task-1")
+		expect(provider.handleModeSwitch).toHaveBeenCalledWith("architect", undefined, {
+			expectedCurrentTaskId: "task-1",
+			beforeApply: expect.any(Function),
+		})
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "f1", status: "acked" })
 		bridge.dispose()
 	})

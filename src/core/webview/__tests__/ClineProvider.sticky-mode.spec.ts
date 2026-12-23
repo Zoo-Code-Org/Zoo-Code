@@ -335,20 +335,31 @@ describe("ClineProvider - Sticky Mode", () => {
 			await provider.resolveWebviewView(mockWebviewView)
 		})
 
-		it.each([["another-task"], [null]])(
-			"changes nothing when the switch is for %s and a different task is open",
-			async (expectedTaskId) => {
-				await provider.addClineToStack(
-					new Task({ provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }),
-				)
-				const setValue = vi.spyOn(provider.contextProxy, "setValue")
+		it("checks again when its turn comes, and changes nothing when refused", async () => {
+			await provider.addClineToStack(
+				new Task({ provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }),
+			)
+			const setValue = vi.spyOn(provider.contextProxy, "setValue")
+			let release!: () => void
+			const earlier = provider["enqueueProviderProfileMutation"](
+				() => new Promise<void>((resolve) => (release = resolve)),
+			)
+			const beforeApply = vi.fn(() => {
+				throw new Error("the session ended")
+			})
+			const change = provider.handleModeSwitch("architect", undefined, {
+				expectedCurrentTaskId: null,
+				beforeApply,
+			})
+			const refused = expect(change).rejects.toThrow("the session ended")
+			await vi.waitFor(() => expect(release).toBeDefined())
+			expect(beforeApply).not.toHaveBeenCalled()
+			release()
+			await earlier
+			await refused
 
-				await expect(provider.handleModeSwitch("architect", undefined, expectedTaskId)).rejects.toThrow(
-					"Another task was opened",
-				)
-				expect(setValue).not.toHaveBeenCalled()
-			},
-		)
+			expect(setValue).not.toHaveBeenCalled()
+		})
 
 		it("should save mode to task metadata when switching modes", async () => {
 			// Create a mock task

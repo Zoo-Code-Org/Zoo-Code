@@ -535,12 +535,12 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		})
 
 		describe("with the task the change is for", () => {
-			const update = (expectedTaskId: string | null) =>
+			const update = (expectedCurrentTaskId: string | null, beforeApply = () => {}) =>
 				provider.updateProfileModel(
 					"test-config",
 					providerIdentifiers.openrouter,
 					{ openRouterModelId: "anthropic/claude" },
-					expectedTaskId,
+					{ expectedCurrentTaskId, beforeApply },
 				)
 			const openTask = async () => {
 				const task = new Task({ ...defaultTaskOptions })
@@ -555,16 +555,27 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect(task.updateApiConfiguration).toHaveBeenCalledOnce()
 			})
 
-			test.each([["another-task"], [null]])(
-				"saves nothing, without an error notice, when the open task is not %s",
-				async (expectedTaskId) => {
-					const task = await openTask()
-					await expect(update(expectedTaskId)).resolves.toBe(false)
-					expect(provider["providerSettingsManager"].saveConfig).not.toHaveBeenCalled()
-					expect(task.updateApiConfiguration).not.toHaveBeenCalled()
-					expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
-				},
-			)
+			test("checks again when its turn comes, and saves nothing and shows no notice when refused", async () => {
+				const task = await openTask()
+				let release!: () => void
+				const earlier = provider["enqueueProviderProfileMutation"](
+					() => new Promise<void>((resolve) => (release = resolve)),
+				)
+				let sessionOn = true
+				const change = update(task.taskId, () => {
+					if (!sessionOn) throw new Error("the session ended")
+				})
+				const refused = expect(change).rejects.toThrow("the session ended")
+				await vi.waitFor(() => expect(release).toBeDefined())
+				sessionOn = false
+				release()
+				await earlier
+				await refused
+
+				expect(provider["providerSettingsManager"].saveConfig).not.toHaveBeenCalled()
+				expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+			})
 
 			test("leaves a task alone that opens while the profile is being saved", async () => {
 				let task!: Task
