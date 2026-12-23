@@ -335,6 +335,45 @@ describe("ApplyPatchTool.execute deletion", () => {
 		await expect(fs.lstat(destination)).rejects.toMatchObject({ code: "ENOENT" })
 	})
 
+	it.each(["existing", "rejected"])("keeps the source when an Add is %s before Delete", async (outcome) => {
+		const source = path.join(workspaceRoot, "old.md")
+		const destination = path.join(workspaceRoot, "new.md")
+		await fs.writeFile(source, "source\n")
+		if (outcome === "existing") await fs.writeFile(destination, "existing\n")
+		else mockAskApproval.mockResolvedValue(false)
+
+		const diffViewProvider = {
+			reset: vi.fn(),
+			saveDirectly: vi.fn(),
+		}
+		// The double supplies the provider and diff writer used before Add approval.
+		const task = {
+			...mockTask,
+			diffViewProvider,
+			providerRef: {
+				deref: () => ({
+					getState: async () => ({
+						experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true },
+					}),
+				}),
+			},
+		} as unknown as Task
+		const patch = "*** Begin Patch\n*** Add File: new.md\n+new\n*** Delete File: old.md\n*** End Patch"
+
+		await tool.execute({ patch }, task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "sequence-tool-call",
+		})
+
+		await expect(fs.readFile(source, "utf8")).resolves.toBe("source\n")
+		if (outcome === "existing") await expect(fs.readFile(destination, "utf8")).resolves.toBe("existing\n")
+		else await expect(fs.lstat(destination)).rejects.toMatchObject({ code: "ENOENT" })
+		expect(mockPushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("Successfully deleted"))
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
 	it("approves and writes an ordinary update", async () => {
 		const source = path.join(workspaceRoot, "old.md")
 		await fs.writeFile(source, "old\n")

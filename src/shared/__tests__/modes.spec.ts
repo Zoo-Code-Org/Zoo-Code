@@ -346,6 +346,45 @@ describe("isToolAllowedForMode", () => {
 			else expect(check).toThrow(FileRestrictionError)
 		})
 
+		it.each([
+			["first", "*** Add File: src/secret.ts\n+secret\n*** Add File: docs/readme.md\n+readme"],
+			["second", "*** Add File: docs/readme.md\n+readme\n*** Add File: src/secret.ts\n+secret"],
+			["delete", "*** Add File: docs/readme.md\n+readme\n*** Delete File: src/secret.ts"],
+		])("rejects a multi-file patch with a forbidden %s operation", (_case, operations) => {
+			const docsMode: ModeConfig[] = [
+				{
+					slug: "docs-editor",
+					name: "Documentation Editor",
+					roleDefinition: "Edit documentation",
+					groups: [["edit", { fileRegex: "^docs/" }]],
+				},
+			]
+			const patch = `*** Begin Patch\n${operations}\n*** End Patch`
+			expect(() =>
+				isToolAllowedForMode("apply_patch", "docs-editor", docsMode, undefined, { patch }, undefined, [
+					"apply_patch",
+				]),
+			).toThrow(FileRestrictionError)
+		})
+
+		it("allows a multi-file patch when every path matches the mode", () => {
+			const docsMode: ModeConfig[] = [
+				{
+					slug: "docs-editor",
+					name: "Documentation Editor",
+					roleDefinition: "Edit documentation",
+					groups: [["edit", { fileRegex: "^docs/" }]],
+				},
+			]
+			const patch =
+				"*** Begin Patch\n*** Add File: docs/first.md\n+first\n*** Delete File: docs/second.md\n*** End Patch"
+			expect(
+				isToolAllowedForMode("apply_patch", "docs-editor", docsMode, undefined, { patch }, undefined, [
+					"apply_patch",
+				]),
+			).toBe(true)
+		})
+
 		it("applies restrictions to search_replace (custom tool)", () => {
 			// Test that search_replace respects file restrictions when included
 			const searchReplaceResult = isToolAllowedForMode(

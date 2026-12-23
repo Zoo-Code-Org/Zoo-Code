@@ -119,15 +119,35 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				// Check if file is write-protected
 				const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath) || false
 
+				let completed: boolean
 				if (change.type === "add") {
 					// Create new file
-					await this.handleAddFile(change, absolutePath, relPath, task, callbacks, isWriteProtected)
+					completed = await this.handleAddFile(
+						change,
+						absolutePath,
+						relPath,
+						task,
+						callbacks,
+						isWriteProtected,
+					)
 				} else if (change.type === "delete") {
 					// Delete file
-					await this.handleDeleteFile(absolutePath, relPath, task, callbacks, isWriteProtected)
+					completed = await this.handleDeleteFile(absolutePath, relPath, task, callbacks, isWriteProtected)
 				} else if (change.type === "update") {
 					// Update file
-					await this.handleUpdateFile(change, absolutePath, relPath, task, callbacks, isWriteProtected)
+					completed = await this.handleUpdateFile(
+						change,
+						absolutePath,
+						relPath,
+						task,
+						callbacks,
+						isWriteProtected,
+					)
+				} else {
+					continue
+				}
+				if (!completed) {
+					return
 				}
 			}
 
@@ -145,7 +165,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		task: Task,
 		callbacks: ToolCallbacks,
 		isWriteProtected: boolean,
-	): Promise<void> {
+	): Promise<boolean> {
 		const { askApproval, pushToolResult } = callbacks
 
 		// Check if file already exists
@@ -156,7 +176,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			const errorMessage = `File already exists: ${relPath}. Use Update File instead.`
 			await task.say("error", errorMessage)
 			pushToolResult(formatResponse.toolError(errorMessage))
-			return
+			return false
 		}
 
 		const newContent = change.newContent || ""
@@ -210,7 +230,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			}
 			pushToolResult("Changes were rejected by the user.")
 			await task.diffViewProvider.reset()
-			return
+			return false
 		}
 
 		// Save the changes
@@ -228,6 +248,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		pushToolResult(message)
 		await task.diffViewProvider.reset()
 		task.processQueuedMessages()
+		return true
 	}
 
 	private async handleDeleteFile(
@@ -236,7 +257,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		task: Task,
 		callbacks: ToolCallbacks,
 		isWriteProtected: boolean,
-	): Promise<void> {
+	): Promise<boolean> {
 		const { askApproval, pushToolResult } = callbacks
 
 		// unlink follows directory links but removes the final entry itself.
@@ -252,7 +273,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		if (!task.rooIgnoreController?.validateAccess(target)) {
 			await task.say("rooignore_error", relPath)
 			pushToolResult(formatResponse.rooIgnoreError(relPath))
-			return
+			return false
 		}
 
 		const resolvedCwd = realpathSync.native(task.cwd)
@@ -282,7 +303,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		if (!didApprove) {
 			pushToolResult("Delete operation was rejected by the user.")
-			return
+			return false
 		}
 
 		try {
@@ -303,12 +324,13 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			const errorMessage = `Failed to delete file '${relPath}': ${error instanceof Error ? error.message : String(error)}`
 			await task.say("error", errorMessage)
 			pushToolResult(formatResponse.toolError(errorMessage))
-			return
+			return false
 		}
 
 		task.didEditFile = true
 		pushToolResult(`Successfully deleted ${relPath}`)
 		task.processQueuedMessages()
+		return true
 	}
 
 	private async handleUpdateFile(
@@ -318,7 +340,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		task: Task,
 		callbacks: ToolCallbacks,
 		isWriteProtected: boolean,
-	): Promise<void> {
+	): Promise<boolean> {
 		const { askApproval, pushToolResult } = callbacks
 
 		// Check if file exists
@@ -329,7 +351,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			const errorMessage = `File not found: ${relPath}. Cannot update a non-existent file.`
 			await task.say("error", errorMessage)
 			pushToolResult(formatResponse.toolError(errorMessage))
-			return
+			return false
 		}
 
 		const originalContent = change.originalContent || ""
@@ -345,7 +367,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		if (!diff) {
 			pushToolResult(`No changes needed for '${relPath}'`)
 			await task.diffViewProvider.reset()
-			return
+			return true
 		}
 
 		// Check experiment settings
@@ -391,7 +413,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			}
 			pushToolResult("Changes were rejected by the user.")
 			await task.diffViewProvider.reset()
-			return
+			return false
 		}
 
 		// Save changes to the same file
@@ -408,6 +430,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		pushToolResult(message)
 		await task.diffViewProvider.reset()
 		task.processQueuedMessages()
+		return true
 	}
 
 	override async handlePartial(task: Task, block: ToolUse<"apply_patch">): Promise<void> {
