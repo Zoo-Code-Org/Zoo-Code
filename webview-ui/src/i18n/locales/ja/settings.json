@@ -524,6 +524,7 @@
 		"openAiApiKey": "OpenAI APIキー",
 		"apiKey": "APIキー",
 		"openAiBaseUrl": "ベースURL",
+		"openAiModelId": "モデルID",
 		"openAiStrictToolSchemas": "厳格なツールスキーマ（strict: true）",
 		"openAiStrictToolSchemasDescription": "スキーマの厳密な準拠を有効にするため、ツールスキーマに strict: true を付与して送信します。非厳密なツール呼び出しを使う場合は無効にしてください。",
 		"openAiUseResponsesApi": "Responses API を使用",
@@ -1022,7 +1023,8 @@
 		"googleCloud": "有効なGoogle CloudプロジェクトIDとリージョンを入力してください。",
 		"modelId": "有効なモデルIDを入力してください。",
 		"modelSelector": "有効なモデルセレクターを入力してください。",
-		"openAi": "有効なベースURL、APIキー、モデルIDを入力してください。",
+		"openAi": "{{fields}}には有効な値を入力してください。",
+		"openAiWithKey": "有効なベースURLとモデルIDを入力してください。一部のOpenAI互換エンドポイントではAPIキーは任意です。",
 		"openAiExtraBody": {
 			"invalidJson": "追加ボディには有効なJSONを指定してください。",
 			"objectRequired": "追加ボディはJSONオブジェクトである必要があります。",

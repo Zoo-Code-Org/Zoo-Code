@@ -125,6 +125,11 @@ import { getLMStudioModels } from "../../api/providers/fetchers/lmstudio"
 
 const ALLOWED_VSCODE_SETTINGS = new Set(["terminal.integrated.inheritEnv"])
 
+// Latest OpenAI model-list request per provider, so a slower older request
+// cannot overwrite the models of the endpoint the user now has (PR #3058
+// thread r4935827483, issue 1337). WeakMap drops the entry with the provider.
+const openAiModelRequestIds = new WeakMap<object, number>()
+
 // Serializes handling of "telemetrySetting" messages. Each invocation reads the previous
 // setting, awaits a persistence write, then applies the new live telemetry state -- with no
 // serialization, two rapid messages (e.g. a fast toggle) can interleave across those awaits:
@@ -1961,18 +1966,27 @@ export const webviewMessageHandler = async (
 			})
 			break
 		}
-		case OpenAiModelsMessageType.requestOpenAiModels:
-			if (message?.values?.baseUrl && message?.values?.apiKey) {
+		case OpenAiModelsMessageType.requestOpenAiModels: {
+			if (message?.values?.baseUrl) {
+				// Only the latest request per provider may publish its model
+				// list; a request that started earlier is superseded when a
+				// newer one starts, even if the newer one finishes first.
+				const requestId = (openAiModelRequestIds.get(provider) ?? 0) + 1
+				openAiModelRequestIds.set(provider, requestId)
+
 				const openAiModels = await getOpenAiModels(
 					message?.values?.baseUrl,
 					message?.values?.apiKey,
 					message?.values?.openAiHeaders,
 				)
 
-				await provider.postMessageToWebview({ type: OpenAiModelsMessageType.openAiModels, openAiModels })
+				if (openAiModelRequestIds.get(provider) === requestId) {
+					await provider.postMessageToWebview({ type: OpenAiModelsMessageType.openAiModels, openAiModels })
+				}
 			}
 
 			break
+		}
 		case VsCodeLmModelsMessageType.githubCopilotSignIn:
 		case VsCodeLmModelsMessageType.githubCopilotReconnect: {
 			// Plain sign-in and Reconnect run as separate attempts, so an older one can finish after a newer one.

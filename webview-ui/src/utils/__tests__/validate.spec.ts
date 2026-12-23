@@ -461,10 +461,65 @@ describe("Model Validation Functions", () => {
 
 		it("returns required-field errors before Extra Body errors", () => {
 			const config = createConfig("not json")
-			config.openAiApiKey = undefined
+			config.openAiBaseUrl = undefined
 
 			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBe(
-				"settings:validation.openAi",
+				"settings:validation.openAi fields=settings:providers.openAiBaseUrl, settings:providers.openAiModelId",
+			)
+		})
+
+		it("accepts an OpenAI-compatible profile without an API key through both validation entry points", () => {
+			const config = createConfig(JSON.stringify({ metadata: { completion_window: "balanced" } }))
+			config.openAiApiKey = undefined
+
+			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBeUndefined()
+			expect(
+				validateApiConfigurationExcludingModelErrors(config, t, mockRouterModels, allowAllOrganization),
+			).toBeUndefined()
+		})
+
+		it("accepts an OpenAI-compatible profile with an empty API key", () => {
+			const config = createConfig(JSON.stringify({ metadata: { completion_window: "balanced" } }))
+			config.openAiApiKey = ""
+
+			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBeUndefined()
+		})
+
+		it("still requires the base URL for an OpenAI-compatible profile without a key", () => {
+			const config = createConfig(JSON.stringify({ metadata: { completion_window: "balanced" } }))
+			config.openAiApiKey = undefined
+			config.openAiBaseUrl = undefined
+
+			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBe(
+				"settings:validation.openAi fields=settings:providers.openAiBaseUrl, settings:providers.openAiModelId",
+			)
+		})
+
+		it("rejects a whitespace-only base URL for an OpenAI-compatible profile", () => {
+			const config = createConfig(JSON.stringify({ metadata: { completion_window: "balanced" } }))
+			config.openAiBaseUrl = "   "
+
+			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBe(
+				"settings:validation.openAi fields=settings:providers.openAiBaseUrl, settings:providers.openAiModelId",
+			)
+		})
+
+		it("rejects a whitespace-only model ID for an OpenAI-compatible profile", () => {
+			const config = createConfig(JSON.stringify({ metadata: { completion_window: "balanced" } }))
+			config.openAiModelId = "   "
+
+			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBe(
+				"settings:validation.openAi fields=settings:providers.openAiBaseUrl, settings:providers.openAiModelId",
+			)
+		})
+
+		it("still requires the model ID for an OpenAI-compatible profile without a key", () => {
+			const config = createConfig(JSON.stringify({ metadata: { completion_window: "balanced" } }))
+			config.openAiApiKey = undefined
+			config.openAiModelId = undefined
+
+			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)).toBe(
+				"settings:validation.openAi fields=settings:providers.openAiBaseUrl, settings:providers.openAiModelId",
 			)
 		})
 

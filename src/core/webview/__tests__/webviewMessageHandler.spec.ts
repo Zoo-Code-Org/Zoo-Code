@@ -24,6 +24,17 @@ vi.mock("../../../api/providers/fetchers/lmstudio", () => ({
 	getLMStudioModels: vi.fn(),
 }))
 
+vi.mock("../../../api/providers/openai", async () => {
+	const actual = await vi.importActual<typeof import("../../../api/providers/openai")>(
+		"../../../api/providers/openai",
+	)
+
+	return {
+		...actual,
+		getOpenAiModels: vi.fn().mockResolvedValue(["llama3.1", "qwen2.5"]),
+	}
+})
+
 vi.mock("../../../integrations/theme/getTheme", () => ({
 	getTheme: vi.fn().mockResolvedValue({}),
 }))
@@ -111,6 +122,8 @@ import type { ClineProvider } from "../ClineProvider"
 import { experimentDefault } from "../../../shared/experiments"
 import { flushModels, getModels } from "../../../api/providers/fetchers/modelCache"
 import { getLMStudioModels } from "../../../api/providers/fetchers/lmstudio"
+import { OpenAiModelsMessageType } from "@roo-code/types"
+import { getOpenAiModels } from "../../../api/providers/openai"
 import { getCommands } from "../../../services/command/commands"
 import { ensureDcgInstalled } from "../../../services/destructive-command-guard"
 import {
@@ -126,6 +139,7 @@ const { fetchOpenAiCodexRateLimitInfo } = await import("../../../integrations/op
 const mockGetModels = getModels as Mock<typeof getModels>
 const mockFlushModels = flushModels as Mock<typeof flushModels>
 const mockGetLMStudioModels = getLMStudioModels as Mock<typeof getLMStudioModels>
+const mockGetOpenAiModels = getOpenAiModels as Mock<typeof getOpenAiModels>
 const mockGetCommands = vi.mocked(getCommands)
 const mockGetAccessToken = vi.mocked(openAiCodexOAuthManager.getAccessToken)
 const mockGetAccountId = vi.mocked(openAiCodexOAuthManager.getAccountId)
@@ -1807,6 +1821,87 @@ describe("webviewMessageHandler - requestOpenAiCodexRateLimits", () => {
 				fetchedAt: 1700000000000,
 			},
 		})
+	})
+})
+
+describe("webviewMessageHandler - requestOpenAiModels", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		mockGetOpenAiModels.mockResolvedValue(["llama3.1", "qwen2.5"])
+	})
+
+	it("fetches models for a keyless OpenAI-compatible request", async () => {
+		await webviewMessageHandler(mockClineProvider, {
+			type: OpenAiModelsMessageType.requestOpenAiModels,
+			values: { baseUrl: "http://localhost:11434/v1", openAiHeaders: { "X-Custom": "value" } },
+		} satisfies WebviewMessage)
+
+		expect(mockGetOpenAiModels).toHaveBeenCalledWith("http://localhost:11434/v1", undefined, {
+			"X-Custom": "value",
+		})
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "openAiModels",
+			openAiModels: ["llama3.1", "qwen2.5"],
+		})
+	})
+
+	it("fetches models with the API key when one is present", async () => {
+		await webviewMessageHandler(mockClineProvider, {
+			type: OpenAiModelsMessageType.requestOpenAiModels,
+			values: { baseUrl: "https://api.example.com/v1", apiKey: "test-key" },
+		} satisfies WebviewMessage)
+
+		expect(mockGetOpenAiModels).toHaveBeenCalledWith("https://api.example.com/v1", "test-key", undefined)
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "openAiModels",
+			openAiModels: ["llama3.1", "qwen2.5"],
+		})
+	})
+
+	it("discards a stale model list when a newer request finishes first (issue 1337)", async () => {
+		let resolveA: (models: string[]) => void = () => {}
+		let resolveB: (models: string[]) => void = () => {}
+		mockGetOpenAiModels
+			.mockImplementationOnce(() => new Promise<string[]>((resolve) => (resolveA = resolve)))
+			.mockImplementationOnce(() => new Promise<string[]>((resolve) => (resolveB = resolve)))
+
+		const requestA = webviewMessageHandler(mockClineProvider, {
+			type: OpenAiModelsMessageType.requestOpenAiModels,
+			values: { baseUrl: "http://localhost:11434/v1" },
+		} satisfies WebviewMessage)
+		const requestB = webviewMessageHandler(mockClineProvider, {
+			type: OpenAiModelsMessageType.requestOpenAiModels,
+			values: { baseUrl: "https://api.b.example.com/v1" },
+		} satisfies WebviewMessage)
+
+		resolveB(["model-b"])
+		await requestB
+		// B publishes while A is still pending. A regression that buffers B
+		// until A completes still passes the final assertions (PR 3058
+		// thread r4949198976).
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "openAiModels",
+			openAiModels: ["model-b"],
+		})
+		resolveA(["model-a"])
+		await requestA
+
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "openAiModels",
+			openAiModels: ["model-b"],
+		})
+	})
+
+	it("does not fetch models without a base URL", async () => {
+		await webviewMessageHandler(mockClineProvider, {
+			type: OpenAiModelsMessageType.requestOpenAiModels,
+			values: {},
+		} satisfies WebviewMessage)
+
+		expect(mockGetOpenAiModels).not.toHaveBeenCalled()
+		expect(mockClineProvider.postMessageToWebview).not.toHaveBeenCalled()
 	})
 })
 
