@@ -100,6 +100,23 @@ describe("Zoo Gateway Fetchers", () => {
 			expect(models["anthropic/claude-sonnet-4"]).toBeDefined()
 		})
 
+		it("loads Zoo Pass models from its fixed endpoint", async () => {
+			vitest.mocked(resolveZooGatewaySessionToken).mockReturnValueOnce(token)
+			mockedAxios.get.mockResolvedValueOnce(mockResponse)
+			const passBaseUrl = "https://example.test/api/zoo-pass/v1"
+
+			const models = await getZooGatewayModels({ zooGatewayBaseUrl: passBaseUrl }, "Zoo Pass", "/api/zoo-pass/v1")
+
+			expect(mockedAxios.get).toHaveBeenCalledWith(
+				`${passBaseUrl}/models`,
+				expect.objectContaining({
+					headers: { Authorization: `Bearer ${token}` },
+					maxRedirects: 0,
+				}),
+			)
+			expect(models["anthropic/claude-sonnet-4"]).toBeDefined()
+		})
+
 		it("uses the configured staging endpoint when its base URL ends in a slash", async () => {
 			vitest.mocked(getZooCodeBaseUrl).mockReturnValue("https://staging.example.test/")
 			expect(getConfiguredZooGatewayBaseUrl()).toBe("https://staging.example.test/api/gateway/v1")

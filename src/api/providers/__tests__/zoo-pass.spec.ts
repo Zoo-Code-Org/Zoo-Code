@@ -230,6 +230,7 @@ describe("ZooPassHandler", () => {
 				zooGatewayBaseUrl: "https://zoo.example/api/zoo-pass/v1",
 			},
 			"Zoo Pass",
+			"/api/zoo-pass/v1",
 		)
 	})
 

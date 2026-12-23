@@ -267,6 +267,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 				zooGatewayBaseUrl: baseUrl,
 			},
 			this.service.name,
+			this.service.apiPath,
 		)
 	}
 
@@ -276,7 +277,9 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 
 	private ensureAuthenticated(): string {
 		if (!this.hasTrustedDestination) {
-			throw new Error("The Zoo Gateway URL must match the gateway for the Zoo Code sign-in server.")
+			throw new ZooGatewaySessionChangedError(
+				"The Zoo Gateway URL must match the gateway for the Zoo Code sign-in server.",
+			)
 		}
 		const token = this.getCatalogApiKey()
 		if (!token) {

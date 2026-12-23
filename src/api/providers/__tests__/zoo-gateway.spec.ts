@@ -35,6 +35,7 @@ import { ZooGatewayHandler, classifyGatewayApiError, toGatewayStreamError } from
 import { ApiHandlerOptions } from "../../../shared/api"
 import { Package } from "../../../shared/package"
 import { clearZooCodeToken, getZooCodeBaseUrl } from "../../../services/zoo-code-auth"
+import { ZooGatewaySessionChangedError } from "../../../utils/errors"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import { clearAllMocks } from "../../../test-utils/reset"
 
@@ -234,6 +235,7 @@ describe("ZooGatewayHandler", () => {
 
 			expect(OpenAI).toHaveBeenCalledWith(expect.objectContaining({ apiKey: "not-provided" }))
 			await expect(drainCreateMessage(handler)).rejects.toThrow("The Zoo Gateway URL must match")
+			await expect(drainCreateMessage(handler)).rejects.toBeInstanceOf(ZooGatewaySessionChangedError)
 			await expect(handler.completePrompt("hi")).rejects.toThrow("The Zoo Gateway URL must match")
 			expect(mockCreate).not.toHaveBeenCalled()
 		},

@@ -15,14 +15,14 @@ import {
 const MODEL_DISCOVERY_TIMEOUT_MS = 15_000
 
 // Profiles may be imported, but Zoo session tokens belong to the configured auth backend.
-export function getTrustedZooGatewayBaseUrl(profileBaseUrl?: string): string | undefined {
-	const baseUrl = getConfiguredZooGatewayBaseUrl()
+export function getTrustedZooGatewayBaseUrl(profileBaseUrl?: string, apiPath = "/api/gateway/v1"): string | undefined {
+	const baseUrl = `${getZooCodeBaseUrl().replace(/\/+$/, "")}${apiPath}`
 	if (profileBaseUrl === undefined) return baseUrl
 	try {
 		const profile = new URL(profileBaseUrl)
 		const trusted = new URL(baseUrl)
 		if (profile.username || profile.password || profile.search || profile.hash) return undefined
-		const legacy = new URL(`${getZooCodeBaseUrl()}/api/gateway/v1`)
+		const legacy = new URL(`${getZooCodeBaseUrl()}${apiPath}`)
 		const matchesConfiguredPath =
 			profile.pathname.replace(/\/$/, "") === trusted.pathname || profile.pathname === legacy.pathname
 		return profile.origin === trusted.origin && matchesConfiguredPath ? baseUrl : undefined
@@ -44,9 +44,10 @@ export function getConfiguredZooGatewayBaseUrl(): string {
 export async function getZooGatewayModels(
 	options?: ApiHandlerOptions,
 	serviceName = "Zoo Gateway",
+	apiPath = "/api/gateway/v1",
 ): Promise<Record<string, ModelInfo>> {
 	const models: Record<string, ModelInfo> = {}
-	const baseURL = getTrustedZooGatewayBaseUrl(options?.zooGatewayBaseUrl)
+	const baseURL = getTrustedZooGatewayBaseUrl(options?.zooGatewayBaseUrl, apiPath)
 	if (!baseURL) {
 		return models
 	}
