@@ -186,11 +186,11 @@ const rows: Rows = {
 	},
 	askStarted: {
 		guard: {
-			"running or dispatching after completion": (f, e) =>
-				f.phase === "running" || (f.phase === "completed" && e.duringDispatch === true),
+			initialized: (f) => f.phase !== "uninitialized",
 			"not aborted": (f) => !f.abort,
 		},
 		effect: (f, e) => {
+			if (f.phase === "completed") f.lastCompletionAskTs = null
 			f.phase = "running"
 			f.askTag = e.ask.tag
 			f.askTs = e.ask.askTs
@@ -271,9 +271,8 @@ const semanticWitnesses = {
 		next.run.lastCompletionAskTs === prev.run.lastCompletionAskTs,
 	"next-turn-reopens-completed-task": ({ prev, next, event }: WitnessContext) =>
 		event.tag === "turnStarted" && prev.run.phase === "completed" && next.run.phase === "running",
-	"dispatch-approval-after-completion-and-stream-end": ({ prev, next, event }: WitnessContext) =>
+	"ask-after-completion-and-stream-end": ({ prev, next, event }: WitnessContext) =>
 		event.tag === "askStarted" &&
-		event.duringDispatch === true &&
 		prev.run.phase === "completed" &&
 		prev.run.stream.tag === "none" &&
 		prev.run.generation > 0 &&
@@ -377,19 +376,12 @@ function eventsFor({ run, askCount }: ModelState, trace: TraceStep[]): ModelEven
 		{ name: "streamCleanupFinished()", source: "stream", event: { tag: "streamCleanupFinished" } },
 		{ name: "streamEnded()", source: "stream", event: { tag: "streamEnded" } },
 	)
-	const askStartRejects = run.phase !== "running" || run.latches.abort
+	const askStartRejects = run.phase === "uninitialized" || run.latches.abort
 	if (askCount < MAX_ASK_TS || askStartRejects) {
 		for (const [kind, build] of Object.entries(askBuilders)) {
 			const ask = build(Math.min(askCount + 1, MAX_ASK_TS))
 			events.push({ name: `askStarted(${kind}, ${ask.askTs})`, source: "ask", event: { tag: "askStarted", ask } })
 		}
-	}
-	if (askCount < MAX_ASK_TS && run.phase === "completed") {
-		events.push({
-			name: "askStarted(during dispatch)",
-			source: "ask",
-			event: { tag: "askStarted", ask: { tag: "approval", askTs: askCount + 1 }, duringDispatch: true },
-		})
 	}
 	if (askCount < MAX_ASK_TS && run.ask.tag === "none" && run.lastCompletionAskTs !== undefined) {
 		events.push({
@@ -456,8 +448,7 @@ function transitionViolations(before: RunState, after: RunState, event: RunEvent
 	const reopened =
 		before.phase === "completed" &&
 		after.phase === "running" &&
-		((event.tag === "turnStarted" && before.stream.tag === "none") ||
-			(event.tag === "askStarted" && event.duringDispatch === true))
+		((event.tag === "turnStarted" && before.stream.tag === "none") || event.tag === "askStarted")
 	if (phaseOrder[after.phase] < phaseOrder[before.phase] && !reopened) violations.push("phase moved backwards")
 	const askChanged = canonical(after.ask) !== canonical(before.ask)
 	if (after.latches.abort && after.ask.tag !== "none" && askChanged) violations.push("an ask started after abort")

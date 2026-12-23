@@ -215,7 +215,7 @@ type RunEvent =
 	| { tag: "streamStarted" }
 	| { tag: "streamCleanupFinished" }
 	| { tag: "streamEnded" }
-	| { tag: "askStarted"; ask: Exclude<Ask, { tag: "none" }> }
+	| { tag: "askStarted"; ask: Exclude<Ask, { tag: "none" }>; handoffCompletionAskTs?: number }
 	| { tag: "askSettled"; askTs: number }
 	| { tag: "completionAccepted"; askTs: number }
 	| { tag: "reasonSet"; reason: AbortReason }
@@ -237,7 +237,7 @@ Queued user input is out of scope for the kernel. The queued-input bugs (#1308, 
 #### Observed flows
 
 1. Start and resume. After `resumeAfterDelegation`, the loop starts a model request without user input (`Task.ts:2874-2931`). Resume can also ask for tool approval before a stream starts (`resumePendingTaskAction`, `Task.ts:2392, 2595`). `isInitialized` is set before that ask (`Task.ts:2391`).
-2. Asks during and after a stream. Tool dispatch runs inside the chunk loop while `isStreaming` is true (`Task.ts:3459`). Finalized tool calls run again after the stream ends (`Task.ts:3810, 3830, 4029`). The loop then waits on `userMessageContentReady` (`Task.ts:4049`). So an ask can start with the stream live or with no stream. A blocking ask from active dispatch reopens the kernel phase if a prior block in the same response completed it.
+2. Asks during and after a stream. Tool dispatch runs inside the chunk loop while `isStreaming` is true (`Task.ts:3459`). Finalized tool calls run again after the stream ends (`Task.ts:3810, 3830, 4029`). The loop then waits on `userMessageContentReady` (`Task.ts:4049`). So an ask can start with the stream live or with no stream. A blocking ask after local completion returns the kernel to running. This covers later tool approvals and the mistake-limit prompt before the next turn.
 3. Ask identity and guard. `ask` throws when `abort` is set (`Task.ts:1447`). It checks only at entry. It then awaits `getState` and `checkAutoApproval` (`Task.ts:1460, 1470`). A blocking ask gets its identity `askTs` when it sets `lastMessageTs` (`Task.ts:1529, 1550, 1568`). A partial ask never waits. It throws `AskIgnoredError` at once (`Task.ts:1499, 1507`). A blocking ask exits in one of three ways: the abort throw (`Task.ts:1679`), `AskIgnoredError("superseded")` when a newer ask has replaced it (`Task.ts:1682-1689`), or the return (`Task.ts:1714`). Back-to-back asks happen, for example with `command_output`.
 4. User cancel. `cancelTask` sets `abortReason = "user_cancelled"` (`ClineProvider.ts:3572`). Then it calls `abortTask()` and sets `abandoned = true` in the same tick (`ClineProvider.ts:3585-3588`, issue #560). When the chunk loop resumes, it sees both latches and skips the drain (`Task.ts:3487`). So a user cancel never runs `abortStream`. The `cancelTask` wait (`ClineProvider.ts:3589-3600`) exits when `getCurrentTask()` is undefined, when `isStreaming` is false, when `didFinishAbortingStream` is true, when `isWaitingForFirstChunk` is true, or after 3 seconds.
 5. Eviction and replacement. `removeClineFromStack` calls `abortTask(true)` (`ClineProvider.ts:631`). Delegation uses it to dispose the parent (`ClineProvider.ts:3988`). `createTaskWithHistoryItem` aborts the old task with `abortTask(true)` (`ClineProvider.ts:1389`). A checkpoint-restore delete calls `abortTask()` with abandoned false (`checkpointRestoreHandler.ts:34`). Its abandon comes later, through `createTaskWithHistoryItem`.
@@ -251,26 +251,26 @@ Queued user input is out of scope for the kernel. The queued-input bugs (#1308, 
 
 Each event has a guard and an effect. If the guard fails, the event returns `rejected` with the state unchanged. An effect changes only the fields it names.
 
-| Event                    | Guard                                                              | Effect                                                                                         |
-| ------------------------ | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `initialized`            | phase is uninitialized                                             | phase = running                                                                                |
-| `turnStarted`            | none                                                               | toolRejected, toolUsed, toolFailed, streamReadComplete = false. waitingForFirstChunk unchanged |
-| `firstChunkAwaitStarted` | none                                                               | turn.waitingForFirstChunk = true                                                               |
-| `firstChunkAwaitEnded`   | none                                                               | turn.waitingForFirstChunk = false                                                              |
-| `toolRejected`           | none                                                               | turn.toolRejected = true                                                                       |
-| `toolUsed`               | none                                                               | turn.toolUsed = true                                                                           |
-| `toolFailed`             | none                                                               | turn.toolFailed = true                                                                         |
-| `streamReadCompleted`    | none                                                               | turn.streamReadComplete = true                                                                 |
-| `streamStarted`          | phase is running, stream is none                                   | generation + 1, stream = live(generation, cleanupFinished false), lastCompletionAskTs = empty  |
-| `streamCleanupFinished`  | stream is live                                                     | stream.cleanupFinished = true                                                                  |
-| `streamEnded`            | stream is live                                                     | stream = none                                                                                  |
-| `askStarted`             | phase is running, abort is false                                   | ask = the new ask. lastCompletionAskTs = its askTs if it is a completion ask, else empty       |
-| `askSettled`             | none                                                               | if ask.askTs equals the event askTs, ask = none. Else no change                                |
-| `completionAccepted`     | phase is running, abort is false, askTs equals lastCompletionAskTs | phase = completed, ask = none                                                                  |
-| `reasonSet`              | none                                                               | if reason is empty, reason = the new reason. Else no change                                    |
-| `abortRequested`         | none                                                               | abort = true. If the event has abandoned true, abandoned = true                                |
-| `abandonRequested`       | abort is true                                                      | abandoned = true                                                                               |
-| `disposeRequested`       | none                                                               | abort = true, disposed = true                                                                  |
+| Event                    | Guard                                                                                          | Effect                                                                                                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `initialized`            | phase is uninitialized                                                                         | phase = running                                                                                                                                                            |
+| `turnStarted`            | none                                                                                           | Reset the turn flags except waitingForFirstChunk. If phase is completed and no stream is live, set phase to running and clear lastCompletionAskTs.                         |
+| `firstChunkAwaitStarted` | none                                                                                           | turn.waitingForFirstChunk = true                                                                                                                                           |
+| `firstChunkAwaitEnded`   | none                                                                                           | turn.waitingForFirstChunk = false                                                                                                                                          |
+| `toolRejected`           | none                                                                                           | turn.toolRejected = true                                                                                                                                                   |
+| `toolUsed`               | none                                                                                           | turn.toolUsed = true                                                                                                                                                       |
+| `toolFailed`             | none                                                                                           | turn.toolFailed = true                                                                                                                                                     |
+| `streamReadCompleted`    | none                                                                                           | turn.streamReadComplete = true                                                                                                                                             |
+| `streamStarted`          | phase is running, stream is none                                                               | generation + 1, stream = live(generation, cleanupFinished false), lastCompletionAskTs = empty                                                                              |
+| `streamCleanupFinished`  | stream is live                                                                                 | stream.cleanupFinished = true                                                                                                                                              |
+| `streamEnded`            | stream is live                                                                                 | stream = none                                                                                                                                                              |
+| `askStarted`             | Phase is running or completed and abort is false                                               | Set phase to running and install the new ask. A completion ask sets lastCompletionAskTs. A matching handoff approval in the running phase retains it. Other asks clear it. |
+| `askSettled`             | none                                                                                           | if ask.askTs equals the event askTs, ask = none. Else no change                                                                                                            |
+| `completionAccepted`     | Phase is running, abort is false, no approval is pending, and askTs equals lastCompletionAskTs | Set phase to completed and ask to none.                                                                                                                                    |
+| `reasonSet`              | none                                                                                           | if reason is empty, reason = the new reason. Else no change                                                                                                                |
+| `abortRequested`         | none                                                                                           | abort = true. If the event has abandoned true, abandoned = true                                                                                                            |
+| `abandonRequested`       | abort is true                                                                                  | abandoned = true                                                                                                                                                           |
+| `disposeRequested`       | none                                                                                           | abort = true, disposed = true                                                                                                                                              |
 
 Transition notes:
 
@@ -281,8 +281,7 @@ Transition notes:
 5. Latches are monotone per instance. No event sets a latch back to false. `abandonRequested` is legal in any phase after `abort`, including after the stream ends, so `abandoned` always latches (flows 4, 5).
 6. `abortRequested` and `disposeRequested` are legal in every phase, including `uninitialized` and `completed`. Drive `disposeRequested` at `Task.ts:2770`, where the field is set. Dispose does not change `reason`.
 7. `reasonSet` is the only writer of `reason`. The first write wins (PR-3). A later write is a no-op, not a rejection. Until RSK-19 merges, the code still overwrites the reason in race R-4.
-8. `completionAccepted` does not read the ask region. The completion ask settles in the `finally` block of `Task#ask` before `AttemptCompletionTool` reads the answer, so the ask is already `none` when the accept arrives (RSK-10). The event carries the `askTs` of the completion ask it answers, and the guard compares it with `lastCompletionAskTs` (PR-6). A new ask or a new stream clears `lastCompletionAskTs`. So a late accept for the old completion ask is rejected once the next ask or stream starts after feedback. The accept also sets `ask = none`, so an accept that arrives before `askSettled` cannot leave a completed task with a pending ask.
-   A finish-subtask retry can carry the accepted completion ask identity into its approval. The kernel retains it only when it matches the current identity. The approval must settle before local completion. A successful handoff disposes the child through the provider.
+8. The completion ask settles in the `finally` block of `Task#ask` before `AttemptCompletionTool` reads the answer. A matching finish-subtask approval in the running phase retains that completion ask identity. The approval must settle before local completion. A successful handoff disposes the child through the provider. A newer unrelated ask or a new stream clears the identity and prevents late acceptance.
 
 #### Abort sources and reasons
 
@@ -321,7 +320,7 @@ The bounded checker (RSK-02) must prove these in every reachable state:
 2. `disposed` implies `abort`.
 3. No latch returns to false.
 4. After `abort`, no new ask starts.
-5. While the phase is `completed`, no new stream starts and `ask` is none. A new turn returns to `running` after the prior stream ends and clears the completion ask identity.
+5. While the phase is `completed`, no new stream starts and `ask` is none. A blocking ask returns the phase to `running` when it opens. A new turn also returns the phase to `running` after the prior stream ends.
 6. `generation` never decreases.
 7. If `ask` is not none, its `askTs` is the newest `askTs` that `askStarted` has carried.
 

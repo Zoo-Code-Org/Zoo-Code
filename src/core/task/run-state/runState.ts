@@ -49,12 +49,7 @@ export type RunEvent =
 	| { tag: "streamStarted" }
 	| { tag: "streamCleanupFinished" }
 	| { tag: "streamEnded" }
-	| {
-			tag: "askStarted"
-			ask: Exclude<Ask, { tag: "none" }>
-			handoffCompletionAskTs?: number
-			duringDispatch?: boolean
-	  }
+	| { tag: "askStarted"; ask: Exclude<Ask, { tag: "none" }>; handoffCompletionAskTs?: number }
 	| { tag: "askSettled"; askTs: number }
 	| { tag: "completionAccepted"; askTs: number }
 	| { tag: "reasonSet"; reason: AbortReason }
@@ -145,9 +140,8 @@ export function nextRunState(state: RunState, event: RunEvent): Transition {
 			}
 			return { ok: { ...state, stream: { tag: "none" } } }
 
-		case "askStarted": {
-			const reopensCompletion = state.phase === "completed" && event.duringDispatch
-			if ((state.phase !== "running" && !reopensCompletion) || state.latches.abort) {
+		case "askStarted":
+			if (state.phase === "uninitialized" || state.latches.abort) {
 				return { rejected: state }
 			}
 			return {
@@ -158,12 +152,13 @@ export function nextRunState(state: RunState, event: RunEvent): Transition {
 					lastCompletionAskTs:
 						event.ask.tag === "completion"
 							? event.ask.askTs
-							: event.ask.tag === "approval" && event.handoffCompletionAskTs === state.lastCompletionAskTs
+							: state.phase === "running" &&
+								  event.ask.tag === "approval" &&
+								  event.handoffCompletionAskTs === state.lastCompletionAskTs
 								? state.lastCompletionAskTs
 								: undefined,
 				},
 			}
-		}
 
 		case "askSettled":
 			if (state.ask.tag === "none" || state.ask.askTs !== event.askTs) {

@@ -361,8 +361,13 @@ describe("nextRunState", () => {
 			reject(initialRunState, { tag: "askStarted", ask: { tag: "other", askTs: 1 } })
 		})
 
-		it("rejects after completion", () => {
-			reject(completed, { tag: "askStarted", ask: { tag: "other", askTs: 1 } })
+		it("reopens completion for a new ask and clears the old completion identity", () => {
+			const ask = { tag: "approval", askTs: 11 } as const
+			const next = accept(completed, { tag: "askStarted", ask, handoffCompletionAskTs: 10 })
+			expect(next.phase).toBe("running")
+			expect(next.ask).toEqual(ask)
+			expect(next.lastCompletionAskTs).toBeUndefined()
+			reject(accept(next, { tag: "askSettled", askTs: 11 }), { tag: "completionAccepted", askTs: 10 })
 		})
 
 		it("rejects after abort", () => {

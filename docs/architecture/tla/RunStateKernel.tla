@@ -46,6 +46,8 @@
 \* Cost for round 3: TLC takes about 20 seconds for all 12 configs. Agent time is not measured.
 \* Code check (step 10): scripts/check-run-state-kernel.ts runs the same invariants on the real nextRunState.
 \* Cost: TLC takes under 10 seconds per config. Agent time is not measured.
+\* PR 3183: expect reopening to preserve the prior invariants. The base passes with 10260 states.
+\* All 12 fault configs fail. The pre-turn recovery test exercises the reopened ask on Task.
 
 EXTENDS Naturals
 
@@ -66,7 +68,7 @@ AskTsFresh(t) == t = n + 1
 InitializedLatches == UNCHANGED <<abort, abandoned, disposed>>
 StreamStartGuard == phase = "running"
 StreamEndGen == gen
-AskStartGuard == phase = "running" /\ ~abort
+AskStartGuard == phase # "uninitialized" /\ ~abort
 SettleMatches(k) == ask.ts = tsOf[k]
 AcceptGuard(k) == phase = "running" /\ ~abort /\ lastComp = tsOf[k]
 AcceptAsk == NoAsk
@@ -93,14 +95,15 @@ StreamCleanupFinished == /\ stream # "none" /\ stream' = "clean"
 StreamEnded == /\ stream # "none" /\ stream' = "none" /\ gen' = StreamEndGen
                /\ UNCHANGED <<phase, ask, lastComp, latches, ghosts>>
 
-\* Approval and other asks have the same effect, so the spec merges them.
+\* PR 3183, pullrequestreview-6473296614. A new blocking ask reopens completion.
+\* This model groups approvals with other asks. The TypeScript checker covers retries.
 AskStarted(tag, t) ==
-    /\ AskStartGuard /\ AskTsFresh(t)
+    /\ AskStartGuard /\ AskTsFresh(t) /\ phase' = "running"
     /\ n' = n + 1 /\ tsOf' = [k \in 1..(n + 1) |-> IF k = n + 1 THEN t ELSE tsOf[k]] /\ open' = open \cup {n + 1}
     /\ ask' = [id |-> n + 1, tag |-> tag, ts |-> t]
     /\ lastComp' = IF tag = "completion" THEN t ELSE 0
     /\ fresh' = IF tag = "completion" THEN n + 1 ELSE 0
-    /\ UNCHANGED <<phase, gen, stream, latches, done>>
+    /\ UNCHANGED <<gen, stream, latches, done>>
 
 \* Each started ask exits once: the abort throw, superseded or the return. Each exit sends askSettled.
 AskSettled(k) == /\ k \in open

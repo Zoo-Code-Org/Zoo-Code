@@ -113,6 +113,23 @@ describe("Task.ask queued message drain", () => {
 		expect(task.runState.lastCompletionAskTs).toBe(matches ? completion.askTs : undefined)
 	})
 
+	it("tracks the pre-turn recovery ask after local completion", async () => {
+		const task = await createTask()
+		task.markStreamStarted()
+		task.markStreamEnded()
+		task.markAskStarted({ tag: "completion", askTs: 1 })
+		task.markAskSettled(1)
+		task.markCompletionAccepted(1)
+		expect(task.runState.phase).toBe("completed")
+
+		const recovery = task.ask("mistake_limit_reached", "What should the task do next?")
+		await vi.waitFor(() => expect(task.runState.ask.tag).toBe("other"))
+		expect(task.runState.phase).toBe("running")
+		task["askResponse"] = "yesButtonClicked"
+		await expect(recovery).resolves.toMatchObject({ response: "yesButtonClicked" })
+		expect(task.runState.ask).toEqual({ tag: "none" })
+	})
+
 	it("consumes queued message while blocked on followup ask", async () => {
 		const task = await createTask()
 

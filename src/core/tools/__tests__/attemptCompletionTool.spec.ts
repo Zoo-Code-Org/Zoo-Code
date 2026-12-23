@@ -1570,6 +1570,7 @@ describe("attemptCompletionTool telemetry invariants", () => {
 			toolDescription: vi.fn(),
 		} as AttemptCompletionCallbacks)
 
+		expect(task.waitForCurrentAssistantMessagePersistence).not.toHaveBeenCalled()
 		expect(task.markCompletionAccepted).toHaveBeenCalledExactlyOnceWith(42)
 		expect(task.emit).not.toHaveBeenCalledWith(
 			RooCodeEventName.TaskCompleted,

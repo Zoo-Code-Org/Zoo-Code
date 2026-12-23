@@ -3731,10 +3731,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.driveRunEvent({
 			tag: "askStarted",
 			ask,
-			// Final blocks can still request input after the provider stream ends.
-			...((this.dispatchState === DispatchState.SERIAL || this.dispatchState === DispatchState.PARALLEL) && {
-				duringDispatch: true,
-			}),
 			...(handoffCompletionAskTs !== undefined && { handoffCompletionAskTs }),
 		})
 	}

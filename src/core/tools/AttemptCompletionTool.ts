@@ -244,16 +244,16 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 				}
 				// A stale history replay reruns this handler on a fresh Task instance for a
 				// subtask that already completed (and already emitted TaskCompleted) the first
-				// time through -- re-acknowledging it from history must not emit it again.
+				// time through. Use the saved completion to acknowledge the fresh ask.
 				try {
-					const persistenceReady = await task.waitForCurrentAssistantMessagePersistence()
-					if (persistenceReady) {
-						if (askTs !== undefined && !task.abort && !task.abandoned) {
-							task.markCompletionAccepted(askTs)
-						}
-						if (!isStaleHistoryReplay) {
-							this.emitPublicTaskCompleted(task)
-						}
+					if (!isStaleHistoryReplay && !(await task.waitForCurrentAssistantMessagePersistence())) {
+						return
+					}
+					if (askTs !== undefined && !task.abort && !task.abandoned) {
+						task.markCompletionAccepted(askTs)
+					}
+					if (!isStaleHistoryReplay) {
+						this.emitPublicTaskCompleted(task)
 					}
 				} catch (error) {
 					await handleError("persisting task completion", error as Error)
