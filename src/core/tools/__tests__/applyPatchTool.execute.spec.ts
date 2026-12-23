@@ -345,6 +345,7 @@ describe("ApplyPatchTool.execute deletion", () => {
 			pushToolWriteResult: vi.fn().mockResolvedValue("saved"),
 			reset: vi.fn(),
 		}
+		// The double supplies the provider, diff writer, and tracker used by the update path.
 		const task = {
 			...mockTask,
 			diffViewProvider,
