@@ -911,13 +911,7 @@ export class McpHub {
 							new Headers(configInjected.headers).forEach((value, key) => {
 								if (
 									headers.has(key) &&
-									[
-										"accept",
-										"content-type",
-										"authorization",
-										"mcp-protocol-version",
-										"mcp-session-id",
-									].includes(key)
+									["accept", "content-type", "mcp-protocol-version", "mcp-session-id"].includes(key)
 								)
 									return
 								headers.set(key, value)

@@ -3785,7 +3785,9 @@ describe("McpHub", () => {
 				})
 				await sdkFetch(new URL(serverUrl), { headers: { Accept: "application/json" } })
 				expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get("X-API-Key")).toBe("private")
-				expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get("Authorization")).toBe("Bearer saved-token")
+				expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get("Authorization")).toBe(
+					"Bearer stale-static-token",
+				)
 				expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get("Accept")).toBe(
 					"application/json, text/event-stream",
 				)
