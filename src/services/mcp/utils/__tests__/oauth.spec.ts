@@ -149,7 +149,7 @@ describe("fetchOAuthAuthServerMetadata", () => {
 			{ resourceMetadataUrl: new URL("https://example.com/core/.well-known/oauth-protected-resource/mcp") },
 			expect.any(Function),
 		)
-		expect(result).toEqual({ authServerMeta: meta, resourceIndicator: "https://example.com/core/mcp" })
+		expect(result).toMatchObject({ authServerMeta: meta, resourceIndicator: "https://example.com/core/mcp" })
 	})
 
 	it.each([
@@ -193,7 +193,7 @@ describe("fetchOAuthAuthServerMetadata", () => {
 			const result = fetchOAuthAuthServerMetadata("https://example.com/mcp")
 			await vi.advanceTimersByTimeAsync(6_000)
 
-			await expect(result).resolves.toEqual({
+			await expect(result).resolves.toMatchObject({
 				authServerMeta: meta,
 				resourceIndicator: "https://example.com/mcp",
 			})
@@ -262,7 +262,7 @@ describe("fetchOAuthAuthServerMetadata", () => {
 
 			await expect(result).resolves.toBeNull()
 			expect(lookup.init?.signal?.aborted).toBe(true)
-			expect(lookup.init?.redirect).toBeUndefined()
+			expect(lookup.init?.redirect).toBe("manual")
 			expect(mockFetch).toHaveBeenCalledTimes(1)
 			expect(discoverOAuthProtectedResourceMetadata).toHaveBeenCalledTimes(1)
 		} finally {
@@ -309,7 +309,7 @@ describe("fetchOAuthAuthServerMetadata", () => {
 
 			const result = await fetchOAuthAuthServerMetadata("https://example.com/mcp")
 
-			expect(result).toEqual({ authServerMeta: meta, resourceIndicator: expected })
+			expect(result).toMatchObject({ authServerMeta: meta, resourceIndicator: expected })
 		},
 	)
 
@@ -328,7 +328,8 @@ describe("fetchOAuthAuthServerMetadata", () => {
 
 		const result = await fetchOAuthAuthServerMetadata("https://example.com/mcp")
 
-		expect(result).toEqual({ authServerMeta: meta, resourceIndicator: null })
+		expect(result).toMatchObject({ authServerMeta: meta, resourceIndicator: null })
+		expect(result?.resourceMetadata.resource).toBe("https://example.com/mcp")
 	})
 
 	it("constructs the RFC 8414 discovery URL correctly for an issuer with a path", async () => {
@@ -350,7 +351,7 @@ describe("fetchOAuthAuthServerMetadata", () => {
 			"https://mcp.kapa.ai/.well-known/oauth-authorization-server/auth/public",
 			expect.objectContaining({ headers: { Accept: "application/json" } }),
 		)
-		expect(result).toEqual({ authServerMeta: mockMeta, resourceIndicator: "https://mcp.kapa.ai/" })
+		expect(result).toMatchObject({ authServerMeta: mockMeta, resourceIndicator: "https://mcp.kapa.ai/" })
 	})
 
 	it("constructs the RFC 8414 discovery URL correctly for an issuer without a path", async () => {
@@ -428,7 +429,7 @@ describe("fetchOAuthAuthServerMetadata", () => {
 		mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(meta) })
 
 		const result = await fetchOAuthAuthServerMetadata("https://example.com/mcp")
-		expect(result).toEqual({ authServerMeta: meta, resourceIndicator: "https://example.com/" })
+		expect(result).toMatchObject({ authServerMeta: meta, resourceIndicator: "https://example.com/" })
 	})
 
 	it("returns null resourceIndicator when protected resource metadata has no resource field", async () => {
@@ -441,6 +442,6 @@ describe("fetchOAuthAuthServerMetadata", () => {
 		mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(meta) })
 
 		const result = await fetchOAuthAuthServerMetadata("https://example.com/mcp")
-		expect(result).toEqual({ authServerMeta: meta, resourceIndicator: null })
+		expect(result).toMatchObject({ authServerMeta: meta, resourceIndicator: null })
 	})
 })

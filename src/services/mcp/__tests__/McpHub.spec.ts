@@ -134,7 +134,8 @@ vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
 	Client: vi.fn(),
 }))
 
-vi.mock("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
+vi.mock("@modelcontextprotocol/sdk/client/streamableHttp.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@modelcontextprotocol/sdk/client/streamableHttp.js")>()),
 	StreamableHTTPClientTransport: vi.fn(),
 }))
 
@@ -3659,12 +3660,13 @@ describe("McpHub", () => {
 			rejectCount: number,
 			hasMetadata = true,
 			refreshRejectedAccessToken = vi.fn().mockResolvedValue(undefined),
+			unauthorizedError = () => new UnauthorizedError(),
 		): Promise<{ connectCount: () => number }> {
 			let connectCount = 0
 			const connect = vi.fn(async () => {
 				connectCount += 1
 				if (connectCount <= rejectCount) {
-					throw new UnauthorizedError()
+					throw unauthorizedError()
 				}
 			})
 			const streamableModule = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
@@ -3693,9 +3695,13 @@ describe("McpHub", () => {
 		}
 
 		/** A hub whose SecretStorage holds one unexpired, never-changing saved token. */
-		async function createHubWithSavedToken(accessToken = () => "rejected-token"): Promise<McpHubType> {
+		async function createHubWithSavedToken(
+			accessToken = () => "rejected-token",
+			hasOAuthData = true,
+			headers?: Record<string, string>,
+		): Promise<McpHubType> {
 			const secretStorage = {
-				hasOAuthData: vi.fn().mockResolvedValue(true),
+				hasOAuthData: vi.fn().mockResolvedValue(hasOAuthData),
 				getOAuthData: vi.fn(async () => ({
 					tokens: { access_token: accessToken() },
 					expires_at: Date.now() + 60 * 60 * 1000,
@@ -3713,6 +3719,7 @@ describe("McpHub", () => {
 						[serverName]: {
 							type: "streamable-http",
 							url: serverUrl,
+							headers,
 						},
 					},
 				}),
@@ -3737,15 +3744,46 @@ describe("McpHub", () => {
 			}
 		})
 
-		it("does not give the SDK an OAuth provider when discovery failed", async () => {
+		it("keeps the OAuth provider when discovery failed so saved tokens remain available", async () => {
 			await setupRejectingServer(0, false)
 			const hub = await createHubWithSavedToken()
 			try {
 				const sdk = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
-				expect(vi.mocked(sdk.StreamableHTTPClientTransport).mock.calls[0][1]).toMatchObject({
-					authProvider: undefined,
-				})
+				expect(vi.mocked(sdk.StreamableHTTPClientTransport).mock.calls[0][1]?.authProvider).toBeDefined()
 			} finally {
+				await hub.dispose()
+			}
+		})
+
+		it("sends configured headers only to the MCP server origin", async () => {
+			await setupRejectingServer(0)
+			const hub = await createHubWithSavedToken(() => "rejected-token", true, { "X-API-Key": "private" })
+			const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(null, { status: 202 }))
+			try {
+				const sdk = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
+				const options = vi.mocked(sdk.StreamableHTTPClientTransport).mock.calls[0][1]
+				const sdkFetch = options?.fetch
+				if (!sdkFetch) throw new Error("Missing transport fetch")
+				const realSdk = await vi.importActual<
+					typeof import("@modelcontextprotocol/sdk/client/streamableHttp.js")
+				>("@modelcontextprotocol/sdk/client/streamableHttp.js")
+				const transport = new realSdk.StreamableHTTPClientTransport(new URL(serverUrl), {
+					...options,
+					// The real SDK needs only tokens for this accepted POST.
+					authProvider: {
+						tokens: async () => ({ access_token: "saved-token", token_type: "Bearer" }),
+					} as unknown as McpOAuthClientProvider,
+				})
+				await transport.send({ jsonrpc: "2.0", id: 1, method: "ping" })
+				await sdkFetch(new URL("https://auth.example.com/register"), {
+					headers: { Accept: "application/json" },
+				})
+				expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get("X-API-Key")).toBe("private")
+				expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get("Authorization")).toBe("Bearer saved-token")
+				expect(new Headers(fetchSpy.mock.calls[1][1]?.headers).get("X-API-Key")).toBeNull()
+				expect(new Headers(fetchSpy.mock.calls[1][1]?.headers).get("Accept")).toBe("application/json")
+			} finally {
+				fetchSpy.mockRestore()
 				await hub.dispose()
 			}
 		})
@@ -3779,6 +3817,43 @@ describe("McpHub", () => {
 				expect(connection?.server.status).toBe("disconnected")
 				expect(connection?.server.error).toContain("metadata is unavailable")
 				expect(connectCount()).toBe(1)
+			} finally {
+				await hub.dispose()
+			}
+		})
+
+		it("retries discovery after a 401 with no metadata", async () => {
+			const { connectCount } = await setupRejectingServer(
+				1,
+				false,
+				vi.fn().mockResolvedValue(undefined),
+				() => new UnauthorizedError(),
+			)
+			const firstProvider = {
+				hasMetadata: false,
+				registerClientIfNeeded: vi.fn(),
+				close: vi.fn().mockResolvedValue(undefined),
+			}
+			const secondProvider = { ...firstProvider, hasMetadata: true }
+			vi.mocked(McpOAuthClientProvider.create)
+				.mockResolvedValueOnce(firstProvider as unknown as McpOAuthClientProvider)
+				.mockResolvedValueOnce(secondProvider as unknown as McpOAuthClientProvider)
+			vi.mocked(McpOAuthClientProvider.isKnownNonOAuth).mockReturnValueOnce(true).mockReturnValue(false)
+			const hub = await createHubWithSavedToken(() => "rejected-token", false)
+			try {
+				await vi.waitFor(() => {
+					const connection = hub.connections.find((candidate) => candidate.server.name === serverName)
+					expect(connection?.server.status).toBe("connected")
+				})
+				expect(connectCount()).toBe(2)
+				expect(McpOAuthClientProvider.clearNonOAuthCache).toHaveBeenCalledWith(serverUrl)
+				expect(McpOAuthClientProvider.create).toHaveBeenNthCalledWith(
+					2,
+					serverUrl,
+					expect.anything(),
+					serverName,
+					expect.objectContaining({ skipDiscovery: false }),
+				)
 			} finally {
 				await hub.dispose()
 			}

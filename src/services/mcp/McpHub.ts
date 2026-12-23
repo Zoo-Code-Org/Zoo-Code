@@ -900,9 +900,18 @@ export class McpHub {
 				}
 
 				transport = new StreamableHTTPClientTransport(new URL(configInjected.url), {
-					// The SDK must not discover or register a client after our discovery failed.
-					authProvider: authProvider.hasMetadata ? authProvider : undefined,
-					requestInit: { headers: configInjected.headers },
+					// The provider returns saved tokens even when metadata is temporarily unavailable.
+					// Its discoveryState blocks the SDK from starting a second discovery path.
+					authProvider,
+					fetch: (input, init) => {
+						const requestUrl = new URL(input instanceof Request ? input.url : String(input))
+						const headers = new Headers(input instanceof Request ? input.headers : undefined)
+						new Headers(init?.headers).forEach((value, key) => headers.set(key, value))
+						if (requestUrl.origin === new URL(configInjected.url).origin) {
+							new Headers(configInjected.headers).forEach((value, key) => headers.set(key, value))
+						}
+						return fetch(input, { ...init, headers })
+					},
 				})
 
 				// Set up Streamable HTTP specific error handling

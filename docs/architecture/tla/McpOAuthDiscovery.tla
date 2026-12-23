@@ -1,45 +1,61 @@
 ---- MODULE McpOAuthDiscovery ----
-\* Models discovery validation before cached reuse, SDK registration, and browser sign-in.
+\* Models cached token reuse, SDK registration, and browser sign-in.
 \* Source: fetchOAuthAuthServerMetadata, McpHub transport setup, and openBrowser.
-\* Failure: unvalidated metadata or an unbound endpoint lets authorization proceed.
-\* Invariants: BoundClient, BoundSdk, and BoundBrowser. Fault configs omit each guard.
-\* Cost: Safe passes in 37 states. Each of the four fault configs fails in 3 to 31 states.
-\* Four discovery outcomes, three endpoints, and three actions; no network race is modeled.
-\* Replay: oauth.spec.ts tests issuer and redirect; provider and hub tests check the public gates.
-\* Review #3044: 1 covered (cached reuse), 4 added (redirect sign-in, exact issuer, SDK gate, endpoint gate), 1 gap (real SDK network sequence).
+\* Failure: missing tokens, a second SDK issuer, or a stale 401 lets authorization proceed.
+\* Invariants: BoundClient, BoundSdk, BoundBrowser, Retry401, and NoHeaderLeak.
+\* Cost: Safe passes in 641 states. Seven fault configs fail in 2 to 486 states.
+\* Expected before this fix: a skipped-discovery 401 cannot reach validated discovery.
+\* Expected before this fix: SDK registration can use another issuer after local discovery.
+\* SDK discovery and a skipped-discovery 401 are checked as source-to-sink decisions.
+\* Replay: McpOAuthSdkBoundary.spec.ts uses SDK 1.32.2; provider and hub tests check the gates.
+\* Review #3044: 1 covered (SDK authority), 3 added (cached token, safe endpoint, header origin), 1 gap (full retry order).
 
 EXTENDS TLC
 
 CONSTANT Variant
 
-Outcomes == {"exact", "slash-alias", "redirect", "missing"}
-Endpoints == {"same", "missing", "other"}
-Actions == {"reuse", "sdk-register", "browser"}
+Outcomes == {"exact", "slash-alias", "redirect", "missing", "skipped-401"}
+Endpoints == {"same", "other-safe", "missing", "unsafe"}
+Actions == {"reuse", "sdk-register", "browser", "retry"}
+SdkIssuers == {"same", "other"}
+RequestOrigins == {"mcp", "authorization"}
 Validated(outcome) == outcome = "exact"
+SafeEndpoint(endpoint) == endpoint = "same" \/ endpoint = "other-safe"
 
-VARIABLES phase, outcome, endpoint, action, proceeded
-vars == <<phase, outcome, endpoint, action, proceeded>>
+VARIABLES phase, outcome, endpoint, sdkIssuer, cachedToken, requestOrigin, headerSent, action, proceeded
+vars == <<phase, outcome, endpoint, sdkIssuer, cachedToken, requestOrigin, headerSent, action, proceeded>>
 
-Init == phase = "start" /\ outcome = "none" /\ endpoint = "none" /\ action = "none" /\ proceeded = FALSE
+Init == phase = "start" /\ outcome = "none" /\ endpoint = "none" /\ sdkIssuer = "none" /\ cachedToken = FALSE /\ requestOrigin = "none" /\ headerSent = FALSE /\ action = "none" /\ proceeded = FALSE
 
-Choose(o, e, a) ==
+Choose(o, e, s, t, r, a) ==
     /\ phase = "start"
     /\ o \in Outcomes
     /\ e \in Endpoints
+    /\ s \in SdkIssuers
+    /\ t \in BOOLEAN
+    /\ r \in RequestOrigins
     /\ a \in Actions
     /\ phase' = "done"
     /\ outcome' = o
     /\ endpoint' = e
+    /\ sdkIssuer' = s
+    /\ cachedToken' = t
+    /\ requestOrigin' = r
+    /\ headerSent' = (a = "sdk-register" /\ (r = "mcp" \/ Variant = "HeaderLeak"))
     /\ action' = a
     /\ proceeded' =
-        CASE a = "reuse" -> Validated(o) \/ Variant = "ReuseWithoutMetadata"
-          [] a = "sdk-register" -> Validated(o) \/ Variant = "SdkWithoutMetadata"
+        CASE a = "reuse" -> t \/ Variant = "ReuseWithoutToken"
+          [] a = "sdk-register" -> (Validated(o) \/ Variant = "SdkWithoutMetadata")
+                                   /\ (s = "same" \/ Variant = "SdkOtherIssuer")
+          [] a = "retry" -> o = "skipped-401" /\ Variant # "Missed401"
           [] OTHER -> (Validated(o) \/ Variant = "BrowserWithoutMetadata")
-                      /\ (e = "same" \/ Variant = "BrowserWithoutEndpoint")
+                      /\ (SafeEndpoint(e) \/ Variant = "BrowserWithoutEndpoint")
 
-Next == \E o \in Outcomes, e \in Endpoints, a \in Actions : Choose(o, e, a)
+Next == \E o \in Outcomes, e \in Endpoints, s \in SdkIssuers, t \in BOOLEAN, r \in RequestOrigins, a \in Actions : Choose(o, e, s, t, r, a)
 Spec == Init /\ [][Next]_vars
-BoundClient == (action = "reuse" /\ proceeded) => Validated(outcome)
-BoundSdk == (action = "sdk-register" /\ proceeded) => Validated(outcome)
-BoundBrowser == (action = "browser" /\ proceeded) => (Validated(outcome) /\ endpoint = "same")
+BoundClient == (action = "reuse" /\ proceeded) => cachedToken
+BoundSdk == (action = "sdk-register" /\ proceeded) => (Validated(outcome) /\ sdkIssuer = "same")
+BoundBrowser == (action = "browser" /\ proceeded) => (Validated(outcome) /\ SafeEndpoint(endpoint))
+Retry401 == (action = "retry" /\ outcome = "skipped-401") => proceeded
+NoHeaderLeak == (action = "sdk-register" /\ requestOrigin = "authorization") => ~headerSent
 ====
