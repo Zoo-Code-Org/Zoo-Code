@@ -134,6 +134,12 @@ describe("checkContextWindowExceededError", () => {
 			expect(checkContextWindowExceededError(error)).toBe(true)
 		})
 
+		it("should not detect an invalid context size", () => {
+			const error = wrapLlamaCppError("invalid_request_error", "Invalid context size")
+
+			expect(checkContextWindowExceededError(error)).toBe(false)
+		})
+
 		it("should not detect other 400 errors", () => {
 			const error = wrapLlamaCppError("invalid_request_error", "'messages' is required")
 
