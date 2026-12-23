@@ -205,7 +205,7 @@ describe("executeRemoteCommand", () => {
 			host,
 		})
 
-		expect(task.submitMessage).toHaveBeenCalledWith("hi", undefined)
+		expect(task.submitMessage).toHaveBeenCalledWith("hi")
 		expect(host.handleModeSwitch).not.toHaveBeenCalled()
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
 	})
@@ -239,7 +239,7 @@ describe("executeRemoteCommand", () => {
 			host,
 		})
 
-		expect(task.submitMessage).toHaveBeenCalledWith("hi", undefined)
+		expect(task.submitMessage).toHaveBeenCalledWith("hi")
 		expect(host.handleModeSwitch).toHaveBeenCalledWith("code")
 		expect(ackCommand).toHaveBeenCalledTimes(1)
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c7", status: "acked" })
@@ -302,7 +302,7 @@ describe("executeRemoteCommand", () => {
 			}),
 		})
 
-		expect(first.submitMessage).toHaveBeenCalledWith("hi", undefined)
+		expect(first.submitMessage).toHaveBeenCalledWith("hi")
 		expect(second.submitMessage).not.toHaveBeenCalled()
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
 	})
@@ -585,7 +585,7 @@ describe("executeRemoteCommand", () => {
 			}),
 		})
 
-		expect(approveAsk).toHaveBeenCalledWith({ text: "ok", images: undefined })
+		expect(approveAsk).toHaveBeenCalledWith({ text: "ok" })
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
 	})
 
@@ -602,7 +602,7 @@ describe("executeRemoteCommand", () => {
 			}),
 		})
 
-		expect(denyAsk).toHaveBeenCalledWith({ text: "no", images: undefined })
+		expect(denyAsk).toHaveBeenCalledWith({ text: "no" })
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
 	})
 
@@ -650,7 +650,7 @@ describe("executeRemoteCommand", () => {
 			host: makeHost({ startNewTask }),
 		})
 
-		expect(startNewTask).toHaveBeenCalledWith({ text: "go", images: undefined })
+		expect(startNewTask).toHaveBeenCalledWith("go")
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
 	})
 
@@ -740,7 +740,7 @@ describe("executeRemoteCommand", () => {
 		expect(handledCommands.has("dup")).toBe(false)
 	})
 
-	it("refuses a start with no text or images, so the current task is not replaced", async () => {
+	it("refuses a start with no text, so the current task is not replaced", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		const startNewTask = vi.fn()
 
@@ -755,7 +755,7 @@ describe("executeRemoteCommand", () => {
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "failed", errorCode: "empty_task" })
 	})
 
-	it("refuses an empty message or answer, but accepts images alone", async () => {
+	it("refuses an empty message or answer", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })
 		const host = makeHost({ getCurrentTask: () => task })
@@ -772,23 +772,10 @@ describe("executeRemoteCommand", () => {
 			client: { ackCommand },
 			host,
 		})
-		await executeRemoteCommand({
-			command: {
-				commandId: "c3",
-				type: "message",
-				taskId: "t1",
-				payload: { askTs: 42, images: ["data:image/png;base64,AA=="] },
-			},
-			epoch: 1,
-			client: { ackCommand },
-			host,
-		})
 
 		expect(ackCommand).toHaveBeenNthCalledWith(1, { commandId: "c1", status: "failed", errorCode: "empty_message" })
 		expect(ackCommand).toHaveBeenNthCalledWith(2, { commandId: "c2", status: "failed", errorCode: "empty_message" })
-		expect(task.submitMessage).toHaveBeenCalledTimes(1)
-		expect(task.submitMessage).toHaveBeenCalledWith("", ["data:image/png;base64,AA=="])
-		expect(ackCommand).toHaveBeenNthCalledWith(3, { commandId: "c3", status: "acked" })
+		expect(task.submitMessage).not.toHaveBeenCalled()
 	})
 
 	it("refuses a reply to an ask that has already closed instead of queuing it", async () => {
@@ -962,7 +949,7 @@ describe("executeRemoteCommand", () => {
 			host,
 		})
 
-		expect(task.submitMessage).toHaveBeenCalledWith("hi", undefined)
+		expect(task.submitMessage).toHaveBeenCalledWith("hi")
 		expect(host.handleModeSwitch).not.toHaveBeenCalled()
 		expect(ackCommand).not.toHaveBeenCalled()
 	})

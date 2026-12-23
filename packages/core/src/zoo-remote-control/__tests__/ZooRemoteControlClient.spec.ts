@@ -321,7 +321,7 @@ describe("ZooRemoteControlClient", () => {
 	})
 
 	it("stops reading a poll response once it passes the size limit", async () => {
-		const chunk = new Uint8Array(64 * 1024 * 1024)
+		const chunk = new Uint8Array(8 * 1024 * 1024)
 		let sent = 0
 		const cancel = vi.fn()
 		const body = new ReadableStream<Uint8Array>(

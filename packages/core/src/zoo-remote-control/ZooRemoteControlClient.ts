@@ -8,10 +8,11 @@ import type {
 } from "./types.js"
 
 const REQUEST_TIMEOUT_MS = 30_000
-// Above the largest valid command batch, image attachments included.
-export const MAX_RESPONSE_BYTES = 320 * 1024 * 1024
+// Twice the largest valid command batch, so entries past the batch limit still arrive and can be acked.
+export const MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 export type ZooRemoteControlClientOptions = {
+	/** The server that issued the session token. The token goes to this address and nowhere else. */
 	getBaseUrl: () => string
 	getSessionToken: () => string
 	fetchFn?: typeof fetch
