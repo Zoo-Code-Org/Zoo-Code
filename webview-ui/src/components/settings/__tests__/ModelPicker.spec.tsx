@@ -300,7 +300,7 @@ describe("ModelPicker", () => {
 
 			const hint = screen.getByTestId("automatic-fetch-hint")
 			expect(hint.textContent).toBe(
-				`The extension automatically fetches the latest list of models available on ${defaultProps.serviceName}. You can also try searching "free" for no-cost options currently available.`,
+				`The extension automatically fetches the latest list of models available on ${defaultProps.serviceName}.`,
 			)
 			expect(within(hint).getAllByRole("link")).toHaveLength(1)
 			expect(within(hint).getByRole("link", { name: defaultProps.serviceName })).toHaveAttribute(
