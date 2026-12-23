@@ -43,7 +43,6 @@ it("does not forward a session token or prompt through a gateway redirect", asyn
 		expect(redirectedRequests).toBe(0)
 		const handler = new ZooGatewayHandler({
 			zooSessionToken: "dummy-token",
-			zooGatewayBaseUrl: `${process.env.ZOO_GATEWAY_TEST_BASE_URL}/api/gateway/v1`,
 		})
 		vi.spyOn(handler, "fetchModel").mockResolvedValue({ id: "test-model", info: zooGatewayDefaultModelInfo })
 		await expect(handler.completePrompt("private prompt")).rejects.toThrow()

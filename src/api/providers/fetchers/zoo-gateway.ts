@@ -14,25 +14,8 @@ import {
 // Bound model discovery so a network stall can't hang provider initialization paths.
 const MODEL_DISCOVERY_TIMEOUT_MS = 15_000
 
-// Profiles may be imported, but Zoo session tokens belong to the configured auth backend.
-export function getTrustedZooGatewayBaseUrl(profileBaseUrl?: string, apiPath = "/api/gateway/v1"): string | undefined {
-	const baseUrl = `${getZooCodeBaseUrl().replace(/\/+$/, "")}${apiPath}`
-	if (profileBaseUrl === undefined) return baseUrl
-	try {
-		const profile = new URL(profileBaseUrl)
-		const trusted = new URL(baseUrl)
-		if (profile.username || profile.password || profile.search || profile.hash) return undefined
-		const legacy = new URL(`${getZooCodeBaseUrl()}${apiPath}`)
-		const matchesConfiguredPath =
-			profile.pathname.replace(/\/$/, "") === trusted.pathname || profile.pathname === legacy.pathname
-		return profile.origin === trusted.origin && matchesConfiguredPath ? baseUrl : undefined
-	} catch {
-		return undefined
-	}
-}
-
-export function getConfiguredZooGatewayBaseUrl(): string {
-	return `${getZooCodeBaseUrl().replace(/\/+$/, "")}/api/gateway/v1`
+export function getConfiguredZooServiceBaseUrl(apiPath = "/api/gateway/v1"): string {
+	return `${getZooCodeBaseUrl().replace(/\/+$/, "")}${apiPath}`
 }
 
 /**
@@ -47,10 +30,7 @@ export async function getZooGatewayModels(
 	apiPath = "/api/gateway/v1",
 ): Promise<Record<string, ModelInfo>> {
 	const models: Record<string, ModelInfo> = {}
-	const baseURL = getTrustedZooGatewayBaseUrl(options?.zooGatewayBaseUrl, apiPath)
-	if (!baseURL) {
-		return models
-	}
+	const baseURL = getConfiguredZooServiceBaseUrl(apiPath)
 
 	const sessionToken = resolveZooGatewaySessionToken(options?.zooSessionToken)
 	if (!sessionToken) {

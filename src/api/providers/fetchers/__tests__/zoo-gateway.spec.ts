@@ -1,14 +1,10 @@
 // npx vitest run src/api/providers/fetchers/__tests__/zoo-gateway.spec.ts
 
 import axios from "axios"
+import { providerIdentifiers, providerSettingsSchema } from "@roo-code/types"
 
 import { getZooCodeBaseUrl, resolveZooGatewaySessionToken } from "../../../../services/zoo-code-auth"
-import {
-	getConfiguredZooGatewayBaseUrl,
-	getTrustedZooGatewayBaseUrl,
-	getZooGatewayModels,
-	parseZooGatewayModel,
-} from "../zoo-gateway"
+import { getConfiguredZooServiceBaseUrl, getZooGatewayModels, parseZooGatewayModel } from "../zoo-gateway"
 
 vitest.mock("axios")
 vitest.mock("../../../../services/zoo-code-auth", () => ({
@@ -34,15 +30,13 @@ describe("Zoo Gateway Fetchers", () => {
 		const baseUrl = "https://example.test/api/gateway/v1"
 		const token = "zoo_ext_test_token"
 
-		it.each([
-			["https://example.test/api/gateway/v1", baseUrl],
-			["https://EXAMPLE.test:443/api/gateway/v1/", baseUrl],
-			["https://user@example.test/api/gateway/v1", undefined],
-			["https://example.test/api/gateway/v1?x=1", undefined],
-			["https://example.test/api/gateway/v1#x", undefined],
-			["https://example.test/api/gateway/v1/other", undefined],
-		])("binds profile URL %s to expected gateway destination", (candidate, expected) => {
-			expect(getTrustedZooGatewayBaseUrl(candidate)).toBe(expected)
+		it("drops a legacy URL when a Gateway profile is parsed", () => {
+			const profile = providerSettingsSchema.parse({
+				apiProvider: providerIdentifiers.zooGateway,
+				zooSessionToken: token,
+				zooGatewayBaseUrl: "https://other.example/api/gateway/v1",
+			})
+			expect(profile).not.toHaveProperty("zooGatewayBaseUrl")
 		})
 
 		const mockResponse = {
@@ -86,7 +80,7 @@ describe("Zoo Gateway Fetchers", () => {
 			vitest.mocked(resolveZooGatewaySessionToken).mockReturnValueOnce(token)
 			mockedAxios.get.mockResolvedValueOnce(mockResponse)
 
-			const models = await getZooGatewayModels({ zooGatewayBaseUrl: `${baseUrl}/` })
+			const models = await getZooGatewayModels()
 
 			expect(mockedAxios.get).toHaveBeenCalledWith(
 				`${baseUrl}/models`,
@@ -105,7 +99,7 @@ describe("Zoo Gateway Fetchers", () => {
 			mockedAxios.get.mockResolvedValueOnce(mockResponse)
 			const passBaseUrl = "https://example.test/api/zoo-pass/v1"
 
-			const models = await getZooGatewayModels({ zooGatewayBaseUrl: passBaseUrl }, "Zoo Pass", "/api/zoo-pass/v1")
+			const models = await getZooGatewayModels(undefined, "Zoo Pass", "/api/zoo-pass/v1")
 
 			expect(mockedAxios.get).toHaveBeenCalledWith(
 				`${passBaseUrl}/models`,
@@ -119,13 +113,10 @@ describe("Zoo Gateway Fetchers", () => {
 
 		it("uses the configured staging endpoint when its base URL ends in a slash", async () => {
 			vitest.mocked(getZooCodeBaseUrl).mockReturnValue("https://staging.example.test/")
-			expect(getConfiguredZooGatewayBaseUrl()).toBe("https://staging.example.test/api/gateway/v1")
-			expect(getTrustedZooGatewayBaseUrl("https://staging.example.test//api/gateway/v1")).toBe(
-				"https://staging.example.test/api/gateway/v1",
-			)
+			expect(getConfiguredZooServiceBaseUrl()).toBe("https://staging.example.test/api/gateway/v1")
 			vitest.mocked(resolveZooGatewaySessionToken).mockReturnValueOnce(token)
 			mockedAxios.get.mockResolvedValueOnce(mockResponse)
-			await getZooGatewayModels({ zooGatewayBaseUrl: "https://staging.example.test//api/gateway/v1" })
+			await getZooGatewayModels()
 			expect(mockedAxios.get).toHaveBeenCalledWith(
 				"https://staging.example.test/api/gateway/v1/models",
 				expect.objectContaining({ maxRedirects: 0 }),
@@ -139,20 +130,21 @@ describe("Zoo Gateway Fetchers", () => {
 			"https://example.test/api/gateway/v1#fragment",
 			"https://user@example.test/api/gateway/v1",
 			"http://example.test/api/gateway/v1",
-		])("skips discovery for gateway URL %s", async (zooGatewayBaseUrl) => {
+		])("ignores legacy profile URL %s", async (zooGatewayBaseUrl) => {
 			const resolver = vitest.mocked(resolveZooGatewaySessionToken)
 			resolver.mockReturnValue(token)
 			try {
-				expect(await getZooGatewayModels({ zooGatewayBaseUrl })).toEqual({})
-				expect(resolver).not.toHaveBeenCalled()
-				expect(mockedAxios.get).not.toHaveBeenCalled()
+				mockedAxios.get.mockResolvedValueOnce(mockResponse)
+				const legacyProfile = { zooSessionToken: token, zooGatewayBaseUrl }
+				expect(await getZooGatewayModels(legacyProfile)).toHaveProperty("anthropic/claude-sonnet-4")
+				expect(mockedAxios.get).toHaveBeenCalledWith(`${baseUrl}/models`, expect.any(Object))
 			} finally {
 				resolver.mockImplementation((profileToken) => profileToken || undefined)
 			}
 		})
 
 		it("skips the request and returns {} when no token is available", async () => {
-			const models = await getZooGatewayModels({ zooGatewayBaseUrl: baseUrl })
+			const models = await getZooGatewayModels()
 
 			expect(mockedAxios.get).not.toHaveBeenCalled()
 			expect(models).toEqual({})
@@ -169,7 +161,6 @@ describe("Zoo Gateway Fetchers", () => {
 			mockedAxios.get.mockRejectedValueOnce(failure)
 
 			const models = await getZooGatewayModels({
-				zooGatewayBaseUrl: baseUrl,
 				zooSessionToken: token,
 			})
 
@@ -205,7 +196,6 @@ describe("Zoo Gateway Fetchers", () => {
 			})
 
 			const models = await getZooGatewayModels({
-				zooGatewayBaseUrl: baseUrl,
 				zooSessionToken: token,
 			})
 
@@ -217,7 +207,6 @@ describe("Zoo Gateway Fetchers", () => {
 			mockedAxios.get.mockResolvedValueOnce({ data: { unexpected: true } })
 
 			const models = await getZooGatewayModels({
-				zooGatewayBaseUrl: baseUrl,
 				zooSessionToken: token,
 			})
 

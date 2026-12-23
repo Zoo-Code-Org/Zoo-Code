@@ -157,26 +157,24 @@ describe("ZooPassHandler", () => {
 		expect(getZooGatewayModels).toHaveBeenCalledTimes(2)
 	})
 
-	it("keeps a rotated managed session away from an existing custom Gateway origin", async () => {
+	it("ignores a legacy Gateway origin during model discovery", async () => {
 		getZooGatewayModels.mockResolvedValue({})
-		const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ choices: [] }))
 		const baseUrl = "https://custom.example/api/gateway/v1"
-		const handler = new ZooGatewayHandler({ zooSessionToken: "old-session", zooGatewayBaseUrl: baseUrl })
+		const legacyProfile = { zooSessionToken: "old-session", zooGatewayBaseUrl: baseUrl }
+		const handler = new ZooGatewayHandler(legacyProfile)
 		resolveSession.mockReturnValue("new-session")
 
-		await expect(collectStream(handler.createMessage("prompt", []))).rejects.toThrow(
-			"The Zoo Gateway URL must match",
-		)
-		await expect(handler.completePrompt("prompt")).rejects.toThrow("The Zoo Gateway URL must match")
 		await expect(
 			handler.fetchModels({
 				provider: providerIdentifiers.zooGateway,
-				baseUrl,
 				apiKey: "new-session",
 			}),
-		).rejects.toThrow("The Zoo session changed")
-		expect(getZooGatewayModels).not.toHaveBeenCalled()
-		expect(fetch).not.toHaveBeenCalled()
+		).resolves.toEqual({})
+		expect(getZooGatewayModels).toHaveBeenCalledWith(
+			{ zooSessionToken: "new-session" },
+			"Zoo Gateway",
+			"/api/gateway/v1",
+		)
 	})
 
 	it("keeps the configured Pass model for a single completion when absent from the catalog", async () => {
@@ -227,7 +225,6 @@ describe("ZooPassHandler", () => {
 		expect(getZooGatewayModels).toHaveBeenCalledWith(
 			{
 				zooSessionToken: "zoo_ext_test_token",
-				zooGatewayBaseUrl: "https://zoo.example/api/zoo-pass/v1",
 			},
 			"Zoo Pass",
 			"/api/zoo-pass/v1",
