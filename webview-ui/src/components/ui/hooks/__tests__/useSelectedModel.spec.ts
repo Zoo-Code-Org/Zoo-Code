@@ -49,6 +49,7 @@ import {
 	getZAiModels,
 	mainlandZAiDefaultModelId,
 	providerIdentifiers,
+	zooGatewayDefaultModelId,
 	zooPassDefaultModelId,
 	retiredProviderIdentifiers,
 } from "@roo-code/types"
@@ -148,6 +149,45 @@ describe("useSelectedModel", () => {
 			expect(result.current.info).toEqual(defaultInfo)
 		},
 	)
+
+	it.each([
+		["lists other models", { [providerIdentifiers.zooGateway]: { "vendor/available": configuredModelInfo } }, {}],
+		["is empty", {}, {}],
+		["fails to load", undefined, { isError: true }],
+		["is still loading", undefined, { isLoading: true }],
+	])("keeps the configured Zoo Gateway model when the catalog %s", (_case, data, state) => {
+		mockUseRouterModels.mockReturnValue(createRouterModelsResult(data, state))
+		mockUseOpenRouterModelProviders.mockReturnValue(createOpenRouterModelProvidersResult({}))
+
+		const { result } = renderHook(
+			() =>
+				useSelectedModel({
+					apiProvider: providerIdentifiers.zooGateway,
+					zooGatewayModelId: "anthropic/claude-sonnet-4",
+				}),
+			{ wrapper: createWrapper() },
+		)
+
+		expect(result.current.id).toBe("anthropic/claude-sonnet-4")
+		expect(result.current.info).toBeUndefined()
+	})
+
+	it.each([undefined, ""])("uses the Zoo Gateway default when the model setting is %j", (zooGatewayModelId) => {
+		mockUseRouterModels.mockReturnValue(
+			createRouterModelsResult({
+				[providerIdentifiers.zooGateway]: { [zooGatewayDefaultModelId]: configuredModelInfo },
+			}),
+		)
+		mockUseOpenRouterModelProviders.mockReturnValue(createOpenRouterModelProvidersResult({}))
+
+		const { result } = renderHook(
+			() => useSelectedModel({ apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId }),
+			{ wrapper: createWrapper() },
+		)
+
+		expect(result.current.id).toBe(zooGatewayDefaultModelId)
+		expect(result.current.info).toEqual(configuredModelInfo)
+	})
 
 	it("selects an available Pass model when the live catalog excludes the default", () => {
 		mockUseRouterModels.mockReturnValue(

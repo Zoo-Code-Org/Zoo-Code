@@ -37,11 +37,8 @@ function boundJsonValue(value: unknown, stringCap: number): unknown {
 	}
 
 	if (value && typeof value === "object") {
-		const record: Record<string, unknown> = {}
-		for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-			record[key] = boundJsonValue(child, stringCap)
-		}
-		return record
+		// fromEntries also keeps a key named __proto__, which an assignment would drop.
+		return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, boundJsonValue(child, stringCap)]))
 	}
 
 	return value
@@ -82,15 +79,15 @@ function leadingItemsWithinBudget(items: unknown[], budget: number) {
 
 /** Keep the leading keys that fit, measured in one pass so a very wide object is not copied once per key. */
 function leadingEntriesWithinBudget(record: Record<string, unknown>, budget: number) {
-	const kept: Record<string, unknown> = {}
+	const kept: [string, unknown][] = []
 	let size = 2
 	for (const [key, item] of Object.entries(record)) {
 		const entrySize = (size > 2 ? 1 : 0) + JSON.stringify(key).length + 1 + JSON.stringify(item).length
 		if (size + entrySize > budget) break
-		kept[key] = item
+		kept.push([key, item])
 		size += entrySize
 	}
-	return kept
+	return Object.fromEntries(kept)
 }
 
 function shapeToolText(text: string): string {
