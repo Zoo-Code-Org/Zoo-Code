@@ -22,11 +22,12 @@ export type ZooRemoteCommandHost = {
 	isTaskConsented: (taskId: string) => boolean
 	/**
 	 * Switch the mode. `openTaskId` is the task that was open when the command was checked, or undefined
-	 * for none. The host must reject when a different task is open by the time the change applies.
+	 * for none; the change may not reach any other task. The host must call `beforeApply` right before its
+	 * first write, and let its error through: it throws when the session ended or another task opened meanwhile.
 	 */
-	handleModeSwitch: (mode: string, openTaskId: string | undefined) => Promise<void>
-	/** Pick a model as the IDE's model picker does. `openTaskId` works as in handleModeSwitch. */
-	switchModel: (modelId: string, openTaskId: string | undefined) => Promise<void>
+	handleModeSwitch: (mode: string, openTaskId: string | undefined, beforeApply: () => void) => Promise<void>
+	/** Pick a model as the IDE's model picker does. The other arguments work as in handleModeSwitch. */
+	switchModel: (modelId: string, openTaskId: string | undefined, beforeApply: () => void) => Promise<void>
 	getCurrentTask: () => ZooRemoteCommandHostTask | undefined
 	cancelCurrentTask: () => Promise<void>
 	/**
@@ -74,6 +75,13 @@ function bindTask(host: ZooRemoteCommandHost, command: ZooRemoteCommand): TaskBi
 		return { errorCode: "task_mismatch" }
 	}
 	return { task }
+}
+
+/** Mode and model commands are for the open task, whichever it is, unless they name one. */
+function openTaskError(host: ZooRemoteCommandHost, command: ZooRemoteCommand): string | undefined {
+	if (currentTaskIsPrivate(host)) return "task_not_consented"
+	if (command.taskId && command.taskId !== host.getCurrentTask()?.taskId) return "task_mismatch"
+	return undefined
 }
 
 /** Mode and model changes apply to the open task, and a start or resume closes it, so none may reach a private one. */
@@ -178,10 +186,23 @@ export async function executeRemoteCommand(options: {
 	let claimed = false
 	/** What a redelivery repeats when the action landed but no ack was sent, because the session had ended. */
 	let unsentAck: ZooRemoteCommandAck = { commandId: command.commandId, status: "acked" }
-	const beforeReplace = () => {
+	// The user can end the session or open another task while the host prepares an action.
+	const assertSessionOn = () => {
 		if (!host.isLifecycleCurrent(epoch) || !host.isEligible()) {
 			throw new CommandRefusedError("not_eligible", "The remote session ended")
 		}
+	}
+	const beforeApplyTo = (openTaskId: string | undefined) => () => {
+		assertSessionOn()
+		if (host.getCurrentTask()?.taskId !== openTaskId) {
+			throw new CommandRefusedError("task_mismatch", "Another task was opened")
+		}
+		if (currentTaskIsPrivate(host)) {
+			throw new CommandRefusedError("task_not_consented", "The open task is no longer shared")
+		}
+	}
+	const beforeReplace = () => {
+		assertSessionOn()
 		if (currentTaskIsPrivate(host)) {
 			throw new CommandRefusedError("task_not_consented", "A task that is not shared is open")
 		}
@@ -235,7 +256,11 @@ export async function executeRemoteCommand(options: {
 							if ("errorCode" in bindTask(host, command)) {
 								throw new Error("The task that got the message is no longer open")
 							}
-							await host.handleModeSwitch(command.payload.mode, command.taskId)
+							await host.handleModeSwitch(
+								command.payload.mode,
+								command.taskId,
+								beforeApplyTo(command.taskId),
+							)
 							unsentAck = { commandId: command.commandId, status: "acked" }
 						} catch (error) {
 							await failCommand(
@@ -304,14 +329,16 @@ export async function executeRemoteCommand(options: {
 						await failCommand(client, host, epoch, command.commandId, "missing_model")
 						return
 					}
-					if (currentTaskIsPrivate(host)) {
-						await failCommand(client, host, epoch, command.commandId, "task_not_consented")
+					const taskError = openTaskError(host, command)
+					if (taskError) {
+						await failCommand(client, host, epoch, command.commandId, taskError)
 						return
 					}
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await host.switchModel(modelId, host.getCurrentTask()?.taskId)
+					const openTaskId = host.getCurrentTask()?.taskId
+					await host.switchModel(modelId, openTaskId, beforeApplyTo(openTaskId))
 					applied = true
 					break
 				}
@@ -371,14 +398,16 @@ export async function executeRemoteCommand(options: {
 						await failCommand(client, host, epoch, command.commandId, "missing_mode")
 						return
 					}
-					if (currentTaskIsPrivate(host)) {
-						await failCommand(client, host, epoch, command.commandId, "task_not_consented")
+					const taskError = openTaskError(host, command)
+					if (taskError) {
+						await failCommand(client, host, epoch, command.commandId, taskError)
 						return
 					}
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await host.handleModeSwitch(mode, host.getCurrentTask()?.taskId)
+					const openTaskId = host.getCurrentTask()?.taskId
+					await host.handleModeSwitch(mode, openTaskId, beforeApplyTo(openTaskId))
 					applied = true
 					break
 				}
