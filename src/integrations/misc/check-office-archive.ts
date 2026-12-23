@@ -5,41 +5,43 @@ import JSZip from "jszip"
 const MIB = 1024 * 1024
 const MAX_ARCHIVE_BYTES = 32 * MIB
 const MAX_ENTRIES = 2048
-const MAX_ENTRY_BYTES = 8 * MIB
 const MAX_EXPANDED_BYTES = 32 * MIB
+const CENTRAL_DIRECTORY_SIGNATURE = Buffer.from([0x50, 0x4b, 0x01, 0x02])
 
 export async function checkOfficeArchive(source: Buffer): Promise<void> {
 	if (source.length > MAX_ARCHIVE_BYTES) {
 		throw new Error("Office archive exceeds the 32 MiB input limit.")
 	}
 
-	// Use the same locked JSZip version and defaults as ExcelJS and Mammoth so
-	// the check sees the same entries as the parsers, including name resolution.
-	const archive = await JSZip.loadAsync(source)
-	const entries = Object.values(archive.files)
-	if (entries.length > MAX_ENTRIES) {
-		throw new Error("Office archive has more than 2048 entries.")
+	// Count possible raw records before JSZip folds entries with the same name
+	// into one object. A signature outside the directory can only reject early.
+	let rawEntries = 0
+	let offset = 0
+	for (;;) {
+		offset = source.indexOf(CENTRAL_DIRECTORY_SIGNATURE, offset)
+		if (offset === -1) break
+		if (++rawEntries > MAX_ENTRIES) {
+			throw new Error("Office archive has more than 2048 entries.")
+		}
+		offset += CENTRAL_DIRECTORY_SIGNATURE.length
 	}
 
+	// The pinned parsers also use JSZip. Check the entries they will decompress.
+	const archive = await JSZip.loadAsync(source)
 	let expandedBytes = 0
-	for (const entry of entries) {
+	for (const entry of Object.values(archive.files)) {
 		if (entry.dir) continue
 
-		let entryBytes = 0
-		// Count actual output without retaining it or trusting ZIP size fields.
 		await pipeline(
 			entry.nodeStream("nodebuffer"),
 			new Writable({
 				write(chunk: Buffer, _encoding, done) {
-					entryBytes += chunk.length
 					expandedBytes += chunk.length
-					if (entryBytes > MAX_ENTRY_BYTES) {
-						done(new Error("An Office archive entry exceeds the 8 MiB expanded size limit."))
-					} else if (expandedBytes > MAX_EXPANDED_BYTES) {
-						done(new Error("Office archive exceeds the 32 MiB total expanded size limit."))
-					} else {
-						done()
-					}
+					done(
+						expandedBytes > MAX_EXPANDED_BYTES
+							? new Error("Office archive exceeds the 32 MiB total expanded size limit.")
+							: undefined,
+					)
 				},
 			}),
 		)
