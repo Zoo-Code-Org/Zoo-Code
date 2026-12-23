@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest"
 
 import { MAX_REMOTE_COMMAND_BATCH } from "../bridgeHelpers.js"
 import {
-	REMOTE_COMMAND_IMAGE_MAX_CHARS,
-	REMOTE_COMMAND_IMAGE_MAX_COUNT,
 	REMOTE_COMMAND_TEXT_MAX_CHARS,
 	zooRemoteCommandAckSchema,
 	zooRemoteCommandSchema,
@@ -31,9 +29,10 @@ describe("remote control wire schemas", () => {
 
 	it("limits command payloads", () => {
 		const command = (payload: Record<string, unknown>) => ({ commandId: "c1", type: "message", payload })
-		const image = "data:image/png;base64,iVBORw0KGgo="
-		expect(accepts(zooRemoteCommandSchema, command({ images: Array.from({ length: 8 }, () => image) }))).toBe(true)
-		expect(accepts(zooRemoteCommandSchema, command({ images: Array.from({ length: 9 }, () => image) }))).toBe(false)
+		expect(accepts(zooRemoteCommandSchema, command({ text: "t".repeat(REMOTE_COMMAND_TEXT_MAX_CHARS) }))).toBe(true)
+		expect(accepts(zooRemoteCommandSchema, command({ text: "t".repeat(REMOTE_COMMAND_TEXT_MAX_CHARS + 1) }))).toBe(
+			false,
+		)
 		expect(accepts(zooRemoteCommandSchema, command({ mode: "m".repeat(64) }))).toBe(true)
 		expect(accepts(zooRemoteCommandSchema, command({ mode: "m".repeat(65) }))).toBe(false)
 		expect(accepts(zooRemoteCommandSchema, command({ terminalOperation: "abort" }))).toBe(true)
@@ -41,61 +40,19 @@ describe("remote control wire schemas", () => {
 		expect(accepts(zooRemoteCommandSchema, { commandId: "c1", type: "teleport" })).toBe(false)
 	})
 
-	it("accepts only base64 PNG, JPEG, GIF and WebP data URLs that start with their file signature, up to the image size limit", () => {
-		const command = (images: string[]) => ({ commandId: "c1", type: "message", payload: { images } })
-		const header = (type: string, bytes: string) =>
-			`data:image/${type};base64,${Buffer.from(bytes, "latin1").toString("base64")}`
-		const prefix = "data:image/png;base64,iVBORw0KGgo"
-		const largest = prefix + "A".repeat(REMOTE_COMMAND_IMAGE_MAX_CHARS - prefix.length)
-		for (const image of [
-			"data:image/jpeg;base64,/9j/4AAQ",
-			header("gif", "GIF87a"),
-			header("gif", "GIF89a"),
-			// The size field sits between RIFF and WEBP and can hold any bytes.
-			header("webp", "RIFF\x00\x00\x00\x00WEBP"),
-			header("webp", "RIFF\xff\xff\xff\xffWEBP"),
-			header("webp", "RIFF\x22\x5a\x81\xc3WEBPVP8 "),
-			largest,
-		]) {
-			expect(accepts(zooRemoteCommandSchema, command([image]))).toBe(true)
-		}
-		for (const image of [
-			largest + "A",
-			"https://example.com/a.png",
-			"data:text/plain;base64,aGk=",
-			// A task refuses these types, so the command must fail before it replaces the current task.
-			"data:image/svg+xml;base64,PHN2Zz4=",
-			"data:image/jpg;base64,/9j/4AAQ",
-			"data:image/bmp;base64,Qk0=",
-			"data:image/png,raw",
-			// Empty, or not the labelled format.
-			"data:image/png;base64,",
-			"data:image/png;base64,/9j/4AAQ",
-			"data:image/jpeg;base64,AAAA",
-			"data:image/gif;base64,iVBORw0KGgo=",
-			"data:image/webp;base64,R0lGOD==",
-			header("gif", "GIF88a"),
-			header("gif", "GIF8"),
-			header("webp", "RIFF"),
-			header("webp", "RIFD\x22\x00\x00\x00WEBP"),
-			header("webp", "RIFF\x22\x00\x00\x00WAVE"),
-			header("webp", "RIFF\x22\x00\x00\x00WEB"),
-			header("webp", "RIFF\x22\x00\x00\x00VEBP"),
-			"data:image/png;base64,iVBORw0KGgoé",
-			'data:image/png;base64,iVBORw0KGgo"',
-			"data:image/png;base64,iVBORw0KGgo=\n",
-		]) {
-			expect(accepts(zooRemoteCommandSchema, command([image]))).toBe(false)
-		}
+	it("carries text only, so an attachment never reaches a task", () => {
+		const parsed = zooRemoteCommandSchema.parse({
+			commandId: "c1",
+			type: "start_task",
+			payload: { text: "go", images: ["data:image/png;base64,iVBORw0KGgo="] },
+		})
+		expect(parsed.payload).toEqual({ text: "go" })
 	})
 
-	it("keeps the largest poll of valid commands under the client's response limit", () => {
-		// Text can escape to six bytes a code unit (\u0000); images are ASCII with "/" left unescaped. 2,000 bytes covers ids and keys.
-		const largestCommandBytes =
-			REMOTE_COMMAND_IMAGE_MAX_COUNT * (REMOTE_COMMAND_IMAGE_MAX_CHARS + 3) +
-			6 * REMOTE_COMMAND_TEXT_MAX_CHARS +
-			2_000
-		expect(MAX_REMOTE_COMMAND_BATCH * largestCommandBytes).toBeLessThan(MAX_RESPONSE_BYTES)
+	it("keeps twice the largest poll of valid commands under the client's response limit", () => {
+		// Text can escape to six bytes a code unit (\u0000). 2,000 bytes covers ids and keys.
+		const largestCommandBytes = 6 * REMOTE_COMMAND_TEXT_MAX_CHARS + 2_000
+		expect(2 * MAX_REMOTE_COMMAND_BATCH * largestCommandBytes).toBeLessThan(MAX_RESPONSE_BYTES)
 	})
 
 	it("validates events", () => {

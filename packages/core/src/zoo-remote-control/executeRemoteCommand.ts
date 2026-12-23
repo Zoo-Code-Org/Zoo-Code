@@ -8,11 +8,11 @@ export type ZooRemoteCommandHostTask = {
 	pendingAskTs: () => number | undefined
 	/** Whether a terminal command is running in the task, so a terminal operation can continue or abort it. */
 	hasRunningCommand: () => boolean
-	approveAsk: (payload?: { text?: string; images?: string[] }) => void
-	denyAsk: (payload?: { text?: string; images?: string[] }) => void
+	approveAsk: (payload?: { text?: string }) => void
+	denyAsk: (payload?: { text?: string }) => void
 	handleTerminalOperation: (operation: "continue" | "abort") => Promise<void>
 	/** Deliver text on this task. Call it on the object returned by the same getCurrentTask read. */
-	submitMessage: (text: string, images?: string[]) => Promise<void>
+	submitMessage: (text: string) => Promise<void>
 }
 
 export type ZooRemoteCommandHost = {
@@ -26,7 +26,7 @@ export type ZooRemoteCommandHost = {
 	getCurrentTask: () => ZooRemoteCommandHostTask | undefined
 	cancelCurrentTask: () => Promise<void>
 	resumeTask: (taskId: string) => Promise<void>
-	startNewTask: (payload: { text?: string; images?: string[] }) => Promise<void>
+	startNewTask: (text: string) => Promise<void>
 	/** Leave remote session without cancelling the task. */
 	endRemoteSession: () => Promise<void>
 }
@@ -98,8 +98,10 @@ function approvalAskError(task: ZooRemoteCommandHostTask, command: ZooRemoteComm
 	return undefined
 }
 
-function hasContent(payload: ZooRemoteCommand["payload"]): payload is NonNullable<ZooRemoteCommand["payload"]> {
-	return Boolean(payload?.text?.trim()) || (payload?.images?.length ?? 0) > 0
+type CommandPayload = NonNullable<ZooRemoteCommand["payload"]>
+
+function hasText(payload: CommandPayload | undefined): payload is CommandPayload & { text: string } {
+	return Boolean(payload?.text?.trim())
 }
 
 /**
@@ -163,7 +165,7 @@ export async function executeRemoteCommand(options: {
 						await failCommand(client, host, epoch, command.commandId, bound.errorCode)
 						return
 					}
-					if (!hasContent(command.payload)) {
+					if (!hasText(command.payload)) {
 						await failCommand(client, host, epoch, command.commandId, "empty_message")
 						return
 					}
@@ -175,7 +177,7 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await bound.task.submitMessage(command.payload.text ?? "", command.payload.images)
+					await bound.task.submitMessage(command.payload.text)
 					// The message has landed. Keep the claim if the follow-up mode switch fails.
 					applied = true
 					if (command.payload.mode) {
@@ -213,7 +215,7 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					const answer = { text: command.payload?.text, images: command.payload?.images }
+					const answer = { text: command.payload?.text }
 					if (command.type === "approve_ask") {
 						bound.task.approveAsk(answer)
 					} else {
@@ -288,17 +290,14 @@ export async function executeRemoteCommand(options: {
 					break
 				case "start_task":
 					// Starting a task replaces the current one, so an empty start would lose it for nothing.
-					if (!hasContent(command.payload)) {
+					if (!hasText(command.payload)) {
 						await failCommand(client, host, epoch, command.commandId, "empty_task")
 						return
 					}
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await host.startNewTask({
-						text: command.payload.text,
-						images: command.payload.images,
-					})
+					await host.startNewTask(command.payload.text)
 					applied = true
 					break
 				case "switch_mode": {
