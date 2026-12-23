@@ -2531,8 +2531,7 @@ export const webviewMessageHandler = async (
 			break
 		}
 		case "updateVSCodeSetting": {
-			const { setting } = message
-			const value = message.bool ?? message.value
+			const { setting, value } = message
 
 			if (setting !== undefined && value !== undefined) {
 				if (ALLOWED_VSCODE_SETTINGS.has(setting)) {

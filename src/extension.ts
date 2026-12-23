@@ -449,13 +449,13 @@ export async function deactivate() {
 	tracePersistenceEvent("shutdown")
 	outputChannel.appendLine(`${Package.name} extension deactivated`)
 
-	try {
-		await zooRemoteControlBridge?.shutdown()
-	} catch (error) {
+	// Started first and awaited last: telling Zoo the session ended can be slow on a bad network, and
+	// must not keep the cleanup below from running before the host exits.
+	const remoteControlShutdown = zooRemoteControlBridge?.shutdown().catch((error) => {
 		outputChannel.appendLine(
 			`Failed to shut down Zoo remote control: ${error instanceof Error ? error.message : String(error)}`,
 		)
-	}
+	})
 	zooRemoteControlBridge = undefined
 
 	if (cloudService && CloudService.hasInstance()) {
@@ -487,4 +487,5 @@ export async function deactivate() {
 	Terminal.setTerminalProfile(undefined)
 	TerminalRegistry.cleanup()
 	CodeIndexManagerRegistry.disposeAll()
+	await remoteControlShutdown
 }
