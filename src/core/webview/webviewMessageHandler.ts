@@ -3180,6 +3180,7 @@ export const webviewMessageHandler = async (
 							})
 						}
 					} else {
+						vscode.window.showErrorMessage(result.error ?? "Mode export failed")
 						// Send error message to webview
 						await provider.postMessageToWebview({
 							type: "exportModeResult",
@@ -3191,6 +3192,7 @@ export const webviewMessageHandler = async (
 				} catch (error) {
 					const errorMessage = error instanceof Error ? error.message : String(error)
 					provider.log(`Failed to export mode ${message.slug}: ${errorMessage}`)
+					vscode.window.showErrorMessage(errorMessage)
 
 					// Send error message to webview
 					await provider.postMessageToWebview({
