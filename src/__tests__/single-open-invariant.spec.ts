@@ -7,6 +7,7 @@ import { TaskRegistry } from "../core/task/TaskRegistry"
 import { TaskScheduler } from "../core/task/TaskScheduler"
 import { type Task } from "../core/task/Task"
 import { API } from "../extension/api"
+import { OrganizationAllowListViolationError } from "../utils/errors"
 import * as ProfileValidatorMod from "../shared/ProfileValidator"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 import { makeClineProviderFactory } from "../test-utils/provider"
@@ -116,6 +117,25 @@ describe("Single-open-task invariant", () => {
 		expect(removeClineFromStack).toHaveBeenCalledTimes(1)
 		expect(addClineToStack).toHaveBeenCalledTimes(1)
 		expect(schedulespy).toHaveBeenCalledTimes(1)
+	})
+
+	it("User-initiated create: keeps the existing task when the organization does not allow the profile", async () => {
+		vi.spyOn(ProfileValidatorMod.ProfileValidator, "isProfileAllowed").mockReturnValue(false)
+		const evictCurrentTask = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			evictCurrentTask,
+			setValues: vi.fn(),
+			getState: vi.fn().mockResolvedValue({
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+				organizationAllowList: "*",
+			}),
+		} as unknown as ClineProvider
+
+		await expect(privateClineProvider.createTask.call(provider, "New task")).rejects.toBeInstanceOf(
+			OrganizationAllowListViolationError,
+		)
+
+		expect(evictCurrentTask).not.toHaveBeenCalled()
 	})
 
 	it("Subtask create: keeps existing task open when parentTask is provided", async () => {

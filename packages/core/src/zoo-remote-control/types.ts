@@ -42,6 +42,9 @@ export const zooRemoteCommandSchema = z.object({
 			terminalOperation: z.enum(["continue", "abort"]).optional(),
 			modelId: z.string().max(200).optional(),
 		})
+		// A field this version does not know changes what was asked for, so the command is refused as
+		// invalid rather than carried out without it.
+		.strict()
 		.optional(),
 	timestamp: z.number().optional(),
 })
