@@ -41,7 +41,7 @@ it("rejects an image link outside the workspace", async () => {
 })
 
 it.each([
-	["requested alias", (filePath: string) => filePath !== path.join("alias", "photo.png")],
+	["requested alias", (filePath: string) => filePath !== "alias/photo.png"],
 	["canonical target", (filePath: string) => filePath !== canonicalImage],
 ])("rejects an image blocked by the %s rule", async (_name, validateAccess) => {
 	const result = await resolveImageMentions({
