@@ -183,12 +183,24 @@ describe("Task.ask queued message drain", () => {
 		["tool", "not-json"],
 	] as const)("preserves approve-with-feedback behavior for %s asks", async (type, text) => {
 		const task = await createTask()
+		const access = task as unknown as {
+			clineMessages: Array<{ isAnswered?: boolean }>
+			addToClineMessages: (message: { isAnswered?: boolean }) => Promise<void>
+			saveClineMessages: ReturnType<typeof vi.fn>
+		}
+		access.addToClineMessages = vi.fn(async (message: { isAnswered?: boolean }) => {
+			access.clineMessages.push(message)
+		})
+		access.saveClineMessages = vi.fn(async () => true)
 		task.messageQueueService.addMessage("Approval context")
 
 		const result = await task.ask(type, text, false)
 
 		expect(result).toMatchObject({ response: "yesButtonClicked", text: "Approval context" })
 		expect(task.messageQueueService.isEmpty()).toBe(true)
+		expect(access.clineMessages).toHaveLength(1)
+		expect(access.clineMessages[0].isAnswered).toBe(true)
+		expect(access.saveClineMessages).toHaveBeenCalled()
 	})
 
 	it("does not auto-approve a protected command ask from a queued message", async () => {
