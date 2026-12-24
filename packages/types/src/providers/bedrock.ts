@@ -442,6 +442,44 @@ export const bedrockModels = {
 		description:
 			"Claude Haiku 5.5 is the fastest, most efficient Claude 5.5 model, built for high-volume, latency-sensitive coding and agent work.",
 	},
+	"anthropic.claude-fable-5-2": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		inputPrice: 8.0,
+		outputPrice: 40.0,
+		cacheWritesPrice: 10,
+		cacheWritesPrice1h: 16, // $16.00 per million tokens (1h cache writes)
+		cacheReadsPrice: 0.2,
+		minTokensPerCachePoint: 512,
+		maxCachePoints: 4,
+		cachableFields: ["system", "messages", "tools"],
+		description:
+			"Claude Fable 5.2 is built for demanding reasoning and long-horizon agentic work, with always-on adaptive thinking.",
+	},
+	"anthropic.claude-mythos-5-2": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		inputPrice: 8.0,
+		outputPrice: 40.0,
+		cacheWritesPrice: 10,
+		cacheWritesPrice1h: 16, // $16.00 per million tokens (1h cache writes)
+		cacheReadsPrice: 0.2,
+		minTokensPerCachePoint: 512,
+		maxCachePoints: 4,
+		cachableFields: ["system", "messages", "tools"],
+		description:
+			"Claude Mythos 5.2 is the same model as Claude Fable 5.2 without the cyber and biology safeguards, for verified organizations doing cybersecurity and life sciences work.",
+	},
 	"anthropic.claude-fable-5-1": {
 		maxTokens: 128_000,
 		contextWindow: 1_000_000,
@@ -880,7 +918,8 @@ export const BEDROCK_THINKING_DISABLE_MODEL_IDS = [
 // - Claude Opus 5
 // - Claude Opus 5.5
 // - Claude Haiku 5.5
-// - Claude Fable 5 and 5.1 (cross-region inference only — can only be used through an inference profile)
+// - Claude Fable 5, 5.1, and 5.2 and Claude Mythos 5.2 (cross-region inference
+//   only — can only be used through an inference profile)
 export const BEDROCK_GLOBAL_INFERENCE_MODEL_IDS = [
 	"amazon.ergo-1.0",
 	"anthropic.claude-sonnet-4-20250514-v1:0",
@@ -896,6 +935,8 @@ export const BEDROCK_GLOBAL_INFERENCE_MODEL_IDS = [
 	"anthropic.claude-opus-5",
 	"anthropic.claude-opus-5-5",
 	"anthropic.claude-haiku-5-5",
+	"anthropic.claude-fable-5-2",
+	"anthropic.claude-mythos-5-2",
 	"anthropic.claude-fable-5-1",
 	"anthropic.claude-fable-5",
 ] as const

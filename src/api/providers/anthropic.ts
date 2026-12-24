@@ -18,7 +18,11 @@ import type { ApiHandlerOptions } from "../../shared/api"
 import { ApiStream } from "../transform/stream"
 import { getModelParams } from "../transform/model-params"
 import { filterNonAnthropicBlocks } from "../transform/anthropic-filter"
-import { getAnthropicProviderReasoning } from "../transform/reasoning"
+import {
+	getAnthropicProviderReasoning,
+	THINKING_BINDING_CONTROLS_BETA,
+	usesThinkingBindingControls,
+} from "../transform/reasoning"
 import { cacheControl, resolveCacheTtl } from "../transform/caching/ttl"
 
 import { BaseProvider } from "./base-provider"
@@ -210,8 +214,8 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 					// the thinking params, so an edited or truncated
 					// conversation drops the affected thinking blocks instead of
 					// failing the whole request.
-					if (modelId === "claude-fable-5-2" || modelId === "claude-mythos-5-2") {
-						betas.push("thinking-binding-controls-2026-08-01")
+					if (usesThinkingBindingControls(modelId)) {
+						betas.push(THINKING_BINDING_CONTROLS_BETA)
 					}
 					const requestOptions: Anthropic.RequestOptions = {
 						headers: { "anthropic-beta": betas.join(",") },
