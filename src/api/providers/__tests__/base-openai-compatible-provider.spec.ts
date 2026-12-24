@@ -487,4 +487,187 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			expect(endChunks).toHaveLength(0)
 		})
 	})
+
+	// The thinking assignment needs supportsReasoningBinary and enableReasoningEffort together,
+	// which no fixture in this file combined, so neither arm of its guard had a row running.
+	class BinaryReasoningProvider extends BaseOpenAiCompatibleProvider<"binary-model"> {
+		constructor(options?: { enableReasoningEffort?: boolean }) {
+			const models: Record<"binary-model", ModelInfo> = {
+				"binary-model": { ...TEST_MODEL_INFO, supportsReasoningBinary: true },
+			}
+
+			super({
+				providerName: "BinaryProvider",
+				baseURL: "https://binary.example.com/v1",
+				defaultProviderModelId: "binary-model",
+				providerModels: models,
+				apiKey: "test-api-key",
+				...options,
+			})
+		}
+	}
+
+	describe("thinking for binary-reasoning models", () => {
+		// Each half of that guard is a condition of its own, so each half gets a row of its own: the
+		// negative side has to keep thinking out of the request when only one condition holds.
+		class UnsupportedReasoningProvider extends BaseOpenAiCompatibleProvider<"plain-model"> {
+			constructor(options?: { enableReasoningEffort?: boolean }) {
+				const models: Record<"plain-model", ModelInfo> = {
+					"plain-model": { ...TEST_MODEL_INFO, supportsReasoningBinary: false },
+				}
+
+				super({
+					providerName: "PlainProvider",
+					baseURL: "https://plain.example.com/v1",
+					defaultProviderModelId: "plain-model",
+					providerModels: models,
+					apiKey: "test-api-key",
+					...options,
+				})
+			}
+		}
+
+		it("sends thinking when streaming with reasoning enabled", async () => {
+			const reasoningHandler = new BinaryReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ choices: [{ delta: { content: "answer" } }] }]))
+
+			await collectStream(reasoningHandler.createMessage("system prompt", []))
+
+			expect(mockCreate.mock.calls[0][0].thinking).toEqual({ type: "enabled" })
+		})
+
+		it("sends thinking when completing a prompt with reasoning enabled", async () => {
+			const reasoningHandler = new BinaryReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "done" } }] })
+
+			await expect(reasoningHandler.completePrompt("hello")).resolves.toBe("done")
+
+			expect(mockCreate.mock.calls[0][0].thinking).toEqual({ type: "enabled" })
+		})
+
+		it("keeps thinking out of the streamed request when reasoning effort is off", async () => {
+			const plainHandler = new BinaryReasoningProvider({ enableReasoningEffort: false })
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ choices: [{ delta: { content: "answer" } }] }]))
+
+			const chunks = await collectStream(plainHandler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "text", text: "answer" }])
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
+		})
+
+		it("keeps thinking out of the streamed request when the model cannot signal binary reasoning", async () => {
+			const plainHandler = new UnsupportedReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ choices: [{ delta: { content: "answer" } }] }]))
+
+			const chunks = await collectStream(plainHandler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "text", text: "answer" }])
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
+		})
+
+		it("keeps thinking out of a completed request when reasoning effort is off", async () => {
+			const plainHandler = new BinaryReasoningProvider({ enableReasoningEffort: false })
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "done" } }] })
+
+			await expect(plainHandler.completePrompt("hello")).resolves.toBe("done")
+
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
+		})
+
+		it("keeps thinking out of a completed request when the model cannot signal binary reasoning", async () => {
+			const plainHandler = new UnsupportedReasoningProvider({ enableReasoningEffort: true })
+			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "done" } }] })
+
+			await expect(plainHandler.completePrompt("hello")).resolves.toBe("done")
+
+			expect(mockCreate.mock.calls[0][0]).not.toHaveProperty("thinking")
+		})
+	})
+	// The base_resp envelope is how MiniMax-class providers report a failure inside a 200
+	// response, and no row in this repo ever carried one, so neither check executed. The
+	// stream throw leaves createMessage directly, while the completePrompt throw is caught
+	// by its own catch and rewrapped, which is why the two messages differ.
+	describe("provider error envelope (base_resp)", () => {
+		it("turns a base_resp carried by a streamed chunk into a provider API error", async () => {
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([{ base_resp: { status_code: 1004, status_msg: "insufficient balance" } }]),
+			)
+
+			const stream = handler.createMessage("system prompt", [])
+			const failure = await collectStream(stream).catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe("TestProvider API Error (1004): insufficient balance")
+		})
+
+		it("rewraps a base_resp carried by a completed response through the error handler", async () => {
+			mockCreate.mockResolvedValueOnce({
+				choices: [{ message: { content: "ignored" } }],
+				base_resp: { status_code: 1004, status_msg: "insufficient balance" },
+			})
+
+			const failure = await handler.completePrompt("hello").catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe(
+				"TestProvider completion error: TestProvider API Error (1004): insufficient balance",
+			)
+		})
+
+		it("falls back to a named unknown error when the streamed base_resp has no message", async () => {
+			// Both rows above carry a status_msg, so the right-hand side of that fallback never ran: emptying
+			// the fallback string passed mutation as a logged known-survivor shape. A code with no message is
+			// also the shape a provider returns for an unmapped code, so this row pins the contract, not a
+			// string.
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([{ base_resp: { status_code: 2003 } }]))
+
+			const stream = handler.createMessage("system prompt", [])
+			const failure = await collectStream(stream).catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe("TestProvider API Error (2003): Unknown error")
+		})
+
+		it("falls back to a named unknown error when a completed base_resp has no message", async () => {
+			mockCreate.mockResolvedValueOnce({
+				choices: [{ message: { content: "ignored" } }],
+				base_resp: { status_code: 2003 },
+			})
+
+			const failure = await handler.completePrompt("hello").catch((error: unknown) => error)
+
+			expect(failure).toBeInstanceOf(Error)
+			expect((failure as Error).message).toBe(
+				"TestProvider completion error: TestProvider API Error (2003): Unknown error",
+			)
+		})
+
+		it("streams normally when the streamed base_resp carries the success status code", async () => {
+			// Every other row here carries a non-zero code, so nothing pinned the boundary the second half
+			// of the guard exists for: a check that rejects any base_resp at all would pass this file today.
+			// A success envelope carries 0, and it carries no status_msg here either, so a fallback string
+			// would have to show up for this row to fail.
+			mockCreate.mockImplementationOnce(() =>
+				asyncStreamFrom([
+					{
+						base_resp: { status_code: 0 },
+						choices: [{ delta: { content: "answer" }, finish_reason: "stop" }],
+					},
+				]),
+			)
+
+			const chunks = await collectStream(handler.createMessage("system prompt", []))
+
+			expect(chunks).toEqual([{ type: "text", text: "answer" }])
+		})
+
+		it("completes the prompt when the completed base_resp carries the success status code", async () => {
+			mockCreate.mockResolvedValueOnce({
+				choices: [{ message: { content: "done" } }],
+				base_resp: { status_code: 0 },
+			})
+
+			await expect(handler.completePrompt("hello")).resolves.toBe("done")
+		})
+	})
 })
