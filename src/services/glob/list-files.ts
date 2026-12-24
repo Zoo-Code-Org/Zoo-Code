@@ -37,6 +37,7 @@ export async function listFiles(
 	limit: number,
 	followSymlinks = true,
 	logicalPath = dirPath,
+	{ ignoreRipgrepConfig = false }: { ignoreRipgrepConfig?: boolean } = {},
 ): Promise<[string[], boolean]> {
 	// Early return for limit of 0 - no need to scan anything
 	if (limit === 0) {
@@ -59,7 +60,15 @@ export async function listFiles(
 
 	if (!recursive) {
 		// For non-recursive, use the existing approach
-		const files = await listFilesWithRipgrep(rgPath, dirPath, false, limit, followSymlinks, logicalPath)
+		const files = await listFilesWithRipgrep(
+			rgPath,
+			dirPath,
+			false,
+			limit,
+			followSymlinks,
+			logicalPath,
+			ignoreRipgrepConfig,
+		)
 		const ignoreInstance = await createIgnoreInstance(dirPath)
 		// Calculate remaining limit for directories
 		const remainingLimit = Math.max(0, limit - files.length)
@@ -74,7 +83,15 @@ export async function listFiles(
 	}
 
 	// For recursive mode, use the original approach but ensure first-level directories are included
-	const files = await listFilesWithRipgrep(rgPath, dirPath, true, limit, followSymlinks, logicalPath)
+	const files = await listFilesWithRipgrep(
+		rgPath,
+		dirPath,
+		true,
+		limit,
+		followSymlinks,
+		logicalPath,
+		ignoreRipgrepConfig,
+	)
 	const ignoreInstance = await createIgnoreInstance(dirPath)
 	// Calculate remaining limit for directories
 	const remainingLimit = Math.max(0, limit - files.length)
@@ -221,9 +238,10 @@ async function listFilesWithRipgrep(
 	limit: number,
 	followSymlinks: boolean,
 	logicalPath: string,
+	ignoreRipgrepConfig: boolean,
 ): Promise<string[]> {
 	const absolutePath = path.resolve(dirPath)
-	const rgArgs = buildRipgrepArgs(".", recursive, logicalPath, followSymlinks)
+	const rgArgs = buildRipgrepArgs(".", recursive, logicalPath, followSymlinks, ignoreRipgrepConfig)
 
 	const relativePaths = await execRipgrep(rgPath, rgArgs, limit, absolutePath)
 
@@ -241,9 +259,15 @@ function buildRipgrepArgs(
 	recursive: boolean,
 	targetDirPath: string,
 	followSymlinks: boolean,
+	ignoreRipgrepConfig: boolean,
 ): string[] {
 	// Base arguments to list files
-	const args = ["--no-config", followSymlinks ? "--follow" : "--no-follow", "--files", "--hidden"]
+	const args = [
+		...(ignoreRipgrepConfig ? ["--no-config"] : []),
+		followSymlinks ? "--follow" : "--no-follow",
+		"--files",
+		"--hidden",
+	]
 
 	if (recursive) {
 		return [...args, ...buildRecursiveArgs(targetDirPath), searchPath]

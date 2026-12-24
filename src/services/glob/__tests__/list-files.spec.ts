@@ -119,7 +119,8 @@ describe("list-files symlink support", () => {
 
 		const [rgPath, args, options] = mockSpawn.mock.calls[0]
 		expect(rgPath).toBe("/mock/path/to/rg")
-		expect(args).toEqual(expect.arrayContaining(["--files", "--hidden", "--no-config", "--no-follow"]))
+		expect(args).toEqual(expect.arrayContaining(["--files", "--hidden", "--no-follow"]))
+		expect(args).not.toContain("--no-config")
 		expect(args).not.toContain("--follow")
 		expect(args.at(-1)).toBe(".")
 		expect(options).toMatchObject({ cwd: path.resolve(testDir) })
@@ -156,7 +157,21 @@ describe("list-files symlink support", () => {
 		await listFiles("/test/dir", true, 100)
 
 		expect(mockSpawn.mock.calls[0][1]).toContain("--follow")
+		expect(mockSpawn.mock.calls[0][1]).not.toContain("--no-config")
 	})
+
+	it.each([false, true])(
+		"isolates approved tool listing from inherited ripgrep config, recursive=%s",
+		async (recursive) => {
+			vi.mocked(childProcess.spawn).mockReturnValue(
+				createMockRipgrepProcess(["plain.txt\n"]) as unknown as ReturnType<typeof childProcess.spawn>,
+			)
+
+			await listFiles("/test/dir", recursive, 100, false, "/test/dir", { ignoreRipgrepConfig: true })
+
+			expect(vi.mocked(childProcess.spawn).mock.calls[0][1]).toContain("--no-config")
+		},
+	)
 
 	it("should keep ignored ancestor directories like /tmp from excluding recursive file results", async () => {
 		const mockSpawn = vi.mocked(childProcess.spawn)

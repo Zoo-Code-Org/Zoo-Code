@@ -52,7 +52,9 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 			}
 
 			await verifyReadApprovalTarget(absolutePath)
-			const [files, didHitLimit] = await listFiles(absolutePath, recursive || false, 200, false, requestedPath)
+			const [files, didHitLimit] = await listFiles(absolutePath, recursive || false, 200, false, requestedPath, {
+				ignoreRipgrepConfig: true,
+			})
 			const requestedFiles = files.map((file) => mapResolvedReadResult(absolutePath, requestedPath, file))
 			const { showRooIgnoredFiles = false } = (await task.providerRef.deref()?.getState()) ?? {}
 

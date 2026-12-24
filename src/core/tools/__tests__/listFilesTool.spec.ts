@@ -148,7 +148,9 @@ describe("ListFilesTool", () => {
 		await tool.execute(params, mockTask, mockCallbacks)
 
 		const expectedPath = path.resolve(mockTask.cwd, "src")
-		expect(listFiles).toHaveBeenCalledWith(expectedPath, false, 200, false, expectedPath)
+		expect(listFiles).toHaveBeenCalledWith(expectedPath, false, 200, false, expectedPath, {
+			ignoreRipgrepConfig: true,
+		})
 		expect(formatResponse.formatFilesList).toHaveBeenCalledWith(
 			expectedPath,
 			["file1.ts", "file2.ts"],
@@ -175,6 +177,7 @@ describe("ListFilesTool", () => {
 			200,
 			false,
 			path.resolve(mockTask.cwd, "src"),
+			{ ignoreRipgrepConfig: true },
 		)
 		expect(mockCallbacks.askApproval).toHaveBeenCalledWith("tool", expect.stringContaining("listFilesRecursive"))
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith("formatted recursive list")
@@ -192,6 +195,7 @@ describe("ListFilesTool", () => {
 			200,
 			false,
 			path.resolve(mockTask.cwd, "src"),
+			{ ignoreRipgrepConfig: true },
 		)
 	})
 
@@ -314,6 +318,7 @@ describe("ListFilesTool", () => {
 			200,
 			false,
 			path.resolve(mockTask.cwd, "relative/path"),
+			{ ignoreRipgrepConfig: true },
 		)
 	})
 
@@ -614,6 +619,7 @@ describe("ListFilesTool", () => {
 			200,
 			false,
 			path.resolve(mockTask.cwd, "/"),
+			{ ignoreRipgrepConfig: true },
 		)
 	})
 
@@ -628,6 +634,7 @@ describe("ListFilesTool", () => {
 			200,
 			false,
 			path.resolve(mockTask.cwd, "."),
+			{ ignoreRipgrepConfig: true },
 		)
 	})
 

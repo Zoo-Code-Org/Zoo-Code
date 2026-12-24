@@ -180,7 +180,9 @@ describe("listing a linked directory", () => {
 
 		await listFilesTool.execute({ path: "linked", recursive: true }, task, callbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(external, true, 200, false, path.join(cwd, "linked"))
+		expect(listFiles).toHaveBeenCalledWith(external, true, 200, false, path.join(cwd, "linked"), {
+			ignoreRipgrepConfig: true,
+		})
 		expect(vi.mocked(callbacks.pushToolResult).mock.calls[0]?.[0]).toContain("sub/")
 	})
 
