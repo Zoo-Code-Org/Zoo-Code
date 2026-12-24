@@ -1,4 +1,5 @@
 import fs from "fs/promises"
+import { constants, type BigIntStats } from "fs"
 import * as path from "path"
 import { parseFrontmatter } from "../../utils/safeFrontmatter"
 import { getGlobalRooDirectory, getProjectRooDirectoryForCwd } from "../roo-config"
@@ -145,6 +146,7 @@ export async function getCommand(
 			continue
 		}
 
+		const approvedVersion = authorizeFile ? await fs.stat(filePath, { bigint: true }) : undefined
 		if (authorizeFile) {
 			if (!(await authorizeFile({ filePath, source }))) {
 				return undefined
@@ -155,7 +157,7 @@ export async function getCommand(
 			}
 		}
 
-		const command = await loadCommandFile(filePath, name, source)
+		const command = await loadCommandFile(filePath, name, source, approvedVersion)
 		if (command) {
 			// Keep the selected directory entry for open and delete actions.
 			return { ...command, filePath: candidate }
@@ -194,7 +196,12 @@ async function loadCommandFile(
 	filePath: string,
 	name: string,
 	source: "global" | "project",
+	approvedVersion?: BigIntStats,
 ): Promise<Command | undefined> {
+	if (approvedVersion) {
+		const content = await readApprovedCommandFile(filePath, approvedVersion)
+		return parseCommandFile(content, filePath, name, source)
+	}
 	try {
 		const content = await fs.readFile(filePath, "utf-8")
 
@@ -202,6 +209,41 @@ async function loadCommandFile(
 	} catch {
 		// Directory doesn't exist or can't be read
 		return undefined
+	}
+}
+
+function isSameCommandVersion(expected: BigIntStats, actual: BigIntStats): boolean {
+	return (
+		expected.isFile() &&
+		actual.isFile() &&
+		expected.ino !== 0n &&
+		expected.ino === actual.ino &&
+		(process.platform === "win32" || expected.dev === actual.dev) &&
+		expected.size === actual.size &&
+		expected.mtimeNs === actual.mtimeNs &&
+		expected.ctimeNs === actual.ctimeNs
+	)
+}
+
+async function readApprovedCommandFile(filePath: string, approvedVersion: BigIntStats): Promise<string> {
+	const handle = await fs.open(
+		filePath,
+		constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+	)
+	try {
+		if (!isSameCommandVersion(approvedVersion, await handle.stat({ bigint: true }))) {
+			throw new Error("The slash command file changed during approval.")
+		}
+		const content = await handle.readFile("utf-8")
+		if (
+			!isSameCommandVersion(approvedVersion, await handle.stat({ bigint: true })) ||
+			!isSameCommandVersion(approvedVersion, await fs.stat(filePath, { bigint: true }))
+		) {
+			throw new Error("The slash command file changed during approval.")
+		}
+		return content
+	} finally {
+		await handle.close()
 	}
 }
 

@@ -1,4 +1,6 @@
 import fs from "fs/promises"
+import type { FileHandle } from "fs/promises"
+import type { BigIntStats } from "fs"
 import path from "path"
 
 import { getCommand, getCommands } from "../commands"
@@ -16,6 +18,15 @@ vi.mock("../built-in-commands", () => ({
 }))
 
 const mockFs = vi.mocked(fs)
+// The command reader uses only these fields of BigIntStats.
+const commandStats = {
+	isFile: () => true,
+	dev: 1n,
+	ino: 42n,
+	size: 12n,
+	mtimeNs: 1n,
+	ctimeNs: 1n,
+} as BigIntStats
 
 // Adapt the existing directory fixtures to the streaming discovery API.
 beforeEach(() => {
@@ -37,6 +48,39 @@ describe("Symlink command support", () => {
 	})
 
 	describe("getCommand with symlinks", () => {
+		it.each(["unchanged", "changed before read", "changed during read", "changed path after read"] as const)(
+			"binds an approved command to its %s file version",
+			async (stage) => {
+				const target = "/library/setup.md"
+				const changed = { ...commandStats, ctimeNs: 2n }
+				mockFs.realpath = vi.fn().mockResolvedValue(target)
+				mockFs.stat = vi.fn().mockResolvedValue(commandStats)
+				const handle = {
+					stat: vi.fn().mockResolvedValue(commandStats),
+					readFile: vi.fn().mockResolvedValue("Setup command"),
+					close: vi.fn().mockResolvedValue(undefined),
+				}
+				// The double provides the three FileHandle methods used by this reader.
+				mockFs.open = vi.fn().mockResolvedValue(handle as unknown as FileHandle)
+				if (stage === "changed before read") {
+					handle.stat.mockResolvedValue(changed)
+				} else if (stage === "changed during read") {
+					handle.stat.mockResolvedValueOnce(commandStats).mockResolvedValueOnce(changed)
+				} else if (stage === "changed path after read") {
+					let statCalls = 0
+					mockFs.stat = vi.fn().mockImplementation(async () => (++statCalls === 4 ? changed : commandStats))
+				}
+				const load = getCommand("/test/cwd", "setup", async () => true)
+				if (stage === "unchanged") {
+					await expect(load).resolves.toMatchObject({ content: "Setup command", source: "project" })
+					expect(handle.readFile).toHaveBeenCalledOnce()
+				} else {
+					await expect(load).rejects.toThrow("changed during approval")
+				}
+				expect(handle.close).toHaveBeenCalledOnce()
+			},
+		)
+
 		it("should load command from a symlinked file", async () => {
 			const commandContent = `---
 description: Symlinked command
