@@ -70,7 +70,7 @@ describe("active .rooignore reload", () => {
 		expect(controller.validateAccess("other.txt")).toBe(false)
 	})
 
-	it("publishes overlapping reload events in their queued order", async () => {
+	it("publishes a newer policy while an older read is stalled", async () => {
 		await fs.writeFile(policyPath, "old.txt\n")
 		const oldPolicy = await RooIgnoreController.loadSnapshot(cwd)
 		await fs.writeFile(policyPath, "secret.txt\n")
@@ -95,12 +95,52 @@ describe("active .rooignore reload", () => {
 				second.then(() => true),
 				new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 50)),
 			])
-			expect(secondFinishedEarly).toBe(false)
+			expect(secondFinishedEarly).toBe(true)
+			expect(controller.validateAccess("secret.txt")).toBe(false)
 			releaseFirst()
 			await Promise.all([first, second])
 			expect(controller.validateAccess("secret.txt")).toBe(false)
 		} finally {
 			releaseFirst()
+			load.mockRestore()
+		}
+	})
+
+	it("publishes the first successful policy when a newer read stalls and fails", async () => {
+		const firstPolicy = await RooIgnoreController.loadSnapshot(cwd)
+		controller = new RooIgnoreController(cwd, false)
+		let signalStarted: () => void = () => undefined
+		let releaseFirst: () => void = () => undefined
+		let rejectSecond: (error: Error) => void = () => undefined
+		const started = new Promise<void>((resolve) => (signalStarted = resolve))
+		const firstGate = new Promise<void>((resolve) => (releaseFirst = resolve))
+		const secondGate = new Promise<RooIgnoreController>((_, reject) => (rejectSecond = reject))
+		const load = vi
+			.spyOn(RooIgnoreController, "loadSnapshot")
+			.mockImplementationOnce(async () => {
+				await firstGate
+				return firstPolicy
+			})
+			.mockImplementationOnce(async () => {
+				signalStarted()
+				return secondGate
+			})
+		const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+		try {
+			const first = controller.initialize()
+			const second = controller.initialize()
+			await started
+			releaseFirst()
+			await first
+			expect(controller.rooIgnoreContent).toBe("secret.txt\n")
+			expect(controller.validateAccess("secret.txt")).toBe(false)
+			rejectSecond(new Error("policy read failed"))
+			await second
+			expect(controller.validateAccess("secret.txt")).toBe(false)
+		} finally {
+			releaseFirst()
+			rejectSecond(new Error("test cleanup"))
+			consoleSpy.mockRestore()
 			load.mockRestore()
 		}
 	})

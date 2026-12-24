@@ -1,20 +1,19 @@
 --------------------------- MODULE RooIgnoreReloadOrder ---------------------------
-\* Source: watcher events enqueue two active .rooignore reloads.
+\* Source: watcher events start two active .rooignore reloads.
 \* Sink: validateAccess reads the last published rule set.
-\* Failure: an older permissive read publishes after a newer deny read.
-\* Invariant: once the newer reload publishes, older rules cannot return.
-\* Expected: queued reads pass; overlapping-read fault fails.
-\* Cost: safe 7 states; overlapping fault 10 states.
-\* Findings: #2999 Claude Medium, 0 covered, 1 added,
-\* 1 gap (Task first-load readiness is not modeled).
+\* Failure: a stalled read blocks a later deny rule, a late read overwrites it, or a failed newer read drops a valid older result.
+\* Invariants: later reads can start, and the newest successful read stays active.
+\* Expected: stalled-queue, late-overwrite, and drop-on-start faults fail.
+\* Cost: safe 11 states; stalled-queue fault 3; late-overwrite fault 12; drop-on-start fault 6.
+\* Findings: #2999 CodeRabbit Major and Claude Medium, 2 added; first-load readiness is a gap.
 
-CONSTANT AllowOverlap
+CONSTANTS BlockSecond, PublishStale, DropOnStart
 VARIABLES first, second, active
 vars == <<first, second, active>>
 
 Init == /\ first = "queued"
         /\ second = "absent"
-        /\ active = "old"
+        /\ active = "prior"
 
 StartFirst == /\ first = "queued"
               /\ first' = "reading"
@@ -25,27 +24,37 @@ QueueSecond == /\ first = "reading"
                /\ second' = "queued"
                /\ UNCHANGED <<first, active>>
 
+CanStartSecond == ~BlockSecond \/ first = "done"
+
 StartSecond == /\ second = "queued"
-               /\ (AllowOverlap \/ first = "done")
+               /\ CanStartSecond
                /\ second' = "reading"
                /\ UNCHANGED <<first, active>>
 
 FinishFirst == /\ first = "reading"
-                /\ first' = "done"
-                /\ active' = "old"
-                /\ UNCHANGED second
+               /\ first' = "done"
+               /\ active' = IF second = "done" /\ ~PublishStale THEN active
+                             ELSE IF second # "absent" /\ DropOnStart THEN active
+                             ELSE "old"
+               /\ UNCHANGED second
 
 FinishSecond == /\ second = "reading"
-                 /\ second' = "done"
-                 /\ active' = "new"
-                 /\ UNCHANGED first
+                /\ second' = "done"
+                /\ active' = "new"
+                /\ UNCHANGED first
 
-Next == StartFirst \/ QueueSecond \/ StartSecond \/ FinishFirst \/ FinishSecond
+FailSecond == /\ second = "reading"
+              /\ second' = "failed"
+              /\ UNCHANGED <<first, active>>
+
+Next == StartFirst \/ QueueSecond \/ StartSecond \/ FinishFirst \/ FinishSecond \/ FailSecond
 Spec == Init /\ [][Next]_vars
 
 TypeOK == /\ first \in {"queued", "reading", "done"}
-          /\ second \in {"absent", "queued", "reading", "done"}
-          /\ active \in {"old", "new"}
+          /\ second \in {"absent", "queued", "reading", "done", "failed"}
+          /\ active \in {"prior", "old", "new"}
 
+LaterReadCanStart == (second = "queued") => CanStartSecond
 NoOldAfterNew == (second = "done") => active = "new"
+FirstSuccessPublished == (first = "done" /\ second # "done") => active = "old"
 ===============================================================================

@@ -48,7 +48,8 @@ function resolveTargetPath(target: string): string {
 export class RooIgnoreController {
 	private cwd: string
 	private ignoreInstance: Ignore
-	private reloadQueue: Promise<void> = Promise.resolve()
+	private reloadVersion = 0
+	private publishedVersion = 0
 	private disposables: vscode.Disposable[] = []
 	rooIgnoreContent: string | undefined
 
@@ -111,9 +112,8 @@ export class RooIgnoreController {
 	}
 
 	private queueReload(): Promise<void> {
-		const next = this.reloadQueue.then(() => this.loadRooIgnore())
-		this.reloadQueue = next.catch((error) => console.error("Unexpected error loading .rooignore:", error))
-		return this.reloadQueue
+		// A new event may complete even if an older policy read never settles.
+		return this.loadRooIgnore(++this.reloadVersion)
 	}
 
 	/**
@@ -143,12 +143,15 @@ export class RooIgnoreController {
 	/**
 	 * Load custom patterns from .rooignore if it exists
 	 */
-	private async loadRooIgnore(): Promise<void> {
+	private async loadRooIgnore(version: number): Promise<void> {
 		try {
 			const snapshot = await RooIgnoreController.loadSnapshot(this.cwd)
-			// Publish both values only after the safe policy read succeeds.
-			this.ignoreInstance = snapshot.ignoreInstance
-			this.rooIgnoreContent = snapshot.rooIgnoreContent
+			// A late read must not replace a newer successful policy.
+			if (version > this.publishedVersion) {
+				this.publishedVersion = version
+				this.ignoreInstance = snapshot.ignoreInstance
+				this.rooIgnoreContent = snapshot.rooIgnoreContent
+			}
 		} catch (error) {
 			console.error("Unexpected error loading .rooignore:", error)
 		}

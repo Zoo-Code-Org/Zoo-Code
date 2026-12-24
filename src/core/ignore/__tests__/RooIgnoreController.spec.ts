@@ -176,6 +176,34 @@ describe("RooIgnoreController", () => {
 		})
 	})
 
+	describe("policy read failures", () => {
+		it("rejects a denied open and keeps the active policy", async () => {
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile.mockResolvedValue("secret.txt\n")
+			await controller.initialize()
+			const denied = Object.assign(new Error("denied"), { code: "EACCES" })
+			fsMock.open.mockRejectedValue(denied)
+			const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await expect(RooIgnoreController.loadSnapshot(TEST_CWD)).rejects.toMatchObject({ code: "EACCES" })
+				await controller.initialize()
+				expect(controller.rooIgnoreContent).toBe("secret.txt\n")
+				expect(controller.validateAccess("secret.txt")).toBe(false)
+			} finally {
+				consoleSpy.mockRestore()
+			}
+		})
+
+		it("rejects an uncertain absence instead of clearing the policy", async () => {
+			const missing = Object.assign(new Error("missing"), { code: "ENOENT" })
+			const denied = Object.assign(new Error("denied"), { code: "EACCES" })
+			fsMock.open.mockRejectedValue(missing)
+			vi.mocked(fs.lstat).mockRejectedValue(denied)
+
+			await expect(RooIgnoreController.loadSnapshot(TEST_CWD)).rejects.toMatchObject({ code: "EACCES" })
+		})
+	})
+
 	describe("validateAccess", () => {
 		beforeEach(async () => {
 			// Setup .rooignore content
