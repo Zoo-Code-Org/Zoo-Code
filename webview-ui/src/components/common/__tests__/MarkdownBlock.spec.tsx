@@ -1,6 +1,30 @@
 import { render, screen } from "@/utils/test-utils"
 
+import { MAX_MARKDOWN_NESTING_DEPTH } from "@/utils/markdown"
+
 import MarkdownBlock from "../MarkdownBlock"
+
+// Deep-nesting helpers for the #2156 crash regression tests.
+const nestedQuotes = (depth: number): string => `> ${"> ".repeat(depth - 1)}deep quote`
+
+const nestedListDeep = (depth: number): string =>
+	Array.from({ length: depth }, (_, i) => `${" ".repeat(i * 2)}- item ${i}`).join("\n")
+
+function maxNesting(container: HTMLElement, selector: string): number {
+	let max = 0
+	container.querySelectorAll(selector).forEach((el) => {
+		let level = 0
+		let current: Element | null = el
+		while (current) {
+			if (current.matches(selector)) {
+				level += 1
+			}
+			current = current.parentElement
+		}
+		max = Math.max(max, level)
+	})
+	return max
+}
 
 vi.mock("@src/utils/vscode", () => ({
 	vscode: {
@@ -216,5 +240,40 @@ describe("MarkdownBlock", () => {
 		expect(screen.getByText("Second level unordered")).toBeInTheDocument()
 		expect(screen.getByText("Third level ordered")).toBeInTheDocument()
 		expect(screen.getByText("Back to first level")).toBeInTheDocument()
+	})
+
+	it("renders a message with extreme blockquote nesting without crashing (#2156)", async () => {
+		const markdown = nestedQuotes(5000)
+		const { container } = render(<MarkdownBlock markdown={markdown} />)
+
+		await screen.findByText(/deep quote/, { exact: false })
+
+		expect(container.textContent).toContain("deep quote")
+	}, 20000)
+
+	it("caps list nesting beyond the render depth limit (#2156)", () => {
+		// The crash floor for lists is at or below 1000 levels in node, but a
+		// list chain that deep needs a quadratic-size markdown string and takes
+		// minutes to parse, so the crash-level regression test uses the cheap
+		// blockquote shape above. The cap transform is shape-independent; the
+		// unit tests below drive list ASTs past the boundary directly.
+		const { container } = render(<MarkdownBlock markdown={nestedListDeep(150)} />)
+
+		expect(container.querySelector("ul")).not.toBeNull()
+		expect(maxNesting(container, "ul, ol")).toBeLessThanOrEqual(MAX_MARKDOWN_NESTING_DEPTH + 1)
+		expect(container.textContent).toContain("item 149")
+	}, 20000)
+
+	it.each([1, 2, 10, 50, 100])("renders blockquote nesting of depth %i unchanged within the cap", (depth) => {
+		const { container } = render(<MarkdownBlock markdown={nestedQuotes(depth)} />)
+		expect(maxNesting(container, "blockquote")).toBe(depth)
+	})
+
+	it.each([101, 150])("caps blockquote nesting at the limit for depth %i input and keeps the tail text", (depth) => {
+		const { container } = render(<MarkdownBlock markdown={nestedQuotes(depth)} />)
+		const nesting = maxNesting(container, "blockquote")
+		expect(nesting).toBeLessThanOrEqual(MAX_MARKDOWN_NESTING_DEPTH + 1)
+		expect(nesting).toBeGreaterThanOrEqual(MAX_MARKDOWN_NESTING_DEPTH)
+		expect(container.textContent).toContain("deep quote")
 	})
 })
