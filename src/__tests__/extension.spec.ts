@@ -244,6 +244,8 @@ vi.mock("../i18n", () => ({
 // Mock ClineProvider
 vi.mock("../core/webview/ClineProvider", async () => {
 	const mockInstance = {
+		on: vi.fn(),
+		off: vi.fn(),
 		resolveWebviewView: vi.fn(),
 		postMessageToWebview: vi.fn(),
 		postStateToWebview: vi.fn(),
