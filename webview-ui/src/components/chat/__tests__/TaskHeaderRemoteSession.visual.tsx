@@ -31,6 +31,7 @@ for (const theme of visualThemes) {
 			await expectBoundedLayout(page, popover, {
 				actionRows: [button.locator("xpath=..")],
 				focusedControl: button,
+				scope: "#roo-portal",
 			})
 		})
 	}

@@ -495,6 +495,8 @@ export type ExtensionState = Pick<
 	zooCodeBaseUrl?: string
 	/** True when the user has started a Zoo remote-control session from the task header. */
 	remoteControlEnabled?: boolean
+	/** True while any task of this window is shared, so the session can also be ended from another task. */
+	remoteControlSessionActive?: boolean
 	/** True when the Zoo remote-control bridge is active and the remote endpoint is reachable. */
 	remoteControlAvailable?: boolean
 	deviceName?: string

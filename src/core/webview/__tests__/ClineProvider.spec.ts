@@ -1312,21 +1312,44 @@ describe("ClineProvider", () => {
 				consented: ["task-1"],
 				available: true,
 				currentTaskId: "task-1" as string | undefined,
-				expected: { remoteControlEnabled: true, remoteControlAvailable: true },
+				expected: {
+					remoteControlEnabled: true,
+					remoteControlSessionActive: true,
+					remoteControlAvailable: true,
+				},
 			},
 			{
 				name: "another task is shared and Zoo cannot be reached",
 				consented: ["other-task"],
 				available: false,
 				currentTaskId: "task-1",
-				expected: { remoteControlEnabled: false, remoteControlAvailable: false },
+				expected: {
+					remoteControlEnabled: false,
+					remoteControlSessionActive: true,
+					remoteControlAvailable: false,
+				},
 			},
 			{
 				name: "a task is shared but there is no current task",
 				consented: ["task-1"],
 				available: true,
 				currentTaskId: undefined,
-				expected: { remoteControlEnabled: false, remoteControlAvailable: true },
+				expected: {
+					remoteControlEnabled: false,
+					remoteControlSessionActive: true,
+					remoteControlAvailable: true,
+				},
+			},
+			{
+				name: "nothing is shared",
+				consented: [],
+				available: false,
+				currentTaskId: "task-1",
+				expected: {
+					remoteControlEnabled: false,
+					remoteControlSessionActive: false,
+					remoteControlAvailable: false,
+				},
 			},
 		])("reports remote control when $name", async ({ consented, available, currentTaskId, expected }) => {
 			await provider.resolveWebviewView(mockWebviewView)
@@ -1340,6 +1363,7 @@ describe("ClineProvider", () => {
 
 			expect({
 				remoteControlEnabled: state.remoteControlEnabled,
+				remoteControlSessionActive: state.remoteControlSessionActive,
 				remoteControlAvailable: state.remoteControlAvailable,
 			}).toEqual(expected)
 		})

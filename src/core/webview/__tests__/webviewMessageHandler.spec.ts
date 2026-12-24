@@ -1,3 +1,4 @@
+import { setZooRemoteControlConsentedTasks } from "@roo-code/core"
 import type { TelemetrySetting } from "@roo-code/types"
 import * as worktreeHandlers from "../worktree/handlers"
 // npx vitest core/webview/__tests__/webviewMessageHandler.spec.ts
@@ -6556,13 +6557,17 @@ describe("webviewMessageHandler - telemetrySetting", () => {
 describe("webviewMessageHandler - remote control session", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
-		mockSetSessionActive.mockResolvedValue(undefined)
+		mockSetSessionActive.mockImplementation(async (active: boolean, taskId: string) =>
+			setZooRemoteControlConsentedTasks(active ? [taskId] : []),
+		)
 		mockFollowsProvider.mockReturnValue(true)
 		mockGetZooRemoteControlBridge.mockImplementation(() => ({
 			setSessionActive: mockSetSessionActive,
 			followsProvider: mockFollowsProvider,
 		}))
 	})
+
+	afterEach(() => setZooRemoteControlConsentedTasks([]))
 
 	it("starts and ends a remote session through the bridge", async () => {
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({ taskId: "task-1" } as never)
@@ -6586,6 +6591,7 @@ describe("webviewMessageHandler - remote control session", () => {
 	it("reports the start only once the session is running", async () => {
 		let finishStart!: () => void
 		mockSetSessionActive.mockReturnValueOnce(new Promise<void>((resolve) => (finishStart = resolve)))
+		setZooRemoteControlConsentedTasks(["task-1"])
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({ taskId: "task-1" } as never)
 		const handled = webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession", text: "task-1" })
 		await vi.waitFor(() => expect(mockSetSessionActive).toHaveBeenCalled())
@@ -6596,6 +6602,27 @@ describe("webviewMessageHandler - remote control session", () => {
 		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
 			type: "remoteControlSessionStarted",
 			success: true,
+			text: "task-1",
+		})
+	})
+
+	it("does not report a start the user ended meanwhile as started, nor as an error", async () => {
+		let finishStart!: () => void
+		mockSetSessionActive.mockImplementationOnce((_active: boolean, taskId: string) => {
+			setZooRemoteControlConsentedTasks([taskId])
+			return new Promise<void>((resolve) => (finishStart = resolve))
+		})
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({ taskId: "task-1" } as never)
+		const started = webviewMessageHandler(mockClineProvider, { type: "startRemoteControlSession", text: "task-1" })
+		await vi.waitFor(() => expect(mockSetSessionActive).toHaveBeenCalledTimes(1))
+		await webviewMessageHandler(mockClineProvider, { type: "endRemoteControlSession" })
+		finishStart()
+		await started
+
+		expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+			type: "remoteControlSessionStarted",
+			success: false,
 			text: "task-1",
 		})
 	})
