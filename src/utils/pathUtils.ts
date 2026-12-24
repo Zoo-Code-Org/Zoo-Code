@@ -44,11 +44,17 @@ export function isPathInsideExactWorkspace(filePath: string): boolean {
 export function canUseExternalFileGrant(filePath: string): boolean {
 	const absolutePath = resolveForContainment(filePath)
 	const namedRoots = workspaceRootsForContainment().filter((root) => isNamedPathInRoot(root, absolutePath))
-	if (namedRoots.some(isProjectRoot)) return false
+	for (const root of namedRoots.filter(isProjectRoot)) {
+		if (isPathInRoot(root, absolutePath)) return false
+		// A case-sensitive sibling is a different directory. Only grant a direct path
+		// when the filesystem distinguishes the requested prefix from the open root.
+		const configured = tryResolveWorkspaceTarget(root)
+		const prefix = tryResolveWorkspaceTarget(absolutePath.slice(0, root.length))
+		if (!configured || !prefix || resolveForContainment(configured) === resolveForContainment(prefix)) return false
+	}
 	if (namedRoots.length === 0) return true
 
-	// A whole-volume folder is excluded from project containment. Check its
-	// requested path for redirection before it can use an outside file grant.
+	// Case-only candidates and whole-volume folders still need a direct path.
 	const target = tryResolveWorkspaceTarget(absolutePath)
 	if (target === undefined) return false
 
@@ -133,6 +139,20 @@ export function tryResolveWorkspaceTarget(filePath: string): string | undefined 
 	} catch {
 		return undefined
 	}
+}
+
+/** Checks an already resolved directory against the existing workspace roots. */
+export function isResolvedDirectoryOutsideWorkspace(directory: string): boolean {
+	return !vscode.workspace.workspaceFolders?.some(({ uri }) => {
+		try {
+			const root = fs.realpathSync.native(uri.fsPath)
+			const prefix = root.endsWith(path.sep) ? root : root + path.sep
+			return directory === root || directory.startsWith(prefix)
+		} catch {
+			// An unresolved workspace root cannot grant access.
+			return false
+		}
+	})
 }
 
 /**

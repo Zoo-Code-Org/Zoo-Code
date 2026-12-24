@@ -1,7 +1,7 @@
 import path from "path"
 import * as vscode from "vscode"
 import ignore, { Ignore } from "ignore"
-import { resolveWorkspaceTarget, tryResolveWorkspaceTarget } from "../../utils/pathUtils"
+import { isResolvedPathInRoot, resolveWorkspaceTarget, tryResolveWorkspaceTarget } from "../../utils/pathUtils"
 
 export const SHIELD_SYMBOL = "\u{1F6E1}"
 
@@ -45,15 +45,9 @@ export class RooProtectedController {
 			const workspaceRoots = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? []
 			const roots = new Set([this.cwd, ...workspaceRoots].map((root) => path.resolve(root)))
 			const matches = (root: string, target: string) => {
+				if (!isResolvedPathInRoot(root, target)) return false
 				const relative = path.relative(root, target)
-				if (
-					!relative ||
-					relative === ".." ||
-					relative.startsWith(`..${path.sep}`) ||
-					path.isAbsolute(relative)
-				) {
-					return false
-				}
+				if (!relative) return false
 				return this.ignoreInstance.ignores(relative.toPosix())
 			}
 			if ([...roots].some((root) => matches(root, absolutePath))) return true
@@ -61,8 +55,7 @@ export class RooProtectedController {
 			return [...roots].some((root) => {
 				const realRoot = tryResolveWorkspaceTarget(root)
 				if (realRoot !== undefined) return matches(realRoot, canonical)
-				const relative = path.relative(root, absolutePath)
-				return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+				return isResolvedPathInRoot(root, absolutePath)
 			})
 		} catch (error) {
 			// If there's an error processing the path, err on the side of caution

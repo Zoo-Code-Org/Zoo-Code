@@ -30,6 +30,24 @@ describe("RooProtectedController", () => {
 			}
 		})
 
+		it.runIf(process.platform === "win32")("distinguishes protected files in separate case-sensitive roots", () => {
+			const root = path.resolve("/test/Secondary")
+			const sibling = path.resolve("/test/secondary")
+			const real = vi.spyOn(fs.realpathSync, "native").mockImplementation((file) => String(file))
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: [{ uri: { fsPath: root } }],
+			})
+			try {
+				expect(controller.isWriteProtected(path.join(sibling, "AGENTS.md"))).toBe(false)
+				expect(controller.isWriteProtected(path.join(root, "AGENTS.md"))).toBe(true)
+				real.mockImplementation((file) => String(file).replace(sibling, root))
+				expect(controller.isWriteProtected(path.join(sibling, "AGENTS.md"))).toBe(true)
+			} finally {
+				real.mockRestore()
+				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
+			}
+		})
 		it("limits a failed root resolution to named paths inside that root", () => {
 			const root = path.resolve("/test/unavailable")
 			const ordinary = path.resolve(TEST_CWD, "ordinary.txt")

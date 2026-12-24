@@ -3,7 +3,9 @@
 \* A failed source removal must report the partial move and stop the patch.
 \* Models one move after a prior edit. Approval, rules, and removal are inputs.
 \* Actual filesystem identity and atomic publication are outside this model.
-\* TLC passed 9 states. All four fault controls broke their invariants.
+\* TLC passed 10 states. Five fault controls broke their invariants.
+\* PR #2753 review 6454086664: report prior writes on a late refusal.
+\* Entry identity is part of destination eligibility. Tests check it on the host.
 \* PR #2753 review on fd84fbcdc: added preflight, preview, recheck, and removal checks.
 ---- MODULE ApplyPatchMoveApproval ----
 VARIABLES stage, eligibleAtStart, stillEligible, priorEdit, sourcePreview
@@ -16,6 +18,7 @@ MayStart(eligible) == eligible
 MayWrite(eligible) == eligible
 PreviewSource == FALSE
 FailedRemoval == "incomplete"
+LateRefusal == "priorChangesListed"
 
 Preflight ==
     /\ stage = "preflight"
@@ -27,7 +30,7 @@ Preflight ==
 Approval(approved, currentRules) ==
     /\ stage = "approval"
     /\ stillEligible' = currentRules
-    /\ stage' = IF approved /\ MayWrite(currentRules) THEN "destinationWritten" ELSE "blocked"
+    /\ stage' = IF ~approved THEN "blocked" ELSE IF MayWrite(currentRules) THEN "destinationWritten" ELSE LateRefusal
     /\ UNCHANGED <<eligibleAtStart, priorEdit, sourcePreview>>
 
 RemoveSource(removed) ==
@@ -44,4 +47,5 @@ BlockedPatchDoesNotStart == ~eligibleAtStart => ~priorEdit
 LeaveSourceEditorUntouched == ~sourcePreview
 RecheckBeforeWrite == stage \in {"destinationWritten", "complete", "incomplete"} => stillEligible
 ReportPartialMove == stage # "ignoredRemovalFailure"
+IdentifyPriorChanges == stage # "omittedChanges"
 ====

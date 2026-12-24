@@ -132,6 +132,22 @@ describe("workspace paths on disk", () => {
 		expect(isPathOutsideWorkspace(path.join(parent, "PROJECTA", "new.txt"))).toBe(false)
 	})
 
+	it.runIf(process.platform === "win32")(
+		"keeps a directly named case-sensitive sibling eligible for an external grant",
+		async () => {
+			const root = path.join(temp, "THIRD")
+			const request = path.join(root, "notes.md")
+			const native = fs.realpathSync.native
+			vi.spyOn(fs.realpathSync, "native").mockImplementation((file, options) => {
+				if (String(file).endsWith(path.sep + "THIRD") || String(file).endsWith(path.join("THIRD", "notes.md")))
+					return String(file)
+				return native(file, options)
+			})
+			expect(isPathOutsideWorkspace(request)).toBe(true)
+			expect(canUseExternalFileGrant(request)).toBe(true)
+			expect(canUseExternalFileGrant(path.join(third, "notes.md"))).toBe(false)
+		},
+	)
 	it("checks the directory containing a removed entry as well as its final target", async () => {
 		const entry = path.join(third, "forward", "item.txt")
 		const target = path.join(third, "item.txt")

@@ -1114,6 +1114,8 @@ export class DiffViewProvider {
 		this.editType = undefined
 		this.isEditing = false
 		this.originalContent = undefined
+		this.userEdits = undefined
+		this.newProblemsMessage = undefined
 		this.createdDirs = []
 		this.documentWasOpen = false
 		this.documentWasPinned = false

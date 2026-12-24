@@ -236,6 +236,15 @@ describe("DiffViewProvider", () => {
 		})
 	})
 
+	it("clears feedback from the last editor save before reporting a direct move", async () => {
+		diffViewProvider.userEdits = "old edits"
+		diffViewProvider.newProblemsMessage = "old problems"
+		await diffViewProvider.reset()
+		const result = JSON.parse(await diffViewProvider.pushToolWriteResult(mockTask, mockCwd, false, "moved.txt"))
+		expect(result.path).toBe("moved.txt")
+		expect(result).not.toHaveProperty("user_edits")
+		expect(result).not.toHaveProperty("problems")
+	})
 	describe("update method", () => {
 		it("should preserve empty last line when original content has one", async () => {
 			diffViewProvider.originalContent = "Original content\n"

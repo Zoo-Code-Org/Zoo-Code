@@ -113,6 +113,9 @@ function validFileTargets(
 			target !== null &&
 			typeof target.absolutePath === "string" &&
 			nativePath.isAbsolute(target.absolutePath) &&
+			(target.requestedAbsolutePath === undefined ||
+				(typeof target.requestedAbsolutePath === "string" &&
+					nativePath.isAbsolute(target.requestedAbsolutePath))) &&
 			typeof target.isOutsideWorkspace === "boolean",
 	)
 
@@ -223,16 +226,24 @@ async function isReadAllowedByPatterns(
  * As for reads, one approval covers every file the action names, so every one of
  * them has to be matched.
  */
-function isWriteAllowedByPatterns(
+async function isWriteAllowedByPatterns(
 	tool: ClineSayTool,
 	targets: readonly ApprovalFileTarget[] | undefined,
 	cwd: string | undefined,
 	state: Pick<ExtensionState, "allowedWriteFiles">,
-): boolean {
+): Promise<boolean> {
 	if (!state.allowedWriteFiles?.length) return false
-	return areAllFilesMatched(tool, targets, cwd, (filePath) =>
-		isFileMatchedByPatterns({ filePath, cwd, patterns: state.allowedWriteFiles }),
-	)
+	const canonicalCwd = targets ? await resolveCanonicalWorkspaceRoot(cwd) : undefined
+	const matches = (filePath: string) =>
+		isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedWriteFiles })
+	return targets
+		? targets.every(
+				(target) =>
+					matches(target.absolutePath) &&
+					(!target.isOutsideWorkspace || canUseExternalFileGrant(target.absolutePath)) &&
+					(target.requestedAbsolutePath === undefined || matches(target.requestedAbsolutePath)),
+			)
+		: areAllFilesMatched(tool, undefined, cwd, matches)
 }
 
 /**
@@ -627,7 +638,7 @@ export async function checkAutoApproval({
 			// It deliberately does not stand in for `alwaysAllowWriteProtected`:
 			// a broad pattern such as `*.md` would otherwise silently cover
 			// protected files like `AGENTS.md`.
-			const isAllowedWriteFile = isWriteAllowedByPatterns(tool, targets, cwd, state)
+			const isAllowedWriteFile = await isWriteAllowedByPatterns(tool, targets, cwd, state)
 
 			const isWriteAllowed =
 				isAllowedWriteFile ||
