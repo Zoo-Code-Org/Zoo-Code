@@ -134,6 +134,9 @@ export async function resolveImageMentions({
 		if (!policy.validateAccess(relPath)) {
 			continue
 		}
+		if (adoptedPolicy && !adoptedPolicy.validateAccess(relPath)) {
+			continue
+		}
 
 		// Validate image size limits (matches read_file behavior)
 		try {
@@ -149,8 +152,14 @@ export async function resolveImageMentions({
 				// Skip this image due to size/memory limits, but continue processing others
 				continue
 			}
+			if (adoptedPolicy && !adoptedPolicy.validateAccess(relPath)) {
+				continue
+			}
 
 			const { dataUrl } = await readImageAsDataUrlWithBuffer(absPath)
+			if (adoptedPolicy && !adoptedPolicy.validateAccess(relPath)) {
+				continue
+			}
 			if (!isSupportedImageMimeType(getImageMimeType(dataUrl))) {
 				// Fail-soft: skip formats unsupported by the shared image-block contract.
 				continue

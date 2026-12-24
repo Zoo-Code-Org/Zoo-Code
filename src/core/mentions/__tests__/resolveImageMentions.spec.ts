@@ -4,6 +4,7 @@ import { tmpdir } from "os"
 
 import { resolveImageMentions } from "../resolveImageMentions"
 import { formatResponse } from "../../prompts/responses"
+import { RooIgnoreController } from "../../ignore/RooIgnoreController"
 
 vi.mock("../../tools/helpers/imageHelpers", () => ({
 	isSupportedImageFormat: vi.fn((ext: string) =>
@@ -258,6 +259,60 @@ describe("resolveImageMentions", () => {
 			await fs.rm(cwd, { recursive: true, force: true })
 		}
 	})
+
+	it.each(["policy load", "image validation", "image read"])(
+		"does not attach an image denied during $wait",
+		async (wait) => {
+			const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-adopted-race-"))
+			let release: (() => void) | undefined
+			const gate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			let entered: (() => void) | undefined
+			const started = new Promise<void>((resolve) => {
+				entered = resolve
+			})
+			let allowed = true
+			const adoptedPolicy = { validateAccess: vi.fn(() => allowed) }
+			const dataUrl = "data:image/png;base64,cGhvdG8="
+			const loadSnapshot = RooIgnoreController.loadSnapshot
+			const policySpy =
+				wait === "policy load"
+					? vi.spyOn(RooIgnoreController, "loadSnapshot").mockImplementation(async (workspace) => {
+							entered?.()
+							await gate
+							return loadSnapshot(workspace)
+						})
+					: undefined
+			if (wait === "image read") {
+				mockReadImageAsDataUrl.mockImplementation(async () => {
+					entered?.()
+					await gate
+					return { dataUrl, buffer: Buffer.from("photo") }
+				})
+			}
+			if (wait === "image validation") {
+				mockValidateImage.mockImplementation(async () => {
+					entered?.()
+					await gate
+					return { isValid: true, sizeInMB: 0.1 }
+				})
+			}
+			try {
+				const result = resolveImageMentions({ text: "See @/photo.png", cwd, adoptedPolicy })
+				await started
+				allowed = false
+				release?.()
+				expect((await result).images).toEqual([])
+				expect(mockValidateImage).toHaveBeenCalledTimes(wait === "policy load" ? 0 : 1)
+				expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(wait === "image read" ? 1 : 0)
+			} finally {
+				release?.()
+				policySpy?.mockRestore()
+				await fs.rm(cwd, { recursive: true, force: true })
+			}
+		},
+	)
 
 	it.skipIf(process.platform === "win32").each([
 		{ source: "dangling policy link", content: undefined, linkTarget: undefined, shouldRead: false },
