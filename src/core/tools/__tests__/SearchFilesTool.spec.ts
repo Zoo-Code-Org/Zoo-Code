@@ -179,6 +179,16 @@ describe("SearchFilesTool workspace approval", () => {
 		)
 	})
 
+	it("requires outside approval for a case-variant root spelling", async () => {
+		const cb = callbacks()
+		const otherSpelling = path.join(temp, "WORKSPACE", "src")
+		await tool.execute({ path: otherSpelling, regex: "needle" }, task, cb)
+		expect(JSON.parse(cb.askApproval.mock.calls[0][1] ?? "{}")).toMatchObject({
+			isOutsideWorkspace: true,
+		})
+		expect(regexSearchFiles).not.toHaveBeenCalled()
+	})
+
 	it("rejects an inside link and permits a manually approved outside link", async () => {
 		await symlink(path.join(root, "src"), path.join(root, "alias"), "junction")
 		const external = path.join(temp, "external")

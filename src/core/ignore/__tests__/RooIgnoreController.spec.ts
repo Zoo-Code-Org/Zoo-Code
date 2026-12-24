@@ -472,6 +472,29 @@ describe("RooIgnoreController", () => {
 			expect(controller.validateAccess("node_modules/package.json")).toBe(false)
 		})
 
+		it("keeps the first successful policy when a newer reload fails", async () => {
+			mockFileExists.mockResolvedValue(true)
+			let finishFirst: () => void = () => {}
+			const pendingFirst = new Promise<void>((resolve) => (finishFirst = resolve))
+			mockReadFile.mockImplementationOnce(async () => {
+				await pendingFirst
+				return "private.txt"
+			})
+			mockReadFile.mockRejectedValueOnce(new Error("temporary read failure"))
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				const initial = controller.initialize()
+				await vi.waitFor(() => expect(mockReadFile).toHaveBeenCalledOnce())
+				await controller.initialize()
+				finishFirst()
+				await initial
+				await expect(controller.waitForInitialLoad()).resolves.toBeUndefined()
+				expect(controller.validateAccess("private.txt")).toBe(false)
+			} finally {
+				log.mockRestore()
+			}
+		})
+
 		it("keeps old rules active until a reload finishes", async () => {
 			mockFileExists.mockResolvedValue(true)
 			mockReadFile.mockResolvedValueOnce("node_modules")

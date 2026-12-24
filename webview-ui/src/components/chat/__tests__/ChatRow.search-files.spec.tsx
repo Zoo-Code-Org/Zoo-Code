@@ -48,6 +48,7 @@ describe("ChatRow search results", () => {
 		const result = JSON.stringify({
 			tool: "searchFiles",
 			path: "src",
+			filePattern: isOutsideWorkspace ? "*.ts" : undefined,
 			regex: "needle",
 			content: "src/a.ts: needle",
 			isOutsideWorkspace,
@@ -60,6 +61,10 @@ describe("ChatRow search results", () => {
 		approval.unmount()
 		renderSearch(say)
 		expect(screen.getByText("src/a.ts: needle")).toBeInTheDocument()
+		const expectedPath = isOutsideWorkspace ? "src/(*.ts)" : "src"
+		expect(
+			screen.getByText((text, element) => element?.tagName === "SPAN" && text.startsWith(expectedPath)),
+		).toBeInTheDocument()
 		expect(
 			screen.getByText(
 				isOutsideWorkspace
