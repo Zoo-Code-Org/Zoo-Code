@@ -1,13 +1,21 @@
 // npx vitest run src/services/ripgrep/__tests__/index.spec.ts
 
 import path from "path"
+import * as childProcess from "child_process"
+import { EventEmitter } from "events"
+import { Readable } from "stream"
 import { vi, describe, it, expect, beforeEach } from "vitest"
 
-import { truncateLine, getBinPath } from "../index"
+import { truncateLine, getBinPath, regexSearchFiles } from "../index"
 import { fileExistsAtPath } from "../../../utils/fs"
 
 vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: vi.fn(),
+}))
+vi.mock("vscode", () => ({ env: { appRoot: "/fake/vscode/appRoot" } }))
+vi.mock("child_process", async (importOriginal) => ({
+	...(await importOriginal<typeof import("child_process")>()),
+	spawn: vi.fn(),
 }))
 
 const mockFileExists = vi.mocked(fileExistsAtPath)
@@ -140,5 +148,20 @@ describe("getBinPath", () => {
 				process.env.npm_config_arch = original
 			}
 		}
+	})
+})
+
+describe("regexSearchFiles traversal", () => {
+	it("passes the no-follow flag for a search root", async () => {
+		const appRoot = "/fake/vscode/appRoot"
+		mockFileExists.mockResolvedValue(true)
+		const proc = new EventEmitter()
+		Object.assign(proc, { stdout: Readable.from([]), stderr: Readable.from([]), kill: vi.fn() })
+		// The double supplies the child-process streams and events used by execRipgrep.
+		const spawn = vi.mocked(childProcess.spawn)
+		spawn.mockReturnValue(proc as unknown as childProcess.ChildProcess)
+		await regexSearchFiles(appRoot, "/fake/project", "needle")
+		expect(spawn).toHaveBeenCalledOnce()
+		expect(spawn.mock.calls[0][1]).toContain("--no-follow")
 	})
 })

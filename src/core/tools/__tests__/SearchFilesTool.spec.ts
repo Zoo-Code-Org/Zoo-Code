@@ -110,4 +110,48 @@ describe("SearchFilesTool workspace approval", () => {
 		expect(regexSearchFiles).not.toHaveBeenCalled()
 		expect(cb.pushToolResult).not.toHaveBeenCalled()
 	})
+
+	it("treats a virtual workspace folder as outside local file approval", async () => {
+		Object.defineProperty(workspace, "workspaceFolders", {
+			configurable: true,
+			value: [{ uri: makeUri(path.parse(root).root, { scheme: "memfs" }), name: "virtual", index: 0 }],
+		})
+		const cb = callbacks()
+		await tool.execute({ path: "src", regex: "needle" }, task, cb)
+
+		expect(regexSearchFiles).toHaveBeenCalledOnce()
+		expect(JSON.parse(cb.askApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ isOutsideWorkspace: true })
+		expect(cb.pushToolResult).not.toHaveBeenCalled()
+	})
+
+	it("offers outside approval when one local workspace root is unavailable", async () => {
+		const otherRoot = path.join(temp, "other")
+		await mkdir(otherRoot)
+		Object.defineProperty(workspace, "workspaceFolders", {
+			configurable: true,
+			value: [{ uri: makeUri(path.join(temp, "missing-root")), name: "missing", index: 0 }],
+		})
+		const cb = callbacks(true)
+		await tool.execute({ path: otherRoot, regex: "needle" }, task, cb)
+
+		expect(cb.handleError).not.toHaveBeenCalled()
+		expect(JSON.parse(cb.askApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ isOutsideWorkspace: true })
+		expect(cb.pushToolResult).toHaveBeenCalledExactlyOnceWith("search preview")
+	})
+
+	it("allows a target under a second valid local root after an unavailable root", async () => {
+		Object.defineProperty(workspace, "workspaceFolders", {
+			configurable: true,
+			value: [
+				{ uri: makeUri(path.join(temp, "missing-root")), name: "missing", index: 0 },
+				{ uri: makeUri(cwd), name: "workspace", index: 1 },
+			],
+		})
+		const cb = callbacks()
+		await tool.execute({ path: "src", regex: "needle" }, task, cb)
+
+		expect(cb.handleError).not.toHaveBeenCalled()
+		expect(JSON.parse(cb.askApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ isOutsideWorkspace: false })
+		expect(cb.pushToolResult).toHaveBeenCalledExactlyOnceWith("search preview")
+	})
 })

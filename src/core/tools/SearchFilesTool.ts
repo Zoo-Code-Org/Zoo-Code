@@ -21,7 +21,9 @@ interface SearchFilesParams {
 async function resolveSearchTarget(cwd: string, requestedPath: string) {
 	const target = await realpath(path.resolve(cwd, requestedPath))
 	const roots = await Promise.allSettled(
-		(workspace.workspaceFolders ?? []).map((folder) => realpath(path.resolve(folder.uri.fsPath))),
+		(workspace.workspaceFolders ?? [])
+			.filter((folder) => folder.uri.scheme === "file")
+			.map((folder) => realpath(path.resolve(folder.uri.fsPath))),
 	)
 	for (const root of roots) {
 		if (root.status === "fulfilled") {
@@ -30,10 +32,6 @@ async function resolveSearchTarget(cwd: string, requestedPath: string) {
 				return { target, isOutsideWorkspace: false }
 			}
 		}
-	}
-	// If a root is unavailable, only proceed if another verified root contained the target.
-	if (roots.some((root) => root.status === "rejected")) {
-		throw new Error("Could not resolve the workspace folders for search")
 	}
 	return { target, isOutsideWorkspace: true }
 }
