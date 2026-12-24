@@ -43,6 +43,15 @@ it("stops reading when an opened image grows beyond the byte limit", async () =>
 	}
 })
 
+it("rejects a directory before opening an image handle", async () => {
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "image-read-"))
+	try {
+		await expect(openImageFile(directory)).rejects.toThrow("regular file")
+	} finally {
+		await fs.rm(directory, { recursive: true, force: true })
+	}
+})
+
 it("accepts a Windows zero device only when the inode matches", () => {
 	expect(sameImageFileIdentity({ dev: 0n, ino: 42n }, { dev: 7n, ino: 42n }, "win32")).toBe(true)
 	expect(sameImageFileIdentity({ dev: 0n, ino: 42n }, { dev: 7n, ino: 43n }, "win32")).toBe(false)
