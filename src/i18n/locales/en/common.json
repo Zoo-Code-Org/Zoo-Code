@@ -11,6 +11,7 @@
 		"requesty_deep_link_detail": "This will replace the active provider. Subsequent requests can send your conversation and workspace content to:\n{{url}}\n\nContinue only if you requested these credentials and trust this destination."
 	},
 	"errors": {
+		"invalid_requesty_url": "Invalid Requesty base URL setting",
 		"invalid_data_uri": "Invalid data URI format",
 		"error_copying_image": "Error copying image: {{errorMessage}}",
 		"error_opening_image": "Error opening image: {{error}}",
@@ -42,8 +43,6 @@
 		"delete_api_config": "Failed to delete api configuration",
 		"list_api_config": "Failed to get list api configuration",
 		"update_server_timeout": "Failed to update server timeout",
-		"hmr_not_running": "Local development server is not running, HMR will not work. Please run 'npm run dev' before launching the extension to enable HMR.",
-		"hmr_probe_timeout": "The local development server did not respond within 5 seconds. Using the built extension UI without HMR.",
 		"retrieve_current_mode": "Error: failed to retrieve current mode from state.",
 		"custom_storage_path_unusable": "Custom storage path \"{{path}}\" is unusable, will use default path",
 		"cannot_access_path": "Cannot access path {{path}}: {{error}}",
@@ -126,7 +125,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "No terminal content selected",
-		"auto_import_failed": "Failed to auto-import ZooCode settings: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "No Roo Code task history was found to import from {{domain}}.",
 			"alreadyImported_one": "All {{count}} Roo Code task history has already been imported into Zoo Code.",
@@ -138,7 +136,6 @@
 		"custom_storage_path_set": "Custom storage path set: {{path}}",
 		"default_storage_path": "Reverted to using default storage path",
 		"settings_imported": "Settings imported successfully.",
-		"auto_import_success": "ZooCode settings automatically imported from {{filename}}",
 		"image_copied_to_clipboard": "Image data URI copied to clipboard",
 		"image_saved": "Image saved to {{path}}",
 		"mode_exported": "Mode '{{mode}}' exported successfully",
@@ -215,7 +212,10 @@
 			"session_expired": "Zoo Code session expired. Please sign in again to continue using Zoo Gateway.",
 			"out_of_credits": "Zoo Gateway: insufficient credits. Add credits to continue.",
 			"account_unavailable": "Zoo Gateway: your account is currently unavailable. Please contact support.",
-			"budget_exceeded": "Zoo Gateway: usage budget reached. Wait for the budget to reset or top up."
+			"budget_exceeded": "Zoo Gateway: usage budget reached. Wait for the budget to reset or top up.",
+			"zoo_pass_required": "Zoo Pass isn't active on this account. Subscribe from your Zoo Code dashboard to use it.",
+			"zoo_pass_payment_failed": "Zoo Pass: your last payment didn't go through. Update your card to keep using it.",
+			"zoo_pass_paused": "Zoo Pass is paused while you're on a team. Your team's models are available through Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Successfully connected! You can now use Zoo Code as your AI provider.",
@@ -224,7 +224,8 @@
 		"buttons": {
 			"sign_in": "Sign In",
 			"add_credits": "Add Credits",
-			"contact_support": "Contact Support"
+			"contact_support": "Contact Support",
+			"open_zoo_pass": "Open Zoo Pass"
 		}
 	},
 	"codeActions": {

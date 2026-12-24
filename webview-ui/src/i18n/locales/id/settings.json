@@ -704,6 +704,9 @@
 			"description": "Mengontrol seberapa detail respons model. Verbositas rendah menghasilkan jawaban singkat, sedangkan verbositas tinggi memberikan penjelasan menyeluruh."
 		},
 		"setReasoningLevel": "Aktifkan Upaya Reasoning",
+		"zooPass": {
+			"signInDescription": "Masuk untuk menggunakan Zoo Pass dengan akun Anda"
+		},
 		"zooGateway": {
 			"account": "Akun Zoo Code",
 			"signInButton": "Masuk ke Zoo Code",
@@ -721,7 +724,8 @@
 			"step2": "2. Autentikasi menggunakan akunmu",
 			"step3": "3. Kredensial OAuth akan disimpan secara otomatis",
 			"setupInstructions": "Petunjuk penyiapan"
-		}
+		},
+		"requestyInvalidBaseUrl": "Masukkan URL dasar HTTP atau HTTPS yang valid tanpa nama pengguna atau kata sandi."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -947,18 +951,6 @@
 			"name": "Aktifkan perintah slash yang dimulai model",
 			"description": "Ketika diaktifkan, Zoo dapat menjalankan perintah slash Anda untuk mengeksekusi alur kerja."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Aktifkan tool kustom",
-			"description": "Ketika diaktifkan, Zoo dapat memuat dan menggunakan tool TypeScript/JavaScript kustom dari direktori .roo/tools proyek Anda atau ~/.roo/tools untuk tool global. Catatan: tool ini akan disetujui otomatis.",
-			"toolsHeader": "Tool Kustom yang Tersedia",
-			"noTools": "Tidak ada tool kustom yang dimuat. Tambahkan file .ts atau .js ke direktori .roo/tools proyek Anda atau ~/.roo/tools untuk tool global.",
-			"refreshButton": "Refresh",
-			"refreshing": "Merefresh...",
-			"refreshSuccess": "Tool berhasil direfresh",
-			"refreshError": "Gagal merefresh tool",
-			"toolParameters": "Parameter",
-			"required": "wajib"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Usaha berpikir dinamis",
 			"description": "Menyiapkan alat set_thinking_effort untuk dukungan berikutnya: pengaturan ini hanya menyimpan preferensi, perilaku per permintaan akan datang pada pekerjaan lanjutan. (eksperimental)"
@@ -1002,7 +994,7 @@
 		"showLess": "Lebih sedikit"
 	},
 	"modelPicker": {
-		"automaticFetch": "Ekstensi secara otomatis mengambil daftar model terbaru yang tersedia di <serviceLink>{{serviceName}}</serviceLink>. Jika kamu tidak yakin model mana yang harus dipilih, Zoo Code bekerja terbaik dengan <defaultModelLink>{{defaultModelId}}</defaultModelLink>. Kamu juga dapat mencoba mencari \"free\" untuk opsi tanpa biaya yang saat ini tersedia.",
+		"automaticFetch": "Ekstensi secara otomatis mengambil daftar model terbaru yang tersedia di <serviceLink>{{serviceName}}</serviceLink>.",
 		"label": "Model",
 		"searchPlaceholder": "Cari",
 		"noMatchFound": "Tidak ada yang cocok ditemukan",
@@ -1012,7 +1004,7 @@
 	"footer": {
 		"telemetry": {
 			"label": "Izinkan pelaporan error dan penggunaan",
-			"description": "Bantu tingkatkan Zoo Code dengan mengirimkan data penggunaan dan laporan error, yang terkait dengan pengenal instalasi, bukan nama atau akun Anda. Telemetri ini tidak mengumpulkan kode atau prompt Anda. Lihat <privacyLink>kebijakan privasi</privacyLink> kami untuk detail lebih lanjut. Anda dapat menonaktifkannya kapan saja."
+			"description": "Bantu tingkatkan Zoo Code dengan mengirimkan data penggunaan dan laporan error, yang terkait dengan pengenal instalasi, bukan nama atau akun Anda. Telemetri ini tidak mengumpulkan kode atau prompt Anda. Telemetri tetap nonaktif sampai Anda mengizinkannya. Lihat <privacyLink>kebijakan privasi</privacyLink> kami untuk detail lebih lanjut."
 		},
 		"settings": {
 			"import": "Impor",
@@ -1045,6 +1037,7 @@
 		"modelNotAllowed": "Model '{{model}}' tidak diizinkan untuk provider '{{provider}}' oleh organisasi kamu",
 		"profileInvalid": "Profil ini berisi provider atau model yang tidak diizinkan oleh organisasi kamu",
 		"qwenCodeOauthPath": "Kamu harus memberikan jalur kredensial OAuth yang valid",
+		"zooPassSignIn": "Masuk ke Zoo Code untuk menggunakan Zoo Pass.",
 		"zooGatewaySignIn": "Masuk ke Zoo Code untuk menggunakan Zoo Gateway.",
 		"bedrockErgoArnInference": "Untuk Amazon Ergo 1.0, aktifkan \"{{globalOption}}\" atau gunakan ARN di Wilayah AS dengan \"{{crossRegionOption}}\".",
 		"bedrockErgoInference": "Untuk Amazon Ergo 1.0, aktifkan \"{{globalOption}}\", atau pilih Wilayah AS dengan \"{{crossRegionOption}}\"."

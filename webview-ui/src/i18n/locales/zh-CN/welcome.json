@@ -12,7 +12,7 @@
 	},
 	"telemetry": {
 		"helpImprove": "帮助改进 Zoo Code",
-		"helpImproveMessage": "Zoo Code 收集与安装标识符关联的错误和使用数据，以帮助我们修复 Bug 并改进扩展。此遥测不会收集你的代码或提示词。你可以在<settingsLink>设置</settingsLink>中将其关闭。",
+		"helpImproveMessage": "Zoo Code 收集与安装标识符关联的错误和使用数据，以帮助我们修复 Bug 并改进扩展。此遥测不会收集你的代码或提示词。在您接受之前，遥测将保持关闭状态。您可以随时在<settingsLink>设置</settingsLink>中更改此设置。",
 		"accept": "接受",
 		"decline": "拒绝"
 	},

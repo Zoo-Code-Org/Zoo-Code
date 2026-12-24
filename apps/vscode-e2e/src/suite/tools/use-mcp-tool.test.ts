@@ -6,7 +6,6 @@ import * as vscode from "vscode"
 import { RooCodeEventName, type ClineMessage } from "@roo-code/types"
 
 import { waitFor, sleep } from "../utils"
-import { setDefaultSuiteTimeout } from "../test-utils"
 
 const FILESYSTEM_SERVER_NAME = "filesystem"
 const TEST_DIR_NAME = "use-mcp-tool-fixture"
@@ -33,6 +32,19 @@ const UNKNOWN_SERVER_PROMPT =
 const GET_FILE_INFO_PROMPT =
 	"USE_MCP_TOOL_GET_FILE_INFO_SMOKE: Call the filesystem MCP get_file_info tool exactly once for use-mcp-tool-fixture/mcp-read-target.txt and confirm the metadata lookup completed."
 
+// The ready file only appears after the extension's McpHub notices .roo/mcp.json
+// through its file watcher, spawns the server, and completes the MCP handshake
+// (the fixture writes the file while answering tools/list). That multi-stage
+// chain runs in suiteSetup, where a too-tight cap fails the whole suite, and CI
+// runners occasionally stall it, so the caps below are generous; every wait
+// still resolves as soon as its real signal arrives.
+const MCP_SERVER_READY_TIMEOUT_MS = 120_000
+const MCP_CONFIG_RESAVE_INTERVAL_MS = 10_000
+const TASK_COMPLETION_TIMEOUT_MS = 120_000
+// Keeps the mocha ceiling above the wait caps so a stuck wait reports its own
+// timeout error instead of a mocha hook/test timeout.
+const SUITE_TIMEOUT_MS = 180_000
+
 type ParsedMcpRequest = {
 	type?: string
 	serverName?: string
@@ -48,7 +60,7 @@ type TaskRunResult = {
 }
 
 suite("Roo Code use_mcp_tool Tool", function () {
-	setDefaultSuiteTimeout(this)
+	this.timeout(SUITE_TIMEOUT_MS)
 
 	let workspaceDir: string
 	let testDir: string
@@ -95,16 +107,26 @@ suite("Roo Code use_mcp_tool Tool", function () {
 	}
 
 	async function waitForFilesystemMcpServer() {
+		let configResavedAt = Date.now()
 		await waitFor(
 			async () => {
 				try {
 					await fs.access(mcpServerReadyPath)
 					return true
 				} catch {
+					// The hub only learns about the server through .roo/mcp.json change
+					// events. A missed or delayed watcher event would otherwise park the
+					// chain until the cap expires, so periodically re-save the same
+					// config to re-fire the hub's real change pipeline. The hub no-ops
+					// re-fired events for an unchanged, already-connected server.
+					if (Date.now() - configResavedAt >= MCP_CONFIG_RESAVE_INTERVAL_MS) {
+						configResavedAt = Date.now()
+						await writeFilesystemMcpConfig()
+					}
 					return false
 				}
 			},
-			{ timeout: 30_000 },
+			{ timeout: MCP_SERVER_READY_TIMEOUT_MS },
 		)
 	}
 
@@ -164,7 +186,7 @@ suite("Roo Code use_mcp_tool Tool", function () {
 				text,
 			})
 
-			await waitFor(() => attemptCompletionCalled, { timeout: 45_000 })
+			await waitFor(() => attemptCompletionCalled, { timeout: TASK_COMPLETION_TIMEOUT_MS })
 			return { messages, mcpRequest, mcpServerResponse, errorOccurred }
 		} finally {
 			api.off(RooCodeEventName.Message, messageHandler)

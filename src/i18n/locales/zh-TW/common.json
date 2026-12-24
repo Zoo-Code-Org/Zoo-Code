@@ -42,8 +42,6 @@
 		"delete_api_config": "刪除 API 設定失敗",
 		"list_api_config": "取得 API 設定列表失敗",
 		"update_server_timeout": "更新伺服器超時設定失敗",
-		"hmr_not_running": "本機開發伺服器沒有執行，HMR 將不起作用。請在啟動擴充套件前執行'npm run dev'以啟用 HMR。",
-		"hmr_probe_timeout": "本機開發伺服器未在 5 秒內回應。將使用已建置的擴充套件介面，不啟用 HMR。",
 		"retrieve_current_mode": "從狀態中檢索目前模式失敗。",
 		"custom_storage_path_unusable": "自訂儲存路徑 \"{{path}}\" 無法使用，將使用預設路徑",
 		"cannot_access_path": "無法存取路徑 {{path}}：{{error}}",
@@ -118,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "匯入 Roo Code 歷史記錄失敗：{{error}}"
+		"rooHistoryImport": "匯入 Roo Code 歷史記錄失敗：{{error}}",
+		"invalid_requesty_url": "Requesty 基底 URL 設定無效"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "存檔點還原失敗，工作已停止。要重新啟動工作嗎？",
@@ -126,7 +125,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "沒有選擇終端機內容",
-		"auto_import_failed": "自動匯入 ZooCode 設定失敗：{{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "未找到可從 {{domain}} 匯入的 Roo Code 工作歷史記錄。",
 			"alreadyImported_other": "全部 {{count}} 筆 Roo Code 工作歷史記錄已匯入 Zoo Code。"
@@ -137,7 +135,6 @@
 		"custom_storage_path_set": "自訂儲存路徑已設定：{{path}}",
 		"default_storage_path": "已恢復使用預設儲存路徑",
 		"settings_imported": "設定已成功匯入。",
-		"auto_import_success": "已自動匯入 ZooCode 設定：{{filename}}",
 		"image_copied_to_clipboard": "圖片資料 URI 已複製到剪貼簿",
 		"image_saved": "圖片已儲存至 {{path}}",
 		"mode_exported": "模式 '{{mode}}' 已成功匯出",
@@ -218,7 +215,10 @@
 			"session_expired": "Zoo Code 工作階段已過期。請重新登入以繼續使用 Zoo Gateway。",
 			"out_of_credits": "Zoo Gateway：點數不足。請新增點數以繼續。",
 			"account_unavailable": "Zoo Gateway：您的帳戶目前無法使用。請聯絡支援。",
-			"budget_exceeded": "Zoo Gateway：已達使用預算。請等待預算重置或加值。"
+			"budget_exceeded": "Zoo Gateway：已達使用預算。請等待預算重置或加值。",
+			"zoo_pass_required": "此帳戶未啟用 Zoo Pass。請在 Zoo Code 控制台訂閱後使用。",
+			"zoo_pass_payment_failed": "Zoo Pass：你的上一筆付款未成功。請更新卡片以繼續使用。",
+			"zoo_pass_paused": "你加入團隊期間 Zoo Pass 會暫停。團隊的模型可透過 Zoo Gateway 使用。"
 		},
 		"info": {
 			"connected": "Zoo Code: 連線成功！你現在可以使用 Zoo Code 作為 AI 提供商。",
@@ -227,7 +227,8 @@
 		"buttons": {
 			"sign_in": "登入",
 			"add_credits": "新增點數",
-			"contact_support": "聯絡支援"
+			"contact_support": "聯絡支援",
+			"open_zoo_pass": "開啟 Zoo Pass"
 		}
 	},
 	"codeActions": {

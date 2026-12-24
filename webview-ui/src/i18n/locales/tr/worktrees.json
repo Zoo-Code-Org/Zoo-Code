@@ -7,7 +7,7 @@
 	"gitRoot": "Git kökü",
 	"includeFileExists": ".worktreeinclude dosyası bulundu — dosyalar yeni worktrees'e kopyalanacak",
 	"noIncludeFile": ".worktreeinclude dosyası bulunamadı",
-	"createFromGitignore": ".gitignore'dan oluştur",
+	"createFromGitignore": ".gitignore dosyasından taslak aç",
 	"primary": "Birincil",
 	"locked": "Kilitli",
 	"detachedHead": "Detached HEAD",

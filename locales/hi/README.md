@@ -46,11 +46,11 @@ Zoo Code, Roo Code की बनाई नींव पर आगे बढ़�
 - **ज़्यादा भरोसेमंद terminal और editing workflows** — terminal के समय से पहले पूरा होने, task-state race conditions, context management, diff editing और provider-specific tool use से जुड़ी समस्याओं के fixes।
 - **अपने workspace पर ज़्यादा control** — rules management, हर mode के लिए MCP restrictions, multi-root path controls, model reasoning options और completion changes की review actions।
 
-## Zoo Code v3.102.0 में नया क्या है
+## Zoo Code v3.104.0 में नया क्या है
 
-- 🤖 नए मॉडल: OpenAI और OpenAI - ChatGPT Plus/Pro (Codex) प्रदाताओं पर GPT-6.3 Astra का उपयोग करें। 1M कॉन्टेक्स्ट विंडो के साथ MiniMax M4 जोड़ा गया है। Anthropic प्रदाता पर Claude Fable 5.2 जोड़ा गया है।
-- 💻 Inline Terminal: सेटिंग्स → Features → Terminal में Inline Terminal के लिए शेल चुनें। खाली मान VS Code की डिफ़ॉल्ट शेल पर वापस आ जाता है।
-- 🧰 MCP टूल: Zoo Code मौजूदा टास्क के अनुसार MCP टूल को रैंक करता है और जब कोई सर्वर बहुत सारे टूल देता है तो केवल सबसे बेहतर मैच भेजता है। रैंक की गई सेलेक्शन हर टर्न में बनी रहती है।
+- 🤖 नए मॉडल: Gemini और Vertex AI प्रदाताओं पर Gemini Helium, DeepSeek V4.1 Flash 1214, और OpenCode Go पर Qwen4 Max के साथ Claude Mythos 5.2 जोड़े गए हैं।
+- 🧹 महत्वपूर्ण हटाए गए फ़ीचर: Zoo Code कमांड-लाइन इंटरफ़ेस, कस्टम टूल प्रयोग, बिल्ट-इन डिबग प्रॉक्सी, स्टार्टअप पर सेटिंग्स का स्वतः इंपोर्ट, और लोकल webview हॉट रीलोड हटाता है।
+- 🛡️ सुरक्षा और विश्वसनीयता सुधार: Marketplace MCP पैरामीटर, Git कमिट खोज, और Linux टेक्स्ट-टू-स्पीच अब इंजेक्शन का प्रतिरोध करते हैं। Zoo Code बिचौलिक आदेश और MCP आउटपुट सुरक्षित रखता है और Databricks एंडपॉइंट के अनुकूल रहता है।
 
 ## Zoo Code आपके लिए क्या कर सकता है?
 
@@ -108,7 +108,7 @@ pnpm install
 
 वीएसकोड में `F5` दबाएं (या **रन** → **डीबगिंग प्रारंभ करें** पर जाएं)। यह Zoo Code एक्सटेंशन के साथ एक नई वीएसकोड विंडो खोलेगा।
 
-- वेबव्यू में किए गए परिवर्तन तुरंत दिखाई देंगे।
+- वेबव्यू बिल्ड पूरा होने के बाद, परिवर्तन देखने के लिए **Developer: Reload Webviews** चलाएँ।
 - कोर एक्सटेंशन में किए गए परिवर्तन भी स्वचालित रूप से हॉट रीलोड हो जाएंगे।
 
 ### स्वचालित VSIX स्थापना

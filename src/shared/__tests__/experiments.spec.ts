@@ -20,7 +20,6 @@ describe("experiments", () => {
 				preventFocusDisruption: false,
 				imageGeneration: false,
 				runSlashCommand: false,
-				customTools: false,
 				parallelToolExecution: false,
 				dynamicThinkingEffort: false,
 			}
@@ -32,7 +31,6 @@ describe("experiments", () => {
 				preventFocusDisruption: true,
 				imageGeneration: false,
 				runSlashCommand: false,
-				customTools: false,
 				parallelToolExecution: false,
 				dynamicThinkingEffort: false,
 			}
@@ -44,7 +42,6 @@ describe("experiments", () => {
 				preventFocusDisruption: false,
 				imageGeneration: false,
 				runSlashCommand: false,
-				customTools: false,
 				parallelToolExecution: false,
 				dynamicThinkingEffort: false,
 			}

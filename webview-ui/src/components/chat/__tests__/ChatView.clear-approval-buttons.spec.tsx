@@ -6,6 +6,7 @@ import { renderWithExtensionState, waitFor, act, fireEvent, screen } from "@/uti
 import { vscode } from "@src/utils/vscode"
 
 import ChatView, { ChatViewProps, ChatViewRef } from "../ChatView"
+import { MAX_IMAGES_PER_MESSAGE } from "../constants"
 
 interface ClineMessage {
 	type: "say" | "ask"
@@ -250,6 +251,135 @@ describe("ChatView approval button behavior", () => {
 			expect(queryByText(RUN_BUTTON_LABEL)).toBeInTheDocument()
 			expect(queryByText(DENY_BUTTON_LABEL)).toBeInTheDocument()
 		})
+	})
+
+	function invoke(
+		invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick",
+		text?: string,
+		images?: string[],
+	) {
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "invoke", invoke, text, images } }))
+		})
+	}
+
+	it.each([false, true])(
+		"sends inserted images in order with an existing selection: %s",
+		async (hasSelectedImage) => {
+			renderChatView()
+			const composer = screen.getByRole("textbox")
+			fireEvent.input(composer, { target: { value: "my response" } })
+			const selected = "data:image/png;base64,c2VsZWN0ZWQ="
+			const inserted = "data:image/png;base64,aW5zZXJ0ZWQ="
+			if (hasSelectedImage) {
+				act(() => {
+					window.dispatchEvent(
+						new MessageEvent("message", { data: { type: "selectedImages", images: [selected] } }),
+					)
+				})
+			}
+			invoke("setChatBoxMessage", "editor context", [inserted])
+			fireEvent.keyDown(composer, { key: "Enter" })
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "newTask",
+					text: "my response editor context",
+					images: hasSelectedImage ? [selected, inserted] : [inserted],
+				}),
+			)
+		},
+	)
+
+	it("keeps the composer image limit when the extension adds multiple attachments", () => {
+		renderChatView()
+		const selected = Array.from(
+			{ length: MAX_IMAGES_PER_MESSAGE - 1 },
+			(_, index) => "data:image/png;base64," + btoa("selected-" + index),
+		)
+		const first = "data:image/png;base64," + btoa("first")
+		const excess = "data:image/png;base64," + btoa("excess")
+		invoke("setChatBoxMessage", "selected", selected)
+		invoke("setChatBoxMessage", "inserted", [first, excess])
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "newTask",
+				text: "selected inserted",
+				images: [...selected, first],
+			}),
+		)
+	})
+
+	it("appends generated context to the current draft before approving from the extension", async () => {
+		renderChatView()
+		await act(async () => hydrateState(commandAsk()))
+		await screen.findByText(RUN_BUTTON_LABEL)
+		fireEvent.input(screen.getByRole("textbox"), { target: { value: "my request" } })
+		invoke("setChatBoxMessage", "editor context")
+		expect(screen.getByRole("textbox")).toHaveValue("my request editor context")
+		invoke("primaryButtonClick", "my request editor context")
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "askResponse",
+				askResponse: "yesButtonClicked",
+				segments: [
+					{ text: "my request", source: "user" },
+					{ text: " editor context", source: "generated" },
+				],
+			}),
+		)
+	})
+
+	it.each([
+		["primaryButtonClick", "continue"],
+		["secondaryButtonClick", "abort"],
+	] as const)("handles %s from the extension for a running command", async (action, terminalOperation) => {
+		renderChatView()
+		await act(async () => hydrateState(askMessages("command_output")))
+		await screen.findByText("chat:proceedWhileRunning.title")
+		invoke(action)
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "terminalOperation", terminalOperation })
+	})
+
+	it.each([
+		["command", RUN_BUTTON_LABEL, "primaryButtonClick", "yesButtonClicked"],
+		["command", DENY_BUTTON_LABEL, "secondaryButtonClick", "noButtonClicked"],
+		["resume_task", RESUME_BUTTON_LABEL, "primaryButtonClick", "yesButtonClicked"],
+	] as const)("handles %s with empty feedback using %s", async (ask, button, action, askResponse) => {
+		renderChatView()
+		await act(async () => hydrateState(askMessages(ask)))
+		await screen.findByText(button)
+		invoke(action)
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse })
+	})
+
+	it("cancels streaming when the extension invokes the secondary action", async () => {
+		renderChatView()
+		await act(async () =>
+			hydrateState([
+				{ type: "say", say: "task", ts: 1, text: "Initial task" },
+				{ type: "say", say: "text", ts: 2, text: "still writing", partial: true },
+			]),
+		)
+		await screen.findByRole("button", { name: "chat:stop.title" })
+		invoke("secondaryButtonClick")
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "cancelTask" })
+	})
+
+	it("starts a new task when the extension rejects a resume prompt", async () => {
+		renderChatView()
+		await act(async () => hydrateState(askMessages("resume_task")))
+		await screen.findByText(RESUME_BUTTON_LABEL)
+		invoke("secondaryButtonClick")
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "clearTask" })
+	})
+
+	it("starts a new task from a completed-task prompt", async () => {
+		renderChatView()
+		await act(async () => hydrateState(askMessages("resume_completed_task")))
+		await screen.findByText(START_NEW_TASK_BUTTON_LABEL)
+		invoke("primaryButtonClick")
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "clearTask" })
 	})
 
 	describe("approval feedback segments", () => {
