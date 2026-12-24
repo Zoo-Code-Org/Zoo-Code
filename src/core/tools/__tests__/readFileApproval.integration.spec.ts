@@ -40,6 +40,7 @@ async function executeRead(
 	params: ReadFileToolParams,
 	state: Partial<State>,
 	afterApproval?: () => Promise<void>,
+	ignoreController?: { validateAccess: (file: string) => boolean; waitForInitialLoad: () => Promise<void> },
 ) {
 	const ask = vi.fn(
 		async (
@@ -68,7 +69,7 @@ async function executeRead(
 		api: { getModel: () => ({ info: { supportsImages: false } }) },
 		ask,
 		say: vi.fn().mockResolvedValue(undefined),
-		rooIgnoreController: { validateAccess: () => true, waitForInitialLoad: async () => {} },
+		rooIgnoreController: ignoreController ?? { validateAccess: () => true, waitForInitialLoad: async () => {} },
 		fileContextTracker: { trackFileContext: vi.fn().mockResolvedValue(undefined) },
 		providerRef: { deref: () => undefined },
 		activeToolContexts: new Map(),
@@ -91,7 +92,7 @@ const formats = [
 ]
 
 describe.each(formats)("$name read approval", ({ params }) => {
-	it("asks for the requested path, then rejects a linked destination", async () => {
+	it("asks for the requested path, then rejects a link outside the pinned root", async () => {
 		await withWorkspace(async ({ cwd, inside, outside }) => {
 			const externalFile = path.join(outside, "notes.txt")
 			await fs.writeFile(externalFile, "outside fixture")
@@ -103,10 +104,14 @@ describe.each(formats)("$name read approval", ({ params }) => {
 			expect(workspaceOnly.ask.mock.calls[0][5].fileTargets).toEqual([
 				{ absolutePath: path.join(cwd, "linked", "notes.txt"), isOutsideWorkspace: false },
 			])
-			expect(workspaceOnly.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("linked path"))
+			expect(workspaceOnly.pushToolResult).toHaveBeenCalledWith(
+				expect.stringContaining("outside the approved workspace"),
+			)
 
 			const aliasOnly = await executeRead(cwd, requested, { allowedReadFiles: ["linked/**"] })
-			expect(aliasOnly.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("linked path"))
+			expect(aliasOnly.pushToolResult).toHaveBeenCalledWith(
+				expect.stringContaining("outside the approved workspace"),
+			)
 
 			const destinationAllowed = await executeRead(cwd, params(externalFile), {
 				allowedReadFiles: [externalFile],
@@ -156,8 +161,86 @@ describe.each(formats)("$name read approval", ({ params }) => {
 					await fs.symlink(outside, path.join(inside, "new-link"), "junction")
 				},
 			)
-			expect(result.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("linked path"))
+			expect(result.pushToolResult).toHaveBeenCalledWith(
+				expect.stringContaining("outside the approved workspace"),
+			)
 			expect(result.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("outside fixture"))
+		})
+	})
+
+	it("rejects a direct outside link approved by a path pattern", async () => {
+		await withWorkspace(async ({ cwd, outside }) => {
+			const target = path.join(outside, "secret.txt")
+			const link = path.join(outside, "allowed.txt")
+			await fs.writeFile(target, "outside secret")
+			await fs.symlink(target, link)
+			const result = await executeRead(cwd, params(link), { allowedReadFiles: [link] })
+			expect(result.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("through a link"))
+			expect(result.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("outside secret"))
+		})
+	})
+
+	it("allows a link that resolves within the approved root", async () => {
+		await withWorkspace(async ({ cwd, inside }) => {
+			const source = path.join(inside, "notes.txt")
+			await fs.writeFile(source, "inside fixture")
+			await fs.symlink(source, path.join(inside, "alias.txt"))
+			const result = await executeRead(cwd, params("alias.txt"), { alwaysAllowReadOnly: true })
+			expect(result.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("inside fixture"))
+		})
+	})
+
+	it("checks a linked workspace root through its physical spelling", async () => {
+		await withWorkspace(async ({ cwd, inside, outside }) => {
+			const secret = path.join(outside, "secret.txt")
+			await fs.writeFile(secret, "outside secret")
+			await fs.symlink(outside, path.join(inside, "docs"), "junction")
+			const requested = path.join(inside, "docs", "secret.txt")
+			const result = await executeRead(cwd, params(requested), { allowedReadFiles: [requested] })
+			expect(result.pushToolResult).toHaveBeenCalledWith(
+				expect.stringContaining("outside the approved workspace"),
+			)
+			expect(result.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("outside secret"))
+		})
+	})
+
+	it("waits for ignore rules before reading", async () => {
+		await withWorkspace(async ({ cwd, inside }) => {
+			await fs.writeFile(path.join(inside, "secret.txt"), "private content")
+			let loaded = false
+			const ignore = {
+				validateAccess: vi.fn(() => !loaded),
+				waitForInitialLoad: vi.fn(async () => {
+					loaded = true
+				}),
+			}
+			const result = await executeRead(
+				cwd,
+				params("secret.txt"),
+				{ alwaysAllowReadOnly: true },
+				undefined,
+				ignore,
+			)
+			expect(result.ask).toHaveBeenCalledOnce()
+			expect(ignore.waitForInitialLoad).toHaveBeenCalledOnce()
+			expect(result.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("blocked"))
+			expect(result.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("private content"))
+		})
+	})
+
+	it("checks ignore rules on the resolved name of an inside link", async () => {
+		await withWorkspace(async ({ cwd, inside }) => {
+			const target = path.join(inside, "private.txt")
+			await fs.writeFile(target, "private content")
+			await fs.symlink(target, path.join(inside, "alias.txt"))
+			const ignore = {
+				validateAccess: vi.fn((file: string) => file !== target),
+				waitForInitialLoad: vi.fn(async () => {}),
+			}
+			const result = await executeRead(cwd, params("alias.txt"), { alwaysAllowReadOnly: true }, undefined, ignore)
+			expect(ignore.validateAccess).toHaveBeenCalledWith(target)
+			expect(result.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("blocked"))
+			expect(result.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("private content"))
 		})
 	})
 })

@@ -33,7 +33,7 @@ export async function openReadFileTarget(target: ReadFileTarget): Promise<fs.Fil
 		// identity as well so changing a parent directory cannot redirect the read.
 		if (
 			!stats.isFile() ||
-			stats.dev !== target.stats.dev ||
+			(process.platform !== "win32" && stats.dev !== target.stats.dev) ||
 			stats.ino !== target.stats.ino ||
 			stats.ctimeNs !== target.stats.ctimeNs
 		) {

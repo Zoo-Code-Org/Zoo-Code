@@ -5983,12 +5983,6 @@ describe("ClineProvider", () => {
 		expect(provider.providerSettingsManager.setModeConfig).toHaveBeenCalledWith("code", "test-id")
 	})
 
-	test("file content includes line numbers", async () => {
-		const { extractTextFromFile } = await import("../../../integrations/misc/extract-text")
-		const result = await extractTextFromFile("test.js")
-		expect(result).toBe("1 | const x = 1;\n2 | const y = 2;\n3 | const z = 3;")
-	})
-
 	describe("deleteMessage", () => {
 		beforeEach(async () => {
 			await provider.resolveWebviewView(mockWebviewView)

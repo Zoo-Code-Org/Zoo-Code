@@ -542,13 +542,22 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 	private async resolveApprovedTarget(task: Task, requestedPath: string): Promise<ReadFileTarget | undefined> {
 		const requested = this.requestedTarget(task, requestedPath)
-		await approvedReadRoot(task, requested.absolutePath, !requested.isOutsideWorkspace)
+		const physicalRoot = await approvedReadRoot(task, requested.absolutePath, !requested.isOutsideWorkspace, true)
 		await task.rooIgnoreController?.waitForInitialLoad()
 		if (task.rooIgnoreController?.validateAccess(requestedPath) === false) {
 			await task.say("rooignore_error", requestedPath)
 			return undefined
 		}
 		const target = await resolveReadFileTarget(task.cwd, requestedPath)
+		if (physicalRoot) {
+			const prefix = physicalRoot.endsWith(path.sep) ? physicalRoot : physicalRoot + path.sep
+			if (target.approval.absolutePath !== physicalRoot && !target.approval.absolutePath.startsWith(prefix)) {
+				throw new Error("File resolved outside the approved workspace. Request a new read.")
+			}
+		}
+		if (requested.isOutsideWorkspace && target.approval.absolutePath !== requested.absolutePath) {
+			throw new Error("File resolved through a link. Request the target path for a new read.")
+		}
 		if (!requested.isOutsideWorkspace && target.approval.isOutsideWorkspace) {
 			throw new Error("File resolved outside the approved workspace. Request a new read.")
 		}

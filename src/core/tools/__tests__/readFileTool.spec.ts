@@ -378,7 +378,7 @@ describe("ReadFileTool", () => {
 			await readFileTool.execute({ path: "image.png" }, mockTask as any, callbacks)
 
 			expect(mockedValidateImageForProcessing).toHaveBeenCalled()
-			expect(mockedProcessImageFile).toHaveBeenCalled()
+			expect(mockedProcessImageFile).toHaveBeenCalledWith("image.png", await mockedFsOpen.mock.results[0].value)
 			expect(callbacks.pushToolResult).toHaveBeenCalled()
 		})
 
@@ -802,6 +802,47 @@ describe("ReadFileTool", () => {
 	})
 
 	describe("error handling", () => {
+		it("closes a descriptor when its inode differs from the resolved target", async () => {
+			useTaskCwdAsWorkspace()
+			const mockTask = createMockTask()
+			const callbacks = createMockCallbacks()
+			const close = vi.fn().mockResolvedValue(undefined)
+			// The double supplies the descriptor metadata and cleanup used by this guard.
+			mockedFsOpen.mockResolvedValue({
+				stat: vi.fn().mockResolvedValue({ isFile: () => true, dev: 1n, ino: 99n, ctimeNs: 3n }),
+				close,
+			} as unknown as FileHandle)
+
+			await readFileTool.execute({ path: "changed.txt" }, mockTask as unknown as Task, callbacks)
+
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+				expect.stringContaining("File changed after approval was requested"),
+			)
+			expect(close).toHaveBeenCalledOnce()
+		})
+
+		it("accepts a Windows descriptor when only the device number differs", async () => {
+			useTaskCwdAsWorkspace()
+			const mockTask = createMockTask()
+			const callbacks = createMockCallbacks()
+			const platform = Object.getOwnPropertyDescriptor(process, "platform")!
+			// The double supplies the file operations after the identity check.
+			mockedFsOpen.mockResolvedValue({
+				stat: vi.fn().mockResolvedValue({ isFile: () => true, dev: 99n, ino: 2n, ctimeNs: 3n }),
+				read: vi.fn().mockResolvedValue({ bytesRead: 0 }),
+				readFile: mockedFsReadFile,
+				close: vi.fn().mockResolvedValue(undefined),
+			} as unknown as FileHandle)
+			try {
+				Object.defineProperty(process, "platform", { configurable: true, value: "win32" })
+				await readFileTool.execute({ path: "notes.txt" }, mockTask as unknown as Task, callbacks)
+			} finally {
+				Object.defineProperty(process, "platform", platform)
+			}
+
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("test content"))
+		})
+
 		it("should handle file read errors gracefully", async () => {
 			const mockTask = createMockTask()
 			const callbacks = createMockCallbacks()
