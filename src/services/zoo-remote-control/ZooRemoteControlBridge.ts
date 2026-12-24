@@ -2,6 +2,7 @@ import * as vscode from "vscode"
 
 import {
 	chunkRemoteEvents,
+	currentStatusEventType,
 	executeRemoteCommand,
 	RemoteCommandQueue,
 	type ZooRemoteHandledCommands,
@@ -24,15 +25,8 @@ import {
 	type ZooRemoteCommand,
 	type ZooRemoteEvent,
 } from "@roo-code/core"
-import {
-	providerIdentifiers,
-	RooCodeEventName,
-	type ClineMessage,
-	type ProviderSettings,
-	type RooCodeAPI,
-} from "@roo-code/types"
+import { providerIdentifiers, RooCodeEventName, type ClineMessage, type RooCodeAPI } from "@roo-code/types"
 
-import type { Task } from "../../core/task/Task"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
 import type { API } from "../../extension/api"
 import { userSegments } from "../../shared/mentionSegments"
@@ -347,10 +341,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private getApiProvider(): string | undefined {
 		try {
-			const getSettings = this.provider.contextProxy?.getProviderSettings
-			if (typeof getSettings !== "function") return undefined
-			const settings: ProviderSettings = getSettings.call(this.provider.contextProxy)
-			return settings?.apiProvider
+			return this.provider.contextProxy.getProviderSettings().apiProvider
 		} catch {
 			return undefined
 		}
@@ -692,6 +683,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			this.log(`[ZooRemoteControl] snapshot rejected with ${result.status}`)
 		} else {
 			this.pendingEvents = withoutEventsInSnapshot(this.pendingEvents, taskId, lastCoveredSeq, snapshot)
+			// A snapshot has no status, and the last one sent can be from before a time the task was not shared.
+			this.enqueueEvent({ type: currentStatusEventType(task), taskId, timestamp: this.now() })
 		}
 		// Sharing can have moved to another task meanwhile, whose snapshot must also go before its events.
 		return !this.taskNeedingSnapshot()
@@ -734,9 +727,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					// The server will reject this batch every time. Retrying it would block every later event.
 					this.log(`[ZooRemoteControl] dropped ${batch.length} events rejected with ${result.status}`)
 					// The next snapshot brings back the messages this batch held, but not its other events.
-					this.mirroredMessages = undefined
 					const others = batch.filter(({ message }) => !message)
-					if (others.length < batch.length) chunks.splice(index + 1, 0, others)
+					if (others.length === batch.length) continue
+					this.mirroredMessages = undefined
+					chunks.splice(index + 1, 0, others)
 					continue
 				}
 				if (!this.isLifecycleCurrent(epoch)) return
@@ -785,6 +779,16 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 	}
 
+	/** The previous task may already be closed when opening another one fails, so the chat shows what is open now. */
+	private async refreshChatOnFailure<T>(opening: Promise<T>): Promise<T> {
+		try {
+			return await opening
+		} catch (error) {
+			await this.refreshChat()
+			throw error
+		}
+	}
+
 	private async executeCommand(command: ZooRemoteCommand, epoch: number): Promise<void> {
 		await executeRemoteCommand({
 			command,
@@ -808,22 +812,15 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					return task ? toRemoteHostTask(task) : undefined
 				},
 				cancelCurrentTask: (beforeStop) => this.api.cancelCurrentTask(beforeStop),
-				resumeTask: async (taskId, beforeReplace) => {
-					try {
+				resumeTask: (taskId, beforeReplace) =>
+					this.refreshChatOnFailure(
 						// Another provider would end the session, with the open task already closed.
-						const onlyProvider = providerIdentifiers.zooGateway
-						await this.api.resumeTask(taskId, { beforeReplace, onlyProvider })
-					} catch (error) {
-						// The previous task may already be closed; show the chat as it is now.
-						await this.refreshChat()
-						throw error
-					}
-				},
+						this.api.resumeTask(taskId, { beforeReplace, onlyProvider: providerIdentifiers.zooGateway }),
+					),
 				startNewTask: async (text, beforeReplace) => {
 					// Same start as the chat box, so the task keeps the usual mistake and repetition limits.
-					let task: Task
-					try {
-						task = await this.provider.createTask(text, undefined, undefined, {
+					const task = await this.refreshChatOnFailure(
+						this.provider.createTask(text, undefined, undefined, {
 							segments: userSegments(text),
 							beforeReplace,
 							// Once the task runs it can ask something, and a reset would disable the buttons of that ask.
@@ -843,12 +840,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 									this.log(`[ZooRemoteControl] chat reset failed: ${error}`)
 								}
 							},
-						})
-					} catch (error) {
-						// The previous task may already be closed; show the chat as it is now.
-						await this.refreshChat()
-						throw error
-					}
+						}),
+					)
 					// The user no longer wants it, so it is not shared, and the dashboard learns that it never ran.
 					if (task.abort || task.abandoned) throw new Error("The task was closed in the IDE before it ran")
 					const taskId = task.taskId

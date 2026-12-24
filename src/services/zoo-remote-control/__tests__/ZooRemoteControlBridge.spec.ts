@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { EventEmitter } from "events"
 
-import { providerIdentifiers, RooCodeEventName } from "@roo-code/types"
+import { providerIdentifiers, RooCodeEventName, TaskStatus } from "@roo-code/types"
 
 import {
 	getZooRemoteControlAvailable,
@@ -178,6 +178,7 @@ describe("ZooRemoteControlBridge", () => {
 							{ ts: options.pendingAskTs, type: "ask", ask: "command", partial: false },
 							{ ts: options.pendingAskTs + 1, type: "say", say: "text", text: "status" },
 						],
+			taskStatus: options?.pendingAskTs === undefined ? TaskStatus.Running : TaskStatus.Interactive,
 			hasPendingAsk: () => options?.pendingAskTs !== undefined,
 			approveAsk: vi.fn(),
 			denyAsk: vi.fn(),
@@ -887,6 +888,7 @@ describe("ZooRemoteControlBridge", () => {
 			"remote session requires the task that asked for it to be current",
 		)
 		expect(bridge.isSessionActive()).toBe(false)
+		bridge.dispose()
 	})
 
 	it("does not start a session when there is no live task", async () => {
@@ -2030,7 +2032,7 @@ describe("ZooRemoteControlBridge", () => {
 		emitMessage(5, "rejected")
 		await vi.advanceTimersByTimeAsync(5_000)
 
-		expect(client.postEvents).toHaveBeenCalledTimes(1)
+		expect(sentEvents().filter(({ message }) => message)).toHaveLength(1)
 		expect(
 			client.postSnapshot.mock.calls.map(([body]) => body.messages.map(({ ts }: { ts: number }) => ts)),
 		).toEqual([[1, 5]])
@@ -2385,7 +2387,7 @@ describe("ZooRemoteControlBridge", () => {
 			finish({ ok: true, status: 200 })
 			await vi.advanceTimersByTimeAsync(1_000)
 
-			expect(sentEvents().map((event) => event.taskId)).toEqual(["task-2"])
+			expect(new Set(sentEvents().map((event) => event.taskId))).toEqual(new Set(["task-2"]))
 			bridge.dispose()
 		})
 
@@ -2404,7 +2406,7 @@ describe("ZooRemoteControlBridge", () => {
 			api.emit(RooCodeEventName.TaskIdle, "task-2")
 			await vi.advanceTimersByTimeAsync(1_100)
 
-			expect(sentEvents().map((event) => event.taskId)).toEqual(["task-2"])
+			expect(new Set(sentEvents().map((event) => event.taskId))).toEqual(new Set(["task-2"]))
 			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
 			expect(client.postSnapshot).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-2" }))
 			bridge.dispose()
@@ -2495,6 +2497,8 @@ describe("ZooRemoteControlBridge", () => {
 	it("sends nothing under a new account while an earlier sync is still waiting", async () => {
 		useLiveTask()
 		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(100)
+		client.postEvents.mockClear()
 		client.postPresence.mockReturnValue(new Promise(() => {}))
 		provider.emit(RooCodeEventName.ProviderProfileChanged)
 		await vi.advanceTimersByTimeAsync(0)
@@ -2519,6 +2523,8 @@ describe("ZooRemoteControlBridge", () => {
 	])("uploads nothing queued before %s, even when the same task is shared again", async (_name, endFirst) => {
 		useLiveTask({ taskId: "task-1" })
 		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(100)
+		client.postEvents.mockClear()
 		// A presence still on its way holds back the sync that would end the old session.
 		client.postPresence.mockReturnValue(new Promise(() => {}))
 		provider.emit(RooCodeEventName.ProviderProfileChanged)
@@ -2643,6 +2649,8 @@ describe("ZooRemoteControlBridge", () => {
 		it("holds events while a snapshot is on its way, then sends only what it did not cover", async () => {
 			const task = useLiveTask({ pendingAskTs: 42 })
 			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(100)
+			client.postEvents.mockClear()
 			client.postSnapshot.mockClear()
 			let finish!: (result: { ok: boolean; status: number }) => void
 			client.postSnapshot.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
@@ -2661,7 +2669,12 @@ describe("ZooRemoteControlBridge", () => {
 
 			finish({ ok: true, status: 200 })
 			await vi.advanceTimersByTimeAsync(100)
-			expect(sentEvents().map((event) => event.message?.ts ?? event.type)).toEqual([42, "task_active", 50])
+			expect(sentEvents().map((event) => event.message?.ts ?? event.type)).toEqual([
+				42,
+				"task_active",
+				50,
+				"task_interactive",
+			])
 			expect(sentEvents()[0].message).toMatchObject({ ts: 42, isAnswered: true })
 			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
 			bridge.dispose()
@@ -2670,6 +2683,8 @@ describe("ZooRemoteControlBridge", () => {
 		it("keeps events queued when a pause starts while a snapshot is on its way", async () => {
 			const task = useLiveTask()
 			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(100)
+			client.postEvents.mockClear()
 			let finish!: (result: { ok: boolean; status: number }) => void
 			client.postSnapshot.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
 			api.emit(RooCodeEventName.TaskIdle, "task-1")
@@ -2682,7 +2697,7 @@ describe("ZooRemoteControlBridge", () => {
 			await vi.advanceTimersByTimeAsync(55_000)
 			expect(client.postEvents).not.toHaveBeenCalled()
 			await vi.advanceTimersByTimeAsync(6_000)
-			expect(sentEvents().map((event) => event.type)).toEqual(["task_idle"])
+			expect(sentEvents().map((event) => event.type)).toEqual(["task_idle", "task_active"])
 			bridge.dispose()
 		})
 
@@ -2778,19 +2793,49 @@ describe("ZooRemoteControlBridge", () => {
 			finishFirst()
 			await vi.advanceTimersByTimeAsync(1_000)
 
-			expect(order).toEqual(["snapshot task-1", "snapshot task-2", "event task-2"])
+			expect(order).toEqual(["snapshot task-1", "snapshot task-2", "event task-2", "event task-2"])
 			bridge.dispose()
 		})
 
 		it("still reports that a task finished when more messages follow than the queue holds", async () => {
-			useLiveTask()
+			const task = useLiveTask()
 			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(100)
+			client.postEvents.mockClear()
+			task.clineMessages.push({ ts: 2_000, type: "ask", ask: "completion_result", partial: false } as never)
 			api.emit(RooCodeEventName.TaskCompleted, "task-1")
 			for (let ts = 1; ts <= 1_001; ts += 1) emitMessage(ts)
 			await vi.advanceTimersByTimeAsync(200)
 
 			// The snapshot that the overflow makes due covers the messages.
-			expect(sentEvents().map(({ type }) => type)).toEqual(["task_completed"])
+			expect(sentEvents().map(({ type }) => type)).toEqual(["task_completed", "task_completed"])
+			bridge.dispose()
+		})
+
+		it("tells the dashboard that a task shared again is now waiting for an answer", async () => {
+			const task = useLiveTask()
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(100)
+			expect(sentEvents().map(({ type }) => type)).toEqual(["task_active"])
+
+			await bridge.setSessionActive(false)
+			task.taskStatus = TaskStatus.Interactive
+			api.emit(RooCodeEventName.TaskInteractive, "task-1")
+			client.postEvents.mockClear()
+			await bridge.setSessionActive(true, "task-1")
+			await vi.advanceTimersByTimeAsync(100)
+			expect(sentEvents().map(({ type }) => type)).toEqual(["task_interactive"])
+			bridge.dispose()
+		})
+
+		it("does not send the messages over and over when the server rejects every event", async () => {
+			client.postEvents.mockResolvedValue({ ok: false, status: 400 })
+			useLiveTask()
+			const bridge = await activateEligibleBridge()
+			emitMessage(5)
+			await vi.advanceTimersByTimeAsync(5_000)
+			// One when sharing starts, and one for the rejected message.
+			expect(client.postSnapshot).toHaveBeenCalledTimes(2)
 			bridge.dispose()
 		})
 
@@ -2824,7 +2869,9 @@ describe("ZooRemoteControlBridge", () => {
 				await vi.advanceTimersByTimeAsync(1_100)
 
 				expect(client.postSnapshot).toHaveBeenCalledTimes(snapshots)
-				expect(sentEvents()).toHaveLength(1_000 - snapshots)
+				// A resent snapshot takes the late message out of the queue, and adds the current status.
+				expect(sentEvents()).toHaveLength(1_000)
+				expect(sentEvents().some(({ message }) => message)).toBe(false)
 				bridge.dispose()
 			},
 		)

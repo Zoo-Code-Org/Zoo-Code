@@ -144,6 +144,21 @@ describe("ZooRemoteServerWait", () => {
 		expect(wait.canCall()).toBe(true)
 	})
 
+	it("keeps waiting after two failures of different kinds when a request sent before both succeeds late", async () => {
+		const { wait, advance } = setup()
+		let answer!: (result: { ok: boolean; status: number }) => void
+		const early = wait.track(() => new Promise<{ ok: boolean; status: number }>((resolve) => (answer = resolve)))
+		wait.record(await wait.track(async () => ({ ok: false, status: 503 })))
+		wait.record(await wait.track(async () => ({ ok: false, status: 404 })))
+		answer({ ok: true, status: 200 })
+		expect(wait.record(await early)).toBe("success")
+		advance(1_000)
+		expect(wait.canCall()).toBe(false)
+
+		wait.record(await wait.track(async () => ({ ok: true, status: 200 })))
+		expect(wait.canCall()).toBe(true)
+	})
+
 	it.each([
 		[404, 402],
 		[402, 404],

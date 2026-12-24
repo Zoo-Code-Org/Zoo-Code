@@ -253,7 +253,7 @@ vi.mock("../core/webview/ClineProvider", async () => {
 		getState: vi.fn().mockResolvedValue({}),
 		initializeCloudProfileSyncWhenReady: vi.fn().mockResolvedValue(undefined),
 		providerSettingsManager: {},
-		contextProxy: { getGlobalState: vi.fn() },
+		contextProxy: { getGlobalState: vi.fn(), getProviderSettings: vi.fn().mockReturnValue({}) },
 		customModesManager: {},
 		upsertProviderProfile: vi.fn().mockResolvedValue(undefined),
 	}
