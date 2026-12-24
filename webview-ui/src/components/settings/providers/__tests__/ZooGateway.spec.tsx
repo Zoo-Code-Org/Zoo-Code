@@ -1,6 +1,6 @@
-import { providerIdentifiers, resolveZooPassModelId } from "@roo-code/types"
+import { RouterModelsMessageType, providerIdentifiers, resolveZooPassModelId } from "@roo-code/types"
 import React from "react"
-import { fireEvent, render, screen, waitFor } from "@/utils/test-utils"
+import { createTestQueryClient, fireEvent, render, renderWithExtensionState, screen, waitFor } from "@/utils/test-utils"
 import type { ModelInfo, ProviderSettings, RouterModels } from "@roo-code/types"
 
 import { ZooGateway, ZooPass, pickZooGatewayDefaultModelId } from "../ZooGateway"
@@ -22,6 +22,7 @@ const extensionStateMock = {
 
 vi.mock("@src/context/ExtensionStateContext", () => ({
 	useExtensionState: () => extensionStateMock,
+	ExtensionStateContextProvider: ({ children }: { children: React.ReactNode }) => children,
 }))
 
 vi.mock("@src/oauth/urls", () => ({
@@ -44,7 +45,7 @@ function buildRouterModels(modelIds: string[]): RouterModels {
 
 describe("pickZooGatewayDefaultModelId", () => {
 	it("falls back to the static default when the catalog is empty", () => {
-		expect(pickZooGatewayDefaultModelId([])).toBe("anthropic/claude-sonnet-4")
+		expect(pickZooGatewayDefaultModelId([])).toBe("anthropic/claude-sonnet-4.5")
 	})
 
 	it("prefers an exact anthropic/claude-sonnet-4.5 match", () => {
@@ -100,26 +101,18 @@ describe("ZooGateway component", () => {
 			expect(setApiConfigurationField).toHaveBeenCalledWith(
 				"zooGatewayModelId",
 				"anthropic/claude-sonnet-4.5",
-				true,
+				false,
 			)
 		})
 	})
 
-	it("reassigns a stale model id that is not in the catalog", async () => {
+	it("offers Save when the resolved default differs from the runtime default", async () => {
 		const setApiConfigurationField = vi.fn()
 		render(
 			<ZooGateway
-				apiConfiguration={
-					{
-						apiProvider: providerIdentifiers.zooGateway,
-						zooGatewayModelId: "anthropic/claude-sonnet-4",
-					} as ProviderSettings
-				}
+				apiConfiguration={{ apiProvider: providerIdentifiers.zooGateway } as ProviderSettings}
 				setApiConfigurationField={setApiConfigurationField}
-				routerModels={buildRouterModels([
-					"anthropic.claude-sonnet-4-5-20250929-v1:0",
-					"anthropic.claude-sonnet-4-20250514-v1:0",
-				])}
+				routerModels={buildRouterModels(["anthropic/claude-sonnet-5"])}
 				organizationAllowList={baseProps.organizationAllowList}
 			/>,
 		)
@@ -127,9 +120,61 @@ describe("ZooGateway component", () => {
 		await waitFor(() => {
 			expect(setApiConfigurationField).toHaveBeenCalledWith(
 				"zooGatewayModelId",
-				"anthropic.claude-sonnet-4-5-20250929-v1:0",
-				false,
+				"anthropic/claude-sonnet-5",
+				true,
 			)
+		})
+	})
+
+	it.each([
+		["while the catalog loads", false],
+		["after the catalog loads", true],
+	])("keeps a stored model id that the catalog no longer lists %s", (_case, isLoaded) => {
+		const setApiConfigurationField = vi.fn()
+		const routerModels = buildRouterModels([
+			"anthropic.claude-sonnet-4-5-20250929-v1:0",
+			"anthropic.claude-sonnet-4-20250514-v1:0",
+		])
+		const queryClient = createTestQueryClient()
+		if (isLoaded) {
+			queryClient.setQueryData(
+				[RouterModelsMessageType.routerModels, providerIdentifiers.zooGateway],
+				routerModels,
+			)
+		}
+
+		renderWithExtensionState(
+			<ZooGateway
+				apiConfiguration={{
+					apiProvider: providerIdentifiers.zooGateway,
+					zooGatewayModelId: "anthropic/claude-sonnet-4",
+				}}
+				setApiConfigurationField={setApiConfigurationField}
+				routerModels={routerModels}
+				organizationAllowList={baseProps.organizationAllowList}
+			/>,
+			{ queryClient },
+		)
+
+		expect(screen.getByTestId("model-picker-button").textContent).toBe("anthropic/claude-sonnet-4")
+		expect(setApiConfigurationField).not.toHaveBeenCalled()
+	})
+
+	it("replaces a stored Zoo Pass model id that the catalog no longer lists", async () => {
+		const setApiConfigurationField = vi.fn()
+		render(
+			<ZooPass
+				apiConfiguration={{ apiProvider: providerIdentifiers.zooPass, zooPassModelId: "vendor/unavailable" }}
+				setApiConfigurationField={setApiConfigurationField}
+				routerModels={
+					{ [providerIdentifiers.zooPass]: { "vendor/available": baseInfo } } as unknown as RouterModels
+				}
+				organizationAllowList={baseProps.organizationAllowList}
+			/>,
+		)
+
+		await waitFor(() => {
+			expect(setApiConfigurationField).toHaveBeenCalledWith("zooPassModelId", "vendor/available", false)
 		})
 	})
 
