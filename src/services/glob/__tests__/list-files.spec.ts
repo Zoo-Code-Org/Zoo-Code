@@ -132,7 +132,9 @@ describe("list-files symlink support", () => {
 		)
 		vi.mocked(fs.promises.readdir).mockResolvedValue([
 			// readdir's other Dirent methods are not used by this listing.
-			{ name: "linked.txt", isDirectory: () => false, isSymbolicLink: () => true } as unknown as fs.Dirent,
+			{ name: "linked.txt", isDirectory: () => false, isSymbolicLink: () => true } as unknown as fs.Dirent<
+				Buffer<ArrayBuffer>
+			>,
 		])
 
 		const [files] = await listFiles("/test/dir", true, 100, false)
