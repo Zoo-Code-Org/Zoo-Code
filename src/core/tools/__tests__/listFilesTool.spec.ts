@@ -156,6 +156,7 @@ describe("ListFilesTool", () => {
 			undefined,
 			false,
 			undefined,
+			path.resolve(mockTask.cwd, params.path),
 		)
 		expect(mockCallbacks.askApproval).toHaveBeenCalledWith("tool", expect.stringContaining("listFilesTopLevel"))
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith("src/\n  file1.ts\n  file2.ts")
@@ -205,6 +206,7 @@ describe("ListFilesTool", () => {
 			undefined,
 			false,
 			undefined,
+			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 
@@ -223,6 +225,7 @@ describe("ListFilesTool", () => {
 			undefined,
 			true,
 			undefined,
+			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 
@@ -239,6 +242,7 @@ describe("ListFilesTool", () => {
 			undefined,
 			false,
 			undefined,
+			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 
@@ -257,6 +261,7 @@ describe("ListFilesTool", () => {
 			undefined,
 			false,
 			undefined,
+			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 
@@ -310,6 +315,7 @@ describe("ListFilesTool", () => {
 			mockIgnoreController,
 			false,
 			mockProtectedController,
+			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 
@@ -554,6 +560,7 @@ describe("ListFilesTool", () => {
 			undefined,
 			false,
 			undefined,
+			path.resolve(mockTask.cwd, params.path),
 		)
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith("No files found.")
 	})
@@ -573,6 +580,7 @@ describe("ListFilesTool", () => {
 			undefined,
 			false,
 			undefined,
+			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 
