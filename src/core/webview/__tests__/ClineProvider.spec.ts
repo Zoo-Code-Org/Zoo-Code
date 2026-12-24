@@ -21,6 +21,7 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 	DEFAULT_WRITE_DELAY_MS,
 	providerIdentifiers,
 	openAiModelInfoSaneDefaults,
@@ -3350,6 +3351,39 @@ describe("ClineProvider", () => {
 		expect(scriptSrcMatch![0]).toContain("'wasm-unsafe-eval'")
 	})
 
+	test("broadcasts consent with provider configuration to launched webviews other than the origin", async () => {
+		const active = vi.spyOn(ClineProvider, "getAllInstances").mockReturnValue([provider])
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		try {
+			const apiConfiguration = { apiProvider: providerIdentifiers.anthropic, apiKey: "test-key" }
+			await provider.contextProxy.setProviderSettings(apiConfiguration)
+			await provider.contextProxy.setValue("telemetrySetting", "disabled")
+			await ClineProvider.broadcastTelemetryState()
+			expect(post).not.toHaveBeenCalled()
+
+			provider.isViewLaunched = true
+			await ClineProvider.broadcastTelemetryState(provider)
+			expect(post).not.toHaveBeenCalled()
+
+			await ClineProvider.broadcastTelemetryState()
+			expect(post).toHaveBeenCalledExactlyOnceWith({
+				type: "state",
+				state: expect.objectContaining({
+					apiConfiguration: expect.objectContaining(apiConfiguration),
+					telemetrySetting: "disabled",
+					vscodeTelemetryEnabled: vscode.env.isTelemetryEnabled,
+				}),
+			})
+
+			const [message] = post.mock.calls[0]
+			expect(message.state).not.toHaveProperty("clineMessages")
+			expect(message.state).not.toHaveProperty("taskHistory")
+		} finally {
+			post.mockRestore()
+			active.mockRestore()
+		}
+	})
+
 	test("postMessageToWebview sends message to webview", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 
@@ -5222,6 +5256,20 @@ describe("ClineProvider", () => {
 		},
 	)
 
+	test.each(["small", "medium", "large", undefined] as const)(
+		"returns the saved terminal output preview size (%s) to the webview",
+		async (value) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("terminalOutputPreviewSize", value)
+			expect((await provider.getState()).terminalOutputPreviewSize).toBe(
+				value ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+			)
+			expect((await provider.getStateToPostToWebview()).terminalOutputPreviewSize).toBe(
+				value ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+			)
+		},
+	)
+
 	test("getState applies fallback defaults for write, diff, and terminal settings", async () => {
 		// Mock globalState.get to return undefined for the fallback settings
 		// (typed reassignment — Memento.get has no mock type, same pattern as the
@@ -5646,7 +5694,7 @@ describe("ClineProvider", () => {
 			await expect(provider["getModeConfigId"]("architect")).resolves.toBeUndefined()
 		})
 
-		it("drops local choices and re-reads the mapping when state is reset", async () => {
+		it("turns off telemetry before task shutdown and refreshes profiles during reset", async () => {
 			const { t } = await import("../../../i18n")
 			vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(t("common:answers.yes") as never)
 			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
@@ -5659,7 +5707,20 @@ describe("ClineProvider", () => {
 			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
 			await provider["setModeConfig"]("code", "removed-profile-id")
 
+			const telemetry = TelemetryService.instance
+			const updateTelemetryState = vi.spyOn(telemetry, "updateTelemetryState")
+			telemetry.updateTelemetryState(true)
+			updateTelemetryState.mockClear()
+			const shutdown = vi.spyOn(provider, "removeClineFromStack").mockImplementation(async () => {
+				expect(updateTelemetryState).toHaveBeenLastCalledWith(false)
+				return undefined
+			})
+
 			await provider.resetState()
+
+			expect(shutdown).toHaveBeenCalledOnce()
+			shutdown.mockRestore()
+			updateTelemetryState.mockRestore()
 
 			await expect(provider["getModeConfigId"]("code")).resolves.toBe("reset-id")
 		})
@@ -6976,6 +7037,8 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 		expect(provider.postMessageToWebview).toHaveBeenCalledWith(
 			expect.objectContaining({ type: "exportModeResult", error: "export failed" }),
 		)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("invalid mode")
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("export failed")
 	})
 
 	it("covers all changed import-mode response paths", async () => {
@@ -9302,13 +9365,12 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					"Zoo Gateway",
 					expect.objectContaining({
 						apiProvider: providerIdentifiers.zooGateway,
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 					}),
 					{ ifAbsent: true },
 				)
 			})
 
-			it("updates the endpoint for every Zoo Gateway profile and activates only the active one", async () => {
+			it("clears legacy session tokens for every Zoo Gateway profile", async () => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
 				} as any)
@@ -9344,16 +9406,12 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 
 				expect(upsertSpy).toHaveBeenCalledWith(
 					"Zoo Gateway",
-					expect.objectContaining({
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
+					expect.not.objectContaining({ zooSessionToken: "old-token" }),
 					true,
 				)
 				expect(saveConfig).toHaveBeenCalledWith(
 					"Backup Zoo",
-					expect.objectContaining({
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
+					expect.not.objectContaining({ zooSessionToken: "old-token" }),
 				)
 			})
 
@@ -9388,7 +9446,6 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			vi.spyOn(manager, "listConfig").mockResolvedValue([entry])
 			vi.spyOn(manager, "getProfile").mockResolvedValue({
 				...entry,
-				zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 			})
 			const save = vi.spyOn(manager, "saveConfig")
 			const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)

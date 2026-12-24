@@ -1,3 +1,4 @@
+import type { TelemetrySetting } from "@roo-code/types"
 import * as worktreeHandlers from "../worktree/handlers"
 // npx vitest core/webview/__tests__/webviewMessageHandler.spec.ts
 
@@ -5,6 +6,10 @@ import type { Mock } from "vitest"
 import { safeWriteJson, SKIP_JSON_WRITE } from "../../../utils/safeWriteJson"
 
 vi.mock("../../../utils/safeWriteJson", () => ({ safeWriteJson: vi.fn(), SKIP_JSON_WRITE: Symbol("skip-json-write") }))
+
+vi.mock("../ClineProvider", () => ({
+	ClineProvider: { broadcastTelemetryState: vi.fn().mockResolvedValue(undefined) },
+}))
 
 // Mock dependencies - must come before imports
 vi.mock("../../../api/providers/fetchers/modelCache")
@@ -153,6 +158,7 @@ const mockClineProvider = {
 	},
 	log: vi.fn(),
 	postStateToWebview: vi.fn(),
+	postStateToWebviewWithoutClineMessages: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
 	getCurrentTask: vi.fn(),
 	getTaskWithId: vi.fn(),
@@ -1199,11 +1205,10 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 	)
 
 	it.each([providerIdentifiers.zooGateway, providerIdentifiers.zooPass])(
-		"uses only a Gateway profile credential and URL for Gateway discovery (active: %s)",
+		"uses only a Gateway profile credential for Gateway discovery (active: %s)",
 		async (apiProvider) => {
-			const baseUrl = "https://gateway.example"
 			mockClineProvider.getState = vi.fn().mockResolvedValue({
-				apiConfiguration: { apiProvider, zooSessionToken: "profile-token", zooGatewayBaseUrl: baseUrl },
+				apiConfiguration: { apiProvider, zooSessionToken: "profile-token" },
 			})
 			mockGetModels.mockResolvedValue({})
 			await webviewMessageHandler(mockClineProvider, {
@@ -1215,7 +1220,6 @@ describe("webviewMessageHandler - requestRouterModels", () => {
 				{
 					provider: providerIdentifiers.zooGateway,
 					apiKey: apiProvider === providerIdentifiers.zooGateway ? "profile-token" : undefined,
-					baseUrl: apiProvider === providerIdentifiers.zooGateway ? baseUrl : undefined,
 				},
 				expect.anything(),
 			)
@@ -5124,6 +5128,7 @@ describe("webviewMessageHandler - command list scope-aware persistence", () => {
 			contextProxy: mockClineProvider.contextProxy,
 			customModesManager: mockClineProvider.customModesManager,
 			provider: mockClineProvider,
+			onTelemetryChanged: expect.any(Function),
 		})
 		expect(update).not.toHaveBeenCalled()
 	})
@@ -6278,6 +6283,90 @@ describe("webviewMessageHandler - telemetrySetting", () => {
 		expect(calls.at(-1)).toEqual([true])
 	})
 
+	it.each([
+		["unset", false],
+		[undefined, false],
+		["disabled", false],
+		["enabled", true],
+	] as const)("applies stored consent %s on webview launch", async (setting, enabled) => {
+		const { TelemetryService } = await import("@roo-code/telemetry")
+		vi.mocked(TelemetryService.hasInstance).mockReturnValue(true)
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key) =>
+			key === "telemetrySetting" ? setting : undefined,
+		)
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockResolvedValue([])
+		mockClineProvider.getMcpHub = vi.fn().mockReturnValue(undefined)
+		Object.assign(mockClineProvider, { providerSettingsManager: { listConfig: vi.fn().mockResolvedValue([]) } })
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch" })
+
+		expect(TelemetryService.instance.updateTelemetryState).toHaveBeenCalledExactlyOnceWith(enabled)
+	})
+
+	it("refreshes the launching webview when another view revokes consent after initial state", async () => {
+		let setting: TelemetrySetting = "enabled"
+		const received: TelemetrySetting[] = []
+		mockClineProvider.isViewLaunched = false
+		mockClineProvider.getMcpHub = vi.fn().mockReturnValue(undefined)
+		Object.assign(mockClineProvider, { providerSettingsManager: { listConfig: vi.fn().mockResolvedValue([]) } })
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockResolvedValue([])
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key) =>
+			key === "telemetrySetting" ? setting : undefined,
+		)
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockImplementation(async (key, value) => {
+			if (key === "telemetrySetting" && value === "disabled") setting = value
+		})
+
+		// Both views share the mock context proxy. The other view has its own state post.
+		const otherView = {
+			contextProxy: mockClineProvider.contextProxy,
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		vi.mocked(mockClineProvider.postStateToWebview).mockImplementationOnce(async () => {
+			received.push(setting)
+			expect(mockClineProvider.isViewLaunched).toBe(false)
+			await webviewMessageHandler(otherView, { type: "telemetrySetting", text: "disabled" })
+			expect(received).toEqual(["enabled"])
+		})
+		vi.mocked(mockClineProvider.postStateToWebviewWithoutClineMessages).mockImplementationOnce(async () => {
+			expect(mockClineProvider.isViewLaunched).toBe(true)
+			received.push(setting)
+		})
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch" })
+
+		expect(received).toEqual(["enabled", "disabled"])
+	})
+
+	it.each([
+		["enabled", "disabled", "before"],
+		["disabled", "enabled", "after"],
+		["unset", "enabled", "after"],
+		["unset", "disabled", null],
+		["enabled", "enabled", null],
+	] as const)("tracks the consent change from %s to %s", async (previous, next, order) => {
+		const { TelemetryService } = await import("@roo-code/telemetry")
+		vi.mocked(TelemetryService.hasInstance).mockReturnValue(true)
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockReturnValue(previous)
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockResolvedValue(undefined)
+
+		await webviewMessageHandler(mockClineProvider, { type: "telemetrySetting", text: next })
+
+		const update = vi.mocked(TelemetryService.instance.updateTelemetryState)
+		const track = vi.mocked(TelemetryService.instance.captureTelemetrySettingsChanged)
+		expect(update).toHaveBeenCalledExactlyOnceWith(next === "enabled")
+		if (order === null) {
+			expect(track).not.toHaveBeenCalled()
+		} else {
+			expect(track).toHaveBeenCalledExactlyOnceWith(previous, next)
+			if (order === "before") {
+				expect(track).toHaveBeenCalledBefore(update)
+			} else {
+				expect(track).toHaveBeenCalledAfter(update)
+			}
+		}
+	})
+
 	// CodeRabbit follow-up on the finding #12 fix: webviewDidLaunch's telemetry init read state
 	// via an async provider.getStateToPostToWebview().then(...) continuation, outside
 	// telemetrySettingQueue -- so it could resolve after a concurrent "telemetrySetting" message
@@ -6288,11 +6377,11 @@ describe("webviewMessageHandler - telemetrySetting", () => {
 		vi.mocked(TelemetryService.hasInstance).mockReturnValue(true)
 		vi.mocked(vscode.env).isTelemetryEnabled = true
 
-		// webviewDidLaunch starts out "unset" (disclosed opt-out default -- opted in). Scoped to
+		// webviewDidLaunch starts out "enabled" (opted in). Scoped to
 		// the "telemetrySetting" key specifically -- webviewDidLaunch also calls
 		// updateGlobalState("customModes", ...) through the same contextProxy mock, which must
 		// not clobber storedSetting.
-		let storedSetting: string | undefined = "unset"
+		let storedSetting: string | undefined = "enabled"
 		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key: string) =>
 			key === "telemetrySetting" ? storedSetting : undefined,
 		)
@@ -6358,7 +6447,7 @@ describe("webviewMessageHandler - telemetrySetting", () => {
 		// A concurrent "telemetrySetting" message turns telemetry off, and is awaited to
 		// completion -- including its own updateTelemetryState(false) call -- *before* the
 		// deferred (pre-fix-only) snapshot below is released. Against the pre-fix code, this
-		// proves the snapshot it captured earlier ("unset") is genuinely stale by the time its
+		// proves the snapshot it captured earlier ("enabled") is genuinely stale by the time its
 		// .then() callback finally runs: the user's real, later choice already landed.
 		const disable = webviewMessageHandler(mockClineProvider, { type: "telemetrySetting", text: "disabled" })
 		await disable
@@ -6379,7 +6468,7 @@ describe("webviewMessageHandler - telemetrySetting", () => {
 		await Promise.resolve()
 
 		// The user's explicit "disabled" choice must be the final state -- webviewDidLaunch's
-		// queued re-application of the (by-then-stale) "unset"/opted-in state must not run after
+		// queued re-application of the (by-then-stale) "enabled" state must not run after
 		// and override it.
 		const calls = vi.mocked(TelemetryService.instance.updateTelemetryState).mock.calls
 		expect(calls.at(-1)).toEqual([false])
@@ -6524,6 +6613,22 @@ describe("webviewMessageHandler - collapseCommandOutputByDefault", () => {
 			expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
 		},
 	)
+})
+
+describe("webviewMessageHandler - terminalOutputPreviewSize", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("persists the terminal output preview size without changing terminal mode", async () => {
+		await webviewMessageHandler(mockClineProvider, {
+			type: "updateSettings",
+			updatedSettings: { terminalOutputPreviewSize: "large" },
+		})
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.contextProxy.setValue).toHaveBeenCalledWith("terminalOutputPreviewSize", "large")
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
+	})
 })
 
 describe("updateProfileModel", () => {
