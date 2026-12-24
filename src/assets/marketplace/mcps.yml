@@ -165,6 +165,26 @@ items:
                 - name: Azure DevOps Organization
                   key: AZURE_DEVOPS_ORG
                   placeholder: contoso
+    - id: call-me
+      name: CallMeMCP
+      description:
+          Let your agent call your own phone (iPhone or Android). It reads its question aloud and returns your spoken
+          answer as text. It can also send you a text. Needs the paid /call-me phone app.
+      author: radres
+      url: https://github.com/radres/call-me
+      tags:
+          - notifications
+          - human-in-the-loop
+          - voice
+          - phone-call
+          - communication
+      content:
+          - name: Remote Server
+            content: |
+                {
+                  "type": "streamable-http",
+                  "url": "https://callmemcp.com/mcp"
+                }
     - id: context7
       name: Context7
       description:
