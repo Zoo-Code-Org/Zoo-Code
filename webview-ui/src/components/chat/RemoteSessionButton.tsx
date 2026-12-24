@@ -12,6 +12,8 @@ export type RemoteSessionState = "needs-gateway" | "offer" | "active" | "reconne
 interface RemoteSessionButtonProps {
 	state: RemoteSessionState
 	starting: boolean
+	/** Task content can already go out while the session is still starting. */
+	canEnd: boolean
 	open: boolean
 	onOpenChange: (open: boolean) => void
 	onStart: () => void
@@ -23,6 +25,7 @@ interface RemoteSessionButtonProps {
 export const RemoteSessionButton = ({
 	state,
 	starting,
+	canEnd,
 	open,
 	onOpenChange,
 	onStart,
@@ -102,7 +105,7 @@ export const RemoteSessionButton = ({
 				<div className="font-semibold">{title}</div>
 				<p className="mt-1 mb-0">{hint}</p>
 				<div className="mt-3 flex flex-wrap justify-end gap-2">
-					{sharing ? (
+					{canEnd ? (
 						<Button variant="outline" size="sm" onClick={closeThen(onEnd)}>
 							{t("chat:task.endRemoteSession")}
 						</Button>

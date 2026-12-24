@@ -126,6 +126,8 @@ const TaskHeader = ({
 	}
 
 	const endRemoteSession = () => {
+		// A start that is still running must not open the dashboard after the user has ended it.
+		setPendingStart(undefined)
 		vscode.postMessage({ type: "endRemoteControlSession" })
 	}
 
@@ -139,6 +141,7 @@ const TaskHeader = ({
 		<RemoteSessionButton
 			state={remoteSessionState}
 			starting={steerStarting}
+			canEnd={Boolean(remoteControlEnabled)}
 			open={remoteSessionOpen}
 			onOpenChange={setRemoteSessionOpen}
 			onStart={startRemoteSessionAndOpenDashboard}

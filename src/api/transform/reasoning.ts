@@ -132,6 +132,11 @@ export const getAnthropicReasoning = ({
 }: GetModelReasoningOptions): AnthropicReasoningParams | undefined =>
 	shouldUseReasoningBudget({ model, settings }) ? { type: "enabled", budget_tokens: reasoningBudget! } : undefined
 
+export const THINKING_BINDING_CONTROLS_BETA = "thinking-binding-controls-2026-08-01"
+
+export const usesThinkingBindingControls = (modelId?: string): boolean =>
+	modelId === "claude-fable-5-2" || modelId === "claude-mythos-5-2"
+
 export const getAnthropicProviderReasoning = ({
 	modelId,
 	model,
@@ -146,11 +151,22 @@ export const getAnthropicProviderReasoning = ({
 	// input_transformations) instead of failing the request. Adaptive thinking
 	// is always on for these models, so the reasoning toggle only controls
 	// whether thinking text is displayed (display: "summarized").
-	if (modelId === "claude-fable-5-2" || modelId === "claude-mythos-5-2") {
+	if (usesThinkingBindingControls(modelId)) {
 		return {
 			type: "adaptive",
 			...(settings.enableReasoningEffort ? { display: "summarized" as const } : {}),
 			block_binding: { prefix_mismatch_behavior: "drop_block" },
+		}
+	}
+
+	// Claude Sonnet 5.6 always thinks and rejects both manual budget_tokens and
+	// the between_tools / disabled toggles, so the reasoning toggle only controls
+	// whether thinking text is displayed (display: "summarized").
+	// https://platform.claude.com/docs/en/build-with-claude/thinking/turn-off
+	if (modelId === "claude-sonnet-5-6" || modelId === "anthropic/claude-sonnet-5-6") {
+		return {
+			type: "adaptive",
+			...(settings.enableReasoningEffort ? { display: "summarized" as const } : {}),
 		}
 	}
 
