@@ -1,5 +1,7 @@
 // npx vitest run src/api/providers/__tests__/zai.spec.ts
 
+import { getEventListeners } from "node:events"
+
 import OpenAI from "openai"
 import { Anthropic } from "@anthropic-ai/sdk"
 
@@ -17,10 +19,13 @@ import {
 import { ZAiHandler } from "../zai"
 import { asyncStreamFrom } from "../../../test-utils/stream"
 import { clearAllMocks } from "../../../test-utils/reset"
+import { captureError } from "../../../test-utils/errors"
 
 vitest.mock("openai", () => {
 	const createMock = vitest.fn()
 	return {
+		// Named export consumed by the provider for abort-error normalization
+		APIUserAbortError: class extends Error {},
 		default: vitest.fn(function () {
 			return { chat: { completions: { create: createMock } } }
 		}),
@@ -863,13 +868,18 @@ describe("ZAiHandler", () => {
 			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
 
 			await expect(handlerWithModel.completePrompt("prompt")).resolves.toBe("response")
-			expect(mockCreate).toHaveBeenCalledWith({
-				model: "glm-5.3",
-				messages: [{ role: "user", content: "prompt" }],
-				temperature: 1,
-				thinking: { type: "enabled", clear_thinking: false },
-				reasoning_effort: "low",
-			})
+			// The request config is the second SDK argument; with no signal and no timeoutMs the
+			// builder omits it, which is what this row pins.
+			expect(mockCreate).toHaveBeenCalledWith(
+				{
+					model: "glm-5.3",
+					messages: [{ role: "user", content: "prompt" }],
+					temperature: 1,
+					thinking: { type: "enabled", clear_thinking: false },
+					reasoning_effort: "low",
+				},
+				undefined,
+			)
 		})
 
 		it.each(["glm-5.3-flash", "glm-5.3-flashx", "glm-5.3-flashx-legal"])(
@@ -885,15 +895,66 @@ describe("ZAiHandler", () => {
 				mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
 
 				await expect(handlerWithModel.completePrompt("prompt")).resolves.toBe("response")
-				expect(mockCreate).toHaveBeenCalledWith({
-					model: modelId,
-					messages: [{ role: "user", content: "prompt" }],
-					temperature: 1,
-					thinking: { type: "enabled", clear_thinking: false },
-					reasoning_effort: "low",
-				})
+				// The request config is the second SDK argument; with no signal and no timeoutMs the
+				// builder omits it, which is what this row pins.
+				expect(mockCreate).toHaveBeenCalledWith(
+					{
+						model: modelId,
+						messages: [{ role: "user", content: "prompt" }],
+						temperature: 1,
+						thinking: { type: "enabled", clear_thinking: false },
+						reasoning_effort: "low",
+					},
+					undefined,
+				)
 			},
 		)
+
+		it("should cancel a pending GLM completePrompt and release the caller listener", async () => {
+			const handlerWithModel = new ZAiHandler({
+				apiModelId: "glm-5.3",
+				zaiApiKey: "test-zai-api-key",
+				zaiApiLine: "international_api",
+				reasoningEffort: "low",
+			})
+
+			// A request that stays pending until its own signal aborts, which is what an SDK call
+			// does while the provider is still answering. These rows pin the whole bridge: the exact
+			// per-request deadline, a request-local signal rather than the caller's, and that a
+			// caller stop reaches the pending request instead of waiting it out.
+			let sentOptions: { signal?: AbortSignal; timeout?: number } | undefined
+			let settleRequest: (response: { choices: { message: { content: string } }[] }) => void = () => {}
+			mockCreate.mockImplementationOnce(
+				(_params: unknown, options?: { signal?: AbortSignal; timeout?: number }) => {
+					sentOptions = options
+					return new Promise((resolve) => {
+						settleRequest = resolve
+					})
+				},
+			)
+
+			const controller = new AbortController()
+			const completion = handlerWithModel.completePrompt("prompt", {
+				abortSignal: controller.signal,
+				timeoutMs: 15_000,
+			})
+			const rejection = captureError(completion)
+			await vi.waitFor(() => expect(mockCreate).toHaveBeenCalled())
+
+			expect(sentOptions?.timeout, "the caller deadline must reach the SDK").toBe(15_000)
+			expect(sentOptions?.signal).toBeInstanceOf(AbortSignal)
+			expect(sentOptions?.signal, "the SDK is not handed the caller's own signal").not.toBe(controller.signal)
+			expect(sentOptions?.signal?.aborted).toBe(false)
+
+			controller.abort()
+			const result = await rejection
+			expect(result.name).toBe("AbortError")
+			expect(sentOptions?.signal?.aborted, "the pending SDK request must be cancelled").toBe(true)
+			// The bridge listener is released once the request leaves: a retained one would pile up
+			// on the task's long-lived signal for every completed request.
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(0)
+			settleRequest({ choices: [{ message: { content: "late" } }] })
+		})
 
 		it("should omit reasoning_effort for GLM-5.2 when reasoningEffort is set to disable", async () => {
 			const handlerWithModel = new ZAiHandler({
