@@ -1,0 +1,1738 @@
+import { describe, expect, it, vi } from "vitest"
+
+import { executeRemoteCommand as executeWithHandledCommands } from "../executeRemoteCommand.js"
+import type {
+	ZooRemoteCommandHost,
+	ZooRemoteCommandHostTask,
+	ZooRemoteHandledCommands,
+} from "../executeRemoteCommand.js"
+
+type ExecuteOptions = Parameters<typeof executeWithHandledCommands>[0]
+
+/** Runs one delivery. Tests of redelivery pass the map that the deliveries share. */
+function executeRemoteCommand(options: Omit<ExecuteOptions, "handledCommands"> & Partial<ExecuteOptions>) {
+	return executeWithHandledCommands({ handledCommands: new Map(), ...options })
+}
+
+function liveTask(overrides: Partial<ZooRemoteCommandHostTask> = {}): ZooRemoteCommandHostTask {
+	return {
+		taskId: "t1",
+		instanceId: "i1",
+		hasPendingAsk: () => false,
+		pendingAskTs: () => undefined,
+		runningCommandTs: () => undefined,
+		approveAsk: vi.fn(),
+		denyAsk: vi.fn(),
+		handleTerminalOperation: vi.fn().mockResolvedValue(undefined),
+		submitMessage: vi.fn().mockResolvedValue(undefined),
+		...overrides,
+	}
+}
+
+function makeHost(overrides: Partial<ZooRemoteCommandHost> = {}): ZooRemoteCommandHost {
+	return {
+		isLifecycleCurrent: () => true,
+		isEligible: () => true,
+		isTaskConsented: () => true,
+		handleModeSwitch: vi.fn().mockResolvedValue(undefined),
+		switchModel: vi.fn().mockResolvedValue(undefined),
+		getCurrentTask: () => undefined,
+		cancelCurrentTask: vi.fn().mockResolvedValue(undefined),
+		resumeTask: vi.fn().mockResolvedValue(undefined),
+		startNewTask: vi.fn().mockResolvedValue(undefined),
+		endRemoteSession: vi.fn().mockResolvedValue(undefined),
+		...overrides,
+	}
+}
+
+describe("executeRemoteCommand", () => {
+	it("aborts a running command", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ runningCommandTs: () => 7 })
+
+		await executeRemoteCommand({
+			command: {
+				commandId: "k1",
+				type: "terminal_operation",
+				taskId: "t1",
+				payload: { terminalOperation: "abort", askTs: 7 },
+			},
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+		})
+
+		expect(task.handleTerminalOperation).toHaveBeenCalledWith("abort")
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "k1", status: "acked" })
+	})
+
+	it("refuses a terminal operation when no command is running", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ runningCommandTs: () => undefined })
+
+		await executeRemoteCommand({
+			command: {
+				commandId: "k2",
+				type: "terminal_operation",
+				taskId: "t1",
+				payload: { terminalOperation: "abort", askTs: 7 },
+			},
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+		})
+
+		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "k2", status: "failed", errorCode: "no_running_command" })
+	})
+
+	it.each([
+		["a command that started since", 8, "ask_mismatch"],
+		["no command", undefined, "missing_ask_id"],
+	])("does not abort the running command when the dashboard named %s", async (_name, askTs, errorCode) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ runningCommandTs: () => 7 })
+
+		await executeRemoteCommand({
+			command: {
+				commandId: "k3",
+				type: "terminal_operation",
+				taskId: "t1",
+				payload: { terminalOperation: "abort", askTs },
+			},
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+		})
+
+		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({ commandId: "k3", status: "failed", errorCode })
+	})
+
+	it("switches the model and acks", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const switchModel = vi.fn().mockResolvedValue(undefined)
+
+		await executeRemoteCommand({
+			command: { commandId: "m1", type: "switch_model", payload: { modelId: "zai/glm-5.3-flash" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ switchModel }),
+		})
+
+		expect(switchModel).toHaveBeenCalledWith("zai/glm-5.3-flash", undefined, expect.any(Function))
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "m1", status: "acked" })
+	})
+
+	it("fails a model switch without a model", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const switchModel = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "m2", type: "switch_model" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ switchModel }),
+		})
+
+		expect(switchModel).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "m2", status: "failed", errorCode: "missing_model" })
+	})
+
+	it("rejects task commands for a task the user did not opt in", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })
+		const cancelCurrentTask = vi.fn().mockResolvedValue(undefined)
+		const host = makeHost({ getCurrentTask: () => task, isTaskConsented: () => false, cancelCurrentTask })
+
+		for (const command of [
+			{ commandId: "a", type: "approve_ask" as const, taskId: "t1", payload: { askTs: 42 } },
+			{ commandId: "b", type: "message" as const, taskId: "t1", payload: { text: "hi", askTs: 42 } },
+			{ commandId: "c", type: "cancel_task" as const, taskId: "t1" },
+		]) {
+			await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host })
+			expect(ackCommand).toHaveBeenLastCalledWith({
+				commandId: command.commandId,
+				status: "failed",
+				errorCode: "task_not_consented",
+			})
+		}
+		expect(task.approveAsk).not.toHaveBeenCalled()
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(cancelCurrentTask).not.toHaveBeenCalled()
+	})
+
+	it("does not resume a task the user did not opt in", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const resumeTask = vi.fn().mockResolvedValue(undefined)
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "resume_task", taskId: "other" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ resumeTask, isTaskConsented: (taskId) => taskId === "t1" }),
+		})
+
+		expect(resumeTask).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "task_not_consented",
+		})
+	})
+
+	it("rejects a message that would answer a different pending ask", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })
+		const host = makeHost({
+			getCurrentTask: () => task,
+		})
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", taskId: "t1", payload: { text: "late", askTs: 7 } },
+			epoch: 1,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "ask_mismatch",
+		})
+	})
+
+	it("rejects a follow-up that does not name the pending ask", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "answer_followup", taskId: "t1", payload: { text: "later" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => task,
+			}),
+		})
+
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "missing_ask_id",
+		})
+	})
+
+	it("acks and sends a message when eligible and lifecycle is current", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+		const host = makeHost({ getCurrentTask: () => task })
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", taskId: "t1", payload: { text: "hi" } },
+			epoch: 1,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(task.submitMessage).toHaveBeenCalledWith("hi")
+		expect(host.handleModeSwitch).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("refuses a message with no payload", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+
+		await executeRemoteCommand({
+			command: { commandId: "np", type: "message", taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+		})
+
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "np", status: "failed", errorCode: "empty_message" })
+	})
+
+	it("checks the lifecycle with the epoch the command was received in", async () => {
+		const isLifecycleCurrent = vi.fn((epoch: number) => epoch === 7)
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+		const host = makeHost({ isLifecycleCurrent, getCurrentTask: () => task })
+
+		await executeRemoteCommand({
+			command: { commandId: "c7", type: "message", taskId: "t1", payload: { text: "hi", mode: "code" } },
+			epoch: 7,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(task.submitMessage).toHaveBeenCalledWith("hi")
+		expect(host.handleModeSwitch).toHaveBeenCalledWith("code", "t1", expect.any(Function))
+		expect(ackCommand).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c7", status: "acked" })
+		// Entry, before the send, before the mode switch, and before the ack.
+		expect(isLifecycleCurrent.mock.calls).toEqual([[7], [7], [7], [7]])
+	})
+
+	it("checks the lifecycle with the received epoch before a failure ack", async () => {
+		const isLifecycleCurrent = vi.fn((epoch: number) => epoch === 7)
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const host = makeHost({ isLifecycleCurrent })
+
+		await executeRemoteCommand({
+			command: { commandId: "m7", type: "switch_mode" },
+			epoch: 7,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(host.handleModeSwitch).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "m7", status: "failed", errorCode: "missing_mode" })
+		expect(isLifecycleCurrent.mock.calls).toEqual([[7], [7]])
+	})
+
+	it("does nothing for a command received in an earlier epoch", async () => {
+		const isLifecycleCurrent = vi.fn((epoch: number) => epoch === 7)
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+		const host = makeHost({ isLifecycleCurrent, getCurrentTask: () => task })
+
+		await executeRemoteCommand({
+			command: { commandId: "c6", type: "message", taskId: "t1", payload: { text: "hi", mode: "code" } },
+			epoch: 6,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(host.handleModeSwitch).not.toHaveBeenCalled()
+		expect(ackCommand).not.toHaveBeenCalled()
+		expect(isLifecycleCurrent.mock.calls).toEqual([[6]])
+	})
+
+	it("delivers a message to the task that was validated when the current task changes", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const first = liveTask({ taskId: "t1" })
+		const second = liveTask({ taskId: "t2" })
+		let reads = 0
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", taskId: "t1", payload: { text: "hi" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => {
+					reads += 1
+					return reads === 1 ? first : second
+				},
+			}),
+		})
+
+		expect(first.submitMessage).toHaveBeenCalledWith("hi")
+		expect(second.submitMessage).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("switches mode after sending a message when payload.mode is set", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const handleModeSwitch = vi.fn().mockResolvedValue(undefined)
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", taskId: "t1", payload: { text: "hi", mode: "code" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ handleModeSwitch, getCurrentTask: () => liveTask() }),
+		})
+
+		expect(handleModeSwitch).toHaveBeenCalledWith("code", "t1", expect.any(Function))
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("skips host actions when lifecycle is stale", async () => {
+		const ackCommand = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", payload: { text: "hi" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				isLifecycleCurrent: () => false,
+			}),
+		})
+
+		expect(ackCommand).not.toHaveBeenCalled()
+	})
+
+	it("acks not_eligible when the host is ineligible", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", payload: { text: "hi" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ isEligible: () => false }),
+		})
+
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "not_eligible",
+		})
+	})
+
+	it("acks missing_task_id when approve_ask omits the task id", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const approveAsk = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "approve_ask", payload: { askTs: 1 } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 1, approveAsk }),
+			}),
+		})
+
+		expect(approveAsk).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "missing_task_id",
+		})
+	})
+
+	it("acks no_pending_ask when approve_ask has no pending ask", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const approveAsk = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "approve_ask", taskId: "t1", payload: { askTs: 1 } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => liveTask({ approveAsk }),
+			}),
+		})
+
+		expect(approveAsk).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "no_pending_ask",
+		})
+	})
+
+	it("acks task_mismatch when command.taskId does not match the live task", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const cancelCurrentTask = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "cancel_task", taskId: "other" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => liveTask(),
+				cancelCurrentTask,
+			}),
+		})
+
+		expect(cancelCurrentTask).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "task_mismatch",
+		})
+	})
+
+	it("acks missing_task_id for resume_task without a task id", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "resume_task" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost(),
+		})
+
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "missing_task_id",
+		})
+	})
+
+	it.each([
+		["before the mode switch is asked for", true],
+		["while the mode switch waits for its turn", false],
+	])("does not switch the mode of a copy of the task reopened %s, which never got the message", async (_n, early) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		let instanceId = "i1"
+		const write = vi.fn()
+		const submitMessage = vi.fn(async () => {
+			if (early) instanceId = "i2"
+		})
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", taskId: "t1", payload: { text: "hi", mode: "code" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => liveTask({ instanceId, submitMessage }),
+				handleModeSwitch: async (_mode, _open, beforeApply) => {
+					instanceId = "i2"
+					beforeApply()
+					write()
+				},
+			}),
+		})
+
+		expect(submitMessage).toHaveBeenCalledTimes(1)
+		expect(write).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ commandId: "c1", status: "failed", errorCode: "mode_switch_failed" }),
+		)
+	})
+
+	it("keeps the claim when a follow-up mode switch fails after the message lands", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+		const handleModeSwitch = vi.fn().mockRejectedValue(new Error("bad mode"))
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+		const command = {
+			commandId: "c1",
+			type: "message" as const,
+			taskId: "t1",
+			payload: { text: "hi", mode: "code" },
+		}
+		const host = makeHost({ handleModeSwitch, getCurrentTask: () => task })
+
+		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+
+		expect(task.submitMessage).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenNthCalledWith(1, {
+			commandId: "c1",
+			status: "failed",
+			errorCode: "mode_switch_failed",
+			message: "bad mode",
+		})
+		expect(ackCommand).toHaveBeenNthCalledWith(2, {
+			commandId: "c1",
+			status: "failed",
+			errorCode: "mode_switch_failed",
+			message: "bad mode",
+		})
+	})
+
+	it("acks end_remote_session and leaves the remote session", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const endRemoteSession = vi.fn().mockResolvedValue(undefined)
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "end_remote_session" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ endRemoteSession }),
+		})
+
+		expect(endRemoteSession).toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("acks end_remote_session after the host invalidates the lifecycle", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		let current = true
+		const endRemoteSession = vi.fn(async () => {
+			current = false
+		})
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "end_remote_session" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ endRemoteSession, isLifecycleCurrent: () => current }),
+		})
+
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("keeps the end_remote_session claim when its ack fails after the session ended", async () => {
+		const ackCommand = vi.fn().mockRejectedValue(new Error("offline"))
+		const endRemoteSession = vi.fn().mockResolvedValue(undefined)
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+
+		await executeRemoteCommand({
+			command: { commandId: "e1", type: "end_remote_session" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ endRemoteSession }),
+			handledCommands,
+		})
+
+		expect(endRemoteSession).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "e1", status: "acked" })
+		await expect(handledCommands.get("e1")).resolves.toEqual({ commandId: "e1", status: "acked" })
+	})
+
+	it("does not ack end_remote_session when the host rejects", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "end_remote_session" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ endRemoteSession: vi.fn().mockRejectedValue(new Error("nope")) }),
+		})
+
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "nope",
+		})
+	})
+
+	it("acks missing_mode for switch_mode without a mode", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "switch_mode", payload: {} },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost(),
+		})
+
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "missing_mode",
+		})
+	})
+
+	it("acks execution_failed when the host throws", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+
+		const task = liveTask({ submitMessage: vi.fn().mockRejectedValue(new Error("boom")) })
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", taskId: "t1", payload: { text: "hi" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+		})
+
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "boom",
+		})
+	})
+
+	it("approves a pending ask and acks", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const approveAsk = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "approve_ask", taskId: "t1", payload: { text: "ok", askTs: 42 } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42, approveAsk }),
+			}),
+		})
+
+		expect(approveAsk).toHaveBeenCalledWith({ text: "ok" })
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("denies a pending ask and acks", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const denyAsk = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "deny_ask", taskId: "t1", payload: { text: "no", askTs: 42 } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42, denyAsk }),
+			}),
+		})
+
+		expect(denyAsk).toHaveBeenCalledWith({ text: "no" })
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("cancels the current task when taskId matches", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const cancelCurrentTask = vi.fn().mockResolvedValue(undefined)
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "cancel_task", taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => liveTask(),
+				cancelCurrentTask,
+			}),
+		})
+
+		expect(cancelCurrentTask).toHaveBeenCalledOnce()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("resumes a task by id", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const resumeTask = vi.fn().mockResolvedValue(undefined)
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "resume_task", taskId: "t9" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ resumeTask }),
+		})
+
+		expect(resumeTask).toHaveBeenCalledWith("t9", expect.any(Function))
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("starts a new task", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const startNewTask = vi.fn().mockResolvedValue(undefined)
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "start_task", payload: { text: "go" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ startNewTask }),
+		})
+
+		expect(startNewTask).toHaveBeenCalledWith("go", expect.any(Function))
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("switches mode", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const handleModeSwitch = vi.fn().mockResolvedValue(undefined)
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "switch_mode", payload: { mode: "architect" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ handleModeSwitch }),
+		})
+
+		expect(handleModeSwitch).toHaveBeenCalledWith("architect", undefined, expect.any(Function))
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+	})
+
+	it("acks duplicate commandIds without re-running the host action", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		let markStarted: () => void = () => {}
+		const started = new Promise<void>((resolve) => {
+			markStarted = resolve
+		})
+		let releaseStart: () => void = () => {}
+		const canFinish = new Promise<void>((resolve) => {
+			releaseStart = resolve
+		})
+		const startNewTask = vi.fn(async () => {
+			markStarted()
+			await canFinish
+		})
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+
+		const firstExecution = executeRemoteCommand({
+			command: { commandId: "dup", type: "start_task", payload: { text: "first" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ startNewTask }),
+			handledCommands,
+		})
+		await started
+		const secondExecution = executeRemoteCommand({
+			command: { commandId: "dup", type: "start_task", payload: { text: "again" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ startNewTask }),
+			handledCommands,
+		})
+
+		expect(startNewTask).toHaveBeenCalledTimes(1)
+		await Promise.resolve()
+		expect(ackCommand).not.toHaveBeenCalled()
+		releaseStart()
+		await Promise.all([firstExecution, secondExecution])
+		expect(ackCommand).toHaveBeenCalledTimes(2)
+		expect(ackCommand).toHaveBeenLastCalledWith({ commandId: "dup", status: "acked" })
+	})
+
+	it("does not start a task twice when the session restarts before the first start was acked", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+		let currentEpoch = 1
+		const startNewTask = vi.fn(async () => {
+			currentEpoch = 2
+		})
+		const host = makeHost({ isLifecycleCurrent: (epoch) => epoch === currentEpoch, startNewTask })
+		const command = { commandId: "start", type: "start_task" as const, payload: { text: "go" } }
+
+		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+		expect(ackCommand).not.toHaveBeenCalled()
+
+		await executeRemoteCommand({ command, epoch: 2, client: { ackCommand }, host, handledCommands })
+		expect(startNewTask).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({ commandId: "start", status: "acked" })
+	})
+
+	it.each([
+		{ type: "switch_mode" as const, payload: { mode: "code" } },
+		{ type: "switch_model" as const, payload: { modelId: "m1" } },
+		{ type: "start_task" as const, payload: { text: "go" } },
+		{ type: "resume_task" as const, taskId: "shared" },
+	])("refuses $type while a task the user did not share is open, and allows it otherwise", async (command) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const isTaskConsented = (taskId: string) => taskId === "shared"
+		const run = async (open: string | undefined) => {
+			const host = makeHost({
+				isTaskConsented,
+				getCurrentTask: () => (open ? liveTask({ taskId: open }) : undefined),
+			})
+			await executeRemoteCommand({
+				command: { commandId: "c", ...command },
+				epoch: 1,
+				client: { ackCommand },
+				host,
+			})
+			return [host.handleModeSwitch, host.switchModel, host.startNewTask, host.resumeTask].reduce(
+				(calls, action) => calls + vi.mocked(action).mock.calls.length,
+				0,
+			)
+		}
+
+		expect(await run("private")).toBe(0)
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({
+			commandId: "c",
+			status: "failed",
+			errorCode: "task_not_consented",
+		})
+		expect(await run("shared")).toBe(1)
+		expect(await run(undefined)).toBe(1)
+	})
+
+	it.each([
+		{ type: "start_task" as const, payload: { text: "go" } },
+		{ type: "resume_task" as const, taskId: "shared" },
+	])("stops $type when a task the user did not share opens before the current one closes", async (command) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		let open = "shared"
+		const closeOpenTask = vi.fn()
+		const replace = async (_target: string, beforeReplace: () => void) => {
+			open = "private"
+			beforeReplace()
+			closeOpenTask()
+		}
+
+		await executeRemoteCommand({
+			command: { commandId: "c", ...command },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				isTaskConsented: (taskId) => taskId === "shared",
+				getCurrentTask: () => liveTask({ taskId: open }),
+				startNewTask: replace,
+				resumeTask: replace,
+			}),
+		})
+
+		expect(closeOpenTask).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({
+			commandId: "c",
+			status: "failed",
+			errorCode: "task_not_consented",
+			message: "A task that is not shared is open",
+		})
+	})
+
+	describe.each([
+		{ type: "switch_mode" as const, payload: { mode: "code" } },
+		{ type: "switch_model" as const, payload: { modelId: "m1" } },
+	])("$type that waits before it applies", (command) => {
+		const run = async (
+			change: (state: { current: boolean; open: string | undefined; shared: string[] }) => void,
+			open = "t1",
+		) => {
+			const state: { current: boolean; open: string | undefined; shared: string[] } = {
+				current: true,
+				open,
+				shared: ["t1", "t2"],
+			}
+			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+			const write = vi.fn()
+			const apply = async (_value: string, _openTaskId: string | undefined, beforeApply: () => void) => {
+				change(state)
+				beforeApply()
+				write()
+			}
+			await executeRemoteCommand({
+				command: { commandId: "c", ...command },
+				epoch: 1,
+				client: { ackCommand },
+				host: makeHost({
+					isLifecycleCurrent: () => state.current,
+					isTaskConsented: (taskId) => state.shared.includes(taskId),
+					getCurrentTask: () => (state.open ? liveTask({ taskId: state.open }) : undefined),
+					handleModeSwitch: apply,
+					switchModel: apply,
+				}),
+			})
+			return { writes: write.mock.calls.length, results: ackCommand.mock.calls.map(([ack]) => ack.errorCode) }
+		}
+
+		it("applies when nothing changed, with or without an open task", async () => {
+			expect(await run(() => {})).toEqual({ writes: 1, results: [undefined] })
+			expect(await run(() => {}, "")).toEqual({
+				writes: 1,
+				results: [undefined],
+			})
+		})
+
+		it.each([
+			["the session ended", (state: { current: boolean }) => (state.current = false), []],
+			["another shared task opened", (state: { open?: string }) => (state.open = "t2"), ["task_mismatch"]],
+			["the open task was closed", (state: { open?: string }) => (state.open = undefined), ["task_mismatch"]],
+			[
+				"the task stopped being shared",
+				(state: { shared: string[] }) => (state.shared = []),
+				["task_not_consented"],
+			],
+		])("changes nothing when %s", async (_name, change, results) => {
+			expect(await run(change)).toEqual({ writes: 0, results })
+		})
+	})
+
+	describe.each([
+		{ type: "switch_mode" as const, payload: { mode: "code" } },
+		{ type: "switch_model" as const, payload: { modelId: "m1" } },
+	])("$type that is delivered again while another shared task is open", (command) => {
+		const failed = expect.objectContaining({ commandId: "c", status: "failed", errorCode: "execution_failed" })
+
+		it.each([
+			["failed after its first write", true, false, [[failed], [failed]]],
+			["failed after its first write and after the session ended", true, true, [[failed]]],
+			["landed after the session ended", false, true, [[{ commandId: "c", status: "acked" }]]],
+		])("repeats the first result when that one %s", async (_name, fails, ends, acks) => {
+			let open = "t1"
+			let sessionOn = true
+			const written: string[] = []
+			const apply = async (_value: string, _openTaskId: string | undefined, beforeApply: () => void) => {
+				beforeApply()
+				written.push(open)
+				if (ends) sessionOn = false
+				if (fails) throw new Error("profile write failed")
+			}
+			const ackCommand = vi.fn().mockResolvedValue({ ok: false, status: 0 })
+			const delivery = {
+				command: { commandId: "c", ...command },
+				epoch: 1,
+				client: { ackCommand },
+				handledCommands: new Map() as ZooRemoteHandledCommands,
+				host: makeHost({
+					isLifecycleCurrent: () => sessionOn,
+					getCurrentTask: () => liveTask({ taskId: open }),
+					handleModeSwitch: apply,
+					switchModel: apply,
+				}),
+			}
+
+			await executeRemoteCommand(delivery)
+			open = "t2"
+			sessionOn = true
+			await executeRemoteCommand(delivery)
+
+			expect(written).toEqual(["t1"])
+			expect(ackCommand.mock.calls).toEqual(acks)
+		})
+	})
+
+	it.each([
+		{ type: "switch_mode" as const, payload: { mode: "code" } },
+		{ type: "switch_model" as const, payload: { modelId: "m1" } },
+	])("refuses $type that names a task other than the open one", async (command) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const host = makeHost({ getCurrentTask: () => liveTask() })
+		const run = (taskId: string) =>
+			executeRemoteCommand({
+				command: { commandId: taskId, taskId, ...command },
+				epoch: 1,
+				client: { ackCommand },
+				host,
+			})
+
+		await run("t2")
+		expect(host.handleModeSwitch).not.toHaveBeenCalled()
+		expect(host.switchModel).not.toHaveBeenCalled()
+		await run("t1")
+		expect(ackCommand.mock.calls).toEqual([
+			[{ commandId: "t2", status: "failed", errorCode: "task_mismatch" }],
+			[{ commandId: "t1", status: "acked" }],
+		])
+	})
+
+	it.each([
+		{ type: "start_task" as const, payload: { text: "go" } },
+		{ type: "resume_task" as const, taskId: "t2" },
+	])("leaves the open task alone when the session ends while $type is being prepared", async (command) => {
+		for (const ended of ["lifecycle", "eligibility"]) {
+			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+			let running = true
+			const closeOpenTask = vi.fn()
+			const replace = async (_target: string, beforeReplace: () => void) => {
+				running = false
+				beforeReplace()
+				closeOpenTask()
+			}
+			const handledCommands: ZooRemoteHandledCommands = new Map()
+
+			await executeRemoteCommand({
+				command: { commandId: "c", ...command },
+				epoch: 1,
+				client: { ackCommand },
+				host: makeHost({
+					isLifecycleCurrent: () => ended !== "lifecycle" || running,
+					isEligible: () => ended !== "eligibility" || running,
+					getCurrentTask: () => liveTask(),
+					startNewTask: replace,
+					resumeTask: replace,
+				}),
+				handledCommands,
+			})
+
+			expect(closeOpenTask).not.toHaveBeenCalled()
+			expect(handledCommands.size).toBe(0)
+			// Nothing is sent for a session that is over.
+			expect(ackCommand.mock.calls.map(([ack]) => ack.errorCode)).toEqual(
+				ended === "lifecycle" ? [] : ["not_eligible"],
+			)
+		}
+	})
+
+	it("does not resume a task that stops being shared while the resume is being prepared", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const shared = new Set(["t1", "t2"])
+		const closeOpenTask = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c", type: "resume_task", taskId: "t2" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				isTaskConsented: (taskId) => shared.has(taskId),
+				getCurrentTask: () => liveTask(),
+				resumeTask: async (_taskId, beforeReplace) => {
+					shared.delete("t2")
+					beforeReplace()
+					closeOpenTask()
+				},
+			}),
+		})
+
+		expect(closeOpenTask).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({
+			commandId: "c",
+			status: "failed",
+			errorCode: "task_not_consented",
+			message: "The task to resume is no longer shared",
+		})
+	})
+
+	it.each([
+		["a message", undefined],
+		["a message and its mode switch", "code"],
+	])("reports %s as done on redelivery when the session ended before the ack", async (_name, mode) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+		let currentEpoch = 1
+		const end = async () => {
+			currentEpoch = 2
+		}
+		const submitMessage = vi.fn(mode ? async () => {} : end)
+		const handleModeSwitch = vi.fn(end)
+		const host = makeHost({
+			isLifecycleCurrent: (epoch) => epoch === currentEpoch,
+			getCurrentTask: () => liveTask({ submitMessage }),
+			handleModeSwitch,
+		})
+		const command = { commandId: "c", type: "message" as const, taskId: "t1", payload: { text: "hi", mode } }
+
+		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+		expect(ackCommand).not.toHaveBeenCalled()
+		await executeRemoteCommand({ command, epoch: 2, client: { ackCommand }, host, handledCommands })
+
+		expect(submitMessage).toHaveBeenCalledTimes(1)
+		expect(handleModeSwitch).toHaveBeenCalledTimes(mode ? 1 : 0)
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({ commandId: "c", status: "acked" })
+	})
+
+	it.each([
+		{ type: "start_task" as const, payload: { text: "go" } },
+		{ type: "resume_task" as const, taskId: "t1" },
+	])("never repeats $type once it began to close the open task, even if it then failed", async (command) => {
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+		const replace = vi.fn(async (_target: string, beforeReplace: () => void) => {
+			beforeReplace()
+			throw new Error("boom")
+		})
+		const failed = { commandId: "c", status: "failed", errorCode: "execution_failed", message: "boom" }
+		// The first result is lost on the way, so the server delivers the command again.
+		const ackCommand = vi
+			.fn()
+			.mockResolvedValueOnce({ ok: false, status: 503 })
+			.mockResolvedValue({ ok: true, status: 200 })
+		const deliver = () =>
+			executeRemoteCommand({
+				command: { commandId: "c", ...command },
+				epoch: 1,
+				client: { ackCommand },
+				host: makeHost({ startNewTask: replace, resumeTask: replace }),
+				handledCommands,
+			})
+
+		await deliver()
+		await deliver()
+
+		expect(replace).toHaveBeenCalledTimes(1)
+		expect(ackCommand.mock.calls).toEqual([[failed], [failed]])
+	})
+
+	it("reports a start that failed after the session ended as failed when it is delivered again", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+		let currentEpoch = 1
+		const startNewTask = vi.fn(async (_text: string, beforeReplace: () => void) => {
+			beforeReplace()
+			currentEpoch = 2
+			throw new Error("boom")
+		})
+		const host = makeHost({ isLifecycleCurrent: (epoch) => epoch === currentEpoch, startNewTask })
+		const command = { commandId: "c", type: "start_task" as const, payload: { text: "go" } }
+
+		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+		expect(ackCommand).not.toHaveBeenCalled()
+		await executeRemoteCommand({ command, epoch: 2, client: { ackCommand }, host, handledCommands })
+
+		expect(startNewTask).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({
+			commandId: "c",
+			status: "failed",
+			errorCode: "execution_failed",
+		})
+	})
+
+	it.each([
+		["another task opened", { open: "other", shared: ["t1", "other"] }],
+		["the task is no longer shared", { open: "t1", shared: [] }],
+	])("does not switch the mode after a message when %s", async (_name, after) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		let now: { open: string; shared: string[] } = { open: "t1", shared: ["t1"] }
+		const submitMessage = vi.fn(async () => {
+			now = after
+		})
+		const host = makeHost({
+			isTaskConsented: (taskId) => now.shared.includes(taskId),
+			getCurrentTask: () => liveTask({ taskId: now.open, submitMessage }),
+		})
+
+		await executeRemoteCommand({
+			command: { commandId: "c", type: "message", taskId: "t1", payload: { text: "hi", mode: "code" } },
+			epoch: 1,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(submitMessage).toHaveBeenCalledOnce()
+		expect(host.handleModeSwitch).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({
+			commandId: "c",
+			status: "failed",
+			errorCode: "mode_switch_failed",
+			message: "The task that got the message is no longer open",
+		})
+	})
+
+	it.each([{ type: "message" as const }, { type: "answer_followup" as const }])(
+		"delivers a $type that names the pending ask",
+		async ({ type }) => {
+			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+			const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })
+
+			await executeRemoteCommand({
+				command: { commandId: "c", type, taskId: "t1", payload: { text: "yes", askTs: 42 } },
+				epoch: 1,
+				client: { ackCommand },
+				host: makeHost({ getCurrentTask: () => task }),
+			})
+
+			expect(task.submitMessage).toHaveBeenCalledExactlyOnceWith("yes")
+			expect(ackCommand).toHaveBeenCalledExactlyOnceWith({ commandId: "c", status: "acked" })
+		},
+	)
+
+	it.each([{ type: "approve_ask" as const }, { type: "deny_ask" as const }])(
+		"answers once when the result of a $type is lost and it is delivered again",
+		async ({ type }) => {
+			const ackCommand = vi
+				.fn()
+				.mockRejectedValueOnce(new Error("network"))
+				.mockResolvedValue({ ok: true, status: 200 })
+			const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })
+			const handledCommands: ZooRemoteHandledCommands = new Map()
+			const deliver = () =>
+				executeRemoteCommand({
+					command: { commandId: "c", type, taskId: "t1", payload: { askTs: 42 } },
+					epoch: 1,
+					client: { ackCommand },
+					host: makeHost({ getCurrentTask: () => task }),
+					handledCommands,
+				})
+
+			await deliver()
+			await deliver()
+
+			const answers = [task.approveAsk, task.denyAsk].map((answer) => vi.mocked(answer).mock.calls.length)
+			expect(answers).toEqual(type === "approve_ask" ? [1, 0] : [0, 1])
+			expect(ackCommand.mock.calls).toEqual([
+				[{ commandId: "c", status: "acked" }],
+				[{ commandId: "c", status: "acked" }],
+			])
+		},
+	)
+
+	it("sends no ack for a duplicate whose first delivery fails, so the server can deliver it again", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		let failStart: (error: Error) => void = () => {}
+		const startNewTask = vi.fn(
+			() =>
+				new Promise<void>((_resolve, reject) => {
+					failStart = reject
+				}),
+		)
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+		const host = makeHost({ startNewTask })
+		const command = { commandId: "dup", type: "start_task" as const, payload: { text: "go" } }
+
+		const first = executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+		const second = executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+		await Promise.resolve()
+		failStart(new Error("boom"))
+		await Promise.all([first, second])
+
+		expect(startNewTask).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "dup",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "boom",
+		})
+		expect(handledCommands.has("dup")).toBe(false)
+	})
+
+	it("refuses a start with no text, so the current task is not replaced", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const startNewTask = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "start_task", payload: { text: "  " } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ startNewTask }),
+		})
+
+		expect(startNewTask).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "failed", errorCode: "empty_task" })
+	})
+
+	it("refuses an empty message or answer", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })
+		const host = makeHost({ getCurrentTask: () => task })
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", taskId: "t1", payload: { text: "" } },
+			epoch: 1,
+			client: { ackCommand },
+			host,
+		})
+		await executeRemoteCommand({
+			command: { commandId: "c2", type: "answer_followup", taskId: "t1", payload: { askTs: 42 } },
+			epoch: 1,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(ackCommand).toHaveBeenNthCalledWith(1, { commandId: "c1", status: "failed", errorCode: "empty_message" })
+		expect(ackCommand).toHaveBeenNthCalledWith(2, { commandId: "c2", status: "failed", errorCode: "empty_message" })
+		expect(task.submitMessage).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		["message that names a closed ask", { type: "message", payload: { text: "yes", askTs: 42 } }],
+		["follow-up answer that names a closed ask", { type: "answer_followup", payload: { text: "yes", askTs: 42 } }],
+		["follow-up answer that names no ask", { type: "answer_followup", payload: { text: "yes" } }],
+	] as const)("refuses a %s instead of queuing it", async (_name, partial) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", taskId: "t1", ...partial },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+			handledCommands: new Map(),
+		})
+
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "failed", errorCode: "no_pending_ask" })
+	})
+
+	it("stops the task on a redelivery when the first try failed before it stopped anything", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: false, status: 0 })
+		const stopped = vi.fn()
+		const cancelCurrentTask = vi
+			.fn(async (beforeStop: () => void) => {
+				beforeStop()
+				stopped()
+			})
+			.mockRejectedValueOnce(new Error("history read failed"))
+		const delivery = {
+			command: { commandId: "stop", type: "cancel_task" as const, taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => liveTask(), cancelCurrentTask }),
+			handledCommands: new Map() as ZooRemoteHandledCommands,
+		}
+
+		await executeRemoteCommand(delivery)
+		expect(stopped).not.toHaveBeenCalled()
+		await executeRemoteCommand(delivery)
+
+		expect(stopped).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenLastCalledWith({ commandId: "stop", status: "acked" })
+	})
+
+	it("does not stop the task the user reopened after a first try that stopped nothing", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: false, status: 0 })
+		let instanceId = "first"
+		const cancelCurrentTask = vi
+			.fn(async (beforeStop: () => void) => beforeStop())
+			.mockRejectedValueOnce(new Error("history read failed"))
+		const delivery = {
+			command: { commandId: "stop", type: "cancel_task" as const, taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => liveTask({ instanceId }), cancelCurrentTask }),
+			handledCommands: new Map() as ZooRemoteHandledCommands,
+		}
+
+		await executeRemoteCommand(delivery)
+		instanceId = "reopened"
+		await executeRemoteCommand(delivery)
+		await executeRemoteCommand(delivery)
+
+		expect(cancelCurrentTask).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenLastCalledWith({
+			commandId: "stop",
+			status: "failed",
+			errorCode: "task_mismatch",
+		})
+	})
+
+	it("stops the task once when several redeliveries waited for a first try that failed", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const cancelCurrentTask = vi
+			.fn(async (beforeStop: () => void) => beforeStop())
+			.mockRejectedValueOnce(new Error("history read failed"))
+		const delivery = {
+			command: { commandId: "stop", type: "cancel_task" as const, taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => liveTask(), cancelCurrentTask }),
+			handledCommands: new Map() as ZooRemoteHandledCommands,
+		}
+
+		await Promise.all([1, 2, 3].map(() => executeRemoteCommand(delivery)))
+
+		expect(cancelCurrentTask).toHaveBeenCalledTimes(2)
+		expect(ackCommand.mock.calls.map(([ack]) => ack.status)).toEqual(["failed", "acked", "acked"])
+	})
+
+	it.each([
+		["the session ends", { sessionOn: false }],
+		["the user loses access", { eligible: false }],
+		["another task opens", { taskId: "t2" }],
+		["the task is reopened", { instanceId: "reopened" }],
+		["sharing stops", { shared: false }],
+	])("does not stop anything when %s while the host prepares to stop", async (_name, change) => {
+		const now = { sessionOn: true, eligible: true, shared: true, taskId: "t1", instanceId: "i1" }
+		const stopped = vi.fn()
+		await executeRemoteCommand({
+			command: { commandId: "stop", type: "cancel_task", taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand: vi.fn().mockResolvedValue({ ok: true, status: 200 }) },
+			host: makeHost({
+				isLifecycleCurrent: () => now.sessionOn,
+				isEligible: () => now.eligible,
+				isTaskConsented: () => now.shared,
+				getCurrentTask: () => liveTask({ taskId: now.taskId, instanceId: now.instanceId }),
+				cancelCurrentTask: async (beforeStop) => {
+					Object.assign(now, change)
+					beforeStop()
+					stopped()
+				},
+			}),
+			handledCommands: new Map(),
+		})
+		expect(stopped).not.toHaveBeenCalled()
+	})
+
+	it("repeats a cancel's failure instead of stopping the task that was reopened since", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: false, status: 0 })
+		const cancelCurrentTask = vi.fn(async (beforeStop: () => void) => {
+			beforeStop()
+			throw new Error("history write failed")
+		})
+		const delivery = {
+			command: { commandId: "stop", type: "cancel_task" as const, taskId: "t1" },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => liveTask(), cancelCurrentTask }),
+			handledCommands: new Map() as ZooRemoteHandledCommands,
+		}
+
+		await executeRemoteCommand(delivery)
+		await executeRemoteCommand(delivery)
+
+		expect(cancelCurrentTask).toHaveBeenCalledTimes(1)
+		const failed = {
+			commandId: "stop",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "history write failed",
+		}
+		expect(ackCommand.mock.calls).toEqual([[failed], [failed]])
+	})
+
+	it("repeats that only the mode switch failed when a message with one is delivered again", async () => {
+		let sessionOn = true
+		const task = liveTask()
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const handleModeSwitch = vi.fn(async (_mode: string, _open: string | undefined, beforeApply: () => void) => {
+			beforeApply()
+			sessionOn = false
+			throw new Error("profile write failed")
+		})
+		const delivery = {
+			command: {
+				commandId: "msg",
+				type: "message" as const,
+				taskId: "t1",
+				payload: { text: "hi", mode: "code" },
+			},
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ isLifecycleCurrent: () => sessionOn, getCurrentTask: () => task, handleModeSwitch }),
+			handledCommands: new Map() as ZooRemoteHandledCommands,
+		}
+
+		await executeRemoteCommand(delivery)
+		expect(ackCommand).not.toHaveBeenCalled()
+		sessionOn = true
+		await executeRemoteCommand(delivery)
+
+		expect(task.submitMessage).toHaveBeenCalledTimes(1)
+		expect(handleModeSwitch).toHaveBeenCalledTimes(1)
+		expect(ackCommand.mock.calls).toEqual([
+			[{ commandId: "msg", status: "failed", errorCode: "mode_switch_failed" }],
+		])
+	})
+
+	it("releases a failed commandId so redelivery can retry", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const startNewTask = vi.fn().mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce(undefined)
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+
+		await executeRemoteCommand({
+			command: { commandId: "retry-me", type: "start_task", payload: { text: "go" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ startNewTask }),
+			handledCommands,
+		})
+		expect(handledCommands.has("retry-me")).toBe(false)
+		expect(ackCommand).toHaveBeenLastCalledWith({
+			commandId: "retry-me",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "boom",
+		})
+
+		await executeRemoteCommand({
+			command: { commandId: "retry-me", type: "start_task", payload: { text: "go" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ startNewTask }),
+			handledCommands,
+		})
+
+		expect(startNewTask).toHaveBeenCalledTimes(2)
+		expect(handledCommands.has("retry-me")).toBe(true)
+		expect(ackCommand).toHaveBeenLastCalledWith({ commandId: "retry-me", status: "acked" })
+	})
+
+	it("acks missing_task_id for a message that does not name a task", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "message", payload: { text: "hi" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+		})
+
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "missing_task_id",
+		})
+	})
+
+	it("acks missing_ask_id when approve_ask omits the ask timestamp", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const approveAsk = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "approve_ask", taskId: "t1", payload: { text: "ok" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42, approveAsk }),
+			}),
+		})
+
+		expect(approveAsk).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "missing_ask_id",
+		})
+	})
+
+	it("acks ask_mismatch when approve_ask names a different ask", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const approveAsk = vi.fn()
+
+		await executeRemoteCommand({
+			command: { commandId: "c1", type: "approve_ask", taskId: "t1", payload: { askTs: 7 } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42, approveAsk }),
+			}),
+		})
+
+		expect(approveAsk).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "ask_mismatch",
+		})
+	})
+
+	function currentFor(calls: number) {
+		let remaining = calls
+		return () => remaining-- > 0
+	}
+
+	it.each([
+		["message", { type: "message", taskId: "t1", payload: { text: "hi" } }],
+		["approve_ask", { type: "approve_ask", taskId: "t1", payload: { askTs: 42 } }],
+		["deny_ask", { type: "deny_ask", taskId: "t1", payload: { askTs: 42 } }],
+		[
+			"terminal_operation",
+			{ type: "terminal_operation", taskId: "t1", payload: { terminalOperation: "abort", askTs: 7 } },
+		],
+		["switch_model", { type: "switch_model", payload: { modelId: "m" } }],
+		["cancel_task", { type: "cancel_task", taskId: "t1" }],
+		["resume_task", { type: "resume_task", taskId: "t1" }],
+		["start_task", { type: "start_task", payload: { text: "go" } }],
+		["switch_mode", { type: "switch_mode", payload: { mode: "code" } }],
+		["end_remote_session", { type: "end_remote_session" }],
+	] as const)("does nothing for %s when the session ends just before it runs", async (_name, partial) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({
+			hasPendingAsk: () => partial.type !== "message",
+			pendingAskTs: () => 42,
+			runningCommandTs: () => 7,
+		})
+		const host = makeHost({ isLifecycleCurrent: currentFor(1), getCurrentTask: () => task })
+
+		await executeRemoteCommand({
+			command: { commandId: `late-${partial.type}`, ...partial } as Parameters<
+				typeof executeRemoteCommand
+			>[0]["command"],
+			epoch: 1,
+			client: { ackCommand },
+			host,
+		})
+
+		expect(ackCommand).not.toHaveBeenCalled()
+		for (const action of [task.submitMessage, task.approveAsk, task.denyAsk, task.handleTerminalOperation]) {
+			expect(action).not.toHaveBeenCalled()
+		}
+		for (const action of [
+			host.switchModel,
+			host.cancelCurrentTask,
+			host.resumeTask,
+			host.startNewTask,
+			host.handleModeSwitch,
+			host.endRemoteSession,
+		]) {
+			expect(action).not.toHaveBeenCalled()
+		}
+	})
+
+	it("sends the message but skips its mode switch when the session ends in between", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask()
+		const host = makeHost({ isLifecycleCurrent: currentFor(2), getCurrentTask: () => task })
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+		const command = {
+			commandId: "mm",
+			type: "message" as const,
+			taskId: "t1",
+			payload: { text: "hi", mode: "code" },
+		}
+
+		await executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands })
+
+		expect(task.submitMessage).toHaveBeenCalledWith("hi")
+		expect(host.handleModeSwitch).not.toHaveBeenCalled()
+		expect(ackCommand).not.toHaveBeenCalled()
+
+		// The next session must not hear that the mode changed.
+		const nextHost = makeHost({ getCurrentTask: () => task })
+		await executeRemoteCommand({ command, epoch: 2, client: { ackCommand }, host: nextHost, handledCommands })
+		expect(task.submitMessage).toHaveBeenCalledOnce()
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({
+			commandId: "mm",
+			status: "failed",
+			errorCode: "mode_switch_failed",
+		})
+	})
+
+	it("sends no failure ack once the session has ended", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+
+		await executeRemoteCommand({
+			command: { commandId: "ne", type: "switch_mode", payload: { mode: "code" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ isLifecycleCurrent: currentFor(1), isEligible: () => false }),
+		})
+
+		expect(ackCommand).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		[
+			"a terminal operation without an operation",
+			{ type: "terminal_operation", taskId: "t1", payload: {} },
+			"missing_terminal_operation",
+		],
+		[
+			"a terminal operation on a task that is not shared",
+			{ type: "terminal_operation", taskId: "t1", payload: { terminalOperation: "abort", askTs: 7 } },
+			"task_not_consented",
+		],
+		["cancelling a task that is not shared", { type: "cancel_task", taskId: "t1" }, "task_not_consented"],
+		[
+			"approving on a task that is not shared",
+			{ type: "approve_ask", taskId: "t1", payload: { askTs: 1 } },
+			"task_not_consented",
+		],
+	] as const)("refuses %s", async (_name, partial, errorCode) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ runningCommandTs: () => 7 })
+
+		await executeRemoteCommand({
+			command: { commandId: "r", ...partial } as Parameters<typeof executeRemoteCommand>[0]["command"],
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ isTaskConsented: () => errorCode !== "task_not_consented", getCurrentTask: () => task }),
+		})
+
+		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledWith({ commandId: "r", status: "failed", errorCode })
+	})
+
+	it("refuses a command type it does not know", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+
+		await executeRemoteCommand({
+			command: { commandId: "u", type: "teleport" } as unknown as Parameters<
+				typeof executeRemoteCommand
+			>[0]["command"],
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost(),
+		})
+
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "u",
+			status: "failed",
+			errorCode: "unknown_command",
+			message: "teleport",
+		})
+	})
+
+	it("reports failures that are not Error objects", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+
+		await executeRemoteCommand({
+			command: { commandId: "s1", type: "switch_model", payload: { modelId: "m" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ switchModel: vi.fn().mockRejectedValue("no profile") }),
+		})
+		await executeRemoteCommand({
+			command: { commandId: "s2", type: "message", taskId: "t1", payload: { text: "hi", mode: "code" } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => liveTask(),
+				handleModeSwitch: vi.fn().mockRejectedValue("no such mode"),
+			}),
+		})
+
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "s1",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "no profile",
+		})
+		expect(ackCommand).toHaveBeenCalledWith({
+			commandId: "s2",
+			status: "failed",
+			errorCode: "mode_switch_failed",
+			message: "no such mode",
+		})
+	})
+})
