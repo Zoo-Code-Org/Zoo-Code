@@ -525,7 +525,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private blanketDeniedCommandThisTurn = false
 	public lastMessageTs?: number
-	private lastAskMessageTs?: number
+	private lastAllocatedMessageTs?: number
 	private autoApprovalTimeoutRef?: NodeJS.Timeout
 
 	// Tool Use
@@ -1836,6 +1836,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
 		this.clineMessages = ensureMessageIdentifiers(messages)
+		for (const { ts } of this.clineMessages) {
+			this.lastAllocatedMessageTs = Math.max(this.lastAllocatedMessageTs ?? 0, ts)
+		}
 		restoreTodoListForTask(this)
 	}
 
@@ -2051,10 +2054,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
-	private allocateAskMessageTimestamp(): number {
-		// A stale ask can still be unwinding after another row has started.
-		const ts = Math.max(Date.now(), (this.lastAskMessageTs ?? 0) + 1, (this.lastMessageTs ?? 0) + 1)
-		this.lastAskMessageTs = ts
+	private allocateMessageTimestamp(): number {
+		// The webview uses the timestamp as the row key for incremental updates.
+		const ts = Math.max(Date.now(), (this.lastAllocatedMessageTs ?? 0) + 1, (this.lastMessageTs ?? 0) + 1)
+		this.lastAllocatedMessageTs = ts
 		return ts
 	}
 
@@ -2170,7 +2173,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				} else {
 					// This is a new partial message, so add it with partial
 					// state.
-					askTs = this.allocateAskMessageTimestamp()
+					askTs = this.allocateMessageTimestamp()
 					this.lastMessageTs = askTs
 					await this.addToClineMessages({ ts: askTs, type: "ask", ask: type, text, partial, isProtected })
 					// console.log("Task#ask: current ask promise was ignored (#2)")
@@ -2217,7 +2220,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.askResponse = undefined
 					this.askResponseText = undefined
 					this.askResponseImages = undefined
-					askTs = this.allocateAskMessageTimestamp()
+					askTs = this.allocateMessageTimestamp()
 					this.lastMessageTs = askTs
 					onStart(askTs)
 					await this.addToClineMessages({
@@ -2236,7 +2239,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.askResponse = undefined
 			this.askResponseText = undefined
 			this.askResponseImages = undefined
-			askTs = this.allocateAskMessageTimestamp()
+			askTs = this.allocateMessageTimestamp()
 			this.lastMessageTs = askTs
 			onStart(askTs)
 			await this.addToClineMessages({
@@ -2695,7 +2698,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	public supersedePendingAsk(): void {
-		this.lastMessageTs = Date.now()
+		this.lastMessageTs = this.allocateMessageTimestamp()
 	}
 
 	/**
@@ -3024,7 +3027,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.postPartialMessageUpdate(lastMessage, "say")
 				} else {
 					// This is a new partial message, so add it with partial state.
-					const sayTs = Date.now()
+					const sayTs = this.allocateMessageTimestamp()
 
 					if (!options.isNonInteractive) {
 						this.lastMessageTs = sayTs
@@ -3068,7 +3071,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					})
 				} else {
 					// This is a new and complete message, so add it like normal.
-					const sayTs = Date.now()
+					const sayTs = this.allocateMessageTimestamp()
 
 					if (!options.isNonInteractive) {
 						this.lastMessageTs = sayTs
@@ -3087,7 +3090,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		} else {
 			// This is a new non-partial message, so add it like normal.
-			const sayTs = Date.now()
+			const sayTs = this.allocateMessageTimestamp()
 
 			// A "non-interactive" message is a message is one that the user
 			// does not need to respond to. We don't want these message types

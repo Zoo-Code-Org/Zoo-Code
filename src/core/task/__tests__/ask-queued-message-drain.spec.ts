@@ -149,6 +149,36 @@ describe("Task.ask queued message drain", () => {
 		},
 	)
 
+	it.each([undefined, false, true])(
+		"keeps say rows distinct from a pending approval (partial = %s)",
+		async (partial) => {
+			const task = await createTask()
+			const clock = vi.spyOn(Date, "now").mockReturnValue(100)
+			try {
+				vi.mocked(task["addToClineMessages"]).mockImplementation(async (message) => {
+					task.clineMessages.push(message)
+				})
+				await task.overwriteClineMessages([{ ts: 101, type: "say", say: "text", text: "Restored" }], false)
+				const approval = task.ask("tool", "Approval")
+				void approval.catch(() => undefined)
+				await vi.waitFor(() => expect(task.runState.ask).toMatchObject({ tag: "approval" }))
+				const approvalTs = task.lastMessageTs!
+				clock.mockReturnValue(approvalTs)
+				await task.say("text", "Progress", undefined, partial, undefined, undefined, { isNonInteractive: true })
+				if (partial) {
+					await task.say("text", "Done", undefined, false, undefined, undefined, { isNonInteractive: true })
+				}
+				expect(task.clineMessages.map(({ ts }) => ts)).toEqual([101, 102, 103])
+				expect(task.lastMessageTs).toBe(approvalTs)
+				task["askResponse"] = "yesButtonClicked"
+				await expect(approval).resolves.toMatchObject({ response: "yesButtonClicked" })
+			} finally {
+				task.requestAbort(false)
+				clock.mockRestore()
+			}
+		},
+	)
+
 	it("tracks the pre-turn recovery ask after local completion", async () => {
 		const task = await createTask()
 		task.markStreamStarted()
