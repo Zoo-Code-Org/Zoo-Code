@@ -820,6 +820,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					this.provider.handleModeSwitch(mode, undefined, {
 						expectedCurrentTaskId: openTaskId ?? null,
 						beforeApply,
+						// Another provider would end the session, and the user may be away from the IDE.
+						onlyProvider: providerIdentifiers.zooGateway,
 					}),
 				switchModel: (modelId, openTaskId, beforeApply) => this.switchModel(modelId, openTaskId, beforeApply),
 				getCurrentTask: () => {

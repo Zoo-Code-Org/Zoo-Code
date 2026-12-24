@@ -410,6 +410,41 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect(task["_taskMode"]).toBe("architect")
 		})
 
+		it.each([
+			{ profile: "is on another provider", checked: "openrouter", loaded: "openrouter", activates: false },
+			{
+				profile: "moves to another provider meanwhile",
+				checked: "zooGateway",
+				loaded: "openrouter",
+				activates: true,
+			},
+			{ profile: "is on that provider", checked: "zooGateway", loaded: "zooGateway", activates: true },
+		] as const)(
+			"limited to one provider, switches the mode when its profile $profile",
+			async ({ checked, loaded, activates }) => {
+				provider["initialModeConfigIds"] = Promise.resolve({ architect: "p" })
+				const profile = (key: "openrouter" | "zooGateway") => ({
+					id: "p",
+					name: "own",
+					apiProvider: providerIdentifiers[key],
+				})
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([profile(checked)])
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue(profile(checked))
+				const activateProfile = vi
+					.spyOn(provider.providerSettingsManager, "activateProfile")
+					.mockResolvedValue(profile(loaded))
+				const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
+				await provider.handleModeSwitch("architect", undefined, {
+					expectedCurrentTaskId: null,
+					beforeApply: () => {},
+					onlyProvider: providerIdentifiers.zooGateway,
+				})
+				expect(provider.contextProxy.getValue("mode")).toBe("architect")
+				expect(activateProfile.mock.calls.length > 0).toBe(activates)
+				expect(setProviderSettings).toHaveBeenCalledTimes(loaded === "zooGateway" ? 1 : 0)
+			},
+		)
+
 		it("switches the open instance of a task that was restored while the guarded change waited", async () => {
 			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
 			const before = new Task(options)

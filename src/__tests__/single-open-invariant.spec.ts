@@ -594,6 +594,31 @@ describe("Single-open-task invariant", () => {
 			expect(registry.getAll()).toEqual(changedAtOnce ? [open] : [])
 		})
 
+		it.each([{ apiConfigName: "saved" }, { apiConfigName: "gone" }])(
+			"resumes a task limited to one provider when its profile is $apiConfigName",
+			async ({ apiConfigName }) => {
+				const { provider, registry, schedule } = makeProvider()
+				const saved = { id: "p", name: "saved", apiProvider: providerIdentifiers.zooGateway }
+				const activateProviderProfile = vi.fn(
+					async (_args: unknown, options?: { beforeApply?: (profile?: object) => void }) =>
+						options?.beforeApply?.(saved),
+				)
+				Object.assign(provider, {
+					activateProviderProfile,
+					evictCurrentTask: vi.fn(async () => void registry.remove("open")),
+				})
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([saved])
+				const task = await privateClineProvider.createTaskWithHistoryItem.call(
+					provider,
+					{ ...historyItem, apiConfigName },
+					{ beforeReplace, onlyProvider: providerIdentifiers.zooGateway },
+				)
+				expect(activateProviderProfile).toHaveBeenCalledTimes(apiConfigName === "saved" ? 1 : 0)
+				expect(registry.getAll()).toEqual([task])
+				expect(schedule).toHaveBeenCalledTimes(1)
+			},
+		)
+
 		it.each([{ replaced: true }, { replaced: false }])(
 			"is not disturbed when it opens while the task being restored in place stops (replaced: $replaced)",
 			async ({ replaced }) => {

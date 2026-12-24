@@ -1137,6 +1137,7 @@ describe("ZooRemoteControlBridge", () => {
 		expect(provider.handleModeSwitch).toHaveBeenCalledWith("code", undefined, {
 			expectedCurrentTaskId: "task-1",
 			beforeApply: expect.any(Function),
+			onlyProvider: providerIdentifiers.zooGateway,
 		})
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "r1", status: "acked" })
@@ -1363,6 +1364,7 @@ describe("ZooRemoteControlBridge", () => {
 		expect(provider.handleModeSwitch).toHaveBeenCalledWith("architect", undefined, {
 			expectedCurrentTaskId: "task-1",
 			beforeApply: expect.any(Function),
+			onlyProvider: providerIdentifiers.zooGateway,
 		})
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "f1", status: "acked" })
 		bridge.dispose()

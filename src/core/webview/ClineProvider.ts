@@ -240,6 +240,15 @@ type QueuedChangeGuard = {
 	expectedCurrentTaskId: string | null
 	/** Called once it is the change's turn, right before the first write; throwing stops the change. */
 	beforeApply: () => void
+	/** A mode switch keeps the current profile when the mode's own uses another provider. */
+	onlyProvider?: ProviderSettings["apiProvider"]
+}
+
+class ModeProfileRefusedError extends Error {}
+
+/** Without a required provider every profile passes, and one without a provider is never activated. */
+function isOnProvider(profile: ProviderSettings | undefined, required: ProviderSettings["apiProvider"]): boolean {
+	return !required || !profile?.apiProvider || profile.apiProvider === required
 }
 
 /** `expectedTaskId` undefined accepts any task; null accepts none. */
@@ -1519,7 +1528,7 @@ export class ClineProvider
 		options?: HistoryTaskOptions,
 	): Promise<Task> {
 		const assertProvider = (apiProvider: ProviderSettings["apiProvider"]) => {
-			if (options?.onlyProvider && apiProvider && apiProvider !== options.onlyProvider) {
+			if (!isOnProvider({ apiProvider }, options?.onlyProvider)) {
 				throw new Error(`The task's profile uses ${apiProvider}, so it can only be resumed in the IDE`)
 			}
 		}
@@ -2049,11 +2058,12 @@ export class ClineProvider
 	) {
 		return this.enqueueProviderProfileMutation(async (signal) => {
 			// Read once: a lock lifted during the switch must not activate a profile that was never checked.
-			const keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
+			let keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 			let assertAllowed: ((profile?: ProviderSettings) => void) | undefined
 			if (guard) {
 				const { organizationAllowList } = await this.getState()
 				assertAllowed = (profile) => {
+					if (!isOnProvider(profile, guard.onlyProvider)) throw new ModeProfileRefusedError()
 					// A profile without a provider is never activated.
 					if (profile?.apiProvider && !ProfileValidator.isProfileAllowed(profile, organizationAllowList)) {
 						throw new OrganizationAllowListViolationError(
@@ -2061,7 +2071,11 @@ export class ClineProvider
 						)
 					}
 				}
-				if (!keepProfile) assertAllowed(await this.getModeProfile(newMode))
+				if (!keepProfile) {
+					const profile = await this.getModeProfile(newMode)
+					keepProfile = !isOnProvider(profile, guard.onlyProvider)
+					if (!keepProfile) assertAllowed(profile)
+				}
 				if (signal.aborted) return
 				guard.beforeApply()
 			}
@@ -2185,8 +2199,11 @@ export class ClineProvider
 							signal,
 						)
 					} catch (error) {
-						if (!(error instanceof OrganizationAllowListViolationError)) throw error
-						// The profile was edited to a blocked one after the switch was allowed. The mode is on by
+						const refused =
+							error instanceof OrganizationAllowListViolationError ||
+							error instanceof ModeProfileRefusedError
+						if (!refused) throw error
+						// The profile was edited to one that may not be used after the switch was allowed. The mode is on by
 						// now, and like any mode without a usable profile it goes on with the current one.
 						this.log(`Mode '${newMode}' keeps the current profile: '${profile.name}' is not allowed`)
 					}
