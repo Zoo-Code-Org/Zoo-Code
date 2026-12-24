@@ -51,6 +51,9 @@ function makeInputImageHandle() {
 
 it("allows a Windows path and handle device mismatch for the same image", () => {
 	expect(isSameImageVersion(inputImageStats, { ...inputImageStats, dev: 9n }, "win32")).toBe(true)
+	expect(isSameImageVersion({ ...inputImageStats, ino: 0n }, { ...inputImageStats, dev: 9n, ino: 0n }, "win32")).toBe(
+		false,
+	)
 	expect(isSameImageVersion(inputImageStats, { ...inputImageStats, dev: 9n }, "linux")).toBe(false)
 })
 
@@ -507,6 +510,37 @@ describe("generateImageTool", () => {
 				}
 			},
 		)
+
+		it("rejects a non-regular input image before approval", async () => {
+			const input = path.resolve(mockCline.cwd, "reference.png")
+			vi.mocked(fs.realpath).mockResolvedValue(input)
+			vi.mocked(fs.stat).mockResolvedValue({ ...inputImageStats, isFile: () => false })
+			vi.mocked(pathUtils.isRealPathOutsideWorkspace).mockResolvedValue(false)
+			const generateImage = vi.fn<OpenRouterHandler["generateImage"]>()
+			vi.mocked(OpenRouterHandler).mockImplementation(function (this: OpenRouterHandler) {
+				this.generateImage = generateImage
+				return this
+			})
+
+			await generateImageTool.execute(
+				{ prompt: "Resize", path: "result.png", image: "reference.png" },
+				mockCline as Task,
+				{
+					askApproval: mockAskApproval,
+					handleError: mockHandleError,
+					pushToolResult: mockPushToolResult,
+					toolCallId: "test-tool-call-id",
+				},
+			)
+
+			expect(mockAskApproval).not.toHaveBeenCalled()
+			expect(fs.open).not.toHaveBeenCalled()
+			expect(generateImage).not.toHaveBeenCalled()
+			expect(mockHandleError).toHaveBeenCalledWith(
+				"resolving input image",
+				expect.objectContaining({ message: expect.stringContaining("regular file") }),
+			)
+		})
 
 		it.each(["opened file during read", "path before upload"] as const)(
 			"rejects a changed input image at %s",
