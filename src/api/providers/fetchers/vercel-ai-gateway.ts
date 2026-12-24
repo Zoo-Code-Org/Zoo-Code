@@ -71,6 +71,12 @@ export async function getVercelAiGatewayModels(
 	_options?: ApiHandlerOptions,
 	opts?: { signal?: AbortSignal },
 ): Promise<Record<string, ModelInfo>> {
+	// Mocked e2e sets this flag so no fetch reaches the real endpoint; the
+	// static defaults its callers already apply are the fallback (issue #2044).
+	if (process.env.E2E_MOCK_MODEL_LIST_FALLBACK === "true") {
+		return {}
+	}
+
 	const models: Record<string, ModelInfo> = {}
 	const baseURL = "https://ai-gateway.vercel.sh/v1"
 
