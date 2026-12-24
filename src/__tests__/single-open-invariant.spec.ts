@@ -527,9 +527,11 @@ describe("Single-open-task invariant", () => {
 				const { provider, registry, newer } = makeProvider()
 				const saved = { id: "p", name: "saved", apiProvider: providerIdentifiers.anthropic } as const
 				let activating = false
-				let storedName = "kept"
+				// The context has no name until a profile is activated; the store calls that one "default".
+				const contextName = step === "listConfig" ? "kept" : undefined
+				let storedName = contextName ?? "default"
 				const contextProxy = {
-					getValue: vi.fn((key: string) => (key === "currentApiConfigName" ? "kept" : undefined)),
+					getValue: vi.fn((key: string) => (key === "currentApiConfigName" ? contextName : undefined)),
 					setValue: vi.fn().mockResolvedValue(undefined),
 					setProviderSettings: vi.fn().mockResolvedValue(undefined),
 				}
@@ -559,7 +561,7 @@ describe("Single-open-task invariant", () => {
 				expect(registry.getAll()).toEqual([newer])
 				expect(contextProxy.setValue).not.toHaveBeenCalled()
 				expect(contextProxy.setProviderSettings).not.toHaveBeenCalled()
-				expect(storedName).toBe("kept")
+				expect(storedName).toBe(contextName ?? "default")
 			},
 		)
 

@@ -2035,8 +2035,10 @@ export class ClineProvider
 			// Read once: a lock lifted during the switch must not activate a profile that was never checked.
 			const keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 			let assertAllowed: ((profile?: ProviderSettings) => void) | undefined
+			let previousMode: Mode | undefined
 			if (guard) {
-				const { organizationAllowList } = await this.getState()
+				const { organizationAllowList, mode } = await this.getState()
+				previousMode = mode
 				assertAllowed = (profile) => {
 					// A profile without a provider is never activated.
 					if (profile?.apiProvider && !ProfileValidator.isProfileAllowed(profile, organizationAllowList)) {
@@ -2051,15 +2053,35 @@ export class ClineProvider
 			}
 			// The guard accepts the open task by its ID, and the task can have been restored as a new instance since.
 			const task = guard ? this.getCurrentTask() : targetTask
-			return this.handleModeSwitchUnlocked(
-				newMode,
-				task,
-				keepProfile,
-				signal,
-				guard?.expectedCurrentTaskId,
-				assertAllowed,
-			)
+			try {
+				await this.handleModeSwitchUnlocked(
+					newMode,
+					task,
+					keepProfile,
+					signal,
+					guard?.expectedCurrentTaskId,
+					assertAllowed,
+				)
+			} catch (error) {
+				// The mode is saved before its profile is loaded. A task opened since then keeps the mode it started in.
+				const undo = error instanceof OrganizationAllowListViolationError && this.getCurrentTask() === task
+				if (undo && previousMode && !signal.aborted) {
+					await this.handleModeSwitchUnlocked(previousMode, task, true, signal)
+				}
+				throw error
+			}
 		})
+	}
+
+	/** The provider that reopening the task from history would switch to, or undefined when it keeps the current one. */
+	public async getHistoryTaskProvider({ apiConfigName, mode }: HistoryItem) {
+		if (apiConfigName) {
+			const profiles = await this.providerSettingsManager.listConfig()
+			return profiles.find(({ name }) => name === apiConfigName)?.apiProvider
+		}
+		if (!mode || this.context.workspaceState.get("lockApiConfigAcrossModes", false)) return undefined
+		const modeExists = getModeBySlug(mode, await this.customModesManager.getCustomModes()) !== undefined
+		return (await this.getModeProfile(modeExists ? mode : defaultModeSlug))?.apiProvider
 	}
 
 	/** The mode's own profile, which a switch to the mode activates. */
@@ -2568,12 +2590,10 @@ export class ClineProvider
 				options?.beforeApply?.(providerSettings)
 			} catch (error) {
 				// The profile store already names the refused profile, and an export would carry that name.
-				const kept = this.contextProxy.getValue("currentApiConfigName")
-				if (kept) {
-					await this.providerSettingsManager.activateProfile({ name: kept }).catch((restoreError) => {
-						this.log(`Failed to keep profile '${kept}' active: ${restoreError}`)
-					})
-				}
+				const kept = this.contextProxy.getValue("currentApiConfigName") ?? "default"
+				await this.providerSettingsManager.activateProfile({ name: kept }).catch((restoreError) => {
+					this.log(`Failed to keep profile '${kept}' active: ${restoreError}`)
+				})
 				throw error
 			}
 			// See `upsertProviderProfile` for a description of what this is doing.

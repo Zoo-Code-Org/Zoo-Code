@@ -8,6 +8,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
 import type { Task } from "../../task/Task"
 import { ContextProxy } from "../../config/ContextProxy"
+import { defaultModeSlug, getModeBySlug } from "../../../shared/modes"
 import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
@@ -622,6 +623,43 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 					beforeApply: expect.any(Function),
 				},
 			)
+		})
+
+		it.each([
+			{ name: "its own profile", item: { apiConfigName: "own", mode: "code" }, uses: "own" },
+			{ name: "a deleted profile", item: { apiConfigName: "gone", mode: "code" }, uses: undefined },
+			{ name: "its mode's profile", item: { mode: "architect" }, uses: "mode" },
+			{ name: "a deleted mode, so the default mode's", item: { mode: "gone" }, uses: "default" },
+			{
+				name: "its mode's profile while profiles are locked",
+				item: { mode: "architect" },
+				locked: true,
+				uses: undefined,
+			},
+			{ name: "no mode or profile", item: {}, uses: undefined },
+		])("names the provider that reopening a task switches to: $name", async ({ item, locked, uses }) => {
+			const apiProviders = {
+				own: providerIdentifiers.openrouter,
+				mode: providerIdentifiers.anthropic,
+				default: providerIdentifiers.zooGateway,
+			}
+			const profiles = Object.entries(apiProviders).map(([name, apiProvider]) => ({
+				id: name,
+				name,
+				apiProvider,
+			}))
+			provider["initialModeConfigIds"] = Promise.resolve({ architect: "mode", [defaultModeSlug]: "default" })
+			vi.spyOn(provider.context.workspaceState, "get").mockImplementation((key) =>
+				key === "lockApiConfigAcrossModes" ? Boolean(locked) : undefined,
+			)
+			vi.spyOn(provider.customModesManager, "getCustomModes").mockResolvedValue([])
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue(profiles)
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) =>
+				profiles.find(({ name }) => "name" in params && name === params.name)!,
+			)
+			if (item.mode === "gone") vi.mocked(getModeBySlug).mockReturnValueOnce(undefined)
+			const result = await provider.getHistoryTaskProvider(item as unknown as HistoryItem)
+			expect(result).toBe(uses && apiProviders[uses as keyof typeof apiProviders])
 		})
 
 		it("should not restore an empty task apiConfigName profile from history", async () => {

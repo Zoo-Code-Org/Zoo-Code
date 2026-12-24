@@ -386,7 +386,10 @@ describe("ClineProvider - Sticky Mode", () => {
 			provider["initialModeConfigIds"] = Promise.resolve({ architect: "p" })
 			const allowed = { id: "p", name: "edited", apiProvider: providerIdentifiers.anthropic }
 			const blocked = { ...allowed, apiProvider: providerIdentifiers.openrouter }
+			const task = new Task({ provider, apiConfiguration: { apiProvider: providerIdentifiers.anthropic } })
+			await provider.addClineToStack(task)
 			vi.spyOn(provider, "getState").mockResolvedValue({
+				mode: "code",
 				organizationAllowList: {
 					allowAll: false,
 					providers: { [providerIdentifiers.anthropic]: { allowAll: true } },
@@ -396,13 +399,17 @@ describe("ClineProvider - Sticky Mode", () => {
 			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue(allowed)
 			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue(blocked)
 			const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
+			const setValue = vi.spyOn(provider.contextProxy, "setValue")
 			await expect(
 				provider.handleModeSwitch("architect", undefined, {
-					expectedCurrentTaskId: null,
+					expectedCurrentTaskId: task.taskId,
 					beforeApply: () => {},
 				}),
 			).rejects.toBeInstanceOf(OrganizationAllowListViolationError)
 			expect(setProviderSettings).not.toHaveBeenCalled()
+			expect(setValue).toHaveBeenCalledWith("mode", "architect")
+			expect(provider.contextProxy.getValue("mode")).toBe("code")
+			expect(task["_taskMode"]).toBe("code")
 		})
 
 		it("switches the open instance of a task that was restored while the guarded change waited", async () => {
