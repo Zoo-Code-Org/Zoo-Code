@@ -132,6 +132,11 @@ export const getAnthropicReasoning = ({
 }: GetModelReasoningOptions): AnthropicReasoningParams | undefined =>
 	shouldUseReasoningBudget({ model, settings }) ? { type: "enabled", budget_tokens: reasoningBudget! } : undefined
 
+export const THINKING_BINDING_CONTROLS_BETA = "thinking-binding-controls-2026-08-01"
+
+export const usesThinkingBindingControls = (modelId?: string): boolean =>
+	modelId === "claude-fable-5-2" || modelId === "claude-mythos-5-2"
+
 export const getAnthropicProviderReasoning = ({
 	modelId,
 	model,
@@ -146,7 +151,7 @@ export const getAnthropicProviderReasoning = ({
 	// input_transformations) instead of failing the request. Adaptive thinking
 	// is always on for these models, so the reasoning toggle only controls
 	// whether thinking text is displayed (display: "summarized").
-	if (modelId === "claude-fable-5-2" || modelId === "claude-mythos-5-2") {
+	if (usesThinkingBindingControls(modelId)) {
 		return {
 			type: "adaptive",
 			...(settings.enableReasoningEffort ? { display: "summarized" as const } : {}),
