@@ -43,6 +43,7 @@ import {
 	type OpenAiRequestOptions,
 } from "./utils/abort-signal"
 import { handleOpenAIError } from "./utils/error-handler"
+import { createRequestDeadlineFetchOptions } from "./utils/request-deadlines"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 
 export class LmStudioHandler extends BaseProvider implements SingleCompletionHandler {
@@ -61,6 +62,10 @@ export class LmStudioHandler extends BaseProvider implements SingleCompletionHan
 			baseURL: normalizeLMStudioBaseUrl(this.options.lmStudioBaseUrl) + "/v1",
 			apiKey: apiKey,
 			timeout: this.timeoutMs,
+			...createRequestDeadlineFetchOptions(
+				this.timeoutMs,
+				this.options.lmStudioBaseUrl || "http://localhost:1234",
+			),
 		})
 	}
 

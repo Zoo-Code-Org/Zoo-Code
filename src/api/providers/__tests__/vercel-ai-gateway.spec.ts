@@ -193,6 +193,8 @@ describe("VercelAiGatewayHandler", () => {
 				"User-Agent": expect.stringContaining("ZooCode/"),
 			}),
 			timeout: expect.any(Number),
+			fetch: expect.any(Function),
+			fetchOptions: { dispatcher: expect.anything() },
 		})
 	})
 

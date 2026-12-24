@@ -11,7 +11,15 @@ vi.mock("@roo-code/telemetry", () => ({
 
 const modelId = "openai/gpt-4.1-nano"
 const recordedStream = readFileSync(new URL("./fixtures/openrouter/gpt-4.1-nano.sse", import.meta.url), "utf8")
-const mockFetch = vi.fn<typeof fetch>()
+const { mockFetch } = vi.hoisted(() => ({ mockFetch: vi.fn<typeof fetch>() }))
+
+// The deadline transport hands the SDK the bundled undici fetch, so the
+// SDK never reads the global fetch stub. Alias the undici fetch export
+// to the same double; Agent classes stay real (PR 2690 review round).
+vi.mock("undici", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("undici")>()
+	return { ...actual, fetch: mockFetch }
+})
 
 async function replay(body: string) {
 	mockFetch.mockResolvedValueOnce(sseResponse(body))

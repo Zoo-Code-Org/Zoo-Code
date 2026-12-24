@@ -28,6 +28,7 @@ import type {
 	ModelCacheScope,
 } from "../index"
 import { handleOpenAIError } from "./utils/error-handler"
+import { createRequestDeadlineFetchOptions } from "./utils/request-deadlines"
 import { applyRouterToolPreferences } from "./utils/router-tool-preferences"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 
@@ -76,6 +77,7 @@ export class UnboundHandler extends BaseProvider implements SingleCompletionHand
 				"X-Unbound-Metadata": JSON.stringify({ labels: [{ key: "app", value: "zoo-code" }] }),
 			},
 			timeout: this.timeoutMs,
+			...createRequestDeadlineFetchOptions(this.timeoutMs, "https://api.getunbound.ai/v1"),
 		})
 	}
 

@@ -22,6 +22,7 @@ import type { ApiHandlerOptions } from "../../shared/api"
 
 import { ApiStream, ApiStreamUsageChunk } from "../transform/stream"
 import { getModelParams } from "../transform/model-params"
+import { createRequestDeadlineFetchOptions } from "./utils/request-deadlines"
 
 import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
@@ -553,6 +554,7 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 						baseURL: CODEX_API_BASE_URL,
 						defaultHeaders: codexHeaders,
 						timeout: this.timeoutMs,
+						...createRequestDeadlineFetchOptions(this.timeoutMs, CODEX_API_BASE_URL),
 					})
 
 				const stream = (await (client as any).responses.create(requestBody, {

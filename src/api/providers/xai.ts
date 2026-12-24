@@ -23,6 +23,7 @@ import {
 } from "./utils/abort-signal"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { handleOpenAIError } from "./utils/error-handler"
+import { createRequestDeadlineFetchOptions } from "./utils/request-deadlines"
 import { isMcpTool } from "../../utils/mcp-name"
 
 const XAI_DEFAULT_TEMPERATURE = 0
@@ -49,6 +50,7 @@ export class XAIHandler extends BaseProvider implements SingleCompletionHandler 
 			apiKey: apiKey,
 			defaultHeaders: DEFAULT_HEADERS,
 			timeout: this.timeoutMs,
+			...createRequestDeadlineFetchOptions(this.timeoutMs, "https://api.x.ai/v1"),
 		})
 	}
 
