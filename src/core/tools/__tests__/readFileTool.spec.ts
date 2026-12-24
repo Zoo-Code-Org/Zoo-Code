@@ -763,6 +763,30 @@ describe("ReadFileTool", () => {
 				}
 			},
 		)
+
+		it.each([true, false])(
+			"reports image-only feedback from an approved native read (image support: %s)",
+			async (supportsImages) => {
+				const mockTask = createMockTask({ supportsImages })
+				const callbacks = createMockCallbacks()
+				const image = "data:image/png;base64,cGhvdG8="
+				mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: "", images: [image] })
+				// This test double supplies the public Task fields used by readFileTool.execute.
+				const task = mockTask as unknown as Task
+
+				await readFileTool.execute({ path: "safe.ts" }, task, callbacks)
+
+				expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "", [image])
+				expect(mockTask.didRejectTool).toBe(false)
+				if (supportsImages) {
+					expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+						expect.arrayContaining([expect.objectContaining({ type: "image" })]),
+					)
+				} else {
+					expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("cannot view images"))
+				}
+			},
+		)
 	})
 
 	describe("output structure", () => {
@@ -928,93 +952,6 @@ describe("ReadFileTool", () => {
 			expect(mockedFsReadFile.mock.calls.map(([target]) => target)).toEqual(
 				targets.map(({ absolutePath }) => absolutePath),
 			)
-		})
-
-		describe("batch approval denial", () => {
-			const requestBatchApproval = async (answer: {
-				response: string
-				text?: string
-				approvedIndexes?: number[]
-				files?: string[]
-			}) => {
-				const mockTask = createMockTask()
-				const context = { toolCallId: "batch-call", didReject: false }
-				mockTask.activeToolContexts.set("batch-call", context)
-				mockTask.ask.mockImplementation(async (_type: string, message: string) => {
-					if (!answer.approvedIndexes) return { response: answer.response, text: answer.text }
-					const { batchFiles } = JSON.parse(message) as { batchFiles: { key: string }[] }
-					const permissions = Object.fromEntries(
-						batchFiles.map((file, index) => [file.key, answer.approvedIndexes!.includes(index)]),
-					)
-					return { response: answer.response, text: JSON.stringify(permissions) }
-				})
-				const updateFileResult = vi.fn()
-				const filesToApprove = (answer.files ?? ["file1.ts", "file2.ts"]).map((path) => ({
-					path,
-					status: "pending" as const,
-					entry: { path },
-				}))
-
-				await readFileTool["requestApproval"](mockTask as never, "batch-call", filesToApprove, updateFileResult)
-
-				return { mockTask, context, updateFileResult }
-			}
-
-			it.each([
-				["the user clicks no", { response: "noButtonClicked" }],
-				["individual permissions deny every file", { response: "messageResponse", text: "{}" }],
-				["individual permissions are not valid JSON", { response: "messageResponse", text: "not json" }],
-			])("marks the tool call rejected and denies both files when %s", async (_name, askResult) => {
-				const { mockTask, context, updateFileResult } = await requestBatchApproval(askResult)
-
-				expect(mockTask.didRejectTool).toBe(true)
-				expect(context.didReject).toBe(true)
-				expect(updateFileResult).toHaveBeenCalledWith("file1.ts", expect.objectContaining({ status: "denied" }))
-				expect(updateFileResult).toHaveBeenCalledWith("file2.ts", expect.objectContaining({ status: "denied" }))
-			})
-
-			it("marks the tool call rejected when individual permissions approve one file and deny the other", async () => {
-				const { mockTask, context, updateFileResult } = await requestBatchApproval({
-					response: "messageResponse",
-					approvedIndexes: [0],
-				})
-
-				expect(mockTask.didRejectTool).toBe(true)
-				expect(context.didReject).toBe(true)
-				expect(updateFileResult).toHaveBeenCalledWith("file1.ts", { status: "approved" })
-				expect(updateFileResult).toHaveBeenCalledWith("file2.ts", expect.objectContaining({ status: "denied" }))
-			})
-
-			it("asks once with a target for every file in the batch", async () => {
-				useTaskCwdAsWorkspace()
-				const { mockTask } = await requestBatchApproval({
-					response: "yesButtonClicked",
-					files: ["file1.ts", "../outside.ts"],
-				})
-
-				expect(mockTask.ask).toHaveBeenCalledTimes(1)
-				const [, message] = mockTask.ask.mock.calls[0]
-				const { batchFiles } = JSON.parse(message) as { batchFiles: { isOutsideWorkspace: boolean }[] }
-				expect(batchFiles.map((file) => file.isOutsideWorkspace)).toEqual([false, true])
-				expect(mockTask.ask).toHaveBeenCalledWith("tool", message, false, undefined, undefined, {
-					fileTargets: [
-						{ absolutePath: path.resolve("/test/workspace", "file1.ts"), isOutsideWorkspace: false },
-						{ absolutePath: path.resolve("/test/outside.ts"), isOutsideWorkspace: true },
-					],
-				})
-			})
-
-			it("leaves the tool call unrejected when individual permissions approve every file", async () => {
-				const { mockTask, context, updateFileResult } = await requestBatchApproval({
-					response: "messageResponse",
-					approvedIndexes: [0, 1],
-				})
-
-				expect(mockTask.didRejectTool).toBe(false)
-				expect(context.didReject).toBe(false)
-				expect(updateFileResult).toHaveBeenCalledWith("file1.ts", { status: "approved" })
-				expect(updateFileResult).toHaveBeenCalledWith("file2.ts", { status: "approved" })
-			})
 		})
 
 		it("should block rooignore-protected files in legacy format", async () => {
@@ -1197,6 +1134,24 @@ describe("ReadFileTool", () => {
 				} else {
 					expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("cannot view images"))
 				}
+			},
+		)
+
+		it.each([true, false])(
+			"records image-only feedback from an approved legacy read (image support: %s)",
+			async (supportsImages) => {
+				const mockTask = createMockTask({ supportsImages })
+				const callbacks = createMockCallbacks()
+				const image = "data:image/png;base64,cGhvdG8="
+				mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: "", images: [image] })
+				// This test double supplies the public Task fields used by readFileTool.execute.
+				const task = mockTask as unknown as Task
+
+				await readFileTool.execute({ files: [{ path: "safe.ts" }], _legacyFormat: true }, task, callbacks)
+
+				expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "", [image])
+				expect(mockTask.didRejectTool).toBe(false)
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("safe.ts"))
 			},
 		)
 

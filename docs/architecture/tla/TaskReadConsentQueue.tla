@@ -7,6 +7,7 @@
 \* Cost: safe 24 states; direct-approval fault 12; retained-queue fault 24.
 \* Findings: #3027, 2 added; prompt identity is a gap.
 \* Image-only tool results are a gap here; ReadFileFeedback models that sink.
+\* Native read_file has one path; legacy files[] makes separate asks.
 \* TLC 2.19 direct: safe passes; both fault variants violate an invariant.
 
 CONSTANTS ApproveReadFromQueue, RetainQueueAfterRead

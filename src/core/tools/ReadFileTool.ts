@@ -142,30 +142,20 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		}
 
 		try {
-			// Phase 1: Validate and filter files for approval
-			const filesToApprove: FileResult[] = []
-
-			for (const fileResult of fileResults) {
-				const relPath = fileResult.path
-
-				// RooIgnore validation
-				const accessAllowed = task.rooIgnoreController?.validateAccess(relPath)
-				if (!accessAllowed) {
-					await task.say("rooignore_error", relPath)
-					const errorMsg = formatResponse.rooIgnoreError(relPath)
-					updateFileResult(relPath, {
-						status: "blocked",
-						error: errorMsg,
-						nativeContent: `File: ${relPath}\nError: ${errorMsg}`,
-					})
-					continue
-				}
-
-				filesToApprove.push(fileResult)
+			// Phase 1: Validate the one native file before asking for approval.
+			const accessAllowed = task.rooIgnoreController?.validateAccess(filePath)
+			if (!accessAllowed) {
+				await task.say("rooignore_error", filePath)
+				const errorMsg = formatResponse.rooIgnoreError(filePath)
+				updateFileResult(filePath, {
+					status: "blocked",
+					error: errorMsg,
+					nativeContent: `File: ${filePath}\nError: ${errorMsg}`,
+				})
+			} else {
+				// Phase 2: Request user approval for this file.
+				await this.requestApproval(task, toolCallId, fileResults[0], updateFileResult)
 			}
-
-			// Phase 2: Request user approval
-			await this.requestApproval(task, toolCallId, filesToApprove, updateFileResult)
 
 			// Phase 3: Process approved files
 			const imageMemoryTracker = new ImageMemoryTracker()
@@ -429,112 +419,39 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 	private async requestApproval(
 		task: Task,
 		toolCallId: string,
-		filesToApprove: FileResult[],
+		fileResult: FileResult,
 		updateFileResult: (path: string, updates: Partial<FileResult>) => void,
 	): Promise<void> {
-		if (filesToApprove.length === 0) return
+		const relPath = fileResult.path
+		const fileTarget = resolveApprovalFileTarget(task.cwd, relPath)
+		const lineSnippet = this.getLineSnippet(fileResult.entry!)
+		const startLine = this.getStartLine(fileResult.entry!)
 
-		if (filesToApprove.length > 1) {
-			// Batch approval
-			const fileTargets = filesToApprove.map((fileResult) => resolveApprovalFileTarget(task.cwd, fileResult.path))
-			const batchFiles = filesToApprove.map((fileResult, index) => {
-				const { absolutePath, isOutsideWorkspace } = fileTargets[index]
-				const readablePath = getReadablePath(task.cwd, fileResult.path)
+		const completeMessage = JSON.stringify({
+			tool: "readFile",
+			path: getReadablePath(task.cwd, relPath),
+			isOutsideWorkspace: fileTarget.isOutsideWorkspace,
+			content: fileTarget.absolutePath,
+			reason: lineSnippet,
+			startLine,
+		} satisfies ClineSayTool)
 
-				const lineSnippet = this.getLineSnippet(fileResult.entry!)
-				const key = `${readablePath}${lineSnippet ? ` (${lineSnippet})` : ""}`
+		const { response, text, images } = await task.ask("tool", completeMessage, false, undefined, undefined, {
+			fileTargets: [fileTarget],
+		})
 
-				return { path: readablePath, lineSnippet, isOutsideWorkspace, key, content: absolutePath }
+		if (response !== "yesButtonClicked") {
+			if (text || images?.length) await task.say("user_feedback", text ?? "", images)
+			markToolRejected(task, toolCallId)
+			updateFileResult(relPath, {
+				status: "denied",
+				nativeContent: `File: ${relPath}\nStatus: Denied by user`,
+				feedbackText: text,
+				feedbackImages: images,
 			})
-
-			const completeMessage = JSON.stringify({ tool: "readFile", batchFiles } satisfies ClineSayTool)
-			const { response, text, images } = await task.ask("tool", completeMessage, false, undefined, undefined, {
-				fileTargets,
-			})
-
-			if (response === "yesButtonClicked") {
-				if (text || images?.length) await task.say("user_feedback", text ?? "", images)
-				filesToApprove.forEach((fr) => {
-					updateFileResult(fr.path, { status: "approved", feedbackText: text, feedbackImages: images })
-				})
-			} else if (response === "noButtonClicked") {
-				if (text || images?.length) await task.say("user_feedback", text ?? "", images)
-				markToolRejected(task, toolCallId)
-				filesToApprove.forEach((fr) => {
-					updateFileResult(fr.path, {
-						status: "denied",
-						nativeContent: `File: ${fr.path}\nStatus: Denied by user`,
-						feedbackText: text,
-						feedbackImages: images,
-					})
-				})
-			} else {
-				// Individual permissions
-				try {
-					const individualPermissions = JSON.parse(text || "{}")
-					let hasAnyDenial = false
-
-					batchFiles.forEach((batchFile, index) => {
-						const fileResult = filesToApprove[index]
-						const approved = individualPermissions[batchFile.key] === true
-
-						if (approved) {
-							updateFileResult(fileResult.path, { status: "approved" })
-						} else {
-							hasAnyDenial = true
-							updateFileResult(fileResult.path, {
-								status: "denied",
-								nativeContent: `File: ${fileResult.path}\nStatus: Denied by user`,
-							})
-						}
-					})
-
-					if (hasAnyDenial) markToolRejected(task, toolCallId)
-				} catch {
-					markToolRejected(task, toolCallId)
-					filesToApprove.forEach((fr) => {
-						updateFileResult(fr.path, {
-							status: "denied",
-							nativeContent: `File: ${fr.path}\nStatus: Denied by user`,
-						})
-					})
-				}
-			}
 		} else {
-			// Single file approval
-			const fileResult = filesToApprove[0]
-			const relPath = fileResult.path
-			const fileTarget = resolveApprovalFileTarget(task.cwd, relPath)
-			const lineSnippet = this.getLineSnippet(fileResult.entry!)
-
-			const startLine = this.getStartLine(fileResult.entry!)
-
-			const completeMessage = JSON.stringify({
-				tool: "readFile",
-				path: getReadablePath(task.cwd, relPath),
-				isOutsideWorkspace: fileTarget.isOutsideWorkspace,
-				content: fileTarget.absolutePath,
-				reason: lineSnippet,
-				startLine,
-			} satisfies ClineSayTool)
-
-			const { response, text, images } = await task.ask("tool", completeMessage, false, undefined, undefined, {
-				fileTargets: [fileTarget],
-			})
-
-			if (response !== "yesButtonClicked") {
-				if (text || images?.length) await task.say("user_feedback", text ?? "", images)
-				markToolRejected(task, toolCallId)
-				updateFileResult(relPath, {
-					status: "denied",
-					nativeContent: `File: ${relPath}\nStatus: Denied by user`,
-					feedbackText: text,
-					feedbackImages: images,
-				})
-			} else {
-				if (text || images?.length) await task.say("user_feedback", text ?? "", images)
-				updateFileResult(relPath, { status: "approved", feedbackText: text, feedbackImages: images })
-			}
+			if (text || images?.length) await task.say("user_feedback", text ?? "", images)
+			updateFileResult(relPath, { status: "approved", feedbackText: text, feedbackImages: images })
 		}
 	}
 
