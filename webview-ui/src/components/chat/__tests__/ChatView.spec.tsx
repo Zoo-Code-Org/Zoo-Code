@@ -458,6 +458,36 @@ it.each([
 describe("ChatView - Tool Batching Tests", () => {
 	beforeEach(() => vi.clearAllMocks())
 
+	it("shows a completed list result in the original approval row", async () => {
+		renderChatView()
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: 1, text: "Initial task" },
+				{
+					type: "ask",
+					ask: "tool",
+					ts: 2,
+					text: JSON.stringify({ tool: "listFilesRecursive", path: "src" }),
+				},
+				{
+					type: "say",
+					say: "tool",
+					ts: 3,
+					text: JSON.stringify({ tool: "listFilesRecursive", path: "src", content: "index.ts" }),
+				},
+			],
+		})
+
+		await waitFor(() => {
+			const rows = mockVirtuosoState.lastData.filter(
+				(message) => message.ask === "tool" || message.say === "tool",
+			)
+			expect(rows).toHaveLength(1)
+			expect(rows[0]).toMatchObject({ type: "say", say: "tool", ts: 2, isAnswered: true })
+			expect(JSON.parse(rows[0].text ?? "{}").content).toBe("index.ts")
+		})
+	})
+
 	it("keeps separate list approval paths after a rejected request", async () => {
 		renderChatView()
 		mockPostMessage({
