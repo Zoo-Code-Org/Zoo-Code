@@ -25,7 +25,7 @@ function getDcgEnvironment(): NodeJS.ProcessEnv {
 
 export function runDcg(binaryPath: string, command: string, cwd: string): Promise<DcgDecision> {
 	return new Promise((resolve, reject) => {
-		const child = spawn(binaryPath, ["test", "--format", "json", "--no-color", command], {
+		const child = spawn(binaryPath, ["test", "--format", "json", "--no-color", "--agent", "zoo", command], {
 			cwd,
 			shell: false,
 			stdio: ["ignore", "pipe", "pipe"],
