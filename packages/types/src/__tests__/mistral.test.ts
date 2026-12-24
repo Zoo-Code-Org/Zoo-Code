@@ -18,15 +18,11 @@ describe("mistral registry cache pricing", () => {
 		expect(info.cacheReadsPrice).toBeCloseTo((info.inputPrice as number) * 0.1, 10)
 	})
 
-	it.each(mistral5Entries)("%s bills cache reads at the published preview rate", (id, info) => {
-		expect(id).toBeTruthy()
-		expect(info.inputPrice).toBeGreaterThan(0)
-		expect(info.cacheReadsPrice).toBeDefined()
-		// The Mistral 5 preview publishes cached-input rates that are not the
-		// legacy 10% of the input price: $0.025/M for Flash and $0.0125/M for
-		// Nano (https://mistral.ai/news/mistral-5).
-		expect(info.cacheReadsPrice).toBeLessThan((info.inputPrice as number) * 0.2)
-		expect(info.cacheReadsPrice).toBeGreaterThan(0)
+	it.each([
+		["mistral-5-flash", 0.21, 0.6, 0.025],
+		["mistral-5-nano", 0.105, 0.3, 0.0125],
+	] as const)("%s uses the published preview prices", (id, inputPrice, outputPrice, cacheReadsPrice) => {
+		expect(mistralModels[id]).toMatchObject({ inputPrice, outputPrice, cacheReadsPrice })
 	})
 
 	it.each(mistral5Entries)("%s exposes the documented Mistral 5 limits", (id, info) => {
