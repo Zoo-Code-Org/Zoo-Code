@@ -2,7 +2,8 @@
 \* Expect a stopped command to complete after bounded cleanup even when output stays open.
 \* Cost: one command, one lookup, and one termination deadline.
 \* TLC checked 14 distinct states. Both fault configurations violated the intended invariant.
-\* The model found no additional defect. A controlled stream test checks the deadline.
+\* PR #2734 review 6452963976: guard live ownership and signal before the lookup completes.
+\* Host PID reuse and exit messages need process-handle and callback tests.
 ---- MODULE ExecaAbortCompletion ----
 CONSTANT CanFinishAbort(_, _)
 VARIABLES aborted, outputEnded, lookupDone, deadline, done

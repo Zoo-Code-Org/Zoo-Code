@@ -168,10 +168,22 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		const shellPid = subprocess.pid
 		if (!shellPid || shellPid <= 1 || shellPid === process.pid) return
 
+		// Output pipes can remain active after the shell exits. Its numeric PID
+		// is no longer a safe root for a new process query in that case.
+		if (subprocess.exitCode != null || subprocess.signalCode != null) return
+
+		const snapshot = getChildProcesses(shellPid)
+		// Signal the owned handle immediately. Never wait on CIM or ps to stop the shell.
 		try {
-			// Snapshot descendants while the shell still owns them, including Unix
-			// children that moved into a different process group.
-			const children = await getChildProcesses(shellPid)
+			subprocess.kill("SIGKILL")
+		} catch (error) {
+			if (getErrorCode(error) !== "ESRCH") {
+				console.warn("[ExecaTerminalProcess#abort] Failed to kill subprocess:", error)
+			}
+		}
+
+		try {
+			const children = await snapshot
 			for (const { pid } of children.reverse()) {
 				if (pid === process.pid || pid === shellPid) continue
 				try {
@@ -184,14 +196,6 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			}
 		} catch (error) {
 			console.warn(`[ExecaTerminalProcess#abort] Failed to get process tree for PID ${shellPid}:`, error)
-		} finally {
-			try {
-				subprocess.kill("SIGKILL")
-			} catch (error) {
-				if (getErrorCode(error) !== "ESRCH") {
-					console.warn("[ExecaTerminalProcess#abort] Failed to kill subprocess:", error)
-				}
-			}
 		}
 	}
 

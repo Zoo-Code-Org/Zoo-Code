@@ -5,6 +5,9 @@ const streamControl = vi.hoisted(() => ({
 	wait: undefined as Promise<void> | undefined,
 	result: undefined as Promise<void> | undefined,
 	pid: 12345,
+	exitCode: null as number | null,
+	signalCode: null as NodeJS.Signals | null,
+	iteratorError: undefined as Error | undefined,
 	kill: vi.fn(),
 	destroyAll: vi.fn(),
 	destroyStdout: vi.fn(),
@@ -15,10 +18,17 @@ vitest.mock("execa", () => {
 	const execa = vitest.fn(function (_options: Record<string, unknown>) {
 		return (_template: TemplateStringsArray, ..._args: unknown[]) => ({
 			pid: streamControl.pid,
+			get exitCode() {
+				return streamControl.exitCode
+			},
+			get signalCode() {
+				return streamControl.signalCode
+			},
 			iterable: (_opts: Record<string, unknown>) =>
 				(async function* () {
 					yield "test output\n"
 					await streamControl.wait
+					if (streamControl.iteratorError) throw streamControl.iteratorError
 				})(),
 			kill: streamControl.kill,
 			then: streamControl.result?.then.bind(streamControl.result),
@@ -34,7 +44,7 @@ vitest.mock("../../../utils/processTree", () => ({
 	getChildProcesses: vitest.fn().mockResolvedValue([]),
 }))
 
-import { execa } from "execa"
+import { execa, ExecaError } from "execa"
 import { ExecaTerminalProcess } from "../ExecaTerminalProcess"
 import * as shellUtils from "../../../utils/shell"
 import { BaseTerminal } from "../BaseTerminal"
@@ -52,6 +62,9 @@ describe("ExecaTerminalProcess", () => {
 	beforeEach(() => {
 		streamControl.wait = undefined
 		streamControl.result = undefined
+		streamControl.exitCode = null
+		streamControl.signalCode = null
+		streamControl.iteratorError = undefined
 		streamControl.pid = mockPid
 		originalEnv = { ...process.env }
 		BaseTerminal.setExecaShellPath(undefined)
@@ -195,6 +208,39 @@ describe("ExecaTerminalProcess", () => {
 			expect(mockTerminal.setActiveStream).toHaveBeenLastCalledWith(undefined)
 		})
 
+		it.each([undefined, 17])("preserves stream failure with exit code %s without abort", async (exitCode) => {
+			streamControl.iteratorError = Object.assign(new ExecaError(), { message: "iterator failed", exitCode })
+			const exit = vi.fn()
+			terminalProcess.on("shell_execution_complete", exit)
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await terminalProcess.run("failed command")
+				expect(exit).toHaveBeenCalledExactlyOnceWith({ exitCode, signalName: undefined })
+				expect(streamControl.kill).not.toHaveBeenCalled()
+			} finally {
+				log.mockRestore()
+			}
+		})
+		it.each(["exit", "signal"])(
+			"skips a shell that already ended via %s with inherited output open",
+			async (reason) => {
+				let release!: () => void
+				streamControl.wait = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				const running = terminalProcess.run("descendant owns output")
+				try {
+					if (reason === "exit") streamControl.exitCode = 0
+					else streamControl.signalCode = "SIGTERM"
+					terminalProcess.abort()
+					expect(getChildProcesses).not.toHaveBeenCalled()
+					expect(streamControl.kill).not.toHaveBeenCalled()
+				} finally {
+					release()
+					await running
+				}
+			},
+		)
 		it("skips process enumeration for commands that already finished", async () => {
 			vi.useFakeTimers()
 			try {
@@ -209,7 +255,7 @@ describe("ExecaTerminalProcess", () => {
 			}
 		})
 
-		it("takes one shell snapshot on abort and kills descendants before their root on Windows", async () => {
+		it("signals the shell immediately while the Windows descendant lookup is pending", async () => {
 			Object.defineProperty(process, "platform", { value: "win32" })
 			let finish!: () => void
 			streamControl.wait = new Promise<void>((resolve) => {
@@ -228,7 +274,7 @@ describe("ExecaTerminalProcess", () => {
 				terminalProcess.abort()
 				terminalProcess.abort()
 				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
-				expect(streamControl.kill).not.toHaveBeenCalled()
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
 				expect(kill).not.toHaveBeenCalled()
 
 				resolveLookup([
@@ -243,7 +289,7 @@ describe("ExecaTerminalProcess", () => {
 					[mockPid + 1, "SIGKILL"],
 				])
 				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
-				expect(kill.mock.invocationCallOrder[1]).toBeLessThan(streamControl.kill.mock.invocationCallOrder[0])
+				expect(streamControl.kill.mock.invocationCallOrder[0]).toBeLessThan(kill.mock.invocationCallOrder[0])
 			} finally {
 				resolveLookup([])
 				finish()
@@ -358,7 +404,7 @@ describe("ExecaTerminalProcess", () => {
 				await vi.advanceTimersByTimeAsync(0)
 				terminalProcess.abort()
 				await vi.advanceTimersByTimeAsync(4_999)
-				expect(streamControl.kill).not.toHaveBeenCalled()
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
 				expect(mockTerminal.busy).toBe(true)
 				expect(completed).not.toHaveBeenCalled()
 				await vi.advanceTimersByTimeAsync(1)
