@@ -323,15 +323,27 @@ export class DiffViewProvider {
 		}
 	}
 
+	assertEditTarget(absolutePath: string): void {
+		const uri = this.activeDiffEditor?.document.uri
+		if (uri?.scheme !== "file" || uri.fsPath !== vscode.Uri.file(absolutePath).fsPath) {
+			throw new Error("The editor does not match the approved file.")
+		}
+	}
+
 	async saveChanges(
 		diagnosticsEnabled: boolean = true,
 		writeDelayMs: number = DEFAULT_WRITE_DELAY_MS,
+		authorizedPath?: string,
 	): Promise<{
 		newProblemsMessage: string | undefined
 		userEdits: string | undefined
 		finalContent: string | undefined
 	}> {
-		if (!this.relPath || !this.newContent || !this.activeDiffEditor) {
+		if (authorizedPath !== undefined) {
+			this.assertEditTarget(authorizedPath)
+		}
+
+		if (!this.relPath || this.newContent === undefined || !this.activeDiffEditor) {
 			return { newProblemsMessage: undefined, userEdits: undefined, finalContent: undefined }
 		}
 

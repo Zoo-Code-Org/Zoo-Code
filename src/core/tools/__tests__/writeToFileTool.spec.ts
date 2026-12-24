@@ -2,24 +2,18 @@ import * as path from "path"
 
 import type { MockedFunction } from "vitest"
 
-import { fileExistsAtPath, createDirectoriesForFile } from "../../../utils/fs"
+import { fileExistsAtPath } from "../../../utils/fs"
 import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
 import { getReadablePath } from "../../../utils/path"
 import { unescapeHtmlEntities } from "../../../utils/text-normalization"
 import { everyLineHasLineNumbers, stripLineNumbers } from "../../../integrations/misc/extract-text"
 import { ToolUse, ToolResponse, AskApproval, HandleError, PushToolResult } from "../../../shared/tools"
 import { writeToFileTool } from "../WriteToFileTool"
+import { EXPERIMENT_IDS } from "../../../shared/experiments"
 
-vi.mock("path", async () => {
-	const originalPath = await vi.importActual("path")
-	return {
-		...originalPath,
-		resolve: vi.fn().mockImplementation((...args) => {
-			// On Windows, use backslashes; on Unix, use forward slashes
-			const separator = process.platform === "win32" ? "\\" : "/"
-			return args.join(separator)
-		}),
-	}
+vi.mock("fs/promises", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("fs/promises")>()
+	return { ...actual, default: { ...actual, readFile: vi.fn().mockResolvedValue("original content") } }
 })
 
 vi.mock("delay", () => ({
@@ -28,7 +22,6 @@ vi.mock("delay", () => ({
 
 vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: vi.fn().mockResolvedValue(false),
-	createDirectoriesForFile: vi.fn().mockResolvedValue([]),
 }))
 
 vi.mock("../../prompts/responses", () => ({
@@ -92,19 +85,18 @@ vi.mock("../../ignore/RooIgnoreController", () => ({
 describe("writeToFileTool", () => {
 	// Test data
 	const testFilePath = "test/file.txt"
-	const absoluteFilePath = process.platform === "win32" ? "C:\\test\\file.txt" : "/test/file.txt"
+	const cwd = path.resolve("workspace")
+	const absoluteFilePath = path.resolve(cwd, testFilePath)
 	const testContent = "Line 1\nLine 2\nLine 3"
 	const testContentWithMarkdown = "```javascript\nLine 1\nLine 2\n```"
 
 	// Mocked functions with correct types
 	const mockedFileExistsAtPath = fileExistsAtPath as MockedFunction<typeof fileExistsAtPath>
-	const mockedCreateDirectoriesForFile = createDirectoriesForFile as MockedFunction<typeof createDirectoriesForFile>
 	const mockedIsPathOutsideWorkspace = isPathOutsideWorkspace as MockedFunction<typeof isPathOutsideWorkspace>
 	const mockedGetReadablePath = getReadablePath as MockedFunction<typeof getReadablePath>
 	const mockedUnescapeHtmlEntities = unescapeHtmlEntities as MockedFunction<typeof unescapeHtmlEntities>
 	const mockedEveryLineHasLineNumbers = everyLineHasLineNumbers as MockedFunction<typeof everyLineHasLineNumbers>
 	const mockedStripLineNumbers = stripLineNumbers as MockedFunction<typeof stripLineNumbers>
-	const mockedPathResolve = path.resolve as MockedFunction<typeof path.resolve>
 
 	const mockCline: any = {}
 	let mockAskApproval: ReturnType<typeof vi.fn<AskApproval>>
@@ -116,7 +108,6 @@ describe("writeToFileTool", () => {
 		vi.clearAllMocks()
 		writeToFileTool.resetPartialState()
 
-		mockedPathResolve.mockReturnValue(absoluteFilePath)
 		mockedFileExistsAtPath.mockResolvedValue(false)
 		mockedIsPathOutsideWorkspace.mockReturnValue(false)
 		mockedGetReadablePath.mockReturnValue("test/path.txt")
@@ -128,7 +119,9 @@ describe("writeToFileTool", () => {
 			return content
 		})
 
-		mockCline.cwd = "/"
+		mockCline.rooProtectedController = undefined
+		mockCline.cwd = cwd
+		mockCline.processQueuedMessages = vi.fn()
 		mockCline.consecutiveMistakeCount = 0
 		mockCline.didEditFile = false
 		mockCline.diffStrategy = undefined
@@ -149,6 +142,8 @@ describe("writeToFileTool", () => {
 			originalContent: "",
 			open: vi.fn().mockResolvedValue(undefined),
 			update: vi.fn().mockResolvedValue(undefined),
+			assertEditTarget: vi.fn(),
+			saveDirectly: vi.fn().mockResolvedValue(undefined),
 			reset: vi.fn().mockResolvedValue(undefined),
 			revertChanges: vi.fn().mockResolvedValue(undefined),
 			saveChanges: vi.fn().mockResolvedValue({
@@ -251,75 +246,55 @@ describe("writeToFileTool", () => {
 			expect(mockCline.rooIgnoreController.validateAccess).toHaveBeenCalledWith(testFilePath)
 			expect(mockCline.diffViewProvider.open).toHaveBeenCalledWith(testFilePath)
 		})
+
+		it("does not present or apply an ignored destination", async () => {
+			await executeWriteFileTool({}, { isPartial: true, accessAllowed: false })
+			await executeWriteFileTool({}, { isPartial: true, accessAllowed: false })
+			await executeWriteFileTool({}, { accessAllowed: false })
+
+			expect(mockCline.ask).not.toHaveBeenCalled()
+			expect(mockAskApproval).not.toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.saveDirectly).not.toHaveBeenCalled()
+		})
+
+		it("passes the destination protection flag to approval", async () => {
+			mockCline.rooProtectedController = { isWriteProtected: vi.fn().mockReturnValue(true) }
+
+			await executeWriteFileTool({})
+
+			expect(mockCline.rooProtectedController.isWriteProtected).toHaveBeenCalledWith(testFilePath)
+			expect(mockAskApproval).toHaveBeenCalledWith(
+				"tool",
+				expect.stringContaining('"isProtected":true'),
+				undefined,
+				true,
+			)
+		})
 	})
 
 	describe("file existence detection", () => {
-		it.skipIf(process.platform === "win32")("detects existing file and sets editType to modify", async () => {
+		it("detects existing file and sets editType to modify", async () => {
 			await executeWriteFileTool({}, { fileExists: true })
 
 			expect(mockedFileExistsAtPath).toHaveBeenCalledWith(absoluteFilePath)
 			expect(mockCline.diffViewProvider.editType).toBe("modify")
 		})
 
-		it.skipIf(process.platform === "win32")("detects new file and sets editType to create", async () => {
+		it("detects new file and sets editType to create", async () => {
 			await executeWriteFileTool({}, { fileExists: false })
 
 			expect(mockedFileExistsAtPath).toHaveBeenCalledWith(absoluteFilePath)
 			expect(mockCline.diffViewProvider.editType).toBe("create")
 		})
 
-		it("uses cached editType without filesystem check", async () => {
+		it("checks the final destination independently of earlier editor state", async () => {
 			mockCline.diffViewProvider.editType = "modify"
 
 			await executeWriteFileTool({})
 
-			expect(mockedFileExistsAtPath).not.toHaveBeenCalled()
-		})
-	})
-
-	describe("directory creation for new files", () => {
-		it.skipIf(process.platform === "win32")(
-			"creates parent directories early when file does not exist (execute)",
-			async () => {
-				await executeWriteFileTool({}, { fileExists: false })
-
-				expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
-			},
-		)
-
-		it.skipIf(process.platform === "win32")(
-			"creates parent directories when path has stabilized (partial)",
-			async () => {
-				// First call - path not yet stabilized
-				await executeWriteFileTool({}, { fileExists: false, isPartial: true })
-				expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-
-				// Second call with same path - path is now stabilized
-				await executeWriteFileTool({}, { fileExists: false, isPartial: true })
-				expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
-			},
-		)
-
-		it("does not create directories when file exists", async () => {
-			await executeWriteFileTool({}, { fileExists: true })
-
-			expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-		})
-
-		it("does not create directories when editType is cached as modify", async () => {
-			mockCline.diffViewProvider.editType = "modify"
-
-			await executeWriteFileTool({})
-
-			expect(mockedCreateDirectoriesForFile).not.toHaveBeenCalled()
-		})
-
-		it.skipIf(process.platform === "win32")("creates directories when editType is cached as create", async () => {
-			mockCline.diffViewProvider.editType = "create"
-
-			await executeWriteFileTool({})
-
-			expect(mockedCreateDirectoriesForFile).toHaveBeenCalledWith(absoluteFilePath)
+			expect(mockedFileExistsAtPath).toHaveBeenCalledWith(absoluteFilePath)
+			expect(mockCline.diffViewProvider.editType).toBe("create")
 		})
 	})
 
@@ -372,8 +347,8 @@ describe("writeToFileTool", () => {
 			expect(mockCline.consecutiveMistakeCount).toBe(0)
 			expect(mockCline.diffViewProvider.open).toHaveBeenCalledWith(testFilePath)
 			expect(mockCline.diffViewProvider.update).toHaveBeenCalledWith(testContent, true)
-			expect(mockAskApproval).toHaveBeenCalled()
-			expect(mockCline.diffViewProvider.saveChanges).toHaveBeenCalled()
+			expect(mockAskApproval).toHaveBeenCalledBefore(mockCline.diffViewProvider.open)
+			expect(mockCline.diffViewProvider.saveChanges).toHaveBeenCalledWith(true, 1000, absoluteFilePath)
 			expect(mockCline.fileContextTracker.trackFileContext).toHaveBeenCalledWith(testFilePath, "roo_edited")
 			expect(mockCline.didEditFile).toBe(true)
 		})
@@ -408,27 +383,62 @@ describe("writeToFileTool", () => {
 			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
 		})
 
-		it("streams content updates during partial execution after path stabilizes", async () => {
+		it("shows partial progress without opening a file editor", async () => {
 			// First call - path not yet stabilized, early return (no file operations)
 			await executeWriteFileTool({}, { isPartial: true })
 			expect(mockCline.ask).not.toHaveBeenCalled()
 			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
 
-			// Second call with same path - path is now stabilized, file operations proceed
 			await executeWriteFileTool({}, { isPartial: true })
 			expect(mockCline.ask).toHaveBeenCalled()
-			expect(mockCline.diffViewProvider.open).toHaveBeenCalledWith(testFilePath)
-			expect(mockCline.diffViewProvider.update).toHaveBeenCalledWith(testContent, false)
+			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.update).not.toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.saveDirectly).not.toHaveBeenCalled()
 		})
 	})
 
 	describe("user interaction", () => {
-		it("reverts changes when user rejects approval", async () => {
+		it.each([false, true])("does not prepare or save a denied write (direct mode: %s)", async (direct) => {
 			mockAskApproval.mockResolvedValue(false)
+			mockCline.providerRef.deref().getState.mockResolvedValue({
+				experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: direct },
+			})
 
 			await executeWriteFileTool({})
 
-			expect(mockCline.diffViewProvider.revertChanges).toHaveBeenCalled()
+			expect(mockAskApproval).toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.saveChanges).not.toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.saveDirectly).not.toHaveBeenCalled()
+		})
+
+		it("passes the approved destination to direct save only after approval", async () => {
+			mockCline.providerRef.deref().getState.mockResolvedValue({
+				experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true },
+				diagnosticsEnabled: true,
+				writeDelayMs: 1000,
+			})
+
+			await executeWriteFileTool({})
+
+			expect(mockAskApproval).toHaveBeenCalledBefore(mockCline.diffViewProvider.saveDirectly)
+			expect(mockCline.diffViewProvider.saveDirectly).toHaveBeenCalledWith(
+				testFilePath,
+				testContent,
+				false,
+				true,
+				1000,
+			)
+			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
+		})
+
+		it("does not reuse an active editor for a new approval", async () => {
+			mockCline.diffViewProvider.isEditing = true
+
+			await executeWriteFileTool({})
+
+			expect(mockHandleError).toHaveBeenCalledWith("writing file", expect.any(Error))
+			expect(mockCline.diffViewProvider.update).not.toHaveBeenCalled()
 			expect(mockCline.diffViewProvider.saveChanges).not.toHaveBeenCalled()
 		})
 
@@ -462,7 +472,7 @@ describe("writeToFileTool", () => {
 		})
 
 		it("handles partial streaming errors after path stabilizes", async () => {
-			mockCline.diffViewProvider.open.mockRejectedValue(new Error("Open failed"))
+			mockedFileExistsAtPath.mockRejectedValueOnce(new Error("File check failed"))
 
 			// First call - path not yet stabilized, no error yet
 			await executeWriteFileTool({}, { isPartial: true })
