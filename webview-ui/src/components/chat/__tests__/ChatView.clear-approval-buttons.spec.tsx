@@ -149,11 +149,6 @@ const askMessages = (ask: string): ClineMessage[] => [
 
 const commandAsk = (): ClineMessage[] => askMessages("command")
 
-const autoApprovedCommandAsk = (): ClineMessage[] => [
-	{ type: "say", say: "task", ts: 1, text: "Initial task" },
-	{ type: "ask", ask: "command", ts: 2, text: "echo hi", partial: false, isAnswered: true },
-]
-
 const completionAskWithoutCheckpoint = (): ClineMessage[] => [
 	{ type: "say", say: "task", ts: 1, text: "Initial task" },
 	{ type: "ask", ask: "completion_result", ts: 2, text: "Task complete", partial: false },
@@ -309,24 +304,72 @@ describe("ChatView approval button behavior", () => {
 		expect(stopButton()).toBeInTheDocument()
 	})
 
-	it.each([
-		["tool", '{"tool":"readFile","path":"file.ts"}', "chat:approve.title"],
-		["tool", '{"tool":"editedExistingFile","path":"file.ts"}', "chat:save.title"],
-		["command", "echo hi", RUN_BUTTON_LABEL],
-		["use_mcp_server", "{}", "chat:approve.title"],
-	])("shows the %s controls only when the request needs a decision", async (ask, text, label) => {
-		renderChatView()
-		const prompt = { type: "ask", ask, ts: 3, text } as const
-		const history = [commandAsk()[0], request]
-		await act(async () => hydrateState([...history, { ...prompt, partial: true }]))
+	const approvalCases = [
+		{
+			name: "file read",
+			ask: "tool",
+			text: '{"tool":"readFile","path":"file.ts"}',
+			label: "chat:approve.title",
+		},
+		{
+			name: "file edit",
+			ask: "tool",
+			text: '{"tool":"editedExistingFile","path":"file.ts"}',
+			label: "chat:save.title",
+		},
+		{
+			name: "command",
+			ask: "command",
+			text: "echo hi",
+			label: RUN_BUTTON_LABEL,
+		},
+		{
+			name: "MCP tool",
+			ask: "use_mcp_server",
+			text: JSON.stringify({
+				type: "use_mcp_tool",
+				serverName: "docs",
+				toolName: "search",
+				arguments: JSON.stringify({ query: "file.ts" }),
+			}),
+			label: "chat:approve.title",
+		},
+	]
+
+	const updateMessage = (clineMessage: ClineMessage) => {
+		window.dispatchEvent(new MessageEvent("message", { data: { type: "messageUpdated", clineMessage } }))
+	}
+
+	const expectRunning = (label: string) => {
 		expect(stopButton()).toBeInTheDocument()
 		expect(screen.queryByText(label)).toBeNull()
 		expect(screen.queryByText(DENY_BUTTON_LABEL)).toBeNull()
+	}
 
-		await act(async () => hydrateState([...history, { ...prompt, partial: false }]))
-		expect(screen.getByText(label)).toBeEnabled()
-		expect(screen.getByText(DENY_BUTTON_LABEL)).toBeEnabled()
-		expect(stopButton()).toBeNull()
+	it.each(approvalCases)(
+		"shows the $name controls only when the request needs a decision",
+		async ({ ask, text, label }) => {
+			renderChatView()
+			const prompt = { type: "ask", ask, ts: 3, text } as const
+			await act(async () => hydrateState([commandAsk()[0], request, { ...prompt, partial: true }], "task-1"))
+			expectRunning(label)
+
+			await act(async () => updateMessage({ ...prompt, partial: false }))
+			expect(screen.getByRole("button", { name: label })).toBeEnabled()
+			expect(screen.getByRole("button", { name: DENY_BUTTON_LABEL })).toBeEnabled()
+			expect(stopButton()).toBeNull()
+		},
+	)
+
+	it.each(approvalCases)("keeps approval buttons hidden when Zoo approves a $name", async ({ ask, text, label }) => {
+		renderChatView()
+		const prompt = { type: "ask", ask, ts: 3, text } as const
+		await act(async () => hydrateState([commandAsk()[0], request, { ...prompt, partial: true }], "task-1"))
+		expectRunning(label)
+
+		await act(async () => updateMessage({ ...prompt, partial: false, isAnswered: true }))
+		expectRunning(label)
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
 	})
 
 	it.each([RUN_BUTTON_LABEL, DENY_BUTTON_LABEL])(
@@ -348,16 +391,6 @@ describe("ChatView approval button behavior", () => {
 			expect(stopButton()).toBeNull()
 		},
 	)
-
-	it("shows Stop when a partial command is automatically approved", async () => {
-		renderChatView()
-		const [task, prompt] = autoApprovedCommandAsk()
-		await act(async () => hydrateState([task, request, { ...prompt, ts: 3, partial: true, isAnswered: false }]))
-		await act(async () => hydrateState([task, request, { ...prompt, ts: 3 }]))
-		expect(stopButton()).toBeInTheDocument()
-		expect(screen.queryByText(RUN_BUTTON_LABEL)).toBeNull()
-		expect(screen.queryByText(DENY_BUTTON_LABEL)).toBeNull()
-	})
 
 	it.each(["followup", "completion_result", "api_req_failed", "resume_task"])(
 		"hides Stop during %s even when API usage is still pending",
@@ -614,26 +647,16 @@ describe("ChatView approval button behavior", () => {
 		})
 	})
 
-	it("never shows Run/Deny buttons when the command ask is already answered (auto-approved)", async () => {
-		const { queryByText } = renderChatView()
-
-		await act(async () => {
-			hydrateState(autoApprovedCommandAsk())
-		})
-
-		// isAnswered:true on the message means the ask was resolved before the
-		// webview rendered it -- buttons must never appear.
-		await waitFor(() => {
-			expect(queryByText(RUN_BUTTON_LABEL)).not.toBeInTheDocument()
-			expect(queryByText(DENY_BUTTON_LABEL)).not.toBeInTheDocument()
-		})
-
-		// No askResponse should have been sent, since the backend already responded.
-		const askResponseCalls = (vscode.postMessage as ReturnType<typeof vi.fn>).mock.calls.filter(
-			([msg]) => msg?.type === "askResponse",
-		)
-		expect(askResponseCalls).toHaveLength(0)
-	})
+	it.each(approvalCases)(
+		"hides approval buttons for an already approved $name on the first update",
+		async ({ ask, text, label }) => {
+			renderChatView()
+			const prompt = { type: "ask", ask, ts: 3, text, isAnswered: true } as const
+			await act(async () => hydrateState([commandAsk()[0], request, prompt], "task-1"))
+			expectRunning(label)
+			expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+		},
+	)
 
 	it("shows Kilo-style completion checkpoint actions inline when a latest-prompt checkpoint is available", async () => {
 		const { queryByText, queryByTestId } = renderChatView()
