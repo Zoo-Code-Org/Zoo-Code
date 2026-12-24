@@ -2875,6 +2875,10 @@ export class ClineProvider
 				this.taskTitleService.cancel(taskId, "deleted")
 			}
 
+			// Delete all tasks from state in one batch
+			await this.taskHistoryStore.deleteMany(allIdsToDelete)
+			this.recentTasksCache = undefined
+
 			// Delete associated shadow repositories or branches and task directories
 			const globalStorageDir = this.contextProxy.globalStorageUri.fsPath
 			const workspaceDir = this.cwd
@@ -2896,15 +2900,11 @@ export class ClineProvider
 					await fs.rm(dirPath, { recursive: true, force: true })
 					console.log(`[deleteTaskWithId${taskId}] removed task directory`)
 				} catch (error) {
-					throw new Error(`Could not erase stored files for task ${taskId}. Deletion can be retried.`, {
-						cause: error,
-					})
+					console.error(
+						`[deleteTaskWithId${taskId}] failed to remove task directory: ${error instanceof Error ? error.message : String(error)}`,
+					)
 				}
 			}
-
-			// Keep the task and its child links available until file erasure succeeds.
-			await this.taskHistoryStore.deleteMany(allIdsToDelete)
-			this.recentTasksCache = undefined
 
 			await this.postStateToWebview()
 		} catch (error) {

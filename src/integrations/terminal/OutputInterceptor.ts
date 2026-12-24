@@ -17,8 +17,6 @@ export interface OutputInterceptorOptions {
 	command: string
 	/** Directory path where command output artifacts will be stored */
 	storageDir?: string
-	/** Staging filename for callers that publish a reference after finalization. */
-	artifactFileName?: string
 	/** Size category for the preview buffer (small/medium/large) */
 	previewSize: TerminalOutputPreviewSize
 }
@@ -99,9 +97,7 @@ export class OutputInterceptor {
 		this.previewBytes = TERMINAL_PREVIEW_BYTES[options.previewSize]
 		this.headBudget = Math.floor(this.previewBytes / 2)
 		this.tailBudget = this.previewBytes - this.headBudget
-		this.artifactPath = options.storageDir
-			? path.join(options.storageDir, options.artifactFileName ?? `cmd-${options.executionId}.txt`)
-			: null
+		this.artifactPath = options.storageDir ? path.join(options.storageDir, `cmd-${options.executionId}.txt`) : null
 	}
 
 	/**
@@ -290,7 +286,7 @@ export class OutputInterceptor {
 				}
 			}
 
-			const stream = fs.createWriteStream(artifactPath)
+			const stream = fs.createWriteStream(artifactPath, { flags: "wx" })
 			// Observe failure before the first write, even if the command is still running.
 			let opened = false
 			stream.once("open", () => {

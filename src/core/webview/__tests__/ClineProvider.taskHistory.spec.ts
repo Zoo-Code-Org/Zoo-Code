@@ -1286,22 +1286,6 @@ describe("ClineProvider Task History Synchronization", () => {
 			expect(provider["taskTitleService"]["candidates"].has("title-evicted")).toBe(false)
 		})
 
-		it("keeps task history available to retry a failed task directory deletion", async () => {
-			const id = "retry-erasure"
-			await provider.updateTaskHistory(createHistoryItem({ id, task: "Stored task" }), { broadcast: false })
-			vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
-			vi.mocked(rm).mockRejectedValueOnce(new Error("file busy"))
-			const remove = vi.spyOn(provider.taskHistoryStore, "deleteMany")
-
-			await expect(provider.deleteTaskWithId(id)).rejects.toThrow("Deletion can be retried")
-			expect(remove).not.toHaveBeenCalled()
-			expect(provider.taskHistoryStore.get(id)).toMatchObject({ id })
-
-			await provider.deleteTaskWithId(id)
-			expect(remove).toHaveBeenCalledExactlyOnceWith([id])
-			expect(provider.taskHistoryStore.get(id)).toBeUndefined()
-		})
-
 		it("rejects invalid task creation before applying task configuration", async () => {
 			const setValues = vi.spyOn(provider, "setValues")
 

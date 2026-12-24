@@ -2,12 +2,9 @@
 // Tests the ExecuteCommand tool itself vs calling the tool where the tool is mocked.
 //
 import * as path from "path"
-import os from "node:os"
 import * as fs from "fs/promises"
 import type { Stats } from "fs"
-import { TERMINAL_PREVIEW_BYTES } from "@roo-code/types"
 
-import { getTaskDirectoryPath } from "../../../utils/storage"
 import { ExecuteCommandOptions } from "../ExecuteCommandTool"
 import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../../integrations/terminal/Terminal"
@@ -25,7 +22,6 @@ vitest.mock("../../task-persistence/commandOutputArtifacts", () => ({
 const filesystemMocks = vitest.hoisted(() => ({
 	access: vitest.fn(),
 	stat: vitest.fn(),
-	rename: vitest.fn().mockResolvedValue(undefined),
 }))
 
 // ExecuteCommandTool uses the default import; this suite configures named imports.
@@ -101,13 +97,31 @@ describe("executeCommand", () => {
 	})
 
 	describe("Working Directory Behavior", () => {
+		it.each(["prefix\ntrailing", "prefix\n"])("publishes the final line exactly once for %j", async (snapshot) => {
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			const capture = vitest.spyOn(OutputInterceptor.prototype, "write")
+			mockTerminal.runCommand.mockImplementation((_cmd: string, callbacks: RooTerminalCallbacks) => {
+				void callbacks.onLine("prefix\n", mockProcess)
+				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				void callbacks.onCompleted(snapshot, mockProcess)
+				return mockProcess
+			})
+			await executeCommandInTerminal(mockTask, {
+				executionId: "456",
+				toolCallId: "tail",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			})
+			expect(capture.mock.calls.flat().join("")).toBe(snapshot)
+			expect(registerCommandOutput).not.toHaveBeenCalled()
+		})
 		it("advertises the short reference only after output finalization and registration", async () => {
 			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
 			vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
 				preview: "preview",
 				totalBytes: 20_000,
 				truncated: true,
-				artifactPath: path.join("/storage/tasks/test-task/command-output", ".cmd-123.tmp"),
+				artifactPath: path.join("/storage/tasks/test-task/command-output", "cmd-123.txt"),
 			})
 			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((output) => output)
 			let finishRegistration!: (id: string) => void
@@ -133,141 +147,11 @@ describe("executeCommand", () => {
 			})
 			await vitest.waitFor(() => expect(registerCommandOutput).toHaveBeenCalled())
 			expect(returned).toBe(false)
-			const statuses = mockProvider.postMessageToWebview.mock.calls
-				.map(([message]: [{ type: string; text: string }]) => message)
-				.filter((message: { type: string }) => message.type === "commandExecutionStatus")
-				.map((message: { text: string }) => JSON.parse(message.text))
-			expect(statuses.slice(-2)).toEqual([
-				{ executionId: "123", status: "output", output: "final line" },
-				{ executionId: "123", status: "exited", exitCode: 0 },
-			])
-			expect(mockTask.say).toHaveBeenCalledWith(
-				"command_output",
-				"final line",
-				undefined,
-				false,
-				undefined,
-				undefined,
-				{
-					isNonInteractive: true,
-				},
-			)
 			finishRegistration("output-7")
 			const [, result] = await execution
 			expect(result).toContain("Artifact ID: output-7")
 			expect(result).not.toContain("cmd-123.txt")
 		})
-		it("returns control at the timeout while terminal completion has not started", async () => {
-			vitest.useFakeTimers()
-			mockTask.supersedePendingAsk = vitest.fn()
-			const background = vitest.fn()
-			mockTerminal.runCommand.mockReturnValue(
-				Object.assign(new Promise<void>(() => {}), { continue: background }),
-			)
-			const execution = executeCommandInTerminal(mockTask, {
-				executionId: "123",
-				toolCallId: "still-running",
-				command: "echo test",
-				terminalShellIntegrationDisabled: false,
-				agentTimeout: 10,
-			})
-			await vitest.advanceTimersByTimeAsync(100)
-			await expect(execution).resolves.toEqual([false, expect.stringContaining("still running")])
-			expect(background).toHaveBeenCalledOnce()
-			expect(registerCommandOutput).not.toHaveBeenCalled()
-		})
-
-		it.each([false, true])(
-			"bounds background output even if storage is unavailable (exited: %s)",
-			async (exited) => {
-				vitest.useFakeTimers()
-				mockProvider.getState.mockResolvedValue({ terminalOutputPreviewSize: "small" })
-				mockTask.supersedePendingAsk = vitest.fn()
-				vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((text) => text)
-				const output = "beginning\n" + "\u{1F600}".repeat(20_000) + "\nending\n"
-				mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
-					callbacks.onLine(output, mockProcess)
-					return Object.assign(new Promise<void>(() => {}), {
-						continue: () => {
-							if (exited) callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
-						},
-					})
-				})
-				const execution = executeCommandInTerminal(mockTask, {
-					executionId: "123",
-					toolCallId: "bounded-background",
-					command: "echo test",
-					terminalShellIntegrationDisabled: false,
-					agentTimeout: 10,
-				})
-				await vitest.advanceTimersByTimeAsync(100)
-				const [, result] = await execution
-				if (typeof result !== "string") throw new Error("Expected a text tool result")
-				expect(result).toContain(exited ? "still collecting its terminal output" : "still running")
-				expect(result).toContain("beginning")
-				expect(result).toContain("ending")
-				expect(result).toContain("bytes omitted")
-				expect(result).not.toContain("\uFFFD")
-				expect(Buffer.byteLength(result, "utf8")).toBeLessThan(TERMINAL_PREVIEW_BYTES.small + 500)
-				expect(registerCommandOutput).not.toHaveBeenCalled()
-			},
-		)
-
-		it("awaits artifact registration when the command exits after moving to the background", async () => {
-			const filesystem = await vitest.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-			const directory = await filesystem.mkdtemp(path.join(os.tmpdir(), "zoo-command-background-"))
-			vitest.useFakeTimers()
-			vitest.mocked(getTaskDirectoryPath).mockResolvedValueOnce(directory)
-			mockProvider.context = { globalStorageUri: { fsPath: directory } }
-			mockTask.supersedePendingAsk = vitest.fn()
-			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize")
-			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((text) => text)
-			const tail = "background tail\n".repeat(20_000)
-			let publish!: (id: string) => void
-			const registration = new Promise<string>((resolve) => {
-				publish = resolve
-			})
-			let stagedFile: string | undefined
-			vitest.mocked(registerCommandOutput).mockImplementationOnce((_dir, source) => {
-				stagedFile = "file" in source ? source.file : undefined
-				return registration
-			})
-			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) =>
-				Object.assign(new Promise<void>(() => {}), {
-					continue: () => {
-						setTimeout(() => {
-							callbacks.onBackgroundOutput?.(tail)
-							callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
-							void callbacks.onCompleted("preview", mockProcess)
-						}, 1)
-					},
-				}),
-			)
-			let returned = false
-			const execution = executeCommandInTerminal(mockTask, {
-				executionId: "123",
-				toolCallId: "background-publication",
-				command: "echo test",
-				terminalShellIntegrationDisabled: false,
-				agentTimeout: 10,
-			}).then((result) => {
-				returned = true
-				return result
-			})
-			try {
-				await vitest.advanceTimersByTimeAsync(100)
-				await vitest.waitFor(() => expect(registerCommandOutput).toHaveBeenCalledOnce())
-				expect(finalize).toHaveBeenCalledOnce()
-				expect(returned).toBe(false)
-				expect(await filesystem.readFile(stagedFile!, "utf8")).toBe(tail)
-				publish("output-7")
-				await expect(execution).resolves.toEqual([false, expect.stringContaining("Artifact ID: output-7")])
-			} finally {
-				publish("output-7")
-				await filesystem.rm(directory, { recursive: true, force: true })
-			}
-		})
-
 		it.each([true, false])(
 			"handles legacy publication success=%s when short registration fails",
 			async (legacyPublished) => {
@@ -276,10 +160,14 @@ describe("executeCommand", () => {
 					preview: "preview",
 					totalBytes: 20_000,
 					truncated: true,
-					artifactPath: path.join("/storage/tasks/test-task/command-output", ".cmd-123.tmp"),
+					artifactPath: path.join("/storage/tasks/test-task/command-output", "cmd-123.txt"),
 				})
 				vitest.mocked(registerCommandOutput).mockRejectedValueOnce(new Error("registration unavailable"))
-				if (!legacyPublished) vitest.mocked(fs.rename).mockRejectedValueOnce(new Error("rename unavailable"))
+				if (!legacyPublished)
+					vitest.mocked(fs.access).mockImplementation(async (file) => {
+						if (String(file).endsWith("cmd-123.txt"))
+							throw Object.assign(new Error("missing"), { code: "ENOENT" })
+					})
 				mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
 					void callbacks.onCompleted("preview", mockProcess)
 					callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
@@ -291,9 +179,9 @@ describe("executeCommand", () => {
 					command: "echo test",
 					terminalShellIntegrationDisabled: false,
 				})
-				expect(fs.rename).toHaveBeenCalledWith(
-					path.join("/storage/tasks/test-task/command-output", ".cmd-123.tmp"),
-					path.join("/storage/tasks/test-task/command-output", "cmd-123.txt"),
+				expect(registerCommandOutput).toHaveBeenCalledWith(
+					path.join("/storage/tasks/test-task/command-output"),
+					{ file: path.join("/storage/tasks/test-task/command-output", "cmd-123.txt"), move: true },
 				)
 				if (legacyPublished) {
 					expect(result).toContain("Artifact ID: cmd-123.txt")

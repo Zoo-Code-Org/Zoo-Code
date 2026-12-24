@@ -1306,11 +1306,7 @@ export const webviewMessageHandler = async (
 			await provider.condenseTaskContext(message.text!)
 			break
 		case "deleteTaskWithId":
-			try {
-				await provider.deleteTaskWithId(message.text!)
-			} catch (error) {
-				void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error))
-			}
+			await provider.deleteTaskWithId(message.text!)
 			break
 		case "abandonSubtaskWithId":
 			provider

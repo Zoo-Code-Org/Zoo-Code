@@ -34,6 +34,14 @@ describe("task command output references", () => {
 		await expect(fs.stat(taskDir)).rejects.toMatchObject({ code: "ENOENT" })
 	})
 
+	it("can discover output after a restart on either side of registration", async () => {
+		const file = path.join(directory, "cmd-125.txt")
+		await fs.writeFile(file, "complete output")
+		expect(await listCommandOutputs(directory)).toEqual(["cmd-125.txt"])
+		const id = await registerCommandOutput(directory, { file, move: true })
+		expect(await listCommandOutputs(directory)).toEqual([id])
+		expect(await fs.readFile(path.join(directory, artifactFileName(id)!), "utf8")).toBe("complete output")
+	})
 	it("allocates distinct short references concurrently without replacing output", async () => {
 		const saves = Array.from({ length: 12 }, (_, i) => registerCommandOutput(directory, { content: `result ${i}` }))
 		await flushArtifactRegistrations(directory)

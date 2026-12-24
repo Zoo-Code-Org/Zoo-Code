@@ -10,7 +10,6 @@ import { getUtf8LocaleEnv } from "./localeEnv"
 
 export class ExecaTerminalProcess extends BaseTerminalProcess {
 	private terminalRef: WeakRef<RooTerminal>
-	private outputComplete = false
 	private aborted = false
 	private pid?: number
 	private subprocess?: ReturnType<typeof execa>
@@ -150,10 +149,8 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			this.subprocess = undefined
 		}
 
-		this.outputComplete = true
 		this.terminal.setActiveStream(undefined)
 		this.emitRemainingBufferIfListening()
-		this.finishBackgroundOutputCapture()
 		this.stopHotTimer()
 		this.emit("completed", this.fullOutput)
 		this.emit("continue")
@@ -161,7 +158,6 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 	}
 
 	public override continue() {
-		this.emitRemainingBufferIfListening()
 		this.isListening = false
 		this.removeAllListeners("line")
 		this.emit("continue")
@@ -233,7 +229,13 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 
 	public override getUnretrievedOutput() {
 		const output = this.fullOutput.slice(this.lastRetrievedIndex)
-		const index = this.outputComplete ? output.length : output.lastIndexOf("\n") + 1
+		let index = output.lastIndexOf("\n")
+
+		if (index === -1) {
+			return ""
+		}
+
+		index++
 		this.lastRetrievedIndex += index
 
 		// console.log(
@@ -241,7 +243,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		// 	output.slice(0, index),
 		// )
 
-		return this.captureBackgroundOutput(output.slice(0, index))
+		return output.slice(0, index)
 	}
 
 	private emitRemainingBufferIfListening() {

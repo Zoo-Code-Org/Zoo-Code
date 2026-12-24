@@ -91,7 +91,7 @@ describe("OutputInterceptor", () => {
 
 			interceptor.write(chunk) // 6KB - should trigger spill
 			expect(interceptor.hasSpilledToDisk()).toBe(true)
-			expect(fs.createWriteStream).toHaveBeenCalledWith(path.join(storageDir, "cmd-12345.txt"))
+			expect(fs.createWriteStream).toHaveBeenCalledWith(path.join(storageDir, "cmd-12345.txt"), { flags: "wx" })
 			expect(writeSpy).toHaveBeenCalled()
 		})
 
@@ -231,7 +231,9 @@ describe("OutputInterceptor", () => {
 			// Trigger spill (must exceed 5KB = 5120 bytes)
 			interceptor.write("x".repeat(6000))
 
-			expect(fs.createWriteStream).toHaveBeenCalledWith(path.join(storageDir, `cmd-${executionId}.txt`))
+			expect(fs.createWriteStream).toHaveBeenCalledWith(path.join(storageDir, `cmd-${executionId}.txt`), {
+				flags: "wx",
+			})
 		})
 
 		it("should write head and tail buffers to artifact when spilling", () => {
@@ -303,6 +305,32 @@ describe("OutputInterceptor", () => {
 		expect(result.preview).toBe(head + "\n[...4 bytes omitted...]\n" + tail + "z")
 	})
 
+	it("leaves an existing legacy artifact alone when an execution ID repeats", async () => {
+		const realFs = await vi.importActual<typeof fs>("fs")
+		const folder = await realFs.promises.mkdtemp(path.join(os.tmpdir(), "zoo-output-duplicate-"))
+		const original = path.join(folder, "cmd-321.txt")
+		const error = vi.spyOn(console, "warn").mockImplementation(() => {})
+		try {
+			await realFs.promises.writeFile(original, "earlier result")
+			const interceptor = new OutputInterceptor({
+				executionId: "321",
+				taskId: "task",
+				command: "test",
+				storageDir: folder,
+				previewSize: "small",
+			})
+			vi.mocked(fs.existsSync).mockReturnValueOnce(true)
+			vi.mocked(fs.createWriteStream).mockImplementationOnce(realFs.createWriteStream)
+			interceptor.write("b".repeat(60000))
+			const result = await interceptor.finalize()
+			expect(result.artifactPath).toBeNull()
+			expect(result.truncated).toBe(true)
+			expect(await realFs.promises.readFile(original, "utf8")).toBe("earlier result")
+		} finally {
+			error.mockRestore()
+			await realFs.promises.rm(folder, { recursive: true, force: true })
+		}
+	})
 	it("keeps the preview without recreating a deleted task directory on the first spill", async () => {
 		const realFs = await vi.importActual<typeof fs>("fs")
 		const base = await realFs.promises.mkdtemp(path.join(os.tmpdir(), "zoo-output-late-"))

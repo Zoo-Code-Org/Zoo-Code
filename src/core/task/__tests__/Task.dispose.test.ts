@@ -135,7 +135,7 @@ describe("Task dispose method", () => {
 			})
 			expect(response).toContain("Artifact ID: output-1")
 			expect(registerCommandOutput).toHaveBeenCalledExactlyOnceWith(outputDir, {
-				file: path.join(outputDir, ".cmd-123.tmp"),
+				file: path.join(outputDir, "cmd-123.txt"),
 				move: true,
 			})
 			expect(await fs.readdir(outputDir)).toEqual(["output-1.txt"])
