@@ -18,8 +18,8 @@ interface SearchFilesParams {
 	file_pattern?: string | null
 }
 
-async function resolveSearchTarget(cwd: string, requestedPath: string) {
-	const target = await realpath(path.resolve(cwd, requestedPath))
+async function resolveSearchTarget(requestedPath: string) {
+	const target = await realpath(requestedPath)
 	const roots = await Promise.allSettled(
 		(workspace.workspaceFolders ?? [])
 			.filter((folder) => folder.uri.scheme === "file")
@@ -65,8 +65,8 @@ export class SearchFilesTool extends BaseTool<"search_files"> {
 		task.consecutiveMistakeCount = 0
 
 		try {
-			const { target, isOutsideWorkspace } = await resolveSearchTarget(task.cwd, relDirPath)
 			const requestedPath = path.resolve(task.cwd, relDirPath)
+			const { target, isOutsideWorkspace } = await resolveSearchTarget(requestedPath)
 			const sharedMessageProps: ClineSayTool = {
 				tool: "searchFiles",
 				path: isOutsideWorkspace ? target.toPosix() : getReadablePath(task.cwd, relDirPath),

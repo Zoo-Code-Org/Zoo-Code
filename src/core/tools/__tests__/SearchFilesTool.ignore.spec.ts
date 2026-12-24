@@ -32,7 +32,7 @@ vi.mock("vscode", () => {
 vi.mock("../../../utils/fs", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../../utils/fs")>()),
 	fileExistsAtPath: vi.fn(async (filePath: string) => {
-		if (filePath.startsWith("/fake/vscode")) return true
+		if (filePath.startsWith(path.join("/fake/vscode"))) return true
 		try {
 			await (await import("fs/promises")).stat(filePath)
 			return true
