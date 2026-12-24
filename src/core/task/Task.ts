@@ -247,7 +247,7 @@ function queuedResponseForAsk(type: ClineAsk, text?: string): QueuedAskResolutio
 		try {
 			const tool = JSON.parse(text || "{}") as { tool?: string }
 			if (isReadOnlyToolAction(tool)) {
-				return undefined
+				return { response: "messageResponse", requiresDurableAck: false }
 			}
 			if (tool.tool === "newTask" || tool.tool === "finishTask") {
 				return { response: "messageResponse", requiresDurableAck: true }
