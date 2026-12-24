@@ -510,13 +510,14 @@ The run-state kernel is a separate epic beside these P-blocks. It runs on the RS
 
 ## Architecture decisions
 
-Record each major choice as a numbered ADR in Nygard format (Status, Context, Decision, Consequences). Store ADRs under `docs/architecture/adr/` and link them here. The directory holds ADR-0003 and ADR-0005. The other ADRs below are not written yet. Do not inline them ([ADR](https://martinfowler.com/bliki/ArchitectureDecisionRecord.html)). Proposed first ADRs:
+Record each major choice as a numbered ADR in Nygard format (Status, Context, Decision, Consequences). Store ADRs under `docs/architecture/adr/` and link them here. The directory holds ADR-0003, ADR-0005, and ADR-0007. Number 0006 is used by the prompt cache TTL program (PR #2264). The other ADRs below are not written yet. Do not inline them ([ADR](https://martinfowler.com/bliki/ArchitectureDecisionRecord.html)). Proposed first ADRs:
 
 1. ADR-0001: Represent run state as orthogonal regions with a value-returning `nextRunState`, not a throwing reducer.
 2. ADR-0002: One actor per task node with a serialized mailbox.
 3. [ADR-0003](./adr/0003-attempt-generation.md): Attempt generation, increment at resume, and replay settlement. Proposed.
 4. ADR-0004: Keep bounded model-checking. Do not add xstate to the baseline.
 5. [ADR-0005](./adr/0005-pair-write-roll-forward.md): Roll forward a half-finished pair write. Proposed.
+6. [ADR-0007](./adr/0007-task-engine-daemon.md): One task kernel, two hosts, and AHP clients. Proposed.
 
 ## Glossary
 
