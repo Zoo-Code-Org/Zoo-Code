@@ -249,20 +249,30 @@ describe("TerminalRegistry", () => {
 
 		it("calls shellExecutionComplete when end event fires before running is set (race)", async () => {
 			const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+			// TerminalShellExecution double provides commandLine only.
+			const mockExecution = { commandLine: { value: "echo hello" } } as unknown as vscode.TerminalShellExecution
 			// TerminalProcess double provides command/emit/hasUnretrievedOutput.
-			const mockProcess = {
+			// Its prototype is the real TerminalProcess (constructor
+			// bypassed) because the end handler's delivery check requires
+			// instanceof. The race victim has already run
+			// TerminalProcess.run()'s synchronous prefix, so it owns its
+			// execution: run() assigns ownExecution before setActiveStream()
+			// can set running=true, and no event handler can interleave
+			// between the two synchronous steps. A process without
+			// ownExecution is still in shell-setup and its end events are
+			// foreign (PR #2871 review).
+			const mockProcess = Object.assign(Object.create(TerminalProcess.prototype), {
 				command: "echo hello",
+				ownExecution: mockExecution,
 				emit: vi.fn(),
 				hasUnretrievedOutput: vi.fn().mockReturnValue(false),
-			} as unknown as TerminalProcess
+			}) as unknown as TerminalProcess
 			terminal.process = mockProcess
 
 			// Simulate the race: running is still false (setActiveStream hasn't
 			// been called yet), but the end event fires.
 			expect(terminal.running).toBe(false)
 
-			// TerminalShellExecution double provides commandLine only.
-			const mockExecution = { commandLine: { value: "echo hello" } } as unknown as vscode.TerminalShellExecution
 			await endHandler({
 				terminal: terminal.terminal,
 				execution: mockExecution,
@@ -478,6 +488,427 @@ describe("TerminalRegistry", () => {
 
 			expect(() => TerminalRegistry.releaseTerminalsForTask("task-throw")).not.toThrow()
 			expect(terminal.taskId).toBeUndefined()
+		})
+	})
+
+	describe("onDidCloseTerminal finalization (#1362)", () => {
+		let closeHandler: (vsceTerminal: vscode.Terminal) => void
+		let startHandler: (e: vscode.TerminalShellExecutionStartEvent) => Promise<void>
+		let endHandler: (e: vscode.TerminalShellExecutionEndEvent) => Promise<void>
+
+		beforeEach(() => {
+			// Reset the initialized flag so we can call initialize() in this block.
+			TerminalRegistry["isInitialized"] = false
+
+			// The global vscode mock doesn't define shell execution event
+			// methods, so add them before spying.
+			type MockWindow = Omit<
+				typeof vscode.window,
+				"onDidStartTerminalShellExecution" | "onDidEndTerminalShellExecution"
+			> &
+				Record<string, unknown>
+			const mockWindow = vscode.window as MockWindow
+			mockWindow.onDidStartTerminalShellExecution ??= () => ({ dispose: () => {} })
+			mockWindow.onDidEndTerminalShellExecution ??= () => ({ dispose: () => {} })
+
+			vi.spyOn(vscode.window, "onDidCloseTerminal").mockImplementation((handler) => {
+				closeHandler = handler
+				return { dispose: vi.fn() }
+			})
+
+			vi.spyOn(vscode.window, "onDidStartTerminalShellExecution").mockImplementation((handler) => {
+				startHandler = handler
+				return { dispose: vi.fn() }
+			})
+
+			vi.spyOn(vscode.window, "onDidEndTerminalShellExecution").mockImplementation((handler) => {
+				endHandler = handler
+				return { dispose: vi.fn() }
+			})
+
+			TerminalRegistry.initialize()
+		})
+
+		afterEach(() => {
+			// Reset so other test blocks aren't affected.
+			TerminalRegistry["isInitialized"] = false
+		})
+
+		// VS Code sets exitStatus before firing onDidCloseTerminal.
+		function markClosed(terminal: Terminal): void {
+			;(terminal.terminal as { exitStatus?: unknown }).exitStatus = { code: undefined }
+		}
+
+		// One chunk, then silence: the command is still running and the stream
+		// never closes on its own.
+		function pendingStream(): AsyncIterable<string> {
+			return (async function* () {
+				yield "partial output"
+				await new Promise<string>(() => {})
+			})()
+		}
+
+		// Let TerminalProcess.run()'s microtasks settle between events.
+		const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+		it("finalizes an attached running command with an unknown exit code when its terminal closes (#1362)", () => {
+			const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+			markClosed(terminal)
+			// TerminalProcess double provides command/emit/hasUnretrievedOutput.
+			const mockProcess = {
+				command: "git rebase -i",
+				emit: vi.fn(),
+				hasUnretrievedOutput: vi.fn().mockReturnValue(false),
+			} as unknown as TerminalProcess
+			terminal.process = mockProcess
+			terminal.busy = true
+			terminal.running = true
+
+			closeHandler(terminal.terminal)
+
+			// The closed terminal can never deliver onDidEndTerminalShellExecution
+			// or a D marker, so the close event itself must deliver the completion
+			// (unknown exit code) that unblocks TerminalProcess.run().
+			expect(mockProcess.emit).toHaveBeenCalledWith(
+				"shell_execution_complete",
+				expect.objectContaining({ exitCode: undefined }),
+			)
+			expect(terminal.busy).toBe(false)
+			expect(terminal.running).toBe(false)
+		})
+
+		it("does not re-finalize an already finished command when its terminal closes", () => {
+			const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+			markClosed(terminal)
+			const mockProcess = {
+				command: "echo done",
+				emit: vi.fn(),
+				hasUnretrievedOutput: vi.fn().mockReturnValue(false),
+			} as unknown as TerminalProcess
+			terminal.process = mockProcess
+			terminal.busy = false
+			terminal.running = false
+
+			closeHandler(terminal.terminal)
+
+			expect(mockProcess.emit).not.toHaveBeenCalled()
+		})
+
+		it("still cleans up the zsh tmp dir of a closing terminal without a command", () => {
+			const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+			markClosed(terminal)
+			terminal.process = undefined
+			terminal.busy = false
+			const cleanupSpy = vi.spyOn(ShellIntegrationManager, "zshCleanupTmpDir")
+
+			closeHandler(terminal.terminal)
+
+			expect(cleanupSpy).toHaveBeenCalledWith(terminal.id)
+		})
+
+		it("ignores a close event for a terminal that is not registered", () => {
+			// VS Code can deliver onDidCloseTerminal for terminals this
+			// extension did not create; the handler must neither finalize
+			// nor clean up anything for them.
+			const cleanupSpy = vi.spyOn(ShellIntegrationManager, "zshCleanupTmpDir")
+			const foreignTerminal = {
+				name: "foreign",
+				exitStatus: { code: undefined },
+			} as unknown as vscode.Terminal
+
+			expect(() => closeHandler(foreignTerminal)).not.toThrow()
+			expect(cleanupSpy).not.toHaveBeenCalled()
+		})
+
+		// PR #2871 review: the close handler can fire while runCommand is
+		// still waiting for shell integration. The close finalizes the
+		// attached command; the setup continuation that runs later must
+		// recognize the finalized command instead of submitting it or
+		// raising the execa fallback.
+		describe("close during shell integration setup", () => {
+			beforeEach(() => {
+				Terminal.setShellIntegrationTimeout(50)
+			})
+
+			afterEach(() => {
+				vi.useRealTimers()
+				Terminal.setShellIntegrationTimeout(Terminal.defaultShellIntegrationTimeout)
+			})
+
+			// A terminal whose shell integration never activates on its own:
+			// the command sits in the setup wait instead of running.
+			function setupPhaseTerminal(): Terminal {
+				const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+				;(terminal.terminal as { shellIntegration?: unknown }).shellIntegration = undefined
+				return terminal
+			}
+
+			it("does not raise the no-shell-integration fallback for a command its closed terminal already finalized", async () => {
+				const terminal = setupPhaseTerminal()
+				const onNoShellIntegration = vi.fn()
+				const onCompleted = vi.fn()
+				const exited = vi.fn()
+				const result = terminal.runCommand("npm test", {
+					onLine: () => {},
+					onCompleted,
+					onShellExecutionStarted: () => {},
+					onShellExecutionComplete: exited,
+					onNoShellIntegration,
+				})
+				await flush()
+
+				markClosed(terminal)
+				closeHandler(terminal.terminal)
+				// The close finalized the attached command with an unknown exit code.
+				expect(exited).toHaveBeenCalledTimes(1)
+				expect(terminal.busy).toBe(false)
+
+				// The setup wait rejects after the close; its late result must
+				// not raise the fallback for an already-finalized command, and
+				// the run promise must settle with the delivered exit details.
+				await new Promise((resolve) => setTimeout(resolve, 120))
+				await flush()
+
+				expect(onNoShellIntegration).not.toHaveBeenCalled()
+				expect(onCompleted).toHaveBeenCalledTimes(1)
+				const outcome = await Promise.race([
+					result.then(() => "resolved" as const),
+					new Promise((resolve) => setTimeout(() => resolve("stuck"), 500)),
+				])
+				expect(outcome).toBe("resolved")
+				expect(exited).toHaveBeenCalledTimes(1)
+			})
+
+			it("delivers the close completion first and settles the run promise at initialization recovery", async () => {
+				Terminal.setShellIntegrationTimeout(150)
+				// Fake timers before runCommand: the pending-state assertion
+				// must be immune to a worker pause that would otherwise let the
+				// real setup timeout expire before the check below.
+				vi.useFakeTimers()
+				const terminal = setupPhaseTerminal()
+				const exited = vi.fn()
+				const result = terminal.runCommand("npm test", {
+					onLine: () => {},
+					onCompleted: () => {},
+					onShellExecutionStarted: () => {},
+					onShellExecutionComplete: exited,
+				})
+				await vi.advanceTimersByTimeAsync(0)
+
+				markClosed(terminal)
+				closeHandler(terminal.terminal)
+				expect(exited).toHaveBeenCalledTimes(1)
+
+				// The close alone delivers completion; the promise stays
+				// pending until the setup recovery runs. Checked with the fake
+				// clock still at zero, so the pending 150ms setup timeout
+				// cannot expire first and settle the promise.
+				let settledAtClose = false
+				void result.then(
+					() => {
+						settledAtClose = true
+					},
+					() => {
+						settledAtClose = true
+					},
+				)
+				await vi.advanceTimersByTimeAsync(0)
+				expect(settledAtClose).toBe(false)
+
+				// Advance past the setup timeout: initialization recovery
+				// settles the command the close already finalized.
+				await vi.advanceTimersByTimeAsync(200)
+				const outcome = await Promise.race([
+					result.then(() => "settled" as const),
+					vi.advanceTimersByTimeAsync(500).then(() => "stuck" as const),
+				])
+				expect(outcome).toBe("settled")
+			})
+
+			it("never submits the command when shell integration activates after the close finalized it", async () => {
+				Terminal.setShellIntegrationTimeout(200)
+				let fireShellIntegrationChange: ((e: { terminal: vscode.Terminal }) => void) | undefined
+				vi.spyOn(vscode.window, "onDidChangeTerminalShellIntegration").mockImplementation((handler) => {
+					fireShellIntegrationChange = handler as typeof fireShellIntegrationChange
+					return { dispose: vi.fn() }
+				})
+				const terminal = setupPhaseTerminal()
+				const executeCommand = vi.fn()
+				const onNoShellIntegration = vi.fn()
+				const exited = vi.fn()
+				const result = terminal.runCommand("npm test", {
+					onLine: () => {},
+					onCompleted: () => {},
+					onShellExecutionStarted: () => {},
+					onShellExecutionComplete: exited,
+					onNoShellIntegration,
+				})
+				// The pre-fix code can reject this promise late; mark the
+				// rejection handled, the assertions below decide the outcome.
+				result.catch(() => {})
+				await flush()
+
+				markClosed(terminal)
+				closeHandler(terminal.terminal)
+				expect(exited).toHaveBeenCalledTimes(1)
+
+				// VS Code reports shell integration on the closing terminal;
+				// the finalized command must not be submitted to it.
+				;(terminal.terminal as { shellIntegration?: unknown }).shellIntegration = {
+					executeCommand,
+				}
+				fireShellIntegrationChange?.({ terminal: terminal.terminal })
+				await new Promise((resolve) => setTimeout(resolve, 250))
+				await flush()
+
+				expect(executeCommand).not.toHaveBeenCalled()
+				expect(onNoShellIntegration).not.toHaveBeenCalled()
+				const outcome = await Promise.race([
+					result.then(() => "resolved" as const),
+					new Promise((resolve) => setTimeout(() => resolve("stuck"), 500)),
+				])
+				expect(outcome).toBe("resolved")
+				expect(exited).toHaveBeenCalledTimes(1)
+			})
+
+			it("does not drop a live command when a foreign end event arrives during setup", async () => {
+				Terminal.setShellIntegrationTimeout(500)
+				// Fake timers before runCommand: a worker pause must not
+				// expire the 500ms setup deadline before the foreign end
+				// event and the activation below run (same timing approach
+				// as the close-recovery test above).
+				vi.useFakeTimers()
+				let fireShellIntegrationChange: ((e: { terminal: vscode.Terminal }) => void) | undefined
+				vi.spyOn(vscode.window, "onDidChangeTerminalShellIntegration").mockImplementation((handler) => {
+					fireShellIntegrationChange = handler as typeof fireShellIntegrationChange
+					return { dispose: vi.fn() }
+				})
+				const terminal = setupPhaseTerminal()
+				const mockExecution = {
+					commandLine: { value: "npm test" },
+					read: vi.fn().mockReturnValue(pendingStream()),
+				} as unknown as vscode.TerminalShellExecution
+				const executeCommand = vi.fn().mockReturnValue(mockExecution)
+				const onNoShellIntegration = vi.fn()
+				const exited = vi.fn()
+				const result = terminal.runCommand("npm test", {
+					onLine: () => {},
+					onCompleted: () => {},
+					onShellExecutionStarted: () => {},
+					onShellExecutionComplete: exited,
+					onNoShellIntegration,
+				})
+				// The pre-fix code settles this promise on the late setup
+				// continuation after the foreign end event detached the
+				// command; mark the rejection handled, the assertions below
+				// decide the outcome.
+				result.catch(() => {})
+				await vi.advanceTimersByTimeAsync(0)
+
+				// A superseded execution's end event arrives while the
+				// command still waits for shell integration: the waiting
+				// process owns no execution yet, so the event is foreign and
+				// must not detach the live command.
+				await endHandler({
+					terminal: terminal.terminal,
+					execution: { commandLine: { value: "superseded command" } },
+					exitCode: 0,
+				} as vscode.TerminalShellExecutionEndEvent)
+				await vi.advanceTimersByTimeAsync(0)
+
+				// Shell integration activates on the still-open terminal
+				// while the setup deadline is still pending; the live
+				// command must be submitted, never settled as completed by
+				// its own setup continuation.
+				;(terminal.terminal as { shellIntegration?: unknown }).shellIntegration = {
+					executeCommand,
+				}
+				fireShellIntegrationChange?.({ terminal: terminal.terminal })
+				await vi.advanceTimersByTimeAsync(120)
+
+				expect(executeCommand).toHaveBeenCalledTimes(1)
+				expect(onNoShellIntegration).not.toHaveBeenCalled()
+				expect(exited).not.toHaveBeenCalled()
+
+				// The command is live: its real close afterwards completes
+				// it exactly once. Advance past the setup deadline: the
+				// close delivered the completion and the promise settles
+				// with it.
+				markClosed(terminal)
+				closeHandler(terminal.terminal)
+				await vi.advanceTimersByTimeAsync(200)
+				const outcome = await Promise.race([
+					result.then(() => "resolved" as const),
+					vi.advanceTimersByTimeAsync(500).then(() => "stuck" as const),
+				])
+				expect(outcome).toBe("resolved")
+				expect(exited).toHaveBeenCalledTimes(1)
+			})
+		})
+
+		it.each([
+			["start", "end", "close"],
+			["start", "close", "end"],
+			["end", "start", "close"],
+			["end", "close", "start"],
+			["close", "start", "end"],
+			["close", "end", "start"],
+		])("resolves the run promise with exactly one completion for event order %j", async (first, second, third) => {
+			const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+			const mockExecution = {
+				commandLine: { value: "git rebase -i HEAD~3" },
+				read: vi.fn().mockReturnValue(pendingStream()),
+			} as unknown as vscode.TerminalShellExecution
+			vi.mocked(terminal.terminal.shellIntegration!.executeCommand).mockReturnValue(mockExecution)
+
+			const exited = vi.fn()
+			const result = terminal.runCommand("git rebase -i HEAD~3", {
+				onLine: () => {},
+				onCompleted: () => {},
+				onShellExecutionStarted: () => {},
+				onShellExecutionComplete: exited,
+			})
+			// Let TerminalProcess.run() reach its first await point.
+			await flush()
+
+			// The run promise must still be pending before any of the three
+			// events: only a completion event may settle it.
+			let settledBeforeEvents = false
+			void result.then(() => {
+				settledBeforeEvents = true
+			})
+			await flush()
+			expect(settledBeforeEvents).toBe(false)
+
+			for (const event of [first, second, third]) {
+				if (event === "start") {
+					await startHandler({
+						terminal: terminal.terminal,
+						execution: mockExecution,
+					} as vscode.TerminalShellExecutionStartEvent)
+				} else if (event === "end") {
+					await endHandler({
+						terminal: terminal.terminal,
+						execution: mockExecution,
+						exitCode: 0,
+					} as vscode.TerminalShellExecutionEndEvent)
+				} else {
+					markClosed(terminal)
+					closeHandler(terminal.terminal)
+				}
+				await flush()
+			}
+
+			// No closed terminal may leave the command awaiting completion: the
+			// merged runCommand promise must resolve without the 5s stream
+			// timeout, with exactly one completion delivery (the one "exited"
+			// status the webview needs).
+			const outcome = await Promise.race([
+				result.then(() => "resolved"),
+				new Promise((resolve) => setTimeout(() => resolve("stuck"), 2_500)),
+			])
+			expect(outcome).toBe("resolved")
+			expect(exited).toHaveBeenCalledTimes(1)
 		})
 	})
 })
