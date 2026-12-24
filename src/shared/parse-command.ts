@@ -112,11 +112,14 @@ export type QuoteType =
  *
  * Callers that only need the sub-command list can destructure `{ commands }`.
  * A caller that must tell a parse error from a normal single-command result
- * also inspects `parseError`.
+ * also inspects `parseError`. A caller deciding whether to auto-approve must
+ * also check `requiresExplicitApproval` before relying on the segment list.
  */
 export interface ParseResult {
 	commands: string[]
 	parseError: UnterminatedQuote | null
+	/** Valid-looking input with an opaque region that may still execute shell code. */
+	requiresExplicitApproval?: true
 }
 
 /**
@@ -267,6 +270,7 @@ interface ScanOutcome {
 	 */
 	host: string
 	error: UnterminatedQuote | null
+	requiresExplicitApproval?: true
 	/** Inner text of each `$()`/backtick/`<()`/`>()` region, in order. */
 	substitutions: string[]
 	/** Raw text of each quoted region, restored verbatim. */
@@ -499,9 +503,9 @@ function isIdentChar(char: string): boolean {
  *
  * - Quoted regions (`'…'`, `"…"`, `$'…'`, `$"…"`) are opaque to extraction.
  *   The scan masks their contents whole and returns them verbatim. An
- *   unbalanced delimiter inside one is never an error. A shell never parses
- *   them there. A shell does expand `"$(cmd)"`. Extraction inside quoted
- *   regions is deliberately out of scope, so such payloads stay masked.
+ *   unbalanced expansion delimiter inside one is not itself a parse error.
+ *   Double and locale quotes can still expand shell code. The scan flags
+ *   those opaque expansions for explicit approval.
  * - The scan extracts `$(…)`, backticks, `<(`, and `>(`. When one closes, its
  *   raw inner text becomes a payload segment. The host keeps only an opaque
  *   boundary placeholder. The inner commands then match the allow/deny lists
@@ -676,6 +680,32 @@ function scanShellSyntax(text: string): ScanOutcome {
 	// comment text. A CR followed by an LF is a CRLF pair — one line ending
 	// for both models — and stays parseable.
 	const terminatesAtLoneCR = (end: number): boolean => text[end] === "\r" && text[end + 1] !== "\n"
+
+	// Double and locale quotes are opaque to extraction, but they are not
+	// literal to the shell. Parameter and arithmetic expansions may contain
+	// further executable syntax, so do not try to check parts of them here.
+	const simpleParameter = /\{[a-zA-Z_][a-zA-Z_0-9]*(?:\[[@*]\])?\}/y
+	const flagOpaqueExpansion = (kind: FrameKind, i: number): void => {
+		if (kind !== "double" && kind !== "locale") {
+			return
+		}
+		if (text[i] === "`") {
+			outcome.requiresExplicitApproval = true
+		} else if (text[i] === "$") {
+			const opener = openerContinuationRunEnd(text, i + 1)
+			const next = text[opener]
+			if (next === "{") {
+				// A plain variable name or the whole-array reference has no
+				// expression or fallback word to evaluate.
+				simpleParameter.lastIndex = opener
+				if (!simpleParameter.test(text)) {
+					outcome.requiresExplicitApproval = true
+				}
+			} else if (next === "(" || next === "[") {
+				outcome.requiresExplicitApproval = true
+			}
+		}
+	}
 
 	/** Open the quoted region starting at `i`, or return null if none. */
 	const openQuote = (i: number): RegionFrame | null => {
@@ -1671,6 +1701,7 @@ function scanShellSyntax(text: string): ScanOutcome {
 				// Backticks do not nest. Only expansion frames descend for
 				// nested constructs.
 				if (QUOTE_FRAME_KINDS.includes(top.kind) || top.kind === "backtick") {
+					flagOpaqueExpansion(top.kind, i)
 					i++
 					continue
 				}
@@ -1700,6 +1731,7 @@ function scanShellSyntax(text: string): ScanOutcome {
 				continue
 			}
 			if (maskTopLevelQuotes) {
+				if (dqOpen) flagOpaqueExpansion("double", i)
 				if (char === '"') {
 					dqOpen = !dqOpen
 					i++
@@ -2205,6 +2237,7 @@ function scanShellSyntax(text: string): ScanOutcome {
 			// Backticks do not nest. Only expansion frames descend for nested
 			// constructs.
 			if (QUOTE_FRAME_KINDS.includes(top.kind) || top.kind === "backtick") {
+				flagOpaqueExpansion(top.kind, i)
 				i++
 				continue
 			}
@@ -2980,8 +3013,8 @@ function expandPlaceholdersWith(text: string, outcome: ScanOutcome, withSubstitu
  * - Quoted strings stay opaque. That includes multi-line quoted strings. That
  *   is why only unquoted newlines split commands. The key invariant: a newline
  *   inside a quoted string is argument text, never a separator.
- * - The scan extracts every command substitution with balanced-paren
- *   awareness, wherever it sits: nested, inside a `${…}` expansion, inside a
+ * - Outside opaque quotes, the scan extracts command substitutions with
+ *   balanced-paren awareness: nested, inside a `${…}` expansion, inside a
  *   process substitution, or inside a heredoc with an unquoted delimiter. Each
  *   becomes its own segment, so each inner command matches the allow/deny
  *   lists on its own. Parameter-expansion and heredoc hosts keep their
@@ -3031,7 +3064,11 @@ export function parseCommand(command: string): ParseResult {
 		}
 	}
 
-	return { commands: allCommands, parseError: null }
+	return {
+		commands: allCommands,
+		parseError: null,
+		...(outcome.requiresExplicitApproval && { requiresExplicitApproval: true }),
+	}
 }
 
 /**
@@ -3253,6 +3290,9 @@ function scanPayloadSegments(raw: string, outcome: ScanOutcome, depth: number): 
 			outcome.error = nested.error
 			return []
 		}
+	}
+	if (nested.requiresExplicitApproval) {
+		outcome.requiresExplicitApproval = true
 	}
 	return parts
 }
