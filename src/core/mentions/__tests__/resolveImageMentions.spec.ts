@@ -237,6 +237,28 @@ describe("resolveImageMentions", () => {
 		}
 	})
 
+	it.each([
+		{ diskRule: "other.png\n", adoptedAllow: false, shouldRead: false },
+		{ diskRule: "photo.png\n", adoptedAllow: true, shouldRead: false },
+		{ diskRule: "other.png\n", adoptedAllow: true, shouldRead: true },
+	])("requires both disk and adopted policy to allow an image", async ({ diskRule, adoptedAllow, shouldRead }) => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-adopted-policy-"))
+		try {
+			await fs.writeFile(path.join(cwd, ".rooignore"), diskRule)
+			const dataUrl = "data:image/png;base64,cGhvdG8="
+			mockReadImageAsDataUrl.mockResolvedValue({ dataUrl, buffer: Buffer.from("photo") })
+			const adoptedPolicy = { validateAccess: vi.fn(() => adoptedAllow) }
+
+			const result = await resolveImageMentions({ text: "See @/photo.png", cwd, adoptedPolicy })
+
+			expect(result.images).toEqual(shouldRead ? [dataUrl] : [])
+			expect(adoptedPolicy.validateAccess).toHaveBeenCalledWith("photo.png")
+			expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(shouldRead ? 1 : 0)
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
+	})
+
 	it.skipIf(process.platform === "win32").each([
 		{ source: "dangling policy link", content: undefined, linkTarget: undefined, shouldRead: false },
 		{

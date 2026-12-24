@@ -66,6 +66,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	}
 	let providerAsClineProvider: ClineProvider
 	let currentTask: {
+		cwd: string
+		rooIgnoreController: { validateAccess: ReturnType<typeof vi.fn> }
 		handleWebviewAskResponse: ReturnType<typeof vi.fn>
 		messageQueueService: {
 			addMessage: ReturnType<typeof vi.fn>
@@ -77,6 +79,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		currentTask = {
+			cwd: "/workspace",
+			rooIgnoreController: { validateAccess: vi.fn(() => true) },
 			handleWebviewAskResponse: vi.fn(),
 			messageQueueService: {
 				addMessage: vi.fn(),
@@ -85,6 +89,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			},
 		}
 		provider = {
+			cwd: "/workspace",
 			createTask: vi.fn().mockResolvedValue({ taskId: "task-1" }),
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 			getCurrentTask: vi.fn(() => currentTask),
@@ -95,6 +100,78 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		}
 		providerAsClineProvider = provider as unknown as ClineProvider
 	})
+
+	it.each(["newTask", "askResponse", "queueMessage"] as const)(
+		"passes the adopted policy for %s image scans",
+		async (type) => {
+			await webviewMessageHandler(providerAsClineProvider, {
+				type,
+				text: "See @/photo.png",
+				segments: [user("See @/photo.png")],
+				askResponse: "messageResponse",
+			} as WebviewMessage)
+
+			expect(resolveImageMentions).toHaveBeenCalledWith(
+				expect.objectContaining({ cwd: "/workspace", adoptedPolicy: currentTask.rooIgnoreController }),
+			)
+		},
+	)
+
+	it("uses the new workspace when an old task belongs to another workspace", async () => {
+		provider.cwd = "/new-workspace"
+		await webviewMessageHandler(providerAsClineProvider, {
+			type: "newTask",
+			text: "See @/photo.png",
+			segments: [user("See @/photo.png")],
+		} as WebviewMessage)
+
+		expect(resolveImageMentions).toHaveBeenCalledWith(
+			expect.objectContaining({ cwd: "/new-workspace", adoptedPolicy: undefined }),
+		)
+	})
+
+	it.each(["askResponse", "queueMessage"] as const)(
+		"restores %s if the task changes during the scan",
+		async (type) => {
+			let releaseScan: () => void = () => undefined
+			const gate = new Promise<void>((resolve) => (releaseScan = resolve))
+			let signalScan: () => void = () => undefined
+			const started = new Promise<void>((resolve) => (signalScan = resolve))
+			resolveImageMentions.mockImplementationOnce(async ({ images }: ResolveImageMentionsOptions) => {
+				signalScan()
+				await gate
+				return { text: "", images: [...(images ?? []), "data:image/png;base64,bmV3"] }
+			})
+			const send = webviewMessageHandler(providerAsClineProvider, {
+				type,
+				text: "See @/photo.png",
+				images: ["data:original"],
+				segments: [user("See @/photo.png")],
+				askResponse: "messageResponse",
+			} as WebviewMessage)
+			await started
+			const nextTask = {
+				...currentTask,
+				handleWebviewAskResponse: vi.fn(),
+				messageQueueService: { ...currentTask.messageQueueService, addMessage: vi.fn() },
+			}
+			provider.getCurrentTask.mockReturnValue(nextTask)
+			releaseScan()
+			await send
+
+			expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(nextTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+			expect(nextTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+				type: "invoke",
+				invoke: "setChatBoxMessage",
+				text: "See @/photo.png",
+				images: ["data:original"],
+				segments: [user("See @/photo.png")],
+			})
+		},
+	)
 
 	const text = "context @/secret\nuser line"
 	const segments = [generated("context @/secret\n"), user("user line")]
@@ -175,6 +252,46 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		}
 	})
 
+	it.each(["askResponse", "queueMessage"] as const)(
+		"keeps an active Task deny rule for a %s image mention",
+		async (type) => {
+			const cwd = await fs.mkdtemp(path.join(tmpdir(), "active-task-images-"))
+			try {
+				provider.cwd = cwd
+				currentTask.cwd = cwd
+				currentTask.rooIgnoreController.validateAccess.mockReturnValue(false)
+				await fs.writeFile(path.join(cwd, ".rooignore"), "other.png\n")
+				await fs.writeFile(path.join(cwd, "private.png"), "image fixture")
+				const actual = await vi.importActual<typeof import("../../mentions/resolveImageMentions")>(
+					"../../mentions/resolveImageMentions",
+				)
+				resolveImageMentions.mockImplementationOnce(actual.resolveImageMentions)
+				const text = "See @/private.png"
+
+				await webviewMessageHandler(providerAsClineProvider, {
+					type,
+					text,
+					segments: [user(text)],
+					askResponse: "messageResponse",
+				} as WebviewMessage)
+
+				expect(currentTask.rooIgnoreController.validateAccess).toHaveBeenCalledWith("private.png")
+				if (type === "askResponse") {
+					expect(currentTask.handleWebviewAskResponse).toHaveBeenCalledWith(
+						"messageResponse",
+						text,
+						[],
+						[user(text)],
+					)
+				} else {
+					expect(currentTask.messageQueueService.addMessage).toHaveBeenCalledWith(text, [], [user(text)])
+				}
+			} finally {
+				await fs.rm(cwd, { recursive: true, force: true })
+			}
+		},
+	)
+
 	it("keeps the original text and images when it forwards", async () => {
 		const message: WebviewMessage = { type: "newTask", text, segments }
 		await webviewMessageHandler(providerAsClineProvider, message)
@@ -210,6 +327,9 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		it("commits a valid edit with its segments and the resolved images", async () => {
 			resolveImageMentions.mockResolvedValueOnce({ text: "", images: ["data:resolved"] })
 			await edit({ id: "q1", text, images: ["data:old"], segments })
+			expect(resolveImageMentions).toHaveBeenCalledWith(
+				expect.objectContaining({ cwd: "/workspace", adoptedPolicy: currentTask.rooIgnoreController }),
+			)
 			expect(currentTask.messageQueueService.beginEdit).toHaveBeenCalledWith("q1")
 			expect(currentTask.messageQueueService.commitEdit).toHaveBeenCalledWith(
 				"q1",

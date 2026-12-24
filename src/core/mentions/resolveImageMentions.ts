@@ -18,6 +18,8 @@ export interface ResolveImageMentionsOptions {
 	text: string
 	images?: string[]
 	cwd: string
+	/** The receiving Task's adopted rules must also allow the image. */
+	adoptedPolicy?: Pick<RooIgnoreController, "validateAccess">
 	/** Whether the current model supports images. Defaults to true. */
 	supportsImages?: boolean
 	/** Maximum size per image file in MB. Defaults to 5MB. */
@@ -65,6 +67,7 @@ export async function resolveImageMentions({
 	text,
 	images,
 	cwd,
+	adoptedPolicy,
 	supportsImages = true,
 	maxImageFileSize = DEFAULT_MAX_IMAGE_FILE_SIZE_MB,
 	maxTotalImageSize = DEFAULT_MAX_TOTAL_IMAGE_SIZE_MB,
@@ -114,6 +117,9 @@ export async function resolveImageMentions({
 		}
 		seenPaths.add(absPath)
 		if (!isPathWithinCwd(absPath, cwd)) {
+			continue
+		}
+		if (adoptedPolicy && !adoptedPolicy.validateAccess(relPath)) {
 			continue
 		}
 
