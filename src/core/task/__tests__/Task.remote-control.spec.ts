@@ -240,6 +240,20 @@ describe("remote commands on a real task", () => {
 			expect(task.messageQueueService.isEmpty()).toBe(true)
 		})
 
+		it("is not lost when a file edit finishes before the next prompt", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+
+			task.processQueuedMessages()
+			await new Promise((resolve) => setTimeout(resolve, 50))
+			const asked = task.ask("command", "rm -rf data", false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+			task.approveAsk()
+
+			await expect(asked).resolves.toMatchObject({ response: "yesButtonClicked", text })
+		})
+
 		it("still answers a question", async () => {
 			const task = buildTask()
 			await attachQueue(task)

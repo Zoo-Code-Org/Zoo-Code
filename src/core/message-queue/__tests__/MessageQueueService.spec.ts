@@ -131,6 +131,23 @@ describe("MessageQueueService segments", () => {
 			expect(queue.messages[0]).toMatchObject({ text: "see @/b.png", images: ["data:b"], segments })
 		})
 
+		it("keeps a remote message from a drain, also when it is edited", () => {
+			const queue = new MessageQueueService()
+			const drained = vi.fn()
+			queue.on("drained", drained)
+			const message = queue.addMessage("from the web", undefined, undefined, { remote: true })!
+			queue.addMessage("typed in the IDE")
+			expect(queue.drain()).toBeUndefined()
+
+			queue.removeMessage(queue.messages[1].id)
+			const token = queue.beginEdit(message.id)!
+			expect(queue.drain()).toBeUndefined()
+			queue.commitEdit(message.id, token, "from the web, edited")
+
+			expect(drained).not.toHaveBeenCalled()
+			expect(queue.messages).toMatchObject([{ text: "from the web, edited", remote: true }])
+		})
+
 		it("keeps the message from a drain until the edit commits", () => {
 			const { queue, id } = queued()
 			const token = queue.beginEdit(id)!
