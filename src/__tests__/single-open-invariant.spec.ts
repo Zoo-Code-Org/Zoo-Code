@@ -787,6 +787,9 @@ describe("Single-open-task invariant", () => {
 				sessionOn = false
 				return { apiConfiguration: {}, experiments: {} } as Awaited<ReturnType<ClineProvider["getState"]>>
 			})
+			// Discarding an unused copy would stop the open task's command, which is found by the ID they share.
+			const taskCreationCallback = vi.fn()
+			Object.assign(provider, { taskCreationCallback })
 			await expect(
 				privateClineProvider.createTaskWithHistoryItem.call(
 					provider,
@@ -800,6 +803,41 @@ describe("Single-open-task invariant", () => {
 			).rejects.toThrow("session ended")
 			expect(registry.getAll()).toEqual([open])
 			expect(schedule).not.toHaveBeenCalled()
+			expect(taskCreationCallback).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			{ picked: undefined, kept: "architect" },
+			{ picked: "debug", kept: "debug" },
+		])("leaves the IDE in $kept mode when a resume is refused after it set its own", async ({ picked, kept }) => {
+			const { provider } = makeProvider()
+			let mode: unknown = "architect"
+			let sessionOn = true
+			Object.assign(provider, {
+				evictCurrentTask: vi.fn().mockResolvedValue(undefined),
+				contextProxy: { ...provider.contextProxy, getValue: vi.fn(() => mode) },
+				updateGlobalState: vi.fn(async (key: string, value: unknown) => {
+					if (key === "mode") mode = value
+				}),
+			})
+			vi.mocked(provider.getState).mockImplementationOnce(async () => {
+				expect(mode).toBe("code")
+				mode = picked ?? mode
+				sessionOn = false
+				return { apiConfiguration: {}, experiments: {} } as Awaited<ReturnType<ClineProvider["getState"]>>
+			})
+			await expect(
+				privateClineProvider.createTaskWithHistoryItem.call(
+					provider,
+					{ ...historyItem, apiConfigName: "gone" },
+					{
+						beforeReplace: () => {
+							if (!sessionOn) throw new Error("session ended")
+						},
+					},
+				),
+			).rejects.toThrow("session ended")
+			expect(mode).toBe(kept)
 		})
 	})
 

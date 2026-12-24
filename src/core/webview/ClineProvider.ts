@@ -1561,6 +1561,7 @@ export class ClineProvider
 		// Checked before each change to the IDE's mode or profile, which the user's newer task now uses.
 		// What allowed the restore, such as a remote session, can end during any wait too.
 		let refusal: unknown
+		let undoMode: (() => void) | undefined
 		const assertStillWanted = (profile?: ProviderSettings) => {
 			try {
 				assertProvider(profile?.apiProvider)
@@ -1568,6 +1569,7 @@ export class ClineProvider
 				options?.beforeReplace?.()
 			} catch (error) {
 				refusal = error
+				undoMode?.()
 				throw error
 			}
 		}
@@ -1589,6 +1591,14 @@ export class ClineProvider
 			}
 
 			assertStillWanted()
+			const previousMode = this.contextProxy.getValue("mode")
+			// Not over a mode the user picked in the meantime.
+			undoMode = () => {
+				if (this.contextProxy.getValue("mode") !== historyItem.mode) return
+				this.updateGlobalState("mode", previousMode).catch((error) =>
+					this.log(`Could not undo the mode: ${error}`),
+				)
+			}
 			await this.updateGlobalState("mode", historyItem.mode)
 
 			// Load the saved API config for the restored mode if it exists.
@@ -1683,6 +1693,9 @@ export class ClineProvider
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
 			await this.getState()
+		// Before the new instance exists: in place, it shares its ID with the open task, so discarding it
+		// would stop the command that task is running.
+		assertStillWanted()
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -1716,16 +1729,7 @@ export class ClineProvider
 			// The current task may have changed or been removed during the awaits above; never touch it.
 			if (oldTask !== currentTask) {
 				await discardTask()
-				if (options?.beforeReplace) throw new TaskSupersededError()
 				return task
-			}
-
-			// The open task still runs here, and what allowed its replacement can have changed during the awaits.
-			try {
-				options?.beforeReplace?.()
-			} catch (error) {
-				await discardTask()
-				throw error
 			}
 
 			if (oldTask) {
@@ -1744,7 +1748,7 @@ export class ClineProvider
 				// The user can close it or open another task while it stops.
 				if (this.taskRegistry.getById(oldTask.taskId) !== oldTask) {
 					await discardTask()
-					if (options?.beforeReplace) throw new TaskSupersededError()
+					assertStillWanted()
 					return task
 				}
 
@@ -1767,13 +1771,6 @@ export class ClineProvider
 				)
 			}
 		} else {
-			// A task the user opened while this one was being restored is the later choice, so it stays.
-			try {
-				assertStillWanted()
-			} catch (error) {
-				await discardTask()
-				throw error
-			}
 			await this.addClineToStack(task)
 
 			this.log(
@@ -2142,7 +2139,6 @@ export class ClineProvider
 
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
-			task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 
 			try {
 				// Update the task history with the new mode first.
@@ -2163,6 +2159,9 @@ export class ClineProvider
 						throw error
 					}
 				}
+
+				// Only now: a switch that is refused or not stored must not be reported.
+				task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 
 				// Only update the task's mode after successful persistence. The task can have been restored
 				// as a new instance meanwhile, which read the earlier mode.

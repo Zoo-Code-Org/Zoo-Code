@@ -7,7 +7,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
 import { ContextProxy } from "../../config/ContextProxy"
 import { Task } from "../../task/Task"
-import type { HistoryItem } from "@roo-code/types"
+import { type HistoryItem, RooCodeEventName } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
 vi.mock("vscode", () => ({
@@ -505,6 +505,10 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect(setProviderSettings).not.toHaveBeenCalled()
 			expect(storedActive).toBe("in use")
 			expect(opened["_taskMode"]).not.toBe("architect")
+			// Listeners hear of a mode only once the switch can no longer be undone.
+			const announced = [RooCodeEventName.TaskModeSwitched, before.taskId, "architect"]
+			if (mode) expect(before.emit).toHaveBeenCalledWith(...announced)
+			else expect(before.emit).not.toHaveBeenCalledWith(...announced)
 		})
 
 		it("switches the open instance of a task that was restored while the guarded change waited", async () => {

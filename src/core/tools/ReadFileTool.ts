@@ -685,6 +685,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 		// Process each file sequentially (legacy behavior)
 		const results: string[] = []
+		const feedbackImages: string[] = []
 
 		for (const entry of fileEntries) {
 			const relPath = entry.path
@@ -721,14 +722,18 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				fileTargets: [fileTarget],
 			})
 
-			if (response !== "yesButtonClicked") {
-				if (text) await task.say("user_feedback", text, images)
+			const approved = response === "yesButtonClicked"
+			if (text) {
+				await task.say("user_feedback", text, images)
+				results.push(formatResponse[approved ? "toolApprovedWithFeedback" : "toolDeniedWithFeedback"](text))
+			}
+			if (supportsImages) feedbackImages.push(...(images ?? []))
+
+			if (!approved) {
 				markToolRejected(task, toolCallId)
 				results.push(`File: ${relPath}\nStatus: Denied by user`)
 				continue
 			}
-
-			if (text) await task.say("user_feedback", text, images)
 
 			try {
 				// Check if the path is a directory
@@ -816,7 +821,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		}
 
 		// Push combined results
-		pushToolResult(results.join("\n\n---\n\n"))
+		pushToolResult(formatResponse.toolResult(results.join("\n\n---\n\n"), feedbackImages))
 	}
 }
 

@@ -839,6 +839,28 @@ describe("ReadFileTool", () => {
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("File: legacy.ts"))
 		})
 
+		it.each([
+			{ response: "yesButtonClicked", status: "approved", supportsImages: true },
+			{ response: "noButtonClicked", status: "denied", supportsImages: false },
+		])("gives the model what the user wrote with a legacy read they $status", async (answer) => {
+			const mockTask = createMockTask({ supportsImages: answer.supportsImages })
+			const callbacks = createMockCallbacks()
+			const image = "data:image/png;base64,AAAA"
+			mockTask.ask.mockResolvedValue({ response: answer.response, text: "also check b.ts", images: [image] })
+			mockedFsReadFile.mockResolvedValue(Buffer.from("legacy content"))
+
+			const args = [{ files: [{ path: "legacy.ts" }] }, mockTask, callbacks] as unknown
+			await readFileTool.execute(...(args as Parameters<typeof readFileTool.execute>))
+
+			const result = callbacks.pushToolResult.mock.calls[0][0]
+			const text = answer.supportsImages ? result[0].text : result
+			expect(text).toContain(`The user ${answer.status} this operation`)
+			expect(text).toContain("also check b.ts")
+			expect(text).toContain("File: legacy.ts")
+			if (answer.supportsImages) expect(result.slice(1)).toEqual([expect.objectContaining({ type: "image" })])
+			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "also check b.ts", [image])
+		})
+
 		it("should return error when legacy files array is empty", async () => {
 			const mockTask = createMockTask()
 			const callbacks = createMockCallbacks()
