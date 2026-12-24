@@ -1829,7 +1829,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// edge and post immediately. Flushing on every partial therefore defeated the debounce
 		// entirely (one full-state post per message, the very behaviour #1078 set out to remove).
 		// They are safe on the throttled path: the trailing/maxWait post carries the message's
-		// current text, so a `messageUpdated` dropped for a not-yet-known `ts` is superseded
+		// current text, so a `messageUpdated` dropped for a not-yet-known row ID is superseded
 		// rather than lost.
 		//
 		// Partial *asks* still flush, via the clause below — `Task#ask` adds them without
@@ -1899,7 +1899,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// A queued update for a different message (e.g. reasoning followed by text) must not be
 		// overwritten by this one, so deliver it now.
 		const queued = this.pendingPartialMessage
-		if (queued && queued.ts !== message.ts) {
+		if (queued && (queued.messageId ?? queued.ts) !== (message.messageId ?? message.ts)) {
 			this.cancelPendingPartialMessageUpdate()
 			post(queued)
 		}
@@ -2017,16 +2017,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return true
 	}
 
-	private findMessageByTimestamp(ts: number): ClineMessage | undefined {
-		for (let i = this.clineMessages.length - 1; i >= 0; i--) {
-			if (this.clineMessages[i].ts === ts) {
-				return this.clineMessages[i]
-			}
-		}
-
-		return undefined
-	}
-
 	// Note that `partial` has three valid states true (partial message),
 	// false (completion of partial message), undefined (individual complete
 	// message).
@@ -2103,7 +2093,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		let askTs: number
 		let askId: number | undefined
-		const startBlockingAsk = () => {
+		let blockingAskMessage: ClineMessage | undefined
+		const startBlockingAsk = (message: ClineMessage) => {
+			blockingAskMessage = message
 			// A complete ask owns its response even if two rows share a wall-clock timestamp.
 			askId = (this.lastBlockingAskId ?? 0) + 1
 			this.lastBlockingAskId = this.activeBlockingAskId = askId
@@ -2227,7 +2219,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// So in this case we must make sure that the message ts is
 					// never altered after first setting it.
 					askTs = lastMessage.ts
-					startBlockingAsk()
+					startBlockingAsk(lastMessage)
 					lastMessage.text = text
 					lastMessage.partial = false
 					lastMessage.progressStatus = progressStatus
@@ -2248,8 +2240,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.askResponse = undefined
 					this.askResponseText = undefined
 					this.askResponseImages = undefined
-					startBlockingAsk()
-					await this.addToClineMessages({
+					const message: ClineMessage = {
 						ts: askTs,
 						type: "ask",
 						ask: type,
@@ -2257,7 +2248,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						isProtected,
 						isAnswered: isAutoAnswered || undefined,
 						autoApprovalDecision,
-					})
+					}
+					startBlockingAsk(message)
+					await this.addToClineMessages(message)
 				}
 			}
 		} else {
@@ -2266,8 +2259,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.askResponse = undefined
 			this.askResponseText = undefined
 			this.askResponseImages = undefined
-			startBlockingAsk()
-			await this.addToClineMessages({
+			const message: ClineMessage = {
 				ts: askTs,
 				type: "ask",
 				ask: type,
@@ -2275,7 +2267,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				isProtected,
 				isAnswered: isAutoAnswered || undefined,
 				autoApprovalDecision,
-			})
+			}
+			startBlockingAsk(message)
+			await this.addToClineMessages(message)
 		}
 
 		if (!isCurrentAsk()) {
@@ -2370,7 +2364,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						if (!statusTimerStillLive()) {
 							return
 						}
-						const message = this.findMessageByTimestamp(askTs)
+						const message = blockingAskMessage
 
 						if (message) {
 							this.interactiveAsk = message
@@ -2388,7 +2382,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						if (!statusTimerStillLive()) {
 							return
 						}
-						const message = this.findMessageByTimestamp(askTs)
+						const message = blockingAskMessage
 
 						if (message) {
 							this.resumableAsk = message
@@ -2402,7 +2396,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						if (!statusTimerStillLive()) {
 							return
 						}
-						const message = this.findMessageByTimestamp(askTs)
+						const message = blockingAskMessage
 
 						if (message) {
 							this.idleAsk = message

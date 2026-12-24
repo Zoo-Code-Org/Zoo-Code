@@ -227,6 +227,26 @@ describe("ExtensionStateContext", () => {
 		expect(internSpy).toHaveBeenCalledWith(updated)
 	})
 
+	it("uses the row ID for a late update when transcript timestamps match", () => {
+		const older: ClineMessage = { ts: 1, messageId: "older", type: "ask", ask: "tool", text: "Approval" }
+		const newer: ClineMessage = { ts: 1, messageId: "newer", type: "say", say: "text", text: "Progress" }
+		const updated: ClineMessage = { ...older, isAnswered: true }
+		const internSpy = vi.spyOn(StringCache.prototype, "intern")
+		render(
+			<ExtensionStateContextProvider initialState={{ clineMessages: [older, newer] }}>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+		const dispatch = (data: ExtensionMessage) =>
+			act(() => window.dispatchEvent(new MessageEvent("message", { data })))
+		dispatch({ type: "messageUpdated", clineMessage: updated })
+		expectMessages([updated, newer])
+		internSpy.mockClear()
+		dispatch({ type: "state", state: { clineMessages: [{ ...updated }, { ...newer }] } })
+		expect(internSpy).not.toHaveBeenCalledWith(updated)
+		expectMessages([updated, newer])
+	})
+
 	it("updates the last duplicate timestamp in both the message mirror and rendered state", () => {
 		const first: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
 		const last = { ...first, text: "last" }
