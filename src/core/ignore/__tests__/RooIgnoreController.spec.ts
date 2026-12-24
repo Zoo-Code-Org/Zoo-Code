@@ -440,6 +440,77 @@ describe("RooIgnoreController", () => {
 	})
 
 	describe("file watcher", () => {
+		it("rejects use when the first policy read fails", async () => {
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile.mockRejectedValueOnce(new Error("permission denied"))
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await controller.initialize()
+				await expect(controller.waitForInitialLoad()).rejects.toThrow("could not be loaded")
+			} finally {
+				log.mockRestore()
+			}
+		})
+
+		it("blocks use until the first policy read finishes", async () => {
+			mockFileExists.mockResolvedValue(true)
+			let finishRead: () => void = () => {}
+			const pendingRead = new Promise<void>((resolve) => (finishRead = resolve))
+			mockReadFile.mockImplementationOnce(async () => {
+				await pendingRead
+				return "node_modules"
+			})
+			const load = controller.initialize()
+			await vi.waitFor(() => expect(mockReadFile).toHaveBeenCalledOnce())
+			let ready = false
+			const waiting = controller.waitForInitialLoad().then(() => (ready = true))
+			await Promise.resolve()
+			expect(ready).toBe(false)
+			finishRead()
+			await Promise.all([load, waiting])
+			expect(ready).toBe(true)
+			expect(controller.validateAccess("node_modules/package.json")).toBe(false)
+		})
+
+		it("keeps old rules active until a reload finishes", async () => {
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile.mockResolvedValueOnce("node_modules")
+			await controller.initialize()
+			let finishRead: () => void = () => {}
+			const pendingRead = new Promise<void>((resolve) => (finishRead = resolve))
+			mockReadFile.mockImplementationOnce(async () => {
+				await pendingRead
+				return ".git"
+			})
+			const reload = controller.initialize()
+			await vi.waitFor(() => expect(mockReadFile).toHaveBeenCalledTimes(2))
+			expect(controller.validateAccess("node_modules/package.json")).toBe(false)
+			finishRead()
+			await reload
+			expect(controller.validateAccess("node_modules/package.json")).toBe(true)
+			expect(controller.validateAccess(".git/config")).toBe(false)
+		})
+
+		it("does not apply a stale reload after a newer one", async () => {
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile.mockResolvedValueOnce("node_modules")
+			await controller.initialize()
+			let finishRead: () => void = () => {}
+			const pendingRead = new Promise<void>((resolve) => (finishRead = resolve))
+			mockReadFile.mockImplementationOnce(async () => {
+				await pendingRead
+				return "secrets.json"
+			})
+			const staleReload = controller.initialize()
+			await vi.waitFor(() => expect(mockReadFile).toHaveBeenCalledTimes(2))
+			mockReadFile.mockResolvedValueOnce(".git")
+			await controller.initialize()
+			finishRead()
+			await staleReload
+			expect(controller.validateAccess(".git/config")).toBe(false)
+			expect(controller.validateAccess("secrets.json")).toBe(true)
+		})
+
 		/**
 		 * Tests behavior when .rooignore is created
 		 */

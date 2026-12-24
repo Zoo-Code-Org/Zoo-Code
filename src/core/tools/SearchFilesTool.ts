@@ -1,39 +1,19 @@
 import path from "path"
-import { realpath } from "fs/promises"
-import { workspace } from "vscode"
 
 import { type ClineSayTool } from "@roo-code/types"
 
 import { Task } from "../task/Task"
 import { getReadablePath } from "../../utils/path"
-import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { regexSearchFiles } from "../../services/ripgrep"
 import type { ToolUse } from "../../shared/tools"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
+import { approvedReadRoot, isOutsideLocalWorkspace } from "./readRootPolicy"
 
 interface SearchFilesParams {
 	path: string
 	regex: string
 	file_pattern?: string | null
-}
-
-async function resolveSearchTarget(requestedPath: string) {
-	const target = await realpath(requestedPath)
-	const roots = await Promise.allSettled(
-		(workspace.workspaceFolders ?? [])
-			.filter((folder) => folder.uri.scheme === "file")
-			.map((folder) => realpath(path.resolve(folder.uri.fsPath))),
-	)
-	for (const root of roots) {
-		if (root.status === "fulfilled") {
-			const relative = path.relative(root.value, target)
-			if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
-				return { target, isOutsideWorkspace: false }
-			}
-		}
-	}
-	return { target, isOutsideWorkspace: true }
 }
 
 export class SearchFilesTool extends BaseTool<"search_files"> {
@@ -66,30 +46,29 @@ export class SearchFilesTool extends BaseTool<"search_files"> {
 
 		try {
 			const requestedPath = path.resolve(task.cwd, relDirPath)
-			const { target, isOutsideWorkspace } = await resolveSearchTarget(requestedPath)
+			const isOutsideWorkspace = isOutsideLocalWorkspace(requestedPath)
 			const sharedMessageProps: ClineSayTool = {
 				tool: "searchFiles",
-				path: isOutsideWorkspace ? target.toPosix() : getReadablePath(task.cwd, relDirPath),
+				path: isOutsideWorkspace ? requestedPath.toPosix() : getReadablePath(task.cwd, relDirPath),
 				regex,
 				filePattern,
 				isOutsideWorkspace,
 			}
-			// Preserve the requested name so .rooignore can reject a linked path by that name.
-			const results = await regexSearchFiles(
-				task.cwd,
-				requestedPath,
-				regex,
-				filePattern,
-				task.rooIgnoreController,
-			)
-
-			const completeMessage = JSON.stringify({ ...sharedMessageProps, content: results } satisfies ClineSayTool)
-			const didApprove = await askApproval("tool", completeMessage)
-
+			const didApprove = await askApproval("tool", JSON.stringify({ ...sharedMessageProps, content: "" }))
 			if (!didApprove) {
 				return
 			}
 
+			await approvedReadRoot(task, requestedPath, !isOutsideWorkspace)
+			const ignoreController = task.rooIgnoreController
+			if (!ignoreController) {
+				throw new Error("The .rooignore policy is not available.")
+			}
+			await ignoreController.waitForInitialLoad()
+			// Preserve the requested name for result paths and .rooignore rules.
+			const results = await regexSearchFiles(task.cwd, requestedPath, regex, filePattern, ignoreController)
+
+			await task.say("tool", JSON.stringify({ ...sharedMessageProps, content: results } satisfies ClineSayTool))
 			pushToolResult(results)
 		} catch (error) {
 			await handleError("searching files", error as Error)
@@ -103,7 +82,7 @@ export class SearchFilesTool extends BaseTool<"search_files"> {
 
 		// This streaming preview does not authorize or run a search.
 		const absolutePath = relDirPath ? path.resolve(task.cwd, relDirPath) : task.cwd
-		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+		const isOutsideWorkspace = isOutsideLocalWorkspace(absolutePath)
 
 		const sharedMessageProps: ClineSayTool = {
 			tool: "searchFiles",
