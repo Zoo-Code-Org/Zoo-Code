@@ -219,6 +219,15 @@ describe("Task.ask queued message drain", () => {
 		expect(task.messageQueueService.isEmpty()).toBe(true)
 	})
 
+	it("passes image-only queued feedback through a rejected read ask", async () => {
+		const task = await createTask()
+		const image = "data:image/png;base64,cGhvdG8="
+		task.messageQueueService.addMessage("", [image])
+		const result = await task.ask("tool", JSON.stringify({ tool: "readFile", path: "private" }), false)
+		expect(result).toMatchObject({ response: "messageResponse", images: [image] })
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
 	it("auto-approves a read when no queued feedback exists", async () => {
 		const task = await createTask({
 			getState: async () => ({ autoApprovalEnabled: true, alwaysAllowReadOnly: true }),

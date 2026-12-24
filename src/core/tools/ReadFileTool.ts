@@ -453,12 +453,12 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			})
 
 			if (response === "yesButtonClicked") {
-				if (text) await task.say("user_feedback", text, images)
+				if (text || images?.length) await task.say("user_feedback", text ?? "", images)
 				filesToApprove.forEach((fr) => {
 					updateFileResult(fr.path, { status: "approved", feedbackText: text, feedbackImages: images })
 				})
 			} else if (response === "noButtonClicked") {
-				if (text) await task.say("user_feedback", text, images)
+				if (text || images?.length) await task.say("user_feedback", text ?? "", images)
 				markToolRejected(task, toolCallId)
 				filesToApprove.forEach((fr) => {
 					updateFileResult(fr.path, {
@@ -523,7 +523,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			})
 
 			if (response !== "yesButtonClicked") {
-				if (text) await task.say("user_feedback", text, images)
+				if (text || images?.length) await task.say("user_feedback", text ?? "", images)
 				markToolRejected(task, toolCallId)
 				updateFileResult(relPath, {
 					status: "denied",
@@ -532,7 +532,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					feedbackImages: images,
 				})
 			} else {
-				if (text) await task.say("user_feedback", text, images)
+				if (text || images?.length) await task.say("user_feedback", text ?? "", images)
 				updateFileResult(relPath, { status: "approved", feedbackText: text, feedbackImages: images })
 			}
 		}
@@ -584,24 +584,38 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 		let statusMessage = ""
 		let feedbackImages: string[] = []
+		const finalModelSupportsImages = task.api.getModel().info.supportsImages ?? false
 
-		const deniedWithFeedback = fileResults.find((r) => r.status === "denied" && r.feedbackText)
+		const deniedWithFeedback = fileResults.find(
+			(r) => r.status === "denied" && (r.feedbackText || r.feedbackImages?.length),
+		)
 
-		if (deniedWithFeedback?.feedbackText) {
-			statusMessage = formatResponse.toolDeniedWithFeedback(deniedWithFeedback.feedbackText)
+		if (deniedWithFeedback) {
+			statusMessage = formatResponse.toolDeniedWithFeedback(
+				deniedWithFeedback.feedbackText ??
+					(!finalModelSupportsImages
+						? "The user sent an image, but this model cannot view images."
+						: undefined),
+			)
 			feedbackImages = deniedWithFeedback.feedbackImages || []
 		} else if (task.didRejectTool) {
 			statusMessage = formatResponse.toolDenied()
 		} else {
-			const approvedWithFeedback = fileResults.find((r) => r.status === "approved" && r.feedbackText)
-			if (approvedWithFeedback?.feedbackText) {
-				statusMessage = formatResponse.toolApprovedWithFeedback(approvedWithFeedback.feedbackText)
+			const approvedWithFeedback = fileResults.find(
+				(r) => r.status === "approved" && (r.feedbackText || r.feedbackImages?.length),
+			)
+			if (approvedWithFeedback) {
+				statusMessage = formatResponse.toolApprovedWithFeedback(
+					approvedWithFeedback.feedbackText ??
+						(!finalModelSupportsImages
+							? "The user sent an image, but this model cannot view images."
+							: undefined),
+				)
 				feedbackImages = approvedWithFeedback.feedbackImages || []
 			}
 		}
 
 		const allImages = [...feedbackImages, ...fileImageUrls]
-		const finalModelSupportsImages = task.api.getModel().info.supportsImages ?? false
 		const imagesToInclude = finalModelSupportsImages ? allImages : []
 
 		if (statusMessage || imagesToInclude.length > 0) {
@@ -685,6 +699,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 		// Process each file sequentially (legacy behavior)
 		const results: string[] = []
+		let deniedFeedback: { text?: string; images?: string[] } | undefined
 
 		for (const entry of fileEntries) {
 			const relPath = entry.path
@@ -722,13 +737,16 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			})
 
 			if (response !== "yesButtonClicked") {
-				if (text) await task.say("user_feedback", text, images)
+				if (text || images?.length) {
+					await task.say("user_feedback", text ?? "", images)
+					deniedFeedback ??= { text, images }
+				}
 				markToolRejected(task, toolCallId)
 				results.push(`File: ${relPath}\nStatus: Denied by user`)
 				continue
 			}
 
-			if (text) await task.say("user_feedback", text, images)
+			if (text || images?.length) await task.say("user_feedback", text ?? "", images)
 
 			try {
 				// Check if the path is a directory
@@ -816,7 +834,22 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		}
 
 		// Push combined results
-		pushToolResult(results.join("\n\n---\n\n"))
+		const result = results.join("\n\n---\n\n")
+		if (deniedFeedback) {
+			const feedback =
+				deniedFeedback.text ??
+				(!supportsImages && deniedFeedback.images?.length
+					? "The user sent an image, but this model cannot view images."
+					: undefined)
+			pushToolResult(
+				formatResponse.toolResult(
+					`${formatResponse.toolDeniedWithFeedback(feedback)}\n${result}`,
+					supportsImages ? deniedFeedback.images : undefined,
+				),
+			)
+		} else {
+			pushToolResult(result)
+		}
 	}
 }
 

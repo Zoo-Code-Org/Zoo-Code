@@ -739,6 +739,30 @@ describe("ReadFileTool", () => {
 			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "This file contains secrets", undefined)
 			expect(formatResponse.toolDeniedWithFeedback).toHaveBeenCalledWith("This file contains secrets")
 		})
+
+		it.each([true, false])(
+			"reports image-only feedback from a denied native read (image support: %s)",
+			async (supportsImages) => {
+				const mockTask = createMockTask({ supportsImages })
+				const callbacks = createMockCallbacks()
+				const image = "data:image/png;base64,cGhvdG8="
+				mockTask.ask.mockResolvedValue({ response: "messageResponse", text: undefined, images: [image] })
+				// This test double supplies the public Task fields used by readFileTool.execute.
+				const task = mockTask as unknown as Task
+
+				await readFileTool.execute({ path: "secret.ts" }, task, callbacks)
+
+				expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "", [image])
+				expect(mockTask.didRejectTool).toBe(true)
+				if (supportsImages) {
+					expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+						expect.arrayContaining([expect.objectContaining({ type: "image" })]),
+					)
+				} else {
+					expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("cannot view images"))
+				}
+			},
+		)
 	})
 
 	describe("output structure", () => {
@@ -1151,6 +1175,30 @@ describe("ReadFileTool", () => {
 
 			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "Not allowed", undefined)
 		})
+
+		it.each([true, false])(
+			"reports image-only feedback from a denied legacy read (image support: %s)",
+			async (supportsImages) => {
+				const mockTask = createMockTask({ supportsImages })
+				const callbacks = createMockCallbacks()
+				const image = "data:image/png;base64,cGhvdG8="
+				mockTask.ask.mockResolvedValue({ response: "messageResponse", text: undefined, images: [image] })
+				// This test double supplies the public Task fields used by readFileTool.execute.
+				const task = mockTask as unknown as Task
+
+				await readFileTool.execute({ files: [{ path: "secret.ts" }], _legacyFormat: true }, task, callbacks)
+
+				expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "", [image])
+				expect(mockTask.didRejectTool).toBe(true)
+				if (supportsImages) {
+					expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+						expect.arrayContaining([expect.objectContaining({ type: "image" })]),
+					)
+				} else {
+					expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("cannot view images"))
+				}
+			},
+		)
 
 		it("should handle truncation in legacy format when no line ranges", async () => {
 			const mockTask = createMockTask()
