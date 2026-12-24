@@ -151,7 +151,7 @@ import { MessageManager } from "../message-manager"
 import { validateAndFixToolResultIds } from "./validateToolResultIds"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
 import { hoistToolResultsToFront } from "./hoistToolResultsToFront"
-import { latestHistoryTimestamp } from "../task-persistence/historyTimestamp"
+import { latestHistoryTimestamp, nextHistoryTimestamp } from "../task-persistence/historyTimestamp"
 import { prepareApiConversationMessage } from "./apiConversationHistory"
 import { waitForThoughtSignatureDrain } from "./thoughtSignatureDrain"
 import { detachOnAbort } from "../../api/providers/utils/abort-signal"
@@ -2089,7 +2089,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private allocateMessageTimestamp(): number {
 		// The webview uses the timestamp as the row key for incremental updates.
 		const latest = latestHistoryTimestamp(this.lastAllocatedMessageTs ?? 0, this.lastMessageTs)
-		const ts = Math.max(Date.now(), latest + 1)
+		const ts = nextHistoryTimestamp(latest)
 		this.lastAllocatedMessageTs = ts
 		return ts
 	}
@@ -2183,6 +2183,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			throw new Error(`[RooCode#ask] task ${this.taskId}.${this.instanceId} aborted`)
 		}
 
+		const allocateAskTimestamp = (): number => {
+			try {
+				return this.allocateMessageTimestamp()
+			} catch (error) {
+				if (queuedMessage) this.messageQueueService.releaseMessage(queuedMessage.id)
+				throw error
+			}
+		}
+
 		if (partial !== undefined) {
 			const lastMessage = this.clineMessages.at(-1)
 
@@ -2206,7 +2215,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				} else {
 					// This is a new partial message, so add it with partial
 					// state.
-					askTs = this.allocateMessageTimestamp()
+					askTs = allocateAskTimestamp()
 					this.lastMessageTs = askTs
 					await this.addToClineMessages({ ts: askTs, type: "ask", ask: type, text, partial, isProtected })
 					// console.log("Task#ask: current ask promise was ignored (#2)")
@@ -2250,10 +2259,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					})
 				} else {
 					// This is a new and complete message, so add it like normal.
+					askTs = allocateAskTimestamp()
 					this.askResponse = undefined
 					this.askResponseText = undefined
 					this.askResponseImages = undefined
-					askTs = this.allocateMessageTimestamp()
 					this.lastMessageTs = askTs
 					onStart(askTs)
 					await this.addToClineMessages({
@@ -2269,10 +2278,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		} else {
 			// This is a new non-partial message, so add it like normal.
+			askTs = allocateAskTimestamp()
 			this.askResponse = undefined
 			this.askResponseText = undefined
 			this.askResponseImages = undefined
-			askTs = this.allocateMessageTimestamp()
 			this.lastMessageTs = askTs
 			onStart(askTs)
 			await this.addToClineMessages({

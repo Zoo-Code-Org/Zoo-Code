@@ -225,6 +225,27 @@ describe("subtask return production contract (#2677)", () => {
 		},
 	)
 
+	it("rejects an exhausted parent history before writing either result", async () => {
+		await saveTaskMessages({
+			taskId: "parent",
+			globalStoragePath: storage,
+			messages: [{ type: "say", say: "text", text: "Last supported row", ts: 8_640_000_000_000_000 }],
+		})
+		const beforeUi = await readTaskMessages({ taskId: "parent", globalStoragePath: storage })
+		const beforeApi = await readApiMessages({ taskId: "parent", globalStoragePath: storage })
+		await expect(
+			provider.reopenParentFromDelegation({
+				parentTaskId: "parent",
+				childTaskId: "child",
+				completionResultSummary: "Result",
+			}),
+		).rejects.toThrow(RangeError)
+
+		expect(await readTaskMessages({ taskId: "parent", globalStoragePath: storage })).toEqual(beforeUi)
+		expect(await readApiMessages({ taskId: "parent", globalStoragePath: storage })).toEqual(beforeApi)
+		expect(provider["taskHistoryStore"].get("parent")?.awaitingChildId).toBe("child")
+	})
+
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {
 		const completed = vi.fn()
 		provider.on(RooCodeEventName.TaskCompleted, completed)

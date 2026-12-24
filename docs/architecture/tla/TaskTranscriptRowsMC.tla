@@ -4,7 +4,7 @@
 \* PR 3183, discussion_r5049833582 and discussion_r5050446460.
 \* Expect shared ordering to hold across API saves, partial updates, and rewind.
 \* PR 3183, discussion_r5050601179. A new result must follow saved parent rows.
-\* The base passed with 522 states. All five fault cases failed. TLC took under one minute.
+\* The base passed with 474 states. All six fault cases failed. TLC took under one minute.
 EXTENDS Integers, Sequences
 
 \* PR 3183, pullrequestreview-6501702019. Imported invalid timestamps must not affect the clock.
@@ -25,8 +25,12 @@ ImportedInvalidHigh == high
 PoisonedHigh == -1
 AcceptInvalidHistory == /\ high' = ImportedInvalidHigh /\ UNCHANGED <<clock, keys, partial, allocated>>
 
+MaxTimestamp == 5
+KeyCanBeWritten(key) == key <= MaxTimestamp
+WriteAnyKey(key) == TRUE
+
 AppendRow(key, partialIndex) ==
-    /\ allocated < 4 /\ keys' = Append(keys, key) /\ allocated' = allocated + 1
+    /\ allocated < 4 /\ KeyCanBeWritten(key) /\ keys' = Append(keys, key) /\ allocated' = allocated + 1
     /\ high' = IF key > high THEN key ELSE high
     /\ partial' = partialIndex /\ UNCHANGED clock
 Tick == /\ clock < 3 /\ clock' = clock + 1 /\ UNCHANGED <<keys, partial, high, allocated>>
@@ -42,6 +46,9 @@ Next ==
     \* The provider reads persisted parent histories from a closed task.
     \/ /\ high = RetainedHigh /\ AppendRow(HandoffKey, 0)
 Spec == Init /\ [][Next]_Vars
+\* PR 3183, discussion_r5050865188. A written key must be accepted on reload.
+\* WriteExhaustedKey fails after 202 states. Runtime tests check the last supported key across reload.
+KeysWithinRange == \A i \in 1..Len(keys) : keys[i] <= MaxTimestamp
 UsableClock == high >= 0
 OrderedHistory == \A i, j \in 1..Len(keys) : i < j => keys[i] < keys[j]
 UniqueRows == \A i, j \in 1..Len(keys) : i # j => keys[i] # keys[j]

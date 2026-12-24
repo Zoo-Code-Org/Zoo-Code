@@ -200,6 +200,25 @@ describe("Task.ask queued message drain", () => {
 		}
 	})
 
+	it("continues from the last supported timestamp after reload without writing a duplicate row", async () => {
+		const maximum = 8_640_000_000_000_000
+		const original = await createTask()
+		vi.mocked(original["addToClineMessages"]).mockImplementation(async (message) => {
+			original.clineMessages.push(message)
+		})
+		await original.overwriteClineMessages([{ type: "say", say: "text", text: "Previous", ts: maximum - 1 }], false)
+		await original.say("text", "Last supported row")
+		expect(original.clineMessages.at(-1)?.ts).toBe(maximum)
+
+		const reloaded = await createTask()
+		await reloaded.overwriteClineMessages(original.clineMessages, false)
+		reloaded.messageQueueService.addMessage("Retain feedback")
+		await expect(reloaded.ask("followup", "No remaining timestamp")).rejects.toThrow(RangeError)
+		expect(reloaded["addToClineMessages"]).not.toHaveBeenCalled()
+		expect(reloaded.runState.ask).toEqual({ tag: "none" })
+		expect(reloaded.messageQueueService.claimNextMessage()?.text).toBe("Retain feedback")
+	})
+
 	it("tracks the pre-turn recovery ask after local completion", async () => {
 		const task = await createTask()
 		task.markStreamStarted()
