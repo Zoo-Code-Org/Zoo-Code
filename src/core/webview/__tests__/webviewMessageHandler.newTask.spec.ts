@@ -145,6 +145,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		await webviewMessageHandler(providerAsClineProvider, message)
 
 		expect(provider.createTask).toHaveBeenCalledWith(text, [], undefined, expect.anything(), undefined)
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({ type: "invoke", invoke: "newChat", success: true })
 	})
 
 	it("authorizes nothing in an edited message", async () => {

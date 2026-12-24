@@ -856,7 +856,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "invoke":
 					switch (message.invoke!) {
 						case "newChat":
-							handleChatReset(messagesRef.current.length > 0)
+							handleChatReset(message.success === true || messagesRef.current.length > 0)
 							break
 						case "sendMessage":
 							handleSendMessage(

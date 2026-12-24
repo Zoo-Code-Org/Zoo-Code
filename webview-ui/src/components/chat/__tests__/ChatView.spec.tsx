@@ -932,13 +932,18 @@ describe("ChatView - Focus Grabbing Tests", () => {
 		}
 	})
 
-	it("allows another send after task creation fails in an empty chat", async () => {
+	it.each([
+		{ success: undefined, expected: "newTask" },
+		{ success: true, expected: "queueMessage" },
+	])("routes the next send to $expected before task messages arrive", async ({ success, expected }) => {
 		const { getByRole } = renderChatView()
 		await dispatchExtensionMessage({ type: "state", state: makeExtensionState({ clineMessages: [] }) })
 		await dispatchExtensionMessage({ type: "invoke", invoke: "sendMessage", text: "first" })
 		expect(getByRole("textbox")).toHaveAttribute("data-sending-disabled", "true")
-		await dispatchExtensionMessage({ type: "invoke", invoke: "newChat" })
-		expect(getByRole("textbox")).toHaveAttribute("data-sending-disabled", "false")
+		await dispatchExtensionMessage({ type: "invoke", invoke: "newChat", success })
+		expect(getByRole("textbox")).toHaveAttribute("data-sending-disabled", String(success === true))
+		await dispatchExtensionMessage({ type: "invoke", invoke: "sendMessage", text: "second" })
+		expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: expected, text: "second" }))
 	})
 
 	it.each([false, true])("only refocuses re-enabled input when this document has focus=%s", async (hasFocus) => {
