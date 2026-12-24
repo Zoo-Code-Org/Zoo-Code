@@ -1643,16 +1643,28 @@ export class ClineProvider
 			diffFuzzyThreshold,
 		})
 
+		const discardTask = async () => {
+			removeTaskEventListeners(this.taskEventListeners, task)
+			await task.abortTask(true).catch(() => {})
+		}
+
 		if (isRehydratingCurrentTask) {
 			// Replace the current task in-place to avoid UI flicker
 			const oldTask = this.taskRegistry.current
 
 			// The current task may have changed or been removed during the awaits above; never touch it.
 			if (oldTask !== currentTask) {
-				removeTaskEventListeners(this.taskEventListeners, task)
-				await task.abortTask(true).catch(() => {})
+				await discardTask()
 				if (options?.beforeReplace) throw new TaskSupersededError()
 				return task
+			}
+
+			// The open task still runs here, and what allowed its replacement can have changed during the awaits.
+			try {
+				options?.beforeReplace?.()
+			} catch (error) {
+				await discardTask()
+				throw error
 			}
 
 			if (oldTask) {
@@ -1688,8 +1700,7 @@ export class ClineProvider
 		} else {
 			// A task the user opened while this one was being restored is the later choice, so it stays.
 			if (isSuperseded()) {
-				removeTaskEventListeners(this.taskEventListeners, task)
-				await task.abortTask(true).catch(() => {})
+				await discardTask()
 				throw new TaskSupersededError()
 			}
 			await this.addClineToStack(task)

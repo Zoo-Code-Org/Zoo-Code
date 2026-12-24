@@ -514,6 +514,29 @@ describe("Single-open-task invariant", () => {
 			expect(registry.getAll()).toEqual([newer])
 			expect(schedule).not.toHaveBeenCalled()
 		})
+
+		it("does not replace the open copy of a task when that is no longer allowed once it is restored", async () => {
+			const { provider, registry, schedule } = makeProvider()
+			const open = registry.current
+			let sessionOn = true
+			vi.mocked(provider.getState).mockImplementationOnce(async () => {
+				sessionOn = false
+				return { apiConfiguration: {}, experiments: {} } as Awaited<ReturnType<ClineProvider["getState"]>>
+			})
+			await expect(
+				privateClineProvider.createTaskWithHistoryItem.call(
+					provider,
+					{ ...historyItem, id: "open", mode: undefined },
+					{
+						beforeReplace: () => {
+							if (!sessionOn) throw new Error("session ended")
+						},
+					},
+				),
+			).rejects.toThrow("session ended")
+			expect(registry.getAll()).toEqual([open])
+			expect(schedule).not.toHaveBeenCalled()
+		})
 	})
 
 	it("History resume path wires scheduler in rehydrating (in-place) case", async () => {
