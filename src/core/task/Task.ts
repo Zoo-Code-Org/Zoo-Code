@@ -162,6 +162,7 @@ import {
 	abort,
 	abortReason,
 	initialRunState,
+	isInitialized,
 	type Ask,
 	type RunEvent,
 	type RunState,
@@ -464,7 +465,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	interactiveAsk?: ClineMessage
 
 	didFinishAbortingStream = false
-	isInitialized = false
 
 	runState: RunState = initialRunState
 	private shadowAbandoned = false
@@ -3705,7 +3705,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	markInitialized(): void {
-		this.isInitialized = true
 		this.driveRunEvent({ tag: "initialized" })
 	}
 
@@ -3775,6 +3774,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		) {
 			this.markCompletionAccepted(askTs)
 		}
+	}
+
+	get isInitialized(): boolean {
+		return isInitialized(this.runState)
 	}
 
 	get abandoned(): boolean {

@@ -37,6 +37,18 @@ AbandonedRead == abandoned
 AbandonedReadMatchesLatch == AbandonedRead = abandoned
 ReadAbortAsAbandoned == abort
 
+\* Source: Task.markInitialized and Task.markCompletionAccepted. Sink: Task.isInitialized.
+\* Failure: an initialization reader reports false after the task completes.
+\* Expect the phase reader to pass and the running-only reader to fail on completion.
+\* Result: 5160 states pass. The running-only reader fails after 36 states. No new model bug.
+\* Cost: under 1 minute for all configs. Code replay: Task.run-shadow.spec.ts.
+\* PR 3173, discussion_r5021801380. Covered by InitializedReadMatchesPhase.
+\* The Task property test changes phase directly to check the getter independently of the event path.
+\* Counts: covered 1, added 0, gap 0. Findings about spec files: 0.
+InitializedRead == phase # "uninitialized"
+InitializedReadMatchesPhase == InitializedRead = (phase \in {"running", "completed"})
+ReadOnlyRunning == phase = "running"
+
 \* Review ratchet, PR 3172 round 1.
 \* Added: discussion_r5009870143. A comparison to the same latch hides an independent mismatch.
 \* Gap: discussion_r5009870136. A model cannot run the Task getter. The Task property test does.

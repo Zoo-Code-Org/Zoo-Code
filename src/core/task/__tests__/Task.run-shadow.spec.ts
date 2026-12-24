@@ -46,7 +46,28 @@ describe("Task run-state write helpers", () => {
 		expect(task.runRejections).toEqual([])
 	})
 
-	it("sets the field and drives the event for each stream and phase helper", () => {
+	it("reads initialization before start, during the run, and after completion", () => {
+		expect(task.isInitialized).toBe(false)
+
+		task.markInitialized()
+		expect(task.isInitialized).toBe(true)
+
+		task.markAskStarted({ tag: "completion", askTs: 1 })
+		task.markAskSettled(1)
+		task.markCompletionAccepted(1)
+		expect(task.runState.phase).toBe("completed")
+		expect(task.isInitialized).toBe(true)
+	})
+
+	it.each(["running", "completed"] as const)("reads initialization from the %s phase directly", (phase) => {
+		expect(task.isInitialized).toBe(false)
+
+		task.runState = { ...task.runState, phase }
+
+		expect(task.isInitialized).toBe(true)
+	})
+
+	it("sets the field and drives the event for each stream helper", () => {
 		task.markInitialized()
 		task.markStreamStarted()
 		task.markStreamCleanupFinished()
