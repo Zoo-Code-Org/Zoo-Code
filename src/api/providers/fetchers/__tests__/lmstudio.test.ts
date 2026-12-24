@@ -357,6 +357,14 @@ describe("LM Studio HTTP discovery", () => {
 })
 
 describe("LM Studio explicit loading", () => {
+	it.each(["", undefined])("skips discovery and loading with no selected model (%s)", async (modelId) => {
+		get.mockResolvedValueOnce(nativeResponse([]))
+		await expect(forceFullModelDetailsLoad(baseUrl, modelId, handler)).resolves.toBeUndefined()
+		expect(get).not.toHaveBeenCalled()
+		expect(post).not.toHaveBeenCalled()
+		expect(mockFlushModels).not.toHaveBeenCalled()
+	})
+
 	it("allows a successful model load to run beyond the catalog deadline", async () => {
 		vi.useFakeTimers()
 		const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {

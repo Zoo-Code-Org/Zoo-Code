@@ -197,10 +197,11 @@ function logModelError(action: string, error: unknown, baseUrl: string, modelKey
 
 export const forceFullModelDetailsLoad = async (
 	baseUrl: string | undefined,
-	modelId: string,
+	modelId: string | undefined,
 	handler: ApiHandler,
 	signal?: AbortSignal,
 ): Promise<void> => {
+	if (!modelId) return
 	baseUrl = normalizeLMStudioBaseUrl(baseUrl)
 	try {
 		throwIfAborted(signal)

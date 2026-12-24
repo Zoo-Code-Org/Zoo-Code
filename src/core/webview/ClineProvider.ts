@@ -754,7 +754,7 @@ export class ClineProvider
 					try {
 						await forceFullModelDetailsLoad(
 							cline.apiConfiguration.lmStudioBaseUrl,
-							cline.apiConfiguration.lmStudioModelId!,
+							cline.apiConfiguration.lmStudioModelId,
 							buildApiHandler({ ...cline.apiConfiguration, apiProvider: providerIdentifiers.lmstudio }),
 							controller.signal,
 						)
