@@ -162,8 +162,8 @@ export async function getCommand(
 			// Keep the selected directory entry for open and delete actions.
 			return { ...command, filePath: candidate }
 		}
-		// An unreadable selected entry must not run a global command or skill.
-		throw new Error("The selected slash command file cannot be read.")
+		// An unreadable selected entry must not select a lower-priority command.
+		return undefined
 	}
 
 	return getBuiltInCommand(name)
