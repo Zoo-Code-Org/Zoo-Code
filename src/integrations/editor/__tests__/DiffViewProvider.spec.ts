@@ -802,6 +802,43 @@ describe("DiffViewProvider", () => {
 			expect(result.finalContent).toBe("new content")
 		})
 
+		it("creates the approved new file without overwriting an existing entry", async () => {
+			const realFs = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			const { tmpdir } = await import("node:os")
+			const { join } = await vi.importActual<typeof import("node:path")>("node:path")
+			const tempDir = await realFs.mkdtemp(join(tmpdir(), "write-preview-"))
+			const filePath = join(tempDir, "draft.txt")
+			const { writeFile } = await import("fs/promises")
+			vi.mocked(writeFile).mockImplementationOnce(realFs.writeFile).mockImplementationOnce(realFs.writeFile)
+
+			try {
+				const provider = new DiffViewProvider(tempDir, mockTask)
+				await provider.saveDirectly("draft.txt", "approved content", true, false, 0, "create")
+				await expect(
+					provider.saveDirectly("draft.txt", "replacement", true, false, 0, "create"),
+				).rejects.toMatchObject({ code: "EEXIST" })
+				expect(await realFs.readFile(filePath, "utf-8")).toBe("approved content")
+			} finally {
+				await realFs.rm(tempDir, { recursive: true, force: true })
+			}
+		})
+
+		it("does not write over a dirty editor for an approved direct write", async () => {
+			const document = makeTextDocument({ uri: makeUri(`${mockCwd}/test.ts`), isDirty: true })
+			const originalDocuments = vscode.workspace.textDocuments
+			Object.assign(vscode.workspace, { textDocuments: [document] })
+			try {
+				await expect(
+					diffViewProvider.saveDirectly("test.ts", "new content", true, false, 0, "modify"),
+				).rejects.toThrow("Save or discard unsaved changes")
+				const fs = await import("fs/promises")
+				expect(fs.writeFile).not.toHaveBeenCalled()
+				expect(document.save).not.toHaveBeenCalled()
+			} finally {
+				Object.assign(vscode.workspace, { textDocuments: originalDocuments })
+			}
+		})
+
 		it("should not open file when openWithoutFocus is false", async () => {
 			await diffViewProvider.saveDirectly("test.ts", "new content", false, true, 1000)
 

@@ -864,11 +864,6 @@
 			"count": 2
 		}
 	},
-	"core/tools/__tests__/writeToFileTool.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 5
-		}
-	},
 	"core/tools/helpers/toolResultFormatting.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 1
