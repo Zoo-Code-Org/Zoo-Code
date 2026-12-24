@@ -109,6 +109,7 @@ describe.each([
 
 		const message: ClineSayTool = JSON.parse(vi.mocked(callbacks.askApproval).mock.calls[0][1] ?? "")
 		expect(message).toMatchObject({ path: "linked", isOutsideWorkspace: true })
+		expect(message.resolvedPath).toContain("workspace-other")
 		expect(message.content).toBeUndefined()
 		expect(service).not.toHaveBeenCalled()
 		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
@@ -124,6 +125,17 @@ describe.each([
 		expect(vi.mocked(service).mock.calls[0]).toContain(internal)
 		expect(callbacks.pushToolResult).toHaveBeenCalled()
 		expect(callbacks.handleError).not.toHaveBeenCalled()
+		if (service === regexSearchFiles) {
+			expect(regexSearchFiles).toHaveBeenCalledWith(
+				cwd,
+				internal,
+				"notes",
+				undefined,
+				task.rooIgnoreController,
+				cwd,
+			)
+			expect(task.say).toHaveBeenCalledWith("tool", expect.stringContaining('"content":"search results"'))
+		}
 	})
 
 	it("does not scan when the approved target becomes a link", async () => {

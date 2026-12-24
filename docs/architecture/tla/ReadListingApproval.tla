@@ -12,6 +12,8 @@
 \* Gaps: the model does not retarget links or model nested ignore files.
 \* Root identity and path races need file checks; chat grouping uses a UI test.
 \* A hidden canonical ancestor must not disable ignores for a visible requested path.
+\* Claude #3052 test gaps: covered 3 in RenderResults and UseLogicalIgnorePath.
+\* Tests now check task.say, the requested path, and the resolved display path.
 
 EXTENDS TLC
 
