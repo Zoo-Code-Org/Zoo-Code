@@ -372,6 +372,8 @@ Run tests with specific focus`,
 				path: "~/.roo/commands/deploy.md",
 				isOutsideWorkspace: true,
 			}),
+			undefined,
+			true,
 		)
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
 			`Command: /deploy
@@ -605,6 +607,8 @@ Start debugging the application`,
 				path: ".roo/commands/debug-app.md",
 				isOutsideWorkspace: false,
 			}),
+			undefined,
+			true,
 		)
 	})
 })
