@@ -97,14 +97,6 @@ export async function resolveImageMentions({
 		return { text, images: existingImages }
 	}
 
-	let rooIgnoreController: Awaited<ReturnType<typeof RooIgnoreController.loadSnapshot>>
-	try {
-		rooIgnoreController = await RooIgnoreController.loadSnapshot(cwd)
-	} catch (error) {
-		console.error("Failed to load .rooignore for image mentions:", error)
-		return { text, images: existingImages }
-	}
-
 	const imageMemoryTracker = new ImageMemoryTracker()
 	const newImages: string[] = []
 	const seenPaths = new Set<string>()
@@ -125,7 +117,15 @@ export async function resolveImageMentions({
 			continue
 		}
 
-		if (!rooIgnoreController.validateAccess(relPath)) {
+		// Reload for each candidate so a changed or failed policy cannot expose a later image.
+		let policy: Awaited<ReturnType<typeof RooIgnoreController.loadSnapshot>>
+		try {
+			policy = await RooIgnoreController.loadSnapshot(cwd)
+		} catch (error) {
+			console.error("Failed to load .rooignore for image mentions:", error)
+			continue
+		}
+		if (!policy.validateAccess(relPath)) {
 			continue
 		}
 

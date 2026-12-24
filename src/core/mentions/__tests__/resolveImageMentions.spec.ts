@@ -273,6 +273,52 @@ describe("resolveImageMentions", () => {
 		}
 	})
 
+	it("loads policy again when it changes between image mentions", async () => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-live-policy-"))
+		try {
+			mockValidateImage.mockImplementationOnce(async () => {
+				await fs.writeFile(path.join(cwd, ".rooignore"), "second.jpg\n")
+				return { isValid: true, sizeInMB: 0.1 }
+			})
+			const dataUrl = "data:image/jpeg;base64,Zmlyc3Q="
+			mockReadImageAsDataUrl.mockResolvedValue({ dataUrl, buffer: Buffer.from("first") })
+
+			const result = await resolveImageMentions({
+				text: "See @/first.jpg and @/second.jpg",
+				images: [],
+				cwd,
+			})
+
+			expect(mockValidateImage).toHaveBeenCalledTimes(1)
+			expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(1)
+			expect(result.images).toEqual([dataUrl])
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
+	})
+
+	it.skipIf(process.platform === "win32")("skips a later image when its policy becomes a broken link", async () => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-broken-later-policy-"))
+		try {
+			mockValidateImage.mockImplementationOnce(async () => {
+				await fs.symlink(path.join(cwd, "missing-rules"), path.join(cwd, ".rooignore"))
+				return { isValid: true, sizeInMB: 0.1 }
+			})
+			mockReadImageAsDataUrl.mockResolvedValue({
+				dataUrl: "data:image/jpeg;base64,Zmlyc3Q=",
+				buffer: Buffer.from("first"),
+			})
+
+			const result = await resolveImageMentions({ text: "@/first.jpg @/second.jpg", cwd })
+
+			expect(mockValidateImage).toHaveBeenCalledTimes(1)
+			expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(1)
+			expect(result.images).toHaveLength(1)
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
+	})
+
 	it("should dedupe when mention repeats", async () => {
 		const dataUrl = `data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}`
 		mockReadImageAsDataUrl.mockResolvedValue({ dataUrl, buffer: Buffer.from("png-bytes") })
