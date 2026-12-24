@@ -117,19 +117,6 @@ describe("SearchFilesTool workspace approval", () => {
 		expect(cb.pushToolResult).not.toHaveBeenCalled()
 	})
 
-	it("treats a virtual workspace folder as outside local file approval", async () => {
-		Object.defineProperty(workspace, "workspaceFolders", {
-			configurable: true,
-			value: [{ uri: makeUri(path.parse(root).root, { scheme: "memfs" }), name: "virtual", index: 0 }],
-		})
-		const cb = callbacks()
-		await tool.execute({ path: "src", regex: "needle" }, task, cb)
-
-		expect(regexSearchFiles).toHaveBeenCalledOnce()
-		expect(JSON.parse(cb.askApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ isOutsideWorkspace: true })
-		expect(cb.pushToolResult).not.toHaveBeenCalled()
-	})
-
 	it("offers outside approval when one local workspace root is unavailable", async () => {
 		const otherRoot = path.join(temp, "other")
 		await mkdir(otherRoot)
@@ -145,20 +132,30 @@ describe("SearchFilesTool workspace approval", () => {
 		expect(cb.pushToolResult).toHaveBeenCalledExactlyOnceWith("search preview")
 	})
 
-	it("allows a target under a second valid local root after an unavailable root", async () => {
+	it.each([0, 1, 2, 3, 4, 5, 6, 7])("classifies every local-root subset, mask %i", async (mask) => {
+		const folders = [
+			...(mask & 1
+				? [{ uri: makeUri(path.parse(root).root, { scheme: "memfs" }), name: "virtual", index: 0 }]
+				: []),
+			...(mask & 2 ? [{ uri: makeUri(path.join(temp, "missing-root")), name: "missing", index: 1 }] : []),
+			...(mask & 4 ? [{ uri: makeUri(cwd), name: "workspace", index: 2 }] : []),
+		]
 		Object.defineProperty(workspace, "workspaceFolders", {
 			configurable: true,
-			value: [
-				{ uri: makeUri(path.join(temp, "missing-root")), name: "missing", index: 0 },
-				{ uri: makeUri(cwd), name: "workspace", index: 1 },
-			],
+			value: folders,
 		})
 		const cb = callbacks()
 		await tool.execute({ path: "src", regex: "needle" }, task, cb)
 
 		expect(cb.handleError).not.toHaveBeenCalled()
-		expect(JSON.parse(cb.askApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ isOutsideWorkspace: false })
-		expect(cb.pushToolResult).toHaveBeenCalledExactlyOnceWith("search preview")
+		expect(regexSearchFiles).toHaveBeenCalledOnce()
+		const inside = Boolean(mask & 4)
+		expect(JSON.parse(cb.askApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ isOutsideWorkspace: !inside })
+		if (inside) {
+			expect(cb.pushToolResult).toHaveBeenCalledExactlyOnceWith("search preview")
+		} else {
+			expect(cb.pushToolResult).not.toHaveBeenCalled()
+		}
 	})
 
 	it("classifies the exact parent path as outside the workspace", async () => {

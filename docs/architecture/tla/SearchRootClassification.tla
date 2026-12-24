@@ -8,8 +8,8 @@
 \* Review: 0 covered, 2 added, 0 gap from PR 3014 review.
 \* Result: safe 4 distinct states pass; both fault settings fail at the initial state.
 \* Replay: two public-tool tests failed on the original PR and pass after the fix.
-\* Property: public tool tests cover virtual, missing, second-root, and parent paths.
-\* Gate: 8 tool, 3 tool-ignore, 13 ripgrep, and 15 ignore tests pass.
+\* Property: public tool test covers all 8 subsets of three workspace root kinds.
+\* Gate: 14 tool, 3 tool-ignore, 13 ripgrep, and 15 ignore tests pass.
 \* Cost: about 15 agent minutes including model, replay, and local checks.
 \* Findings: no new model defect; the two known bugs were confirmed.
 \* Limit: this model does not prove Windows path spelling or ripgrep behavior.
