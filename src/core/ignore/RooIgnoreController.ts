@@ -65,14 +65,32 @@ export class RooIgnoreController {
 	/** Load a one-time policy for a file scan. Only a missing .rooignore permits an empty policy. */
 	static async loadSnapshot(cwd: string): Promise<Pick<RooIgnoreController, "validateAccess">> {
 		const controller = new RooIgnoreController(cwd, false)
-		let content: string
+		const ignorePath = path.join(cwd, ".rooignore")
+		let handle: Awaited<ReturnType<typeof fs.open>>
 		try {
-			content = await fs.readFile(path.join(cwd, ".rooignore"), "utf8")
+			handle = await fs.open(ignorePath, fsSync.constants.O_RDONLY | (fsSync.constants.O_NONBLOCK ?? 0))
 		} catch (error) {
 			if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT") {
-				return controller
+				// ENOENT from a linked policy target is a failed policy, not an absent entry.
+				try {
+					await fs.lstat(ignorePath)
+				} catch (statError) {
+					if (statError instanceof Error && (statError as NodeJS.ErrnoException).code === "ENOENT") {
+						return controller
+					}
+					throw statError
+				}
 			}
 			throw error
+		}
+		let content: string
+		try {
+			if (!(await handle.stat()).isFile()) {
+				throw new Error("The .rooignore policy is not a regular file.")
+			}
+			content = await handle.readFile("utf8")
+		} finally {
+			await handle.close()
 		}
 		controller.setIgnoreContent(content)
 		return controller

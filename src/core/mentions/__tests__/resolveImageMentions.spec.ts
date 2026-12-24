@@ -237,6 +237,42 @@ describe("resolveImageMentions", () => {
 		}
 	})
 
+	it.skipIf(process.platform === "win32").each([
+		{ source: "dangling policy link", content: undefined, linkTarget: undefined, shouldRead: false },
+		{
+			source: "linked regular policy that allows the image",
+			content: "private.jpg\n",
+			linkTarget: undefined,
+			shouldRead: true,
+		},
+		{
+			source: "linked regular policy that denies the image",
+			content: "photo.jpg\n",
+			linkTarget: undefined,
+			shouldRead: false,
+		},
+		{ source: "linked nonregular device", content: undefined, linkTarget: "/dev/null", shouldRead: false },
+	])("handles a $source without changing other image policy", async ({ content, linkTarget, shouldRead }) => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-policy-link-"))
+		try {
+			const target = linkTarget ?? path.join(cwd, "policy.txt")
+			if (content !== undefined) {
+				await fs.writeFile(target, content)
+			}
+			await fs.symlink(target, path.join(cwd, ".rooignore"))
+			const dataUrl = "data:image/jpeg;base64,cGhvdG8="
+			mockReadImageAsDataUrl.mockResolvedValue({ dataUrl, buffer: Buffer.from("photo") })
+
+			const result = await resolveImageMentions({ text: "See @/photo.jpg", images: [], cwd })
+
+			expect(mockValidateImage).toHaveBeenCalledTimes(shouldRead ? 1 : 0)
+			expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(shouldRead ? 1 : 0)
+			expect(result.images).toEqual(shouldRead ? [dataUrl] : [])
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
+	})
+
 	it("should dedupe when mention repeats", async () => {
 		const dataUrl = `data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}`
 		mockReadImageAsDataUrl.mockResolvedValue({ dataUrl, buffer: Buffer.from("png-bytes") })
