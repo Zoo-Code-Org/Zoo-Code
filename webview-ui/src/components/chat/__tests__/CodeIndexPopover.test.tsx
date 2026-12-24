@@ -231,6 +231,51 @@ describe("CodeIndexPopover OpenRouter provider lookup", () => {
 })
 
 describe("CodeIndexPopover Qdrant key preservation", () => {
+	it.each([
+		{
+			name: "saved key for another destination",
+			status: { hasQdrantApiKey: false, hasSavedQdrantKey: true },
+			changeUrl: false,
+		},
+		{
+			name: "saved key after changing the destination",
+			status: { hasQdrantApiKey: true, hasSavedQdrantKey: true },
+			changeUrl: true,
+		},
+	])("asks for a new key for a $name and clears the warning after entry", ({ status, changeUrl }) => {
+		renderWithExtensionState(
+			<CodeIndexPopover indexingStatus={indexingStatus}>
+				<button>Open code index settings</button>
+			</CodeIndexPopover>,
+			{
+				state: {
+					codebaseIndexConfig: {
+						...baseSettings,
+						codebaseIndexEmbedderProvider: providerIdentifiers.ollama,
+						codebaseIndexEmbedderBaseUrl: "http://localhost:11434",
+					},
+				} as Partial<ExtensionState>,
+			},
+		)
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", { data: { type: "codeIndexSecretStatus", values: status } }),
+			)
+		})
+		fireEvent.click(screen.getByText("settings:codeIndex.setupConfigLabel"))
+		if (changeUrl) {
+			fireEvent.input(screen.getByPlaceholderText("settings:codeIndex.qdrantUrlPlaceholder"), {
+				target: { value: "https://new.example" },
+			})
+		}
+
+		expect(screen.getByText("settings:codeIndex.qdrantKeyNeedsReentry")).toBeInTheDocument()
+		fireEvent.input(screen.getByPlaceholderText("settings:codeIndex.qdrantApiKeyPlaceholder"), {
+			target: { value: "new-key" },
+		})
+		expect(screen.queryByText("settings:codeIndex.qdrantKeyNeedsReentry")).not.toBeInTheDocument()
+	})
+
 	it("omits a saved mismatched key from an ordinary settings save", () => {
 		const postMessage = vi.spyOn(vscode, "postMessage").mockImplementation(() => undefined)
 		try {

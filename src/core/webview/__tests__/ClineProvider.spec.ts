@@ -7318,9 +7318,50 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 			getAllInstances.mockRestore()
 		}
 	})
-	it.each([false, true])(
-		"reconciles all managers after a committed key when legacy cleanup fails (refresh fails=%s)",
-		async (refreshFails) => {
+	it("saves the key and reports a sibling workspace refresh failure without skipping the current workspace", async () => {
+		const { CodeIndexManagerRegistry } = await import("../../../services/code-index/code-index-manager-registry")
+		const current = createIndexManager({ handleSettingsChange: vi.fn().mockResolvedValue(undefined) })
+		const other = createIndexManager({ handleSettingsChange: vi.fn().mockRejectedValue(new Error("offline")) })
+		const getAllInstances = vi
+			.spyOn(CodeIndexManagerRegistry, "getAllInstances")
+			.mockReturnValue([current, other] as unknown as ReturnType<typeof CodeIndexManagerRegistry.getAllInstances>)
+		const provider = createProvider({
+			contextProxy: {
+				getValue: vi.fn().mockReturnValue({ codebaseIndexQdrantUrl: "https://old.example" }),
+				setValue: vi.fn().mockResolvedValue(undefined),
+				storeSecret: vi.fn().mockResolvedValue(undefined),
+			},
+			getCurrentWorkspaceCodeIndexScope: vi.fn().mockReturnValue({ codeIndexManager: current }),
+		})
+
+		try {
+			await webviewMessageHandler(provider, {
+				type: "saveCodeIndexSettingsAtomic",
+				codeIndexSettings: {
+					codebaseIndexEnabled: false,
+					codebaseIndexQdrantUrl: "https://new.example",
+					codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+					codebaseIndexEmbedderModelId: "text-embedding-3-small",
+					codeIndexQdrantApiKey: "new-key",
+				},
+			})
+			expect(other.handleSettingsChange).toHaveBeenCalledOnce()
+			expect(current.handleSettingsChange).toHaveBeenCalledOnce()
+			expect(provider.log).toHaveBeenCalledWith("Code index settings update failed: offline")
+			expect(provider.postMessageToWebview).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "codeIndexSettingsSaved", success: true }),
+			)
+		} finally {
+			getAllInstances.mockRestore()
+		}
+	})
+	it.each([
+		{ refreshFails: false, stopFails: false },
+		{ refreshFails: true, stopFails: false },
+		{ refreshFails: true, stopFails: true },
+	])(
+		"reconciles all managers after a committed key when legacy cleanup fails (refresh=$refreshFails, stop=$stopFails)",
+		async ({ refreshFails, stopFails }) => {
 			const { CodeIndexManagerRegistry } =
 				await import("../../../services/code-index/code-index-manager-registry")
 			const current = createIndexManager({ handleSettingsChange: vi.fn().mockResolvedValue(undefined) })
@@ -7328,6 +7369,7 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 				handleSettingsChange: refreshFails
 					? vi.fn().mockRejectedValue(new Error("refresh failed"))
 					: vi.fn().mockResolvedValue(undefined),
+				stopIndexing: stopFails ? vi.fn().mockRejectedValue(new Error("stop failed")) : vi.fn(),
 			})
 			const getAllInstances = vi
 				.spyOn(CodeIndexManagerRegistry, "getAllInstances")
@@ -7366,6 +7408,7 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 				expect(current.handleSettingsChange).toHaveBeenCalledOnce()
 				expect(other.handleSettingsChange).toHaveBeenCalledOnce()
 				expect(other.stopIndexing).toHaveBeenCalledTimes(refreshFails ? 1 : 0)
+				if (stopFails) expect(provider.log).toHaveBeenCalledWith("Code index stop failed: stop failed")
 				expect(provider.postMessageToWebview).toHaveBeenCalledWith(
 					expect.objectContaining({ type: "codeIndexSettingsSaved", success: false }),
 				)
