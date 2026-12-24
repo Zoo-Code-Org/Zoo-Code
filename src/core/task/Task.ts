@@ -525,6 +525,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private blanketDeniedCommandThisTurn = false
 	public lastMessageTs?: number
+	private lastAskMessageTs?: number
 	private autoApprovalTimeoutRef?: NodeJS.Timeout
 
 	// Tool Use
@@ -2050,6 +2051,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 	}
 
+	private allocateAskMessageTimestamp(): number {
+		// A stale ask can still be unwinding after another row has started.
+		const ts = Math.max(Date.now(), (this.lastAskMessageTs ?? 0) + 1, (this.lastMessageTs ?? 0) + 1)
+		this.lastAskMessageTs = ts
+		return ts
+	}
+
 	private async askWithShadowState(
 		onStart: (askTs: number) => void,
 		type: ClineAsk,
@@ -2162,7 +2170,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				} else {
 					// This is a new partial message, so add it with partial
 					// state.
-					askTs = Date.now()
+					askTs = this.allocateAskMessageTimestamp()
 					this.lastMessageTs = askTs
 					await this.addToClineMessages({ ts: askTs, type: "ask", ask: type, text, partial, isProtected })
 					// console.log("Task#ask: current ask promise was ignored (#2)")
@@ -2209,7 +2217,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.askResponse = undefined
 					this.askResponseText = undefined
 					this.askResponseImages = undefined
-					askTs = Date.now()
+					askTs = this.allocateAskMessageTimestamp()
 					this.lastMessageTs = askTs
 					onStart(askTs)
 					await this.addToClineMessages({
@@ -2228,7 +2236,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.askResponse = undefined
 			this.askResponseText = undefined
 			this.askResponseImages = undefined
-			askTs = Date.now()
+			askTs = this.allocateAskMessageTimestamp()
 			this.lastMessageTs = askTs
 			onStart(askTs)
 			await this.addToClineMessages({

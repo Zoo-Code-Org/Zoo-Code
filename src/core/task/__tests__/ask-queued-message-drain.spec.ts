@@ -113,6 +113,42 @@ describe("Task.ask queued message drain", () => {
 		expect(task.runState.lastCompletionAskTs).toBe(matches ? completion.askTs : undefined)
 	})
 
+	it.each(["standalone", "complete", "finalized partial"] as const)(
+		"an older ask cannot settle a newer %s approval created in the same millisecond",
+		async (kind) => {
+			const task = await createTask()
+			const clock = vi.spyOn(Date, "now").mockReturnValue(100)
+			try {
+				vi.mocked(task["addToClineMessages"]).mockImplementation(async (message) => {
+					task.clineMessages.push(message)
+				})
+				const older = task.ask("followup", "Older ask")
+				void older.catch(() => undefined)
+				await vi.waitFor(() => expect(task.runState.ask).toMatchObject({ tag: "other", askTs: 100 }))
+
+				if (kind === "finalized partial") {
+					await expect(task.ask("tool", "Approval", true)).rejects.toThrow("new partial")
+				}
+				const partialTs = task.clineMessages.at(-1)?.ts
+				const approval = task.ask("tool", "Approval", kind === "standalone" ? undefined : false)
+				void approval.catch(() => undefined)
+				await vi.waitFor(() => expect(task.runState.ask).toMatchObject({ tag: "approval" }))
+				expect(task.runState.ask).toMatchObject({ tag: "approval", askTs: 101 })
+				await expect(older).rejects.toThrow("superseded")
+				expect(task.runState.ask).toMatchObject({ tag: "approval", askTs: 101 })
+				if (kind === "finalized partial") {
+					expect(task.clineMessages.at(-1)).toMatchObject({ ts: partialTs, partial: false })
+				}
+				task["askResponse"] = "yesButtonClicked"
+				await expect(approval).resolves.toMatchObject({ response: "yesButtonClicked" })
+				expect(task.runState.ask).toEqual({ tag: "none" })
+			} finally {
+				task.requestAbort(false)
+				clock.mockRestore()
+			}
+		},
+	)
+
 	it("tracks the pre-turn recovery ask after local completion", async () => {
 		const task = await createTask()
 		task.markStreamStarted()
