@@ -174,10 +174,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				allowLoopbackHttp: this.context.extensionMode === vscode.ExtensionMode.Development,
 			})
 
-		if (typeof this.provider.on === "function") {
-			this.provider.on(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
-			this.provider.on(RooCodeEventName.ModeChanged, this.onModeChanged)
-		}
+		this.provider.on(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
+		this.provider.on(RooCodeEventName.ModeChanged, this.onModeChanged)
 
 		// The auth cache is updated before this runs; a raw secrets listener would read the old token.
 		this.disposables.push(onZooCodeTokenChanged(() => void this.syncActiveState()))
@@ -302,10 +300,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.disposed = true
 		setZooRemoteControlAvailable(false)
 		this.clearConsent()
-		if (typeof this.provider.off === "function") {
-			this.provider.off(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
-			this.provider.off(RooCodeEventName.ModeChanged, this.onModeChanged)
-		}
+		this.provider.off(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
+		this.provider.off(RooCodeEventName.ModeChanged, this.onModeChanged)
 		this.disposables.forEach((disposable) => disposable.dispose())
 		this.disposables.length = 0
 	}
@@ -399,11 +395,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private async deactivate({ notifyOffline }: { notifyOffline: boolean }): Promise<void> {
-		if (!this.active) {
-			this.clearTimers()
-			this.bindApiListeners(false)
-			return
-		}
+		if (!this.active) return
 
 		this.lifecycleEpoch += 1
 		this.active = false
@@ -691,8 +683,13 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					this.log(`[ZooRemoteControl] dropped ${batch.length} events rejected with ${result.status}`)
 					// The next snapshot brings back the messages this batch held, but not its other events.
 					this.mirroredMessages = undefined
-					const others = batch.filter(({ message }) => !message)
-					if (others.length < batch.length) chunks.splice(index + 1, 0, others)
+					const hadMessages = batch.some(({ message }) => message)
+					if (hadMessages)
+						chunks.splice(
+							index + 1,
+							0,
+							batch.filter(({ message }) => !message),
+						)
 					continue
 				}
 				if (!this.isLifecycleCurrent(epoch)) return
