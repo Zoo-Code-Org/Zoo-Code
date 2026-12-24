@@ -1,5 +1,4 @@
 import path from "path"
-import { fileExistsAtPath } from "../../utils/fs"
 import fs from "fs/promises"
 import fsSync from "fs"
 import ignore, { Ignore } from "ignore"
@@ -49,6 +48,7 @@ function resolveTargetPath(target: string): string {
 export class RooIgnoreController {
 	private cwd: string
 	private ignoreInstance: Ignore
+	private reloadQueue: Promise<void> = Promise.resolve()
 	private disposables: vscode.Disposable[] = []
 	rooIgnoreContent: string | undefined
 
@@ -63,7 +63,7 @@ export class RooIgnoreController {
 	}
 
 	/** Load a one-time policy for a file scan. Only a missing .rooignore permits an empty policy. */
-	static async loadSnapshot(cwd: string): Promise<Pick<RooIgnoreController, "validateAccess">> {
+	static async loadSnapshot(cwd: string): Promise<RooIgnoreController> {
 		const controller = new RooIgnoreController(cwd, false)
 		const ignorePath = path.join(cwd, ".rooignore")
 		let handle: Awaited<ReturnType<typeof fs.open>>
@@ -107,7 +107,13 @@ export class RooIgnoreController {
 	 * Must be called after construction and before using the controller
 	 */
 	async initialize(): Promise<void> {
-		await this.loadRooIgnore()
+		await this.queueReload()
+	}
+
+	private queueReload(): Promise<void> {
+		const next = this.reloadQueue.then(() => this.loadRooIgnore())
+		this.reloadQueue = next.catch((error) => console.error("Unexpected error loading .rooignore:", error))
+		return this.reloadQueue
 	}
 
 	/**
@@ -120,13 +126,13 @@ export class RooIgnoreController {
 		// Watch for changes and updates
 		this.disposables.push(
 			fileWatcher.onDidChange(() => {
-				this.loadRooIgnore()
+				void this.queueReload()
 			}),
 			fileWatcher.onDidCreate(() => {
-				this.loadRooIgnore()
+				void this.queueReload()
 			}),
 			fileWatcher.onDidDelete(() => {
-				this.loadRooIgnore()
+				void this.queueReload()
 			}),
 		)
 
@@ -139,17 +145,11 @@ export class RooIgnoreController {
 	 */
 	private async loadRooIgnore(): Promise<void> {
 		try {
-			// Reset ignore instance to prevent duplicate patterns
-			this.ignoreInstance = ignore()
-			const ignorePath = path.join(this.cwd, ".rooignore")
-			if (await fileExistsAtPath(ignorePath)) {
-				const content = await fs.readFile(ignorePath, "utf8")
-				this.setIgnoreContent(content)
-			} else {
-				this.rooIgnoreContent = undefined
-			}
+			const snapshot = await RooIgnoreController.loadSnapshot(this.cwd)
+			// Publish both values only after the safe policy read succeeds.
+			this.ignoreInstance = snapshot.ignoreInstance
+			this.rooIgnoreContent = snapshot.rooIgnoreContent
 		} catch (error) {
-			// Should never happen: reading file failed even though it exists
 			console.error("Unexpected error loading .rooignore:", error)
 		}
 	}

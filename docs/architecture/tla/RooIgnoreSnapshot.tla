@@ -1,8 +1,8 @@
 --------------------------- MODULE RooIgnoreSnapshot ---------------------------
 \* Source: RooIgnoreController.loadSnapshot opens the workspace policy entry.
-\* Sink: a returned controller may permit an image mention read.
+\* Sink: a returned policy permits image scans or replaces active task rules.
 \* Failure: a broken link or nonregular entry is treated as no policy.
-\* Invariants: only an absent entry or readable regular target permits a scan.
+\* Invariants: only an absent entry or readable regular target permits use.
 \* Expected: safe config passes; each bypass fault has a counterexample.
 \* Cost: 14 safe states; broken-link and nonregular faults fail at 11 and 12.
 \* Findings: #2999 CodeRabbit, 0 covered, 2 added, 1 gap.
