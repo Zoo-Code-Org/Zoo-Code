@@ -144,6 +144,19 @@ describe("file-backed slash command authorization", () => {
 		},
 	)
 
+	it.skipIf(process.platform === "win32")("shows the resolved target in a linked command approval", async () => {
+		const target = path.join(cwd, "allowed.md")
+		await fs.writeFile(target, "Allowed instructions")
+		await fs.symlink(target, path.join(commands, "build.md"))
+		const { callbacks, run } = invoke()
+
+		await run()
+
+		const message = JSON.parse(vi.mocked(callbacks.askApproval).mock.calls[0]?.[1] ?? "") as { path?: string }
+		expect(message.path).toBe(target)
+		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Allowed instructions"))
+	})
+
 	it("rechecks RooIgnore after approval before reading the selected file", async () => {
 		const target = path.join(commands, "build.md")
 		await fs.writeFile(target, "New instructions")

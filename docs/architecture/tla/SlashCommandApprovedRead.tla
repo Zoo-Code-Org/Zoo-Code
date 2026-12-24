@@ -10,6 +10,7 @@
 \* Claude #3028 Medium: an ignored command entry must never be read.
 \* Cost: safe 8 states pass; NoEntryIgnore 10, NoRevision 8, QueueApproval 11 fail.
 \* Findings: two added review invariants; revision coverage remains, with no gap.
+\* Claude #3028 Medium display-path assertion is a model gap; a real symlink test checks it.
 \* Limit: file identity and content revision are oracles. Tests check real code.
 CONSTANTS CheckRevision, ProtectAsk, CheckEntryIgnore
 VARIABLES phase, changed, entryIgnored, approved, authorizedDecision, read
