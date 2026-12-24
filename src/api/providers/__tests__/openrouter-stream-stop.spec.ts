@@ -22,7 +22,7 @@ const stopChunk = { ...header, choices: [{ index: 0, delta: {}, finish_reason: "
 const usageChunk = {
 	...header,
 	choices: [],
-	usage: { prompt_tokens: 1234, completion_tokens: 5, cost: 0.01 },
+	usage: { prompt_tokens: 1234, completion_tokens: 5, cost: 0.01, prompt_tokens_details: { cache_write_tokens: 30 } },
 }
 
 /** Collects chunks until the stream resolves or throws, and returns both. */
@@ -95,7 +95,28 @@ describe("OpenRouterHandler stream stop reasons (issue 2769)", () => {
 		expect(chunks).toEqual(streamed)
 
 		// The stopped response's usage rides on the error instead of the stream.
-		expect(error.usage).toMatchObject({ type: "usage", inputTokens: 1234, outputTokens: 5, totalCost: 0.01 })
+		expect(error.usage).toMatchObject({
+			type: "usage",
+			inputTokens: 1234,
+			outputTokens: 5,
+			cacheWriteTokens: 30,
+			totalCost: 0.01,
+		})
+	})
+
+	it.each(["content_filter", "refusal"] as const)("rejects a %s stop in a single completion", async (reason) => {
+		mockFetch.mockResolvedValueOnce(
+			Response.json({
+				...header,
+				object: "chat.completion",
+				choices: [{ index: 0, message: { role: "assistant", content: "Partial text" }, finish_reason: reason }],
+			}),
+		)
+		const handler = new OpenRouterHandler({ openRouterApiKey: "test-api-key", openRouterModelId: modelId })
+		await expect(handler.completePrompt("Reply with exactly: Hello.")).rejects.toMatchObject({
+			name: "StreamStopError",
+			stopReason: reason,
+		})
 	})
 
 	it("rejects a stop that arrives with no usage chunk", async () => {
@@ -149,6 +170,7 @@ describe("OpenRouterHandler stream stop reasons (issue 2769)", () => {
 				inputTokens: 1234,
 				outputTokens: 5,
 				cacheReadTokens: undefined,
+				cacheWriteTokens: 30,
 				reasoningTokens: undefined,
 				totalCost: 0.01,
 			},

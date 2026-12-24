@@ -415,10 +415,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 
 		try {
 			const requestOptions = abortSignal ? { signal: abortSignal } : undefined
+			const normalizeUsage = createUsageNormalizer()
 			if (body.stream) {
 				const stream = await this.client.responses.create({ ...body, stream: true }, requestOptions)
 				let completed = false
-				yield* processResponsesApiStream(stream, createUsageNormalizer(), {
+				yield* processResponsesApiStream(stream, normalizeUsage, {
 					onOutputItem: captureReasoning,
 					onCompleted: (output) => {
 						completed = true
@@ -431,7 +432,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				if (!completed) throw new Error("Responses API stream ended before a completed response")
 			} else {
 				const response = await this.client.responses.create({ ...body, stream: false }, requestOptions)
-				assertResponsesApiSuccess(response)
+				assertResponsesApiSuccess(response, undefined, normalizeUsage)
 				for (const item of response.output) {
 					captureReasoning(item)
 					if (item.type === "message") {
@@ -444,7 +445,7 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						for (const summary of item.summary ?? []) yield { type: "reasoning", text: summary.text }
 					}
 				}
-				const usage = createUsageNormalizer()(response.usage)
+				const usage = normalizeUsage(response.usage)
 				if (usage) yield usage
 			}
 			this.responsesReasoning = [...reasoningItems.values()]
@@ -593,8 +594,6 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			return response.choices?.[0]?.message.content || ""
 		} catch (error) {
 			if (error instanceof OutputTokenLimitError) throw error
-			// A stop error must keep its identity: the task loop gates it with a
-			// consent ask instead of the generic retry path (#2769).
 			if (error instanceof StreamStopError) throw error
 			if (isRequestAborted(error, options?.abortSignal)) throw createAbortError(this.providerName)
 			if (error instanceof Error) {

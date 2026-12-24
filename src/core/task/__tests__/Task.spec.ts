@@ -759,10 +759,7 @@ describe("Cline", () => {
 			await task.recursivelyMakeClineRequests([{ type: "text", text: "long request" }])
 
 			expect(attemptApiRequestSpy.mock.calls.slice(0, 2).map(([retryAttempt]) => retryAttempt)).toEqual([0, 0])
-			// Known defect (#2769): the output-limit retry pushes retryAttempt 0, so
-			// the saved user turn is added a second time. The stream-stop retry must
-			// not repeat this; the stream-stop-retry suite asserts one user turn.
-			expect(retryUserTurnCount).toBe(2)
+			expect(retryUserTurnCount).toBe(1)
 		})
 	})
 

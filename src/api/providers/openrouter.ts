@@ -757,7 +757,10 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		}
 
 		const completion = response as OpenAI.Chat.ChatCompletion
-		return completion.choices[0]?.message?.content || ""
+		const choice = completion.choices[0]
+		const stop = matchChatCompletionsStreamStop(choice?.finish_reason)
+		if (stop) throw stop
+		return choice?.message?.content || ""
 	}
 
 	/**

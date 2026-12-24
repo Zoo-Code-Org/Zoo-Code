@@ -22,6 +22,7 @@ import { providerIdentifiers, type GlobalState, type ModelInfo, type ProviderSet
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { Task } from "../Task"
+import { readFileTool } from "../../tools/ReadFileTool"
 import { ClineProvider } from "../../webview/ClineProvider"
 import { ContextProxy } from "../../config/ContextProxy"
 import { StreamStopError } from "../../../api/providers/utils/stream-stop-error"
@@ -130,6 +131,7 @@ type TaskTestAccess = {
 	safeEnsureModelFetched: () => Promise<ModelInfo>
 	backoffAndAnnounce: (retryAttempt: number, error: unknown) => Promise<void>
 	presentAssistantMessageSafe: () => void
+	maybeWaitForProviderRateLimit: (retryAttempt: number) => Promise<void>
 	getSystemPrompt: (requestState?: ProviderState, requestModelInfo?: ModelInfo) => Promise<string>
 }
 
@@ -149,6 +151,8 @@ const stoppedUsage: ApiStreamUsageChunk = {
 	type: "usage",
 	inputTokens: 1234,
 	outputTokens: 5,
+	cacheReadTokens: 2,
+	cacheWriteTokens: 3,
 	totalCost: 0.01,
 }
 
@@ -172,12 +176,15 @@ const stopShapes: Array<{ name: string; chunks: ApiStreamChunk[]; withUsage: boo
 	{ name: "no usage chunk", chunks: [{ type: "text", text: "partial answer" }], withUsage: false },
 ]
 
-function stopStream(shape: { chunks: ApiStreamChunk[]; withUsage: boolean }): AsyncGenerator<ApiStreamChunk> {
+function stopStream(
+	shape: { chunks: ApiStreamChunk[]; withUsage: boolean },
+	usage: ApiStreamUsageChunk = stoppedUsage,
+): AsyncGenerator<ApiStreamChunk> {
 	return (async function* () {
 		yield* shape.chunks
 		const error = new StreamStopError("content_filter", STOP_MESSAGE)
 		if (shape.withUsage) {
-			error.usage = stoppedUsage
+			error.usage = usage
 		}
 		throw error
 	})()
@@ -280,7 +287,7 @@ describe("stream stop retry (issue 2769)", () => {
 		await fsp.rm(tempRoot, { recursive: true, force: true })
 	})
 
-	async function createTask(autoApprovalEnabled: boolean): Promise<Task> {
+	async function createTask(autoApprovalEnabled: boolean, renderStream = false): Promise<Task> {
 		vi.spyOn(mockProvider, "getState").mockResolvedValue(
 			providerStateWith({ autoApprovalEnabled, requestDelaySeconds: 0 }),
 		)
@@ -293,11 +300,13 @@ describe("stream stop retry (issue 2769)", () => {
 		})
 
 		vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
-		// Stream rendering is outside this suite. Complete it without replacing ask polling.
-		vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {
-			task.userMessageContentReady = true
-		})
+		if (!renderStream) {
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {
+				task.userMessageContentReady = true
+			})
+		}
 		vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("system prompt")
 		return task
 	}
 
@@ -318,7 +327,6 @@ describe("stream stop retry (issue 2769)", () => {
 		"asks instead of auto-retrying a stop with $name, keeps the usage, and adds no user turn",
 		async (shape) => {
 			const task = await createTask(true)
-			await seedUserTurn(task)
 
 			const askSpy = vi
 				.spyOn(task, "ask")
@@ -343,19 +351,19 @@ describe("stream stop retry (issue 2769)", () => {
 					throw new Error("stop after retry response")
 				})
 
-			await task.recursivelyMakeClineRequests([])
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
 
 			// NoResendWithoutConsent: the ask gate ran even with auto-approval on,
 			// and the generic retry path never ran for the stop.
-			expect(askSpy).toHaveBeenCalledWith("api_req_failed", STOP_MESSAGE)
+			expect(askSpy).toHaveBeenCalledWith("api_req_failed", STOP_MESSAGE, false, undefined, true)
 			expect(backoffSpy).not.toHaveBeenCalled()
-			expect(attemptSpy).toHaveBeenNthCalledWith(2, 1, expect.objectContaining({ skipProviderRateLimit: true }))
+			expect(attemptSpy).toHaveBeenNthCalledWith(2, 0, expect.objectContaining({ skipProviderRateLimit: true }))
 
 			// NoLostUsage: the stopped response's usage reached the request row.
 			const row = firstApiReqRow(task)
 			if (shape.withUsage) {
 				expect(row).toMatchObject({
-					tokensIn: 1234,
+					tokensIn: 1239,
 					tokensOut: 5,
 					cost: 0.01,
 					cancelReason: "streaming_failed",
@@ -386,11 +394,11 @@ describe("stream stop retry (issue 2769)", () => {
 
 			// NoResendWithoutConsent: one stop, one ask, and no resend.
 			expect(attemptSpy).toHaveBeenCalledOnce()
-			expect(askSpy).toHaveBeenCalledWith("api_req_failed", STOP_MESSAGE)
+			expect(askSpy).toHaveBeenCalledWith("api_req_failed", STOP_MESSAGE, false, undefined, true)
 
 			// NoLostUsage: the declined stop still reports its usage.
 			expect(firstApiReqRow(task)).toMatchObject({
-				tokensIn: 1234,
+				tokensIn: 1239,
 				tokensOut: 5,
 				cost: 0.01,
 				cancelReason: "streaming_failed",
@@ -398,22 +406,12 @@ describe("stream stop retry (issue 2769)", () => {
 		},
 	)
 
-	it("sends a filtered response with an unpaired tool call to the stop ask, not the tool recovery", async () => {
-		// Not-yet-covered check from issue 2769: a filtered response that contains
-		// a tool call. A filter stop never emits tool_call_end, so the call stays
-		// partial and cannot run: the tool recovery branch needs a complete tool.
-		// The stop ask gates the retry, and the retried request starts with clean
-		// streaming state.
-		const task = await createTask(true)
-		await seedUserTurn(task)
-
-		const askSpy = vi
-			.spyOn(task, "ask")
-			.mockResolvedValue({ response: "yesButtonClicked" } as Awaited<ReturnType<Task["ask"]>>)
-		let retrySawTool: boolean | undefined
-		const attemptSpy = vi
-			.spyOn(task, "attemptApiRequest")
-			.mockImplementationOnce(() =>
+	it("keeps an incomplete tool call from running", async () => {
+		const task = await createTask(true, true)
+		const execute = vi.spyOn(readFileTool, "execute").mockResolvedValue(undefined)
+		try {
+			const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+			const request = vi.spyOn(task.api, "createMessage").mockImplementation(() =>
 				stopStream({
 					chunks: [
 						{
@@ -421,34 +419,88 @@ describe("stream stop retry (issue 2769)", () => {
 							index: 0,
 							id: "call_filtered_01",
 							name: "read_file",
-							arguments: '{"path":"config.json"}',
+							arguments: '{"files":[{"path":"config.json"}]}',
 						},
+						{ type: "text", text: "Buffered text" },
 					],
 					withUsage: true,
 				}),
 			)
-			.mockImplementationOnce(() => {
-				retrySawTool = task.assistantMessageContent.length > 0
-				return asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "retry answer" }])
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "read config.json" }])
+
+			expect(ask.mock.calls.filter(([type]) => type !== "tool")).toEqual([
+				["api_req_failed", STOP_MESSAGE, false, undefined, true],
+			])
+			expect(task.assistantMessageContent).toContainEqual(
+				expect.objectContaining({ type: "tool_use", name: "read_file", partial: true }),
+			)
+			expect(execute).not.toHaveBeenCalled()
+			expect(request).toHaveBeenCalledOnce()
+		} finally {
+			execute.mockRestore()
+		}
+	})
+
+	it("uses recovery when a complete tool call ran before the stop", async () => {
+		const task = await createTask(true, true)
+		const execute = vi.spyOn(readFileTool, "execute").mockImplementation(async (_params, _task, callbacks) => {
+			callbacks.pushToolResult("Read config.json")
+		})
+		try {
+			const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+			const request = vi.spyOn(task.api, "createMessage").mockImplementation(async function* () {
+				yield {
+					type: "tool_call",
+					id: "call_finished",
+					name: "read_file",
+					arguments: '{"files":[{"path":"config.json"}]}',
+				}
+				yield { type: "text", text: "Buffered text" }
+				await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
+				throw new StreamStopError("content_filter", STOP_MESSAGE)
 			})
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "read config.json" }])
+
+			expect(ask).toHaveBeenCalledExactlyOnceWith("resume_task", undefined, false, undefined, true)
+			expect(execute).toHaveBeenCalledOnce()
+			expect(request).toHaveBeenCalledOnce()
+		} finally {
+			execute.mockRestore()
+		}
+	})
+
+	it("records a stop found by the background drain on the request that stopped", async () => {
+		const task = await createTask(true)
+		vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {
+			task.didAlreadyUseTool = true
+			task.userMessageContentReady = true
+		})
+		const request = vi
+			.spyOn(task, "attemptApiRequest")
+			.mockImplementationOnce(() =>
+				stopStream({
+					chunks: [
+						{ type: "text", text: "tool step" },
+						{ type: "text", text: "buffered" },
+					],
+					withUsage: true,
+				}),
+			)
 			.mockImplementation(() => {
-				throw new Error("stop after retry response")
+				throw new Error("End after the first request")
 			})
 
-		await task.recursivelyMakeClineRequests([])
+		await task.recursivelyMakeClineRequests([{ type: "text", text: "original request" }])
 
-		expect(askSpy).toHaveBeenCalledWith("api_req_failed", STOP_MESSAGE)
-		expect(askSpy).not.toHaveBeenCalledWith(
-			"resume_task",
-			expect.anything(),
-			expect.anything(),
-			expect.anything(),
-			expect.anything(),
+		expect(request).toHaveBeenCalled()
+		await vi.waitFor(() =>
+			expect(firstApiReqRow(task)).toMatchObject({
+				cacheWrites: 3,
+				cost: 0.01,
+				cancelReason: "streaming_failed",
+				streamingFailedMessage: STOP_MESSAGE,
+			}),
 		)
-		expect(firstApiReqRow(task)).toMatchObject({ tokensIn: 1234, tokensOut: 5, cancelReason: "streaming_failed" })
-		// The retried request starts with clean streaming state, not the truncated call.
-		expect(retrySawTool).toBe(false)
-		expect(attemptSpy).toHaveBeenNthCalledWith(2, 1, expect.anything())
 	})
 
 	it("retries a normal response without touching the stop path (control)", async () => {
@@ -500,59 +552,80 @@ describe("stream stop retry (issue 2769)", () => {
 		const row = firstApiReqRow(task)
 		expect(row.streamingFailedMessage).toBeUndefined()
 		expect(row.cancelReason).toBeUndefined()
-		expect(askSpy).not.toHaveBeenCalledWith("api_req_failed", STOP_MESSAGE)
+		expect(askSpy).not.toHaveBeenCalledWith("api_req_failed", STOP_MESSAGE, false, undefined, true)
 	})
 
-	it("gates a stop that lands before the first chunk and surfaces its usage", async () => {
-		const task = await createTask(true)
-		vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockImplementation(async () => "system prompt")
-		vi.spyOn(task, "say").mockResolvedValue(undefined)
-
-		const earlyError = new StreamStopError("content_filter", STOP_MESSAGE)
-		earlyError.usage = stoppedUsage
-		// The stream must fail on its first read: yielding a chunk would turn the
-		// replay into a mid-stream stop, which the other tests already cover.
-		const earlyStopStream: AsyncGenerator<ApiStreamChunk> = {
-			[Symbol.asyncIterator]() {
-				return this
-			},
-			next: async () => {
-				throw earlyError
-			},
-			return: async () => ({ done: true as const, value: undefined }),
-			throw: async (error?: unknown) => {
-				throw error
-			},
-			[Symbol.asyncDispose]: async () => {},
-		}
-
-		const backoffSpy = vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce").mockResolvedValue(undefined)
-		const askSpy = vi
+	it.each([
+		[true, "yesButtonClicked"],
+		[true, "noButtonClicked"],
+		[false, "noButtonClicked"],
+		[true, "messageResponse"],
+		[true, "cancel"],
+	] as const)("handles a first-chunk stop with auto-approval %s and reply %s", async (autoApproval, reply) => {
+		const task = await createTask(autoApproval)
+		const ask = vi
 			.spyOn(task, "ask")
-			.mockResolvedValue({ response: "yesButtonClicked" } as Awaited<ReturnType<Task["ask"]>>)
-		const attemptSpy = vi.spyOn(task, "attemptApiRequest")
-		const createSpy = vi
+			.mockImplementationOnce(async () => {
+				if (reply === "cancel") {
+					task.requestAbort(false)
+					throw new Error("aborted")
+				}
+				return { response: reply }
+			})
+			.mockResolvedValue({ response: "noButtonClicked" })
+		const providerRequest = vi
 			.spyOn(task.api, "createMessage")
-			.mockImplementationOnce(() => earlyStopStream)
-			.mockImplementation(() => asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "ok" }]))
+			.mockImplementationOnce(() => stopStream(stopShapes[0]))
+			.mockImplementation(() => stopStream(stopShapes[0], { ...stoppedUsage, outputTokens: 8, totalCost: 0.02 }))
+		const rateLimit = vi.spyOn(getTaskTestAccess(task), "maybeWaitForProviderRateLimit")
 
-		const iterator = task.attemptApiRequest(0)
+		await task.recursivelyMakeClineRequests([{ type: "text", text: "original request" }])
 
-		// The fixed first-chunk path surfaces the stopped response's usage before
-		// the ask, so the task loop records it.
-		const first = await iterator.next()
-		expect(first.done).toBe(false)
-		expect(first.value).toMatchObject({ type: "usage", inputTokens: 1234, outputTokens: 5 })
+		const approved = reply === "yesButtonClicked"
+		expect(providerRequest).toHaveBeenCalledTimes(approved ? 2 : 1)
+		expect(ask).toHaveBeenCalledTimes(approved ? 2 : 1)
+		expect(firstApiReqRow(task)).toMatchObject({
+			tokensIn: 1239,
+			tokensOut: 5,
+			cacheReads: 2,
+			cacheWrites: 3,
+			cost: 0.01,
+			cancelReason: "streaming_failed",
+		})
+		const rows = task.clineMessages.filter((message) => message.say === "api_req_started")
+		expect(rows).toHaveLength(approved ? 2 : 1)
+		if (approved) {
+			expect(JSON.parse(rows[1].text ?? "{}")).toMatchObject({ tokensIn: 1239, tokensOut: 8, cost: 0.02 })
+			expect(rateLimit.mock.calls).toEqual([[0], [0]])
+		}
+		expect(userTurnCount(task)).toBe(1)
+		expect(task.clineMessages.filter((message) => message.say === "api_req_retried")).toHaveLength(approved ? 1 : 0)
+	})
+	it.each(["before", "during"] as const)("keeps a message queued %s the stop ask", async (when) => {
+		const task = await createTask(true)
+		const request = vi.spyOn(task.api, "createMessage").mockImplementation(() => stopStream(stopShapes[0]))
+		const queueMessage = () => task.messageQueueService.addMessage("Keep this queued message.")
+		if (when === "before") queueMessage()
 
-		const second = await iterator.next()
-		expect(second.done).toBe(false)
-		expect(second.value).toMatchObject({ type: "text", text: "ok" })
-
-		// NoResendWithoutConsent: the ask gated the auto-approval resend, and the
-		// retry started from a fresh attempt count with no second user turn.
-		expect(askSpy).toHaveBeenCalledWith("api_req_failed", STOP_MESSAGE)
-		expect(backoffSpy).not.toHaveBeenCalled()
-		expect(createSpy).toHaveBeenCalledTimes(2)
-		expect(attemptSpy.mock.calls.map(([retryAttempt]) => retryAttempt)).toEqual([0, 0])
+		const run = task.recursivelyMakeClineRequests([{ type: "text", text: "original request" }])
+		try {
+			await vi.waitFor(() =>
+				expect(task.clineMessages.at(-1)).toMatchObject({ ask: "api_req_failed", isProtected: true }),
+			)
+			const savedRows = await task["getSavedClineMessages"]()
+			expect(savedRows.find((row) => row.say === "api_req_started")?.text).toBe(
+				task.clineMessages.find((row) => row.say === "api_req_started")?.text,
+			)
+			if (when === "during") queueMessage()
+			// The ask polls for queued messages every 100 ms.
+			await new Promise<void>((resolve) => setTimeout(resolve, 150))
+			expect(task.queuedMessages).toHaveLength(1)
+			expect(request).toHaveBeenCalledOnce()
+		} finally {
+			task.handleWebviewAskResponse("noButtonClicked")
+			await run
+		}
+		expect(task.queuedMessages).toHaveLength(1)
+		expect(request).toHaveBeenCalledOnce()
 	})
 })

@@ -1,3 +1,4 @@
+import { StreamStopError } from "../../../api/providers/utils/stream-stop-error"
 import type { ApiHandler } from "../../../api"
 import type { ApiMessage } from "../../task-persistence/apiMessages"
 import { summarizeConversation } from "../index"
@@ -37,6 +38,19 @@ describe("condensation handler validation", () => {
 		expect(result.error).toBeUndefined()
 		expect(result.summary).toBe("Summary")
 		expect(handler.createMessage).toHaveBeenCalledOnce()
+	})
+
+	it("keeps the cost of a stopped summary request", async () => {
+		const handler = createHandler()
+		const stop = new StreamStopError("content_filter")
+		stop.usage = { type: "usage", inputTokens: 100, outputTokens: 1, totalCost: 0.01 }
+		handler.createMessage.mockImplementation(async function* () {
+			yield { type: "text", text: "Partial summary" }
+			throw stop
+		})
+
+		const result = await summarizeConversation({ messages, apiHandler: handler, systemPrompt: "", taskId: "test" })
+		expect(result).toMatchObject({ error: expect.any(String), cost: 0.01, summary: "", messages })
 	})
 
 	it("rejects a handler without message creation before calling its overage probe", async () => {

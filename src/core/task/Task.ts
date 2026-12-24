@@ -4637,6 +4637,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						const timeoutMs = DEFAULT_USAGE_COLLECTION_TIMEOUT_MS
 						const startTime = performance.now()
 						const modelId = getModelId(this.apiConfiguration)
+						const requestTimestamp = this.clineMessages[apiReqIndex]?.ts
+						let streamStop: StreamStopError | undefined
 
 						// Local variables to accumulate usage data without affecting the main flow
 						let bgInputTokens = currentTokens.input
@@ -4659,13 +4661,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								total?: number
 							},
 							messageIndex: number = apiReqIndex,
-							_status: "completed" | "cancelled" = "completed",
 						) => {
+							if (this.clineMessages[messageIndex]?.ts !== requestTimestamp) return
 							if (
 								tokens.input > 0 ||
 								tokens.output > 0 ||
 								tokens.cacheWrite > 0 ||
-								tokens.cacheRead > 0
+								tokens.cacheRead > 0 ||
+								streamStop
 							) {
 								// Update the shared variables atomically
 								inputTokens = tokens.input
@@ -4676,8 +4679,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								cacheReadTokens = tokens.cacheRead
 								totalCost = tokens.total
 
-								// Update the API request message with the latest usage data
-								updateApiReqMsg()
+								const cancelReason = status === "cancelled" ? "user_cancelled" : "streaming_failed"
+								updateApiReqMsg(
+									streamStop && cancelReason,
+									status === "completed" ? streamStop?.message : undefined,
+								)
 								await this.saveClineMessages()
 
 								// Update the specific message in the webview
@@ -4751,11 +4757,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								}
 
 								const chunk = item.value
-								item = await (requestApi.requiresThoughtSignatureDrain
-									? nextChunkWithAbort()
-									: iterator.next())
-								chunkCount++
-
 								if (chunk && chunk.type === "usage") {
 									usageFound = true
 									bgInputTokens += chunk.inputTokens
@@ -4766,11 +4767,29 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 									bgCacheReadTokens += chunk.cacheReadTokens ?? 0
 									bgTotalCost = chunk.totalCost
 								}
+								item = await (requestApi.requiresThoughtSignatureDrain
+									? nextChunkWithAbort()
+									: iterator.next())
+								chunkCount++
+							}
+						} catch (error) {
+							if (!(error instanceof StreamStopError) || requestApi.requiresThoughtSignatureDrain)
+								throw error
+							streamStop = error
+							if (error.usage) {
+								bgInputTokens += error.usage.inputTokens
+								bgOutputTokens += error.usage.outputTokens
+								bgCacheWriteTokens += error.usage.cacheWriteTokens ?? 0
+								bgCacheWrite1hTokens += error.usage.cacheWrite1hTokens ?? 0
+								bgCacheWrite12hTokens += error.usage.cacheWrite12hTokens ?? 0
+								bgCacheReadTokens += error.usage.cacheReadTokens ?? 0
+								bgTotalCost = error.usage.totalCost
 							}
 						} finally {
 							// Only stream consumption controls history readiness. Usage reporting stays independent.
 							const reportUsage = async () => {
 								if (
+									!streamStop &&
 									!usageFound &&
 									bgInputTokens <= 0 &&
 									bgOutputTokens <= 0 &&
@@ -4793,7 +4812,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								}
 								for (let attempt = 0; attempt < 2; attempt++) {
 									try {
-										await captureUsageData(tokens, lastApiReqIndex, status)
+										await captureUsageData(tokens)
 										return
 									} catch (error) {
 										console.error("Error reporting stream usage:", error)
@@ -4929,9 +4948,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								retryAttempt: 0,
 							})
 							continue
-						} else if (error instanceof OutputTokenLimitError || isZooPassSubscriptionError(error)) {
-							// These errors need a user decision before repeating the request.
-							const { response } = await this.ask("api_req_failed", rawErrorMessage)
+						} else if (
+							error instanceof OutputTokenLimitError ||
+							error instanceof StreamStopError ||
+							isZooPassSubscriptionError(error)
+						) {
+							// Save the failed request before asking for permission to resend.
+							const { response } =
+								error instanceof StreamStopError
+									? await this.ask("api_req_failed", rawErrorMessage, false, undefined, true)
+									: await this.ask("api_req_failed", rawErrorMessage)
 
 							if (response !== "yesButtonClicked") {
 								throw new Error("API request failed")
@@ -4943,25 +4969,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								includeFileDetails: false,
 								retryAttempt: 0,
 								userTurnSaved: true,
-							})
-							continue
-						} else if (error instanceof StreamStopError) {
-							// A content filter or refusal stop repeats on the same request,
-							// so it must never ride the generic retry path: ask first, even
-							// when auto-approval is on (#2769).
-							const { response } = await this.ask("api_req_failed", error.message)
-
-							if (response !== "yesButtonClicked") {
-								throw new Error("API request failed")
-							}
-
-							await this.say("api_req_retried")
-							// A retryAttempt above 0 reuses the saved user turn; a retryAttempt
-							// of 0 would add a second copy of it to the history (#2769).
-							stack.push({
-								userContent: currentUserContent,
-								includeFileDetails: false,
-								retryAttempt: (currentItem.retryAttempt ?? 0) + 1,
 							})
 							continue
 						} else {
@@ -6255,6 +6262,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.isWaitingForFirstChunk = false
 		} catch (error) {
 			this.isWaitingForFirstChunk = false
+			// The task loop saves usage and handles consent for either stream timing.
+			if (error instanceof StreamStopError) {
+				this.currentRequestAbortController = undefined
+				throw error
+			}
+
 			const isContextWindowExceededError = checkContextWindowExceededError(error)
 
 			if (!isContextWindowExceededError) {
@@ -6274,29 +6287,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				return
 			}
 
-			// note that this api_req_failed ask is unique in that we only present this option if the api hasn't streamed any content yet (ie it fails on the first chunk due), as it would allow them to hit a retry button. However if the api failed mid-stream, it could be in any arbitrary state where some tools may have executed, so that error is handled differently and requires cancelling the task entirely.
-			// A stream stop before the first chunk is also a first-chunk failure, but
-			// it must not auto-retry under auto-approval: the same request can stop
-			// again, so ask first (#2769). The stopped response's usage, if any, is
-			// surfaced before the ask so it is still recorded.
-			if (error instanceof StreamStopError) {
-				if (error.usage) {
-					yield error.usage
-				}
-
-				const { response } = await this.ask("api_req_failed", error.message)
-
-				if (response !== "yesButtonClicked") {
-					throw new Error("API request failed")
-				}
-
-				await this.say("api_req_retried")
-
-				yield* this.attemptApiRequest(0, retryOptions)
-
-				return
-			}
-
+			// Generic first-chunk failures can retry here because no tool output has arrived.
 			if (
 				autoApprovalEnabled &&
 				!(error instanceof InvalidRequestyUrlError) &&
