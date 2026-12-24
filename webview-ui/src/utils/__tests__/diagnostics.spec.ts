@@ -37,6 +37,8 @@ describe("webview diagnostics", () => {
 	})
 
 	it("installs browser error listeners only once", () => {
+		// Expected synthetic events; mark them for the setup gate (#2352).
+		globalThis.__suppressNextWindowErrors = true
 		installWebviewDiagnostics()
 		const addListener = vi.spyOn(window, "addEventListener")
 		installWebviewDiagnostics()

@@ -2491,6 +2491,7 @@ describe("useSelectedModel", () => {
 	})
 
 	it("should reject providers unsupported by model selection", () => {
+		globalThis.__suppressNextWindowErrors = true
 		const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
 		const preventExpectedError = (event: ErrorEvent) => event.preventDefault()
 		window.addEventListener("error", preventExpectedError)
