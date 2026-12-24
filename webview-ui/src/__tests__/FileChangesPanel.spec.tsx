@@ -428,15 +428,42 @@ describe("FileChangesPanel", () => {
 			)
 			expect(screen.getByTestId("accordian-toggle")).toHaveTextContent("expanded")
 			expect(requestsOfType("readFileContent")).toHaveLength(1)
-			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
-			fireEvent.click(screen.getByTestId("accordian-toggle"))
-			fireEvent.click(screen.getByTestId("accordian-toggle"))
-			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "new line\n" } })
-
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-old line")
 			expect(requestsOfType("readOriginalContent")).toHaveLength(1)
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-old line")
 		})
 
+		it.each(["task-A", "task-B"])("replaces a stale read for an expanded path in %s", (nextTask) => {
+			const messages = [createEditWithOriginal({ originalContent: "original row\n" })]
+			const { rerender } = renderPanel(messages, "task-A")
+			expandRow()
+			rerender(
+				<TranslationProvider>
+					<FileChangesPanel clineMessages={[...messages]} taskId={nextTask} />
+				</TranslationProvider>,
+			)
+			if (nextTask !== "task-A") fireEvent.click(screen.getByTestId("accordian-toggle"))
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "stale row\n" } })
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "fresh row\n" } })
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+fresh row")
+			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("stale row")
+		})
+		it.each([null, undefined])("falls back to the recorded diff for unavailable content %s", (content) => {
+			renderPanel([createEditWithOriginal({ originalContent: "original row\n" })], "task-A")
+			expandRow()
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content } })
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+		})
 		it("ignores an original answered for a different task", () => {
 			renderPanel([createEditWithOriginal({ originalContentLength: 5000 })], "task-1")
 			expandRow()
