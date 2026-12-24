@@ -120,10 +120,15 @@ export class RooIgnoreController {
 	 * @param filePath - Path to check (relative to cwd)
 	 * @returns true if file is accessible, false if ignored
 	 */
-	validateAccess(filePath: string): boolean {
+	validateAccess(filePath: string, options?: { canonicalWorkspaceRelative?: boolean }): boolean {
 		// Always allow access if .rooignore does not exist
 		if (!this.rooIgnoreContent) {
 			return true
+		}
+		if (options?.canonicalWorkspaceRelative) {
+			// The caller has already authorized this path against the canonical workspace.
+			// Match it directly so a second path lookup cannot change the ignore decision.
+			return !this.ignoreInstance.ignores(process.platform === "win32" ? filePath.toPosix() : filePath)
 		}
 		try {
 			const root = path.resolve(this.cwd)
