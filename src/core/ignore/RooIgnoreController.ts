@@ -49,6 +49,10 @@ function resolveTargetPath(target: string): string {
 export class RooIgnoreController {
 	private cwd: string
 	private ignoreInstance: Ignore
+	private loadGeneration = 0
+	private committedGeneration = 0
+	private initialLoad?: Promise<void>
+	private policyLoaded = false
 	private disposables: vscode.Disposable[] = []
 	rooIgnoreContent: string | undefined
 
@@ -65,7 +69,19 @@ export class RooIgnoreController {
 	 * Must be called after construction and before using the controller
 	 */
 	async initialize(): Promise<void> {
-		await this.loadRooIgnore()
+		const load = this.loadRooIgnore()
+		this.initialLoad ??= load
+		await load
+	}
+
+	async waitForInitialLoad(): Promise<void> {
+		if (!this.initialLoad) {
+			throw new Error("The .rooignore policy is not initialized.")
+		}
+		await this.initialLoad
+		if (!this.policyLoaded) {
+			throw new Error("The .rooignore policy could not be loaded.")
+		}
 	}
 
 	/**
@@ -96,17 +112,21 @@ export class RooIgnoreController {
 	 * Load custom patterns from .rooignore if it exists
 	 */
 	private async loadRooIgnore(): Promise<void> {
+		const generation = ++this.loadGeneration
 		try {
-			// Reset ignore instance to prevent duplicate patterns
-			this.ignoreInstance = ignore()
+			const nextIgnore = ignore()
 			const ignorePath = path.join(this.cwd, ".rooignore")
+			let content: string | undefined
 			if (await fileExistsAtPath(ignorePath)) {
-				const content = await fs.readFile(ignorePath, "utf8")
+				content = await fs.readFile(ignorePath, "utf8")
+				nextIgnore.add(content)
+				nextIgnore.add(".rooignore")
+			}
+			if (generation > this.committedGeneration) {
+				this.ignoreInstance = nextIgnore
 				this.rooIgnoreContent = content
-				this.ignoreInstance.add(content)
-				this.ignoreInstance.add(".rooignore")
-			} else {
-				this.rooIgnoreContent = undefined
+				this.policyLoaded = true
+				this.committedGeneration = generation
 			}
 		} catch (error) {
 			// Should never happen: reading file failed even though it exists
