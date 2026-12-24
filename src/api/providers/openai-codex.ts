@@ -27,6 +27,7 @@ import { BaseProvider } from "./base-provider"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { isMcpTool } from "../../utils/mcp-name"
 import { sanitizeOpenAiCallId } from "../../utils/tool-id"
+import { isSupportedImageMimeType, isWellFormedImageBase64, omittedImageNote } from "../../utils/imageMime"
 import { openAiCodexOAuthManager } from "../../integrations/openai-codex/oauth"
 import { t } from "../../i18n"
 import {
@@ -637,8 +638,20 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 						} else if (block.type === "image") {
 							const image = block
 							if (image.source.type === "base64") {
-								const imageUrl = `data:${image.source.media_type};base64,${image.source.data}`
-								content.push({ type: "input_image", image_url: imageUrl })
+								if (
+									isSupportedImageMimeType(image.source.media_type) &&
+									isWellFormedImageBase64(image.source.data)
+								) {
+									const imageUrl = `data:${image.source.media_type};base64,${image.source.data}`
+									content.push({ type: "input_image", image_url: imageUrl })
+								} else {
+									// The Codex backend rejects or corrupts image types outside
+									// the safe set: forward a notice instead of the block.
+									content.push({
+										type: "input_text",
+										text: omittedImageNote(image.source.media_type),
+									})
+								}
 							}
 						} else if (block.type === "tool_result") {
 							const result =
