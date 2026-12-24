@@ -9,7 +9,6 @@ import {
 	isOpencodeGoResponsesFormatModel,
 	getOpencodeGoModelInfo,
 	OPENCODE_GO_TEMPERATURE_REASONING_EFFORTS,
-	getOpencodeGoFixedTemperature,
 	opencodeGoResponsesSupportsTemperature,
 } from "../providers/opencode-go.js"
 import { reasoningEffortsExtended } from "../model.js"
@@ -322,29 +321,6 @@ describe("opencode-go registry", () => {
 			expect(opencodeGoResponsesSupportsTemperature("some-future-model", "none")).toBe(false)
 			// kimi-k2.6 declares supportsTemperature: true but is not a Responses model.
 			expect(opencodeGoResponsesSupportsTemperature("kimi-k2.6", undefined)).toBe(false)
-		})
-	})
-
-	describe("getOpencodeGoFixedTemperature", () => {
-		it("pins kimi-k3.2-flash to its vendor-fixed temperature", () => {
-			expect(getOpencodeGoModelInfo("kimi-k3.2-flash")?.supportsTemperature).toBe(false)
-			expect(getOpencodeGoFixedTemperature("kimi-k3.2-flash")).toBe(1.0)
-		})
-
-		it("returns undefined for models without a fixed temperature", () => {
-			// Adjustable-temperature Kimi models opt in, so they pin nothing.
-			expect(getOpencodeGoModelInfo("kimi-k2.6")?.supportsTemperature).toBe(true)
-			expect(getOpencodeGoFixedTemperature("kimi-k2.6")).toBeUndefined()
-			// Models without an explicit temperature capability pin nothing.
-			expect(getOpencodeGoFixedTemperature("glm-5.3")).toBeUndefined()
-			// A declared opt-out without a fixed value pins nothing either.
-			expect(getOpencodeGoModelInfo("gpt-5.6-luna")?.supportsTemperature).toBe(false)
-			expect(getOpencodeGoModelInfo("gpt-5.6-luna")?.defaultTemperature).toBeUndefined()
-			expect(getOpencodeGoFixedTemperature("gpt-5.6-luna")).toBeUndefined()
-		})
-
-		it("returns undefined for unknown model IDs", () => {
-			expect(getOpencodeGoFixedTemperature("not-a-real-go-model")).toBeUndefined()
 		})
 	})
 
