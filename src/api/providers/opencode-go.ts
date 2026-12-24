@@ -12,6 +12,7 @@ import {
 	OPENCODE_GO_DEFAULT_TEMPERATURE,
 	isOpencodeGoAnthropicFormatModel,
 	isOpencodeGoResponsesFormatModel,
+	getOpencodeGoFixedTemperature,
 	opencodeGoResponsesSupportsTemperature,
 	providerIdentifiers,
 } from "@roo-code/types"
@@ -264,7 +265,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 		const body: OpenAI.Chat.ChatCompletionCreateParams = {
 			model: modelId,
 			messages: openAiMessages,
-			temperature: this.supportsTemperature(modelId) ? temperature : undefined,
+			temperature: this.getChatCompletionsTemperature(modelId, temperature),
 			max_completion_tokens:
 				this.options.includeMaxTokens === true ? this.options.modelMaxTokens || maxTokens : maxTokens,
 			stream: true,
@@ -337,6 +338,20 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 		return typeof temperature === "number" && opencodeGoResponsesSupportsTemperature(modelId, reasoningEffort)
 			? { temperature }
 			: {}
+	}
+
+	/**
+	 * Returns the `temperature` field for a chat-completions request, or
+	 * `undefined` to omit the parameter.
+	 *
+	 * Models with a vendor-fixed temperature
+	 * ({@link getOpencodeGoFixedTemperature}) are pinned to that value in both
+	 * chat-completions paths — streaming and non-streaming — so a saved user
+	 * override is never sent for them. Every other model sends the value
+	 * resolved by `getModelParams` when the base-class gate allows it.
+	 */
+	private getChatCompletionsTemperature(modelId: string, temperature: number | undefined): number | undefined {
+		return getOpencodeGoFixedTemperature(modelId) ?? (this.supportsTemperature(modelId) ? temperature : undefined)
 	}
 
 	/**
@@ -818,8 +833,9 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 				stream: false,
 			}
 
-			if (this.supportsTemperature(modelId)) {
-				requestOptions.temperature = temperature
+			const requestTemperature = this.getChatCompletionsTemperature(modelId, temperature)
+			if (requestTemperature !== undefined) {
+				requestOptions.temperature = requestTemperature
 			}
 
 			requestOptions.max_completion_tokens =

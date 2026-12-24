@@ -165,7 +165,12 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
 		reasoningEffort: "max",
 		preserveReasoning: true,
-		defaultTemperature: 1.0, // temperature is fixed at 1.0
+		// Temperature is fixed at 1.0 upstream (Kimi docs) and the Go gateway
+		// advertises `capabilities.temperature: false`, so both chat-completions
+		// request paths pin the wire value and ignore overrides
+		// (see getOpencodeGoFixedTemperature).
+		supportsTemperature: false,
+		defaultTemperature: 1.0,
 		// Go pricing matches Kimi's published K3.2 Flash rates ($0.3 in / $0.006
 		// cache read / $1.2 out per 1M tokens).
 		inputPrice: 0.3,
@@ -894,6 +899,28 @@ export function opencodeGoResponsesSupportsTemperature(
 	}
 
 	return getOpencodeGoModelInfo(modelId)?.supportsTemperature === true
+}
+
+/**
+ * Returns the fixed temperature a Go chat-completions model must carry on the
+ * wire, or `undefined` when the model does not pin one.
+ *
+ * A model declares a vendor-fixed temperature with `supportsTemperature:
+ * false` plus the fixed value in `defaultTemperature`, mirroring the Gemini
+ * convention: user overrides are ignored and the request is pinned to the
+ * fixed value. Kimi fixes K3.2 Flash's `temperature` at 1.0 and the Go
+ * gateway's `/models` payload advertises `capabilities.temperature: false`
+ * for it, so both Go chat-completions request paths (streaming and
+ * non-streaming) pin the wire value to 1.0 instead of forwarding a saved
+ * override the gateway would reject or silently ignore. A model that declares
+ * `supportsTemperature: false` without a `defaultTemperature` pins nothing,
+ * so the parameter is omitted.
+ *
+ * @param modelId - The Go model ID.
+ */
+export function getOpencodeGoFixedTemperature(modelId: string): number | undefined {
+	const info = getOpencodeGoModelInfo(modelId)
+	return info?.supportsTemperature === false ? info.defaultTemperature : undefined
 }
 
 /**

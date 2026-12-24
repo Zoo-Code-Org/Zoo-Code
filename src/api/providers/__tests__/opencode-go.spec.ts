@@ -48,6 +48,9 @@ vitest.mock("../fetchers/modelCache", () => ({
 			"grok-4.6": { ...opencodeGoModels["grok-4.6"] },
 			"muse-spark-1.3-contributor": { ...opencodeGoModels["muse-spark-1.3-contributor"] },
 			"muse-spark-1.2-contributor": { ...opencodeGoModels["muse-spark-1.2-contributor"] },
+			// Fixed-temperature Kimi model and its adjustable-temperature sibling.
+			"kimi-k3.2-flash": { ...opencodeGoModels["kimi-k3.2-flash"] },
+			"kimi-k2.6": { ...opencodeGoModels["kimi-k2.6"] },
 		})
 	}),
 	refreshModels: vitest.fn().mockImplementation(function () {
@@ -61,6 +64,8 @@ vitest.mock("../fetchers/modelCache", () => ({
 			"grok-4.6": { ...opencodeGoModels["grok-4.6"] },
 			"muse-spark-1.3-contributor": { ...opencodeGoModels["muse-spark-1.3-contributor"] },
 			"muse-spark-1.2-contributor": { ...opencodeGoModels["muse-spark-1.2-contributor"] },
+			"kimi-k3.2-flash": { ...opencodeGoModels["kimi-k3.2-flash"] },
+			"kimi-k2.6": { ...opencodeGoModels["kimi-k2.6"] },
 		})
 	}),
 	getModelsFromCache: vitest.fn().mockReturnValue(undefined),
@@ -538,6 +543,74 @@ describe("OpencodeGoHandler", () => {
 			await handler.completePrompt("ping")
 			expect(mockCreate.mock.calls[1][1]?.headers["x-opencode-session"]).toBe(sessionId)
 		})
+	})
+
+	describe("Fixed-temperature models (kimi-k3.2-flash)", () => {
+		// Kimi fixes K3.2 Flash's temperature at 1.0 and the Go gateway
+		// advertises `capabilities.temperature: false` for it, so both
+		// chat-completions paths pin the wire value and ignore a saved user
+		// override instead of sending a temperature the gateway would reject
+		// or silently ignore.
+		const flashOptions: ApiHandlerOptions = {
+			...mockOptions,
+			opencodeGoModelId: "kimi-k3.2-flash",
+			modelTemperature: 0.2,
+		}
+
+		it("pins the streaming chat-completions request to the fixed temperature", async () => {
+			mockCreate.mockImplementation(async () =>
+				asyncStreamFrom([{ choices: [{ delta: { content: "Hi" }, index: 0 }] }]),
+			)
+			const handler = new OpencodeGoHandler(flashOptions)
+			const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "Hi" }]
+
+			await collectStream(handler.createMessage("sys", messages))
+
+			const callArgs = mockCreate.mock.calls[0][0] as Record<string, unknown>
+			expect(callArgs.model).toBe("kimi-k3.2-flash")
+			expect(callArgs.temperature).toBe(1.0)
+			// The registry default effort ("max") is still forwarded.
+			expect(callArgs.reasoning_effort).toBe("max")
+		})
+
+		it("pins the non-streaming chat-completions request to the fixed temperature", async () => {
+			mockCreate.mockResolvedValue({ choices: [{ message: { content: "ok" } }] })
+			const handler = new OpencodeGoHandler(flashOptions)
+
+			await handler.completePrompt("ping")
+
+			const callArgs = mockCreate.mock.calls[0][0] as Record<string, unknown>
+			expect(callArgs.model).toBe("kimi-k3.2-flash")
+			expect(callArgs.temperature).toBe(1.0)
+		})
+
+		it.each([{ mode: "streaming" as const }, { mode: "non-streaming" as const }])(
+			"still forwards a custom temperature for an adjustable-temperature model ($mode)",
+			async ({ mode }) => {
+				// kimi-k2.6 declares supportsTemperature: true, so the saved
+				// override must reach the wire unchanged.
+				const options: ApiHandlerOptions = {
+					...mockOptions,
+					opencodeGoModelId: "kimi-k2.6",
+					modelTemperature: 0.2,
+				}
+				const handler = new OpencodeGoHandler(options)
+
+				if (mode === "streaming") {
+					mockCreate.mockImplementation(async () =>
+						asyncStreamFrom([{ choices: [{ delta: { content: "Hi" }, index: 0 }] }]),
+					)
+					await collectStream(handler.createMessage("sys", [{ role: "user", content: "Hi" }]))
+				} else {
+					mockCreate.mockResolvedValue({ choices: [{ message: { content: "ok" } }] })
+					await handler.completePrompt("ping")
+				}
+
+				const callArgs = mockCreate.mock.calls[0][0] as Record<string, unknown>
+				expect(callArgs.model).toBe("kimi-k2.6")
+				expect(callArgs.temperature).toBe(0.2)
+			},
+		)
 	})
 
 	describe("Anthropic-format models (qwen3.7-max)", () => {
