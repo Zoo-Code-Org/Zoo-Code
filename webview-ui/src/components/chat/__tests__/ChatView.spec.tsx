@@ -1399,21 +1399,20 @@ describe("ChatView - Message Queueing Tests", () => {
 			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
 		})
 
-		// Verify that the message was sent as askResponse, not queued
+		// Without a live ask, retain the message for the next prompt.
 		await waitFor(() => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
-				type: "askResponse",
-				askResponse: "messageResponse",
+				type: "queueMessage",
 				text: "follow-up after completion",
 				images: [],
 				segments: [{ text: "follow-up after completion", source: "user" }],
 			})
 		})
 
-		// Verify it was NOT queued
+		// A direct response has no prompt to bind to.
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(
 			expect.objectContaining({
-				type: "queueMessage",
+				type: "askResponse",
 			}),
 		)
 	})
@@ -1628,6 +1627,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				{
 					type: "ask",
 					ask: "followup",
+					askToken: "mode-suggestion-ask",
 					ts: Date.now(),
 					text: JSON.stringify({
 						question: "Switch mode?",
@@ -1646,13 +1646,16 @@ describe("ChatView - Follow-up Suggestions", () => {
 		await waitFor(() => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "mode", text: "code" })
 		})
-		expect(vscode.postMessage).toHaveBeenCalledWith({
-			type: "askResponse",
-			askResponse: "messageResponse",
-			text: "Use code mode",
-			images: [],
-			segments: [{ text: "Use code mode", source: "generated" }],
-		})
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "askResponse",
+				askResponse: "messageResponse",
+				askToken: "mode-suggestion-ask",
+				text: "Use code mode",
+				images: [],
+				segments: [{ text: "Use code mode", source: "generated" }],
+			}),
+		)
 	})
 
 	it("keeps a shift-clicked suggestion generated and the typed draft user text", async () => {
@@ -1716,6 +1719,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				{
 					type: "ask",
 					ask: "followup",
+					askToken: "invalid-mode-ask",
 					ts: Date.now(),
 					text: JSON.stringify({
 						question: "Switch mode?",
@@ -1732,13 +1736,16 @@ describe("ChatView - Follow-up Suggestions", () => {
 		fireEvent.click(suggestion)
 
 		await waitFor(() => {
-			expect(vscode.postMessage).toHaveBeenCalledWith({
-				type: "askResponse",
-				askResponse: "messageResponse",
-				text: "Use invalid mode",
-				images: [],
-				segments: [{ text: "Use invalid mode", source: "generated" }],
-			})
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "askResponse",
+					askResponse: "messageResponse",
+					askToken: "invalid-mode-ask",
+					text: "Use invalid mode",
+					images: [],
+					segments: [{ text: "Use invalid mode", source: "generated" }],
+				}),
+			)
 		})
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
 	})
@@ -1761,6 +1768,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				{
 					type: "ask",
 					ask: "followup",
+					askToken: "valid-suggestion-ask",
 					ts: Date.now(),
 					text: JSON.stringify({
 						question: "Pick one?",
@@ -1793,13 +1801,16 @@ describe("ChatView - Follow-up Suggestions", () => {
 		fireEvent.click(suggestionButtons[1])
 
 		await waitFor(() => {
-			expect(vscode.postMessage).toHaveBeenCalledWith({
-				type: "askResponse",
-				askResponse: "messageResponse",
-				text: "Valid answer",
-				images: [],
-				segments: [{ text: "Valid answer", source: "generated" }],
-			})
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "askResponse",
+					askResponse: "messageResponse",
+					askToken: "valid-suggestion-ask",
+					text: "Valid answer",
+					images: [],
+					segments: [{ text: "Valid answer", source: "generated" }],
+				}),
+			)
 		})
 	})
 

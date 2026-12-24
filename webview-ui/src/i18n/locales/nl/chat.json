@@ -506,6 +506,11 @@
 		"consoleLogs": "Consolelogs",
 		"openFileAriaLabel": "Bestand openen: {{path}}"
 	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
+	},
 	"diffView": {
 		"hiddenLines_one": "{{count}} verborgen regel",
 		"hiddenLines_other": "{{count}} verborgen regels"

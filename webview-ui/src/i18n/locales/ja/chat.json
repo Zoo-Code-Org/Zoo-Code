@@ -501,6 +501,11 @@
 		"consoleLogs": "コンソールログ",
 		"openFileAriaLabel": "ファイルを開く: {{path}}"
 	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
+	},
 	"diffView": {
 		"hiddenLines_other": "{{count}} 行が非表示"
 	}

@@ -761,15 +761,33 @@ export const webviewMessageHandler = async (
 
 		case "askResponse":
 			{
-				const segments = segmentsOf(message)
-				const resolved = await resolveIncomingImages({
-					text: message.text,
-					images: message.images,
-					segments,
-				})
-				provider
-					.getCurrentTask()
-					?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
+				const task = provider.getCurrentTask()
+				let accepted = false
+				try {
+					const segments = segmentsOf(message)
+					const resolved = await resolveIncomingImages({
+						text: message.text,
+						images: message.images,
+						segments,
+					})
+					if (task && provider.getCurrentTask() === task && message.askResponse) {
+						accepted = task.tryHandleWebviewAskResponse(
+							message.askToken,
+							message.askResponse,
+							resolved.text,
+							resolved.images,
+							segments,
+						)
+					}
+				} finally {
+					if (message.requestId) {
+						await provider.postMessageToWebview({
+							type: "askResponseResult",
+							requestId: message.requestId,
+							accepted,
+						})
+					}
+				}
 			}
 			break
 

@@ -93,6 +93,17 @@ const CHAT_VIEWPORT_BUFFER = {
 
 const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0
 
+type ChatDraft = { text: string; images: string[]; segments: MentionSegment[] }
+type PendingAskDraft = ChatDraft & {
+	requestId: string
+	taskId: string | undefined
+	askToken: string | undefined
+	clearDraft: boolean
+	composerText: string
+	composerImages: string[]
+}
+type RecoveredDraft = ChatDraft & { taskId: string | undefined }
+
 const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewProps> = (
 	{ isHidden, showAnnouncement, hideAnnouncement },
 	ref,
@@ -200,6 +211,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	} = useManualCondenseWait(currentTaskId)
 	const sendingDisabled = baseSendingDisabled || manualCondenseTaskId !== undefined
 	const [selectedImages, setSelectedImages] = useState<string[]>([])
+	const [recoveredDrafts, setRecoveredDrafts] = useState<RecoveredDraft[]>([])
+	const selectedImagesRef = useRef(selectedImages)
+	useEffect(() => {
+		selectedImagesRef.current = selectedImages
+	}, [selectedImages])
 
 	// We need to hold on to the ask because useEffect > lastMessage will always
 	// let us know when an ask comes in and handle it, but by the time
@@ -252,6 +268,25 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	>(new Map())
 
 	const clineAskRef = useRef(clineAsk)
+	const askTokenRef = useRef<string | undefined>(undefined)
+	const askResponseSequenceRef = useRef(0)
+	const pendingAskDraftRef = useRef<PendingAskDraft | undefined>(undefined)
+	useEffect(() => {
+		const pending = pendingAskDraftRef.current
+		if (
+			pending &&
+			pending.clearDraft &&
+			pending.taskId !== currentTaskId &&
+			inputValueRef.current === pending.composerText &&
+			selectedImagesRef.current.length === pending.composerImages.length &&
+			selectedImagesRef.current.every((image, index) => image === pending.composerImages[index])
+		) {
+			inputValueRef.current = ""
+			setInputValue("")
+			setSelectedImages([])
+			segmentsRef.current = null
+		}
+	}, [currentTaskId])
 	useEffect(() => {
 		clineAskRef.current = clineAsk
 	}, [clineAsk])
@@ -340,8 +375,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					// stamped on the message atomically with addToClineMessages, so the
 					// webview never needs to show -- and then clear -- approval buttons.
 					if (lastMessage.isAnswered) {
+						askTokenRef.current = undefined
 						break
 					}
+					askTokenRef.current = lastMessage.askToken
 					// Reset user response flag when a new ask arrives to allow auto-approval
 					userRespondedRef.current = false
 					const isPartial = lastMessage.partial === true
@@ -666,11 +703,49 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setSelectedImages([])
 		setClineAsk(undefined)
 		setEnableButtons(false)
+		askTokenRef.current = undefined
 		segmentsRef.current = null
 		// Do not reset mode here as it should persist.
 		// setPrimaryButtonKey(undefined)
 		// setSecondaryButtonKey(undefined)
 	}, [])
+
+	const postAskResponse = useCallback(
+		(
+			response: ClineAskResponse,
+			text: string,
+			images: string[],
+			segments: MentionSegment[],
+			clearDraft: boolean,
+		) => {
+			if (pendingAskDraftRef.current) return
+			const requestId = `${askTokenRef.current ?? "missing"}:${++askResponseSequenceRef.current}`
+			pendingAskDraftRef.current = {
+				requestId,
+				taskId: currentTaskIdRef.current,
+				askToken: askTokenRef.current,
+				composerText: inputValueRef.current,
+				composerImages: [...selectedImagesRef.current],
+				text,
+				images: [...images],
+				segments,
+				clearDraft,
+			}
+			vscode.postMessage({
+				type: "askResponse",
+				askResponse: response,
+				askToken: askTokenRef.current,
+				requestId,
+				text,
+				images,
+				segments,
+			})
+			askTokenRef.current = undefined
+			setSendingDisabled(true)
+			setEnableButtons(false)
+		},
+		[],
+	)
 
 	/**
 	 * Sends the chat box as one message and clears it. The only place that reads the segments for a send,
@@ -683,12 +758,22 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			images: string[] | undefined,
 			segments: MentionSegment[] = segmentsFor(text),
 		) => {
+			if (message.type === "askResponse") {
+				postAskResponse(
+					message.askResponse,
+					text,
+					images ?? [],
+					segments,
+					text === inputValueRef.current.trim(),
+				)
+				return
+			}
 			vscode.postMessage({ ...message, text, images: images ?? [], segments })
 			segmentsRef.current = null
 			setInputValue("")
 			setSelectedImages([])
 		},
-		[segmentsFor],
+		[postAskResponse, segmentsFor],
 	)
 
 	/**
@@ -743,11 +828,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						segments,
 					})
 					segmentsRef.current = null
+					handleChatReset()
 				} else if (clineAskRef.current) {
-					if (clineAskRef.current === "followup") {
-						markFollowUpAsAnswered()
-					}
-
 					// Use clineAskRef.current
 					switch (
 						clineAskRef.current // Use clineAskRef.current
@@ -760,28 +842,20 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						case "resume_task":
 						case "resume_completed_task":
 						case "mistake_limit_reached":
-							vscode.postMessage({
-								type: "askResponse",
-								askResponse: "messageResponse",
+							postAskResponse(
+								"messageResponse",
 								text,
 								images,
 								segments,
-							})
+								segmentsOverride === undefined && text === inputValueRef.current.trim(),
+							)
 							break
 						// There is no other case that a textfield should be enabled.
 					}
 				} else {
-					// This is a new message in an ongoing task.
-					vscode.postMessage({
-						type: "askResponse",
-						askResponse: "messageResponse",
-						text,
-						images,
-						segments,
-					})
+					// No prompt is available to accept a direct response yet.
+					postDraft({ type: "queueMessage" }, text, images, segments)
 				}
-
-				handleChatReset()
 			}
 		},
 	)
@@ -857,6 +931,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// message so auto-approved/denied asks hide the buttons through the same
 	// pathway a manual click uses.
 	const clearApprovalButtons = useCallback(() => {
+		askTokenRef.current = undefined
 		setSendingDisabled(true)
 		setClineAsk(undefined)
 		setEnableButtons(false)
@@ -868,6 +943,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// after which buttons are shown and we then send an askResponse to the
 	// extension.
 	const handlePrimaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
+		if (pendingAskDraftRef.current) return
 		// Mark that user has responded
 		userRespondedRef.current = true
 
@@ -883,7 +959,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				if (trimmedInput || (images && images.length > 0)) {
 					postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
 				} else {
-					vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
+					postAskResponse("yesButtonClicked", "", [], [], false)
 				}
 				break
 			case "resume_task":
@@ -901,7 +977,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					if (trimmedInput || (images && images.length > 0)) {
 						postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
 					} else {
-						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
+						postAskResponse("yesButtonClicked", "", [], [], false)
 					}
 				}
 				break
@@ -917,10 +993,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				break
 		}
 
-		clearApprovalButtons()
+		if (!pendingAskDraftRef.current) clearApprovalButtons()
 	})
 
 	const handleSecondaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
+		if (pendingAskDraftRef.current) return
 		// Mark that user has responded
 		userRespondedRef.current = true
 
@@ -946,14 +1023,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					postDraft({ type: "askResponse", askResponse: "noButtonClicked" }, trimmedInput ?? "", images)
 				} else {
 					// Responds to the API with a "This operation failed" and lets it try again
-					vscode.postMessage({ type: "askResponse", askResponse: "noButtonClicked" })
+					postAskResponse("noButtonClicked", "", [], [], false)
 				}
 				break
 			case "command_output":
 				vscode.postMessage({ type: "terminalOperation", terminalOperation: "abort" })
 				break
 		}
-		clearApprovalButtons()
+		if (!pendingAskDraftRef.current) clearApprovalButtons()
 	})
 
 	const { info: model } = useSelectedModel(apiConfiguration)
@@ -967,6 +1044,45 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			const message: ExtensionMessage = e.data
 
 			switch (message.type) {
+				case "askResponseResult": {
+					const pending = pendingAskDraftRef.current
+					if (!pending || pending.requestId !== message.requestId) break
+					pendingAskDraftRef.current = undefined
+					const sameTask = pending.taskId === currentTaskIdRef.current
+					const sameDraft =
+						inputValueRef.current === pending.composerText &&
+						selectedImagesRef.current.length === pending.composerImages.length &&
+						selectedImagesRef.current.every((image, index) => image === pending.composerImages[index])
+					if (message.accepted) {
+						if (pending.clearDraft && sameTask && sameDraft) {
+							inputValueRef.current = ""
+							setInputValue("")
+							setSelectedImages([])
+							segmentsRef.current = null
+						}
+						if (sameTask) clearApprovalButtons()
+					} else {
+						if (pending.text || pending.images.length) {
+							if (
+								sameTask &&
+								!sameDraft &&
+								inputValueRef.current === "" &&
+								selectedImagesRef.current.length === 0
+							) {
+								setInputValueWithSegments(pending.text, pending.segments)
+								setSelectedImages(pending.images)
+							} else if (!sameTask || !sameDraft) {
+								setRecoveredDrafts((drafts) => [...drafts, pending])
+							}
+						}
+						if (sameTask && messagesRef.current.at(-1)?.askToken === pending.askToken) {
+							askTokenRef.current = pending.askToken
+							setEnableButtons(true)
+							setSendingDisabled(false)
+						}
+					}
+					break
+				}
 				case "action":
 					switch (message.action!) {
 						case "didBecomeVisible":
@@ -1045,8 +1161,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			sendingDisabled,
 			enableButtons,
 			handleChatReset,
+			clearApprovalButtons,
 			handleSendMessage,
 			handleSetChatBoxMessage,
+			setInputValueWithSegments,
 			handlePrimaryButtonClick,
 			handleSecondaryButtonClick,
 			setCheckpointWarning,
@@ -1545,7 +1663,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const handleBatchFileResponse = useCallback((response: { [key: string]: boolean }) => {
 		// Handle batch file response, e.g., for file uploads
-		vscode.postMessage({ type: "askResponse", askResponse: "objectResponse", text: JSON.stringify(response) })
+		vscode.postMessage({
+			type: "askResponse",
+			askResponse: "objectResponse",
+			askToken: askTokenRef.current,
+			text: JSON.stringify(response),
+		})
 	}, [])
 
 	// Cancel backend auto-approval timeout when FollowUpSuggest's countdown effect cleans up.
@@ -1938,6 +2061,32 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						message={t("chat:retiredProvider.message")}
 						actionText={t("chat:retiredProvider.openSettings")}
 						onAction={() => vscode.postMessage({ type: "switchTab", tab: "settings" })}
+					/>
+				</div>
+			)}
+			{recoveredDrafts.some((draft) => draft.taskId === currentTaskId) && (
+				<div className="px-[15px] py-1">
+					<WarningRow
+						title={t("chat:staleAskDraft.title")}
+						message={t("chat:staleAskDraft.message")}
+						actionText={t("chat:staleAskDraft.restore")}
+						onAction={() => {
+							const index = recoveredDrafts.findIndex((draft) => draft.taskId === currentTaskId)
+							const recovered = recoveredDrafts[index]
+							const current: ChatDraft = {
+								text: inputValueRef.current,
+								images: [...selectedImagesRef.current],
+								segments: segmentsRef.current ?? userSegments(inputValueRef.current),
+							}
+							setRecoveredDrafts((drafts) => [
+								...drafts.filter((_, draftIndex) => draftIndex !== index),
+								...(current.text || current.images.length
+									? [{ ...current, taskId: currentTaskId }]
+									: []),
+							])
+							setInputValueWithSegments(recovered.text, recovered.segments)
+							setSelectedImages(recovered.images)
+						}}
 					/>
 				</div>
 			)}

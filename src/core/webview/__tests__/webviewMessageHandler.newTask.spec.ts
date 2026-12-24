@@ -58,7 +58,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	}
 	let providerAsClineProvider: ClineProvider
 	let currentTask: {
-		handleWebviewAskResponse: ReturnType<typeof vi.fn>
+		handleWebviewAskResponse: ReturnType<typeof vi.fn<(...args: unknown[]) => void>>
+		tryHandleWebviewAskResponse: ReturnType<typeof vi.fn>
 		messageQueueService: {
 			addMessage: ReturnType<typeof vi.fn>
 			beginEdit: ReturnType<typeof vi.fn>
@@ -69,7 +70,11 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		currentTask = {
-			handleWebviewAskResponse: vi.fn(),
+			handleWebviewAskResponse: vi.fn((..._args: unknown[]) => {}),
+			tryHandleWebviewAskResponse: vi.fn((...args: unknown[]) => {
+				currentTask.handleWebviewAskResponse(...args.slice(1))
+				return true
+			}),
 			messageQueueService: {
 				addMessage: vi.fn(),
 				beginEdit: vi.fn(() => 7),
@@ -118,6 +123,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			webviewMessageHandler(providerAsClineProvider, {
 				type,
 				askResponse: "messageResponse",
+				askToken: "ask-1",
 				...extra,
 			} as WebviewMessage)
 
@@ -145,6 +151,32 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		await webviewMessageHandler(providerAsClineProvider, message)
 
 		expect(provider.createTask).toHaveBeenCalledWith(text, [], undefined, expect.anything(), undefined)
+	})
+
+	it("rejects a reply when the task changes during image preparation", async () => {
+		let finish: (value: { text: string; images: string[] }) => void = () => {}
+		resolveImageMentions.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+		const pending = webviewMessageHandler(providerAsClineProvider, {
+			type: "askResponse",
+			askResponse: "yesButtonClicked",
+			askToken: "ask-1",
+			requestId: "reply-1",
+			text: "see @/a.png",
+			segments: [user("see @/a.png")],
+		})
+		await vi.waitFor(() => expect(resolveImageMentions).toHaveBeenCalled())
+		const nextTask = { tryHandleWebviewAskResponse: vi.fn() }
+		provider.getCurrentTask.mockReturnValue(nextTask)
+		finish({ text: "see @/a.png", images: ["data:resolved"] })
+		await pending
+
+		expect(currentTask.tryHandleWebviewAskResponse).not.toHaveBeenCalled()
+		expect(nextTask.tryHandleWebviewAskResponse).not.toHaveBeenCalled()
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "askResponseResult",
+			requestId: "reply-1",
+			accepted: false,
+		})
 	})
 
 	it("authorizes nothing in an edited message", async () => {

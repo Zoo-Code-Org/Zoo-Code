@@ -511,6 +511,11 @@
 		"consoleLogs": "Registros de la consola",
 		"openFileAriaLabel": "Abrir archivo: {{path}}"
 	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
+	},
 	"diffView": {
 		"hiddenLines_one": "{{count}} línea oculta",
 		"hiddenLines_many": "{{count}} de líneas ocultas",

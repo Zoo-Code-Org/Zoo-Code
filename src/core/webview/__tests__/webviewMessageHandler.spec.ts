@@ -998,12 +998,16 @@ describe("webviewMessageHandler - image mentions", () => {
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
-			handleWebviewAskResponse: mockHandleWebviewAskResponse,
+			tryHandleWebviewAskResponse: vi.fn((...args: unknown[]) => {
+				mockHandleWebviewAskResponse(...args.slice(1))
+				return true
+			}),
 		} as any)
 
 		await webviewMessageHandler(mockClineProvider, {
 			type: "askResponse",
 			askResponse: "messageResponse",
+			askToken: "ask-1",
 			text: "See @/img.png",
 			images: [],
 		})

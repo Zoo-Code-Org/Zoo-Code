@@ -492,6 +492,11 @@
 		"consoleLogs": "主控台記錄",
 		"openFileAriaLabel": "開啟檔案：{{path}}"
 	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
+	},
 	"diffView": {
 		"hiddenLines_other": "已隱藏 {{count}} 行"
 	}

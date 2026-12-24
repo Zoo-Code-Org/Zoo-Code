@@ -4,6 +4,7 @@ import React from "react"
 import { renderWithExtensionState, waitFor, act, fireEvent, screen } from "@/utils/test-utils"
 
 import { vscode } from "@src/utils/vscode"
+import { useExtensionState } from "@src/context/ExtensionStateContext"
 
 import ChatView, { ChatViewProps, ChatViewRef } from "../ChatView"
 import { MAX_IMAGES_PER_MESSAGE } from "../constants"
@@ -16,6 +17,7 @@ interface ClineMessage {
 	text?: string
 	partial?: boolean
 	isAnswered?: boolean
+	askToken?: string
 	checkpoint?: Record<string, unknown>
 }
 
@@ -112,13 +114,18 @@ const START_NEW_TASK_BUTTON_LABEL = "chat:startNewTask.title"
 const SEE_NEW_CHANGES_BUTTON_LABEL = "chat:seeNewChanges.title"
 const RESTORE_CHANGES_BUTTON_LABEL = "chat:restoreChanges.title"
 
-const hydrateState = (clineMessages: ClineMessage[]) => {
+const hydrateState = (clineMessages: ClineMessage[], currentTaskId?: string) => {
 	window.postMessage(
 		{
 			type: "state",
 			state: {
+				currentTaskId,
 				version: "1.0.0",
-				clineMessages,
+				clineMessages: clineMessages.map((message) =>
+					message.type === "ask"
+						? { ...message, askToken: message.askToken ?? `ask-${message.ts}` }
+						: message,
+				),
 				taskHistory: [],
 				shouldShowAnnouncement: false,
 				allowedCommands: [],
@@ -254,7 +261,7 @@ describe("ChatView approval button behavior", () => {
 	})
 
 	function invoke(
-		invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick",
+		invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick" | "sendMessage",
 		text?: string,
 		images?: string[],
 	) {
@@ -350,7 +357,161 @@ describe("ChatView approval button behavior", () => {
 		await act(async () => hydrateState(askMessages(ask)))
 		await screen.findByText(button)
 		invoke(action)
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse })
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "askResponse", askResponse, askToken: "ask-2" }),
+		)
+	})
+
+	it("keeps a typed reply until the matching host result accepts it", async () => {
+		renderChatView()
+		await act(async () => hydrateState(commandAsk()))
+		await screen.findByText(RUN_BUTTON_LABEL)
+		fireEvent.input(screen.getByRole("textbox"), { target: { value: "review this " } })
+		fireEvent.click(screen.getByText(RUN_BUTTON_LABEL))
+		const sent = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.findLast(([message]) => message.type === "askResponse")?.[0]
+		expect(sent).toEqual(expect.objectContaining({ askToken: "ask-2", text: "review this" }))
+		expect(screen.getByRole("textbox")).toHaveValue("review this ")
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "askResponseResult", requestId: sent?.requestId, accepted: true },
+				}),
+			)
+		})
+		expect(screen.getByRole("textbox")).toHaveValue("")
+	})
+
+	it("keeps a rejected reply and restores it after a newer draft", async () => {
+		renderChatView()
+		await act(async () => hydrateState(commandAsk()))
+		await screen.findByText(RUN_BUTTON_LABEL)
+		fireEvent.input(screen.getByRole("textbox"), { target: { value: "first reply" } })
+		fireEvent.click(screen.getByText(RUN_BUTTON_LABEL))
+		const sent = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.findLast(([message]) => message.type === "askResponse")?.[0]
+		act(() => window.dispatchEvent(new MessageEvent("message", { data: { type: "invoke", invoke: "newChat" } })))
+		fireEvent.input(screen.getByRole("textbox"), { target: { value: "new draft" } })
+		expect(screen.getByRole("textbox")).toHaveValue("new draft")
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "askResponseResult", requestId: sent?.requestId, accepted: false },
+				}),
+			)
+		})
+		expect(screen.getByRole("textbox")).toHaveValue("new draft")
+		fireEvent.click(screen.getByText("chat:staleAskDraft.restore"))
+		expect(screen.getByRole("textbox")).toHaveValue("first reply")
+		expect(screen.getByText("chat:staleAskDraft.restore")).toBeInTheDocument()
+	})
+
+	it("restores the same ask controls after a rejected reply", async () => {
+		renderChatView()
+		await act(async () => hydrateState(commandAsk(), "task-a"))
+		fireEvent.click(await screen.findByText(RUN_BUTTON_LABEL))
+		const first = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.findLast(([message]) => message.type === "askResponse")?.[0]
+		act(() =>
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "askResponseResult", requestId: first?.requestId, accepted: false },
+				}),
+			),
+		)
+		fireEvent.click(await screen.findByText(RUN_BUTTON_LABEL))
+		const replies = vi.mocked(vscode.postMessage).mock.calls.filter(([message]) => message.type === "askResponse")
+		expect(replies).toHaveLength(2)
+		expect(replies[1][0]).toEqual(expect.objectContaining({ askToken: "ask-2" }))
+	})
+
+	it("keeps a rejected generated reply for its source task", async () => {
+		const TaskIdProbe = () => <span data-testid="task-id">{useExtensionState().currentTaskId}</span>
+		renderWithExtensionState(
+			<>
+				<ChatView {...defaultProps} />
+				<TaskIdProbe />
+			</>,
+		)
+		await act(async () => hydrateState(commandAsk(), "task-a"))
+		await waitFor(() => expect(screen.getByTestId("task-id")).toHaveTextContent("task-a"))
+		await screen.findByText(RUN_BUTTON_LABEL)
+		invoke("sendMessage", "generated reply")
+		const sent = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.findLast(([message]) => message.type === "askResponse")?.[0]
+		expect(sent).toEqual(expect.objectContaining({ text: "generated reply", askToken: "ask-2" }))
+		expect(screen.getByRole("textbox")).toHaveValue("")
+		await act(async () => hydrateState(commandAsk(), "task-b"))
+		await waitFor(() => expect(screen.getByTestId("task-id")).toHaveTextContent("task-b"))
+		expect(screen.getByRole("textbox")).toHaveValue("")
+		fireEvent.click(screen.getByText(RUN_BUTTON_LABEL))
+		expect(
+			vi.mocked(vscode.postMessage).mock.calls.filter(([message]) => message.type === "askResponse"),
+		).toHaveLength(1)
+		act(() =>
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "askResponseResult", requestId: sent?.requestId, accepted: false },
+				}),
+			),
+		)
+		expect(screen.getByRole("textbox")).toHaveValue("")
+		expect(screen.queryByText("chat:staleAskDraft.restore")).not.toBeInTheDocument()
+		await act(async () => hydrateState(commandAsk(), "task-a"))
+		await waitFor(() => expect(screen.getByTestId("task-id")).toHaveTextContent("task-a"))
+		fireEvent.click(await screen.findByText("chat:staleAskDraft.restore"))
+		expect(screen.getByRole("textbox")).toHaveValue("generated reply")
+	})
+
+	it("removes a pending typed reply from the next task and recovers it in the source task", async () => {
+		const TaskIdProbe = () => <span data-testid="task-id">{useExtensionState().currentTaskId}</span>
+		renderWithExtensionState(
+			<>
+				<ChatView {...defaultProps} />
+				<TaskIdProbe />
+			</>,
+		)
+		await act(async () => hydrateState(commandAsk(), "task-a"))
+		await waitFor(() => expect(screen.getByTestId("task-id")).toHaveTextContent("task-a"))
+		fireEvent.input(screen.getByRole("textbox"), { target: { value: "task a only" } })
+		fireEvent.click(await screen.findByText(RUN_BUTTON_LABEL))
+		const sent = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.findLast(([message]) => message.type === "askResponse")?.[0]
+		await act(async () => hydrateState(commandAsk(), "task-b"))
+		await waitFor(() => expect(screen.getByTestId("task-id")).toHaveTextContent("task-b"))
+		expect(screen.getByRole("textbox")).toHaveValue("")
+		act(() =>
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "askResponseResult", requestId: sent?.requestId, accepted: false },
+				}),
+			),
+		)
+		expect(screen.getByRole("textbox")).toHaveValue("")
+		expect(screen.queryByText("chat:staleAskDraft.restore")).not.toBeInTheDocument()
+		await act(async () => hydrateState(commandAsk(), "task-a"))
+		await waitFor(() => expect(screen.getByTestId("task-id")).toHaveTextContent("task-a"))
+		fireEvent.click(await screen.findByText("chat:staleAskDraft.restore"))
+		expect(screen.getByRole("textbox")).toHaveValue("task a only")
+	})
+
+	it("keeps unrelated composer text when a generated reply is pending during task switch", async () => {
+		const TaskIdProbe = () => <span data-testid="task-id">{useExtensionState().currentTaskId}</span>
+		renderWithExtensionState(<><ChatView {...defaultProps} /><TaskIdProbe /></>)
+		await act(async () => hydrateState(commandAsk(), "task-a"))
+		await waitFor(() => expect(screen.getByTestId("task-id")).toHaveTextContent("task-a"))
+		await screen.findByText(RUN_BUTTON_LABEL)
+		fireEvent.input(screen.getByRole("textbox"), { target: { value: "my notes" } })
+		invoke("sendMessage", "generated reply")
+		expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse", text: "generated reply" }))
+		await act(async () => hydrateState(commandAsk(), "task-b"))
+		await waitFor(() => expect(screen.getByTestId("task-id")).toHaveTextContent("task-b"))
+		expect(screen.getByRole("textbox")).toHaveValue("my notes")
 	})
 
 	it("cancels streaming when the extension invokes the secondary action", async () => {

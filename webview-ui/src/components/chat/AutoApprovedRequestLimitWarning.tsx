@@ -57,7 +57,11 @@ export const AutoApprovedRequestLimitWarning = memo(({ message }: AutoApprovedRe
 					onClick={(e) => {
 						e.preventDefault()
 						setButtonClicked(true)
-						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
+						vscode.postMessage({
+							type: "askResponse",
+							askResponse: "yesButtonClicked",
+							askToken: message.askToken,
+						})
 					}}>
 					<Trans t={t} i18nKey={buttonKey} ns="chat" />
 				</Button>

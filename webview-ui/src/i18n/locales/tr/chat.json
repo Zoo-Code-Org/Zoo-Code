@@ -507,6 +507,11 @@
 		"consoleLogs": "Konsol günlükleri",
 		"openFileAriaLabel": "Dosyayı aç: {{path}}"
 	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
+	},
 	"diffView": {
 		"hiddenLines_one": "{{count}} gizli satır",
 		"hiddenLines_other": "{{count}} gizli satır"

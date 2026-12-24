@@ -504,6 +504,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	// Ask
 	private askResponse?: ClineAskResponse
+	private pendingAskToken?: string
 	private askResponseText?: string
 	private askResponseImages?: string[]
 	private askResponseSegments?: MentionSegment[]
@@ -2067,6 +2068,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 			throw new Error(`[RooCode#ask] task ${this.taskId}.${this.instanceId} aborted`)
 		}
+		const askToken = partial === true ? undefined : crypto.randomUUID()
+		this.pendingAskToken = isAutoAnswered ? undefined : askToken
 
 		if (partial !== undefined) {
 			const lastMessage = this.clineMessages.at(-1)
@@ -2122,6 +2125,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					lastMessage.partial = false
 					lastMessage.progressStatus = progressStatus
 					lastMessage.isProtected = isProtected
+					lastMessage.askToken = askToken
 					if (isAutoAnswered) {
 						lastMessage.isAnswered = true
 						lastMessage.autoApprovalDecision = autoApprovalDecision
@@ -2143,6 +2147,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						ts: askTs,
 						type: "ask",
 						ask: type,
+						askToken,
 						text,
 						isProtected,
 						isAnswered: isAutoAnswered || undefined,
@@ -2161,6 +2166,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				ts: askTs,
 				type: "ask",
 				ask: type,
+				askToken,
 				text,
 				isProtected,
 				isAnswered: isAutoAnswered || undefined,
@@ -2526,6 +2532,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.emit(RooCodeEventName.TaskAskResponded)
 			return result
 		} finally {
+			if (this.pendingAskToken === askToken) {
+				this.pendingAskToken = undefined
+			}
 			// Teardown for every settle path: the normal resolve and the
 			// abort/supersession throws that never reach the result handling
 			// above. The fire-time guard in the armed callbacks covers the
@@ -2533,6 +2542,22 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// sweep runs.
 			timeouts.forEach((timeout) => clearTimeout(timeout))
 		}
+	}
+
+	/** Accept a webview reply only for the ask that displayed its controls. */
+	tryHandleWebviewAskResponse(
+		askToken: string | undefined,
+		askResponse: ClineAskResponse,
+		text?: string,
+		images?: string[],
+		segments?: MentionSegment[],
+	): boolean {
+		if (!askToken || this.abort || this.pendingAskToken !== askToken || this.askResponse !== undefined) {
+			return false
+		}
+		this.pendingAskToken = undefined
+		this.handleWebviewAskResponse(askResponse, text, images, segments)
+		return true
 	}
 
 	handleWebviewAskResponse(

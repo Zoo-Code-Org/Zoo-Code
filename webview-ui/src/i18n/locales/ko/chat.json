@@ -501,6 +501,11 @@
 		"consoleLogs": "콘솔 로그",
 		"openFileAriaLabel": "파일 열기: {{path}}"
 	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
+	},
 	"diffView": {
 		"hiddenLines_other": "숨겨진 줄 {{count}}개"
 	}
