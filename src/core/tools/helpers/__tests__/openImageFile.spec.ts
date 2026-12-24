@@ -3,7 +3,7 @@ import os from "os"
 import path from "path"
 
 import { readImageAsDataUrlWithBuffer } from "../imageHelpers"
-import { openImageFile } from "../openImageFile"
+import { openImageFile, sameImageFileIdentity } from "../openImageFile"
 
 it("reads the checked file when the pathname is replaced after opening", async () => {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "image-read-"))
@@ -16,7 +16,7 @@ it("reads the checked file when the pathname is replaced after opening", async (
 		try {
 			await fs.rename(filename, path.join(directory, "original.png"))
 			await fs.writeFile(filename, "replacement")
-			const result = await readImageAsDataUrlWithBuffer(filename, image.handle)
+			const result = await readImageAsDataUrlWithBuffer(filename, image.handle, original.length)
 			expect(result.buffer).toEqual(original)
 		} finally {
 			await image.handle.close()
@@ -24,4 +24,28 @@ it("reads the checked file when the pathname is replaced after opening", async (
 	} finally {
 		await fs.rm(directory, { recursive: true, force: true })
 	}
+})
+
+it("stops reading when an opened image grows beyond the byte limit", async () => {
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "image-read-"))
+	const filename = path.join(directory, "photo.png")
+	try {
+		await fs.writeFile(filename, "small")
+		const image = await openImageFile(filename)
+		try {
+			await fs.appendFile(filename, "more bytes")
+			await expect(readImageAsDataUrlWithBuffer(filename, image.handle, 5)).rejects.toThrow("byte limit")
+		} finally {
+			await image.handle.close()
+		}
+	} finally {
+		await fs.rm(directory, { recursive: true, force: true })
+	}
+})
+
+it("accepts a Windows zero device only when the inode matches", () => {
+	expect(sameImageFileIdentity({ dev: 0n, ino: 42n }, { dev: 7n, ino: 42n }, "win32")).toBe(true)
+	expect(sameImageFileIdentity({ dev: 0n, ino: 42n }, { dev: 7n, ino: 43n }, "win32")).toBe(false)
+	expect(sameImageFileIdentity({ dev: 0n, ino: 0n }, { dev: 7n, ino: 0n }, "win32")).toBe(false)
+	expect(sameImageFileIdentity({ dev: 0n, ino: 42n }, { dev: 7n, ino: 42n }, "linux")).toBe(false)
 })

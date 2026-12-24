@@ -84,6 +84,7 @@ describe("resolveImageMentions", () => {
 		expect(mockReadImageAsDataUrl).toHaveBeenCalledWith(
 			path.resolve("/workspace", `assets/cat.${extension}`),
 			expect.any(Object),
+			5 * 1024 * 1024,
 		)
 		expect(result.text).toBe(text)
 		expect(result.images).toEqual([dataUrl])
@@ -183,7 +184,7 @@ describe("resolveImageMentions", () => {
 
 		expect(result.images).toEqual([firstSupportedImage, secondSupportedImage])
 		expect(mockValidateImage).toHaveBeenNthCalledWith(2, 1, true, 10, 20, 0)
-		expect(mockValidateImage).toHaveBeenNthCalledWith(3, 1, true, 10, 20, 10)
+		expect(mockValidateImage).toHaveBeenNthCalledWith(3, 1, true, 10, 20, buffer.length / (1024 * 1024))
 	})
 
 	it("should not count unsupported image mentions toward the image count limit", async () => {

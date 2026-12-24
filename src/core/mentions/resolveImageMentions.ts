@@ -148,7 +148,10 @@ export async function resolveImageMentions({
 				continue
 			}
 
-			const { dataUrl } = await readImageAsDataUrlWithBuffer(absPath, image.handle)
+			const remainingBytes = Math.floor(
+				Math.min(maxImageFileSize, maxTotalImageSize - imageMemoryTracker.getTotalMemoryUsed()) * 1024 * 1024,
+			)
+			const { dataUrl, buffer } = await readImageAsDataUrlWithBuffer(absPath, image.handle, remainingBytes)
 			if (!isSupportedImageMimeType(getImageMimeType(dataUrl))) {
 				// Fail-soft: skip formats unsupported by the shared image-block contract.
 				continue
@@ -160,9 +163,7 @@ export async function resolveImageMentions({
 			newImages.push(dataUrl)
 
 			// Track memory usage
-			if (validationResult.sizeInMB) {
-				imageMemoryTracker.addMemoryUsage(validationResult.sizeInMB)
-			}
+			imageMemoryTracker.addMemoryUsage(buffer.length / (1024 * 1024))
 		} catch {
 			// Fail-soft: skip unreadable/missing files.
 			continue
