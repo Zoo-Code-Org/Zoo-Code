@@ -591,7 +591,11 @@ export class ContextProxy {
 	private getAllSecretState(): SecretState {
 		return Object.fromEntries([
 			...SECRET_STATE_KEYS.map((key) => [key, this.getSecret(key as SecretStateKey)]),
-			...GLOBAL_SECRET_KEYS.map((key) => [key, this.getSecret(key as SecretStateKey)]),
+			// The Qdrant credential is an internal record, not a setting that can be copied.
+			...GLOBAL_SECRET_KEYS.filter((key) => key !== "codeIndexQdrantCredential").map((key) => [
+				key,
+				this.getSecret(key),
+			]),
 		])
 	}
 

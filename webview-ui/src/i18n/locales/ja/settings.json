@@ -219,6 +219,7 @@
 		"ollamaBaseUrlLabel": "Ollama ベースURL",
 		"qdrantApiKeyLabel": "Qdrant APIキー",
 		"qdrantApiKeyPlaceholder": "Qdrant APIキーを入力（オプション）",
+		"qdrantKeyNeedsReentry": "保存済みの Qdrant キーはこの URL 用ではありません。新しいキーを入力するか、キーなしのサーバーを使うには入力欄を空にしてください。",
 		"setupConfigLabel": "設定",
 		"ollamaUrlPlaceholder": "http://localhost:11434",
 		"openAiCompatibleBaseUrlPlaceholder": "https://api.example.com",

@@ -7243,6 +7243,267 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 		}
 	})
 
+	it("only reports a Qdrant key for the URL saved with it", async () => {
+		const secretStorage = new Map<string, string>()
+		const storeSecret = vi.fn(async (key: string, value?: string) => {
+			if (value === undefined) {
+				secretStorage.delete(key)
+			} else {
+				secretStorage.set(key, value)
+			}
+		})
+		const url = "https://qdrant.example"
+		const getValue = vi.fn().mockReturnValue({ codebaseIndexQdrantUrl: url })
+		const provider = createProvider({
+			context: { secrets: { get: vi.fn(async (key: string) => secretStorage.get(key)) } },
+			contextProxy: { getValue, setValue: vi.fn().mockResolvedValue(undefined), storeSecret },
+		})
+
+		await webviewMessageHandler(provider, {
+			type: "saveCodeIndexSettingsAtomic",
+			codeIndexSettings: {
+				codebaseIndexEnabled: false,
+				codebaseIndexQdrantUrl: url,
+				codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+				codebaseIndexEmbedderModelId: "text-embedding-3-small",
+				codeIndexQdrantApiKey: "new-key",
+			},
+		})
+		expect(storeSecret).toHaveBeenCalledWith("codeIndexQdrantApiKey", undefined)
+		await webviewMessageHandler(provider, { type: "requestCodeIndexSecretStatus" })
+		expect(provider.postMessageToWebview).toHaveBeenLastCalledWith({
+			type: "codeIndexSecretStatus",
+			values: expect.objectContaining({ hasQdrantApiKey: true, hasSavedQdrantKey: true }),
+		})
+
+		getValue.mockReturnValue({ codebaseIndexQdrantUrl: "https://other.example" })
+		await webviewMessageHandler(provider, { type: "requestCodeIndexSecretStatus" })
+		expect(provider.postMessageToWebview).toHaveBeenLastCalledWith({
+			type: "codeIndexSecretStatus",
+			values: expect.objectContaining({ hasQdrantApiKey: false, hasSavedQdrantKey: true }),
+		})
+		const savedCredential = secretStorage.get("codeIndexQdrantCredential")
+		await webviewMessageHandler(provider, {
+			type: "saveCodeIndexSettingsAtomic",
+			codeIndexSettings: {
+				codebaseIndexEnabled: false,
+				codebaseIndexQdrantUrl: "https://other.example",
+				codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+				codebaseIndexEmbedderModelId: "text-embedding-3-small",
+			},
+		})
+		expect(secretStorage.get("codeIndexQdrantCredential")).toBe(savedCredential)
+		await webviewMessageHandler(provider, {
+			type: "saveCodeIndexSettingsAtomic",
+			codeIndexSettings: {
+				codebaseIndexEnabled: false,
+				codebaseIndexQdrantUrl: "https://other.example",
+				codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+				codebaseIndexEmbedderModelId: "text-embedding-3-small",
+				codeIndexQdrantApiKey: "",
+			},
+		})
+		expect(secretStorage.has("codeIndexQdrantCredential")).toBe(false)
+		secretStorage.set("codeIndexQdrantApiKey", "legacy-key")
+		await webviewMessageHandler(provider, { type: "requestCodeIndexSecretStatus" })
+		expect(provider.postMessageToWebview).toHaveBeenLastCalledWith({
+			type: "codeIndexSecretStatus",
+			values: expect.objectContaining({ hasQdrantApiKey: false, hasSavedQdrantKey: true }),
+		})
+		await webviewMessageHandler(provider, {
+			type: "saveCodeIndexSettingsAtomic",
+			codeIndexSettings: {
+				codebaseIndexEnabled: false,
+				codebaseIndexQdrantUrl: "https://other.example",
+				codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+				codebaseIndexEmbedderModelId: "text-embedding-3-small",
+			},
+		})
+		expect(secretStorage.get("codeIndexQdrantApiKey")).toBe("legacy-key")
+	})
+	it.each([
+		{ change: "destination", url: "https://new.example", key: undefined },
+		{ change: "key only", url: "https://old.example", key: "new-key" },
+	])("refreshes every local workspace after a Qdrant $change change", async ({ url, key }) => {
+		const { CodeIndexManagerRegistry } = await import("../../../services/code-index/code-index-manager-registry")
+		const current = createIndexManager({ handleSettingsChange: vi.fn().mockResolvedValue(undefined) })
+		const other = createIndexManager({ handleSettingsChange: vi.fn().mockResolvedValue(undefined) })
+		const getAllInstances = vi
+			.spyOn(CodeIndexManagerRegistry, "getAllInstances")
+			.mockReturnValue([current, other] as unknown as ReturnType<typeof CodeIndexManagerRegistry.getAllInstances>)
+		const storeSecret = vi.fn().mockResolvedValue(undefined)
+		const provider = createProvider({
+			contextProxy: {
+				getValue: vi.fn().mockReturnValue({ codebaseIndexQdrantUrl: "https://old.example" }),
+				setValue: vi.fn().mockResolvedValue(undefined),
+				storeSecret,
+			},
+			getCurrentWorkspaceCodeIndexScope: vi.fn().mockReturnValue({ codeIndexManager: current }),
+		})
+
+		try {
+			await webviewMessageHandler(provider, {
+				type: "saveCodeIndexSettingsAtomic",
+				codeIndexSettings: {
+					codebaseIndexEnabled: false,
+					codebaseIndexQdrantUrl: url,
+					codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+					codebaseIndexEmbedderModelId: "text-embedding-3-small",
+					codeIndexQdrantApiKey: key,
+				},
+			})
+			expect(other.handleSettingsChange).toHaveBeenCalledOnce()
+			expect(current.handleSettingsChange).toHaveBeenCalledOnce()
+			if (key) {
+				expect(storeSecret).toHaveBeenCalledWith(
+					"codeIndexQdrantCredential",
+					JSON.stringify({ url, apiKey: key }),
+				)
+			}
+		} finally {
+			getAllInstances.mockRestore()
+		}
+	})
+	it("saves the key and reports a sibling workspace refresh failure without skipping the current workspace", async () => {
+		const { CodeIndexManagerRegistry } = await import("../../../services/code-index/code-index-manager-registry")
+		const current = createIndexManager({ handleSettingsChange: vi.fn().mockResolvedValue(undefined) })
+		const other = createIndexManager({ handleSettingsChange: vi.fn().mockRejectedValue(new Error("offline")) })
+		const getAllInstances = vi
+			.spyOn(CodeIndexManagerRegistry, "getAllInstances")
+			.mockReturnValue([current, other] as unknown as ReturnType<typeof CodeIndexManagerRegistry.getAllInstances>)
+		const provider = createProvider({
+			contextProxy: {
+				getValue: vi.fn().mockReturnValue({ codebaseIndexQdrantUrl: "https://old.example" }),
+				setValue: vi.fn().mockResolvedValue(undefined),
+				storeSecret: vi.fn().mockResolvedValue(undefined),
+			},
+			getCurrentWorkspaceCodeIndexScope: vi.fn().mockReturnValue({ codeIndexManager: current }),
+		})
+
+		try {
+			await webviewMessageHandler(provider, {
+				type: "saveCodeIndexSettingsAtomic",
+				codeIndexSettings: {
+					codebaseIndexEnabled: false,
+					codebaseIndexQdrantUrl: "https://new.example",
+					codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+					codebaseIndexEmbedderModelId: "text-embedding-3-small",
+					codeIndexQdrantApiKey: "new-key",
+				},
+			})
+			expect(other.handleSettingsChange).toHaveBeenCalledOnce()
+			expect(current.handleSettingsChange).toHaveBeenCalledOnce()
+			expect(provider.log).toHaveBeenCalledWith("Code index settings update failed: offline")
+			expect(provider.postMessageToWebview).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "codeIndexSettingsSaved", success: true }),
+			)
+		} finally {
+			getAllInstances.mockRestore()
+		}
+	})
+	it.each([
+		{ refreshFails: false, stopFails: false },
+		{ refreshFails: true, stopFails: false },
+		{ refreshFails: true, stopFails: true },
+	])(
+		"reconciles all managers after a committed key when legacy cleanup fails (refresh=$refreshFails, stop=$stopFails)",
+		async ({ refreshFails, stopFails }) => {
+			const { CodeIndexManagerRegistry } =
+				await import("../../../services/code-index/code-index-manager-registry")
+			const current = createIndexManager({ handleSettingsChange: vi.fn().mockResolvedValue(undefined) })
+			const other = createIndexManager({
+				handleSettingsChange: refreshFails
+					? vi.fn().mockRejectedValue(new Error("refresh failed"))
+					: vi.fn().mockResolvedValue(undefined),
+				stopIndexing: stopFails ? vi.fn().mockRejectedValue(new Error("stop failed")) : vi.fn(),
+			})
+			const getAllInstances = vi
+				.spyOn(CodeIndexManagerRegistry, "getAllInstances")
+				.mockReturnValue([current, other] as unknown as ReturnType<
+					typeof CodeIndexManagerRegistry.getAllInstances
+				>)
+			const stored = new Map<string, string>()
+			const storeSecret = vi.fn(async (key: string, value?: string) => {
+				if (key === "codeIndexQdrantApiKey") throw new Error("legacy cleanup failed")
+				if (value === undefined) stored.delete(key)
+				else stored.set(key, value)
+			})
+			const provider = createProvider({
+				contextProxy: {
+					getValue: vi.fn().mockReturnValue({ codebaseIndexQdrantUrl: "https://old.example" }),
+					setValue: vi.fn().mockResolvedValue(undefined),
+					storeSecret,
+				},
+				getCurrentWorkspaceCodeIndexScope: vi.fn().mockReturnValue({ codeIndexManager: current }),
+			})
+			try {
+				await webviewMessageHandler(provider, {
+					type: "saveCodeIndexSettingsAtomic",
+					codeIndexSettings: {
+						codebaseIndexEnabled: false,
+						codebaseIndexQdrantUrl: "https://new.example",
+						codebaseIndexEmbedderProvider: providerIdentifiers.openai,
+						codebaseIndexEmbedderModelId: "text-embedding-3-small",
+						codebaseIndexOpenAiCompatibleBaseUrl: "",
+						codeIndexQdrantApiKey: "new-key",
+					},
+				})
+				expect(stored.get("codeIndexQdrantCredential")).toBe(
+					JSON.stringify({ url: "https://new.example", apiKey: "new-key" }),
+				)
+				expect(current.handleSettingsChange).toHaveBeenCalledOnce()
+				expect(other.handleSettingsChange).toHaveBeenCalledOnce()
+				expect(other.stopIndexing).toHaveBeenCalledTimes(refreshFails ? 1 : 0)
+				if (stopFails) expect(provider.log).toHaveBeenCalledWith("Code index stop failed: stop failed")
+				expect(provider.postMessageToWebview).toHaveBeenCalledWith(
+					expect.objectContaining({ type: "codeIndexSettingsSaved", success: false }),
+				)
+			} finally {
+				getAllInstances.mockRestore()
+			}
+		},
+	)
+	it("stops managers when a compatible base URL saves but its new key does not", async () => {
+		const { CodeIndexManagerRegistry } = await import("../../../services/code-index/code-index-manager-registry")
+		const current = createIndexManager({ handleSettingsChange: vi.fn().mockResolvedValue(undefined) })
+		const other = createIndexManager({ handleSettingsChange: vi.fn().mockResolvedValue(undefined) })
+		const getAllInstances = vi
+			.spyOn(CodeIndexManagerRegistry, "getAllInstances")
+			.mockReturnValue([current, other] as unknown as ReturnType<typeof CodeIndexManagerRegistry.getAllInstances>)
+		const storeSecret = vi.fn(async (key: string) => {
+			if (key === "codebaseIndexOpenAiCompatibleApiKey") throw new Error("secret write failed")
+		})
+		const provider = createProvider({
+			contextProxy: {
+				getValue: vi.fn().mockReturnValue({ codebaseIndexOpenAiCompatibleBaseUrl: "https://old.example" }),
+				setValue: vi.fn().mockResolvedValue(undefined),
+				storeSecret,
+			},
+			getCurrentWorkspaceCodeIndexScope: vi.fn().mockReturnValue({ codeIndexManager: current }),
+		})
+		try {
+			await webviewMessageHandler(provider, {
+				type: "saveCodeIndexSettingsAtomic",
+				codeIndexSettings: {
+					codebaseIndexEnabled: false,
+					codebaseIndexQdrantUrl: "https://qdrant.example",
+					codebaseIndexEmbedderProvider: "openai-compatible",
+					codebaseIndexEmbedderModelId: "test-model",
+					codebaseIndexOpenAiCompatibleBaseUrl: "https://new.example",
+					codebaseIndexOpenAiCompatibleApiKey: "new-key",
+				},
+			})
+			expect(current.stopIndexing).toHaveBeenCalledOnce()
+			expect(other.stopIndexing).toHaveBeenCalledOnce()
+			expect(current.handleSettingsChange).not.toHaveBeenCalled()
+			expect(other.handleSettingsChange).not.toHaveBeenCalled()
+			expect(provider.postMessageToWebview).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "codeIndexSettingsSaved", success: false }),
+			)
+		} finally {
+			getAllInstances.mockRestore()
+		}
+	})
 	it("does not update auto-enable defaults without a workspace scope", async () => {
 		const provider = createProvider()
 		await webviewMessageHandler(provider, { type: "setAutoEnableDefault", bool: true })

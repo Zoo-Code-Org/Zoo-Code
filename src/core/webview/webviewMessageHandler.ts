@@ -84,6 +84,7 @@ import {
 import { type RouterName, toRouterName } from "../../shared/api"
 import { MessageEnhancer } from "./messageEnhancer"
 
+import { readQdrantApiKey } from "../../services/code-index/qdrant-credential"
 import { CodeIndexManagerRegistry } from "../../services/code-index/code-index-manager-registry"
 import { checkExistKey } from "../../shared/checkExistApiConfig"
 import { getRouterRemovalMessage, getRouterUnavailableSignInMessage } from "../config/routerRemoval"
@@ -3565,12 +3566,21 @@ export const webviewMessageHandler = async (
 			}
 
 			const settings = message.codeIndexSettings
+			let settingsCommitted = false
+			let compatibleDestinationChanged = false
+			let compatibleKeyCommitted = false
 
 			try {
 				// Check if embedder provider has changed
 				const currentConfig = getGlobalState("codebaseIndexConfig") || {}
 				const embedderProviderChanged =
 					currentConfig.codebaseIndexEmbedderProvider !== settings.codebaseIndexEmbedderProvider
+				const scope = provider.getCurrentWorkspaceCodeIndexScope()
+				const qdrantDestinationChanged =
+					currentConfig.codebaseIndexQdrantUrl?.trim() !== settings.codebaseIndexQdrantUrl?.trim()
+				compatibleDestinationChanged =
+					(currentConfig.codebaseIndexOpenAiCompatibleBaseUrl ?? "").trim() !==
+					(settings.codebaseIndexOpenAiCompatibleBaseUrl ?? "").trim()
 
 				// Save global state settings atomically
 				const globalStateConfig = {
@@ -3591,19 +3601,27 @@ export const webviewMessageHandler = async (
 
 				// Save global state first
 				await updateGlobalState("codebaseIndexConfig", globalStateConfig)
+				settingsCommitted = true
 
 				// Save secrets directly using context proxy
 				if (settings.codeIndexOpenAiKey !== undefined) {
 					await provider.contextProxy.storeSecret("codeIndexOpenAiKey", settings.codeIndexOpenAiKey)
 				}
 				if (settings.codeIndexQdrantApiKey !== undefined) {
-					await provider.contextProxy.storeSecret("codeIndexQdrantApiKey", settings.codeIndexQdrantApiKey)
+					const url = settings.codebaseIndexQdrantUrl?.trim()
+					const apiKey = settings.codeIndexQdrantApiKey
+					await provider.contextProxy.storeSecret(
+						"codeIndexQdrantCredential",
+						apiKey && url ? JSON.stringify({ url, apiKey }) : undefined,
+					)
+					await provider.contextProxy.storeSecret("codeIndexQdrantApiKey", undefined)
 				}
 				if (settings.codebaseIndexOpenAiCompatibleApiKey !== undefined) {
 					await provider.contextProxy.storeSecret(
 						"codebaseIndexOpenAiCompatibleApiKey",
 						settings.codebaseIndexOpenAiCompatibleApiKey,
 					)
+					compatibleKeyCommitted = true
 				}
 				if (settings.codebaseIndexGeminiApiKey !== undefined) {
 					await provider.contextProxy.storeSecret(
@@ -3629,6 +3647,20 @@ export const webviewMessageHandler = async (
 						settings.codebaseIndexOpenRouterApiKey,
 					)
 				}
+				if (qdrantDestinationChanged || settings.codeIndexQdrantApiKey !== undefined) {
+					const currentManager = scope?.codeIndexManager
+					for (const manager of CodeIndexManagerRegistry.getAllInstances()) {
+						if (manager !== currentManager) {
+							try {
+								await manager.handleSettingsChange()
+							} catch (error) {
+								provider.log(
+									`Code index settings update failed: ${error instanceof Error ? error.message : String(error)}`,
+								)
+							}
+						}
+					}
+				}
 
 				// Send success response first - settings are saved regardless of validation
 				await provider.postMessageToWebview({
@@ -3641,7 +3673,6 @@ export const webviewMessageHandler = async (
 				await provider.postStateToWebview()
 
 				// Then handle validation and initialization for the current workspace
-				const scope = provider.getCurrentWorkspaceCodeIndexScope()
 				const currentCodeIndexManager = scope?.codeIndexManager
 				if (currentCodeIndexManager) {
 					// If embedder provider changed, perform proactive validation
@@ -3710,11 +3741,38 @@ export const webviewMessageHandler = async (
 					})
 				}
 			} catch (error) {
-				provider.log(`Error saving code index settings: ${error.message || error}`)
+				// A later secret write can fail after the settings or bound key has changed.
+				// Reconcile every manager before reporting the partial save.
+				if (settingsCommitted) {
+					for (const manager of CodeIndexManagerRegistry.getAllInstances()) {
+						try {
+							if (compatibleDestinationChanged && !compatibleKeyCommitted) {
+								// The old key must not reach a newly saved compatible endpoint.
+								await manager.stopIndexing()
+							} else {
+								await manager.handleSettingsChange()
+							}
+						} catch (refreshError) {
+							provider.log(
+								`Code index settings refresh failed: ${refreshError instanceof Error ? refreshError.message : String(refreshError)}`,
+							)
+							try {
+								await manager.stopIndexing()
+							} catch (stopError) {
+								provider.log(
+									`Code index stop failed: ${stopError instanceof Error ? stopError.message : String(stopError)}`,
+								)
+							}
+						}
+					}
+				}
+				provider.log(
+					`Error saving code index settings: ${error instanceof Error ? error.message : String(error)}`,
+				)
 				await provider.postMessageToWebview({
 					type: "codeIndexSettingsSaved",
 					success: false,
-					error: error.message || "Failed to save settings",
+					error: error instanceof Error ? error.message : "Failed to save settings",
 				})
 			}
 			break
@@ -3759,7 +3817,13 @@ export const webviewMessageHandler = async (
 		case "requestCodeIndexSecretStatus": {
 			// Check if secrets are set using the VSCode context directly for async access
 			const hasOpenAiKey = !!(await provider.context.secrets.get("codeIndexOpenAiKey"))
-			const hasQdrantApiKey = !!(await provider.context.secrets.get("codeIndexQdrantApiKey"))
+			const qdrantCredential = await provider.context.secrets.get("codeIndexQdrantCredential")
+			const hasQdrantApiKey = !!readQdrantApiKey(
+				qdrantCredential,
+				getGlobalState("codebaseIndexConfig")?.codebaseIndexQdrantUrl,
+			)
+			const hasSavedQdrantKey =
+				!!qdrantCredential || !!(await provider.context.secrets.get("codeIndexQdrantApiKey"))
 			const hasOpenAiCompatibleApiKey = !!(await provider.context.secrets.get(
 				"codebaseIndexOpenAiCompatibleApiKey",
 			))
@@ -3775,6 +3839,7 @@ export const webviewMessageHandler = async (
 				values: {
 					hasOpenAiKey,
 					hasQdrantApiKey,
+					hasSavedQdrantKey,
 					hasOpenAiCompatibleApiKey,
 					hasGeminiApiKey,
 					hasMistralApiKey,

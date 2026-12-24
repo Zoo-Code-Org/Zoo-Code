@@ -238,6 +238,7 @@
 		"qdrantUrlLabel": "Qdrant URL",
 		"qdrantApiKeyLabel": "Qdrant API 金鑰",
 		"qdrantApiKeyPlaceholder": "輸入您的 Qdrant API 金鑰（選用）",
+		"qdrantKeyNeedsReentry": "已儲存的 Qdrant 金鑰與此 URL 不符。請輸入新金鑰，或清空此欄位以使用不需要金鑰的伺服器。",
 		"setupConfigLabel": "設定",
 		"advancedConfigLabel": "進階設定",
 		"searchMinScoreLabel": "搜尋分數閾值",

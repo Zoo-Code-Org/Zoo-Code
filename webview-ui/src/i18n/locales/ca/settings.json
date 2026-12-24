@@ -221,6 +221,7 @@
 		"ollamaBaseUrlLabel": "URL base d'Ollama",
 		"qdrantApiKeyLabel": "Clau API de Qdrant",
 		"qdrantApiKeyPlaceholder": "Introduïu la vostra clau API de Qdrant (opcional)",
+		"qdrantKeyNeedsReentry": "La clau Qdrant desada no correspon a aquesta URL. Introduïu una clau nova o buideu el camp per utilitzar un servidor sense clau.",
 		"setupConfigLabel": "Configuració",
 		"ollamaUrlPlaceholder": "http://localhost:11434",
 		"openAiCompatibleBaseUrlPlaceholder": "https://api.example.com",

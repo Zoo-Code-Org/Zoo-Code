@@ -1,3 +1,4 @@
+import { readQdrantApiKey } from "./qdrant-credential"
 import { ContextProxy } from "../../core/config/ContextProxy"
 import type { CodebaseIndexConfig } from "@roo-code/types"
 import { EmbedderProvider } from "./interfaces/manager"
@@ -57,7 +58,13 @@ export class CodeIndexConfigManager {
 			codebaseIndexBedrockProfile: "",
 		}
 
-		const qdrantApiKey = this.contextProxy?.getSecret("codeIndexQdrantApiKey") ?? ""
+		const qdrantUrl = codebaseIndexConfig.codebaseIndexQdrantUrl
+		const credential = this.contextProxy?.getSecret("codeIndexQdrantCredential")
+		const qdrantApiKey = readQdrantApiKey(credential, qdrantUrl)
+		// Legacy keys have no trusted URL. Also stop indexing when a bound key no
+		// longer matches, rather than trying the changed server without a key.
+		const qdrantNeedsApproval =
+			!qdrantApiKey && (!!credential || !!this.contextProxy?.getSecret("codeIndexQdrantApiKey"))
 
 		// Build locally so a failed read cannot partially update the published snapshot.
 		const modelDimension = this._parseModelDimension(codebaseIndexConfig.codebaseIndexEmbedderModelDimension)
@@ -69,8 +76,8 @@ export class CodeIndexConfigManager {
 
 		return freezeCodeIndexConfigSnapshot({
 			codebaseIndexEnabled: codebaseIndexConfig.codebaseIndexEnabled ?? false,
-			qdrantUrl: codebaseIndexConfig.codebaseIndexQdrantUrl,
-			qdrantApiKey,
+			qdrantUrl: qdrantNeedsApproval ? undefined : qdrantUrl,
+			qdrantApiKey: qdrantApiKey ?? "",
 			searchMinScore: codebaseIndexConfig.codebaseIndexSearchMinScore,
 			searchMaxResults: codebaseIndexConfig.codebaseIndexSearchMaxResults,
 			embedderProvider,

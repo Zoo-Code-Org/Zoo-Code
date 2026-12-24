@@ -439,6 +439,99 @@ describe("DirectoryScanner", () => {
 			).rejects.toThrow("Indexing aborted")
 		})
 
+		it.each([
+			{ phase: "embedding", batchPath: "final" },
+			{ phase: "upsert", batchPath: "final" },
+			{ phase: "embedding", batchPath: "threshold" },
+			{ phase: "upsert", batchPath: "threshold" },
+		])(
+			"does not write a late hash in the $batchPath batch after abort during $phase",
+			async ({ phase, batchPath }) => {
+				const { listFiles } = await import("../../../glob/list-files")
+				vi.mocked(listFiles).mockResolvedValue([["test/file1.js"], false])
+				mockCodeParser.parseFile.mockResolvedValue([
+					{
+						file_path: "test/file1.js",
+						content: "function hello() {}",
+						start_line: 1,
+						end_line: 3,
+						identifier: "hello",
+						type: "function",
+						fileHash: "hash1",
+						segmentHash: "seg-hash-1",
+					},
+				])
+				let finish!: () => void
+				if (phase === "embedding") {
+					mockEmbedder.createEmbeddings.mockImplementation(
+						() =>
+							new Promise<{ embeddings: number[][] }>((resolve) => {
+								finish = () => resolve({ embeddings: [[0.1, 0.2, 0.3]] })
+							}),
+					)
+				} else {
+					mockVectorStore.upsertPoints.mockImplementation(
+						() => new Promise<void>((resolve) => (finish = resolve)),
+					)
+				}
+				const controller = new AbortController()
+				const activeScanner =
+					batchPath === "threshold"
+						? new DirectoryScanner(
+								mockEmbedder,
+								mockVectorStore,
+								mockCodeParser,
+								mockCacheManager,
+								mockIgnoreInstance,
+								1,
+							)
+						: scanner
+				const scan = activeScanner.scanDirectory("/test", undefined, undefined, undefined, controller.signal)
+				await vi.waitFor(() =>
+					expect(
+						phase === "embedding" ? mockEmbedder.createEmbeddings : mockVectorStore.upsertPoints,
+					).toHaveBeenCalledOnce(),
+				)
+				controller.abort()
+				finish()
+				await scan
+
+				if (phase === "embedding") expect(mockVectorStore.upsertPoints).not.toHaveBeenCalled()
+				expect(mockCacheManager.updateHash).not.toHaveBeenCalled()
+			},
+		)
+
+		it("does not write a second file hash after abort during batch hash updates", async () => {
+			const { listFiles } = await import("../../../glob/list-files")
+			vi.mocked(listFiles).mockResolvedValue([["test/file1.js", "test/file2.js"], false])
+			mockCodeParser.parseFile.mockImplementation(async (filePath: string) => [
+				{
+					file_path: filePath,
+					content: "function hello() {}",
+					start_line: 1,
+					end_line: 3,
+					identifier: "hello",
+					type: "function",
+					fileHash: filePath,
+					segmentHash: filePath,
+				},
+			])
+			mockEmbedder.createEmbeddings.mockResolvedValue({
+				embeddings: [
+					[0.1, 0.2, 0.3],
+					[0.1, 0.2, 0.3],
+				],
+			})
+			const controller = new AbortController()
+			mockCacheManager.updateHash.mockImplementationOnce(async () => {
+				controller.abort()
+			})
+
+			await scanner.scanDirectory("/test", undefined, undefined, undefined, controller.signal)
+
+			expect(mockCacheManager.updateHash).toHaveBeenCalledOnce()
+		})
+
 		it("should not process deleted files when signal is aborted", async () => {
 			const { listFiles } = await import("../../../glob/list-files")
 			vi.mocked(listFiles).mockResolvedValue([[], false])
@@ -454,6 +547,24 @@ describe("DirectoryScanner", () => {
 
 			// Deleted file cleanup should not have run
 			expect(mockVectorStore.deletePointsByFilePath).not.toHaveBeenCalled()
+		})
+
+		it("keeps a deleted file's cache entry when a scan stops during point deletion", async () => {
+			const { listFiles } = await import("../../../glob/list-files")
+			vi.mocked(listFiles).mockResolvedValue([[], false])
+			mockCacheManager.getAllHashes.mockReturnValue({ "old/file.js": "old-hash" })
+			let finishDelete!: () => void
+			mockVectorStore.deletePointsByFilePath.mockImplementation(
+				() => new Promise<void>((resolve) => (finishDelete = resolve)),
+			)
+			const controller = new AbortController()
+			const scan = scanner.scanDirectory("/test", undefined, undefined, undefined, controller.signal)
+			await vi.waitFor(() => expect(mockVectorStore.deletePointsByFilePath).toHaveBeenCalledOnce())
+			controller.abort()
+			finishDelete()
+			await scan
+
+			expect(mockCacheManager.deleteHash).not.toHaveBeenCalled()
 		})
 	})
 })

@@ -221,6 +221,7 @@
 		"ollamaBaseUrlLabel": "URL base Ollama",
 		"qdrantApiKeyLabel": "Chiave API Qdrant",
 		"qdrantApiKeyPlaceholder": "Inserisci la tua chiave API Qdrant (opzionale)",
+		"qdrantKeyNeedsReentry": "La chiave Qdrant salvata non corrisponde a questo URL. Inserisci una nuova chiave o svuota il campo per usare un server senza chiave.",
 		"setupConfigLabel": "Impostazione",
 		"ollamaUrlPlaceholder": "http://localhost:11434",
 		"openAiCompatibleBaseUrlPlaceholder": "https://api.example.com",
