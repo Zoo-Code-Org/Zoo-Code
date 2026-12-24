@@ -9,7 +9,7 @@
 \* Findings: the old chat row hid approved results; --no-follow hid link names.
 \* Review ratchet for #3052: covered 2, added 1, gap 3.
 \* Added: a requested symlink alias in .rooignore must hide its content.
-\* Gaps: root identity, path races, and chat grouping need concrete checks.
+\* Gaps: root identity and path races need file checks; chat grouping uses a UI test.
 
 EXTENDS TLC
 

@@ -449,6 +449,34 @@ const renderChatView = (props: Partial<ChatViewProps> = {}) => {
 describe("ChatView - Tool Batching Tests", () => {
 	beforeEach(() => vi.clearAllMocks())
 
+	it("keeps separate list approval paths after a rejected request", async () => {
+		renderChatView()
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: 1, text: "Initial task" },
+				{
+					type: "ask",
+					ask: "tool",
+					ts: 2,
+					isAnswered: true,
+					text: JSON.stringify({ tool: "listFilesRecursive", path: "A" }),
+				},
+				{
+					type: "ask",
+					ask: "tool",
+					ts: 3,
+					text: JSON.stringify({ tool: "listFilesRecursive", path: "B", isOutsideWorkspace: true }),
+				},
+			],
+		})
+
+		await waitFor(() => {
+			const toolRows = mockVirtuosoState.lastData.filter((message) => message.ask === "tool")
+			expect(toolRows.map((message) => JSON.parse(message.text ?? "{}").path)).toEqual(["A", "B"])
+			expect(toolRows.every((message) => !JSON.parse(message.text ?? "{}").batchDirs)).toBe(true)
+		})
+	})
+
 	it("batches readFile asks separated by an API request row", async () => {
 		renderChatView()
 
