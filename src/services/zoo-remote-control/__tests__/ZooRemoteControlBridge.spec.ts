@@ -1904,10 +1904,18 @@ describe("ZooRemoteControlBridge", () => {
 	})
 
 	it.each(["abort", "abandoned"])(
-		"does not share a task started from the dashboard that the user closed before it ran (%s)",
+		"does not share a task started from the dashboard that the user closes while the chat is reset (%s)",
 		async (closed) => {
 			useLiveTask()
-			provider.createTask.mockResolvedValue({ taskId: "task-new", [closed]: true })
+			// The new task is already open while the chat is reset, so the user can close it there.
+			const task: { taskId: string; abort?: boolean; abandoned?: boolean } = { taskId: "task-new" }
+			provider.postMessageToWebview.mockImplementation(async ({ invoke }: { invoke?: string }) => {
+				if (invoke === "newChat") Object.assign(task, { [closed]: true })
+			})
+			provider.createTask.mockImplementation(async (...args: unknown[]) => {
+				await (args[3] as { beforeRun: () => Promise<void> }).beforeRun()
+				return task
+			})
 			client.getCommands.mockResolvedValueOnce({
 				ok: true,
 				status: 200,
@@ -1917,6 +1925,7 @@ describe("ZooRemoteControlBridge", () => {
 			await vi.advanceTimersByTimeAsync(2_000)
 
 			expect(provider.createTask).toHaveBeenCalledTimes(1)
+			expect(task).toEqual({ taskId: "task-new", [closed]: true })
 			expect(isZooRemoteControlTaskConsented("task-new")).toBe(false)
 			expect(isZooRemoteControlTaskConsented("task-1")).toBe(true)
 			bridge.dispose()
