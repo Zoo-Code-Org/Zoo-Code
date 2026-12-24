@@ -1520,8 +1520,12 @@ export class ClineProvider
 		const eviction = isRehydratingCurrentTask ? undefined : this.evictCurrentTask()
 		const openAfterEviction = this.getCurrentTask()
 		const isSuperseded = () => Boolean(options?.beforeReplace) && this.getCurrentTask() !== openAfterEviction
+		// Checked before each change to the IDE's mode or profile, which the user's newer task now uses.
+		const assertNotSuperseded = () => {
+			if (isSuperseded()) throw new TaskSupersededError()
+		}
 		await eviction
-		if (isSuperseded()) throw new TaskSupersededError()
+		assertNotSuperseded()
 
 		// If the history item has a saved mode, restore it and its associated API configuration.
 		if (historyItem.mode) {
@@ -1537,6 +1541,7 @@ export class ClineProvider
 				historyItem.mode = defaultModeSlug
 			}
 
+			assertNotSuperseded()
 			await this.updateGlobalState("mode", historyItem.mode)
 
 			// Load the saved API config for the restored mode if it exists.
@@ -1550,6 +1555,7 @@ export class ClineProvider
 
 				// Update listApiConfigMeta first to ensure UI has latest data.
 				await this.updateGlobalState("listApiConfigMeta", listApiConfig)
+				assertNotSuperseded()
 
 				// If this mode has a saved config, use it.
 				if (savedConfigId) {
@@ -1590,6 +1596,7 @@ export class ClineProvider
 			const listApiConfig = await this.providerSettingsManager.listConfig()
 			// Keep global state/UI in sync with latest profiles for parity with mode restoration above.
 			await this.updateGlobalState("listApiConfigMeta", listApiConfig)
+			assertNotSuperseded()
 			const profile = listApiConfig.find(({ name }) => name === historyItem.apiConfigName)
 
 			if (profile?.name) {
@@ -4425,7 +4432,7 @@ export class ClineProvider
 			/** Called right before the open task closes; throwing leaves it open. */
 			beforeReplace?: () => void
 			/** Awaited once the new task is open and before it runs. */
-			beforeRun?: () => Promise<void>
+			beforeRun?: (task: Task) => Promise<void>
 		} = {},
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
@@ -4535,7 +4542,7 @@ export class ClineProvider
 		})
 
 		await this.addClineToStack(task)
-		await options.beforeRun?.()
+		await options.beforeRun?.(task)
 		if (options.startTask !== false) {
 			scheduleTask(this.taskScheduler, task, "createTask")
 		}

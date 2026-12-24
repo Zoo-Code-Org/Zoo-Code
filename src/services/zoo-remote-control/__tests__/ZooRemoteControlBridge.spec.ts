@@ -511,9 +511,11 @@ describe("ZooRemoteControlBridge", () => {
 			order.push(message.invoke ?? message.action ?? "")
 		})
 		provider.createTask.mockImplementation(async (...args: unknown[]) => {
-			await (args[3] as { beforeRun?: () => Promise<void> }).beforeRun?.()
+			const task = { taskId: "task-9" }
+			provider.getCurrentTask.mockReturnValue(task)
+			await (args[3] as { beforeRun: (task: unknown) => Promise<void> }).beforeRun(task)
 			order.push("task runs")
-			return { taskId: "task-9" }
+			return task
 		})
 		client.getCommands.mockResolvedValueOnce({
 			ok: true,
@@ -537,6 +539,40 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(2_000)
 		expect(order).toEqual(["task runs"])
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "s2", status: "acked" })
+		bridge.dispose()
+	})
+
+	it.each([
+		{ opens: "before the reset", sent: [] },
+		{ opens: "during the reset", sent: ["chatButtonClicked"] },
+	])("leaves the chat of a task the user opens $opens alone", async ({ sent }) => {
+		useLiveTask()
+		const started = { taskId: "task-9", abandoned: false }
+		const openNewer = () => {
+			started.abandoned = true
+			provider.getCurrentTask.mockReturnValue({ taskId: "newer", clineMessages: [] })
+		}
+		const order: string[] = []
+		provider.postMessageToWebview.mockImplementation(async (message: { invoke?: string; action?: string }) => {
+			order.push(message.invoke ?? message.action ?? "")
+			openNewer()
+		})
+		provider.createTask.mockImplementation(async (...args: unknown[]) => {
+			provider.getCurrentTask.mockReturnValue(started)
+			if (sent.length === 0) openNewer()
+			await (args[3] as { beforeRun: (task: unknown) => Promise<void> }).beforeRun(started)
+			return started
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "s", type: "start_task", payload: { text: "go" } }] },
+		})
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(provider.createTask).toHaveBeenCalledTimes(1)
+		expect(order).toEqual(sent)
 		bridge.dispose()
 	})
 
@@ -1514,7 +1550,7 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
-	it("drops event batches on postEvents 404", async () => {
+	it("sends event batches again after postEvents 404", async () => {
 		client.postEvents.mockResolvedValue({ ok: false, status: 404 })
 		const bridge = await activateEligibleBridge()
 		api.emit(RooCodeEventName.TaskIdle, "task-1")
@@ -1523,11 +1559,13 @@ describe("ZooRemoteControlBridge", () => {
 		client.postEvents.mockClear()
 		client.postEvents.mockResolvedValue({ ok: true, status: 200 })
 		await vi.advanceTimersByTimeAsync(60_000)
-		// 404 path drops the batch rather than re-queueing it: only a new event goes out after the wait.
+		// A snapshot only covers the open task, so the events of a finished subtask must not be dropped.
 		api.emit(RooCodeEventName.TaskCompleted, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
-		expect(client.postEvents).toHaveBeenCalledTimes(1)
-		expect(sentEvents()).toEqual([expect.objectContaining({ type: "task_completed", taskId: "task-1" })])
+		expect(sentEvents()).toEqual([
+			expect.objectContaining({ type: "task_idle", taskId: "task-1" }),
+			expect.objectContaining({ type: "task_completed", taskId: "task-1" }),
+		])
 		bridge.dispose()
 	})
 
@@ -1913,7 +1951,8 @@ describe("ZooRemoteControlBridge", () => {
 				if (invoke === "newChat") Object.assign(task, { [closed]: true })
 			})
 			provider.createTask.mockImplementation(async (...args: unknown[]) => {
-				await (args[3] as { beforeRun: () => Promise<void> }).beforeRun()
+				provider.getCurrentTask.mockReturnValue(task)
+				await (args[3] as { beforeRun: (task: unknown) => Promise<void> }).beforeRun(task)
 				return task
 			})
 			client.getCommands.mockResolvedValueOnce({
@@ -1928,6 +1967,10 @@ describe("ZooRemoteControlBridge", () => {
 			expect(task).toEqual({ taskId: "task-new", [closed]: true })
 			expect(isZooRemoteControlTaskConsented("task-new")).toBe(false)
 			expect(isZooRemoteControlTaskConsented("task-1")).toBe(true)
+			expect(client.ackCommand).toHaveBeenCalledTimes(1)
+			expect(client.ackCommand).toHaveBeenCalledWith(
+				expect.objectContaining({ commandId: "s1", status: "failed", errorCode: "execution_failed" }),
+			)
 			bridge.dispose()
 		},
 	)

@@ -2,7 +2,6 @@ import * as vscode from "vscode"
 
 import {
 	chunkRemoteEvents,
-	classifyRemoteControlHttpResult,
 	executeRemoteCommand,
 	type ZooRemoteHandledCommands,
 	generateZooRemoteInstanceId,
@@ -728,11 +727,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					this.mirroredMessages = undefined
 					continue
 				}
-				if (classifyRemoteControlHttpResult(result) === "unavailable") {
-					// Drop events while the public endpoint is not available yet; the snapshot after recovery covers them.
-					this.mirroredMessages = undefined
-					return
-				}
 				if (!this.isLifecycleCurrent(epoch)) return
 			}
 			// Keep the unsent batches ahead of anything enqueued during the await; cap from the
@@ -829,12 +823,16 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 							segments: userSegments(text),
 							beforeReplace,
 							// Once the task runs it can ask something, and a reset would disable the buttons of that ask.
-							beforeRun: async () => {
+							beforeRun: async (task) => {
+								// The user can open another task meanwhile; a reset would clear its draft and buttons.
+								const isOpen = () => this.provider.getCurrentTask() === task
 								try {
+									if (!isOpen()) return
 									await this.provider.postMessageToWebview({
 										type: "action",
 										action: "chatButtonClicked",
 									})
+									if (!isOpen()) return
 									await this.provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 								} catch (error) {
 									// The task is open by now, so it must still run.
@@ -847,8 +845,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 						await this.refreshChat()
 						throw error
 					}
-					// Stopped or closed in the IDE before it ran: the user no longer wants it, so it is not shared.
-					if (task.abort || task.abandoned) return
+					// The user no longer wants it, so it is not shared, and the dashboard learns that it never ran.
+					if (task.abort || task.abandoned) throw new Error("The task was closed in the IDE before it ran")
 					const taskId = task.taskId
 					// The session may have ended while the task started; a late start must not share it again.
 					if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return

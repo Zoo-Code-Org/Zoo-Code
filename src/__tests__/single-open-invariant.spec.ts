@@ -486,6 +486,36 @@ describe("Single-open-task invariant", () => {
 			expect(schedule).not.toHaveBeenCalled()
 		})
 
+		it.each(["getCustomModes", "listConfig"] as const)(
+			"keeps its mode and profile when it opens while the resume waits for %s",
+			async (step) => {
+				const { provider, registry, newer, updateGlobalState } = makeProvider()
+				const activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+				Object.assign(provider, {
+					activateProviderProfile,
+					evictCurrentTask: vi.fn(async () => void registry.remove("open")),
+				})
+				vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementation(async () => {
+					if (step === "getCustomModes") registry.push(newer)
+					return []
+				})
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockImplementation(async () => {
+					if (step === "listConfig") registry.push(newer)
+					return [{ id: "p", name: "saved", apiProvider: providerIdentifiers.anthropic }]
+				})
+				await expect(
+					privateClineProvider.createTaskWithHistoryItem.call(
+						provider,
+						{ ...historyItem, apiConfigName: "saved" },
+						{ beforeReplace },
+					),
+				).rejects.toBeInstanceOf(TaskSupersededError)
+				expect(registry.getAll()).toEqual([newer])
+				expect(activateProviderProfile).not.toHaveBeenCalled()
+				if (step === "getCustomModes") expect(updateGlobalState).not.toHaveBeenCalled()
+			},
+		)
+
 		it("stays open when a start from outside the chat loses to it", async () => {
 			const { provider, registry, newer, schedule } = makeProvider()
 			await expect(
