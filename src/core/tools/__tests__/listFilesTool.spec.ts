@@ -148,7 +148,7 @@ describe("ListFilesTool", () => {
 		await tool.execute(params, mockTask, mockCallbacks)
 
 		const expectedPath = path.resolve(mockTask.cwd, "src")
-		expect(listFiles).toHaveBeenCalledWith(expectedPath, false, 200, false)
+		expect(listFiles).toHaveBeenCalledWith(expectedPath, false, 200, false, expectedPath)
 		expect(formatResponse.formatFilesList).toHaveBeenCalledWith(
 			expectedPath,
 			["file1.ts", "file2.ts"],
@@ -169,7 +169,13 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "src"), true, 200, false)
+		expect(listFiles).toHaveBeenCalledWith(
+			path.resolve(mockTask.cwd, "src"),
+			true,
+			200,
+			false,
+			path.resolve(mockTask.cwd, "src"),
+		)
 		expect(mockCallbacks.askApproval).toHaveBeenCalledWith("tool", expect.stringContaining("listFilesRecursive"))
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith("formatted recursive list")
 	})
@@ -180,7 +186,13 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "src"), false, 200, false)
+		expect(listFiles).toHaveBeenCalledWith(
+			path.resolve(mockTask.cwd, "src"),
+			false,
+			200,
+			false,
+			path.resolve(mockTask.cwd, "src"),
+		)
 	})
 
 	it("should reset consecutive mistake count on success", async () => {
@@ -296,7 +308,13 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "relative/path"), false, 200, false)
+		expect(listFiles).toHaveBeenCalledWith(
+			path.resolve(mockTask.cwd, "relative/path"),
+			false,
+			200,
+			false,
+			path.resolve(mockTask.cwd, "relative/path"),
+		)
 	})
 
 	it("should pass rooIgnoreController and rooProtectedController to formatFilesList", async () => {
@@ -590,7 +608,13 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "/"), false, 200, false)
+		expect(listFiles).toHaveBeenCalledWith(
+			path.resolve(mockTask.cwd, "/"),
+			false,
+			200,
+			false,
+			path.resolve(mockTask.cwd, "/"),
+		)
 	})
 
 	it("should handle dot path (current directory)", async () => {
@@ -598,7 +622,13 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "."), false, 200, false)
+		expect(listFiles).toHaveBeenCalledWith(
+			path.resolve(mockTask.cwd, "."),
+			false,
+			200,
+			false,
+			path.resolve(mockTask.cwd, "."),
+		)
 	})
 
 	// ===== Singleton instance test =====

@@ -152,6 +152,22 @@ describe("list-files gitignore integration", () => {
 		expect(files).not.toContain(path.join(nested, "hidden-link"))
 	})
 
+	it("keeps VCS ignores when the verified target has a hidden ancestor", async () => {
+		const verified = path.join(tempDir, ".dotfiles", "project")
+		const requested = path.join(tempDir, "workspace")
+		await fs.promises.mkdir(verified, { recursive: true })
+		await fs.promises.symlink(verified, requested, "junction")
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess() as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+
+		await listFiles(verified, true, 100, false, requested)
+
+		const [, args] = vi.mocked(childProcess.spawn).mock.calls[0]
+		expect(args).not.toContain("--no-ignore")
+		expect(args).not.toContain("--no-ignore-vcs")
+	})
+
 	it("should respect .gitignore in non-recursive mode too", async () => {
 		// Setup test directory structure
 		await fs.promises.mkdir(path.join(tempDir, "src"))
