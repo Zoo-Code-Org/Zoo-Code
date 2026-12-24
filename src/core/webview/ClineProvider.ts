@@ -1532,7 +1532,12 @@ export class ClineProvider
 				throw new Error(`The task's profile uses ${apiProvider}, so it can only be resumed in the IDE`)
 			}
 		}
-		if (options?.onlyProvider) assertProvider(await this.getHistoryTaskProvider(historyItem))
+		if (options?.onlyProvider) {
+			const profile = await this.getHistoryTaskProfile(historyItem)
+			assertProvider(profile?.apiProvider)
+			// Before the open task closes. A profile without a provider is never activated, so the current one is used.
+			await this.assertConfigurationAllowed({ currentApiConfigName: profile?.apiProvider && profile.name })
+		}
 
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
@@ -2092,15 +2097,15 @@ export class ClineProvider
 		})
 	}
 
-	/** The provider that reopening the task from history would switch to, or undefined when it keeps the current one. */
-	private async getHistoryTaskProvider({ apiConfigName, mode }: HistoryItem) {
+	/** The profile that reopening the task from history would switch to, or undefined when it keeps the current one. */
+	private async getHistoryTaskProfile({ apiConfigName, mode }: HistoryItem) {
 		if (apiConfigName) {
 			const profiles = await this.providerSettingsManager.listConfig()
-			return profiles.find(({ name }) => name === apiConfigName)?.apiProvider
+			return profiles.find(({ name }) => name === apiConfigName)
 		}
 		if (!mode || this.context.workspaceState.get("lockApiConfigAcrossModes", false)) return undefined
 		const modeExists = getModeBySlug(mode, await this.customModesManager.getCustomModes()) !== undefined
-		return (await this.getModeProfile(modeExists ? mode : defaultModeSlug))?.apiProvider
+		return this.getModeProfile(modeExists ? mode : defaultModeSlug)
 	}
 
 	/** The mode's own profile, which a switch to the mode activates. */
@@ -2140,8 +2145,12 @@ export class ClineProvider
 						this.assertTaskStillOpen(expectedCurrentTaskId)
 					} catch (error) {
 						// The switch is refused, so the task must not have the new mode when the user opens it again.
-						const latest = this.getTaskHistoryItem(task.taskId) ?? taskHistoryItem
-						await this.updateTaskHistory({ ...latest, mode: taskHistoryItem.mode })
+						// Never an upsert: that would bring back a task the user deleted meanwhile.
+						await this.taskHistoryStore
+							.atomicReadAndUpdate(task.taskId, (item) => ({ ...item, mode: taskHistoryItem.mode }))
+							.catch((undoError) => this.log(`Could not undo the mode of ${task.taskId}: ${undoError}`))
+						this.recentTasksCache = undefined
+						await this.broadcastTaskHistoryUpdate()
 						throw error
 					}
 				}

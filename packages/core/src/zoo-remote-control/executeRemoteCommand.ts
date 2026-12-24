@@ -10,6 +10,8 @@ export type ZooRemoteCommandHostTask = {
 	pendingAskTs: () => number | undefined
 	/** Timestamp of the ask that started the newest running terminal command, or undefined when none runs. */
 	runningCommandTs: () => number | undefined
+	/** Throws when the task may not make another request, for example on a profile the organization blocks. */
+	assertMayContinue: () => void
 	approveAsk: (payload?: { text?: string }) => void
 	denyAsk: (payload?: { text?: string }) => void
 	handleTerminalOperation: (operation: "continue" | "abort") => Promise<void>
@@ -258,6 +260,7 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
+					bound.task.assertMayContinue()
 					await bound.task.submitMessage(command.payload.text)
 					// The message has landed. Keep the claim if the follow-up mode switch fails.
 					applied = true
@@ -312,6 +315,7 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
+					bound.task.assertMayContinue()
 					const answer = { text: command.payload?.text }
 					if (command.type === "approve_ask") {
 						bound.task.approveAsk(answer)

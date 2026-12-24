@@ -581,6 +581,7 @@ describe("Single-open-task invariant", () => {
 					registry.remove("open")
 					apiProvider = providerIdentifiers.openrouter
 				}),
+				assertConfigurationAllowed: vi.fn(),
 				providerSettingsManager: { activateProfile: async () => saved(), listConfig: async () => [saved()] },
 			})
 			await expect(
@@ -594,6 +595,31 @@ describe("Single-open-task invariant", () => {
 			expect(registry.getAll()).toEqual(changedAtOnce ? [open] : [])
 		})
 
+		it.each([
+			{ profile: "its own profile", apiConfigName: "saved", checked: "saved" },
+			{ profile: "the profile in use, when its own is gone", apiConfigName: "gone", checked: undefined },
+		])("keeps the open task when the organization blocks $profile", async ({ apiConfigName, checked }) => {
+			const { provider, registry } = makeProvider()
+			const open = registry.current
+			const refused = new Error("blocked")
+			const assertConfigurationAllowed = vi.fn().mockRejectedValue(refused)
+			const evictCurrentTask = vi.fn()
+			Object.assign(provider, { assertConfigurationAllowed, evictCurrentTask })
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ id: "p", name: "saved", apiProvider: providerIdentifiers.zooGateway },
+			])
+			await expect(
+				privateClineProvider.createTaskWithHistoryItem.call(
+					provider,
+					{ ...historyItem, apiConfigName },
+					{ beforeReplace, onlyProvider: providerIdentifiers.zooGateway },
+				),
+			).rejects.toBe(refused)
+			expect(assertConfigurationAllowed).toHaveBeenCalledExactlyOnceWith({ currentApiConfigName: checked })
+			expect(evictCurrentTask).not.toHaveBeenCalled()
+			expect(registry.getAll()).toEqual([open])
+		})
+
 		it.each([{ apiConfigName: "saved" }, { apiConfigName: "gone" }])(
 			"resumes a task limited to one provider when its profile is $apiConfigName",
 			async ({ apiConfigName }) => {
@@ -605,6 +631,7 @@ describe("Single-open-task invariant", () => {
 				)
 				Object.assign(provider, {
 					activateProviderProfile,
+					assertConfigurationAllowed: vi.fn(),
 					evictCurrentTask: vi.fn(async () => void registry.remove("open")),
 				})
 				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([saved])

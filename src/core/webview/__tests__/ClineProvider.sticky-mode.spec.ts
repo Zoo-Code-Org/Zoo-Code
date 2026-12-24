@@ -447,6 +447,7 @@ describe("ClineProvider - Sticky Mode", () => {
 
 		it.each([
 			["the mode is being saved, and undoes the switch", "updateTaskHistory", undefined],
+			["the mode is being saved, without bringing back the deleted task", "delete", undefined],
 			["the mode's profile is being read, with the switch done", "activateProfile", "architect"],
 		] as const)("leaves the IDE to a task that the user opens while %s", async (_when, step, mode) => {
 			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
@@ -476,12 +477,13 @@ describe("ClineProvider - Sticky Mode", () => {
 				if (step === "activateProfile") openTask()
 				return own
 			})
-			if (step === "updateTaskHistory") {
+			if (step !== "activateProfile") {
 				const upsert = provider.taskHistoryStore.upsert.bind(provider.taskHistoryStore)
 				vi.spyOn(provider.taskHistoryStore, "upsert").mockImplementationOnce(async (item) => {
 					const saved = await upsert(item)
 					expect(provider.taskHistoryStore.get(before.taskId)?.mode).toBe("architect")
-					await upsert({ ...item, tokensOut: 7 })
+					if (step === "delete") await provider.taskHistoryStore.delete(before.taskId)
+					else await upsert({ ...item, tokensOut: 7 })
 					openTask()
 					return saved
 				})
@@ -496,7 +498,8 @@ describe("ClineProvider - Sticky Mode", () => {
 			else await expect(change).rejects.toThrow("Another task was opened")
 
 			const stored = provider.taskHistoryStore.get(before.taskId)
-			expect(stored).toMatchObject({ mode: mode ?? "ask", tokensOut: mode ? 0 : 7 })
+			if (step === "delete") expect(stored).toBeUndefined()
+			else expect(stored).toMatchObject({ mode: mode ?? "ask", tokensOut: mode ? 0 : 7 })
 			expect(before["_taskMode"]).toBe(mode)
 			expect(provider.contextProxy.getValue("mode")).toBe(mode)
 			expect(setProviderSettings).not.toHaveBeenCalled()

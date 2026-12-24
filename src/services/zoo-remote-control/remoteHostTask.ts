@@ -1,9 +1,21 @@
 import type { ZooRemoteCommandHostTask } from "@roo-code/core"
+import { CloudService } from "@roo-code/cloud"
 import { isButtonOnlyAsk } from "@roo-code/types"
 
 import type { Task } from "../../core/task/Task"
 import { findLast } from "../../shared/array"
 import { userSegments } from "../../shared/mentionSegments"
+import { ProfileValidator } from "../../shared/ProfileValidator"
+import { t } from "../../i18n"
+import { OrganizationAllowListViolationError } from "../../utils/errors"
+
+/** The chat box is disabled on a profile the organization blocks, so nothing remote may make the task go on either. */
+function assertProfileAllowed({ apiConfiguration }: Task) {
+	if (!CloudService.hasInstance()) return
+	if (!ProfileValidator.isProfileAllowed(apiConfiguration, CloudService.instance.getAllowList())) {
+		throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+	}
+}
 
 /** How remote commands see a live task: the same answers and messages the chat box gives it. */
 export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
@@ -18,6 +30,7 @@ export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
 			task.terminalProcesses.size > 0
 				? findLast(task.clineMessages, ({ ask }) => ask === "command")?.ts
 				: undefined,
+		assertMayContinue: () => assertProfileAllowed(task),
 		approveAsk: (payload) => task.approveAsk(payload),
 		denyAsk: (payload) => task.denyAsk(payload),
 		handleTerminalOperation: (operation) => task.handleTerminalOperation(operation),

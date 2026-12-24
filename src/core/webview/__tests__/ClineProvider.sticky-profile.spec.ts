@@ -658,8 +658,9 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				profiles.find(({ name }) => "name" in params && name === params.name)!,
 			)
 			if (item.mode === "gone") vi.mocked(getModeBySlug).mockReturnValueOnce(undefined)
-			const result = await provider["getHistoryTaskProvider"](item as unknown as HistoryItem)
-			expect(result).toBe(uses && apiProviders[uses as keyof typeof apiProviders])
+			const result = await provider["getHistoryTaskProfile"](item as unknown as HistoryItem)
+			expect(result?.apiProvider).toBe(uses && apiProviders[uses as keyof typeof apiProviders])
+			expect(result?.name).toBe(uses)
 		})
 
 		it("should not restore an empty task apiConfigName profile from history", async () => {

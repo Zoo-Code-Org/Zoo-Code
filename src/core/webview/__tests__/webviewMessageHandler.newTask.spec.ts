@@ -141,22 +141,74 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		})
 	})
 
-	it.each([
-		["does not reach another task that opened", "other", 0],
-		["reaches the same task when it was restored", "task", 1],
-	])("what the user sent %s during the image scan", async (_what, taskId, calls) => {
-		const before = { ...currentTask, taskId: "task" }
-		const after = { taskId, handleWebviewAskResponse: vi.fn(), messageQueueService: { addMessage: vi.fn() } }
-		for (const type of ["askResponse", "queueMessage"] as const) {
+	describe.each(["askResponse", "queueMessage"] as const)("%s, when the image scan takes a while", (type) => {
+		const makeTask = (taskId: string) => ({
+			taskId,
+			handleWebviewAskResponse: vi.fn(),
+			messageQueueService: { addMessage: vi.fn() },
+		})
+		const received = (task: ReturnType<typeof makeTask>) => [
+			...task.handleWebviewAskResponse.mock.calls,
+			...task.messageQueueService.addMessage.mock.calls,
+		]
+		const sendDuringSwitch = async (after: object | undefined, input: Partial<WebviewMessage>) => {
+			const before = makeTask("task")
+			let finishScan!: (images: string[]) => void
+			resolveImageMentions.mockImplementationOnce(
+				() => new Promise((resolve) => (finishScan = (images) => resolve({ text: "", images }))),
+			)
 			provider.getCurrentTask.mockReturnValue(before)
-			resolveImageMentions.mockImplementationOnce(async () => {
-				provider.getCurrentTask.mockReturnValue(after)
-				return { text: "", images: [] }
+			const handled = webviewMessageHandler(providerAsClineProvider, {
+				type,
+				askResponse: "messageResponse",
+				...input,
 			})
-			await webviewMessageHandler(providerAsClineProvider, { type, askResponse: "yesButtonClicked", text })
+			await vi.waitFor(() => expect(finishScan).toBeDefined())
+			provider.getCurrentTask.mockReturnValue(after)
+			expect(received(before)).toEqual([])
+			return { before, finish: async () => (finishScan(["scanned"]), await handled) }
 		}
-		expect(after.handleWebviewAskResponse).toHaveBeenCalledTimes(calls)
-		expect(after.messageQueueService.addMessage).toHaveBeenCalledTimes(calls)
+
+		it("reaches the restored copy of the same task, once the scan is done", async () => {
+			const after = makeTask("task")
+			const { before, finish } = await sendDuringSwitch(after, { text, images: ["pasted"], segments })
+			expect(received(after)).toEqual([])
+			await finish()
+			expect(received(before)).toEqual([])
+			expect(received(after)).toEqual([
+				type === "askResponse"
+					? ["messageResponse", text, ["scanned"], segments]
+					: [text, ["scanned"], segments],
+			])
+			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			{ now: "another task is open", open: true, input: { text, images: ["pasted"], segments } },
+			{ now: "no task is open", open: false, input: { text, images: [], segments } },
+			{ now: "another task is open and only an image was sent", open: true, input: { images: ["pasted"] } },
+		])("goes back to the chat box when $now", async ({ open, input }) => {
+			const after = open ? makeTask("other") : undefined
+			const { before, finish } = await sendDuringSwitch(after, input)
+			await finish()
+			expect(received(before)).toEqual([])
+			expect(after ? received(after) : []).toEqual([])
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+				type: "invoke",
+				invoke: "setChatBoxMessage",
+				segments: expect.anything(),
+				...input,
+			})
+		})
+
+		it("gives nothing back for a button without text", async () => {
+			const { finish } = await sendDuringSwitch(makeTask("other"), {
+				askResponse: "yesButtonClicked",
+				images: [],
+			})
+			await finish()
+			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+		})
 	})
 
 	it("keeps the original text and images when it forwards", async () => {

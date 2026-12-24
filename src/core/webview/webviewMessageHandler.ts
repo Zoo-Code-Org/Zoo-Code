@@ -277,6 +277,15 @@ export const webviewMessageHandler = async (
 		const openTask = provider.getCurrentTask()
 		return { text, images: resolved.images, task: openTask?.taskId === currentTask?.taskId ? openTask : undefined }
 	}
+	/** Resolves chat box input for the open task. Without one to give it to, the input goes back to the chat box. */
+	const resolveForOpenTask = async (segments: MentionSegment[]) => {
+		const { text, images } = message
+		const resolved = await resolveIncomingImages({ text, images, segments })
+		if (!resolved.task && (text || images?.length)) {
+			await provider.postMessageToWebview({ type: "invoke", invoke: "setChatBoxMessage", text, images, segments })
+		}
+		return resolved
+	}
 	// Fails closed: segments that are missing or do not match the text are all generated.
 	const segmentsOf = (message: { text?: string; segments?: unknown }) =>
 		normalizeSegments(message.text ?? "", message.segments)
@@ -789,11 +798,7 @@ export const webviewMessageHandler = async (
 		case "askResponse":
 			{
 				const segments = segmentsOf(message)
-				const resolved = await resolveIncomingImages({
-					text: message.text,
-					images: message.images,
-					segments,
-				})
+				const resolved = await resolveForOpenTask(segments)
 				resolved.task?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
 			}
 			break
@@ -4371,7 +4376,7 @@ export const webviewMessageHandler = async (
 
 		case "queueMessage": {
 			const segments = segmentsOf(message)
-			const resolved = await resolveIncomingImages({ text: message.text, images: message.images, segments })
+			const resolved = await resolveForOpenTask(segments)
 			resolved.task?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
 			break
 		}

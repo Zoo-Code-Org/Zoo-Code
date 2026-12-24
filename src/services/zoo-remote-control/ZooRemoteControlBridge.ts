@@ -3,6 +3,7 @@ import * as vscode from "vscode"
 import {
 	chunkRemoteEvents,
 	executeRemoteCommand,
+	RemoteCommandQueue,
 	type ZooRemoteHandledCommands,
 	generateZooRemoteInstanceId,
 	isZooRemoteControlEligible,
@@ -42,9 +43,6 @@ import { toRemoteHostTask } from "./remoteHostTask"
 
 const PRESENCE_INTERVAL_MS = 15_000
 const COMMAND_POLL_INTERVAL_MS = 2_000
-/** Commands that stop something wait for the ones before them only this long, so a slow one cannot hold them up. */
-const STOP_COMMANDS: ReadonlySet<string> = new Set(["terminal_operation", "cancel_task", "end_remote_session"])
-const STOP_COMMAND_MAX_WAIT_MS = 1_000
 const EVENT_FLUSH_INTERVAL_MS = 100
 const PARTIAL_EVENT_MIN_INTERVAL_MS = 75
 const EVENT_BATCH_MAX_CHARS = 1_500_000
@@ -104,11 +102,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** Serializes eligibility sync so activate and deactivate cannot overlap. */
 	private syncChain: Promise<void> = Promise.resolve()
 	private commandPollInFlight = false
-	/** Settles once every command received so far has run; the next one waits for it. */
-	private commandsDone: Promise<unknown> = Promise.resolve()
-	/** This session's commands that wait their turn. The server can deliver them again meanwhile, as it can those that run. */
-	private waitingCommandIds = new Set<string>()
-	private readonly runningCommandIds = new Set<string>()
+	/** Polling goes on while commands wait and run, so a later Stop or Abort still gets through. */
+	private readonly commandQueue = new RemoteCommandQueue((message) => this.log(message))
 	/** Commands already carried out, kept for the window's lifetime: the server can deliver one again in a later session. */
 	private readonly handledCommands: ZooRemoteHandledCommands = new Map()
 	/** One upload at a time: a snapshot replaces the task's stored messages, so events must not overtake it. */
@@ -261,8 +256,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** Nothing the ended session left unfinished may act on, refuse or hold up one the user starts meanwhile. */
 	private endLifecycle(): void {
 		this.lifecycleEpoch += 1
-		this.commandsDone = Promise.resolve()
-		this.waitingCommandIds = new Set()
+		this.commandQueue.reset()
 	}
 
 	private clearConsent(): void {
@@ -768,42 +762,13 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					.catch(() => {})
 			}
 
-			for (const command of result.body.commands) this.enqueueCommand(command, epoch)
+			const isCurrent = () => this.isLifecycleCurrent(epoch)
+			for (const command of result.body.commands) {
+				this.commandQueue.enqueue(command, isCurrent, () => this.executeCommand(command, epoch))
+			}
 		} finally {
 			this.commandPollInFlight = false
 		}
-	}
-
-	/** Runs commands in the order they arrive. Polling goes on meanwhile, so a later Stop or Abort still gets through. */
-	private enqueueCommand(command: ZooRemoteCommand, epoch: number): void {
-		const waiting = this.waitingCommandIds
-		if (waiting.has(command.commandId) || this.runningCommandIds.has(command.commandId)) return
-		waiting.add(command.commandId)
-		const earlier = this.commandsDone
-		const run = async () => {
-			let timer: ReturnType<typeof setTimeout> | undefined
-			try {
-				await (STOP_COMMANDS.has(command.type)
-					? Promise.race([
-							earlier,
-							new Promise((resolve) => (timer = setTimeout(resolve, STOP_COMMAND_MAX_WAIT_MS))),
-						])
-					: earlier)
-				waiting.delete(command.commandId)
-				if (!this.isLifecycleCurrent(epoch)) return
-				this.runningCommandIds.add(command.commandId)
-				try {
-					await this.executeCommand(command, epoch)
-				} finally {
-					this.runningCommandIds.delete(command.commandId)
-				}
-			} catch (error) {
-				this.log(`[ZooRemoteControl] command ${command.type} failed: ${error}`)
-			} finally {
-				clearTimeout(timer)
-			}
-		}
-		this.commandsDone = Promise.all([earlier, run()])
 	}
 
 	private async executeCommand(command: ZooRemoteCommand, epoch: number): Promise<void> {
