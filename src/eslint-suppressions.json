@@ -196,7 +196,7 @@
 	},
 	"api/providers/bedrock.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 30
+			"count": 28
 		}
 	},
 	"api/providers/deepseek.ts": {

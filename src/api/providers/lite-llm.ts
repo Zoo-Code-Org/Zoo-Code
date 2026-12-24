@@ -1,3 +1,4 @@
+import { usesLiteLlmPromptCache } from "./utils/prompt-cache"
 import OpenAI from "openai"
 import { Anthropic } from "@anthropic-ai/sdk" // Keep for type usage only
 
@@ -166,7 +167,7 @@ export class LiteLLMHandler extends RouterProvider implements SingleCompletionHa
 		let systemMessage: OpenAI.Chat.ChatCompletionMessageParam
 		let enhancedMessages: OpenAI.Chat.ChatCompletionMessageParam[]
 
-		if (this.options.litellmUsePromptCache && info.supportsPromptCache && !info.requiresResponsesApi) {
+		if (usesLiteLlmPromptCache(info, this.options.litellmUsePromptCache)) {
 			// Create system message with cache control in the proper format
 			systemMessage = {
 				role: "system",

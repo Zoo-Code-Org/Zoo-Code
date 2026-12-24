@@ -64,7 +64,7 @@ vi.mock("../../mentions/processUserContentMentions", () => ({
 }))
 
 vi.mock("../../environment/getEnvironmentDetails", () => ({
-	getEnvironmentDetails: vi.fn().mockResolvedValue(""),
+	getEnvironmentDetails: vi.fn().mockResolvedValue([]),
 }))
 
 // Blanket auto-deny (`alwaysDenyUnapprovedCommands`) at the Task level: a
