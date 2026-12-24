@@ -9,7 +9,7 @@ import { ExecuteCommandOptions } from "../ExecuteCommandTool"
 import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../../integrations/terminal/Terminal"
 import { ExecaTerminal } from "../../../integrations/terminal/ExecaTerminal"
-import type { RooTerminalCallbacks } from "../../../integrations/terminal/types"
+import type { RooTerminalCallbacks, RooTerminalProcess } from "../../../integrations/terminal/types"
 const filesystemMocks = vitest.hoisted(() => ({
 	access: vitest.fn(),
 	stat: vitest.fn(),
@@ -17,6 +17,16 @@ const filesystemMocks = vitest.hoisted(() => ({
 
 // ExecuteCommandTool uses the default import; this suite configures named imports.
 vitest.mock("fs/promises", () => ({ ...filesystemMocks, default: filesystemMocks }))
+
+// The onNoShellIntegration path captures telemetry before it records the error;
+// the instance is uninitialized in unit tests, so stub the module for this suite.
+vitest.mock("@roo-code/telemetry", () => ({
+	TelemetryService: {
+		instance: {
+			captureShellIntegrationError: vitest.fn(),
+		},
+	},
+}))
 
 // Mock TerminalRegistry to control terminal creation
 vitest.mock("../../../integrations/terminal/TerminalRegistry")
@@ -591,6 +601,96 @@ describe("executeCommand", () => {
 
 			// Verify the terminal's getCurrentWorkingDirectory was called
 			expect(mockTerminalInstance.getCurrentWorkingDirectory).toHaveBeenCalled()
+		})
+	})
+
+	describe("command handoff signal", () => {
+		it("treats the command as submitted when the handoff signal fired before a stale no_shell_integration report", async () => {
+			// Backend double for a handoff-then-error trace: the command text
+			// reached the shell (the handoff signal fired), then the backend
+			// reports no_shell_integration with a lagging commandSubmitted=false.
+			// The tool must OR the handoff state into the error it throws, so the
+			// execa fallback retry never re-runs a command that already reached a
+			// shell.
+			const handedProcess = Object.assign(Promise.resolve(), {
+				continue: vitest.fn(),
+				abort: vitest.fn(),
+			}) as unknown as RooTerminalProcess
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				callbacks.onCommandHandedOff?.(handedProcess)
+				void callbacks.onNoShellIntegration?.(
+					{ message: "stream did not start", commandSubmitted: false },
+					handedProcess,
+				)
+				return handedProcess
+			})
+
+			const options: ExecuteCommandOptions = {
+				executionId: "test-123",
+				toolCallId: "test-tool-call-id",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			}
+
+			await expect(executeCommandInTerminal(mockTask, options)).rejects.toMatchObject({
+				commandSubmitted: true,
+			})
+		})
+
+		it("preserves a reported commandSubmitted=false when no handoff signal fired", async () => {
+			// Backend double for a no-handoff trace: no onCommandHandedOff call, and
+			// the backend reports the command as unsubmitted. The error must preserve
+			// false so the execa fallback retry stays allowed — a classification that
+			// always submitted would block that fallback.
+			const unsubmittedProcess = Object.assign(Promise.resolve(), {
+				continue: vitest.fn(),
+				abort: vitest.fn(),
+			}) as unknown as RooTerminalProcess
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				void callbacks.onNoShellIntegration?.(
+					{ message: "stream did not start", commandSubmitted: false },
+					unsubmittedProcess,
+				)
+				return unsubmittedProcess
+			})
+
+			const options: ExecuteCommandOptions = {
+				executionId: "test-123",
+				toolCallId: "test-tool-call-id",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			}
+
+			await expect(executeCommandInTerminal(mockTask, options)).rejects.toMatchObject({
+				commandSubmitted: false,
+			})
+		})
+
+		it("preserves a reported commandSubmitted=true when no handoff signal fired", async () => {
+			// Backend double: no handoff signal, but the backend itself reports the
+			// command as submitted. The error must reflect that reported true.
+			const submittedProcess = Object.assign(Promise.resolve(), {
+				continue: vitest.fn(),
+				abort: vitest.fn(),
+			}) as unknown as RooTerminalProcess
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				void callbacks.onNoShellIntegration?.(
+					{ message: "stream did not start", commandSubmitted: true },
+					submittedProcess,
+				)
+				return submittedProcess
+			})
+
+			const options: ExecuteCommandOptions = {
+				executionId: "test-123",
+				toolCallId: "test-tool-call-id",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			}
+
+			await expect(executeCommandInTerminal(mockTask, options)).rejects.toMatchObject({
+				commandSubmitted: true,
+			})
 		})
 	})
 })
