@@ -43,7 +43,7 @@ import { saveTaskMessages } from "../task-persistence"
 import { isInvalidDisplayValue } from "../config/displaySettings"
 import { importRooTaskHistory } from "../task-persistence/importRooTaskHistory"
 
-import { ClineProvider } from "./ClineProvider"
+import type { ClineProvider } from "./ClineProvider"
 import { getBedrockCatalog } from "../../api/providers/fetchers/bedrock"
 import { findOriginalContent } from "./stripOriginalContent"
 import { handleCheckpointRestoreOperation } from "./checkpointRestoreHandler"
@@ -98,6 +98,7 @@ import { searchWorkspaceFiles } from "../../services/search/file-search"
 import { fileExistsAtPath } from "../../utils/fs"
 import { playTts, setTtsEnabled, setTtsSpeed, stopTts } from "../../utils/tts"
 import { searchCommits } from "../../utils/git"
+import { queueTelemetryConsentUpdate } from "../config/telemetryConsentQueue"
 import { withCommandListLock, exportSettings, importSettingsWithFeedback } from "../config/importExport"
 import { getOpenAiModels } from "../../api/providers/openai"
 import { getVsCodeLmModels } from "../../api/providers/vscode-lm"
@@ -125,15 +126,6 @@ import { getLMStudioModels } from "../../api/providers/fetchers/lmstudio"
 
 const ALLOWED_VSCODE_SETTINGS = new Set(["terminal.integrated.inheritEnv"])
 
-// Serializes handling of "telemetrySetting" messages. Each invocation reads the previous
-// setting, awaits a persistence write, then applies the new live telemetry state -- with no
-// serialization, two rapid messages (e.g. a fast toggle) can interleave across those awaits:
-// each invocation captures its own isOptedIn in a closure, so whichever invocation's tail end
-// (TelemetryService.instance.updateTelemetryState) happens to resolve *last* wins, regardless
-// of which message the user sent last. Chaining onto this promise ensures a given invocation's
-// entire read-write-apply sequence completes before the next one starts.
-let telemetrySettingQueue: Promise<void> = Promise.resolve()
-
 import { MarketplaceManager, MarketplaceItemType } from "../../services/marketplace"
 import { setPendingTodoList } from "../tools/UpdateTodoListTool"
 import {
@@ -158,6 +150,11 @@ const handlerFor = (apiConfiguration: ProviderSettings, provider: RouterName): A
 				zooSessionToken: undefined,
 			}),
 	})
+
+async function broadcastTelemetryState(origin?: ClineProvider): Promise<void> {
+	const { ClineProvider } = await import("./ClineProvider")
+	await ClineProvider.broadcastTelemetryState(origin)
+}
 
 export const webviewMessageHandler = async (
 	provider: ClineProvider,
@@ -706,39 +703,22 @@ export const webviewMessageHandler = async (
 					),
 				)
 
-			// Telemetry is on by disclosed default: "unset" (no choice made yet) leaves that
-			// default in effect, same as "enabled". Only an explicit "disabled" opts out.
-			// vscode.env.isTelemetryEnabled is ANDed in (matching extension.ts's
-			// onDidChangeTelemetryEnabled listener) so a webview reload can't re-enable
-			// telemetry while VS Code's global toggle is off.
-			//
-			// Read the setting synchronously via getGlobalState (same as the "telemetrySetting"
-			// handler below) rather than awaiting provider.getStateToPostToWebview() -- that
-			// async gap let this continuation resolve after a concurrent "telemetrySetting"
-			// message's queued update and clobber it with a stale value, the same interleaving
-			// class of bug telemetrySettingQueue exists to prevent. Routing through the queue
-			// here too means webviewDidLaunch can't race a concurrent telemetrySetting message
-			// either.
-			telemetrySettingQueue = telemetrySettingQueue
-				.catch(() => undefined)
-				.then(async () => {
-					if (!TelemetryService.hasInstance()) {
-						return
-					}
-
-					const telemetrySetting = getGlobalState("telemetrySetting") || "unset"
+			// Read the current setting inside the consent queue.
+			await queueTelemetryConsentUpdate(() => {
+				if (TelemetryService.hasInstance()) {
 					TelemetryService.instance.updateTelemetryState(
-						isTelemetryOptedIn(telemetrySetting) && vscode.env.isTelemetryEnabled,
+						isTelemetryOptedIn(getGlobalState("telemetrySetting")) && vscode.env.isTelemetryEnabled,
 					)
-				})
-
-			await telemetrySettingQueue.catch((error) =>
+				}
+			}).catch((error) =>
 				provider.log(
 					`Error initializing telemetry state on launch: ${error instanceof Error ? error.message : String(error)}`,
 				),
 			)
 
+			// Join broadcasts before refreshing consent that changed during launch.
 			provider.isViewLaunched = true
+			await provider.postStateToWebviewWithoutClineMessages()
 			break
 		case "webviewHeartbeat":
 			// Confirm renderer liveness and advance the watchdog recovery health window.
@@ -1420,6 +1400,7 @@ export const webviewMessageHandler = async (
 				providerSettingsManager: provider.providerSettingsManager,
 				contextProxy: provider.contextProxy,
 				customModesManager: provider.customModesManager,
+				onTelemetryChanged: () => broadcastTelemetryState(),
 				provider: provider,
 			})
 
@@ -3334,46 +3315,35 @@ export const webviewMessageHandler = async (
 			}
 			break
 		case "telemetrySetting": {
-			// Chain onto the shared queue so a concurrent "telemetrySetting" message (e.g. a
-			// rapid toggle) can't interleave its read-write-apply sequence with this one -- see
-			// the telemetrySettingQueue comment above for why that matters. Swallow a prior
-			// link's rejection before chaining (rather than letting .then() propagate it) so one
-			// failed update can't permanently poison every subsequent telemetrySetting message
-			// for the rest of the session.
-			const thisUpdate = telemetrySettingQueue
-				.catch(() => undefined)
-				.then(async () => {
-					const telemetrySetting = message.text as TelemetrySetting
-					const previousSetting = getGlobalState("telemetrySetting") || "unset"
-					const isOptedIn = isTelemetryOptedIn(telemetrySetting)
-					const wasPreviouslyOptedIn = isTelemetryOptedIn(previousSetting)
+			await queueTelemetryConsentUpdate(async () => {
+				const telemetrySetting = message.text as TelemetrySetting
+				const previousSetting = getGlobalState("telemetrySetting") || "unset"
+				const isOptedIn = isTelemetryOptedIn(telemetrySetting)
+				const wasPreviouslyOptedIn = isTelemetryOptedIn(previousSetting)
 
-					// If turning telemetry OFF, fire event BEFORE disabling
-					if (wasPreviouslyOptedIn && !isOptedIn && TelemetryService.hasInstance()) {
-						TelemetryService.instance.captureTelemetrySettingsChanged(previousSetting, telemetrySetting)
-					}
+				// If turning telemetry OFF, fire event BEFORE disabling
+				if (wasPreviouslyOptedIn && !isOptedIn && TelemetryService.hasInstance()) {
+					TelemetryService.instance.captureTelemetrySettingsChanged(previousSetting, telemetrySetting)
+				}
 
-					// Update the telemetry state. vscode.env.isTelemetryEnabled is ANDed in
-					// (matching extension.ts's onDidChangeTelemetryEnabled listener) so this can't
-					// re-enable telemetry while VS Code's global toggle is off -- the
-					// captureTelemetrySettingsChanged calls above/below still track the user's
-					// stored preference transition on its own, independent of that live toggle.
-					await updateGlobalState("telemetrySetting", telemetrySetting)
+				// Update the telemetry state. vscode.env.isTelemetryEnabled is ANDed in
+				// (matching extension.ts's onDidChangeTelemetryEnabled listener) so this can't
+				// re-enable telemetry while VS Code's global toggle is off -- the
+				// captureTelemetrySettingsChanged calls above/below still track the user's
+				// stored preference transition on its own, independent of that live toggle.
+				await updateGlobalState("telemetrySetting", telemetrySetting)
 
-					if (TelemetryService.hasInstance()) {
-						TelemetryService.instance.updateTelemetryState(isOptedIn && vscode.env.isTelemetryEnabled)
-					}
+				if (TelemetryService.hasInstance()) {
+					TelemetryService.instance.updateTelemetryState(isOptedIn && vscode.env.isTelemetryEnabled)
+				}
 
-					// If turning telemetry ON, fire event AFTER enabling
-					if (!wasPreviouslyOptedIn && isOptedIn && TelemetryService.hasInstance()) {
-						TelemetryService.instance.captureTelemetrySettingsChanged(previousSetting, telemetrySetting)
-					}
+				// If turning telemetry ON, fire event AFTER enabling
+				if (!wasPreviouslyOptedIn && isOptedIn && TelemetryService.hasInstance()) {
+					TelemetryService.instance.captureTelemetrySettingsChanged(previousSetting, telemetrySetting)
+				}
 
-					await provider.postStateToWebview()
-				})
-			telemetrySettingQueue = thisUpdate
-
-			await thisUpdate
+				await Promise.all([provider.postStateToWebview(), broadcastTelemetryState(provider)])
+			})
 			break
 		}
 		case "debugSetting": {

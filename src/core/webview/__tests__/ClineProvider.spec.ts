@@ -3397,6 +3397,39 @@ describe("ClineProvider", () => {
 		expect(scriptSrcMatch![0]).toContain("'wasm-unsafe-eval'")
 	})
 
+	test("broadcasts consent with provider configuration to launched webviews other than the origin", async () => {
+		const active = vi.spyOn(ClineProvider, "getAllInstances").mockReturnValue([provider])
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		try {
+			const apiConfiguration = { apiProvider: providerIdentifiers.anthropic, apiKey: "test-key" }
+			await provider.contextProxy.setProviderSettings(apiConfiguration)
+			await provider.contextProxy.setValue("telemetrySetting", "disabled")
+			await ClineProvider.broadcastTelemetryState()
+			expect(post).not.toHaveBeenCalled()
+
+			provider.isViewLaunched = true
+			await ClineProvider.broadcastTelemetryState(provider)
+			expect(post).not.toHaveBeenCalled()
+
+			await ClineProvider.broadcastTelemetryState()
+			expect(post).toHaveBeenCalledExactlyOnceWith({
+				type: "state",
+				state: expect.objectContaining({
+					apiConfiguration: expect.objectContaining(apiConfiguration),
+					telemetrySetting: "disabled",
+					vscodeTelemetryEnabled: vscode.env.isTelemetryEnabled,
+				}),
+			})
+
+			const [message] = post.mock.calls[0]
+			expect(message.state).not.toHaveProperty("clineMessages")
+			expect(message.state).not.toHaveProperty("taskHistory")
+		} finally {
+			post.mockRestore()
+			active.mockRestore()
+		}
+	})
+
 	test("postMessageToWebview sends message to webview", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 
@@ -5707,7 +5740,7 @@ describe("ClineProvider", () => {
 			await expect(provider["getModeConfigId"]("architect")).resolves.toBeUndefined()
 		})
 
-		it("drops local choices and re-reads the mapping when state is reset", async () => {
+		it("turns off telemetry before task shutdown and refreshes profiles during reset", async () => {
 			const { t } = await import("../../../i18n")
 			vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(t("common:answers.yes") as never)
 			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
@@ -5720,7 +5753,20 @@ describe("ClineProvider", () => {
 			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
 			await provider["setModeConfig"]("code", "removed-profile-id")
 
+			const telemetry = TelemetryService.instance
+			const updateTelemetryState = vi.spyOn(telemetry, "updateTelemetryState")
+			telemetry.updateTelemetryState(true)
+			updateTelemetryState.mockClear()
+			const shutdown = vi.spyOn(provider, "removeClineFromStack").mockImplementation(async () => {
+				expect(updateTelemetryState).toHaveBeenLastCalledWith(false)
+				return undefined
+			})
+
 			await provider.resetState()
+
+			expect(shutdown).toHaveBeenCalledOnce()
+			shutdown.mockRestore()
+			updateTelemetryState.mockRestore()
 
 			await expect(provider["getModeConfigId"]("code")).resolves.toBe("reset-id")
 		})

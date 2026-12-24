@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -25,13 +25,16 @@ import {
 	formatBlockingMutants,
 	formatPrComment,
 	formatSummary,
+	LaunchError,
 	mutantCounts,
 	parseChangedLines,
 	parseNameStatus,
 	parseVitestTestFiles,
 	preferDirectTestFiles,
+	resolveStrykerLauncher,
 	resolveStrykerTempDir,
 	resolveVitestBinary,
+	resolveVitestLauncher,
 	shouldUseVitestRelated,
 	packageForPath,
 	runManifest,
@@ -434,6 +437,78 @@ describe("related-test discovery", () => {
 		}
 	})
 
+	it("resolves the Stryker package bin entry before the .bin shim", () => {
+		const repo = fs.mkdtempSync(path.join(os.tmpdir(), "stryker-launcher-"))
+
+		try {
+			assert.equal(resolveStrykerLauncher(repo).command, path.join(repo, "node_modules/.bin/stryker"))
+
+			const binEntry = path.join(repo, "node_modules/@stryker-mutator/core/bin/stryker.js")
+			fs.mkdirSync(path.dirname(binEntry), { recursive: true })
+			fs.writeFileSync(binEntry, "")
+			fs.writeFileSync(
+				path.join(repo, "node_modules/@stryker-mutator/core/package.json"),
+				JSON.stringify({ bin: { stryker: "./bin/stryker.js" } }),
+			)
+			const launcher = resolveStrykerLauncher(repo)
+			assert.equal(launcher.command, process.execPath)
+			assert.deepEqual(launcher.args, [binEntry])
+		} finally {
+			fs.rmSync(repo, { recursive: true, force: true })
+		}
+	})
+
+	it("resolves the Vitest package bin entry from the run root", () => {
+		const repo = fs.mkdtempSync(path.join(os.tmpdir(), "stryker-vitest-launcher-"))
+		const packageEntry = { id: "core", root: "packages/core", vitestConfig: "vitest.unit.config.ts" }
+
+		try {
+			const entry = path.join(repo, "packages/core/node_modules/vitest/vitest.mjs")
+			fs.mkdirSync(path.dirname(entry), { recursive: true })
+			fs.writeFileSync(entry, "")
+			fs.writeFileSync(
+				path.join(repo, "packages/core/node_modules/vitest/package.json"),
+				JSON.stringify({ bin: { vitest: "./vitest.mjs" } }),
+			)
+			const launcher = resolveVitestLauncher(repo, packageEntry)
+			assert.equal(launcher.command, process.execPath)
+			assert.deepEqual(launcher.args, [entry])
+		} finally {
+			fs.rmSync(repo, { recursive: true, force: true })
+		}
+	})
+
+	it("pins the runtime spawn semantics the launch check relies on", () => {
+		const result = spawnSync(path.join(os.tmpdir(), "no-such-binary-2715"), [], { encoding: "utf8" })
+		assert.equal(result.error?.code, "ENOENT")
+		assert.equal(result.status, null)
+		assert.ok(!result.pid)
+	})
+
+	it("resolves a string-form bin field and falls back when the entry file is missing", () => {
+		const repo = fs.mkdtempSync(path.join(os.tmpdir(), "stryker-launcher-stringbin-"))
+
+		try {
+			const entry = path.join(repo, "node_modules/@stryker-mutator/core/cli.js")
+			fs.mkdirSync(path.dirname(entry), { recursive: true })
+			fs.writeFileSync(entry, "")
+			fs.writeFileSync(
+				path.join(repo, "node_modules/@stryker-mutator/core/package.json"),
+				JSON.stringify({ bin: "./cli.js" }),
+			)
+			let launcher = resolveStrykerLauncher(repo)
+			assert.equal(launcher.command, process.execPath)
+			assert.deepEqual(launcher.args, [entry])
+
+			fs.rmSync(entry)
+			launcher = resolveStrykerLauncher(repo)
+			assert.equal(launcher.command, path.join(repo, "node_modules/.bin/stryker"))
+			assert.deepEqual(launcher.args, [])
+		} finally {
+			fs.rmSync(repo, { recursive: true, force: true })
+		}
+	})
+
 	it("reports a Vitest launch error when no binary exists", () => {
 		const repo = fs.mkdtempSync(path.join(os.tmpdir(), "stryker-vitest-"))
 		const reportDirectory = path.join(repo, "reports")
@@ -794,29 +869,257 @@ describe("failure output", () => {
 		)
 	})
 
-	it("reports a Stryker preflight launch error when the binary is missing", () => {
+	it("throws LaunchError when the Stryker launcher cannot start", () => {
 		const repo = fs.mkdtempSync(path.join(os.tmpdir(), "stryker-launch-"))
 		const reportRoot = path.join(repo, "reports")
 
 		try {
 			fs.mkdirSync(path.join(repo, "packages/core"), { recursive: true })
-			assert.doesNotThrow(() =>
-				runManifest(
-					repo,
-					{
-						packages: [
-							{
-								id: "core",
-								root: "packages/core",
-								vitestConfig: "vitest.unit.config.ts",
-								selectors: ["src/value.ts:1-1"],
-								changedExecutableLines: 1,
-							},
-						],
-					},
-					reportRoot,
-				),
+			assert.throws(
+				() =>
+					runManifest(
+						repo,
+						{
+							packages: [
+								{
+									id: "core",
+									root: "packages/core",
+									vitestConfig: "vitest.unit.config.ts",
+									selectors: ["src/value.ts:1-1"],
+									changedExecutableLines: 1,
+								},
+							],
+						},
+						reportRoot,
+					),
+				(error) =>
+					error instanceof LaunchError && /core Stryker preflight could not start:/.test(error.message),
 			)
+		} finally {
+			fs.rmSync(repo, { recursive: true, force: true })
+		}
+	})
+
+	it("launches Stryker via the package bin entry when the .bin shim is not executable", () => {
+		const repo = fs.mkdtempSync(path.join(os.tmpdir(), "stryker-launch-bin-"))
+		const reportRoot = path.join(repo, "reports")
+
+		try {
+			fs.mkdirSync(path.join(repo, "packages/core"), { recursive: true })
+			fs.mkdirSync(path.join(repo, "node_modules/@stryker-mutator/core/bin"), { recursive: true })
+			fs.mkdirSync(path.join(repo, "node_modules/.bin"), { recursive: true })
+			fs.writeFileSync(
+				path.join(repo, "node_modules/@stryker-mutator/core/package.json"),
+				JSON.stringify({
+					name: "@stryker-mutator/core",
+					version: "10.0.0",
+					bin: { stryker: "./bin/stryker.js" },
+				}),
+			)
+			fs.writeFileSync(
+				path.join(repo, "node_modules/@stryker-mutator/core/bin/stryker.js"),
+				'process.stdout.write("Instrumented 1 source file(s) with 1 mutant(s)\\n")\n',
+			)
+			// The non-executable shim reproduces the Windows spawn failure class
+			// (CreateProcess cannot execute it) as EACCES on Linux.
+			fs.writeFileSync(path.join(repo, "node_modules/.bin/stryker"), "#!/bin/sh\nexit 0\n", { mode: 0o644 })
+
+			const row = runManifest(
+				repo,
+				{
+					packages: [
+						{
+							id: "core",
+							root: "packages/core",
+							vitestConfig: "vitest.unit.config.ts",
+							selectors: ["src/value.ts:1-1"],
+							changedExecutableLines: 1,
+						},
+					],
+				},
+				reportRoot,
+				{
+					readMutationReport: () => ({
+						files: {
+							"src/value.ts": {
+								mutants: [
+									{
+										status: "Killed",
+										mutatorName: "BooleanLiteral",
+										replacement: "false",
+										location: { start: { line: 1 } },
+									},
+								],
+							},
+						},
+					}),
+				},
+			)[0]
+
+			assert.equal(row.result, "Passed")
+		} finally {
+			fs.rmSync(repo, { recursive: true, force: true })
+		}
+	})
+
+	it("runs related-test discovery and Stryker through resolved package bin entries", () => {
+		const repo = fs.mkdtempSync(path.join(os.tmpdir(), "stryker-launch-discovered-"))
+		const reportRoot = path.join(repo, "reports")
+
+		try {
+			fs.mkdirSync(path.join(repo, "packages/core"), { recursive: true })
+			const strykerEntry = path.join(repo, "node_modules/@stryker-mutator/core/bin/stryker.js")
+			fs.mkdirSync(path.dirname(strykerEntry), { recursive: true })
+			fs.writeFileSync(
+				path.join(repo, "node_modules/@stryker-mutator/core/package.json"),
+				JSON.stringify({
+					name: "@stryker-mutator/core",
+					version: "10.0.0",
+					bin: { stryker: "./bin/stryker.js" },
+				}),
+			)
+			fs.writeFileSync(
+				strykerEntry,
+				'process.stdout.write("Instrumented 1 source file(s) with 1 mutant(s)\\n")\n',
+			)
+			const vitestEntry = path.join(repo, "packages/core/node_modules/vitest/vitest.mjs")
+			fs.mkdirSync(path.dirname(vitestEntry), { recursive: true })
+			fs.writeFileSync(
+				path.join(repo, "packages/core/node_modules/vitest/package.json"),
+				JSON.stringify({ name: "vitest", bin: { vitest: "./vitest.mjs" } }),
+			)
+			fs.writeFileSync(
+				vitestEntry,
+				[
+					'import fs from "node:fs"',
+					'import path from "node:path"',
+					'const prefix = "--outputFile="',
+					"const output = process.argv.find((argument) => argument.startsWith(prefix))?.slice(prefix.length)",
+					"fs.writeFileSync(",
+					"	output,",
+					'	JSON.stringify({ testResults: [{ name: path.join(process.cwd(), "src/value.test.ts") }] }),',
+					")",
+				].join("\n"),
+			)
+			// Non-executable shim decoys: the resolved entries must be used.
+			fs.mkdirSync(path.join(repo, "node_modules/.bin"), { recursive: true })
+			fs.writeFileSync(path.join(repo, "node_modules/.bin/stryker"), "#!/bin/sh\nexit 0\n", { mode: 0o644 })
+			fs.mkdirSync(path.join(repo, "packages/core/node_modules/.bin"), { recursive: true })
+			fs.writeFileSync(path.join(repo, "packages/core/node_modules/.bin/vitest"), "#!/bin/sh\nexit 0\n", {
+				mode: 0o644,
+			})
+
+			const row = runManifest(
+				repo,
+				{
+					packages: [
+						{
+							id: "core",
+							root: "packages/core",
+							vitestConfig: "vitest.unit.config.ts",
+							selectors: ["src/value.ts:1-1"],
+							changedExecutableLines: 1,
+							discoverRelatedTests: true,
+						},
+					],
+				},
+				reportRoot,
+				{
+					readMutationReport: () => ({
+						files: {
+							"src/value.ts": {
+								mutants: [
+									{
+										status: "Killed",
+										mutatorName: "BooleanLiteral",
+										replacement: "false",
+										location: { start: { line: 1 } },
+									},
+								],
+							},
+						},
+					}),
+				},
+			)[0]
+
+			assert.deepEqual(row.testFiles, ["src/value.test.ts"])
+			assert.equal(row.result, "Passed")
+		} finally {
+			fs.rmSync(repo, { recursive: true, force: true })
+		}
+	})
+
+	it("throws LaunchError when related-test discovery cannot start", () => {
+		const repo = fs.mkdtempSync(path.join(os.tmpdir(), "stryker-launch-discovery-"))
+		const reportRoot = path.join(repo, "reports")
+
+		try {
+			fs.mkdirSync(path.join(repo, "packages/core"), { recursive: true })
+			assert.throws(
+				() =>
+					runManifest(
+						repo,
+						{
+							packages: [
+								{
+									id: "core",
+									root: "packages/core",
+									vitestConfig: "vitest.unit.config.ts",
+									selectors: ["src/value.ts:1-1"],
+									changedExecutableLines: 1,
+									discoverRelatedTests: true,
+								},
+							],
+						},
+						reportRoot,
+					),
+				(error) =>
+					error instanceof LaunchError && /core related-test discovery could not start:/.test(error.message),
+			)
+		} finally {
+			fs.rmSync(repo, { recursive: true, force: true })
+		}
+	})
+
+	it("keeps a started-but-buffer-exceeded Stryker run advisory", () => {
+		const repo = fs.mkdtempSync(path.join(os.tmpdir(), "stryker-launch-bigout-"))
+		const reportRoot = path.join(repo, "reports")
+
+		try {
+			fs.mkdirSync(path.join(repo, "packages/core"), { recursive: true })
+			fs.mkdirSync(path.join(repo, "node_modules/@stryker-mutator/core/bin"), { recursive: true })
+			fs.writeFileSync(
+				path.join(repo, "node_modules/@stryker-mutator/core/package.json"),
+				JSON.stringify({
+					name: "@stryker-mutator/core",
+					version: "10.0.0",
+					bin: { stryker: "./bin/stryker.js" },
+				}),
+			)
+			fs.writeFileSync(
+				path.join(repo, "node_modules/@stryker-mutator/core/bin/stryker.js"),
+				'process.stdout.write("x".repeat(51 * 1024 * 1024))\n',
+			)
+
+			const row = runManifest(
+				repo,
+				{
+					packages: [
+						{
+							id: "core",
+							root: "packages/core",
+							vitestConfig: "vitest.unit.config.ts",
+							selectors: ["src/value.ts:1-1"],
+							changedExecutableLines: 1,
+						},
+					],
+				},
+				reportRoot,
+			)[0]
+
+			// The child started (a real pid), so exceeding maxBuffer is a failed
+			// run, not a launch failure: advisory row, no LaunchError.
+			assert.equal(row.result, "Advisory incomplete")
 		} finally {
 			fs.rmSync(repo, { recursive: true, force: true })
 		}
