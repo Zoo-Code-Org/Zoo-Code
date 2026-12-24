@@ -90,7 +90,7 @@ describe("Task.ask shadow writes", () => {
 	it("settles the blocking ask when posting its row fails", async () => {
 		const task = buildTask(async () => ({}))
 		vi.mocked(task["addToClineMessages"]).mockImplementationOnce(async () => {
-			expect(task.runState.ask).toEqual({ tag: "other", askTs: task["lastMessageTs"] })
+			expect(task.runState.ask).toEqual({ tag: "other", askTs: 1 })
 			throw new Error("could not post ask")
 		})
 
