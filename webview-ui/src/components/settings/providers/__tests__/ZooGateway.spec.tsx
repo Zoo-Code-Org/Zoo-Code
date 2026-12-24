@@ -12,6 +12,7 @@ vi.mock("@src/i18n/TranslationContext", () => ({
 }))
 
 const extensionStateMock = {
+	apiConfiguration: undefined as ProviderSettings | undefined,
 	zooCodeIsAuthenticated: true,
 	zooCodeUserEmail: "user@example.com",
 	zooCodeUserName: "User",
@@ -185,6 +186,10 @@ describe.each([
 	["Zoo Gateway", ZooGateway, providerIdentifiers.zooGateway, "zooGatewayModelId"],
 	["Zoo Pass", ZooPass, providerIdentifiers.zooPass, "zooPassModelId"],
 ] as const)("%s stored model", (_name, Settings, provider, modelIdKey) => {
+	afterEach(() => {
+		extensionStateMock.apiConfiguration = undefined
+	})
+
 	it.each([
 		["while the catalog loads", false],
 		["after the catalog loads", true],
@@ -193,6 +198,8 @@ describe.each([
 		const routerModels = {
 			[provider]: { "vendor/available": baseInfo, "vendor/other": baseInfo },
 		} as unknown as RouterModels
+		const apiConfiguration: ProviderSettings = { apiProvider: provider, [modelIdKey]: "vendor/unavailable" }
+		extensionStateMock.apiConfiguration = apiConfiguration
 		const queryClient = createTestQueryClient()
 		if (isLoaded) {
 			queryClient.setQueryData([RouterModelsMessageType.routerModels, provider], routerModels)
@@ -200,7 +207,7 @@ describe.each([
 
 		renderWithExtensionState(
 			<Settings
-				apiConfiguration={{ apiProvider: provider, [modelIdKey]: "vendor/unavailable" }}
+				apiConfiguration={apiConfiguration}
 				setApiConfigurationField={setApiConfigurationField}
 				routerModels={routerModels}
 				organizationAllowList={{ allowAll: true, providers: {} }}

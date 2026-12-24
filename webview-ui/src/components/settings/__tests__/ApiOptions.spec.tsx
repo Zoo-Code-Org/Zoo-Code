@@ -328,14 +328,14 @@ const switchToZooProvider = async ({
 	modelIdKey,
 	savedModelId,
 	modelIds,
-	laterModelIds,
+	laterCatalog,
 	fromWelcomeView,
 }: {
 	provider: typeof providerIdentifiers.zooGateway | typeof providerIdentifiers.zooPass
 	modelIdKey: "zooGatewayModelId" | "zooPassModelId"
 	savedModelId?: string
 	modelIds: string[]
-	laterModelIds?: string[]
+	laterCatalog?: { modelIdBefore: string; modelIds: string[] }
 	fromWelcomeView?: boolean
 }) => {
 	const saved: ProviderSettings = { apiProvider: providerIdentifiers.anthropic, [modelIdKey]: savedModelId }
@@ -376,10 +376,11 @@ const switchToZooProvider = async ({
 			target: { value: provider },
 		})
 
-		if (laterModelIds) {
-			setCatalog(laterModelIds)
+		if (laterCatalog) {
+			expect(screen.getByTestId("draft-model").textContent).toBe(laterCatalog.modelIdBefore)
+			setCatalog(laterCatalog.modelIds)
 			// The picker lists the new models only after the settings screen receives the catalog.
-			expect(await screen.findAllByText(laterModelIds[0])).not.toHaveLength(0)
+			expect(await screen.findAllByText(laterCatalog.modelIds[0])).not.toHaveLength(0)
 		}
 	})
 }
@@ -510,15 +511,22 @@ describe("ApiOptions", () => {
 		})
 
 		it.each([
-			["replaces an unsaved default", undefined, "vendor/available"],
-			["keeps a saved default", defaultModelId, defaultModelId],
-		])("%s when the catalog loads after a provider switch", async (_case, savedModelId, expected) => {
+			["replaces an unsaved default when the catalog loads", undefined, [], defaultModelId, "vendor/available"],
+			["keeps a saved default when the catalog loads", defaultModelId, [], defaultModelId, defaultModelId],
+			[
+				"replaces an unsaved suggestion when the catalog changes",
+				undefined,
+				["vendor/first"],
+				"vendor/first",
+				"vendor/available",
+			],
+		])("%s after a provider switch", async (_case, savedModelId, modelIds, modelIdBefore, expected) => {
 			await switchToZooProvider({
 				provider,
 				modelIdKey,
 				savedModelId,
-				modelIds: [],
-				laterModelIds: ["vendor/available"],
+				modelIds,
+				laterCatalog: { modelIdBefore, modelIds: ["vendor/available"] },
 			})
 
 			expect(screen.getByTestId("draft-model").textContent).toBe(expected)

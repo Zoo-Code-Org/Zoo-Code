@@ -153,6 +153,19 @@ describe("useSelectedModel", () => {
 			expect(result.current.info).toBeUndefined()
 		})
 
+		it("has no model information for an unlisted ID that is also an object property", () => {
+			mockUseRouterModels.mockReturnValue(
+				createRouterModelsResult({ [provider]: { "vendor/available": configuredModelInfo } }),
+			)
+
+			const { result } = renderHook(() => useSelectedModel({ apiProvider: provider, [modelIdKey]: "toString" }), {
+				wrapper: createWrapper(),
+			})
+
+			expect(result.current.id).toBe("toString")
+			expect(result.current.info).toBeUndefined()
+		})
+
 		it.each([undefined, ""])("uses the provider default when the model setting is %j", (modelId) => {
 			const otherProviderInfo: ModelInfo = { contextWindow: 2, supportsPromptCache: true }
 			mockUseRouterModels.mockReturnValue(

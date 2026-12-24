@@ -104,16 +104,12 @@ const ZooProviderSettings = ({
 			return
 		}
 
-		const runtimeDefault =
-			provider === providerIdentifiers.zooGateway ? zooGatewayDefaultModelId : zooPassDefaultModelId
-		// A provider change writes the runtime default before the catalog loads. Until the user saves
-		// that default, the catalog can replace it.
-		const isUnsavedDefault = currentModelId === runtimeDefault && currentModelId !== savedModelId
-
-		// Requests send the configured ID, even when the model is not available. Keep all other
-		// IDs, so the user can see which model to change.
-		if (!currentModelId || (isUnsavedDefault && !modelIds.includes(currentModelId))) {
+		// Requests send the saved ID, even when the model is not available. Keep that ID, so the
+		// user can see which model to change. The catalog can replace an ID that is not saved.
+		if (!currentModelId || (currentModelId !== savedModelId && !modelIds.includes(currentModelId))) {
 			// Offer Save when the displayed default differs from the runtime's default.
+			const runtimeDefault =
+				provider === providerIdentifiers.zooGateway ? zooGatewayDefaultModelId : zooPassDefaultModelId
 			setApiConfigurationField(modelIdKey, resolvedDefaultModelId, resolvedDefaultModelId !== runtimeDefault)
 		}
 	}, [currentModelId, modelIdKey, modelIds, provider, resolvedDefaultModelId, savedModelId, setApiConfigurationField])

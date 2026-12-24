@@ -87,6 +87,10 @@ function getStaticCatalogModel(
 	return { id: configuredId, info: models[configuredId] }
 }
 
+function getListedModelInfo(models: ModelRecord | undefined, modelId: string) {
+	return models && Object.hasOwn(models, modelId) ? models[modelId] : undefined
+}
+
 /**
  * Resolves the model currently selected for the active API provider.
  *
@@ -594,12 +598,12 @@ function getSelectedModel({
 			// Requests use the configured ID even when the catalog no longer lists it.
 			// Show that ID, so the user can see which model to change.
 			const id = apiConfiguration.zooGatewayModelId || defaultModelId
-			const info = routerModels[providerIdentifiers.zooGateway]?.[id]
+			const info = getListedModelInfo(routerModels[providerIdentifiers.zooGateway], id)
 			return { id, info }
 		}
 		case providerIdentifiers.zooPass: {
 			const id = apiConfiguration.zooPassModelId || defaultModelId
-			const info = routerModels[providerIdentifiers.zooPass]?.[id]
+			const info = getListedModelInfo(routerModels[providerIdentifiers.zooPass], id)
 			return { id, info }
 		}
 		case providerIdentifiers.anthropic:
