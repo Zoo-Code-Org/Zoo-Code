@@ -31,6 +31,8 @@ function checkIsOpenRouterContextWindowError(error: unknown): boolean {
 			/\bmaximum\s*context\b/i,
 			/\b(?:input\s*)?tokens?\s*exceed/i,
 			/\btoo\s*many\s*tokens?\b/i,
+			// llama.cpp: "request (N tokens) exceeds the available context size (M tokens), try increasing it"
+			/\bexceeds the available context size\b/i,
 		] as const
 
 		return (
