@@ -672,6 +672,22 @@ describe("TaskHeader", () => {
 			expect(screen.queryByText("chat:task.steerRemotelyReconnecting")).not.toBeInTheDocument()
 		})
 
+		it("can end a session that is still starting, and then opens no dashboard", () => {
+			const view = renderTaskHeader()
+			openRemoteSession()
+			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
+			expect(screen.queryByText("chat:task.endRemoteSession")).not.toBeInTheDocument()
+
+			mockExtensionState.remoteControlEnabled = true
+			view.rerender(<TaskHeader {...defaultProps} tokensIn={101} />)
+			expect(screen.getByText("chat:task.steerRemotelyStarting")).toBeDisabled()
+			fireEvent.click(screen.getByText("chat:task.endRemoteSession"))
+			expect(sent("endRemoteControlSession")).toHaveLength(1)
+
+			reportStarted(true)
+			expect(sent("openExternal")).toHaveLength(0)
+		})
+
 		it("keeps a visible label on the header while the task is shared", () => {
 			mockExtensionState.remoteControlEnabled = true
 			mockExtensionState.remoteControlAvailable = true

@@ -2,7 +2,6 @@ import * as vscode from "vscode"
 
 import {
 	chunkRemoteEvents,
-	classifyRemoteControlHttpResult,
 	generateZooRemoteInstanceId,
 	isZooRemoteControlEligible,
 	nextZooRemoteEventSeq,
@@ -87,9 +86,11 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** The task the last online presence named. */
 	private announcedTaskId: string | undefined
 	private pendingEvents: ZooRemoteEvent[] = []
+	/** Asks answered in this session. The IDE does not store the mark on every kind of ask, so snapshots add it. */
+	private readonly answeredAsks = new Set<string>()
 	private lastPartialFlushAt = 0
 	private pendingPartials = new Map<string, { taskId: string; action?: string; message: ClineMessage }>()
-	/** Bumped on deactivate/dispose so in-flight polls/flushes become no-ops. */
+	/** Bumped whenever sharing starts, ends or moves, so a late result of the earlier session changes nothing. */
 	private lifecycleEpoch = 0
 	/** Serializes eligibility sync so activate and deactivate cannot overlap. */
 	private syncChain: Promise<void> = Promise.resolve()
@@ -134,6 +135,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (task?.taskId !== taskId) return
 		const ask = task.clineMessages.find((message) => message.type === "ask" && message.ts === task.lastMessageTs)
 		if (!ask) return
+		if (this.acceptsTaskContent(taskId)) this.answeredAsks.add(remoteMessageKey(taskId, ask))
 		this.enqueueMessageEvent({
 			taskId,
 			action: "updated",
@@ -205,6 +207,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				if (!taskId || this.provider.getCurrentTask()?.taskId !== taskId) {
 					throw new Error("remote session requires the task that asked for it to be current")
 				}
+				this.lifecycleEpoch += 1
 				this.consentedTaskIds.clear()
 				this.consentTask(taskId)
 				this.consentToken = getCachedZooCodeToken() || undefined
@@ -212,6 +215,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				this.mirroredMessages = undefined
 			} else {
 				this.clearConsent()
+				// Teardown can wait for a slow request; the chat shows at once that nothing is shared any more.
+				void this.refreshChat()
 			}
 			await this.syncActiveState()
 			if (active && !this.active && toggle === this.sessionToggles) {
@@ -240,7 +245,9 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private clearConsent(): void {
+		this.lifecycleEpoch += 1
 		this.consentedTaskIds.clear()
+		this.answeredAsks.clear()
 		this.consentToken = undefined
 		// Sharing the same task again, maybe under another account, must not send what was queued before.
 		this.dropContentOfUnconsentedTasks()
@@ -264,8 +271,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const token = getCachedZooCodeToken() || undefined
 		if (token === this.consentToken && this.getApiProvider() === providerIdentifiers.zooGateway) return
 		this.log("[ZooRemoteControl] session ended: the account or provider changed")
-		// A late refusal of the ended session must not end one the user starts meanwhile.
-		this.lifecycleEpoch += 1
 		this.clearConsent()
 		void this.refreshChat()
 	}
@@ -362,6 +367,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private async applyEligibility(): Promise<void> {
 		if (this.disposed) return
+		// The account or provider can also have changed while this sync waited its turn.
+		this.dropStaleConsent()
 
 		try {
 			// A session shared under another account since then starts over, on its own token.
@@ -406,8 +413,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.active = false
 		this.clearTimers()
 		this.bindApiListeners(false)
-		this.pendingEvents = []
-		this.pendingPartials.clear()
+		// What a session started meanwhile has already queued is its own, and goes out once it is active.
+		this.dropContentOfUnconsentedTasks()
 		this.mirroredMessages = undefined
 		this.announcedTaskId = undefined
 		this.publishAvailabilityToWebview()
@@ -626,7 +633,11 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const { taskId } = task
 		this.flushPendingPartials()
 		const lastCoveredSeq = this.eventSeq
-		const snapshot = projectClineMessagesForSnapshot(messages)
+		const snapshot = projectClineMessagesForSnapshot(
+			messages.map((message) =>
+				this.answeredAsks.has(remoteMessageKey(taskId, message)) ? { ...message, isAnswered: true } : message,
+			),
+		)
 		this.mirroredMessages = messages
 		this.mirroredInstanceId = task.instanceId
 		const body = { instanceId: this.instanceId, taskId, messages: snapshot, mode: readTaskMode(task) }
@@ -648,7 +659,13 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private async flushEvents(): Promise<void> {
-		if (!this.active || this.flushInFlight || !this.canCallServer() || !this.evaluateEligible()) return
+		if (!this.active) return
+		if (!this.evaluateEligible()) {
+			// Saving the profile in use with another provider ends the session too, and no event reports it.
+			if (this.isSessionActive()) void this.syncActiveState()
+			return
+		}
+		if (this.flushInFlight || !this.canCallServer()) return
 
 		this.flushInFlight = true
 		try {
@@ -679,14 +696,11 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				if (outcome === "drop") {
 					// The server will reject this batch every time. Retrying it would block every later event.
 					this.log(`[ZooRemoteControl] dropped ${batch.length} events rejected with ${result.status}`)
-					// The next snapshot brings back the messages this batch held.
+					// The next snapshot brings back the messages this batch held, but not its other events.
 					this.mirroredMessages = undefined
+					const others = batch.filter(({ message }) => !message)
+					if (others.length < batch.length) chunks.splice(index + 1, 0, others)
 					continue
-				}
-				if (classifyRemoteControlHttpResult(result) === "unavailable") {
-					// Drop events while the public endpoint is not available yet; the snapshot after recovery covers them.
-					this.mirroredMessages = undefined
-					return
 				}
 				if (!this.isLifecycleCurrent(epoch)) return
 			}
