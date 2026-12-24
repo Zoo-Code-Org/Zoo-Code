@@ -1,7 +1,26 @@
 import { describe, expect, it } from "vitest"
 
+import { TaskStatus, type ClineMessage } from "@roo-code/types"
+
 import type { ZooRemoteEvent } from "../types.js"
-import { withoutEventsInSnapshot } from "../bridgeHelpers.js"
+import { currentStatusEventType, withoutEventsInSnapshot } from "../bridgeHelpers.js"
+
+describe("currentStatusEventType", () => {
+	const said: ClineMessage = { ts: 1, type: "say", say: "text" }
+	const result: ClineMessage = { ts: 2, type: "ask", ask: "completion_result" }
+
+	it.each([
+		["task_active", TaskStatus.Running, [said]],
+		["task_active", TaskStatus.Running, []],
+		["task_active", TaskStatus.Running, [result, said]],
+		["task_completed", TaskStatus.Running, [said, result]],
+		["task_idle", TaskStatus.Idle, [said, result]],
+		["task_interactive", TaskStatus.Interactive, [said]],
+		["task_resumable", TaskStatus.Resumable, [said]],
+	])("is %s for a task that is %s with the messages %j", (type, taskStatus, clineMessages) => {
+		expect(currentStatusEventType({ taskStatus, clineMessages })).toBe(type)
+	})
+})
 
 describe("withoutEventsInSnapshot", () => {
 	const event = (seq: number, ts: number | undefined, taskId = "t1", isAnswered?: boolean) =>

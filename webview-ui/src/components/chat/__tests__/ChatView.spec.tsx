@@ -1031,6 +1031,19 @@ describe("ChatView - Version Indicator Tests", () => {
 		expect(getByTestId("version-indicator")).toBeInTheDocument()
 	})
 
+	it("can end a remote session when no task is open", async () => {
+		const { queryByText } = renderChatView()
+		await dispatchExtensionMessage({ type: "state", state: makeExtensionState({ clineMessages: [] }) })
+		expect(queryByText("chat:task.endRemoteSession")).not.toBeInTheDocument()
+
+		await dispatchExtensionMessage({
+			type: "state",
+			state: makeExtensionState({ clineMessages: [], remoteControlSessionActive: true }),
+		})
+		act(() => queryByText("chat:task.endRemoteSession")!.click())
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "endRemoteControlSession" })
+	})
+
 	it("opens announcement modal when version indicator is clicked", async () => {
 		// Mock VersionIndicator to return a button with onClick
 		mockVersionIndicator.mockImplementation(({ onClick }: { onClick?: () => void }) =>

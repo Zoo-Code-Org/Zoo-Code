@@ -45,6 +45,13 @@ export function resolveRemoteMessageAction(
 	return partial ? "updated" : "created"
 }
 
+/** The event that tells the dashboard what a task is doing now. */
+export function currentStatusEventType(task: { taskStatus: TaskStatus; clineMessages: ClineMessage[] }) {
+	if (task.taskStatus !== TaskStatus.Running) return `task_${task.taskStatus}` as const
+	// A task counts as running again once its result is accepted, although nothing follows.
+	return task.clineMessages.at(-1)?.ask === "completion_result" ? "task_completed" : "task_active"
+}
+
 /**
  * Drops queued messages that a stored snapshot already holds in a newer version. The answered mark of a
  * message in the snapshot stays queued, because only an event carries it.
@@ -134,6 +141,8 @@ export function chunkRemoteEvents<T>(events: T[], maxChars: number, maxCount = 2
 	if (current.length > 0) chunks.push(current)
 	return chunks
 }
+
+import { TaskStatus, type ClineMessage } from "@roo-code/types"
 
 import {
 	zooRemoteCommandIdSchema,

@@ -2,6 +2,7 @@ import * as vscode from "vscode"
 
 import {
 	chunkRemoteEvents,
+	currentStatusEventType,
 	generateZooRemoteInstanceId,
 	isZooRemoteControlEligible,
 	nextZooRemoteEventSeq,
@@ -20,13 +21,7 @@ import {
 	ZooRemoteServerWait,
 	type ZooRemoteEvent,
 } from "@roo-code/core"
-import {
-	providerIdentifiers,
-	RooCodeEventName,
-	type ClineMessage,
-	type ProviderSettings,
-	type RooCodeAPI,
-} from "@roo-code/types"
+import { providerIdentifiers, RooCodeEventName, type ClineMessage, type RooCodeAPI } from "@roo-code/types"
 
 import type { ClineProvider } from "../../core/webview/ClineProvider"
 import { getAllModes } from "../../shared/modes"
@@ -322,10 +317,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private getApiProvider(): string | undefined {
 		try {
-			const getSettings = this.provider.contextProxy?.getProviderSettings
-			if (typeof getSettings !== "function") return undefined
-			const settings: ProviderSettings = getSettings.call(this.provider.contextProxy)
-			return settings?.apiProvider
+			return this.provider.contextProxy.getProviderSettings().apiProvider
 		} catch {
 			return undefined
 		}
@@ -640,6 +632,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			this.log(`[ZooRemoteControl] snapshot rejected with ${result.status}`)
 		} else {
 			this.pendingEvents = withoutEventsInSnapshot(this.pendingEvents, taskId, lastCoveredSeq, snapshot)
+			// A snapshot has no status, and the last one sent can be from before a time the task was not shared.
+			this.enqueueEvent({ type: currentStatusEventType(task), taskId, timestamp: this.now() })
 		}
 		// Sharing can have moved to another task meanwhile, whose snapshot must also go before its events.
 		return !this.taskNeedingSnapshot()
@@ -682,9 +676,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					// The server will reject this batch every time. Retrying it would block every later event.
 					this.log(`[ZooRemoteControl] dropped ${batch.length} events rejected with ${result.status}`)
 					// The next snapshot brings back the messages this batch held, but not its other events.
-					this.mirroredMessages = undefined
 					const others = batch.filter(({ message }) => !message)
-					if (others.length < batch.length) chunks.splice(index + 1, 0, others)
+					if (others.length === batch.length) continue
+					this.mirroredMessages = undefined
+					chunks.splice(index + 1, 0, others)
 					continue
 				}
 				if (!this.isLifecycleCurrent(epoch)) return
