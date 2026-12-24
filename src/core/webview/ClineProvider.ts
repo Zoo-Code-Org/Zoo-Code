@@ -173,6 +173,7 @@ import { getNonce } from "./getNonce"
 import { getUri } from "./getUri"
 import { omitOriginalContentFromExtensionMessage } from "./stripOriginalContent"
 import { REQUESTY_BASE_URL } from "../../shared/utils/requesty"
+import { latestHistoryTimestamp } from "../task-persistence/historyTimestamp"
 import { validateAndFixToolResultIds } from "../task/validateToolResultIds"
 import { PendingEditOperationStore, type PendingEditOperationInput } from "./PendingEditOperationStore"
 
@@ -5118,8 +5119,9 @@ export class ClineProvider
 			if (!Array.isArray(parentApiMessages)) parentApiMessages = []
 
 			// The parent task is closed. Start after its saved transcript and API turns.
-			const afterTimestamp = (next: number, message: { ts?: number }) => Math.max(next, (message.ts ?? 0) + 1)
-			const ts = parentApiMessages.reduce(afterTimestamp, parentClineMessages.reduce(afterTimestamp, Date.now()))
+			const includeTimestamp = (latest: number, { ts }: { ts?: number }) => latestHistoryTimestamp(latest, ts)
+			const latest = parentApiMessages.reduce(includeTimestamp, parentClineMessages.reduce(includeTimestamp, 0))
+			const ts = Math.max(Date.now(), latest + 1)
 
 			const subtaskUiMessage: ClineMessage = {
 				messageId: crypto.randomUUID(),

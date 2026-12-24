@@ -151,6 +151,7 @@ import { MessageManager } from "../message-manager"
 import { validateAndFixToolResultIds } from "./validateToolResultIds"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
 import { hoistToolResultsToFront } from "./hoistToolResultsToFront"
+import { latestHistoryTimestamp } from "../task-persistence/historyTimestamp"
 import { prepareApiConversationMessage } from "./apiConversationHistory"
 import { waitForThoughtSignatureDrain } from "./thoughtSignatureDrain"
 import { detachOnAbort } from "../../api/providers/utils/abort-signal"
@@ -1865,7 +1866,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private hydrateClineMessages(messages: ClineMessage[]) {
 		this.clineMessages = ensureMessageIdentifiers(messages)
 		for (const { ts } of this.clineMessages) {
-			this.lastAllocatedMessageTs = Math.max(this.lastAllocatedMessageTs ?? 0, ts)
+			this.lastAllocatedMessageTs = latestHistoryTimestamp(this.lastAllocatedMessageTs ?? 0, ts)
 		}
 		restoreTodoListForTask(this)
 	}
@@ -1874,7 +1875,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const previousLength = this.apiConversationHistory.length
 		this.apiConversationHistory = ensureMessageIdentifiers(messages)
 		for (const { ts } of this.apiConversationHistory) {
-			this.lastAllocatedMessageTs = Math.max(this.lastAllocatedMessageTs ?? 0, ts ?? 0)
+			this.lastAllocatedMessageTs = latestHistoryTimestamp(this.lastAllocatedMessageTs ?? 0, ts)
 		}
 		this.mcpToolSelection.replaceHistory(previousLength, messages.length)
 	}
@@ -2087,7 +2088,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private allocateMessageTimestamp(): number {
 		// The webview uses the timestamp as the row key for incremental updates.
-		const ts = Math.max(Date.now(), (this.lastAllocatedMessageTs ?? 0) + 1, (this.lastMessageTs ?? 0) + 1)
+		const latest = latestHistoryTimestamp(this.lastAllocatedMessageTs ?? 0, this.lastMessageTs)
+		const ts = Math.max(Date.now(), latest + 1)
 		this.lastAllocatedMessageTs = ts
 		return ts
 	}

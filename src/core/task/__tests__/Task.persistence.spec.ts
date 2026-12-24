@@ -2041,12 +2041,15 @@ describe("Task persistence", () => {
 		})
 		const clock = vi.spyOn(Date, "now").mockReturnValue(100)
 		try {
+			// Imported API history may contain timestamps outside the numeric domain.
+			const imported = JSON.parse('[{"role":"user","content":"Imported","ts":"invalid"}]') as ApiMessage[]
+			task["hydrateApiConversationHistory"](imported)
 			await task.overwriteClineMessages([{ ts: 200, type: "say", say: "user_feedback", text: "Feedback" }], false)
 			await getTaskPersistenceAccess(task).addToApiConversationHistory({ role: "user", content: "Feedback" })
 			await getTaskPersistenceAccess(task).addToApiConversationHistory({ role: "assistant", content: "Answer" })
 			const turns = task["apiConversationHistory"]
-			expect(turns.map(({ ts }) => ts)).toEqual([201, 202])
-			expect(turns[1].messageId).toBe(task.currentAssistantMessageId)
+			expect(turns.slice(1).map(({ ts }) => ts)).toEqual([201, 202])
+			expect(turns[2].messageId).toBe(task.currentAssistantMessageId)
 		} finally {
 			clock.mockRestore()
 		}

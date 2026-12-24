@@ -4,9 +4,11 @@
 \* PR 3183, discussion_r5049833582 and discussion_r5050446460.
 \* Expect shared ordering to hold across API saves, partial updates, and rewind.
 \* PR 3183, discussion_r5050601179. A new result must follow saved parent rows.
-\* The base passed with 522 states. All four fault cases failed. TLC took under one minute.
-EXTENDS Naturals, Sequences
+\* The base passed with 522 states. All five fault cases failed. TLC took under one minute.
+EXTENDS Integers, Sequences
 
+\* PR 3183, pullrequestreview-6501702019. Imported invalid timestamps must not affect the clock.
+\* PoisonedImport fails after 3 states. The Task and provider tests replay nonnumeric import data.
 VARIABLES clock, keys, partial, high, allocated
 Vars == <<clock, keys, partial, high, allocated>>
 Init == clock = 1 /\ keys = <<>> /\ partial = 0 /\ high = 0 /\ allocated = 0
@@ -19,6 +21,9 @@ HandoffKey == RetainedKey
 WallClockApiKey == clock
 WallClockSayKey == clock
 WallClockHandoffKey == clock
+ImportedInvalidHigh == high
+PoisonedHigh == -1
+AcceptInvalidHistory == /\ high' = ImportedInvalidHigh /\ UNCHANGED <<clock, keys, partial, allocated>>
 
 AppendRow(key, partialIndex) ==
     /\ allocated < 4 /\ keys' = Append(keys, key) /\ allocated' = allocated + 1
@@ -30,13 +35,14 @@ Rewind(n) == /\ n < Len(keys) /\ keys' = SubSeq(keys, 1, n)
              /\ partial' = IF partial <= n THEN partial ELSE 0
              /\ UNCHANGED <<clock, high, allocated>>
 Next ==
-    \/ Tick \/ Finalize \/ \E n \in 0..Len(keys) : Rewind(n)
+    \/ Tick \/ Finalize \/ AcceptInvalidHistory \/ \E n \in 0..Len(keys) : Rewind(n)
     \/ AppendRow(ApiTurnKey, partial)
     \/ \E key \in {NewKey, SayKey}, pending \in BOOLEAN :
           AppendRow(key, IF pending THEN Len(keys) + 1 ELSE 0)
     \* The provider reads persisted parent histories from a closed task.
     \/ /\ high = RetainedHigh /\ AppendRow(HandoffKey, 0)
 Spec == Init /\ [][Next]_Vars
+UsableClock == high >= 0
 OrderedHistory == \A i, j \in 1..Len(keys) : i < j => keys[i] < keys[j]
 UniqueRows == \A i, j \in 1..Len(keys) : i # j => keys[i] # keys[j]
 AllocationAdvances == [][allocated' > allocated => high' > high]_Vars

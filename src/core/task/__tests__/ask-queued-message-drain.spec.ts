@@ -186,9 +186,13 @@ describe("Task.ask queued message drain", () => {
 			vi.mocked(task["addToClineMessages"]).mockImplementation(async (message) => {
 				task.clineMessages.push(message)
 			})
-			await task.say("text", "Before rewind")
+			await task.say("text", "Before rewind", undefined, undefined, undefined, undefined, {
+				isNonInteractive: true,
+			})
 			expect(task.clineMessages.at(-1)?.ts).toBe(100)
 			await task.overwriteClineMessages([], false)
+			expect(task.clineMessages).toEqual([])
+			expect(task.lastMessageTs).toBeUndefined()
 			await task.say("text", "After rewind")
 			expect(task.clineMessages.at(-1)?.ts).toBe(101)
 		} finally {
