@@ -230,6 +230,23 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		})
 
 		it.each([
+			{ label: "empty text with no image", payload: { id: "q1", text: "" } },
+			{ label: "blank text with no image", payload: { id: "q1", text: "   " } },
+			{ label: "empty text with an empty image list", payload: { id: "q1", text: "", images: [] } },
+		])("drops $label before any queue call", async ({ payload }) => {
+			await edit(payload)
+			expect(currentTask.messageQueueService.beginEdit).not.toHaveBeenCalled()
+			expect(currentTask.messageQueueService.commitEdit).not.toHaveBeenCalled()
+			expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("Edit dropped: empty text"))
+		})
+
+		it("keeps an image-only edit", async () => {
+			await edit({ id: "q1", text: "", images: ["data:image"] })
+			expect(currentTask.messageQueueService.beginEdit).toHaveBeenCalledWith("q1")
+			expect(currentTask.messageQueueService.commitEdit).toHaveBeenCalled()
+		})
+
+		it.each([
 			{ label: "missing", payload: undefined },
 			{ label: "not an object", payload: "q1" },
 			{ label: "missing an id", payload: { text } },
