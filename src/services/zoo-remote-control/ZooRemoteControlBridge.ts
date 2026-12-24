@@ -683,13 +683,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					this.log(`[ZooRemoteControl] dropped ${batch.length} events rejected with ${result.status}`)
 					// The next snapshot brings back the messages this batch held, but not its other events.
 					this.mirroredMessages = undefined
-					const hadMessages = batch.some(({ message }) => message)
-					if (hadMessages)
-						chunks.splice(
-							index + 1,
-							0,
-							batch.filter(({ message }) => !message),
-						)
+					const others = batch.filter(({ message }) => !message)
+					if (others.length < batch.length) chunks.splice(index + 1, 0, others)
 					continue
 				}
 				if (!this.isLifecycleCurrent(epoch)) return
