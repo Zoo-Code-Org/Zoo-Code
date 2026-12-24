@@ -21,6 +21,7 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 	DEFAULT_WRITE_DELAY_MS,
 	providerIdentifiers,
 	openAiModelInfoSaneDefaults,
@@ -3351,6 +3352,39 @@ describe("ClineProvider", () => {
 		expect(scriptSrcMatch![0]).toContain("'wasm-unsafe-eval'")
 	})
 
+	test("broadcasts consent with provider configuration to launched webviews other than the origin", async () => {
+		const active = vi.spyOn(ClineProvider, "getAllInstances").mockReturnValue([provider])
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		try {
+			const apiConfiguration = { apiProvider: providerIdentifiers.anthropic, apiKey: "test-key" }
+			await provider.contextProxy.setProviderSettings(apiConfiguration)
+			await provider.contextProxy.setValue("telemetrySetting", "disabled")
+			await ClineProvider.broadcastTelemetryState()
+			expect(post).not.toHaveBeenCalled()
+
+			provider.isViewLaunched = true
+			await ClineProvider.broadcastTelemetryState(provider)
+			expect(post).not.toHaveBeenCalled()
+
+			await ClineProvider.broadcastTelemetryState()
+			expect(post).toHaveBeenCalledExactlyOnceWith({
+				type: "state",
+				state: expect.objectContaining({
+					apiConfiguration: expect.objectContaining(apiConfiguration),
+					telemetrySetting: "disabled",
+					vscodeTelemetryEnabled: vscode.env.isTelemetryEnabled,
+				}),
+			})
+
+			const [message] = post.mock.calls[0]
+			expect(message.state).not.toHaveProperty("clineMessages")
+			expect(message.state).not.toHaveProperty("taskHistory")
+		} finally {
+			post.mockRestore()
+			active.mockRestore()
+		}
+	})
+
 	test("postMessageToWebview sends message to webview", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 
@@ -3675,6 +3709,8 @@ describe("ClineProvider", () => {
 		await provider.postStateToWebview()
 		const pendingOld = provider.postStateToWebviewWithoutTaskHistory()
 		provider.beginWebviewTranscriptSession(true)
+		await provider.postStateToWebviewWithoutClineMessages()
+		expect(post).toHaveBeenCalledTimes(1)
 		expect(provider.supportsClineMessagesDelta).toBe(true)
 		provider.beginWebviewTranscriptSession(false)
 		expect(provider.supportsClineMessagesDelta).toBe(true)
@@ -3696,77 +3732,92 @@ describe("ClineProvider", () => {
 		})
 	})
 
-	test.each(["delivered", "read failed", "post dropped", "superseded by dropped post"] as const)(
-		"publishes an ask deferred during launch (%s)",
-		async (outcome) => {
-			await provider.resolveWebviewView(mockWebviewView)
-			const task = new Task(defaultTaskOptions)
-			vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
-			const posted: ExtensionMessage[] = []
-			let deliver!: (success: boolean) => void
-			const initialDelivery = new Promise<boolean>((resolve) => {
-				deliver = resolve
-			})
-			mockPostMessage.mockImplementation((message: ExtensionMessage) => {
-				if (message.type !== "state") return Promise.resolve(true)
-				posted.push(message)
-				if (posted.length === 1) return initialDelivery
-				return Promise.resolve(
-					!["post dropped", "superseded by dropped post"].includes(outcome) || posted.length !== 2,
-				)
-			})
+	test.each([
+		"delivered",
+		"read failed",
+		"post dropped",
+		"superseded by dropped post",
+		"recovered",
+		"dropped recovery",
+	] as const)("publishes an ask deferred during launch (%s)", async (outcome) => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const task = new Task(defaultTaskOptions)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		const posted: ExtensionMessage[] = []
+		let deliver!: (success: boolean) => void
+		const initialDelivery = new Promise<boolean>((resolve) => {
+			deliver = resolve
+		})
+		mockPostMessage.mockImplementation((message: ExtensionMessage) => {
+			if (message.type === "clineMessagesSync") return Promise.resolve(outcome !== "dropped recovery")
+			if (message.type !== "state") return Promise.resolve(true)
+			posted.push(message)
+			if (posted.length === 1) return initialDelivery
+			return Promise.resolve(
+				!["post dropped", "superseded by dropped post"].includes(outcome) || posted.length !== 2,
+			)
+		})
 
-			const epoch = provider.beginWebviewTranscriptSession(true)
-			const hydrate = vi.spyOn(provider, "hydrateWebviewTranscript")
-			const launch = provider.hydrateWebviewTranscript(epoch)
-			try {
-				await vi.waitFor(() => expect(posted).toHaveLength(1))
-				const ask = { type: "ask", ask: "command", ts: 123, text: "echo ready" } as const
-				task.clineMessages.push(ask)
-				await provider.postStateToWebviewWithoutTaskHistory()
-				await provider.postStateToWebviewWithoutTaskHistory()
-				expect(posted).toHaveLength(1)
-				if (outcome === "read failed") {
-					vi.spyOn(provider, "getStateToPostToWebview").mockRejectedValueOnce(
-						new Error("deferred read failed"),
-					)
-				}
-				let finishDeferred: (() => void) | undefined
-				if (outcome === "superseded by dropped post") {
-					const state = await provider.getStateToPostToWebview({ includeTaskHistory: false })
-					const blocked = new Promise<ExtensionState>((resolve) => {
-						finishDeferred = () => resolve(state)
-					})
-					const read = vi.spyOn(provider, "getStateToPostToWebview").mockReturnValueOnce(blocked)
-					deliver(true)
-					await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
-					try {
+		const epoch = provider.beginWebviewTranscriptSession(true)
+		const hydrate = vi.spyOn(provider, "hydrateWebviewTranscript")
+		const launch = provider.hydrateWebviewTranscript(epoch)
+		try {
+			await vi.waitFor(() => expect(posted).toHaveLength(1))
+			const ask = { type: "ask", ask: "command", ts: 123, text: "echo ready" } as const
+			task.clineMessages.push(ask)
+			await provider.postStateToWebviewWithoutTaskHistory()
+			await provider.postStateToWebviewWithoutTaskHistory()
+			expect(posted).toHaveLength(1)
+			if (outcome === "read failed") {
+				vi.spyOn(provider, "getStateToPostToWebview").mockRejectedValueOnce(new Error("deferred read failed"))
+			}
+			let finishDeferred: (() => void) | undefined
+			if (outcome === "superseded by dropped post" || outcome === "recovered" || outcome === "dropped recovery") {
+				const state = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+				const blocked = new Promise<ExtensionState>((resolve) => {
+					finishDeferred = () => resolve(state)
+				})
+				const read = vi.spyOn(provider, "getStateToPostToWebview").mockReturnValueOnce(blocked)
+				deliver(true)
+				await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+				try {
+					if (outcome === "superseded by dropped post") {
 						await provider.postStateToWebviewWithoutTaskHistory()
 						expect(posted).toHaveLength(2)
-					} finally {
-						finishDeferred?.()
+					} else {
+						await provider.postClineMessagesSync()
+						expect(posted).toHaveLength(1)
 					}
-				} else {
-					deliver(true)
+				} finally {
+					finishDeferred?.()
 				}
-				await launch
-				if (outcome === "delivered") {
-					expect(posted).toHaveLength(2)
-					expect(posted[1]?.clineMessagesDelta?.updates).toEqual([{ index: 0, message: ask }])
-				} else {
-					provider.updateWebviewHeartbeat()
-					expect(hydrate).toHaveBeenCalledTimes(2)
-					await hydrate.mock.results[1]?.value
-					expect(posted.at(-1)?.state?.clineMessages).toEqual([ask])
-					provider.updateWebviewHeartbeat()
-					expect(hydrate).toHaveBeenCalledTimes(2)
-				}
-			} finally {
+			} else {
 				deliver(true)
-				await launch
 			}
-		},
-	)
+			await launch
+			if (outcome === "recovered") {
+				expect(posted[1]?.state?.clineMessages).toBeUndefined()
+				expect(posted[1]?.clineMessagesDelta).toBeUndefined()
+				provider.updateWebviewHeartbeat()
+				expect(hydrate).toHaveBeenCalledTimes(1)
+				await provider.postStateToWebviewWithoutTaskHistory()
+				expect(posted.at(-1)?.clineMessagesDelta).toBeDefined()
+			} else if (outcome === "delivered") {
+				expect(posted).toHaveLength(2)
+				expect(posted[1]?.clineMessagesDelta?.updates).toEqual([{ index: 0, message: ask }])
+			} else {
+				provider.updateWebviewHeartbeat()
+				expect(hydrate).toHaveBeenCalledTimes(2)
+				await hydrate.mock.results[1]?.value
+				expect(posted.at(-1)?.state?.clineMessages).toEqual([ask])
+				provider.updateWebviewHeartbeat()
+				expect(hydrate).toHaveBeenCalledTimes(2)
+			}
+		} finally {
+			deliver(true)
+			await launch
+		}
+	})
 
 	test("transcript recovery does not suppress a pending settings refresh", async () => {
 		const task = new Task(defaultTaskOptions)
@@ -5762,6 +5813,20 @@ describe("ClineProvider", () => {
 		},
 	)
 
+	test.each(["small", "medium", "large", undefined] as const)(
+		"returns the saved terminal output preview size (%s) to the webview",
+		async (value) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("terminalOutputPreviewSize", value)
+			expect((await provider.getState()).terminalOutputPreviewSize).toBe(
+				value ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+			)
+			expect((await provider.getStateToPostToWebview()).terminalOutputPreviewSize).toBe(
+				value ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+			)
+		},
+	)
+
 	test("getState applies fallback defaults for write, diff, and terminal settings", async () => {
 		// Mock globalState.get to return undefined for the fallback settings
 		// (typed reassignment — Memento.get has no mock type, same pattern as the
@@ -6186,7 +6251,7 @@ describe("ClineProvider", () => {
 			await expect(provider["getModeConfigId"]("architect")).resolves.toBeUndefined()
 		})
 
-		it("drops local choices and re-reads the mapping when state is reset", async () => {
+		it("turns off telemetry before task shutdown and refreshes profiles during reset", async () => {
 			const { t } = await import("../../../i18n")
 			vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(t("common:answers.yes") as never)
 			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
@@ -6199,7 +6264,20 @@ describe("ClineProvider", () => {
 			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
 			await provider["setModeConfig"]("code", "removed-profile-id")
 
+			const telemetry = TelemetryService.instance
+			const updateTelemetryState = vi.spyOn(telemetry, "updateTelemetryState")
+			telemetry.updateTelemetryState(true)
+			updateTelemetryState.mockClear()
+			const shutdown = vi.spyOn(provider, "removeClineFromStack").mockImplementation(async () => {
+				expect(updateTelemetryState).toHaveBeenLastCalledWith(false)
+				return undefined
+			})
+
 			await provider.resetState()
+
+			expect(shutdown).toHaveBeenCalledOnce()
+			shutdown.mockRestore()
+			updateTelemetryState.mockRestore()
 
 			await expect(provider["getModeConfigId"]("code")).resolves.toBe("reset-id")
 		})
@@ -7516,6 +7594,8 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 		expect(provider.postMessageToWebview).toHaveBeenCalledWith(
 			expect.objectContaining({ type: "exportModeResult", error: "export failed" }),
 		)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("invalid mode")
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("export failed")
 	})
 
 	it("covers all changed import-mode response paths", async () => {
@@ -9842,13 +9922,12 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					"Zoo Gateway",
 					expect.objectContaining({
 						apiProvider: providerIdentifiers.zooGateway,
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 					}),
 					{ ifAbsent: true },
 				)
 			})
 
-			it("updates the endpoint for every Zoo Gateway profile and activates only the active one", async () => {
+			it("clears legacy session tokens for every Zoo Gateway profile", async () => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
 				} as any)
@@ -9884,16 +9963,12 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 
 				expect(upsertSpy).toHaveBeenCalledWith(
 					"Zoo Gateway",
-					expect.objectContaining({
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
+					expect.not.objectContaining({ zooSessionToken: "old-token" }),
 					true,
 				)
 				expect(saveConfig).toHaveBeenCalledWith(
 					"Backup Zoo",
-					expect.objectContaining({
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
+					expect.not.objectContaining({ zooSessionToken: "old-token" }),
 				)
 			})
 
@@ -9928,7 +10003,6 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			vi.spyOn(manager, "listConfig").mockResolvedValue([entry])
 			vi.spyOn(manager, "getProfile").mockResolvedValue({
 				...entry,
-				zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 			})
 			const save = vi.spyOn(manager, "saveConfig")
 			const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)

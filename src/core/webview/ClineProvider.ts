@@ -67,6 +67,7 @@ import {
 	DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
 	DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
 	DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
@@ -149,6 +150,7 @@ import {
 } from "../auto-approval/commandScope"
 import { PendingActionSettlementError, Task } from "../task/Task"
 
+import { queueTelemetryConsentUpdate } from "../config/telemetryConsentQueue"
 import { webviewMessageHandler } from "./webviewMessageHandler"
 import type { WebviewFocusTracker } from "./WebviewFocusTracker"
 import type { ClineMessage, MentionSegment, TodoItem } from "@roo-code/types"
@@ -432,6 +434,7 @@ export class ClineProvider
 	 */
 	private clineMessagesSeq = 0
 	private transcriptRendererEpoch = 0
+	private lastDeliveredRecoverySeq = -1
 	private awaitingTranscriptHydration = false
 	private retryTranscriptHydration = false
 	private deferredTranscriptPost = false
@@ -1108,6 +1111,14 @@ export class ClineProvider
 
 	public static getAllInstances(): ClineProvider[] {
 		return Array.from(this.activeInstances)
+	}
+
+	public static async broadcastTelemetryState(origin?: ClineProvider): Promise<void> {
+		await Promise.all(
+			this.getAllInstances()
+				.filter((provider) => provider !== origin && provider.viewLaunched)
+				.map((provider) => provider.postStateToWebviewWithoutClineMessages()),
+		)
 	}
 
 	public static async getInstance(): Promise<ClineProvider | undefined> {
@@ -2564,12 +2575,11 @@ export class ClineProvider
 	}
 
 	async handleZooCodeCallback() {
-		const { getCachedZooCodeToken, getZooCodeBaseUrl } = await import("../../services/zoo-code-auth")
+		const { getCachedZooCodeToken } = await import("../../services/zoo-code-auth")
 		if (!getCachedZooCodeToken()) return
 
 		try {
 			const gatewayName = "Zoo Gateway"
-			const baseUrl = `${getZooCodeBaseUrl()}/api/gateway/v1`
 			const profiles = await this.providerSettingsManager.listConfig()
 			const gatewayProfiles = profiles.filter((profile) => profile.apiProvider === providerIdentifiers.zooGateway)
 
@@ -2580,7 +2590,6 @@ export class ClineProvider
 					{
 						apiProvider: providerIdentifiers.zooGateway,
 						zooGatewayModelId: apiConfiguration.zooGatewayModelId,
-						zooGatewayBaseUrl: baseUrl,
 					},
 					{ ifAbsent: true },
 				)
@@ -2591,14 +2600,13 @@ export class ClineProvider
 				const { zooSessionToken, ...settings } = await this.providerSettingsManager.getProfile({
 					name: entry.name,
 				})
-				if (settings.zooGatewayBaseUrl === baseUrl && !zooSessionToken) continue
+				if (!zooSessionToken) continue
 
-				const updated = { ...settings, zooGatewayBaseUrl: baseUrl }
 				const active =
 					this.contextProxy.getProviderSettings().apiProvider === providerIdentifiers.zooGateway &&
 					this.contextProxy.getValues().currentApiConfigName === entry.name
-				if (active) await this.upsertProviderProfile(entry.name, updated, true)
-				else await this.providerSettingsManager.saveConfig(entry.name, updated)
+				if (active) await this.upsertProviderProfile(entry.name, settings, true)
+				else await this.providerSettingsManager.saveConfig(entry.name, settings)
 			}
 		} catch (error) {
 			this.log(
@@ -2936,6 +2944,7 @@ export class ClineProvider
 	public beginWebviewTranscriptSession(supportsDelta = false) {
 		this.supportsClineMessagesDelta ||= supportsDelta
 		this.transcriptRendererEpoch++
+		this.lastDeliveredRecoverySeq = -1
 		this.awaitingTranscriptHydration = true
 		this.retryTranscriptHydration = false
 		this.deferredTranscriptPost = false
@@ -3041,7 +3050,14 @@ export class ClineProvider
 			mcpToolStatus: owner?.mcpToolStatus?.value ?? null,
 		}
 		const message = this.clineMessageDelivery.prepareRecovery(state, owner?.transcriptGeneration)
-		if (message) await this.postMessageToWebview(message)
+		if (message) {
+			const epoch = this.transcriptRendererEpoch
+			await this.postMessageToWebview(message, () => {
+				if (epoch === this.transcriptRendererEpoch && owner === this.getCurrentTask()) {
+					this.lastDeliveredRecoverySeq = Math.max(this.lastDeliveredRecoverySeq, state.clineMessagesSeq)
+				}
+			})
+		}
 	}
 
 	/**
@@ -3079,7 +3095,12 @@ export class ClineProvider
 		state.clineMessagesSeq = clineMessagesSeq
 		const message = this.clineMessageDelivery.prepare(state, false, generation, this.supportsClineMessagesDelta)
 		if (message) {
-			if (onDelivered && (message.state?.clineMessages !== undefined || message.clineMessagesDelta)) {
+			if (
+				onDelivered &&
+				(message.state?.clineMessages !== undefined ||
+					message.clineMessagesDelta ||
+					(message.type === "state" && this.lastDeliveredRecoverySeq >= clineMessagesSeq))
+			) {
 				await this.postMessageToWebview(message, onDelivered)
 			} else {
 				await this.postMessageToWebview(message)
@@ -3121,7 +3142,12 @@ export class ClineProvider
 	 *   (cloud auth, org settings, profiles, etc.) without interfering with task message streaming.
 	 */
 	async postStateToWebviewWithoutClineMessages(): Promise<void> {
+		// A settings-only state cannot bootstrap a renderer. A pending launch or
+		// heartbeat retry reads the current settings in its full snapshot.
+		if (this._disposed || this.awaitingTranscriptHydration) return
+		const epoch = this.transcriptRendererEpoch
 		const state = await this.getStateToPostToWebview({ includeTaskHistory: false })
+		if (this._disposed || epoch !== this.transcriptRendererEpoch || this.awaitingTranscriptHydration) return
 		const { clineMessages: _omitMessages, taskHistory: _omitHistory, ...rest } = state
 		await this.postMessageToWebview({ type: "state", state: rest })
 	}
@@ -3212,6 +3238,7 @@ export class ClineProvider
 			terminalShellIntegrationTimeout,
 			terminalShellIntegrationDisabled,
 			collapseCommandOutputByDefault,
+			terminalOutputPreviewSize,
 			terminalCommandDelay,
 			terminalPowershellCounter,
 			terminalZshClearEolMark,
@@ -3238,7 +3265,6 @@ export class ClineProvider
 			maxOpenTabsContext,
 			maxWorkspaceFiles,
 			disabledTools,
-			telemetrySetting,
 			showRooIgnoredFiles,
 			enableSubfolderRules,
 			language,
@@ -3307,7 +3333,6 @@ export class ClineProvider
 		// The webview uses this value as its PostHog distinct ID, so it must be the
 		// salted hash: the raw machine ID never crosses the webview boundary (issue #830).
 		const machineId = hashDistinctId(vscode.env.machineId)
-		const vscodeTelemetryEnabled = vscode.env.isTelemetryEnabled
 		const cwd = this.cwd
 		const currentTask = this.getCurrentTask()
 		let currentTaskMode: string | undefined
@@ -3350,6 +3375,7 @@ export class ClineProvider
 			// Keep the default unauthenticated state if the optional Zoo Code auth service is unavailable.
 		}
 
+		const telemetrySetting = this.contextProxy.getValue("telemetrySetting") ?? "unset"
 		return {
 			version: this.context.extension?.packageJSON?.version ?? "",
 			apiConfiguration: currentTaskApiConfiguration ?? apiConfiguration,
@@ -3395,6 +3421,7 @@ export class ClineProvider
 			terminalShellIntegrationDisabled: terminalShellIntegrationDisabled ?? true,
 			collapseCommandOutputByDefault:
 				collapseCommandOutputByDefault ?? DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+			terminalOutputPreviewSize: terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 			terminalCommandDelay: terminalCommandDelay ?? 0,
 			terminalPowershellCounter: terminalPowershellCounter ?? false,
 			terminalZshClearEolMark: terminalZshClearEolMark ?? true,
@@ -3426,7 +3453,7 @@ export class ClineProvider
 			telemetrySetting,
 			telemetryKey,
 			machineId,
-			vscodeTelemetryEnabled,
+			vscodeTelemetryEnabled: vscode.env.isTelemetryEnabled,
 			showRooIgnoredFiles: showRooIgnoredFiles ?? false,
 			enableSubfolderRules: enableSubfolderRules ?? false,
 			language: language ?? formatLanguage(vscode.env.language),
@@ -3715,6 +3742,7 @@ export class ClineProvider
 			terminalShellIntegrationDisabled: stateValues.terminalShellIntegrationDisabled ?? true,
 			collapseCommandOutputByDefault:
 				stateValues.collapseCommandOutputByDefault ?? DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+			terminalOutputPreviewSize: stateValues.terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 			terminalCommandDelay: stateValues.terminalCommandDelay ?? 0,
 			terminalPowershellCounter: stateValues.terminalPowershellCounter ?? false,
 			terminalZshClearEolMark: stateValues.terminalZshClearEolMark ?? true,
@@ -3911,7 +3939,13 @@ export class ClineProvider
 			}
 		}
 
-		await this.contextProxy.resetAllState()
+		await queueTelemetryConsentUpdate(async () => {
+			if (TelemetryService.hasInstance()) {
+				TelemetryService.instance.updateTelemetryState(false)
+			}
+			await this.contextProxy.resetAllState()
+			await ClineProvider.broadcastTelemetryState()
+		})
 		await this.providerSettingsManager.resetAllConfigs()
 		// Cached choices point at profiles that no longer exist; re-read the reset mapping.
 		this.localModeConfigIds.clear()

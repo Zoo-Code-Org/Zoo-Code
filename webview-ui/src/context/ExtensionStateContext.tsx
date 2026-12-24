@@ -368,10 +368,6 @@ export const ExtensionStateContextProvider: React.FC<{
 
 	const [didHydrateState, setDidHydrateState] = useState(false)
 	const [showWelcome, setShowWelcome] = useState(false)
-	const hostProvider = useRef({
-		apiConfiguration: initialState?.apiConfiguration,
-		zooCodeIsAuthenticated: initialState?.zooCodeIsAuthenticated,
-	})
 	const [theme, setTheme] = useState<any>(undefined)
 	const [filePaths, setFilePaths] = useState<string[]>([])
 	const [openedTabs, setOpenedTabs] = useState<Array<{ label: string; isActive: boolean; path?: string }>>([])
@@ -500,10 +496,9 @@ export const ExtensionStateContextProvider: React.FC<{
 								: prevState.clineMessagesSyncNeeded),
 					}))
 					if (message.type === "clineMessagesSync") break
-					const provider = hostProvider.current
-					provider.apiConfiguration = newState.apiConfiguration ?? provider.apiConfiguration
-					provider.zooCodeIsAuthenticated = newState.zooCodeIsAuthenticated ?? provider.zooCodeIsAuthenticated
-					setShowWelcome(!checkExistKey(provider.apiConfiguration, provider.zooCodeIsAuthenticated))
+					if (newState.apiConfiguration !== undefined || !rejectedDelta) {
+						setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
+					}
 					setDidHydrateState(true)
 					recordDiagnosticsHydration(true)
 					// Update alwaysAllowFollowupQuestions if present in state message

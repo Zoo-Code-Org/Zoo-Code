@@ -4,6 +4,7 @@
 \* the renderer current. TLC explores 24 states at a bound of two settings
 \* requests and finds the settings-drop fault. The model does not check IO or
 \* React side effects; the provider and webview regression suites cover them.
+\* PR #2749 review 6452906388. Delivery order is covered here. WebviewDeliverySafety checks post acknowledgements.
 ---- MODULE TranscriptRecovery ----
 EXTENDS Naturals, FiniteSets
 

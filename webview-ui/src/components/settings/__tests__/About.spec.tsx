@@ -174,14 +174,14 @@ describe("About", () => {
 		expect(screen.getByRole("checkbox", { name: /telemetry/i })).toBeChecked()
 	})
 
-	it("shows the telemetry checkbox as checked when the setting is unset (disclosed opt-out default)", () => {
+	it("shows the telemetry checkbox as clear when the setting is unset (opt-in default)", () => {
 		render(
 			<TranslationProvider>
 				<About {...defaultProps} telemetrySetting="unset" />
 			</TranslationProvider>,
 		)
 
-		expect(screen.getByRole("checkbox", { name: /telemetry/i })).toBeChecked()
+		expect(screen.getByRole("checkbox", { name: /telemetry/i })).not.toBeChecked()
 	})
 
 	it("does not show the telemetry checkbox as checked when the setting is disabled", () => {

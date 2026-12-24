@@ -1,5 +1,5 @@
 import { providerIdentifiers } from "@roo-code/types"
-import { render, screen, act, fireEvent } from "@/utils/test-utils"
+import { render, screen, act } from "@/utils/test-utils"
 import React from "react"
 
 import {
@@ -31,7 +31,6 @@ const TestComponent = () => {
 		setAllowedCommands,
 		soundEnabled,
 		showWelcome,
-		setApiConfiguration,
 		didHydrateState,
 		showRooIgnoredFiles,
 		setShowRooIgnoredFiles,
@@ -50,9 +49,6 @@ const TestComponent = () => {
 			<div data-testid="allowed-commands">{JSON.stringify(allowedCommands)}</div>
 			<div data-testid="sound-enabled">{JSON.stringify(soundEnabled)}</div>
 			<div data-testid="show-welcome">{JSON.stringify(showWelcome)}</div>
-			<button type="button" onClick={() => setApiConfiguration({ apiKey: "a" })}>
-				Enter key draft
-			</button>
 			<div data-testid="hydrated">{JSON.stringify(didHydrateState)}</div>
 			<div data-testid="show-rooignored-files">{JSON.stringify(showRooIgnoredFiles)}</div>
 			<button data-testid="update-button" onClick={() => setAllowedCommands(["npm install", "git status"])}>
@@ -151,6 +147,38 @@ const InitialStateTestComponent = () => {
 
 describe("ExtensionStateContext", () => {
 	afterEach(() => vi.restoreAllMocks())
+	it("keeps chat visible after a consent update for a configured provider", () => {
+		function View() {
+			const { showWelcome, telemetrySetting } = useExtensionState()
+			return <div>{showWelcome ? "Welcome" : `Chat: ${telemetrySetting}`}</div>
+		}
+
+		render(
+			<ExtensionStateContextProvider>
+				<View />
+			</ExtensionStateContextProvider>,
+		)
+
+		const postState = (state: Partial<ExtensionState>) => {
+			const message: ExtensionMessage = { type: "state", state }
+			act(() => window.dispatchEvent(new MessageEvent("message", { data: message })))
+		}
+		const apiConfiguration: ProviderSettings = {
+			apiProvider: providerIdentifiers.anthropic,
+			apiKey: "test-key",
+		}
+
+		postState({ apiConfiguration, telemetrySetting: "enabled", vscodeTelemetryEnabled: true })
+		expect(screen.getByText("Chat: enabled")).toBeInTheDocument()
+
+		postState({ apiConfiguration, telemetrySetting: "disabled", vscodeTelemetryEnabled: false })
+		expect(screen.getByText("Chat: disabled")).toBeInTheDocument()
+		expect(screen.queryByText("Welcome")).not.toBeInTheDocument()
+
+		postState({ apiConfiguration: {}, telemetrySetting: "unset" })
+		expect(screen.getByText("Welcome")).toBeInTheDocument()
+	})
+
 	it.each([
 		["the item matches the pinned task id and no item is loaded yet", "task-a", undefined, "task-a", true],
 		["the item belongs to another task", "task-a", undefined, "task-b", false],
@@ -1267,55 +1295,6 @@ describe("incremental transcript integration", () => {
 		expect(screen.getByTestId("current-task-id")).toHaveTextContent("b")
 		expectMessages([])
 		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("true")
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
-	})
-
-	it("uses the saved gateway profile when a rejected transcript delta carries only login state", () => {
-		render(
-			<ExtensionStateContextProvider>
-				<TestComponent />
-			</ExtensionStateContextProvider>,
-		)
-		const current: ClineMessage = { ts: 1, type: "say", say: "text", text: "first" }
-		receive({
-			type: "state",
-			state: {
-				currentTaskId: "a",
-				clineMessagesSeq: 1,
-				clineMessages: [current],
-				apiConfiguration: { apiProvider: providerIdentifiers.zooGateway },
-			},
-		})
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
-		receive({
-			type: "state",
-			state: { currentTaskId: "b", zooCodeIsAuthenticated: true, clineMessagesSeq: 3 },
-			clineMessagesDelta: { taskId: "b", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
-		})
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
-		expect(screen.getByTestId("current-task-id")).toHaveTextContent("a")
-		expectMessages([current])
-		receive({ type: "state", state: { soundEnabled: true } })
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
-		receive({ type: "state", state: { zooCodeIsAuthenticated: false } })
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
-	})
-
-	it("keeps onboarding open while the API key is a local draft", () => {
-		render(
-			<ExtensionStateContextProvider>
-				<TestComponent />
-			</ExtensionStateContextProvider>,
-		)
-		receive({ type: "state", state: { apiConfiguration: { apiProvider: providerIdentifiers.anthropic } } })
-		fireEvent.click(screen.getByRole("button", { name: "Enter key draft" }))
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
-		receive({ type: "state", state: { soundEnabled: true } })
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
-		receive({
-			type: "state",
-			state: { apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "a" } },
-		})
 		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
 	})
 

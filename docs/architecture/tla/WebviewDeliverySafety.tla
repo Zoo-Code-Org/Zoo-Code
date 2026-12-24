@@ -1,31 +1,28 @@
-\* Models postStateToWebview and webviewMessageHandler ask responses.
-\* A failed launch post must not end hydration.
-\* A stale approval must not answer another ask.
-\* Cost: one delivery result or one response across image resolution.
-\* A post deferred during launch must be sent after delivery.
-\* Native delivery and task identity checks are inputs.
-\* Added 3 from PR #2749 reviews 6407799648 and 6444800107.
-\* TLC passed 18 states. All three fault controls violated their invariants.
+\* Source: hydrateWebviewTranscript and postClineMessagesSync. Sink: the retry flag.
+\* A failed launch must not unlock deltas. A deferred ask must reach the renderer.
+\* A successful sync covers a deferred settings-only post in the same session.
+\* One launch and one deferred update. Renderer identity and transport are inputs.
+\* PR #2749 review 6452906388: added recovery during the pending post.
+\* TLC passed eight states. All three fault controls broke the expected invariant.
+\* Tests exercise renderer replacement. TLC checks the delivery rules.
 ---- MODULE WebviewDeliverySafety ----
-CONSTANT FinishHydration(_), AcceptResponse(_, _), CatchUp(_)
-VARIABLES phase, delivered, currentAtStart, currentAtEnd, accepted, deferred, caughtUp
-vars == <<phase, delivered, currentAtStart, currentAtEnd, accepted, deferred, caughtUp>>
-Init == /\ phase = "start"
-        /\ delivered = FALSE /\ currentAtStart = FALSE /\ currentAtEnd = FALSE /\ accepted = FALSE /\ deferred = FALSE /\ caughtUp = FALSE
+CONSTANT FinishHydration(_), CatchUp(_), AcceptRecovery(_, _)
+VARIABLES phase, delivered, accepted, deferred, caughtUp, recovered
+vars == <<phase, delivered, accepted, deferred, caughtUp, recovered>>
+Init == /\ phase = "start" /\ delivered = FALSE /\ accepted = FALSE
+        /\ deferred = FALSE /\ caughtUp = FALSE /\ recovered = FALSE
 Post == /\ phase = "start" /\ delivered' \in BOOLEAN
         /\ phase' = "posted" /\ accepted' = FinishHydration(delivered')
         /\ caughtUp' = (delivered' /\ CatchUp(deferred))
-        /\ UNCHANGED <<currentAtStart, currentAtEnd, deferred>>
-Receive == /\ phase = "start" /\ currentAtStart' \in BOOLEAN
-           /\ phase' = "resolving" /\ UNCHANGED <<delivered, currentAtEnd, accepted, deferred, caughtUp>>
-Respond == /\ phase = "resolving" /\ currentAtEnd' \in BOOLEAN
-           /\ phase' = "responded" /\ accepted' = AcceptResponse(currentAtStart, currentAtEnd')
-           /\ UNCHANGED <<delivered, currentAtStart, deferred, caughtUp>>
+        /\ UNCHANGED <<deferred, recovered>>
 Defer == /\ phase = "start" /\ ~deferred /\ deferred' = TRUE
-         /\ UNCHANGED <<phase, delivered, currentAtStart, currentAtEnd, accepted, caughtUp>>
-Next == Defer \/ Post \/ Receive \/ Respond
+         /\ UNCHANGED <<phase, delivered, accepted, caughtUp, recovered>>
+Sync == /\ phase = "posted" /\ delivered /\ deferred /\ recovered' \in BOOLEAN
+        /\ phase' = "settingsOnly" /\ accepted' = AcceptRecovery(delivered, recovered')
+        /\ UNCHANGED <<delivered, deferred, caughtUp>>
+Next == Defer \/ Post \/ Sync
 Spec == Init /\ [][Next]_vars
 DeliveryRequired == phase = "posted" => (accepted = delivered)
-ScopedResponse == phase = "responded" => (accepted = (currentAtStart /\ currentAtEnd))
 PostDeferredUpdate == phase = "posted" /\ delivered /\ deferred => caughtUp
+HonorRecovery == phase = "settingsOnly" => (accepted = recovered)
 ====

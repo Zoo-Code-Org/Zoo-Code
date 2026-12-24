@@ -1,6 +1,6 @@
 # Zoo Code Privacy Policy
 
-**Last Updated: August 15th, 2026**
+**Last Updated: December 23rd, 2026**
 
 Zoo Code respects your privacy and is committed to transparency about how we
 handle your data. Below is a simple breakdown of where key pieces of data
@@ -40,11 +40,12 @@ go—and, importantly, where they don't.
   hashed ID only for product analytics and error grouping.
   PostHog event data is retained for 12 months under our current project
   configuration. This PostHog-based telemetry does **not** collect your code or AI
-  prompts. Telemetry is on by default. To turn it off, choose "Disabled" in
-  the settings or in the notice shown on first use. The notice remains until
-  you explicitly Accept or Decline. Telemetry also follows VS Code's own
+  prompts. Telemetry is off until you turn it on. To allow it, select the telemetry checkbox in
+  the settings or choose "Accept" in the notice shown on first use. The notice
+  remains until you explicitly Accept or Decline. If you decline, or make no
+  choice, Zoo Code sends no telemetry. Telemetry also follows VS Code's own
   global telemetry setting: if you turn that off, Zoo Code stops sending
-  telemetry right away, even if the Zoo Code setting says "Enabled."
+  telemetry right away, even if you selected the Zoo Code telemetry checkbox.
 - **Marketplace Requests**: When you browse or search the Marketplace for Model
   Configuration Profiles (MCPs) or Custom Modes, Zoo Code makes a secure API
   call to Zoo Code's backend servers to retrieve listing information. These
@@ -61,8 +62,8 @@ go—and, importantly, where they don't.
 ## **Your Choices & Control**
 
 - You can run models locally to prevent data being sent to third-parties.
-- Telemetry collection is enabled by default to help us improve Zoo Code, but
-  you can opt out at any time through the settings.
+- Telemetry helps us improve Zoo Code. You can turn it on or off at any time
+  through the settings.
 - You can delete Zoo Code to stop all data collection.
 
 ## **Security & Updates**

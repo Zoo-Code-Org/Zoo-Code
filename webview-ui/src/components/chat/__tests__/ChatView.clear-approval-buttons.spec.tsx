@@ -112,14 +112,13 @@ const START_NEW_TASK_BUTTON_LABEL = "chat:startNewTask.title"
 const SEE_NEW_CHANGES_BUTTON_LABEL = "chat:seeNewChanges.title"
 const RESTORE_CHANGES_BUTTON_LABEL = "chat:restoreChanges.title"
 
-const hydrateState = (clineMessages: ClineMessage[], currentTaskId?: string) => {
+const hydrateState = (clineMessages: ClineMessage[]) => {
 	window.postMessage(
 		{
 			type: "state",
 			state: {
 				version: "1.0.0",
 				clineMessages,
-				currentTaskId,
 				taskHistory: [],
 				shouldShowAnnouncement: false,
 				allowedCommands: [],
@@ -352,35 +351,6 @@ describe("ChatView approval button behavior", () => {
 		await screen.findByText(button)
 		invoke(action)
 		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse })
-	})
-
-	it("scopes command approval to the displayed ask and task", async () => {
-		renderChatView()
-		await act(async () => hydrateState(commandAsk(), "visible-task"))
-		await screen.findByText(RUN_BUTTON_LABEL)
-		invoke("primaryButtonClick")
-		expect(vscode.postMessage).toHaveBeenCalledWith({
-			type: "askResponse",
-			askResponse: "yesButtonClicked",
-			taskId: "visible-task",
-			messageTs: 2,
-		})
-	})
-
-	it.each([undefined, "resume with feedback"])("scopes Resume to the displayed ask (feedback: %s)", async (text) => {
-		renderChatView()
-		await act(async () => hydrateState(askMessages("resume_task"), "visible-task"))
-		await screen.findByText(RESUME_BUTTON_LABEL)
-		invoke("primaryButtonClick", text)
-		expect(vscode.postMessage).toHaveBeenCalledWith(
-			expect.objectContaining({
-				type: "askResponse",
-				askResponse: "yesButtonClicked",
-				taskId: "visible-task",
-				messageTs: 2,
-				...(text ? { text } : {}),
-			}),
-		)
 	})
 
 	it("cancels streaming when the extension invokes the secondary action", async () => {

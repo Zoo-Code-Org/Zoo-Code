@@ -31,6 +31,7 @@ vi.mock("fs/promises", () => ({
 	mkdir: vi.fn(),
 	readFile: vi.fn(),
 	writeFile: vi.fn(),
+	realpath: vi.fn(),
 	stat: vi.fn(),
 	readdir: vi.fn(),
 	rm: vi.fn(),
@@ -64,6 +65,7 @@ describe("CustomModesManager - Export/Import with Slug Changes", () => {
 		;(fileExistsAtPath as Mock).mockImplementation(async (path: string) => {
 			return path === mockSettingsPath || path === mockRoomodes
 		})
+		vi.mocked(fs.realpath).mockImplementation(async (target) => String(target))
 		;(fs.mkdir as Mock).mockResolvedValue(undefined)
 		;(fs.writeFile as Mock).mockResolvedValue(undefined)
 		;(fs.stat as Mock).mockResolvedValue({ isDirectory: () => true })
