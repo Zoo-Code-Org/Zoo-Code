@@ -461,6 +461,53 @@ describe("generateImageTool", () => {
 			)
 		})
 
+		it.each(["ignored resolved path", "changed path after approval"] as const)(
+			"does not upload an image with an %s",
+			async (reason) => {
+				const input = path.resolve(mockCline.cwd, "reference.png")
+				if (reason === "ignored resolved path") {
+					vi.mocked(fs.realpath).mockResolvedValue(input)
+					mockCline.rooIgnoreController.validateAccess.mockImplementation(
+						(filePath: string) => filePath !== input,
+					)
+				} else {
+					vi.mocked(fs.realpath)
+						.mockResolvedValueOnce(input)
+						.mockResolvedValueOnce(path.resolve(mockCline.cwd, "other.png"))
+				}
+				vi.mocked(pathUtils.isRealPathOutsideWorkspace).mockResolvedValue(false)
+				const generateImage = vi.fn<OpenRouterHandler["generateImage"]>()
+				vi.mocked(OpenRouterHandler).mockImplementation(function (this: OpenRouterHandler) {
+					this.generateImage = generateImage
+					return this
+				})
+
+				await generateImageTool.execute(
+					{ prompt: "Resize", path: "result.png", image: "reference.png" },
+					mockCline as Task,
+					{
+						askApproval: mockAskApproval,
+						handleError: mockHandleError,
+						pushToolResult: mockPushToolResult,
+						toolCallId: "test-tool-call-id",
+					},
+				)
+
+				expect(generateImage).not.toHaveBeenCalled()
+				expect(fs.open).not.toHaveBeenCalled()
+				if (reason === "ignored resolved path") {
+					expect(mockAskApproval).not.toHaveBeenCalled()
+					expect(mockCline.say).toHaveBeenCalledWith("rooignore_error", input)
+				} else {
+					expect(mockAskApproval).toHaveBeenCalledOnce()
+					expect(mockHandleError).toHaveBeenCalledWith(
+						"generating image",
+						expect.objectContaining({ message: expect.stringContaining("path changed") }),
+					)
+				}
+			},
+		)
+
 		it.each(["opened file during read", "path before upload"] as const)(
 			"rejects a changed input image at %s",
 			async (stage) => {
