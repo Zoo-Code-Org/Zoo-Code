@@ -2,11 +2,11 @@
 \* Source: RooIgnoreController.loadRooIgnore receives watcher events.
 \* Sink: RooIgnoreController.validateAccess reads active ignore rules.
 \* Failure: a reload clears rules or an old read replaces newer rules.
-\* Invariants: old rules stay until a read finishes; newest rules win.
+\* Invariants: rules stay during a read; the last successful read wins.
 \* Expect: safe mode passes; each fault violates its invariant.
 \* Model: file reads are oracles; this does not model the ignore parser.
-\* Review: 0 covered, 0 added, 0 gap.
-\* Result: safe 8 states pass; both fault settings fail.
+\* Review: CodeRabbit 6501135991 added the failed newer reload case.
+\* Result: safe 7 states pass; both fault configs fail as expected.
 \* Cost: about 15 agent minutes for model, replay, and focused checks.
 \* Findings: old rules were empty during reload in the unfixed code.
 \* Gate: direct TLC 2.19 and focused unit tests pass.
@@ -31,7 +31,7 @@ StartNew == /\ generation = 1
             /\ UNCHANGED <<oldPending, newCompleted>>
 FinishOld == /\ oldPending
              /\ oldPending' = FALSE
-             /\ active' = IF generation = 1 \/ AcceptStaleCompletion THEN "old" ELSE active
+             /\ active' = IF ~newCompleted \/ AcceptStaleCompletion THEN "old" ELSE active
              /\ UNCHANGED <<generation, newPending, newCompleted>>
 FinishNew == /\ newPending
              /\ newPending' = FALSE

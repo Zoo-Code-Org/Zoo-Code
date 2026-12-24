@@ -50,6 +50,7 @@ export class RooIgnoreController {
 	private cwd: string
 	private ignoreInstance: Ignore
 	private loadGeneration = 0
+	private committedGeneration = 0
 	private initialLoad?: Promise<void>
 	private policyLoaded = false
 	private disposables: vscode.Disposable[] = []
@@ -121,10 +122,11 @@ export class RooIgnoreController {
 				nextIgnore.add(content)
 				nextIgnore.add(".rooignore")
 			}
-			if (generation === this.loadGeneration) {
+			if (generation > this.committedGeneration) {
 				this.ignoreInstance = nextIgnore
 				this.rooIgnoreContent = content
 				this.policyLoaded = true
+				this.committedGeneration = generation
 			}
 		} catch (error) {
 			// Should never happen: reading file failed even though it exists

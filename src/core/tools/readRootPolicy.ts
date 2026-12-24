@@ -10,8 +10,9 @@ interface LocalRoot {
 const taskRoots = new WeakMap<object, LocalRoot[]>()
 
 function relativeWithin(root: string, target: string): string | undefined {
-	const relative = path.relative(root, target)
-	return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) ? undefined : relative
+	if (target === root) return ""
+	const prefix = root.endsWith(path.sep) ? root : root + path.sep
+	return target.startsWith(prefix) ? target.slice(prefix.length) : undefined
 }
 
 /** Classify the name only. Do not inspect the target before approval. */

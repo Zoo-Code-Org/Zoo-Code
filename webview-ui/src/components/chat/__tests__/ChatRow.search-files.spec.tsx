@@ -48,6 +48,7 @@ describe("ChatRow search results", () => {
 		const result = JSON.stringify({
 			tool: "searchFiles",
 			path: "src",
+			filePattern: isOutsideWorkspace ? "*.ts" : undefined,
 			regex: "needle",
 			content: "src/a.ts: needle",
 			isOutsideWorkspace,
