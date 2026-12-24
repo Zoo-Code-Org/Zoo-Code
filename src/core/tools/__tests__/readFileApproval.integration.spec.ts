@@ -25,7 +25,7 @@ async function withWorkspace(run: (paths: { cwd: string; inside: string; outside
 		await fs.symlink(inside, cwd, "junction")
 		Object.defineProperty(vscode.workspace, "workspaceFolders", {
 			configurable: true,
-			value: [{ uri: { fsPath: cwd } }],
+			value: [{ uri: { scheme: "file", fsPath: cwd } }],
 		})
 		await run({ cwd, inside, outside })
 	} finally {
@@ -68,7 +68,7 @@ async function executeRead(
 		api: { getModel: () => ({ info: { supportsImages: false } }) },
 		ask,
 		say: vi.fn().mockResolvedValue(undefined),
-		rooIgnoreController: { validateAccess: () => true },
+		rooIgnoreController: { validateAccess: () => true, waitForInitialLoad: async () => {} },
 		fileContextTracker: { trackFileContext: vi.fn().mockResolvedValue(undefined) },
 		providerRef: { deref: () => undefined },
 		activeToolContexts: new Map(),
@@ -91,7 +91,7 @@ const formats = [
 ]
 
 describe.each(formats)("$name read approval", ({ params }) => {
-	it("uses the destination for workspace and file pattern permissions", async () => {
+	it("asks for the requested path, then rejects a linked destination", async () => {
 		await withWorkspace(async ({ cwd, inside, outside }) => {
 			const externalFile = path.join(outside, "notes.txt")
 			await fs.writeFile(externalFile, "outside fixture")
@@ -101,14 +101,16 @@ describe.each(formats)("$name read approval", ({ params }) => {
 			const requested = params("linked/notes.txt")
 			const workspaceOnly = await executeRead(cwd, requested, { alwaysAllowReadOnly: true })
 			expect(workspaceOnly.ask.mock.calls[0][5].fileTargets).toEqual([
-				{ absolutePath: externalFile, isOutsideWorkspace: true },
+				{ absolutePath: path.join(cwd, "linked", "notes.txt"), isOutsideWorkspace: false },
 			])
-			expect(workspaceOnly.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Denied by user"))
+			expect(workspaceOnly.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("linked path"))
 
 			const aliasOnly = await executeRead(cwd, requested, { allowedReadFiles: ["linked/**"] })
-			expect(aliasOnly.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Denied by user"))
+			expect(aliasOnly.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("linked path"))
 
-			const destinationAllowed = await executeRead(cwd, requested, { allowedReadFiles: [externalFile] })
+			const destinationAllowed = await executeRead(cwd, params(externalFile), {
+				allowedReadFiles: [externalFile],
+			})
 			expect(destinationAllowed.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("outside fixture"))
 
 			const insideAllowed = await executeRead(cwd, params("notes.txt"), { alwaysAllowReadOnly: true })
@@ -116,7 +118,7 @@ describe.each(formats)("$name read approval", ({ params }) => {
 		})
 	})
 
-	it("rejects a file replaced while approval was pending", async () => {
+	it("reads the approved name after a same-scope replacement", async () => {
 		await withWorkspace(async ({ cwd, inside }) => {
 			const original = path.join(inside, "notes.txt")
 			const replacement = path.join(inside, "replacement.txt")
@@ -131,10 +133,31 @@ describe.each(formats)("$name read approval", ({ params }) => {
 					await fs.rename(replacement, original)
 				},
 			)
-			expect(pushToolResult).toHaveBeenCalledWith(
-				expect.stringContaining("File changed after approval was requested"),
+			expect(pushToolResult).toHaveBeenCalledWith(expect.stringContaining("replacement fixture"))
+		})
+	})
+
+	it("does not inspect a missing target when approval is denied", async () => {
+		await withWorkspace(async ({ cwd }) => {
+			const result = await executeRead(cwd, params("missing.txt"), {})
+			expect(result.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Denied by user"))
+			expect(result.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("ENOENT"))
+		})
+	})
+
+	it("rejects a link introduced during approval", async () => {
+		await withWorkspace(async ({ cwd, inside, outside }) => {
+			await fs.writeFile(path.join(outside, "notes.txt"), "outside fixture")
+			const result = await executeRead(
+				cwd,
+				params("new-link/notes.txt"),
+				{ alwaysAllowReadOnly: true },
+				async () => {
+					await fs.symlink(outside, path.join(inside, "new-link"), "junction")
+				},
 			)
-			expect(pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("replacement fixture"))
+			expect(result.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("linked path"))
+			expect(result.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("outside fixture"))
 		})
 	})
 })

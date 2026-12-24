@@ -162,6 +162,7 @@ function createMockTask(options: MockTaskOptions = {}) {
 		recordToolError: vi.fn(),
 		rooIgnoreController: {
 			validateAccess: vi.fn().mockReturnValue(rooIgnoreAllowed),
+			waitForInitialLoad: vi.fn().mockResolvedValue(undefined),
 		},
 		fileContextTracker: {
 			trackFileContext: vi.fn().mockResolvedValue(undefined),
@@ -188,13 +189,13 @@ function createMockCallbacks() {
 
 const originalWorkspaceFolders = vscode.workspace.workspaceFolders
 
-function setWorkspaceFolders(folders: readonly { uri: { fsPath: string } }[] | undefined) {
+function setWorkspaceFolders(folders: readonly { uri: { scheme: string; fsPath: string } }[] | undefined) {
 	Object.defineProperty(vscode.workspace, "workspaceFolders", { value: folders, configurable: true, writable: true })
 }
 
 /** Makes the task cwd the workspace, so the tool's real containment check can give both verdicts. */
 function useTaskCwdAsWorkspace() {
-	setWorkspaceFolders([{ uri: { fsPath: path.resolve("/test/workspace") } }])
+	setWorkspaceFolders([{ uri: { scheme: "file", fsPath: path.resolve("/test/workspace") } }])
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────

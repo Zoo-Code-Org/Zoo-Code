@@ -47,8 +47,10 @@ export async function isCanonicalPathOutsideWorkspace(canonicalPath: string): Pr
 	for (const folder of vscode.workspace.workspaceFolders ?? []) {
 		const root = await realpath(path.resolve(folder.uri.fsPath)).catch(() => undefined)
 		if (!root) continue
-		const relative = path.relative(root, canonicalPath)
-		if (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative)) {
+		// Both names came from realpath. Compare their actual spelling: Windows
+		// directories can opt into case-sensitive names.
+		const prefix = root.endsWith(path.sep) ? root : root + path.sep
+		if (canonicalPath === root || canonicalPath.startsWith(prefix)) {
 			return false
 		}
 	}
