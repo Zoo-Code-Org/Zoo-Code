@@ -1,12 +1,16 @@
 name: Coding task evaluations
 
-# First stage of #2085. Candidate results only. No baseline promotion or publishing.
+# Advisory release evaluation. Baseline promotion uses a separate approved workflow.
 # Trust boundaries: docs/architecture/tla/EvalWorkflow.tla.
 on:
     workflow_dispatch:
+    push:
+        tags:
+            - "v*.*.*"
 
 permissions:
     contents: read
+    pull-requests: read
 
 concurrency:
     group: agent-evals
@@ -14,7 +18,7 @@ concurrency:
 
 jobs:
     evaluate:
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.ref_protected && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && startsWith(github.ref, 'refs/tags/v')))
         runs-on: ubuntu-24.04
         timeout-minutes: 120
         environment: final-vscode-review-smoke
@@ -29,6 +33,15 @@ jobs:
               uses: ./.github/actions/setup-node-pnpm
               with:
                   install-args: "--frozen-lockfile"
+
+            - name: Validate candidate authorization
+              id: authorization
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  CANDIDATE_SHA: ${{ github.sha }}
+                  IS_PROTECTED_REF: ${{ github.ref_protected }}
+                  BASELINE_DIRECTORY: ${{ runner.temp }}/agent-evals-baselines
+              run: node --import tsx scripts/agent-evals/authorize-evaluation.mts
 
             - name: Install display dependencies
               timeout-minutes: 5
@@ -60,6 +73,7 @@ jobs:
                   EVAL_OUT: ${{ runner.temp }}/agent-evals
               run: |
                   set -euo pipefail
+                  test -n "$SOLHEIM_API_KEY"
                   test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
                   test -z "$(git status --porcelain --untracked-files=all)"
                   xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
@@ -70,6 +84,8 @@ jobs:
               env:
                   CANDIDATE_SHA: ${{ github.sha }}
                   EVAL_OUT: ${{ runner.temp }}/agent-evals
+                  BASELINE_DIRECTORY: ${{ runner.temp }}/agent-evals-baselines
+                  BASELINE_REGISTRY_COMMIT: ${{ steps.authorization.outputs.registry_commit }}
               run: node --import tsx scripts/agent-evals/coding-summary.mts
 
             - name: Upload candidate results and traces
@@ -80,6 +96,8 @@ jobs:
                   path: |
                       ${{ runner.temp }}/agent-evals/side-results.json
                       ${{ runner.temp }}/agent-evals/candidate-report.md
+                      ${{ runner.temp }}/agent-evals/release-evidence.json
+                      ${{ runner.temp }}/agent-evals/release-report.json
                       ${{ runner.temp }}/agent-evals/artifacts
                   if-no-files-found: error
                   retention-days: 90
