@@ -335,10 +335,10 @@ describe("OpenAI native models", () => {
 	it("uses current GPT-5.6 base pricing and context metadata", () => {
 		expect(openAiNativeModels["gpt-5.6-sol"]).toMatchObject({
 			contextWindow: 1_050_000,
-			inputPrice: 4,
-			cacheWritesPrice: 5,
-			cacheReadsPrice: 0.4,
-			outputPrice: 20,
+			inputPrice: 5,
+			cacheWritesPrice: 6.25,
+			cacheReadsPrice: 0.5,
+			outputPrice: 30,
 		})
 		expect(openAiNativeModels["gpt-5.6-terra"]).toMatchObject({
 			contextWindow: 1_050_000,

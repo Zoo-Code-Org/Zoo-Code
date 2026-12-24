@@ -31,6 +31,7 @@ describe("opencode-go registry", () => {
 		"glm-5.2",
 		"glm-5.3",
 		"kimi-k3",
+		"kimi-k3.2-flash",
 		"kimi-k2.5",
 		"kimi-k2.6",
 		"mimo-v2.5",
@@ -99,6 +100,28 @@ describe("opencode-go registry", () => {
 			expect(info?.inputPrice).toBe(3.0)
 			expect(info?.outputPrice).toBe(15.0)
 			expect(info?.cacheReadsPrice).toBe(0.3)
+		})
+
+		it("kimi-k3.2-flash exposes its native limits, always-on reasoning, and Go pricing", () => {
+			const info = getOpencodeGoModelInfo("kimi-k3.2-flash")
+			expect(info).toBeDefined()
+			expect(info?.maxTokens).toBe(131_072)
+			expect(info?.contextWindow).toBe(1_048_576)
+			expect(info?.supportsImages).toBe(true)
+			expect(info?.supportsReasoningEffort).toEqual(["low", "high", "max"])
+			expect(info?.reasoningEffort).toBe("max")
+			expect(info?.preserveReasoning).toBe(true)
+			// Temperature is vendor-fixed at 1.0, so the entry opts out of user
+			// temperature control and both Go request paths pin the wire value.
+			expect(info?.supportsTemperature).toBe(false)
+			expect(info?.defaultTemperature).toBe(1.0)
+			expect(info?.supportsPromptCache).toBe(true)
+			expect(info?.inputPrice).toBe(0.3)
+			expect(info?.outputPrice).toBe(1.2)
+			expect(info?.cacheWritesPrice).toBe(0.3)
+			expect(info?.cacheReadsPrice).toBe(0.006)
+			expect(isOpencodeGoAnthropicFormatModel("kimi-k3.2-flash")).toBe(false)
+			expect(isOpencodeGoResponsesFormatModel("kimi-k3.2-flash")).toBe(false)
 		})
 
 		it("exposes current Qwen3.8 Max capabilities and Go pricing", () => {
