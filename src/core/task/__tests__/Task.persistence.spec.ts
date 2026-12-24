@@ -1714,6 +1714,41 @@ describe("Task persistence", () => {
 			expect(result).toBe(false)
 		})
 
+		it("returns false from overwriteClineMessages and restores memory when the write fails", async () => {
+			mockSaveTaskMessages.mockRejectedValueOnce(new Error("write error"))
+
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			task.clineMessages = [{ ts: 1, type: "say", say: "text", text: "kept" }]
+			const before = task.clineMessages
+
+			const result = await task.overwriteClineMessages([{ ts: 2, type: "say", say: "text", text: "replacement" }])
+
+			expect(result).toBe(false)
+			expect(task.clineMessages).toBe(before)
+			expect(task.clineMessages[0]?.text).toBe("kept")
+		})
+
+		it("returns true from overwriteClineMessages when the write succeeds", async () => {
+			mockSaveTaskMessages.mockResolvedValueOnce([])
+
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+
+			const result = await task.overwriteClineMessages([{ ts: 1, type: "say", say: "text", text: "replacement" }])
+
+			expect(result).toBe(true)
+			expect(task.clineMessages[0]?.text).toBe("replacement")
+		})
+
 		it("snapshots the array before passing to saveTaskMessages", async () => {
 			mockSaveTaskMessages.mockResolvedValueOnce([])
 
