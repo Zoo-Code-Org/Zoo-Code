@@ -68,6 +68,56 @@ describe("OpenAI native models", () => {
 		}
 	})
 
+	it("curates the Daybreak-gated GPT-6 Cyber entry with its long-context pricing", () => {
+		// https://developers.openai.com/api/docs/models/gpt-6-cyber
+		expect(openAiNativeModels["gpt-6-cyber"]).toMatchObject({
+			maxTokens: 128_000,
+			contextWindow: 1_050_000,
+			supportsImages: true,
+			supportsPromptCache: true,
+			inputPrice: 20.0,
+			outputPrice: 100.0,
+			cacheWritesPrice: 25,
+			cacheWritesPrice12h: 50,
+			cacheReadsPrice: 2.0,
+			longContextPricing: {
+				thresholdTokens: 272_000,
+				inputPriceMultiplier: 2,
+				outputPriceMultiplier: 1.5,
+				cacheWritesPriceMultiplier: 2,
+				cacheReadsPriceMultiplier: 2,
+				appliesToServiceTiers: ["default"],
+			},
+		})
+		// The Daybreak cyber models document no configurable reasoning-effort
+		// control, so none is declared.
+		expect("supportsReasoningEffort" in openAiNativeModels["gpt-6-cyber"]).toBe(false)
+	})
+
+	it("curates GPT-6.2 Cyber with text-only input, its higher rates, and its access gate", () => {
+		// https://developers.openai.com/api/docs/models/gpt-6.2-cyber
+		expect(openAiNativeModels["gpt-6.2-cyber"]).toMatchObject({
+			maxTokens: 128_000,
+			contextWindow: 1_050_000,
+			supportsImages: false,
+			supportsPromptCache: true,
+			inputPrice: 40.0,
+			outputPrice: 200.0,
+			cacheWritesPrice: 50,
+			cacheWritesPrice12h: 100,
+			cacheReadsPrice: 2.0,
+			longContextPricing: {
+				thresholdTokens: 272_000,
+				inputPriceMultiplier: 2,
+				outputPriceMultiplier: 1.5,
+				cacheWritesPriceMultiplier: 2,
+				cacheReadsPriceMultiplier: 2,
+				appliesToServiceTiers: ["default"],
+			},
+		})
+		expect("supportsReasoningEffort" in openAiNativeModels["gpt-6.2-cyber"]).toBe(false)
+	})
+
 	it("describes GPT-6.1 Terra pricing and optional native reasoning without changing defaults", () => {
 		expect(openAiNativeDefaultModelId).toBe("gpt-5.6-sol")
 		expect(openAiCodexDefaultModelId).toBe("gpt-5.6-sol")

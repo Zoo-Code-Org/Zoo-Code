@@ -625,6 +625,38 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"Omen Alpha is a multimodal reasoning model for coding workflows. Available via the Opencode Go plan.",
 	},
+	"subq-savant-1.4": {
+		maxTokens: 4_194_304,
+		contextWindow: 4_194_304,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		// The gateway payload reports temperature: false for the Savant models.
+		supportsTemperature: false,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "high",
+		inputPrice: 0.1,
+		outputPrice: 0.5,
+		cacheReadsPrice: 0.01,
+		description:
+			"SubQ Savant 1.4 is Subquadratic's long-context reasoning model that reads up to 4M tokens in one request, with tool calling, structured outputs, and image and PDF input. Available via the Opencode Go plan.",
+	},
+	"subq-savant-1.5": {
+		maxTokens: 4_194_304,
+		contextWindow: 4_194_304,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		// The gateway payload reports temperature: false for the Savant models.
+		supportsTemperature: false,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "high",
+		inputPrice: 0.1,
+		outputPrice: 0.5,
+		cacheReadsPrice: 0.01,
+		description:
+			"SubQ Savant 1.5 is Subquadratic's long-context reasoning model that reads up to 4M tokens in one request, with tool calling, structured outputs, and image and PDF input. Available via the Opencode Go plan.",
+	},
 
 	// --- OpenAI Responses ---
 	// Luna models are curated here because the Go gateway's model catalogue does
@@ -807,6 +839,9 @@ export const OPENCODE_GO_RESPONSES_FORMAT_MODELS = new Set<string>([
 	// --- Meta ---
 	"muse-spark-1.3-contributor",
 	"muse-spark-1.2-contributor",
+	// --- Subquadratic ---
+	"subq-savant-1.4",
+	"subq-savant-1.5",
 ])
 
 /**

@@ -111,6 +111,36 @@ describe("moonshot registry", () => {
 		})
 	})
 
+	describe("kimi-k3.2-flash", () => {
+		it("exposes the Flash model's limits, pricing, and reasoning allow-list", () => {
+			// https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart
+			const info = moonshotModels["kimi-k3.2-flash"]
+			expect(info).toBeDefined()
+			expect(info.maxTokens).toBe(131_072)
+			expect(info.contextWindow).toBe(1_048_576)
+			expect(info.supportsImages).toBe(true)
+			expect(info.supportsPromptCache).toBe(true)
+			expect(info.supportsReasoningEffort).toEqual(["low", "medium", "high", "xhigh", "max"])
+			expect(info.reasoningEffort).toBe("max")
+			expect(info.preserveReasoning).toBe(true)
+			expect(info.defaultTemperature).toBe(1.0)
+			expect(info.inputPrice).toBe(0.3)
+			expect(info.outputPrice).toBe(1.2)
+			expect(info.cacheWritesPrice).toBe(0.3)
+			expect(info.cacheWritesPrice1h).toBe(0.6)
+			expect(info.cacheReadsPrice).toBe(0.006)
+			expect(info.description).toContain("Flash")
+		})
+
+		it("keeps the K3-series cache-write structure of the 5m and 1h TTL tiers", () => {
+			for (const id of ["kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3"] as const) {
+				const info = moonshotModels[id]
+				expect(info.cacheWritesPrice).toBeDefined()
+				expect(info.cacheWritesPrice1h).toBe((info.cacheWritesPrice ?? 0) * 2)
+			}
+		})
+	})
+
 	describe("kimi-k2 retirement", () => {
 		const k2ModelIds = Object.keys(moonshotModels).filter((id) => id.startsWith("kimi-k2"))
 

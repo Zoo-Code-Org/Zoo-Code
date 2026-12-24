@@ -17,6 +17,26 @@ export type MoonshotModelId = keyof typeof moonshotModels
 export const moonshotDefaultModelId: MoonshotModelId = "kimi-k3.1-pro"
 
 export const moonshotModels = {
+	"kimi-k3.2-flash": {
+		maxTokens: 131_072,
+		contextWindow: 1_048_576, // 1M tokens
+		supportsImages: true, // Native visual understanding (text, image, video)
+		supportsPromptCache: true, // Automatic TTL context caching (5m default, 1h selectable)
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		inputPrice: 0.3, // $0.30 per million tokens (cache miss)
+		outputPrice: 1.2, // $1.20 per million tokens
+		cacheWritesPrice: 0.3, // $0.30 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 0.6, // $0.60 per million tokens (1h cache writes)
+		cacheReadsPrice: 0.006, // $0.006 per million tokens (cache hit)
+		defaultTemperature: 1.0, // temperature is fixed at 1.0
+		// K3.2 Flash is Kimi's first Flash model for high-volume, latency-sensitive
+		// workloads. It is rolling out on the Kimi API Platform; access currently
+		// requires contacting Kimi sales.
+		// https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart
+		description: `Kimi K3.2 Flash is Kimi's first Flash model, built for speed and cost efficiency on everyday, high-frequency, and latency-sensitive workloads, with a 1M-token context window, native image and video input, always-on thinking with configurable reasoning effort (low/medium/high/xhigh/max, default max), and flat pay-as-you-go pricing across the full context window.`,
+	},
 	"kimi-k3.1-pro": {
 		maxTokens: 131_072, // Default max_completion_tokens (configurable up to 1,048,576)
 		contextWindow: 1_048_576, // 1M tokens

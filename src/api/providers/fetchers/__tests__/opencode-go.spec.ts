@@ -298,6 +298,8 @@ describe("Opencode Go Fetchers", () => {
 				"muse-spark-1.3-contributor",
 				"muse-spark-1.2-contributor",
 				"omen-alpha",
+				"subq-savant-1.4",
+				"subq-savant-1.5",
 			]
 			expect(Object.keys(opencodeGoModels).sort()).toEqual([...modelIds].sort())
 
