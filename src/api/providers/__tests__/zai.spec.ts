@@ -21,6 +21,8 @@ import { clearAllMocks } from "../../../test-utils/reset"
 vitest.mock("openai", () => {
 	const createMock = vitest.fn()
 	return {
+		// Named export consumed by the provider for abort-error normalization
+		APIUserAbortError: class extends Error {},
 		default: vitest.fn(function () {
 			return { chat: { completions: { create: createMock } } }
 		}),
@@ -633,6 +635,58 @@ describe("ZAiHandler", () => {
 				}),
 				undefined,
 			)
+		})
+		it("createMessage should bridge the caller abort signal into the Z AI SDK request", async () => {
+			const handlerWithModel = new ZAiHandler({
+				apiModelId: "glm-4.7",
+				zaiApiKey: "test-zai-api-key",
+				zaiApiLine: "international_coding",
+			})
+			const controller = new AbortController()
+			let markRequestSent: (() => void) | undefined
+			const requestSent = new Promise<void>((resolve) => {
+				markRequestSent = resolve
+			})
+			mockCreate.mockImplementationOnce(() => {
+				markRequestSent?.()
+				// Keep the request in flight so the cancellation lands while it is pending.
+				return new Promise<never>(() => {})
+			})
+			const messageGenerator = handlerWithModel.createMessage("system prompt", [], {
+				taskId: "test-task",
+				abortSignal: controller.signal,
+			})
+			const iteration = messageGenerator.next()
+			void iteration.catch(() => {})
+			await requestSent
+			const requestOptions = mockCreate.mock.calls[0]?.[1]
+			const sdkSignal = requestOptions?.signal
+			// Assertion a: the SDK receives a request-owned signal, not the caller signal.
+			// The parent hands the SDK the caller signal directly, so this fails there.
+			expect(sdkSignal).toBeInstanceOf(AbortSignal)
+			expect(sdkSignal).not.toBe(controller.signal)
+			// Assertion b: aborting the caller while the request is pending aborts the SDK
+			// signal. The parent passes this too, so it pins the contract, not the fix.
+			controller.abort()
+			expect(sdkSignal?.aborted).toBe(true)
+		})
+
+		it("forwards the caller deadline into the Z AI thinking-route SDK request", async () => {
+			// The thinking route hands createMessage's request config to the SDK unchanged, so the
+			// caller deadline must reach it there. The base createStream re-derives the timeout and
+			// would hide the gap, which is why this asserts on the subclass forwarding path.
+			const handlerWithModel = new ZAiHandler({
+				apiModelId: "glm-4.7",
+				zaiApiKey: "test-zai-api-key",
+				zaiApiLine: "international_coding",
+			})
+			mockCreate.mockImplementationOnce(() => asyncStreamFrom([]))
+			const messageGenerator = handlerWithModel.createMessage("system prompt", [], {
+				taskId: "test-task",
+				timeoutMs: 30000,
+			})
+			await messageGenerator.next()
+			expect(mockCreate.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ timeout: 30000 }))
 		})
 	})
 
