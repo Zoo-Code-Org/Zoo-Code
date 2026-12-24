@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { generateImageTool } from "../GenerateImageTool"
+import { generateImageTool, isSameImageVersion } from "../GenerateImageTool"
 import { ToolUse } from "../../../shared/tools"
 import { Task } from "../../task/Task"
 import * as fs from "fs/promises"
@@ -48,6 +48,20 @@ function makeInputImageHandle() {
 		close: vi.fn().mockResolvedValue(undefined),
 	}
 }
+
+it("allows a Windows path and handle device mismatch for the same image", () => {
+	expect(isSameImageVersion(inputImageStats, { ...inputImageStats, dev: 9n }, "win32")).toBe(true)
+	expect(isSameImageVersion(inputImageStats, { ...inputImageStats, dev: 9n }, "linux")).toBe(false)
+})
+
+it.each([
+	["inode", { ino: 43n }],
+	["size", { size: 16n }],
+	["modified time", { mtimeNs: 2n }],
+	["change time", { ctimeNs: 2n }],
+])("rejects an image with a changed %s", (_field, changes) => {
+	expect(isSameImageVersion(inputImageStats, { ...inputImageStats, ...changes })).toBe(false)
+})
 
 describe("generateImageTool", () => {
 	let mockCline: any

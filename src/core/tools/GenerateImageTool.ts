@@ -1,5 +1,5 @@
 import path from "path"
-import type { BigIntStats } from "fs"
+import { constants, type BigIntStats } from "fs"
 import fs from "fs/promises"
 import * as vscode from "vscode"
 import {
@@ -21,13 +21,13 @@ import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ApprovalFileTarget, ToolUse } from "../../shared/tools"
 import { t } from "../../i18n"
 
-function isSameImageVersion(expected: BigIntStats, actual: BigIntStats): boolean {
+export function isSameImageVersion(expected: BigIntStats, actual: BigIntStats, platform = process.platform): boolean {
 	return (
 		expected.isFile() &&
 		actual.isFile() &&
 		expected.ino !== 0n &&
 		expected.ino === actual.ino &&
-		(process.platform === "win32" && expected.dev === 0n ? true : expected.dev === actual.dev) &&
+		(platform === "win32" || expected.dev === actual.dev) &&
 		expected.size === actual.size &&
 		expected.mtimeNs === actual.mtimeNs &&
 		expected.ctimeNs === actual.ctimeNs
@@ -207,7 +207,10 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 				if ((await fs.realpath(inputTarget.absolutePath)) !== inputTarget.absolutePath) {
 					throw new Error("The input image path changed before it could be read.")
 				}
-				const handle = await fs.open(inputTarget.absolutePath, "r")
+				const handle = await fs.open(
+					inputTarget.absolutePath,
+					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+				)
 				let imageBuffer: Buffer
 				try {
 					if (!isSameImageVersion(inputVersion, await handle.stat({ bigint: true }))) {

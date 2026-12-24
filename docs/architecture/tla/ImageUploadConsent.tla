@@ -3,8 +3,8 @@
 \* Expect: queued consent, early reads, and changed bytes can reach the sink.
 \* Cost: four configs, 24 safe states, 7-23 fault states.
 \* Finding: a changed revision can upload when the final check is absent.
-\* Review ratchet: PR #3025, covered 1 changed image, added 0, gap 0.
-\* Model gap: revision detection is an oracle; code tests must check it.
+\* Review ratchet: PR #3025, covered 1 changed image, added 0, gap 1.
+\* Model gap: revision and Windows device IDs are oracles; code tests check them.
 EXTENDS TLC
 
 CONSTANTS BlockQueued, BlockEarlyRead, CheckRevision
