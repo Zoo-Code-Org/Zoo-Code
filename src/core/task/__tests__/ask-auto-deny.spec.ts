@@ -124,6 +124,7 @@ async function attachQueue(task: Task) {
  */
 function attachTurnHarness(task: Task) {
 	task.messageCounts = { user: 0, assistant: 0 }
+	task["telemetryMessageCountsBaseline"] = { user: 0, assistant: 0 }
 	task.apiConversationHistory = []
 	task["abandoned"] = true
 	Object.defineProperty(task, "api", {

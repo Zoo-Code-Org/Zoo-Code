@@ -6536,7 +6536,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private recordMessageCount(role: keyof typeof this.messageCounts): void {
 		this.messageCounts[role]++
-		if (!TelemetryService.instance.isTelemetryEnabled()) {
+		if (!TelemetryService.hasInstance() || !TelemetryService.instance.isTelemetryEnabled()) {
 			this.telemetryMessageCountsBaseline[role]++
 		}
 	}
@@ -6544,7 +6544,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private recordToolCount(toolName: ToolName, key: "attempts" | "failures"): void {
 		const total = (this.toolUsage[toolName] ??= { attempts: 0, failures: 0 })
 		total[key]++
-		if (!TelemetryService.instance.isTelemetryEnabled()) {
+		if (!TelemetryService.hasInstance() || !TelemetryService.instance.isTelemetryEnabled()) {
 			const baseline = (this.telemetryToolUsageBaseline[toolName] ??= { attempts: 0, failures: 0 })
 			baseline[key]++
 		}

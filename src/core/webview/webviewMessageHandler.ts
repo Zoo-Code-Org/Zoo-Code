@@ -717,7 +717,9 @@ export const webviewMessageHandler = async (
 				),
 			)
 
+			// Join broadcasts before refreshing consent that changed during launch.
 			provider.isViewLaunched = true
+			await provider.postStateToWebviewWithoutClineMessages()
 			break
 		case "webviewHeartbeat":
 			// Confirm renderer liveness and advance the watchdog recovery health window.

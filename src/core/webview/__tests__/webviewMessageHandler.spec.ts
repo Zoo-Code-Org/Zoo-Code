@@ -1,3 +1,4 @@
+import type { TelemetrySetting } from "@roo-code/types"
 import * as worktreeHandlers from "../worktree/handlers"
 // npx vitest core/webview/__tests__/webviewMessageHandler.spec.ts
 
@@ -157,6 +158,7 @@ const mockClineProvider = {
 	},
 	log: vi.fn(),
 	postStateToWebview: vi.fn(),
+	postStateToWebviewWithoutClineMessages: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
 	getCurrentTask: vi.fn(),
 	getTaskWithId: vi.fn(),
@@ -6301,6 +6303,41 @@ describe("webviewMessageHandler - telemetrySetting", () => {
 		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch" })
 
 		expect(TelemetryService.instance.updateTelemetryState).toHaveBeenCalledExactlyOnceWith(enabled)
+	})
+
+	it("refreshes the launching webview when another view revokes consent after initial state", async () => {
+		let setting: TelemetrySetting = "enabled"
+		const received: TelemetrySetting[] = []
+		mockClineProvider.isViewLaunched = false
+		mockClineProvider.getMcpHub = vi.fn().mockReturnValue(undefined)
+		Object.assign(mockClineProvider, { providerSettingsManager: { listConfig: vi.fn().mockResolvedValue([]) } })
+		vi.mocked(mockClineProvider.customModesManager.getCustomModes).mockResolvedValue([])
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockImplementation((key) =>
+			key === "telemetrySetting" ? setting : undefined,
+		)
+		vi.mocked(mockClineProvider.contextProxy.setValue).mockImplementation(async (key, value) => {
+			if (key === "telemetrySetting" && value === "disabled") setting = value
+		})
+
+		// Both views share the mock context proxy. The other view has its own state post.
+		const otherView = {
+			contextProxy: mockClineProvider.contextProxy,
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+		vi.mocked(mockClineProvider.postStateToWebview).mockImplementationOnce(async () => {
+			received.push(setting)
+			expect(mockClineProvider.isViewLaunched).toBe(false)
+			await webviewMessageHandler(otherView, { type: "telemetrySetting", text: "disabled" })
+			expect(received).toEqual(["enabled"])
+		})
+		vi.mocked(mockClineProvider.postStateToWebviewWithoutClineMessages).mockImplementationOnce(async () => {
+			expect(mockClineProvider.isViewLaunched).toBe(true)
+			received.push(setting)
+		})
+
+		await webviewMessageHandler(mockClineProvider, { type: "webviewDidLaunch" })
+
+		expect(received).toEqual(["enabled", "disabled"])
 	})
 
 	it.each([
