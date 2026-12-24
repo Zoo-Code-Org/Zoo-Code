@@ -4,6 +4,7 @@ import pdf from "pdf-parse/lib/pdf-parse"
 import mammoth from "mammoth"
 import fs from "fs/promises"
 import { isBinaryFile } from "isbinaryfile"
+import { checkOfficeArchive } from "./check-office-archive"
 import { extractTextFromXLSX } from "./extract-text-from-xlsx"
 import { readWithSlice } from "./indentation-reader"
 import { DEFAULT_LINE_LIMIT } from "../../core/prompts/tools/native-tools/read_file"
@@ -15,6 +16,7 @@ async function extractTextFromPDF(source: Buffer): Promise<string> {
 }
 
 async function extractTextFromDOCX(source: Buffer): Promise<string> {
+	await checkOfficeArchive(source)
 	const result = await mammoth.extractRawText({ buffer: source })
 	return addLineNumbers(result.value)
 }

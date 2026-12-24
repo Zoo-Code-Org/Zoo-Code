@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs"
 import type { Buffer as NodeBuffer } from "node:buffer"
+import { checkOfficeArchive } from "./check-office-archive"
 
 // ExcelJS 4.4.0 declares its Buffer as an ArrayBuffer, but its Node loader accepts
 // Node Buffers directly. Correct that boundary without casts or copying the input.
@@ -54,6 +55,7 @@ function formatCellValue(cell: ExcelJS.Cell): string {
 }
 
 export async function extractTextFromXLSX(source: Buffer): Promise<string> {
+	await checkOfficeArchive(source)
 	const workbook = new ExcelJS.Workbook()
 	await workbook.xlsx.load(source)
 	return formatWorkbook(workbook)
