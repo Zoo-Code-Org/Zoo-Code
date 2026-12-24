@@ -706,6 +706,9 @@
 			"description": "Controla el nivell de detall de les respostes del model. La verbositat baixa produeix respostes concises, mentre que la verbositat alta proporciona explicacions exhaustives."
 		},
 		"setReasoningLevel": "Activa l'esforç de raonament",
+		"zooPass": {
+			"signInDescription": "Inicia sessió per utilitzar Zoo Pass amb el teu compte"
+		},
 		"zooGateway": {
 			"account": "Compte de Zoo Code",
 			"signInButton": "Iniciar sessió a Zoo Code",
@@ -723,7 +726,8 @@
 			"step2": "2. Autentica't amb el teu compte",
 			"step3": "3. Les credencials OAuth es desaran automàticament",
 			"setupInstructions": "Instruccions de configuració"
-		}
+		},
+		"requestyInvalidBaseUrl": "Introduïu un URL base HTTP o HTTPS vàlid sense nom d'usuari ni contrasenya."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -949,18 +953,6 @@
 			"name": "Habilitar comandes de barra diagonal iniciades pel model",
 			"description": "Quan està habilitat, Zoo pot executar les vostres comandes de barra diagonal per executar fluxos de treball."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Habilitar eines personalitzades",
-			"description": "Quan està habilitat, Zoo pot carregar i utilitzar eines TypeScript/JavaScript personalitzades des del directori .roo/tools del vostre projecte o ~/.roo/tools per a eines globals. Nota: aquestes eines s'aprovaran automàticament.",
-			"toolsHeader": "Eines personalitzades disponibles",
-			"noTools": "No s'han carregat eines personalitzades. Afegiu fitxers .ts o .js al directori .roo/tools del vostre projecte o ~/.roo/tools per a eines globals.",
-			"refreshButton": "Actualitzar",
-			"refreshing": "Actualitzant...",
-			"refreshSuccess": "Eines actualitzades correctament",
-			"refreshError": "Error en actualitzar les eines",
-			"toolParameters": "Paràmetres",
-			"required": "obligatori"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Esforç de pensament dinàmic",
 			"description": "Prepara l'eina set_thinking_effort per a un suport posterior: aquest paràmetre només desa la preferència i el comportament per sol·licitud arribarà en una feina posterior. (experimental)"
@@ -1008,7 +1000,7 @@
 		"showLess": "Menys"
 	},
 	"modelPicker": {
-		"automaticFetch": "L'extensió obté automàticament la llista més recent de models disponibles a <serviceLink>{{serviceName}}</serviceLink>. Si no esteu segur de quin model triar, Zoo Code funciona millor amb <defaultModelLink>{{defaultModelId}}</defaultModelLink>. També podeu cercar \"free\" per a opcions gratuïtes actualment disponibles.",
+		"automaticFetch": "L'extensió obté automàticament la llista més recent de models disponibles a <serviceLink>{{serviceName}}</serviceLink>.",
 		"label": "Model",
 		"searchPlaceholder": "Cerca",
 		"noMatchFound": "No s'ha trobat cap coincidència",
@@ -1051,6 +1043,7 @@
 		"modelNotAllowed": "El model '{{model}}' no està permès per al proveïdor '{{provider}}' per la vostra organització",
 		"profileInvalid": "Aquest perfil conté un proveïdor o model que no està permès per la vostra organització",
 		"qwenCodeOauthPath": "Has de proporcionar una ruta vàlida de credencials OAuth",
+		"zooPassSignIn": "Inicia sessió a Zoo Code per utilitzar Zoo Pass.",
 		"zooGatewaySignIn": "Inicia sessió a Zoo Code per utilitzar Zoo Gateway.",
 		"bedrockErgoArnInference": "Per a Amazon Ergo 1.0, activa «{{globalOption}}» o utilitza un ARN d’una regió dels EUA amb «{{crossRegionOption}}».",
 		"bedrockErgoInference": "Per a Amazon Ergo 1.0, activa «{{globalOption}}» o selecciona una regió dels EUA amb «{{crossRegionOption}}»."

@@ -704,6 +704,9 @@
 			"description": "모델 응답의 상세도를 제어합니다. 낮은 상세도는 간결한 답변을 생성하고, 높은 상세도는 상세한 설명을 제공합니다."
 		},
 		"setReasoningLevel": "추론 노력 활성화",
+		"zooPass": {
+			"signInDescription": "계정으로 Zoo Pass를 사용하려면 로그인하세요"
+		},
 		"zooGateway": {
 			"account": "Zoo Code 계정",
 			"signInButton": "Zoo Code에 로그인",
@@ -721,7 +724,8 @@
 			"step2": "2. 계정으로 인증",
 			"step3": "3. OAuth 자격 증명이 자동으로 저장됩니다",
 			"setupInstructions": "설정 안내"
-		}
+		},
+		"requestyInvalidBaseUrl": "사용자 이름이나 비밀번호가 없는 유효한 HTTP 또는 HTTPS 기본 URL을 입력하세요."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -947,18 +951,6 @@
 			"name": "모델 시작 슬래시 명령 활성화",
 			"description": "활성화되면 Zoo가 워크플로를 실행하기 위해 슬래시 명령을 실행할 수 있습니다."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "사용자 정의 도구 활성화",
-			"description": "활성화하면 Zoo가 프로젝트의 .roo/tools 디렉터리 또는 전역 도구를 위한 ~/.roo/tools에서 사용자 정의 TypeScript/JavaScript 도구를 로드하고 사용할 수 있습니다. 참고: 이러한 도구는 자동으로 자동 승인됩니다.",
-			"toolsHeader": "사용 가능한 사용자 정의 도구",
-			"noTools": "로드된 사용자 정의 도구가 없습니다. 프로젝트의 .roo/tools 디렉터리 또는 전역 도구를 위한 ~/.roo/tools에 .ts 또는 .js 파일을 추가하세요.",
-			"refreshButton": "새로고침",
-			"refreshing": "새로고침 중...",
-			"refreshSuccess": "도구가 성공적으로 새로고침되었습니다",
-			"refreshError": "도구 새로고침에 실패했습니다",
-			"toolParameters": "매개변수",
-			"required": "필수"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "동적 사고 노력",
 			"description": "set_thinking_effort 도구를 이후 지원을 위해 준비합니다. 이 설정은 선호도만 저장하며, 요청별 동작은 후속 작업에서 제공됩니다. (실험적 기능)"
@@ -1002,7 +994,7 @@
 		"showLess": "간략히"
 	},
 	"modelPicker": {
-		"automaticFetch": "확장 프로그램은 <serviceLink>{{serviceName}}</serviceLink>에서 사용 가능한 최신 모델 목록을 자동으로 가져옵니다. 어떤 모델을 선택해야 할지 확실하지 않다면, Zoo Code는 <defaultModelLink>{{defaultModelId}}</defaultModelLink>로 가장 잘 작동합니다. 현재 사용 가능한 무료 옵션을 찾으려면 \"free\"를 검색해 볼 수도 있습니다.",
+		"automaticFetch": "확장 프로그램은 <serviceLink>{{serviceName}}</serviceLink>에서 사용 가능한 최신 모델 목록을 자동으로 가져옵니다.",
 		"label": "모델",
 		"searchPlaceholder": "검색",
 		"noMatchFound": "일치하는 항목 없음",
@@ -1045,6 +1037,7 @@
 		"modelNotAllowed": "모델 '{{model}}'은 제공자 '{{provider}}'에 대해 조직에서 허용되지 않습니다",
 		"profileInvalid": "이 프로필에는 조직에서 허용되지 않는 제공자 또는 모델이 포함되어 있습니다",
 		"qwenCodeOauthPath": "유효한 OAuth 자격 증명 경로를 제공해야 합니다",
+		"zooPassSignIn": "Zoo Pass를 사용하려면 Zoo Code에 로그인하세요.",
 		"zooGatewaySignIn": "Zoo Gateway를 사용하려면 Zoo Code에 로그인하세요.",
 		"bedrockErgoArnInference": "Amazon Ergo 1.0에서는 \"{{globalOption}}\"을 활성화하거나 미국 리전의 ARN을 사용하고 \"{{crossRegionOption}}\"을 활성화하세요.",
 		"bedrockErgoInference": "Amazon Ergo 1.0에서는 \"{{globalOption}}\"을 선택하거나 미국 리전에서 \"{{crossRegionOption}}\"을 선택하세요."

@@ -705,6 +705,9 @@
 			"description": "Modelin yanıtlarının ne kadar ayrıntılı olduğunu kontrol eder. Düşük ayrıntı düzeyi kısa yanıtlar üretirken, yüksek ayrıntı düzeyi kapsamlı açıklamalar sunar."
 		},
 		"setReasoningLevel": "Akıl Yürütme Çabasını Etkinleştir",
+		"zooPass": {
+			"signInDescription": "Hesabınızla Zoo Pass kullanmak için giriş yapın"
+		},
 		"zooGateway": {
 			"account": "Zoo Code Hesabı",
 			"signInButton": "Zoo Code'a giriş yap",
@@ -722,7 +725,8 @@
 			"step2": "2. Hesabınla kimlik doğrula",
 			"step3": "3. OAuth kimlik bilgileri otomatik olarak kaydedilir",
 			"setupInstructions": "Kurulum talimatları"
-		}
+		},
+		"requestyInvalidBaseUrl": "Kullanıcı adı veya parola içermeyen geçerli bir HTTP ya da HTTPS temel URL girin."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -948,18 +952,6 @@
 			"name": "Model tarafından başlatılan slash komutlarını etkinleştir",
 			"description": "Etkinleştirildiğinde, Zoo iş akışlarını yürütmek için slash komutlarınızı çalıştırabilir."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Özel araçları etkinleştir",
-			"description": "Etkinleştirildiğinde, Zoo projenizin .roo/tools dizininden veya global araçlar için ~/.roo/tools dizininden özel TypeScript/JavaScript araçlarını yükleyebilir ve kullanabilir. Not: Bu araçlar otomatik olarak onaylanacaktır.",
-			"toolsHeader": "Kullanılabilir Özel Araçlar",
-			"noTools": "Özel araç yüklenmedi. Projenizin .roo/tools dizinine veya global araçlar için ~/.roo/tools dizinine .ts veya .js dosyaları ekleyin.",
-			"refreshButton": "Yenile",
-			"refreshing": "Yenileniyor...",
-			"refreshSuccess": "Araçlar başarıyla yenilendi",
-			"refreshError": "Araçlar yenilenemedi",
-			"toolParameters": "Parametreler",
-			"required": "zorunlu"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Dinamik düşünme çabası",
 			"description": "set_thinking_effort aracını sonraki destek için hazırlar: bu ayar yalnızca tercihi saklar, istek başına davranış sonraki çalışmada gelir. (deneysel)"
@@ -1005,7 +997,7 @@
 		"showLess": "Daha az"
 	},
 	"modelPicker": {
-		"automaticFetch": "Uzantı <serviceLink>{{serviceName}}</serviceLink> üzerinde bulunan mevcut modellerin en güncel listesini otomatik olarak alır. Hangi modeli seçeceğinizden emin değilseniz, Zoo Code <defaultModelLink>{{defaultModelId}}</defaultModelLink> ile en iyi şekilde çalışır. Şu anda mevcut olan ücretsiz seçenekleri bulmak için \"free\" araması da yapabilirsiniz.",
+		"automaticFetch": "Uzantı <serviceLink>{{serviceName}}</serviceLink> üzerinde bulunan mevcut modellerin en güncel listesini otomatik olarak alır.",
 		"label": "Model",
 		"searchPlaceholder": "Ara",
 		"noMatchFound": "Eşleşme bulunamadı",
@@ -1048,6 +1040,7 @@
 		"modelNotAllowed": "Model '{{model}}' sağlayıcı '{{provider}}' için kuruluşunuz tarafından izin verilmiyor",
 		"profileInvalid": "Bu profil, kuruluşunuz tarafından izin verilmeyen bir sağlayıcı veya model içeriyor",
 		"qwenCodeOauthPath": "Geçerli bir OAuth kimlik bilgileri yolu sağlamalısınız",
+		"zooPassSignIn": "Zoo Pass'i kullanmak için Zoo Code'a giriş yapın.",
 		"zooGatewaySignIn": "Zoo Gateway'i kullanmak için Zoo Code'a giriş yapın.",
 		"bedrockErgoArnInference": "Amazon Ergo 1.0 için \"{{globalOption}}\" seçeneğini etkinleştirin veya \"{{crossRegionOption}}\" ile bir ABD bölgesindeki ARN’yi kullanın.",
 		"bedrockErgoInference": "Amazon Ergo 1.0 için \"{{globalOption}}\" seçeneğini veya \"{{crossRegionOption}}\" ile bir ABD bölgesini seçin."

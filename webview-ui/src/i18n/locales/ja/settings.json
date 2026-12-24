@@ -704,6 +704,9 @@
 			"description": "モデルの応答の詳細度を制御します。冗長性が低いと簡潔な回答が生成され、高いと詳細な説明が提供されます。"
 		},
 		"setReasoningLevel": "推論労力を有効にする",
+		"zooPass": {
+			"signInDescription": "Zoo Pass をアカウントで使用するにはサインインしてください"
+		},
 		"zooGateway": {
 			"account": "Zoo Code アカウント",
 			"signInButton": "Zoo Code にサインイン",
@@ -721,7 +724,8 @@
 			"step2": "2. アカウントで認証",
 			"step3": "3. OAuth 認証情報は自動的に保存されます",
 			"setupInstructions": "セットアップ手順"
-		}
+		},
+		"requestyInvalidBaseUrl": "ユーザー名やパスワードを含まない有効な HTTP または HTTPS のベース URL を入力してください。"
 	},
 	"checkpoints": {
 		"timeout": {
@@ -947,18 +951,6 @@
 			"name": "モデル開始スラッシュコマンドを有効にする",
 			"description": "有効にすると、Zooがワークフローを実行するためにあなたのスラッシュコマンドを実行できます。"
 		},
-		"CUSTOM_TOOLS": {
-			"name": "カスタムツールを有効化",
-			"description": "有効にすると、Zooはプロジェクトの.roo/toolsディレクトリまたはグローバルツール用の~/.roo/toolsからカスタムTypeScript/JavaScriptツールを読み込んで使用できます。注意：これらのツールは自動的に承認されます。",
-			"toolsHeader": "利用可能なカスタムツール",
-			"noTools": "カスタムツールが読み込まれていません。プロジェクトの.roo/toolsディレクトリまたはグローバルツール用の~/.roo/toolsに.tsまたは.jsファイルを追加してください。",
-			"refreshButton": "更新",
-			"refreshing": "更新中...",
-			"refreshSuccess": "ツールが正常に更新されました",
-			"refreshError": "ツールの更新に失敗しました",
-			"toolParameters": "パラメーター",
-			"required": "必須"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "ダイナミック思考強度",
 			"description": "set_thinking_effort ツールを将来のサポートに備えて準備します。この設定は選好を保存するだけで、リクエストごとの動作は後続の作業で提供されます。（実験的機能）"
@@ -1002,7 +994,7 @@
 		"showLess": "閉じる"
 	},
 	"modelPicker": {
-		"automaticFetch": "拡張機能は<serviceLink>{{serviceName}}</serviceLink>で利用可能な最新のモデルリストを自動的に取得します。どのモデルを選ぶべきか迷っている場合、Zoo Codeは<defaultModelLink>{{defaultModelId}}</defaultModelLink>で最適に動作します。また、「free」で検索すると、現在利用可能な無料オプションを見つけることができます。",
+		"automaticFetch": "拡張機能は<serviceLink>{{serviceName}}</serviceLink>で利用可能な最新のモデルリストを自動的に取得します。",
 		"label": "モデル",
 		"searchPlaceholder": "検索",
 		"noMatchFound": "一致するものが見つかりません",
@@ -1045,6 +1037,7 @@
 		"modelNotAllowed": "モデル「{{model}}」はプロバイダー「{{provider}}」に対して組織によって許可されていません",
 		"profileInvalid": "このプロファイルには、組織によって許可されていないプロバイダーまたはモデルが含まれています",
 		"qwenCodeOauthPath": "有効なOAuth認証情報のパスを提供する必要があります",
+		"zooPassSignIn": "Zoo Passを使用するにはZoo Codeにサインインしてください。",
 		"zooGatewaySignIn": "Zoo Gatewayを使用するにはZoo Codeにサインインしてください。",
 		"bedrockErgoArnInference": "Amazon Ergo 1.0 では「{{globalOption}}」を有効にするか、米国リージョンの ARN を使用して「{{crossRegionOption}}」を有効にしてください。",
 		"bedrockErgoInference": "Amazon Ergo 1.0 では「{{globalOption}}」、または米国リージョンで「{{crossRegionOption}}」を有効にしてください。"

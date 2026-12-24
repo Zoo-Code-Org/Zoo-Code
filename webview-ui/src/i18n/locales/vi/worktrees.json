@@ -7,7 +7,7 @@
 	"gitRoot": "Thư mục gốc Git",
 	"includeFileExists": "Đã tìm thấy tệp .worktreeinclude — các tệp sẽ được sao chép sang worktrees mới",
 	"noIncludeFile": "Không tìm thấy tệp .worktreeinclude",
-	"createFromGitignore": "Tạo từ .gitignore",
+	"createFromGitignore": "Mở bản nháp từ .gitignore",
 	"primary": "Chính",
 	"locked": "Đã khóa",
 	"detachedHead": "Detached HEAD",

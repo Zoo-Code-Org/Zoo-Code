@@ -22,6 +22,8 @@ import {
 	toBedrockModelId,
 } from "../providerModelConfig"
 
+import { MODELS_BY_PROVIDER } from "../../constants"
+
 const appProfileArn = "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abcd1234efgh"
 
 describe("providerModelConfig", () => {
@@ -244,6 +246,11 @@ describe("providerModelConfig", () => {
 				zaiApiLine: "china_api",
 			})
 
+			expect(internationalCoding).not.toHaveProperty("glm-5.3-flashx")
+			expect(chinaCoding).not.toHaveProperty("glm-5.3-flashx")
+			expect(chinaApi).not.toHaveProperty("glm-5.3-flashx")
+			expect(internationalApi).toHaveProperty("glm-5.3-flashx")
+			expect(MODELS_BY_PROVIDER[providerIdentifiers.zai]).not.toHaveProperty("glm-5.3-flashx")
 			expect(internationalCoding).toHaveProperty("glm-5.3")
 			expect(internationalCoding).toHaveProperty("glm-5.3-flash")
 			expect(internationalCoding).toHaveProperty("glm-5.4")

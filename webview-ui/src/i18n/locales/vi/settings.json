@@ -704,6 +704,9 @@
 			"description": "Kiểm soát mức độ chi tiết của các câu trả lời của mô hình. Mức độ chi tiết thấp tạo ra các câu trả lời ngắn gọn, trong khi mức độ chi tiết cao cung cấp giải thích kỹ lưỡng."
 		},
 		"setReasoningLevel": "Kích hoạt nỗ lực suy luận",
+		"zooPass": {
+			"signInDescription": "Đăng nhập để sử dụng Zoo Pass với tài khoản của bạn"
+		},
 		"zooGateway": {
 			"account": "Tài khoản Zoo Code",
 			"signInButton": "Đăng nhập vào Zoo Code",
@@ -721,7 +724,8 @@
 			"step2": "2. Xác thực bằng tài khoản của bạn",
 			"step3": "3. Thông tin xác thực OAuth sẽ được lưu tự động",
 			"setupInstructions": "Hướng dẫn thiết lập"
-		}
+		},
+		"requestyInvalidBaseUrl": "Nhập URL cơ sở HTTP hoặc HTTPS hợp lệ không chứa tên người dùng hoặc mật khẩu."
 	},
 	"checkpoints": {
 		"timeout": {
@@ -947,18 +951,6 @@
 			"name": "Bật lệnh slash do mô hình khởi tạo",
 			"description": "Khi được bật, Zoo có thể chạy các lệnh slash của bạn để thực hiện các quy trình làm việc."
 		},
-		"CUSTOM_TOOLS": {
-			"name": "Bật công cụ tùy chỉnh",
-			"description": "Khi được bật, Zoo có thể tải và sử dụng các công cụ TypeScript/JavaScript tùy chỉnh từ thư mục .roo/tools của dự án hoặc ~/.roo/tools cho các công cụ toàn cục. Lưu ý: các công cụ này sẽ được tự động phê duyệt.",
-			"toolsHeader": "Công cụ tùy chỉnh có sẵn",
-			"noTools": "Không có công cụ tùy chỉnh nào được tải. Thêm tệp .ts hoặc .js vào thư mục .roo/tools của dự án hoặc ~/.roo/tools cho các công cụ toàn cục.",
-			"refreshButton": "Làm mới",
-			"refreshing": "Đang làm mới...",
-			"refreshSuccess": "Làm mới công cụ thành công",
-			"refreshError": "Không thể làm mới công cụ",
-			"toolParameters": "Thông số",
-			"required": "bắt buộc"
-		},
 		"DYNAMIC_THINKING_EFFORT": {
 			"name": "Nỗ lực suy nghĩ động",
 			"description": "Chuẩn bị công cụ set_thinking_effort cho hỗ trợ sau này: cài đặt này chỉ lưu tùy chọn, hành vi theo từng yêu cầu sẽ đến trong công việc tiếp theo. (thử nghiệm)"
@@ -1002,7 +994,7 @@
 		"showLess": "Thu gọn"
 	},
 	"modelPicker": {
-		"automaticFetch": "Tiện ích mở rộng tự động lấy danh sách mới nhất các mô hình có sẵn trên <serviceLink>{{serviceName}}</serviceLink>. Nếu bạn không chắc chắn nên chọn mô hình nào, Zoo Code hoạt động tốt nhất với <defaultModelLink>{{defaultModelId}}</defaultModelLink>. Bạn cũng có thể thử tìm kiếm \"free\" cho các tùy chọn miễn phí hiện có.",
+		"automaticFetch": "Tiện ích mở rộng tự động lấy danh sách mới nhất các mô hình có sẵn trên <serviceLink>{{serviceName}}</serviceLink>.",
 		"label": "Mô hình",
 		"searchPlaceholder": "Tìm kiếm",
 		"noMatchFound": "Không tìm thấy kết quả",
@@ -1045,6 +1037,7 @@
 		"modelNotAllowed": "Mô hình '{{model}}' không được phép cho nhà cung cấp '{{provider}}' bởi tổ chức của bạn",
 		"profileInvalid": "Hồ sơ này chứa một nhà cung cấp hoặc mô hình không được phép bởi tổ chức của bạn",
 		"qwenCodeOauthPath": "Bạn phải cung cấp đường dẫn thông tin xác thực OAuth hợp lệ",
+		"zooPassSignIn": "Đăng nhập vào Zoo Code để sử dụng Zoo Pass.",
 		"zooGatewaySignIn": "Đăng nhập vào Zoo Code để sử dụng Zoo Gateway.",
 		"bedrockErgoArnInference": "Với Amazon Ergo 1.0, bật \"{{globalOption}}\" hoặc dùng ARN trong khu vực Hoa Kỳ và bật \"{{crossRegionOption}}\".",
 		"bedrockErgoInference": "Với Amazon Ergo 1.0, bật \"{{globalOption}}\", hoặc chọn khu vực Hoa Kỳ và bật \"{{crossRegionOption}}\"."

@@ -7,7 +7,7 @@
 	"gitRoot": "Корень Git",
 	"includeFileExists": "Найден файл .worktreeinclude — файлы будут скопированы в новые worktrees",
 	"noIncludeFile": "Файл .worktreeinclude не найден",
-	"createFromGitignore": "Создать из .gitignore",
+	"createFromGitignore": "Открыть черновик из .gitignore",
 	"primary": "Основной",
 	"locked": "Заблокировано",
 	"detachedHead": "Detached HEAD",

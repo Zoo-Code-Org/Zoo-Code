@@ -25,4 +25,33 @@ ReasonOverwrites == TRUE
 AbandonAnyTime == TRUE
 DisposeKeepsAbort == abort
 
+\* Source: Task.requestAbort and Task.requestAbandon. Sink: Task.abandoned.
+\* Failure: a cancelled task is treated as abandoned before the latch is set.
+\* Expect the latch reader to pass and the abort reader to fail after requestAbort(false).
+\* Result: 5160 states pass. The abort reader fails after 5 states. No new model bug.
+\* Cost: under 1 minute for all configs. Code replay: Task.run-shadow.spec.ts.
+AbandonedRead == abandoned
+AbandonedReadMatchesLatch == AbandonedRead = abandoned
+ReadAbortAsAbandoned == abort
+
+\* Review ratchet, PR 3172 round 1.
+\* Added: discussion_r5009870143. A comparison to the same latch hides an independent mismatch.
+\* Gap: discussion_r5009870136. A model cannot run the Task getter. The Task property test does.
+\* Counts: covered 0, added 1, gap 1. Findings about spec files: 1.
+\* Expect the independent comparison to pass and the same-latch comparison to fail.
+\* Result: 5160 states pass. The same-latch fault fails in the initial state.
+\* Cost: under 1 minute for all configs. The Task property checks 27 event sequences.
+AbandonMismatch(expected) == expected # AbandonedRead
+AbandonMismatchReports == \A expected \in BOOLEAN : AbandonMismatch(expected) = (expected # abandoned)
+IgnoreAbandonMismatch(expected) == FALSE
+
+\* PR 3172 follow-up. The comparison test checks both valid abandon paths with reporting enabled.
+\* Covered: AbandonMismatchReports requires agreement when both values match.
+\* Gap: discussion_r5020883529 asks for prerelease counts. TLC cannot query telemetry.
+\* Counts: covered 1, added 0, gap 1. Findings about spec files: 0.
+
+\* PR 3172 review on 4c4748c6ce. Covered: AbandonMismatchReports checks both values after abort.
+\* The Task test starts with a rejected abandon, then exercises both abort inputs.
+\* Counts: covered 1, added 0, gap 0. Findings about spec files: 0.
+
 ====
