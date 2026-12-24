@@ -516,6 +516,111 @@ describe("Single-open-task invariant", () => {
 			},
 		)
 
+		it.each([
+			{ step: "activateProfile", item: { ...historyItem, apiConfigName: "saved" } },
+			{ step: "listConfig", item: { ...historyItem, apiConfigName: "saved" } },
+			{ step: "activateProfile", item: { ...historyItem, apiConfigName: undefined } },
+			{ step: "listConfig", item: { ...historyItem, apiConfigName: undefined } },
+		] as const)(
+			"keeps its profile when it opens during $step of the profile $item.apiConfigName being restored",
+			async ({ step, item }) => {
+				const { provider, registry, newer } = makeProvider()
+				const saved = { id: "p", name: "saved", apiProvider: providerIdentifiers.anthropic } as const
+				let activating = false
+				const contextProxy = {
+					getValue: vi.fn(),
+					setValue: vi.fn().mockResolvedValue(undefined),
+					setProviderSettings: vi.fn().mockResolvedValue(undefined),
+				}
+				Object.assign(provider, {
+					contextProxy,
+					providerProfileMutationQueue: Promise.resolve(),
+					localModeConfigIds: new Map([["code", "p"]]),
+					evictCurrentTask: vi.fn(async () => void registry.remove("open")),
+					providerSettingsManager: {
+						getProfile: async () => saved,
+						activateProfile: async () => {
+							activating = true
+							if (step === "activateProfile") registry.push(newer)
+							return saved
+						},
+						listConfig: async () => {
+							if (activating && step === "listConfig") registry.push(newer)
+							return [saved]
+						},
+					},
+				})
+				await expect(
+					privateClineProvider.createTaskWithHistoryItem.call(provider, item, { beforeReplace }),
+				).rejects.toBeInstanceOf(TaskSupersededError)
+				expect(activating).toBe(true)
+				expect(registry.getAll()).toEqual([newer])
+				expect(contextProxy.setValue).not.toHaveBeenCalled()
+				expect(contextProxy.setProviderSettings).not.toHaveBeenCalled()
+			},
+		)
+
+		it.each([{ replaced: true }, { replaced: false }])(
+			"is not disturbed when it opens while the task being restored in place stops (replaced: $replaced)",
+			async ({ replaced }) => {
+				const { provider, registry, newer, schedule } = makeProvider()
+				Object.assign(registry.current!, {
+					abortTask: async () => {
+						registry.remove("open")
+						if (replaced) registry.push(newer)
+					},
+				})
+				await expect(
+					privateClineProvider.createTaskWithHistoryItem.call(
+						provider,
+						{ ...historyItem, id: "open", mode: undefined },
+						{ beforeReplace },
+					),
+				).rejects.toBeInstanceOf(TaskSupersededError)
+				expect(registry.getAll()).toEqual(replaced ? [newer] : [])
+				expect(schedule).not.toHaveBeenCalled()
+			},
+		)
+
+		it.each(["start", "resume while evicting", "resume while restoring"] as const)(
+			"does not open or run a task when the remote session ends during a %s",
+			async (step) => {
+				const { provider, registry, schedule } = makeProvider()
+				let sessionOn = true
+				Object.assign(provider, {
+					evictCurrentTask: vi.fn(async () => {
+						registry.remove("open")
+						await Promise.resolve()
+						if (step !== "resume while restoring") sessionOn = false
+					}),
+				})
+				if (step === "resume while restoring") {
+					vi.mocked(provider.getState).mockImplementationOnce(async () => {
+						sessionOn = false
+						return { apiConfiguration: {}, experiments: {} } as Awaited<
+							ReturnType<ClineProvider["getState"]>
+						>
+					})
+				}
+				const options = {
+					beforeReplace: () => {
+						if (!sessionOn) throw new Error("session ended")
+					},
+				}
+				await expect(
+					step === "start"
+						? privateClineProvider.createTask.call(provider, "New", undefined, undefined, options)
+						: privateClineProvider.createTaskWithHistoryItem.call(
+								provider,
+								{ ...historyItem, mode: undefined },
+								options,
+							),
+				).rejects.toThrow("session ended")
+				expect(registry.getAll()).toEqual([])
+				expect(schedule).not.toHaveBeenCalled()
+			},
+		)
+
 		it("stays open when a start from outside the chat loses to it", async () => {
 			const { provider, registry, newer, schedule } = makeProvider()
 			await expect(

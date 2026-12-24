@@ -361,6 +361,26 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect(setValue).not.toHaveBeenCalled()
 		})
 
+		it("keeps the profile when the lock that spared it from the policy check is lifted during the switch", async () => {
+			provider["initialModeConfigIds"] = Promise.resolve({ architect: "p" })
+			let locked = true
+			vi.spyOn(mockContext.workspaceState, "get").mockImplementation((key) =>
+				key === "lockApiConfigAcrossModes" ? locked : undefined,
+			)
+			const saved = { id: "p", name: "blocked", apiProvider: providerIdentifiers.openrouter }
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([saved])
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue(saved)
+			const activateProfile = vi
+				.spyOn(provider.providerSettingsManager, "activateProfile")
+				.mockResolvedValue(saved)
+			await provider.handleModeSwitch("architect", undefined, {
+				expectedCurrentTaskId: null,
+				beforeApply: () => void (locked = false),
+			})
+			expect(locked).toBe(false)
+			expect(activateProfile).not.toHaveBeenCalled()
+		})
+
 		it("switches the open instance of a task that was restored while the guarded change waited", async () => {
 			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
 			const before = new Task(options)

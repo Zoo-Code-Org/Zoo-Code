@@ -615,7 +615,12 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// Verify provider profile was restored via activateProviderProfile (restore-only: don't persist mode config)
 			expect(activateProviderProfileSpy).toHaveBeenCalledWith(
 				{ name: "saved-profile" },
-				{ persistModeConfig: false, persistTaskHistory: false, expectedCurrentTaskId: historyItem.id },
+				{
+					persistModeConfig: false,
+					persistTaskHistory: false,
+					expectedCurrentTaskId: historyItem.id,
+					beforeApply: expect.any(Function),
+				},
 			)
 		})
 
@@ -679,7 +684,11 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 
 			expect(activateProviderProfileSpy).toHaveBeenCalledWith(
 				{ name: "mode-profile" },
-				{ persistModeConfig: false, expectedCurrentTaskId: historyItem.id },
+				{
+					persistModeConfig: false,
+					expectedCurrentTaskId: historyItem.id,
+					beforeApply: expect.any(Function),
+				},
 			)
 		})
 

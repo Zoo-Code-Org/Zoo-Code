@@ -1806,6 +1806,48 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it.each(["ended first", "shared again at once"])(
+		"runs the next session's commands when one of the last session never finishes (%s)",
+		async (order) => {
+			useLiveTask()
+			api.cancelCurrentTask.mockImplementation(() => new Promise(() => {}))
+			const message = { commandId: "m", type: "message", taskId: "task-1", payload: { text: "hi" } }
+			const deliver = (commands: object[]) =>
+				client.getCommands.mockResolvedValueOnce({ ok: true, status: 200, body: { commands } })
+			const bridge = await activateEligibleBridge()
+			deliver([{ commandId: "stop", type: "cancel_task", taskId: "task-1" }, message])
+			await vi.advanceTimersByTimeAsync(2_000)
+			expect(api.cancelCurrentTask).toHaveBeenCalledTimes(1)
+			expect(queueMessage).not.toHaveBeenCalled()
+
+			const ended = bridge.setSessionActive(false)
+			if (order === "ended first") await ended
+			await bridge.setSessionActive(true, "task-1")
+			// The server delivers the message again, because the last session never got to it.
+			deliver([message])
+			await vi.advanceTimersByTimeAsync(2_000)
+
+			expect(queueMessage).toHaveBeenCalledTimes(1)
+			expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "m", status: "acked" })
+			bridge.dispose()
+		},
+	)
+
+	it("shows the chat as it is when a resume fails after the open task closed", async () => {
+		useLiveTask()
+		api.resumeTask.mockRejectedValueOnce(new Error("The remote session ended"))
+		const bridge = await activateEligibleBridge()
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "r", type: "resume_task", taskId: "task-1" }] },
+		})
+		provider.postStateToWebview.mockClear()
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(provider.postStateToWebview).toHaveBeenCalledTimes(1)
+		bridge.dispose()
+	})
+
 	it("does not stop the task when the session ends while the Stop is being prepared", async () => {
 		useLiveTask()
 		let prepared!: () => void

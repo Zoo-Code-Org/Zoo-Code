@@ -106,8 +106,9 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private commandPollInFlight = false
 	/** Settles once every command received so far has run; the next one waits for it. */
 	private commandsDone: Promise<unknown> = Promise.resolve()
-	/** Commands that wait or run. The server can deliver them again meanwhile. */
-	private readonly acceptedCommandIds = new Set<string>()
+	/** This session's commands that wait their turn. The server can deliver them again meanwhile, as it can those that run. */
+	private waitingCommandIds = new Set<string>()
+	private readonly runningCommandIds = new Set<string>()
 	/** Commands already carried out, kept for the window's lifetime: the server can deliver one again in a later session. */
 	private readonly handledCommands: ZooRemoteHandledCommands = new Map()
 	/** One upload at a time: a snapshot replaces the task's stored messages, so events must not overtake it. */
@@ -257,7 +258,15 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		setZooRemoteControlConsentedTasks(this.consentedTaskIds)
 	}
 
+	/** Nothing the ended session left unfinished may act on, refuse or hold up one the user starts meanwhile. */
+	private endLifecycle(): void {
+		this.lifecycleEpoch += 1
+		this.commandsDone = Promise.resolve()
+		this.waitingCommandIds = new Set()
+	}
+
 	private clearConsent(): void {
+		this.endLifecycle()
 		this.consentedTaskIds.clear()
 		this.consentToken = undefined
 		// Sharing the same task again, maybe under another account, must not send what was queued before.
@@ -282,8 +291,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const token = getCachedZooCodeToken() || undefined
 		if (token === this.consentToken && this.getApiProvider() === providerIdentifiers.zooGateway) return
 		this.log("[ZooRemoteControl] session ended: the account or provider changed")
-		// A late refusal of the ended session must not end one the user starts meanwhile.
-		this.lifecycleEpoch += 1
 		this.clearConsent()
 		void this.refreshChat()
 	}
@@ -299,7 +306,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** Awaitable teardown so offline presence can finish before extension deactivate returns. */
 	public async shutdown(): Promise<void> {
 		if (this.disposed) return
-		this.lifecycleEpoch += 1
 		// Without consent, a profile change during the wait below cannot start the session again.
 		this.clearConsent()
 		await this.deactivate({ notifyOffline: true })
@@ -421,7 +427,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			return
 		}
 
-		this.lifecycleEpoch += 1
+		this.endLifecycle()
 		this.active = false
 		this.clearTimers()
 		this.bindApiListeners(false)
@@ -770,8 +776,9 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	/** Runs commands in the order they arrive. Polling goes on meanwhile, so a later Stop or Abort still gets through. */
 	private enqueueCommand(command: ZooRemoteCommand, epoch: number): void {
-		if (this.acceptedCommandIds.has(command.commandId)) return
-		this.acceptedCommandIds.add(command.commandId)
+		const waiting = this.waitingCommandIds
+		if (waiting.has(command.commandId) || this.runningCommandIds.has(command.commandId)) return
+		waiting.add(command.commandId)
 		const earlier = this.commandsDone
 		const run = async () => {
 			let timer: ReturnType<typeof setTimeout> | undefined
@@ -782,12 +789,18 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 							new Promise((resolve) => (timer = setTimeout(resolve, STOP_COMMAND_MAX_WAIT_MS))),
 						])
 					: earlier)
-				if (this.isLifecycleCurrent(epoch)) await this.executeCommand(command, epoch)
+				waiting.delete(command.commandId)
+				if (!this.isLifecycleCurrent(epoch)) return
+				this.runningCommandIds.add(command.commandId)
+				try {
+					await this.executeCommand(command, epoch)
+				} finally {
+					this.runningCommandIds.delete(command.commandId)
+				}
 			} catch (error) {
 				this.log(`[ZooRemoteControl] command ${command.type} failed: ${error}`)
 			} finally {
 				clearTimeout(timer)
-				this.acceptedCommandIds.delete(command.commandId)
 			}
 		}
 		this.commandsDone = Promise.all([earlier, run()])
@@ -814,7 +827,15 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					return task ? toRemoteHostTask(task) : undefined
 				},
 				cancelCurrentTask: (beforeStop) => this.api.cancelCurrentTask(beforeStop),
-				resumeTask: (taskId, beforeReplace) => this.api.resumeTask(taskId, beforeReplace),
+				resumeTask: async (taskId, beforeReplace) => {
+					try {
+						await this.api.resumeTask(taskId, beforeReplace)
+					} catch (error) {
+						// The previous task may already be closed; show the chat as it is now.
+						await this.refreshChat()
+						throw error
+					}
+				},
 				startNewTask: async (text, beforeReplace) => {
 					// Same start as the chat box, so the task keeps the usual mistake and repetition limits.
 					let task: Task
