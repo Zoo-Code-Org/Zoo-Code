@@ -79,10 +79,11 @@ describe("stripReasoningForCondensing", () => {
 		expect(result[2].content).toEqual([{ type: "text", text: "[Reasoning omitted]" }])
 	})
 
-	it("drops standalone reasoning items", () => {
+	it("drops standalone reasoning items, including encrypted ones", () => {
 		const messages = [
 			{ role: "user", content: "question", ts: 1 },
 			{ type: "reasoning", text: "thinking", ts: 2 },
+			{ type: "reasoning", encrypted_content: "opaque", ts: 3 },
 		] as unknown as ApiMessage[]
 
 		const result = stripReasoningForCondensing(messages)
@@ -159,5 +160,49 @@ describe("summarizeConversation reasoning handling", () => {
 		expect(serialized).toContain("read_file")
 		expect(serialized).toContain("config.json")
 		expect(requestMessages.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant", "user", "user"])
+	})
+
+	it("keeps reasoning in the request for models that preserve reasoning, as the normal request path does", async () => {
+		const createMessage = vi.fn((_systemPrompt: string, _messages: unknown[]) =>
+			(async function* () {
+				yield { type: "text" as const, text: "summary" }
+			})(),
+		)
+		const apiHandler = {
+			createMessage,
+			countTokens: vi.fn(() => Promise.resolve(100)),
+			getModel: vi.fn(() => ({
+				id: "deepseek-reasoner",
+				info: { contextWindow: 8000, maxTokens: 4000, preserveReasoning: true },
+			})),
+		} as unknown as ApiHandler
+
+		const messages = [
+			{ role: "user", content: "Read the config", ts: 1 },
+			{
+				role: "assistant",
+				ts: 2,
+				content: [
+					{ type: "reasoning", text: "chain of thought the model needs back" },
+					{ type: "tool_use", id: "t1", name: "read_file", input: { path: "config.json" } },
+				],
+			},
+			{
+				role: "user",
+				ts: 3,
+				content: [{ type: "tool_result", tool_use_id: "t1", content: "{}" }],
+			},
+			{ role: "user", ts: 4, content: "Now summarize" },
+		] as unknown as ApiMessage[]
+
+		await summarizeConversation({
+			messages,
+			apiHandler,
+			systemPrompt: "system",
+			taskId: "task-2",
+		})
+
+		const requestMessages = createMessage.mock.calls[0][1] as Array<{ role: string; content: unknown }>
+		expect(JSON.stringify(requestMessages)).toContain("chain of thought the model needs back")
 	})
 })

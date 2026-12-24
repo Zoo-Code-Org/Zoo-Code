@@ -351,9 +351,25 @@ export async function summarizeConversation(options: SummarizeConversationOption
 		content: condenseInstructions,
 	}
 
+	// Note: this doesn't need to be a stream, consider using something like apiHandler.completePrompt
+	const promptToUse = SUMMARY_PROMPT
+
+	// Validate that the API handler supports message creation
+	if (!apiHandler || typeof apiHandler.createMessage !== "function") {
+		console.error("API handler is invalid for condensing. Cannot proceed.")
+		const error = t("common:errors.condense_handler_invalid")
+		return { ...response, error }
+	}
+
+	// Models with preserveReasoning (e.g. DeepSeek) receive their reasoning on the normal request
+	// path, and the condense request carries tools, which such providers require reasoning for.
+	// Only strip reasoning when the normal path would strip it too, so the two requests match.
+	const preserveReasoning = apiHandler.getModel().info.preserveReasoning === true
+	const historyForRequest = preserveReasoning ? messagesToSummarize : stripReasoningForCondensing(messagesToSummarize)
+
 	// Inject synthetic tool_results for orphan tool_calls to prevent API rejections
 	// (e.g., when user triggers condense after receiving attempt_completion but before responding)
-	const messagesWithToolResults = injectSyntheticToolResults(stripReasoningForCondensing(messagesToSummarize))
+	const messagesWithToolResults = injectSyntheticToolResults(historyForRequest)
 
 	// Transform tool_use and tool_result blocks to text representations.
 	// This is necessary because some providers (like Bedrock via LiteLLM) require the `tools` parameter
@@ -364,16 +380,6 @@ export async function summarizeConversation(options: SummarizeConversationOption
 	)
 
 	const requestMessages = messagesWithTextToolBlocks.map(({ role, content }) => ({ role, content }))
-
-	// Note: this doesn't need to be a stream, consider using something like apiHandler.completePrompt
-	const promptToUse = SUMMARY_PROMPT
-
-	// Validate that the API handler supports message creation
-	if (!apiHandler || typeof apiHandler.createMessage !== "function") {
-		console.error("API handler is invalid for condensing. Cannot proceed.")
-		const error = t("common:errors.condense_handler_invalid")
-		return { ...response, error }
-	}
 
 	let summary = ""
 	let cost = 0
