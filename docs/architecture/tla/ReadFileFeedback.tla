@@ -5,7 +5,8 @@
 \* Invariant: the result has the image, text, or a clear unsupported-image notice.
 \* Expected: native and legacy drop faults violate the invariant.
 \* Cost: safe 16 states; native drop fault 12; legacy drop fault 16.
-\* Findings: #3027 Claude session 78450130, 1 added; model API parsing is a gap.
+\* Findings: #3027, 1 added; empty text with an image is covered by image feedback.
+\* Gap: model API parsing and image support changes are outside this model.
 \* TLC 2.19 direct: safe passes; both drop faults violate NoSilentFeedback.
 
 CONSTANTS DropNativeImage, DropLegacyImage

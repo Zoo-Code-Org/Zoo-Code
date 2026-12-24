@@ -746,7 +746,7 @@ describe("ReadFileTool", () => {
 				const mockTask = createMockTask({ supportsImages })
 				const callbacks = createMockCallbacks()
 				const image = "data:image/png;base64,cGhvdG8="
-				mockTask.ask.mockResolvedValue({ response: "messageResponse", text: undefined, images: [image] })
+				mockTask.ask.mockResolvedValue({ response: "messageResponse", text: "", images: [image] })
 				// This test double supplies the public Task fields used by readFileTool.execute.
 				const task = mockTask as unknown as Task
 
@@ -1182,7 +1182,7 @@ describe("ReadFileTool", () => {
 				const mockTask = createMockTask({ supportsImages })
 				const callbacks = createMockCallbacks()
 				const image = "data:image/png;base64,cGhvdG8="
-				mockTask.ask.mockResolvedValue({ response: "messageResponse", text: undefined, images: [image] })
+				mockTask.ask.mockResolvedValue({ response: "messageResponse", text: "", images: [image] })
 				// This test double supplies the public Task fields used by readFileTool.execute.
 				const task = mockTask as unknown as Task
 

@@ -592,7 +592,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 		if (deniedWithFeedback) {
 			statusMessage = formatResponse.toolDeniedWithFeedback(
-				deniedWithFeedback.feedbackText ??
+				deniedWithFeedback.feedbackText ||
 					(!finalModelSupportsImages
 						? "The user sent an image, but this model cannot view images."
 						: undefined),
@@ -606,7 +606,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			)
 			if (approvedWithFeedback) {
 				statusMessage = formatResponse.toolApprovedWithFeedback(
-					approvedWithFeedback.feedbackText ??
+					approvedWithFeedback.feedbackText ||
 						(!finalModelSupportsImages
 							? "The user sent an image, but this model cannot view images."
 							: undefined),
@@ -837,7 +837,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		const result = results.join("\n\n---\n\n")
 		if (deniedFeedback) {
 			const feedback =
-				deniedFeedback.text ??
+				deniedFeedback.text ||
 				(!supportsImages && deniedFeedback.images?.length
 					? "The user sent an image, but this model cannot view images."
 					: undefined)
