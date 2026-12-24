@@ -59,3 +59,33 @@ it("rejects an in-place command change while approval is pending", async () => {
 		await fs.rm(root, { recursive: true, force: true })
 	}
 })
+
+it("stops at a denied project command without reading a same-name global command", async () => {
+	const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "command-denial-")))
+	try {
+		const cwd = path.join(root, "workspace")
+		roots.global = path.join(root, "global", ".roo")
+		const projectEntry = path.join(cwd, ".roo", "commands", "shared.md")
+		const globalEntry = path.join(roots.global, "commands", "shared.md")
+		await fs.mkdir(path.dirname(projectEntry), { recursive: true })
+		await fs.mkdir(path.dirname(globalEntry), { recursive: true })
+		await fs.writeFile(projectEntry, "Project content")
+		await fs.writeFile(globalEntry, "Global content")
+		const authorize = vi.fn(async () => false)
+		const read = vi.spyOn(fs, "readFile")
+		const open = vi.spyOn(fs, "open")
+
+		await expect(getCommand(cwd, "shared", authorize)).resolves.toBeUndefined()
+
+		expect(authorize).toHaveBeenCalledExactlyOnceWith({
+			filePath: projectEntry,
+			entryPath: projectEntry,
+			source: "project",
+		})
+		expect(read).not.toHaveBeenCalled()
+		expect(open).not.toHaveBeenCalled()
+	} finally {
+		vi.restoreAllMocks()
+		await fs.rm(root, { recursive: true, force: true })
+	}
+})

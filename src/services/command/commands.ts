@@ -128,7 +128,7 @@ export async function getCommands(cwd: string): Promise<Command[]> {
 export async function getCommand(
 	cwd: string,
 	name: string,
-	authorizeFile?: (target: Pick<Command, "filePath" | "source">) => Promise<boolean>,
+	authorizeFile?: (target: Pick<Command, "filePath" | "source"> & { entryPath: string }) => Promise<boolean>,
 ): Promise<Command | undefined> {
 	if (!isCommandName(name)) {
 		return undefined
@@ -148,7 +148,7 @@ export async function getCommand(
 
 		const approvedVersion = authorizeFile ? await fs.stat(filePath, { bigint: true }) : undefined
 		if (authorizeFile) {
-			if (!(await authorizeFile({ filePath, source }))) {
+			if (!(await authorizeFile({ filePath, source, entryPath: candidate }))) {
 				return undefined
 			}
 			// The command may have been redirected while the approval was pending.

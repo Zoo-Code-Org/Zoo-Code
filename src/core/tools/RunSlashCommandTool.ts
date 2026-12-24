@@ -72,8 +72,8 @@ export class RunSlashCommandTool extends BaseTool<"run_slash_command"> {
 				return false
 			}
 
-			const command = await getCommand(task.cwd, commandName, async ({ filePath, source }) => {
-				if (!(await canRead(filePath))) {
+			const command = await getCommand(task.cwd, commandName, async ({ filePath, entryPath, source }) => {
+				if (!(await canRead(entryPath)) || !(await canRead(filePath))) {
 					return false
 				}
 				const isOutsideWorkspace = await isRealPathOutsideWorkspace(filePath)
@@ -90,7 +90,7 @@ export class RunSlashCommandTool extends BaseTool<"run_slash_command"> {
 					undefined,
 					true,
 				))
-				return !denied && (await canRead(filePath))
+				return !denied && (await canRead(entryPath)) && (await canRead(filePath))
 			})
 			if (denied) {
 				return

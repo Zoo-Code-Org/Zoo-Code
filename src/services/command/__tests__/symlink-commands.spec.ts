@@ -137,6 +137,7 @@ description: Symlinked command
 
 			await expect(getCommand("/test/cwd", "my-alias", authorize)).rejects.toThrow("changed during approval")
 			expect(authorize).toHaveBeenCalledExactlyOnceWith({
+				entryPath: "/mock/project/.roo/commands/my-alias.md",
 				filePath: "/library/original.md",
 				source: "project",
 			})

@@ -18,7 +18,11 @@ vi.mock("../../../utils/pathUtils", () => ({
 
 function mockCommandLookup(command: Command) {
 	vi.mocked(getCommand).mockImplementation(async (_cwd, _name, authorizeFile) => {
-		if (command.source !== "built-in" && authorizeFile && !(await authorizeFile(command))) {
+		if (
+			command.source !== "built-in" &&
+			authorizeFile &&
+			!(await authorizeFile({ ...command, entryPath: command.filePath }))
+		) {
 			return undefined
 		}
 		return command

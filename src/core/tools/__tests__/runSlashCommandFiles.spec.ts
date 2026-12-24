@@ -116,12 +116,49 @@ describe("file-backed slash command authorization", () => {
 		const target = path.join(cwd, "private.md")
 		await fs.writeFile(target, "Ignored instructions")
 		await fs.symlink(target, path.join(commands, "build.md"))
-		const read = vi.spyOn(fs, "readFile")
+		const open = vi.spyOn(fs, "open")
 		const { callbacks, run } = invoke()
 		await run()
 
-		expect(read).not.toHaveBeenCalled()
+		expect(open).not.toHaveBeenCalledWith(target, expect.any(Number))
 		expect(callbacks.askApproval).not.toHaveBeenCalled()
+		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining(".rooignore"))
+	})
+
+	it.skipIf(process.platform === "win32")(
+		"checks RooIgnore on a symlink's command entry before reading",
+		async () => {
+			const target = path.join(cwd, "allowed.md")
+			await fs.writeFile(target, "Allowed instructions")
+			await fs.symlink(target, path.join(commands, "build.md"))
+			await fs.writeFile(path.join(cwd, ".rooignore"), ".roo/commands/build.md\n")
+			await ignore.initialize()
+			const open = vi.spyOn(fs, "open")
+			const { callbacks, run } = invoke()
+
+			await run()
+
+			expect(open).not.toHaveBeenCalledWith(target, expect.any(Number))
+			expect(callbacks.askApproval).not.toHaveBeenCalled()
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining(".rooignore"))
+		},
+	)
+
+	it("rechecks RooIgnore after approval before reading the selected file", async () => {
+		const target = path.join(commands, "build.md")
+		await fs.writeFile(target, "New instructions")
+		const open = vi.spyOn(fs, "open")
+		const { callbacks, run } = invoke()
+		vi.mocked(callbacks.askApproval).mockImplementationOnce(async () => {
+			await fs.writeFile(path.join(cwd, ".rooignore"), ".roo/commands/build.md\n")
+			await ignore.initialize()
+			return true
+		})
+
+		await run()
+
+		expect(callbacks.askApproval).toHaveBeenCalledTimes(1)
+		expect(open).not.toHaveBeenCalledWith(target, expect.any(Number))
 		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining(".rooignore"))
 	})
 })

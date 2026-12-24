@@ -104,6 +104,24 @@ describe("ChatRow - runSlashCommand tool", () => {
 		expect(getByText("/workspace/.roo/commands/test.md")).toBeInTheDocument()
 	})
 
+	it("shows the selected file path while the approval row is collapsed", () => {
+		const message: React.ComponentProps<typeof ChatRowContent>["message"] = {
+			type: "ask",
+			ask: "tool",
+			ts: Date.now(),
+			text: JSON.stringify({
+				tool: "runSlashCommand",
+				command: "test",
+				path: "/workspace/.roo/commands/test.md",
+			}),
+			partial: false,
+		}
+
+		const { getByText } = renderChatRowWithProviders(message)
+
+		expect(getByText("/workspace/.roo/commands/test.md")).toBeInTheDocument()
+	})
+
 	it("should display runSlashCommand say message", () => {
 		const message: any = {
 			type: "say",
