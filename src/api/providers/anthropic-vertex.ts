@@ -27,7 +27,7 @@ import {
 import { BaseProvider } from "./base-provider"
 import { bridgeExternalAbortSignal, hasUsableTimeout, toSdkTimeoutMs } from "./utils/abort-signal"
 import { NOT_PROVIDED } from "./constants"
-import { parseVertexJsonCredentials } from "./utils/vertex-credentials"
+import { logVertexCredentialFallback, parseVertexJsonCredentials } from "./utils/vertex-credentials"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 
 // https://docs.anthropic.com/en/api/claude-on-vertex-ai
@@ -45,6 +45,9 @@ export class AnthropicVertexHandler extends BaseProvider implements SingleComple
 		const region = this.options.vertexRegion ?? "us-east5"
 
 		const parsedVertexCredentials = parseVertexJsonCredentials(this.options.vertexJsonCredentials)
+		if (this.options.vertexJsonCredentials?.trim() && !parsedVertexCredentials) {
+			logVertexCredentialFallback(Boolean(this.options.vertexKeyFile), true)
+		}
 
 		if (parsedVertexCredentials) {
 			this.client = new AnthropicVertex({

@@ -47,11 +47,11 @@ Zoo Code s'appuie sur les fondations créées par Roo Code et continue de les en
 - **Des workflows de terminal et d'édition plus fiables** — correctifs pour les fins prématurées de commandes dans le terminal, les conditions de concurrence liées à l'état des tâches, la gestion du contexte, l'édition de diff et l'utilisation d'outils propres aux providers.
 - **Davantage de contrôle sur ton espace de travail** — gestion des règles, restrictions MCP par mode, contrôle des chemins multi-root, options de raisonnement des modèles et actions de vérification des modifications à la fin d'une tâche.
 
-## Nouveautés de Zoo Code v3.102.0
+## Nouveautés de Zoo Code v3.104.0
 
-- 🤖 Nouveaux modèles : Utilise GPT-6.3 Astra sur les fournisseurs OpenAI et OpenAI - ChatGPT Plus/Pro (Codex). Ajout de MiniMax M4 avec une fenêtre de contexte de 1M. Ajout de Claude Fable 5.2 sur le fournisseur Anthropic.
-- 💻 Inline Terminal : Choisis le shell que l'Inline Terminal utilise dans Paramètres → Features → Terminal. Une valeur vide revient au shell par défaut de VS Code.
-- 🧰 Outils MCP : Zoo Code classe les outils MCP selon la tâche en cours et n'envoie que les meilleures correspondances quand un serveur expose beaucoup d'outils. Les sélections classées persistent entre les tours.
+- 🤖 Nouveaux modèles : Ajout de Gemini Helium sur les fournisseurs Gemini et Vertex AI, de DeepSeek V4.1 Flash 1214, et de Claude Mythos 5.2 avec Qwen4 Max sur OpenCode Go.
+- 🧹 Suppressions majeures : Zoo Code supprime l'interface en ligne de commande, l'expérimentation des outils personnalisés, le proxy de débogage intégré, l'importation automatique des paramètres au démarrage et le rechargement à chaud du webview local.
+- 🛡️ Correctifs de sécurité et de fiabilité : Les paramètres MCP du marketplace, la recherche de commits Git et la synthèse vocale sous Linux résistent désormais à l'injection. Zoo Code préserve la sortie entrelacée des commandes et des outils MCP et garde la compatibilité des endpoints Databricks.
 
 ## Que peut faire Zoo Code pour VOUS ?
 
