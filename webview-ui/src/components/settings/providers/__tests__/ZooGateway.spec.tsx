@@ -6,7 +6,15 @@ import {
 	zooPassDefaultModelId,
 } from "@roo-code/types"
 import React from "react"
-import { createTestQueryClient, fireEvent, render, renderWithExtensionState, screen, waitFor } from "@/utils/test-utils"
+import {
+	act,
+	createTestQueryClient,
+	fireEvent,
+	render,
+	renderWithExtensionState,
+	screen,
+	waitFor,
+} from "@/utils/test-utils"
 import type { ModelInfo, ProviderSettings, RouterModels } from "@roo-code/types"
 
 import { ZooGateway, ZooPass, pickZooGatewayDefaultModelId } from "../ZooGateway"
@@ -194,6 +202,7 @@ describe.each([
 ] as const)("%s configured model", (_name, Settings, provider, modelIdKey, runtimeDefault) => {
 	afterEach(() => {
 		extensionStateMock.apiConfiguration = undefined
+		vi.useRealTimers()
 	})
 
 	it.each([
@@ -231,7 +240,8 @@ describe.each([
 		["another ID", "vendor/custom"],
 		["the runtime default", runtimeDefault],
 		["an earlier suggestion", "vendor/suggested"],
-	])("stays selected when the user enters %s and the catalog does not list it", async (_case, customModelId) => {
+	])("stays selected when the user enters %s and the catalog does not list it", (_case, customModelId) => {
+		vi.useFakeTimers()
 		const catalog = (...ids: string[]) =>
 			({ [provider]: Object.fromEntries(ids.map((id) => [id, baseInfo])) }) as unknown as RouterModels
 		const queryClient = createTestQueryClient()
@@ -254,15 +264,18 @@ describe.each([
 		renderWithExtensionState(<SettingsHarness />, { queryClient })
 		expect(screen.getByTestId("model-picker-button").textContent).toBe("vendor/suggested")
 		fireEvent.click(screen.getByTestId("model-picker-button"))
-		fireEvent.click(await screen.findByTestId("model-option-vendor/available"))
+		fireEvent.click(screen.getByTestId("model-option-vendor/available"))
+		// The picker clears its search text 100 ms after a selection.
+		act(() => vi.advanceTimersByTime(100))
 		fireEvent.click(screen.getByText("Update catalog"))
 		expect(screen.getByTestId("model-picker-button").textContent).toBe("vendor/available")
 
 		fireEvent.click(screen.getByTestId("model-picker-button"))
-		fireEvent.change(await screen.findByTestId("model-input"), { target: { value: customModelId } })
-		fireEvent.click(await screen.findByTestId("use-custom-model"))
+		fireEvent.change(screen.getByTestId("model-input"), { target: { value: customModelId } })
+		fireEvent.click(screen.getByTestId("use-custom-model"))
+		act(() => vi.advanceTimersByTime(100))
 
-		await waitFor(() => expect(screen.getByTestId("model-picker-button").textContent).toBe(customModelId))
+		expect(screen.getByTestId("model-picker-button").textContent).toBe(customModelId)
 	})
 })
 
