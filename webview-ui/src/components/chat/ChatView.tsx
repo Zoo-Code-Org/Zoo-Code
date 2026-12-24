@@ -712,12 +712,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				// Queue message if:
 				// - Task is busy (sendingDisabled)
 				// - API request in progress (isStreaming)
-				// - Queue has items (preserve message order during drain)
+				// - Queue has items (preserve message order during drain). A remote message can wait there while a
+				//   prompt is open, and text typed for that prompt must still answer it.
 				// - Command is running (command_output) - user's message should be queued for AI, not sent to terminal
 				if (
 					sendingDisabled ||
 					isStreaming ||
-					messageQueue.length > 0 ||
+					messageQueue.some(({ remote }) => !remote) ||
 					clineAskRef.current === "command_output"
 				) {
 					try {

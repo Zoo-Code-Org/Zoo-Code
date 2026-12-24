@@ -70,6 +70,7 @@ describe("toRemoteHostTask", () => {
 			text,
 			undefined,
 			userSegments(text),
+			{ remote: true },
 		)
 		expect(busy.task.submitUserMessage).not.toHaveBeenCalled()
 	})

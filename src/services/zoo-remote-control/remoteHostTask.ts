@@ -28,8 +28,9 @@ export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
 				return
 			}
 			// Nothing is waiting for an answer, so the text would be lost. Queue it
-			// the way the chat box does while the agent is busy.
-			task.messageQueueService.addMessage(text, undefined, segments)
+			// the way the chat box does while the agent is busy. Marked as remote, so
+			// that it does not approve a prompt the sender has not seen.
+			task.messageQueueService.addMessage(text, undefined, segments, { remote: true })
 		},
 	}
 }

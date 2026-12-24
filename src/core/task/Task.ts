@@ -1458,8 +1458,25 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * flipping those would re-enable interactive prompt timers whenever a claim
 	 * is outstanding.
 	 */
-	private mayDrainQueuedMessageForAsk(): boolean {
-		return !this.blanketDeniedCommandThisTurn && this.messageQueueService.hasUnclaimed()
+	private mayDrainQueuedMessageForAsk(isApprovalAsk: boolean): boolean {
+		if (this.blanketDeniedCommandThisTurn || !this.messageQueueService.hasUnclaimed()) return false
+		return !(isApprovalAsk && this.messageQueueService.nextUnclaimed()?.remote)
+	}
+
+	/**
+	 * Sends a waiting remote message along with an approval ask that the user or the approval settings
+	 * decided. It could not decide the ask itself, and otherwise the agent would not see it until the
+	 * next ask that takes a plain message.
+	 */
+	private attachRemoteMessageToDecision(): void {
+		const hasFeedback = Boolean(this.askResponseText || this.askResponseImages?.length)
+		if (hasFeedback || this.pendingAutoDenyDetail || this.blanketDeniedCommandThisTurn) return
+		const message = this.messageQueueService.nextUnclaimed()
+		if (!message?.remote) return
+		this.askResponseText = message.text
+		this.askResponseImages = message.images
+		this.askResponseSegments = message.segments
+		this.messageQueueService.removeMessage(message.id)
 	}
 
 	/**
@@ -2025,6 +2042,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// has to see and stalling a hands-free session. Leaving the message
 		// unclaimed lets the policy decision stand and keeps the message queued.
 		const queueMayAnswerThisAsk = !(blanketDenyEngaged && type === "command")
+		const isApprovalAsk = queuedResponseForAsk(type, text)?.response === "yesButtonClicked"
 		// A queued message must not short-circuit protected asks (e.g.
 		// DCG-blocked commands): claiming one here skips checkAutoApproval, and
 		// the drain below would auto-approve what protection intentionally
@@ -2034,7 +2052,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			type === "command_output" ||
 			isProtected ||
 			!queueMayAnswerThisAsk ||
-			!this.mayDrainQueuedMessageForAsk()
+			!this.mayDrainQueuedMessageForAsk(isApprovalAsk)
 				? undefined
 				: this.messageQueueService.claimNextMessage()
 		const queuedAskResolution = queuedMessage ? queuedResponseForAsk(type, text) : undefined
@@ -2362,8 +2380,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				queuedMessageId = this.handleQueuedAskResponse(queuedMessage, queuedAskResolution)
 			}
 		} else if (shouldDrainQueuedMessageForAsk && isMessageQueued) {
-			// The claim gate (per-turn latch, or blanket deny engaged for a command
-			// ask) left the queued message untouched. If the policy still leaves the
+			// The claim gate (per-turn latch, blanket deny engaged for a command ask,
+			// or a remote message at an approval ask) left the queued message untouched. If the policy still leaves the
 			// prompt pending, the non-empty queue keeps `isStatusMutable` false, so
 			// the interactive arm must run from here — the same reason a release
 			// re-arms. For an auto-answered ask the arm's pending check declines.
@@ -2442,7 +2460,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						shouldDrainQueuedMessageForAsk &&
 						!isProtected &&
 						!queuedCommandPolicyCheck &&
-						this.mayDrainQueuedMessageForAsk()
+						this.mayDrainQueuedMessageForAsk(isApprovalAsk)
 					) {
 						const message = this.messageQueueService.claimNextMessage()
 						const resolution = message ? queuedResponseForAsk(type, text) : undefined
@@ -2500,6 +2518,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				}
 				throw new AskIgnoredError("superseded")
 			}
+
+			if (isApprovalAsk) this.attachRemoteMessageToDecision()
 
 			const result = {
 				response: this.askResponse!,

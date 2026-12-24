@@ -36,7 +36,12 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		return { index, message: this._messages[index] }
 	}
 
-	public addMessage(text: string, images?: string[], segments?: MentionSegment[]): QueuedMessage | undefined {
+	public addMessage(
+		text: string,
+		images?: string[],
+		segments?: MentionSegment[],
+		options?: Pick<QueuedMessage, "remote">,
+	): QueuedMessage | undefined {
 		if (!text && !images?.length) {
 			return undefined
 		}
@@ -47,6 +52,7 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 			text,
 			images,
 			segments,
+			...options,
 		}
 
 		this._messages.push(message)
@@ -150,8 +156,13 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		}
 	}
 
+	/** The message that `claimNextMessage` would take. */
+	public nextUnclaimed(): QueuedMessage | undefined {
+		return this._messages.find((candidate) => !this.claimedMessageIds.has(candidate.id))
+	}
+
 	public claimNextMessage(): QueuedMessage | undefined {
-		const message = this._messages.find((candidate) => !this.claimedMessageIds.has(candidate.id))
+		const message = this.nextUnclaimed()
 		if (message) {
 			this.claimedMessageIds.add(message.id)
 		}

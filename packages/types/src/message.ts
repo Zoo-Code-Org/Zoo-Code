@@ -391,6 +391,8 @@ export const queuedMessageSchema = z.object({
 	images: z.array(z.string()).optional(),
 	/** Origin of each part of `text`. Absent means all generated. */
 	segments: z.array(mentionSegmentSchema).optional(),
+	/** Sent from outside the IDE. It never approves an action, because its sender did not see the prompt. */
+	remote: z.boolean().optional(),
 })
 
 export type QueuedMessage = z.infer<typeof queuedMessageSchema>
