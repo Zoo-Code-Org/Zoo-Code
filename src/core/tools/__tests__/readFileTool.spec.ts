@@ -1111,6 +1111,8 @@ describe("ReadFileTool", () => {
 			await readFileTool.execute({ files: [{ path: "secret.ts" }] } as any, mockTask as any, callbacks)
 
 			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "Not allowed", undefined)
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Not allowed"))
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Denied by user"))
 		})
 
 		it.each([true, false])(
