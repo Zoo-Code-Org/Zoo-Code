@@ -257,6 +257,17 @@ describe("projectClineMessageForRemote", () => {
 		expect(shaped.images).toEqual([image, image].slice(0, REMOTE_MESSAGE_IMAGE_MAX_COUNT))
 	})
 
+	it("keeps an image of exactly the largest size and leaves out one a character longer", () => {
+		const largest = "i".repeat(REMOTE_MESSAGE_IMAGE_MAX_CHARS)
+		const shaped = projectClineMessageForRemote({
+			ts: 1,
+			type: "say",
+			say: "text",
+			images: [`${largest}i`, largest],
+		})
+		expect(shaped.images).toEqual([largest])
+	})
+
 	it("leaves short non-tool messages unchanged", () => {
 		const shaped = projectClineMessageForRemote({
 			ts: 1,
