@@ -1,6 +1,6 @@
 import fs from "fs/promises"
 import path from "path"
-import { Dirent } from "fs"
+import { constants } from "fs"
 
 import { isLanguage } from "@roo-code/types"
 
@@ -66,162 +66,138 @@ async function directoryExists(dirPath: string, failures?: InstructionFailureCol
 }
 
 const MAX_DEPTH = 5
+const MAX_RULE_ENTRIES = 4096
+const MAX_RULE_BYTES = 4 * 1024 * 1024
 
-/**
- * Recursively resolve directory entries and collect file paths
- */
-async function resolveDirectoryEntry(
-	entry: Dirent,
-	dirPath: string,
-	fileInfo: Array<{ originalPath: string; resolvedPath: string }>,
-	depth: number,
-	failures?: InstructionFailureCollector,
-): Promise<void> {
-	// Avoid cyclic symlinks
-	if (depth > MAX_DEPTH) {
-		return
-	}
-
-	const fullPath = path.resolve(entry.parentPath || dirPath, entry.name)
-	if (entry.isFile()) {
-		// Regular file - both original and resolved paths are the same
-		fileInfo.push({ originalPath: fullPath, resolvedPath: fullPath })
-	} else if (entry.isSymbolicLink()) {
-		// Await the resolution of the symbolic link
-		await resolveSymLink(fullPath, fileInfo, depth + 1, failures)
+function createRuleTraversal() {
+	return {
+		directories: new Set<string>(),
+		files: new Set<string>(),
+		entriesLeft: MAX_RULE_ENTRIES,
+		bytesLeft: MAX_RULE_BYTES,
 	}
 }
 
-/**
- * Recursively resolve a symbolic link and collect file paths
- */
-async function resolveSymLink(
-	symlinkPath: string,
-	fileInfo: Array<{ originalPath: string; resolvedPath: string }>,
-	depth: number,
-	failures?: InstructionFailureCollector,
-): Promise<void> {
-	// Avoid cyclic symlinks
-	if (depth > MAX_DEPTH) {
-		return
+type RuleTraversal = ReturnType<typeof createRuleTraversal>
+
+function takeRuleEntry(traversal: RuleTraversal, sourcePath: string, failures?: InstructionFailureCollector): boolean {
+	if (traversal.entriesLeft === 0) return false
+	if (--traversal.entriesLeft === 0) {
+		collectInstructionFailure(failures, sourcePath, { code: "E2BIG" })
 	}
-	let sourcePath = symlinkPath
+	return true
+}
+
+async function getSymlinkTarget(symlinkPath: string): Promise<string> {
+	const linkTarget = await fs.readlink(symlinkPath)
+	const symlinkDir = path.dirname(symlinkPath)
+	// Relative targets are resolved from the actual location of the link.
 	try {
-		// Get the symlink target
-		const linkTarget = await fs.readlink(symlinkPath)
-		// Resolve the target path relative to the symlink's real parent directory.
-		// We must use realpath on the parent directory because the symlink itself
-		// may be inside a symlinked directory. Relative symlink targets are resolved
-		// by the filesystem relative to the symlink's actual location, not the path
-		// used to access it.
-		const symlinkDir = path.dirname(symlinkPath)
-		let realSymlinkDir: string
-		try {
-			realSymlinkDir = await fs.realpath(symlinkDir)
-		} catch {
-			realSymlinkDir = symlinkDir
-		}
-		const resolvedTarget = path.resolve(realSymlinkDir, linkTarget)
+		return path.resolve(await fs.realpath(symlinkDir), linkTarget)
+	} catch {
+		return path.resolve(symlinkDir, linkTarget)
+	}
+}
 
-		// Check if the target is a file
-		sourcePath = resolvedTarget
-		const stats = await fs.stat(resolvedTarget)
-		if (stats.isFile()) {
-			// For symlinks to files, store the symlink path as original and target as resolved
-			fileInfo.push({
-				originalPath: symlinkPath,
-				resolvedPath: resolvedTarget,
-			})
-		} else if (stats.isDirectory()) {
-			const anotherEntries = await fs.readdir(resolvedTarget, {
-				withFileTypes: true,
-				recursive: true,
-			})
-			// Collect promises for recursive calls within the directory
-			const directoryPromises: Promise<void>[] = []
-			for (const anotherEntry of anotherEntries) {
-				directoryPromises.push(
-					resolveDirectoryEntry(anotherEntry, resolvedTarget, fileInfo, depth + 1, failures),
-				)
-			}
-			// Wait for all entries in the resolved directory to be processed
-			await Promise.all(directoryPromises)
-		} else if (stats.isSymbolicLink()) {
-			// Handle nested symlinks by awaiting the recursive call
-			await resolveSymLink(resolvedTarget, fileInfo, depth + 1, failures)
+async function readDirectoryRule(
+	filename: string,
+	traversal: RuleTraversal,
+	failures?: InstructionFailureCollector,
+): Promise<string | undefined> {
+	const file = await fs.open(filename, constants.O_RDONLY | constants.O_NONBLOCK)
+	try {
+		const stats = await file.stat()
+		if (!stats.isFile()) return
+		if (stats.size > traversal.bytesLeft) {
+			collectInstructionFailure(failures, filename, { code: "EFBIG" })
+			return
 		}
-	} catch (err) {
-		collectInstructionFailure(failures, sourcePath, err)
+
+		// Read at most one byte past the reported size to detect growth without an unbounded read.
+		const buffer = Buffer.allocUnsafe(stats.size + 1)
+		let length = 0
+		while (length < buffer.length) {
+			const { bytesRead } = await file.read(buffer, length, buffer.length - length, null)
+			if (bytesRead === 0) break
+			length += bytesRead
+		}
+		traversal.bytesLeft -= Math.min(length, traversal.bytesLeft)
+		if (length > stats.size) {
+			collectInstructionFailure(failures, filename, { code: "EFBIG" })
+			return
+		}
+		return buffer.toString("utf-8", 0, length).trim()
+	} finally {
+		await file.close()
 	}
 }
 
 /**
- * Read all text files from a directory in alphabetical order
+ * Read rules in alphabetical order. A queue lets us enumerate one directory at a time
+ * without keeping a stack of open handles or following an alias more than once.
  */
 async function readTextFilesFromDirectory(
 	dirPath: string,
+	traversal: RuleTraversal,
 	failures?: InstructionFailureCollector,
 ): Promise<Array<{ filename: string; content: string }>> {
-	try {
-		const entries = await fs.readdir(dirPath, {
-			withFileTypes: true,
-			recursive: true,
-		})
+	const pending = [{ directory: dirPath, depth: 0 }]
+	const candidates: Array<{ originalPath: string; resolvedPath: string }> = []
 
-		// Process all entries - regular files and symlinks that might point to files
-		// Store both original path (for sorting) and resolved path (for reading)
-		const fileInfo: Array<{ originalPath: string; resolvedPath: string }> = []
-		// Collect promises for the initial resolution calls
-		const initialPromises: Promise<void>[] = []
+	for (const { directory, depth } of pending) {
+		if (traversal.entriesLeft === 0) break
+		try {
+			const identity = await fs.realpath(directory)
+			if (traversal.directories.has(identity)) continue
 
-		for (const entry of entries) {
-			initialPromises.push(resolveDirectoryEntry(entry, dirPath, fileInfo, 0, failures))
-		}
-
-		// Wait for all asynchronous operations (including recursive ones) to complete
-		await Promise.all(initialPromises)
-
-		const fileContents = await Promise.all(
-			fileInfo.map(async ({ originalPath, resolvedPath }) => {
+			const dir = await fs.opendir(directory)
+			traversal.directories.add(identity)
+			for await (const entry of dir) {
+				takeRuleEntry(traversal, directory, failures)
+				const fullPath = path.resolve(entry.parentPath || directory, entry.name)
+				let sourcePath = fullPath
 				try {
-					// Check if it's a file (not a directory)
-					const stats = await fs.stat(resolvedPath)
-					if (stats.isFile()) {
-						// Filter out cache files and system files that shouldn't be in rules
-						if (!shouldIncludeRuleFile(resolvedPath)) {
-							return null
+					if (entry.isFile()) {
+						candidates.push({ originalPath: fullPath, resolvedPath: fullPath })
+					} else if (entry.isDirectory()) {
+						pending.push({ directory: fullPath, depth })
+					} else if (depth + 1 <= MAX_DEPTH && entry.isSymbolicLink()) {
+						sourcePath = await getSymlinkTarget(fullPath)
+						const stats = await fs.stat(sourcePath)
+						if (stats.isFile()) {
+							candidates.push({ originalPath: fullPath, resolvedPath: sourcePath })
+						} else if (stats.isDirectory()) {
+							pending.push({ directory: sourcePath, depth: depth + 2 })
 						}
-						// No collector: a read error must throw so the catch below records it and drops the entry.
-						const content = await safeReadFile(resolvedPath)
-						// Use resolvedPath for display to maintain existing behavior
-						return { filename: resolvedPath, content, sortKey: originalPath }
 					}
-					return null
 				} catch (err) {
-					collectInstructionFailure(failures, resolvedPath, err)
-					return null
+					collectInstructionFailure(failures, sourcePath, err)
 				}
-			}),
-		)
-
-		// Filter out null values (directories, failed reads, or excluded files)
-		const filteredFiles = fileContents.filter(
-			(item): item is { filename: string; content: string; sortKey: string } => item !== null,
-		)
-
-		// Sort files alphabetically by the original filename (case-insensitive) to ensure consistent order
-		// For symlinks, this will use the symlink name, not the target name
-		return filteredFiles
-			.sort((a, b) => {
-				const filenameA = path.basename(a.sortKey).toLowerCase()
-				const filenameB = path.basename(b.sortKey).toLowerCase()
-				return filenameA.localeCompare(filenameB)
-			})
-			.map(({ filename, content }) => ({ filename, content }))
-	} catch (err) {
-		collectInstructionFailure(failures, dirPath, err)
-		return []
+				if (traversal.entriesLeft === 0) break
+			}
+		} catch (err) {
+			collectInstructionFailure(failures, directory, err)
+		}
 	}
+
+	// Sort on the link name, but continue to display the target path.
+	candidates.sort((a, b) =>
+		path.basename(a.originalPath).toLowerCase().localeCompare(path.basename(b.originalPath).toLowerCase()),
+	)
+	const files: Array<{ filename: string; content: string }> = []
+	for (const { resolvedPath } of candidates) {
+		if (!shouldIncludeRuleFile(resolvedPath)) continue
+		try {
+			const identity = await fs.realpath(resolvedPath)
+			if (traversal.files.has(identity)) continue
+			traversal.files.add(identity)
+			const content = await readDirectoryRule(identity, traversal, failures)
+			if (content !== undefined) files.push({ filename: resolvedPath, content })
+		} catch (err) {
+			collectInstructionFailure(failures, resolvedPath, err)
+		}
+	}
+	return files
 }
 
 /**
@@ -254,14 +230,16 @@ export async function loadRuleFiles(
 	failures?: InstructionFailureCollector,
 ): Promise<string> {
 	const rules: string[] = []
+	const traversal = createRuleTraversal()
 	// Use recursive discovery only if enableSubfolderRules is true
 	const rooDirectories = enableSubfolderRules ? await getAllRooDirectoriesForCwd(cwd) : getRooDirectoriesForCwd(cwd)
 
 	// Check for .roo/rules/ directories in order (global, project-local, and optionally subfolders)
 	for (const rooDir of rooDirectories) {
 		const rulesDir = path.join(rooDir, "rules")
+		if (!takeRuleEntry(traversal, rulesDir, failures)) break
 		if (await directoryExists(rulesDir, failures)) {
-			const files = await readTextFilesFromDirectory(rulesDir, failures)
+			const files = await readTextFilesFromDirectory(rulesDir, traversal, failures)
 			if (files.length > 0) {
 				const content = formatDirectoryContent(files, cwd)
 				rules.push(content)
@@ -296,31 +274,18 @@ export async function loadRuleFiles(
  */
 async function readAgentRulesFile(filePath: string, failures?: InstructionFailureCollector): Promise<string> {
 	let resolvedPath = filePath
-
-	// Check if file exists and handle symlinks
 	try {
 		const stats = await fs.lstat(filePath)
 		if (stats.isSymbolicLink()) {
-			// Create a temporary fileInfo array to use with resolveSymLink
-			const fileInfo: Array<{
-				originalPath: string
-				resolvedPath: string
-			}> = []
-
-			// Use the existing resolveSymLink function to handle symlink resolution
-			await resolveSymLink(filePath, fileInfo, 0, failures)
-
-			// Extract the resolved path from fileInfo
-			if (fileInfo.length > 0) {
-				resolvedPath = fileInfo[0].resolvedPath
-			}
+			resolvedPath = await getSymlinkTarget(filePath)
+			// An agent rules source is a file, even when its filename is a symlink.
+			if (!(await fs.stat(resolvedPath)).isFile()) return ""
 		}
 	} catch (err) {
-		collectInstructionFailure(failures, filePath, err)
+		collectInstructionFailure(failures, resolvedPath, err)
 		return ""
 	}
 
-	// Read the content from the resolved path
 	return safeReadFile(resolvedPath, failures)
 }
 
@@ -447,6 +412,7 @@ export async function addCustomInstructions(
 
 	if (mode) {
 		const modeRules: string[] = []
+		const traversal = createRuleTraversal()
 		// Use recursive discovery only if enableSubfolderRules is true
 		const rooDirectories = enableSubfolderRules
 			? await getAllRooDirectoriesForCwd(cwd)
@@ -455,8 +421,9 @@ export async function addCustomInstructions(
 		// Check for .roo/rules-${mode}/ directories in order (global, project-local, and optionally subfolders)
 		for (const rooDir of rooDirectories) {
 			const modeRulesDir = path.join(rooDir, `rules-${mode}`)
+			if (!takeRuleEntry(traversal, modeRulesDir, failures)) break
 			if (await directoryExists(modeRulesDir, failures)) {
-				const files = await readTextFilesFromDirectory(modeRulesDir, failures)
+				const files = await readTextFilesFromDirectory(modeRulesDir, traversal, failures)
 				if (files.length > 0) {
 					const content = formatDirectoryContent(files, cwd)
 					modeRules.push(content)
