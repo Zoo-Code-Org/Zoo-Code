@@ -81,7 +81,10 @@ export abstract class BaseTerminal implements RooTerminal {
 				this.completedProcesses.unshift(this.process)
 			}
 
-			this.process.emit("shell_execution_complete", exitDetails)
+			this.process.emit("shell_execution_complete", {
+				...exitDetails,
+				aborted: exitDetails.aborted || this.process.userAborted,
+			})
 			this.process = undefined
 		}
 	}

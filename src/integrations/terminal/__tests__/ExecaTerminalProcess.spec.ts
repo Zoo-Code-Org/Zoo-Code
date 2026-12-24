@@ -4,17 +4,60 @@ const mockPid = 12345
 
 vitest.mock("execa", () => {
 	const mockKill = vitest.fn()
+	// Test-controlled stream behavior; the factory is hoisted above the test
+	// body, so the mode travels through a globalThis slot.
+	class MockExecaError extends Error {
+		signal?: string
+	}
+	type ExecaTestMode = "legacy" | "stream" | "sigkill" | "throwPlain"
+	const readMode = (): ExecaTestMode => {
+		const slot = globalThis as unknown as { __execaModeSpec833?: ExecaTestMode }
+		return slot.__execaModeSpec833 ?? "legacy"
+	}
+	const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 	const execa = vitest.fn(function (_options: Record<string, unknown>) {
+		const mode = readMode()
+		const makeIterable = (_opts: Record<string, unknown>) => {
+			if (mode === "stream") {
+				return (async function* () {
+					for (let i = 0; i < 30; i++) {
+						yield `line ${i}\n`
+						await sleep(10)
+					}
+				})()
+			}
+			if (mode === "sigkill") {
+				return (async function* () {
+					yield "starting\n"
+					await sleep(150)
+					const error = new MockExecaError("killed")
+					error.signal = "SIGKILL"
+					throw error
+				})()
+			}
+			if (mode === "throwPlain") {
+				return (async function* () {
+					yield "starting\n"
+					await sleep(150)
+					// A plain Error, not an ExecaError: the non-execa branch of the
+					// error handler in run().
+					throw new Error("iterable exploded")
+				})()
+			}
+			return (async function* () {
+				yield "test output\n"
+			})()
+		}
 		return (_template: TemplateStringsArray, ..._args: unknown[]) => ({
 			pid: mockPid,
-			iterable: (_opts: Record<string, unknown>) =>
-				(async function* () {
-					yield "test output\n"
-				})(),
+			iterable: makeIterable,
 			kill: mockKill,
+			// Resolves the promise immediately so the abort kill-race in run()
+			// does not wait out the real 5 s timeout in tests.
+			then: (resolve: (value?: unknown) => void) => resolve(undefined),
 		})
 	})
-	return { execa, ExecaError: class extends Error {} }
+	return { execa, ExecaError: MockExecaError }
 })
 
 vitest.mock("ps-tree", () => ({
@@ -27,7 +70,7 @@ import { execa } from "execa"
 import { ExecaTerminalProcess } from "../ExecaTerminalProcess"
 import * as shellUtils from "../../../utils/shell"
 import { BaseTerminal } from "../BaseTerminal"
-import type { RooTerminal } from "../types"
+import type { ExitCodeDetails, RooTerminal } from "../types"
 
 import { clearAllMocks } from "../../../test-utils/reset"
 
@@ -59,6 +102,7 @@ describe("ExecaTerminalProcess", () => {
 
 	afterEach(() => {
 		process.env = originalEnv
+		;(globalThis as unknown as { __execaModeSpec833?: string }).__execaModeSpec833 = undefined
 		clearAllMocks()
 	})
 
@@ -158,11 +202,11 @@ describe("ExecaTerminalProcess", () => {
 			expect(terminalProcess.terminal).toBe(mockTerminal)
 		})
 
-		it("should emit shell_execution_complete with exitCode 0", async () => {
+		it("should emit shell_execution_complete with exitCode 0 and no abort", async () => {
 			const spy = vitest.fn()
 			terminalProcess.on("shell_execution_complete", spy)
 			await terminalProcess.run("echo test")
-			expect(spy).toHaveBeenCalledWith({ exitCode: 0 })
+			expect(spy).toHaveBeenCalledWith({ exitCode: 0, aborted: false })
 		})
 
 		it("should emit completed event with full output", async () => {
@@ -268,6 +312,101 @@ describe("ExecaTerminalProcess", () => {
 			expect(getShellSpy).toHaveBeenCalledTimes(1)
 			expect(capturedShellOption().shell).not.toBe(true)
 			expect(capturedShellOption().shell).toBe("/opt/custom/fish")
+		})
+	})
+	describe("user abort exit details (issue 833)", () => {
+		const setMode = (mode: "legacy" | "stream" | "sigkill" | "throwPlain") => {
+			;(globalThis as unknown as { __execaModeSpec833?: string }).__execaModeSpec833 = mode
+		}
+
+		it("marks the completion details as aborted when the user aborts", async () => {
+			setMode("stream")
+			const received: ExitCodeDetails[] = []
+			terminalProcess.on("shell_execution_complete", (details) => {
+				received.push(details)
+			})
+			const runPromise = terminalProcess.run("sleep 60")
+			await new Promise((resolve) => setTimeout(resolve, 40))
+			// The call is still pending: no completion event and the flag is unset.
+			expect(received).toHaveLength(0)
+			expect(terminalProcess.userAborted).toBe(false)
+			terminalProcess.abort()
+			// abort() stamps the flag synchronously, before any completion event.
+			expect(terminalProcess.userAborted).toBe(true)
+			await runPromise
+			expect(received).toHaveLength(1)
+			expect(received[0].aborted).toBe(true)
+		})
+
+		it("marks no abort when the command completes on its own", async () => {
+			const received: ExitCodeDetails[] = []
+			terminalProcess.on("shell_execution_complete", (details) => {
+				received.push(details)
+			})
+			await terminalProcess.run("echo test")
+			expect(received).toHaveLength(1)
+			expect(received[0].aborted).toBe(false)
+		})
+
+		it("keeps the abort flag on the SIGKILL error path of a user abort", async () => {
+			setMode("sigkill")
+			const received: ExitCodeDetails[] = []
+			terminalProcess.on("shell_execution_complete", (details) => {
+				received.push(details)
+			})
+			const runPromise = terminalProcess.run("sleep 60")
+			await new Promise((resolve) => setTimeout(resolve, 40))
+			// The call is still pending: no completion event and the flag is unset.
+			expect(received).toHaveLength(0)
+			expect(terminalProcess.userAborted).toBe(false)
+			terminalProcess.abort()
+			// abort() stamps the flag synchronously, even on the SIGKILL error path.
+			expect(terminalProcess.userAborted).toBe(true)
+			await runPromise
+			expect(received[0].signalName).toBe("SIGKILL")
+			expect(received[0].aborted).toBe(true)
+		})
+
+		it("keeps aborted false when an external kill stops the command", async () => {
+			setMode("sigkill")
+			const received: ExitCodeDetails[] = []
+			terminalProcess.on("shell_execution_complete", (details) => {
+				received.push(details)
+			})
+			await terminalProcess.run("sleep 60")
+			expect(received[0].signalName).toBe("SIGKILL")
+			expect(received[0].aborted).toBe(false)
+		})
+
+		it("stamps the abort on a plain-Error iterable failure after abort (exitCode 1)", async () => {
+			setMode("throwPlain")
+			const received: ExitCodeDetails[] = []
+			terminalProcess.on("shell_execution_complete", (details) => {
+				received.push(details)
+			})
+			const runPromise = terminalProcess.run("sleep 60")
+			await new Promise((resolve) => setTimeout(resolve, 40))
+			// The call is still pending: no completion event and the flag is unset.
+			expect(received).toHaveLength(0)
+			expect(terminalProcess.userAborted).toBe(false)
+			terminalProcess.abort()
+			expect(terminalProcess.userAborted).toBe(true)
+			await runPromise
+			expect(received).toHaveLength(1)
+			expect(received[0].exitCode).toBe(1)
+			expect(received[0].aborted).toBe(true)
+		})
+
+		it("stamps aborted false on a plain-Error iterable failure without an abort", async () => {
+			setMode("throwPlain")
+			const received: ExitCodeDetails[] = []
+			terminalProcess.on("shell_execution_complete", (details) => {
+				received.push(details)
+			})
+			await terminalProcess.run("sleep 60")
+			expect(received).toHaveLength(1)
+			expect(received[0].exitCode).toBe(1)
+			expect(received[0].aborted).toBe(false)
 		})
 	})
 })

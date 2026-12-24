@@ -6,6 +6,10 @@ export abstract class BaseTerminalProcess extends EventEmitter<RooTerminalProces
 	public command: string = ""
 
 	public isHot: boolean = false
+
+	// Set by abort() in the concrete process; lets the terminal stamp the
+	// completion details with the user abort (issue 833).
+	public userAborted: boolean = false
 	protected hotTimer: NodeJS.Timeout | null = null
 
 	protected isListening: boolean = true

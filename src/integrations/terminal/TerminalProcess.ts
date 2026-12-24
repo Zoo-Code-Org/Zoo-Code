@@ -636,6 +636,8 @@ export class TerminalProcess extends BaseTerminalProcess {
 
 		// Send SIGINT using CTRL+C.
 		this.terminal.terminal.sendText("\x03")
+		// Mark the command as user-aborted so the completion details carry it.
+		this.userAborted = true
 
 		// #266: A single Ctrl+C isn't always enough — some processes trap SIGINT
 		// and keep running. Kick off a bounded retry that re-sends Ctrl+C a few
