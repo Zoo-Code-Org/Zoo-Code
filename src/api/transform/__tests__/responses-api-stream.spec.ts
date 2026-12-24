@@ -487,6 +487,50 @@ describe("Responses terminal failure contract", () => {
 		).rejects.toMatchObject({ name: "OutputTokenLimitError" })
 	})
 
+	it.each(["response.incomplete", "response.done"])("attaches normalized usage to a stop from %s", async (type) => {
+		const stream = mockStream([
+			{
+				type,
+				response: {
+					status: "incomplete",
+					incomplete_details: { reason: "content_filter" },
+					usage: { input_tokens: 10, output_tokens: 2, input_tokens_details: { cached_tokens: 4 } },
+				},
+			},
+		])
+		const normalizeUsage = createUsageNormalizer(() => 0.01)
+		await expect(collectChunks(processResponsesApiStream(stream, normalizeUsage))).rejects.toMatchObject({
+			name: "StreamStopError",
+			usage: { type: "usage", inputTokens: 10, outputTokens: 2, cacheReadTokens: 4, totalCost: 0.01 },
+		})
+	})
+
+	it.each([
+		{ reason: "content_filter", stopReason: "content_filter" },
+		{ reason: "other_provider_stop", stopReason: "other_provider_stop" },
+		{ reason: undefined, stopReason: "unknown" },
+	])("classifies an incomplete response as a stream stop ($reason)", async ({ reason, stopReason }) => {
+		const result = collectChunks(
+			processResponsesApiStream(
+				mockStream([{ type: "response.incomplete", response: { incomplete_details: { reason } } }]),
+				noopUsage,
+			),
+		)
+		await expect(result).rejects.toMatchObject({ name: "StreamStopError", stopReason })
+		if (reason === "content_filter") {
+			await expect(result).rejects.toThrow(/content filter/)
+		}
+	})
+
+	it.each([
+		{ type: "response.failed", response: { error: { message: "backend failed", code: "server_error" } } },
+		{ type: "response.cancelled", response: {} },
+	])("keeps $type on the generic error path", async (event) => {
+		await expect(collectChunks(processResponsesApiStream(mockStream([event]), noopUsage))).rejects.toMatchObject({
+			name: "Error",
+		})
+	})
+
 	it("reports output items on item and completion events", async () => {
 		const item = { type: "reasoning", id: "r1", encrypted_content: "opaque", summary: [] }
 		const capture = vi.fn()
