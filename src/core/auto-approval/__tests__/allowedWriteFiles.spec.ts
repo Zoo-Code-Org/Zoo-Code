@@ -3,6 +3,7 @@
 import path from "path"
 
 import { checkAutoApproval } from ".."
+import type { ApprovalFileTarget } from "../../../shared/tools"
 import { CWD, baseState, type State } from "./fixtures"
 
 const askToWrite = async ({
@@ -152,7 +153,7 @@ describe("allowedWriteFiles auto-approval", () => {
 			{ absolutePath: output, isOutsideWorkspace: false },
 			{ absolutePath: input, isOutsideWorkspace: true },
 		]
-		const approveImage = (state: Partial<State>, fileTargets = targets) =>
+		const approveImage = (state: Partial<State>, fileTargets: readonly ApprovalFileTarget[] = targets) =>
 			checkAutoApproval({
 				state: { ...baseState, ...state },
 				cwd,
@@ -161,18 +162,28 @@ describe("allowedWriteFiles auto-approval", () => {
 				fileTargets,
 			})
 
-		it.each<{ state: Partial<State>; decision: string }>([
-			{ state: { allowedWriteFiles: [output] }, decision: "ask" },
-			{ state: { alwaysAllowWrite: true, alwaysAllowReadOnly: true }, decision: "ask" },
-			{ state: { allowedReadFiles: [input] }, decision: "ask" },
-			{ state: { allowedReadFiles: [input], allowedWriteFiles: [output] }, decision: "approve" },
-			{ state: { allowedWriteFiles: [input, output] }, decision: "approve" },
-			{
-				state: { alwaysAllowWrite: true, alwaysAllowReadOnly: true, alwaysAllowReadOnlyOutsideWorkspace: true },
-				decision: "approve",
-			},
-		])("returns $decision with permissions $state", async ({ state, decision }) => {
-			expect(await approveImage(state)).toEqual({ decision })
+		it.each<Partial<State>>([
+			{ allowedWriteFiles: [output] },
+			{ alwaysAllowWrite: true, alwaysAllowReadOnly: true },
+			{ allowedReadFiles: [input] },
+			{ allowedReadFiles: [input], allowedWriteFiles: [output] },
+			{ allowedWriteFiles: [input, output] },
+			{ alwaysAllowWrite: true, alwaysAllowReadOnly: true, alwaysAllowReadOnlyOutsideWorkspace: true },
+		])("asks for direct upload consent with permissions %s", async (state) => {
+			expect(await approveImage(state)).toEqual({ decision: "ask" })
+		})
+
+		it("asks when the output names a linked destination", async () => {
+			expect(
+				await approveImage({ allowedReadFiles: [input], allowedWriteFiles: [output] }, [
+					{
+						absolutePath: output,
+						requestedAbsolutePath: path.join(cwd, "linked-output.png"),
+						isOutsideWorkspace: false,
+					},
+					targets[1],
+				]),
+			).toEqual({ decision: "ask" })
 		})
 
 		it("asks if the input target is missing", async () => {

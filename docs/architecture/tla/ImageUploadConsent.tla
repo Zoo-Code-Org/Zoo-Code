@@ -3,8 +3,10 @@
 \* Expect: queued consent, early reads, and changed bytes can reach the sink.
 \* Cost: seven configs, 140 safe states, 20-139 fault states.
 \* Finding: changed bytes or a cancelled task can upload without final guards.
-\* Review ratchet: PR #3025, covered 1 changed image, added 3 source rules, gap 1.
+\* Review ratchet: PR #3025, covered 2 consent cases, added 3 source rules, gap 2.
 \* CodeRabbit #5041429503: cancellation during a read must stop upload.
+\* CodeRabbit #6490334853: linked output writes need separate destination checks.
+\* Direct consent blocks that auto-approval path; output links remain gap #2344.
 \* Model gap: revision and Windows device IDs are oracles; code tests check them.
 EXTENDS TLC
 

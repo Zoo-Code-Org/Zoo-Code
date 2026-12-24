@@ -212,24 +212,6 @@ async function isReadAllowedByPatterns(
 	)
 }
 
-async function isReadAllowed(
-	tool: ClineSayTool,
-	targets: readonly ApprovalFileTarget[] | undefined,
-	cwd: string | undefined,
-	state: Pick<
-		ExtensionState,
-		"allowedReadFiles" | "allowedWriteFiles" | "alwaysAllowReadOnly" | "alwaysAllowReadOnlyOutsideWorkspace"
-	>,
-): Promise<boolean> {
-	const isOutsideWorkspace = targets ? targets.some((target) => target.isOutsideWorkspace) : !!tool.isOutsideWorkspace
-
-	return (
-		(state.alwaysAllowReadOnly === true &&
-			(!isOutsideWorkspace || state.alwaysAllowReadOnlyOutsideWorkspace === true)) ||
-		(await isReadAllowedByPatterns(tool, targets, cwd, state))
-	)
-}
-
 /**
  * Whether a write tool action is fully covered by the write allowlist patterns.
  *
@@ -620,27 +602,26 @@ export async function checkAutoApproval({
 		}
 
 		if (isReadOnlyToolAction(tool)) {
-			return { decision: (await isReadAllowed(tool, targets, cwd, state)) ? "approve" : "ask" }
+			const isOutsideWorkspace = targets
+				? targets.some((target) => target.isOutsideWorkspace)
+				: !!tool.isOutsideWorkspace
+			const isAllowedReadFile = await isReadAllowedByPatterns(tool, targets, cwd, state)
+			const isReadAllowed =
+				isAllowedReadFile ||
+				(state.alwaysAllowReadOnly === true &&
+					(!isOutsideWorkspace || state.alwaysAllowReadOnlyOutsideWorkspace === true))
+			return isReadAllowed ? { decision: "approve" } : { decision: "ask" }
 		}
 
 		if (isWriteToolAction(tool)) {
-			let writeTargets = targets
 			if (tool.tool === "generateImage" && tool.inputImage !== undefined) {
-				// Image generation names the output first, then the image sent to the provider.
-				if (!tool.path || !tool.inputImage || targets?.length !== 2) {
-					return { decision: "ask" }
-				}
-
-				const [output, input] = targets
-				const readTool: ClineSayTool = { tool: "readFile", path: tool.inputImage }
-				if (!(await isReadAllowed(readTool, [input], cwd, state))) {
-					return { decision: "ask" }
-				}
-				writeTargets = [output]
+				// An upload needs direct consent. A write rule alone cannot authorize
+				// the input read or bind a linked output to its destination.
+				return { decision: "ask" }
 			}
 
-			const isOutsideWorkspace = writeTargets
-				? writeTargets.some((target) => target.isOutsideWorkspace)
+			const isOutsideWorkspace = targets
+				? targets.some((target) => target.isOutsideWorkspace)
 				: !!tool.isOutsideWorkspace
 			// A file listed in `allowedWriteFiles` may be written without the
 			// blanket `alwaysAllowWrite` permission. Such a pattern names its
@@ -650,7 +631,7 @@ export async function checkAutoApproval({
 			// It deliberately does not stand in for `alwaysAllowWriteProtected`:
 			// a broad pattern such as `*.md` would otherwise silently cover
 			// protected files like `AGENTS.md`.
-			const isAllowedWriteFile = await isWriteAllowedByPatterns(tool, writeTargets, cwd, state)
+			const isAllowedWriteFile = await isWriteAllowedByPatterns(tool, targets, cwd, state)
 
 			const isWriteAllowed =
 				isAllowedWriteFile ||
