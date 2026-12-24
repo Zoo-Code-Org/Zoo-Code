@@ -171,10 +171,73 @@ describe("Task.ask queued message drain", () => {
 		const task = await createTask()
 		task.messageQueueService.addMessage("Use this context")
 
-		const result = await task.ask("tool", JSON.stringify({ tool: "readFile" }), false)
+		const result = await task.ask("tool", JSON.stringify({ tool: "otherTool" }), false)
 
 		expect(result).toMatchObject({ response: "yesButtonClicked", text: "Use this context" })
 		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
+	it.each([
+		"readFile",
+		"listFiles",
+		"listFilesTopLevel",
+		"listFilesRecursive",
+		"searchFiles",
+		"codebaseSearch",
+		"runSlashCommand",
+	])("keeps queued text from approving %s before the ask", async (tool) => {
+		const task = await createTask()
+		task.messageQueueService.addMessage("queued context")
+		const ask = task.ask("tool", JSON.stringify({ tool, path: "private" }), false)
+		const premature = await Promise.race([
+			ask,
+			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 100)),
+		])
+		expect(premature).toBe("pending")
+		task.approveAsk()
+		expect(await ask).toMatchObject({ response: "yesButtonClicked", text: undefined })
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("queued context")
+	})
+
+	it.each([
+		"readFile",
+		"listFiles",
+		"listFilesTopLevel",
+		"listFilesRecursive",
+		"searchFiles",
+		"codebaseSearch",
+		"runSlashCommand",
+	])("keeps queued text from approving %s during the ask", async (tool) => {
+		const task = await createTask()
+		const ask = task.ask("tool", JSON.stringify({ tool, path: "private" }), false)
+		task.messageQueueService.addMessage("late context")
+		const premature = await Promise.race([
+			ask,
+			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 100)),
+		])
+		expect(premature).toBe("pending")
+		task.approveAsk()
+		expect(await ask).toMatchObject({ response: "yesButtonClicked", text: undefined })
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("late context")
+	})
+
+	it("keeps queued text when a read ask is auto-approved", async () => {
+		const task = await createTask({
+			getState: async () => ({ autoApprovalEnabled: true, alwaysAllowReadOnly: true }),
+		})
+		task.messageQueueService.addMessage("queued context")
+		const result = await task.ask("tool", JSON.stringify({ tool: "readFile", path: "public.txt" }), false)
+		expect(result).toMatchObject({ response: "yesButtonClicked", text: undefined })
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("queued context")
+	})
+
+	it("keeps queued text when the user denies a read ask", async () => {
+		const task = await createTask()
+		task.messageQueueService.addMessage("queued context")
+		const ask = task.ask("tool", JSON.stringify({ tool: "readFile", path: "private" }), false)
+		setTimeout(() => task.denyAsk(), 0)
+		expect(await ask).toMatchObject({ response: "noButtonClicked", text: undefined })
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("queued context")
 	})
 
 	it.each([

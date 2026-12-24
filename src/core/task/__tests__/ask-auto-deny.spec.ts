@@ -841,7 +841,7 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		await task.recursivelyMakeClineRequests([{ type: "text", text: "next turn" }], false)
 		expect(task["blanketDeniedCommandThisTurn"]).toBe(false)
 
-		const result = await task.ask("tool", JSON.stringify({ tool: "readFile", path: "a.txt" }), false)
+		const result = await task.ask("tool", JSON.stringify({ tool: "otherTool" }), false)
 
 		expect(result.response).toBe("yesButtonClicked")
 		expect(result.text).toBe("queued feedback")

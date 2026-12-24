@@ -80,6 +80,7 @@ import { getApiMetrics, hasTokenUsageChanged, hasToolUsageChanged } from "../../
 import { ClineAskResponse } from "../../shared/WebviewMessage"
 import { defaultModeSlug, getModeBySlug } from "../../shared/modes"
 import { DiffStrategy, type AutoApprovalContext, type ToolUse } from "../../shared/tools"
+import { isReadOnlyToolAction } from "../auto-approval/tools"
 import { getModelMaxOutputTokens } from "../../shared/api"
 
 // services
@@ -245,6 +246,9 @@ function queuedResponseForAsk(type: ClineAsk, text?: string): QueuedAskResolutio
 	if (type === "tool") {
 		try {
 			const tool = JSON.parse(text || "{}") as { tool?: string }
+			if (isReadOnlyToolAction(tool)) {
+				return undefined
+			}
 			if (tool.tool === "newTask" || tool.tool === "finishTask") {
 				return { response: "messageResponse", requiresDurableAck: true }
 			}
@@ -2022,7 +2026,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// while the policy would have auto-answered it — holding a prompt no user
 		// has to see and stalling a hands-free session. Leaving the message
 		// unclaimed lets the policy decision stand and keeps the message queued.
-		const queueMayAnswerThisAsk = !(blanketDenyEngaged && type === "command")
+		const queuedAskCandidate = queuedResponseForAsk(type, text)
+		const queueMayAnswerThisAsk = !(blanketDenyEngaged && type === "command") && queuedAskCandidate !== undefined
 		// A queued message must not short-circuit protected asks (e.g.
 		// DCG-blocked commands): claiming one here skips checkAutoApproval, and
 		// the drain below would auto-approve what protection intentionally
@@ -2035,7 +2040,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			!this.mayDrainQueuedMessageForAsk()
 				? undefined
 				: this.messageQueueService.claimNextMessage()
-		const queuedAskResolution = queuedMessage ? queuedResponseForAsk(type, text) : undefined
+		const queuedAskResolution = queuedMessage ? queuedAskCandidate : undefined
 		// `this.cwd`, not `provider.cwd`:
 		// The path inside `text` was made relative to this task's workspace,
 		// which for a resumed or child task need not be the one the provider
