@@ -751,10 +751,9 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private async pollCommands(): Promise<void> {
-		if (!this.active || this.disposed || this.commandPollEpoch === this.lifecycleEpoch || !this.canCallServer())
-			return
+		if (!this.active || this.disposed || this.commandPollEpoch === this.lifecycleEpoch) return
 		// flushEvents ends a session that is no longer eligible.
-		if (!this.evaluateEligible()) return
+		if (!this.canCallServer() || !this.evaluateEligible()) return
 		if (this.commandPollsToSkip > 0) {
 			this.commandPollsToSkip -= 1
 			return

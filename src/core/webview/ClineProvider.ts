@@ -141,6 +141,7 @@ import { t } from "../../i18n"
 import { buildApiHandler } from "../../api"
 import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/providers/fetchers/lmstudio"
 
+import { assertProfileAllowed } from "../config/assertProfileAllowed"
 import { ContextProxy } from "../config/ContextProxy"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
 import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
@@ -2079,11 +2080,7 @@ export class ClineProvider
 				assertAllowed = (profile) => {
 					if (!isOnProvider(profile, guard.onlyProvider)) throw new ModeProfileRefusedError()
 					// A profile without a provider is never activated.
-					if (profile?.apiProvider && !ProfileValidator.isProfileAllowed(profile, organizationAllowList)) {
-						throw new OrganizationAllowListViolationError(
-							t("common:errors.violated_organization_allowlist"),
-						)
-					}
+					if (profile?.apiProvider) assertProfileAllowed(profile, organizationAllowList)
 				}
 				if (!keepProfile) {
 					const profile = await this.getModeProfile(newMode)
@@ -4559,9 +4556,7 @@ export class ClineProvider
 			handoffExecutionContext,
 		)
 
-		if (!ProfileValidator.isProfileAllowed(effective, organizationAllowList)) {
-			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
-		}
+		assertProfileAllowed(effective, organizationAllowList)
 	}
 
 	// When initializing a new task, (not from history but from a tool command
@@ -4648,9 +4643,7 @@ export class ClineProvider
 		)
 
 		// Before the current task is closed, so a refused start leaves it running.
-		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
-			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
-		}
+		assertProfileAllowed(effectiveApiConfiguration, organizationAllowList)
 
 		// Single-open-task invariant: always enforce for user-initiated top-level tasks.
 		if (!parentTask) {

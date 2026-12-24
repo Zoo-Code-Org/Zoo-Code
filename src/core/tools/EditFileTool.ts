@@ -171,10 +171,8 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 			// The edit has failed whatever the answer is, but what the user wrote with it must still reach the agent.
 			if (!answer?.text) return
 			await task.say("user_feedback", answer.text, answer.images)
-			task.userMessageContent.push(
-				...(await task.userInputContent(answer.text, answer.segments)),
-				...formatResponse.imageBlocks(answer.images),
-			)
+			const content = await task.userInputContent(answer.text, answer.segments)
+			task.userMessageContent.push(...content, ...formatResponse.imageBlocks(answer.images))
 		}
 
 		const recordFailureForPathAndMaybeEscalate = async (relPath: string, formattedError: string): Promise<void> => {
