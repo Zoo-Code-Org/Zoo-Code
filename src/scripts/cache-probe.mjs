@@ -47,7 +47,7 @@ export const turboGraph = (probeRoot, taskArgs, env = process.env) => {
 	const result = spawnSync(
 		command,
 		[...args, "turbo", "--cwd", probeRoot, "run", ...taskArgs, "--dry=json", "--no-daemon"],
-		{ cwd: root, encoding: "utf8", env },
+		{ cwd: root, encoding: "utf8", env, maxBuffer: 16 * 1024 * 1024 },
 	)
 	if (result.status !== 0)
 		throw new Error(
