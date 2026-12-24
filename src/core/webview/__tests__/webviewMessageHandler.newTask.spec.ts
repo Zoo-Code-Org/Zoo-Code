@@ -146,6 +146,30 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		})
 	})
 
+	it("passes the ask token and reports the task's rejection", async () => {
+		currentTask.tryHandleWebviewAskResponse.mockReturnValue(false)
+		await webviewMessageHandler(providerAsClineProvider, {
+			type: "askResponse",
+			askResponse: "messageResponse",
+			askToken: "visible-ask",
+			requestId: "reply-1",
+			text: "hello",
+			segments: [user("hello")],
+		})
+		expect(currentTask.tryHandleWebviewAskResponse).toHaveBeenCalledWith(
+			"visible-ask",
+			"messageResponse",
+			"hello",
+			[],
+			[user("hello")],
+		)
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "askResponseResult",
+			requestId: "reply-1",
+			accepted: false,
+		})
+	})
+
 	it("keeps the original text and images when it forwards", async () => {
 		const message: WebviewMessage = { type: "newTask", text, segments }
 		await webviewMessageHandler(providerAsClineProvider, message)

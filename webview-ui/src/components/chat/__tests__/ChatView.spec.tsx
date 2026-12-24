@@ -1347,7 +1347,7 @@ describe("ChatView - Message Queueing Tests", () => {
 		)
 	})
 
-	it("sends messages normally when API request is complete (cost present)", async () => {
+	it("keeps the draft until an ask opens after an API request", async () => {
 		const { getByTestId } = renderChatView()
 
 		// Hydrate state with completed API request (cost present)
@@ -1399,15 +1399,9 @@ describe("ChatView - Message Queueing Tests", () => {
 			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
 		})
 
-		// Without a live ask, retain the message for the next prompt.
-		await waitFor(() => {
-			expect(vscode.postMessage).toHaveBeenCalledWith({
-				type: "queueMessage",
-				text: "follow-up after completion",
-				images: [],
-				segments: [{ text: "follow-up after completion", source: "user" }],
-			})
-		})
+		// No live prompt can accept the text yet. Keep it in the composer.
+		expect(input).toHaveValue("follow-up after completion")
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "queueMessage" }))
 
 		// A direct response has no prompt to bind to.
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(

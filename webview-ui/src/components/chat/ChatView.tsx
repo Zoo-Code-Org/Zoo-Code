@@ -853,8 +853,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						// There is no other case that a textfield should be enabled.
 					}
 				} else {
-					// No prompt is available to accept a direct response yet.
-					postDraft({ type: "queueMessage" }, text, images, segments)
+					// Keep the draft until an ask is available to accept it.
+					return
 				}
 			}
 		},
@@ -1078,7 +1078,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							) {
 								setInputValueWithSegments(pending.text, pending.segments)
 								setSelectedImages(pending.images)
-							} else if (!sameTask || !sameDraft) {
+							} else if (!sameTask || !sameDraft || !pending.clearDraft) {
 								setRecoveredDrafts((drafts) => [...drafts, pending])
 							}
 						}

@@ -2552,7 +2552,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		images?: string[],
 		segments?: MentionSegment[],
 	): boolean {
-		if (!askToken || this.abort || this.pendingAskToken !== askToken || this.askResponse !== undefined) {
+		if (
+			!askToken ||
+			this.abort ||
+			this.pendingAskToken !== askToken ||
+			this.clineMessages.find((message) => message.askToken === askToken)?.ts !== this.lastMessageTs ||
+			this.askResponse !== undefined
+		) {
 			return false
 		}
 		this.pendingAskToken = undefined

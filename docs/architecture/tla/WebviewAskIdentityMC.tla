@@ -17,6 +17,6 @@ ResolveReply ==
     /\ UNCHANGED <<currentTask, currentAsk, submitted, submittedTask,
                   submittedAsk, submittedText>>
 
-Next == Submit \/ SwitchTask \/ NextAsk \/ Settle \/ ResolveReply
+Next == Submit \/ SwitchTask \/ NextAsk \/ Supersede \/ Settle \/ ResolveReply
 Spec == Init /\ [][Next]_vars
 ====

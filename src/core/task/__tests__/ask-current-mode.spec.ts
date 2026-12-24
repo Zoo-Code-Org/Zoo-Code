@@ -128,4 +128,37 @@ describe("Task.ask forwards the task's own mode to checkAutoApproval", () => {
 		expect(task.tryHandleWebviewAskResponse(secondToken, "noButtonClicked")).toBe(true)
 		expect((await second).response).toBe("noButtonClicked")
 	})
+
+	it("rejects a reply after another message supersedes its ask", async () => {
+		const task = await createTask()
+		const pending = task.ask("followup", "first", false)
+		const settled = pending.catch((error: unknown) => error)
+		await vi.waitFor(() => expect(task.clineMessages.at(-1)?.askToken).toBeTruthy())
+		const token = task.clineMessages.at(-1)?.askToken
+		await task.say("text", "another message")
+		expect(task.tryHandleWebviewAskResponse(token, "yesButtonClicked")).toBe(false)
+		await expect(settled).resolves.toMatchObject({ message: expect.stringContaining("superseded") })
+	})
+
+	it("accepts a reply after a non-interactive status row", async () => {
+		const task = await createTask()
+		const pending = task.ask("followup", "first", false)
+		await vi.waitFor(() => expect(task.clineMessages.at(-1)?.askToken).toBeTruthy())
+		const token = task.clineMessages.at(-1)?.askToken
+		await task.say("text", "status", undefined, undefined, undefined, undefined, { isNonInteractive: true })
+		expect(task.tryHandleWebviewAskResponse(token, "yesButtonClicked")).toBe(true)
+		expect((await pending).response).toBe("yesButtonClicked")
+	})
+
+	it("rejects a reply after explicit ask supersession without a new row", async () => {
+		const task = await createTask()
+		const pending = task.ask("followup", "first", false)
+		const settled = pending.catch((error: unknown) => error)
+		await vi.waitFor(() => expect(task.clineMessages.at(-1)?.askToken).toBeTruthy())
+		const token = task.clineMessages.at(-1)?.askToken
+		await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(task.clineMessages.at(-1)?.ts ?? 0))
+		task.supersedePendingAsk()
+		expect(task.tryHandleWebviewAskResponse(token, "yesButtonClicked")).toBe(false)
+		await expect(settled).resolves.toMatchObject({ message: expect.stringContaining("superseded") })
+	})
 })

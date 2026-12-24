@@ -467,6 +467,25 @@ describe("ChatView approval button behavior", () => {
 		expect(screen.getByRole("textbox")).toHaveValue("generated reply")
 	})
 
+	it("recovers a rejected generated reply in the same task", async () => {
+		renderChatView()
+		await act(async () => hydrateState(commandAsk(), "task-a"))
+		await screen.findByText(RUN_BUTTON_LABEL)
+		invoke("sendMessage", "generated reply")
+		const sent = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.findLast(([message]) => message.type === "askResponse")?.[0]
+		act(() =>
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "askResponseResult", requestId: sent?.requestId, accepted: false },
+				}),
+			),
+		)
+		fireEvent.click(await screen.findByText("chat:staleAskDraft.restore"))
+		expect(screen.getByRole("textbox")).toHaveValue("generated reply")
+	})
+
 	it("removes a pending typed reply from the next task and recovers it in the source task", async () => {
 		const TaskIdProbe = () => <span data-testid="task-id">{useExtensionState().currentTaskId}</span>
 		renderWithExtensionState(
