@@ -171,10 +171,96 @@ describe("Task.ask queued message drain", () => {
 		const task = await createTask()
 		task.messageQueueService.addMessage("Use this context")
 
-		const result = await task.ask("tool", JSON.stringify({ tool: "readFile" }), false)
+		const result = await task.ask("tool", JSON.stringify({ tool: "otherTool" }), false)
 
 		expect(result).toMatchObject({ response: "yesButtonClicked", text: "Use this context" })
 		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
+	it.each([
+		"readFile",
+		"listFiles",
+		"listFilesTopLevel",
+		"listFilesRecursive",
+		"searchFiles",
+		"codebaseSearch",
+		"runSlashCommand",
+	])("uses queued feedback to reject %s before the ask", async (tool) => {
+		const task = await createTask()
+		task.messageQueueService.addMessage("queued context")
+		const result = await task.ask("tool", JSON.stringify({ tool, path: "private" }), false)
+		expect(result).toMatchObject({ response: "messageResponse", text: "queued context" })
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
+	it.each([
+		"readFile",
+		"listFiles",
+		"listFilesTopLevel",
+		"listFilesRecursive",
+		"searchFiles",
+		"codebaseSearch",
+		"runSlashCommand",
+	])("uses queued feedback to reject %s during the ask", async (tool) => {
+		const task = await createTask()
+		const ask = task.ask("tool", JSON.stringify({ tool, path: "private" }), false)
+		task.messageQueueService.addMessage("late context")
+		expect(await ask).toMatchObject({ response: "messageResponse", text: "late context" })
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
+	it("uses queued feedback to reject an otherwise auto-approved read", async () => {
+		const task = await createTask({
+			getState: async () => ({ autoApprovalEnabled: true, alwaysAllowReadOnly: true }),
+		})
+		task.messageQueueService.addMessage("queued context")
+		const result = await task.ask("tool", JSON.stringify({ tool: "readFile", path: "public.txt" }), false)
+		expect(result).toMatchObject({ response: "messageResponse", text: "queued context" })
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
+	it("passes image-only queued feedback through a rejected read ask", async () => {
+		const task = await createTask()
+		const image = "data:image/png;base64,cGhvdG8="
+		task.messageQueueService.addMessage("", [image])
+		const result = await task.ask("tool", JSON.stringify({ tool: "readFile", path: "private" }), false)
+		expect(result).toMatchObject({ response: "messageResponse", images: [image] })
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+	})
+
+	it("auto-approves a read when no queued feedback exists", async () => {
+		const task = await createTask({
+			getState: async () => ({ autoApprovalEnabled: true, alwaysAllowReadOnly: true }),
+		})
+		const result = await task.ask("tool", JSON.stringify({ tool: "readFile", path: "public.txt" }), false)
+		expect(result).toMatchObject({ response: "yesButtonClicked", text: undefined })
+	})
+
+	it.each(["approve", "deny"])("honors explicit %s for a read without queued feedback", async (decision) => {
+		const task = await createTask()
+		const ask = task.ask("tool", JSON.stringify({ tool: "readFile", path: "private" }), false)
+		setTimeout(() => (decision === "approve" ? task.approveAsk() : task.denyAsk()), 0)
+		expect(await ask).toMatchObject({ response: decision === "approve" ? "yesButtonClicked" : "noButtonClicked" })
+	})
+
+	it.each([
+		["tool", JSON.stringify({ tool: "newFileCreated", path: "later.txt" })],
+		["command", "touch later.txt"],
+		["use_mcp_server", "{}"],
+	] as const)("does not let feedback from a read approve a later %s ask", async (type, text) => {
+		const task = await createTask()
+		task.messageQueueService.addMessage("stop, do not change anything")
+		const read = await task.ask("tool", JSON.stringify({ tool: "readFile", path: "private" }), false)
+		expect(read).toMatchObject({ response: "messageResponse", text: "stop, do not change anything" })
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+		const laterAsk = task.ask(type, text, false)
+		const premature = await Promise.race([
+			laterAsk,
+			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 100)),
+		])
+		expect(premature).toBe("pending")
+		task.denyAsk()
+		expect(await laterAsk).toMatchObject({ response: "noButtonClicked", text: undefined })
 	})
 
 	it.each([
