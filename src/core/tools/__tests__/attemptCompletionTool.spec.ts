@@ -533,6 +533,7 @@ describe("attemptCompletionTool", () => {
 					parentTaskId: "parent-1",
 					providerRef: { deref: () => mockProvider },
 					emitFinalTokenUsageUpdate,
+					currentAssistantMessageId: "completion-turn",
 					waitForCurrentAssistantMessagePersistence: vi.fn(() => persistenceReady),
 				})
 				mockAskFinishSubTaskApproval.mockResolvedValue(true)
@@ -557,6 +558,7 @@ describe("attemptCompletionTool", () => {
 				expect(mockProvider.setPendingTaskAction).toHaveBeenCalledWith("child-1", {
 					kind: "finish_subtask",
 					actionId: "call-attempt-completion",
+					assistantMessageId: "completion-turn",
 					approvalText: JSON.stringify({ tool: "finishTask" }),
 					parentTaskId: "parent-1",
 					result: "9",

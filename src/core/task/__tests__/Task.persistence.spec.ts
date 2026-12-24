@@ -2032,6 +2032,26 @@ describe("Task persistence", () => {
 		})
 	})
 
+	it("orders new API turns after the transcript even when the wall clock goes backward", async () => {
+		const task = new Task({
+			provider: mockProvider,
+			apiConfiguration: mockApiConfig,
+			task: "Clock test",
+			startTask: false,
+		})
+		const clock = vi.spyOn(Date, "now").mockReturnValue(100)
+		try {
+			await task.overwriteClineMessages([{ ts: 200, type: "say", say: "user_feedback", text: "Feedback" }], false)
+			await getTaskPersistenceAccess(task).addToApiConversationHistory({ role: "user", content: "Feedback" })
+			await getTaskPersistenceAccess(task).addToApiConversationHistory({ role: "assistant", content: "Answer" })
+			const turns = task["apiConversationHistory"]
+			expect(turns.map(({ ts }) => ts)).toEqual([201, 202])
+			expect(turns[1].messageId).toBe(task.currentAssistantMessageId)
+		} finally {
+			clock.mockRestore()
+		}
+	})
+
 	describe("pending action resume", () => {
 		const pendingAction: PendingTaskAction = {
 			kind: "finish_subtask",
@@ -2049,18 +2069,23 @@ describe("Task persistence", () => {
 			todos: [],
 		}
 
-		it.each([true, false])(
+		it.each(["matching", "wrong call", "older turn", "wrong tool", "legacy action"] as const)(
 			"records recovered completion only for a matching saved tool call (%s)",
-			async (matches) => {
+			async (scenario) => {
+				const action = {
+					...pendingAction,
+					assistantMessageId: scenario === "legacy action" ? undefined : "completion-turn",
+				}
 				mockReadTaskMessages.mockResolvedValue([])
 				mockReadApiMessages.mockResolvedValue([
 					{
 						role: "assistant",
+						messageId: scenario === "older turn" ? "earlier-turn" : "completion-turn",
 						content: [
 							{
 								type: "tool_use",
-								id: matches ? pendingAction.actionId : "other-action",
-								name: "attempt_completion",
+								id: scenario === "wrong call" ? "other-action" : pendingAction.actionId,
+								name: scenario === "wrong tool" ? "read_file" : "attempt_completion",
 								input: { result: "Done" },
 							},
 						],
@@ -2077,7 +2102,7 @@ describe("Task persistence", () => {
 						tokensIn: 0,
 						tokensOut: 0,
 						totalCost: 0,
-						pendingAction,
+						pendingAction: action,
 					},
 					startTask: false,
 				})
@@ -2096,7 +2121,7 @@ describe("Task persistence", () => {
 
 				expect(ask).toHaveBeenNthCalledWith(2, "completion_result", "", false)
 				expect(mockProvider.clearPendingTaskAction).toHaveBeenCalledWith("child-1", pendingAction.actionId)
-				expect(task.runState.phase).toBe(matches ? "completed" : "running")
+				expect(task.runState.phase).toBe(scenario === "matching" ? "completed" : "running")
 				expect(task.runRejections).toEqual([])
 				expect(completed).not.toHaveBeenCalled()
 			},

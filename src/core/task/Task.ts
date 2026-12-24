@@ -298,6 +298,7 @@ export interface TaskOptions extends CreateTaskOptions {
 
 type AssistantMessagePersistenceResult = boolean
 type AssistantMessagePersistenceCancellation = {
+	messageId: string
 	cancelled: boolean
 	promise: Promise<void>
 	resolve: () => void
@@ -1358,6 +1359,21 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		)
 	}
 
+	private loadedConversationContainsCompletion(
+		action: Extract<PendingTaskAction, { kind: "finish_subtask" }>,
+	): boolean {
+		if (!action.assistantMessageId) return false
+		const turn = this.apiConversationHistory.find((message) => message.messageId === action.assistantMessageId)
+		return (
+			turn?.role === "assistant" &&
+			Array.isArray(turn.content) &&
+			turn.content.some(
+				(block) =>
+					block.type === "tool_use" && block.name === "attempt_completion" && block.id === action.actionId,
+			)
+		)
+	}
+
 	private handleQueuedAskResponse(message: QueuedMessage, resolution: QueuedAskResolution): string | undefined {
 		this.handleWebviewAskResponse(resolution.response, message.text, message.images, message.segments)
 		if (resolution.requiresDurableAck) {
@@ -1543,15 +1559,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			message.content.some(
 				(block) => block.type === "tool_result" && block.tool_use_id === this.pendingAction?.actionId,
 			)
-		this.apiConversationHistory.push(
-			prepareApiConversationMessage({
-				message,
-				reasoning,
-				api: source.api,
-				apiConfiguration: source.apiConfiguration,
-				apiConversationHistory: this.apiConversationHistory,
-			}),
-		)
+		const prepared = prepareApiConversationMessage({
+			message,
+			reasoning,
+			api: source.api,
+			apiConfiguration: source.apiConfiguration,
+			apiConversationHistory: this.apiConversationHistory,
+		})
+		prepared.ts = this.allocateMessageTimestamp()
+		if (message.role === "assistant" && this.currentAssistantMessageId) {
+			prepared.messageId = this.currentAssistantMessageId
+		}
+		this.apiConversationHistory.push(prepared)
 
 		let saved = await this.saveApiConversationHistory()
 		if (!saved && resolvesPendingAction) {
@@ -1581,6 +1600,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		})
 		let resolveCancellation!: () => void
 		const cancellation: AssistantMessagePersistenceCancellation = {
+			messageId: crypto.randomUUID(),
 			cancelled: false,
 			promise: new Promise<void>((resolve) => {
 				resolveCancellation = resolve
@@ -1592,6 +1612,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 		this.assistantMessagePersistenceCancellation = cancellation
 		this.completionPersistenceReadyPromise = undefined
+	}
+
+	get currentAssistantMessageId(): string | undefined {
+		return this.assistantMessagePersistenceCancellation?.messageId
 	}
 
 	/** Settles persistence waiters when the task or current stream generation ends. */
@@ -1704,7 +1728,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const lastEffective = effectiveHistoryForValidation[effectiveHistoryForValidation.length - 1]
 		const historyForValidation = lastEffective?.role === "assistant" ? effectiveHistoryForValidation : []
 		const validatedMessage = validateAndFixToolResultIds(userMessage, historyForValidation)
-		const userMessageWithTs = { ...validatedMessage, messageId: crypto.randomUUID(), ts: Date.now() }
+		const userMessageWithTs = {
+			...validatedMessage,
+			messageId: crypto.randomUUID(),
+			ts: this.allocateMessageTimestamp(),
+		}
 		this.apiConversationHistory.push(userMessageWithTs as ApiMessage)
 
 		const saved = await this.saveApiConversationHistory()
@@ -1845,6 +1873,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	private hydrateApiConversationHistory(messages: ApiMessage[]) {
 		const previousLength = this.apiConversationHistory.length
 		this.apiConversationHistory = ensureMessageIdentifiers(messages)
+		for (const { ts } of this.apiConversationHistory) {
+			this.lastAllocatedMessageTs = Math.max(this.lastAllocatedMessageTs ?? 0, ts ?? 0)
+		}
 		this.mcpToolSelection.replaceHistory(previousLength, messages.length)
 	}
 
@@ -3657,7 +3688,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					completion.askTs !== undefined &&
 					!this.abort &&
 					!this.abandoned &&
-					this.loadedConversationContainsToolUse(action.actionId)
+					this.loadedConversationContainsCompletion(action)
 				) {
 					this.markCompletionAccepted(completion.askTs)
 				}

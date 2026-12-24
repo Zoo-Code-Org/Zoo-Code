@@ -88,6 +88,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 
 			task.consecutiveMistakeCount = 0
 
+			const assistantMessageId = task.currentAssistantMessageId
 			await task.say("completion_result", result, undefined, false)
 
 			// Whether this attempt_completion call is a stale replay of an already-completed
@@ -130,6 +131,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 									const pendingAction: PendingTaskAction = {
 										kind: "finish_subtask",
 										actionId: pendingActionId,
+										...(assistantMessageId && { assistantMessageId }),
 										approvalText: JSON.stringify({ tool: "finishTask" }),
 										parentTaskId: task.parentTaskId,
 										result,

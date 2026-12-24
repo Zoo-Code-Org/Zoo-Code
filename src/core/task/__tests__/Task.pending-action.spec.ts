@@ -35,6 +35,7 @@ const createAction: PendingTaskAction = {
 const finishAction: PendingTaskAction = {
 	kind: "finish_subtask",
 	actionId: "finish-action",
+	assistantMessageId: "completion-turn",
 	approvalText: JSON.stringify({ tool: "finishTask" }),
 	parentTaskId: "parent-1",
 	result: "Done",
@@ -82,6 +83,7 @@ describe("Task pending action replay", () => {
 		task["apiConversationHistory"] = [
 			{
 				role: "assistant",
+				messageId: finishAction.assistantMessageId,
 				content: [{ type: "tool_use", id: finishAction.actionId, name: "attempt_completion", input: {} }],
 			},
 		]
