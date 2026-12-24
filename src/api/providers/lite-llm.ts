@@ -106,7 +106,13 @@ export class LiteLLMHandler extends RouterProvider implements SingleCompletionHa
 		if (!Array.isArray(supported)) return undefined
 
 		const configured = this.options.reasoningEffort
-		if (configured && configured !== "disable" && supported.includes(configured)) return configured
+		if (
+			this.options.enableReasoningEffort !== false &&
+			configured &&
+			configured !== "disable" &&
+			supported.includes(configured)
+		)
+			return configured
 
 		const fallback = info.reasoningEffort
 		return fallback && supported.includes(fallback) ? fallback : undefined
