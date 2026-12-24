@@ -5,7 +5,7 @@ import { type OutputChannel } from "vscode"
 import { ClineProvider } from "../core/webview/ClineProvider"
 import { TaskRegistry } from "../core/task/TaskRegistry"
 import { TaskScheduler } from "../core/task/TaskScheduler"
-import { type Task } from "../core/task/Task"
+import { Task } from "../core/task/Task"
 import { API } from "../extension/api"
 import { OrganizationAllowListViolationError } from "../utils/errors"
 import * as ProfileValidatorMod from "../shared/ProfileValidator"
@@ -45,7 +45,11 @@ vi.mock("../core/task/Task", () => {
 		public rootTask?: unknown
 		public abort = false
 		public abandoned = false
-		public abortTask = vi.fn().mockResolvedValue(undefined)
+		// The real one also marks the task before it first waits.
+		public abortTask = vi.fn(async (isAbandoned = false) => {
+			this.abort = true
+			if (isAbandoned) this.abandoned = true
+		})
 		constructor(opts: {
 			historyItem?: { id: string }
 			parentTask?: unknown
@@ -495,6 +499,26 @@ describe("Single-open-task invariant", () => {
 			const { provider, schedule } = makeProvider()
 			await privateClineProvider.createTask.call(provider, "New")
 			expect(schedule).toHaveBeenCalledTimes(1)
+		})
+
+		it("comes back stopped and never runs when the user closes it before it starts", async () => {
+			const { provider, registry } = makeProvider()
+			const run = vi.spyOn(Task.prototype, "run")
+			Object.assign(provider, { evictCurrentTask: vi.fn(async () => void registry.remove("open")) })
+			Object.assign(provider, { taskScheduler: new TaskScheduler() })
+			let openWhileStarting: Task | undefined
+			const task = await privateClineProvider.createTask.call(provider, "New", undefined, undefined, {
+				beforeReplace,
+				beforeRun: async () => {
+					openWhileStarting = registry.current
+					await provider.clearTask()
+				},
+			})
+			await Promise.resolve()
+			expect(openWhileStarting).toBe(task)
+			expect(registry.getAll()).toEqual([])
+			expect(task).toMatchObject({ abort: true, abandoned: true })
+			expect(run).not.toHaveBeenCalled()
 		})
 
 		it("is reported as the reason when the task being restored in place was replaced by it", async () => {
