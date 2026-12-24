@@ -245,6 +245,31 @@ describe("Task.ask queued message drain", () => {
 	// above: alwaysAllowWrite covers the write, but without alwaysAllowWriteProtected
 	// the protection keeps the ask pending, and a queued message must not stand in
 	// for the explicit approval.
+	it("requires a click for a protected slash command file read with queued feedback", async () => {
+		const task = await createTask({
+			getState: async () => ({ autoApprovalEnabled: false }),
+		})
+		task.messageQueueService.addMessage("continue the task")
+
+		const ask = task.ask(
+			"tool",
+			JSON.stringify({ tool: "runSlashCommand", command: "build", path: "/outside/build.md" }),
+			false,
+			undefined,
+			true,
+		)
+		const premature = await Promise.race([
+			ask,
+			new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 250)),
+		])
+		expect(premature).toBe("pending")
+		expect(task.messageQueueService.messages).toHaveLength(1)
+
+		task.approveAsk()
+		expect(await ask).toMatchObject({ response: "yesButtonClicked", text: undefined })
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("continue the task")
+	})
+
 	it("does not auto-approve a protected write-tool ask from a queued message", async () => {
 		const task = await createTask({
 			getState: async () => ({ autoApprovalEnabled: true, alwaysAllowWrite: true }),

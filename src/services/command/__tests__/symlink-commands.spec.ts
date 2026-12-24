@@ -1,4 +1,6 @@
 import fs from "fs/promises"
+import type { FileHandle } from "fs/promises"
+import type { BigIntStats } from "fs"
 import path from "path"
 
 import { getCommand, getCommands } from "../commands"
@@ -16,6 +18,15 @@ vi.mock("../built-in-commands", () => ({
 }))
 
 const mockFs = vi.mocked(fs)
+// The command reader uses only these fields of BigIntStats.
+const commandStats = {
+	isFile: () => true,
+	dev: 1n,
+	ino: 42n,
+	size: 12n,
+	mtimeNs: 1n,
+	ctimeNs: 1n,
+} as BigIntStats
 
 // Adapt the existing directory fixtures to the streaming discovery API.
 beforeEach(() => {
@@ -37,6 +48,51 @@ describe("Symlink command support", () => {
 	})
 
 	describe("getCommand with symlinks", () => {
+		it("does not select another source when the project command cannot be read", async () => {
+			mockFs.realpath = vi.fn().mockImplementation(async (filePath: string) => filePath)
+			mockFs.stat = vi.fn().mockResolvedValue({ isFile: () => true })
+			mockFs.readFile = vi.fn().mockRejectedValue(new Error("File is unreadable"))
+
+			await expect(getCommand("/test/cwd", "setup")).rejects.toThrow("could not be read")
+			expect(mockFs.readFile).toHaveBeenCalledExactlyOnceWith(
+				path.join("/mock/project", ".roo", "commands", "setup.md"),
+				"utf-8",
+			)
+		})
+
+		it.each(["unchanged", "changed before read", "changed during read", "changed path after read"] as const)(
+			"binds an approved command to its %s file version",
+			async (stage) => {
+				const target = "/library/setup.md"
+				const changed = { ...commandStats, ctimeNs: 2n }
+				mockFs.realpath = vi.fn().mockResolvedValue(target)
+				mockFs.stat = vi.fn().mockResolvedValue(commandStats)
+				const handle = {
+					stat: vi.fn().mockResolvedValue(commandStats),
+					readFile: vi.fn().mockResolvedValue("Setup command"),
+					close: vi.fn().mockResolvedValue(undefined),
+				}
+				// The double provides the three FileHandle methods used by this reader.
+				mockFs.open = vi.fn().mockResolvedValue(handle as unknown as FileHandle)
+				if (stage === "changed before read") {
+					handle.stat.mockResolvedValue(changed)
+				} else if (stage === "changed during read") {
+					handle.stat.mockResolvedValueOnce(commandStats).mockResolvedValueOnce(changed)
+				} else if (stage === "changed path after read") {
+					let statCalls = 0
+					mockFs.stat = vi.fn().mockImplementation(async () => (++statCalls === 4 ? changed : commandStats))
+				}
+				const load = getCommand("/test/cwd", "setup", async () => true)
+				if (stage === "unchanged") {
+					await expect(load).resolves.toMatchObject({ content: "Setup command", source: "project" })
+					expect(handle.readFile).toHaveBeenCalledOnce()
+				} else {
+					await expect(load).rejects.toThrow("changed during approval")
+				}
+				expect(handle.close).toHaveBeenCalledOnce()
+			},
+		)
+
 		it("should load command from a symlinked file", async () => {
 			const commandContent = `---
 description: Symlinked command
@@ -44,53 +100,68 @@ description: Symlinked command
 
 # Symlinked Command Content`
 
-			// Mock stat to return directory for commands dir
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
-
-			// Mock readFile to fail for direct path
-			mockFs.readFile = vi.fn().mockRejectedValue(new Error("File not found"))
-
-			// Mock lstat to indicate it's a symlink
-			mockFs.lstat = vi.fn().mockResolvedValue({
-				isSymbolicLink: () => true,
-			})
-
-			// Mock readlink to return symlink target
-			mockFs.readlink = vi.fn().mockResolvedValue("../shared/symlinked-command.md")
-
-			// Mock stat to return file for the resolved target
-			mockFs.stat = vi.fn().mockImplementation((filePath: string) => {
-				if (filePath.includes("commands")) {
-					return Promise.resolve({ isDirectory: () => true })
-				}
-				return Promise.resolve({ isFile: () => true })
-			})
-
-			// Mock readFile to succeed for resolved path
-			mockFs.readFile = vi.fn().mockImplementation((filePath: string) => {
-				if (filePath.toString().includes("symlinked-command.md")) {
-					return Promise.resolve(commandContent)
-				}
-				return Promise.reject(new Error("File not found"))
-			})
+			const target = "/test/cwd/.roo/shared/symlinked-command.md"
+			mockFs.realpath = vi.fn().mockResolvedValue(target)
+			mockFs.stat = vi.fn().mockResolvedValue({ isFile: () => true })
+			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "setup")
 
 			expect(result?.content).toContain("Symlinked Command Content")
 			expect(result?.description).toBe("Symlinked command")
+			expect(result?.filePath).toBe(path.join("/mock/project", ".roo", "commands", "setup.md"))
+			expect(mockFs.readFile).toHaveBeenCalledExactlyOnceWith(target, "utf-8")
 		})
 
 		it("should use symlink name for command name, not target name", async () => {
 			const commandContent = `# Target Command`
 
 			// Setup mocks for a symlink scenario where symlink name differs from target
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockFs.realpath = vi.fn().mockResolvedValue("/test/cwd/.roo/shared/target.md")
+			mockFs.stat = vi.fn().mockResolvedValue({ isFile: () => true })
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "my-alias")
 
 			// Command name should be from the requested name (symlink name)
 			expect(result?.name).toBe("my-alias")
+		})
+		it("does not read a command redirected while approval is pending", async () => {
+			mockFs.realpath = vi.fn().mockResolvedValue("/library/original.md")
+			mockFs.stat = vi.fn().mockResolvedValue({ isFile: () => true })
+			mockFs.readFile = vi.fn().mockResolvedValue("")
+			const authorize = vi.fn(async () => {
+				mockFs.realpath.mockResolvedValue("/library/replacement.md")
+				return true
+			})
+
+			await expect(getCommand("/test/cwd", "my-alias", authorize)).rejects.toThrow("changed during approval")
+			expect(authorize).toHaveBeenCalledExactlyOnceWith({
+				entryPath: path.join("/mock/project", ".roo", "commands", "my-alias.md"),
+				filePath: "/library/original.md",
+				source: "project",
+			})
+			expect(mockFs.readFile).not.toHaveBeenCalled()
+		})
+
+		it("does not fall through to a global command when a project entry cannot be read", async () => {
+			mockFs.realpath = vi.fn().mockImplementation((candidate: string) => Promise.resolve(candidate))
+			mockFs.stat = vi.fn().mockResolvedValue({ isFile: () => true })
+			mockFs.readFile = vi.fn().mockRejectedValueOnce(new Error("EACCES")).mockResolvedValue("Global content")
+
+			await expect(getCommand("/test/cwd", "shared")).rejects.toThrow("could not be read")
+			expect(mockFs.readFile).toHaveBeenCalledTimes(1)
+		})
+
+		it("stops when the approved project file cannot be opened", async () => {
+			mockFs.realpath = vi.fn().mockImplementation(async (candidate: string) => candidate)
+			mockFs.stat = vi.fn().mockResolvedValue({ isFile: () => true })
+			mockFs.open = vi.fn().mockRejectedValue(new Error("EACCES"))
+			mockFs.readFile = vi.fn().mockResolvedValue("Global content")
+
+			await expect(getCommand("/test/cwd", "shared", async () => true)).rejects.toThrow("EACCES")
+			expect(mockFs.open).toHaveBeenCalledOnce()
+			expect(mockFs.readFile).not.toHaveBeenCalled()
 		})
 	})
 
