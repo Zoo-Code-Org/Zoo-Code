@@ -1,18 +1,22 @@
 import posthog from "posthog-js"
 
-import { telemetryClient } from "@src/utils/TelemetryClient"
+let telemetryClient: typeof import("@src/utils/TelemetryClient").telemetryClient
 
 vi.mock("posthog-js", () => ({
 	default: {
 		init: vi.fn(),
 		reset: vi.fn(),
+		opt_in_capturing: vi.fn(),
+		opt_out_capturing: vi.fn(),
 		identify: vi.fn(),
 		capture: vi.fn(),
 	},
 }))
 
 describe("TelemetryClient", () => {
-	beforeEach(() => {
+	beforeEach(async () => {
+		vi.resetModules()
+		;({ telemetryClient } = await import("@src/utils/TelemetryClient"))
 		vi.clearAllMocks()
 	})
 
@@ -35,13 +39,30 @@ describe("TelemetryClient", () => {
 	 * Tests for the updateTelemetryState method
 	 */
 	describe("updateTelemetryState", () => {
-		it("resets PostHog when called", () => {
-			// Act
-			telemetryClient.updateTelemetryState("enabled")
+		it.each(["disabled", "unset", "vscode-off"] as const)(
+			"revokes SDK consent for %s and restores the ID when enabled again",
+			(revocation) => {
+				telemetryClient.updateTelemetryState("enabled", "test-key", "test-user")
+				telemetryClient.updateTelemetryState(
+					revocation === "vscode-off" ? "enabled" : revocation,
+					"test-key",
+					"test-user",
+					revocation !== "vscode-off",
+				)
 
-			// Assert
-			expect(posthog.reset).toHaveBeenCalled()
-		})
+				expect(vi.mocked(posthog.reset).mock.invocationCallOrder[0]).toBeLessThan(
+					vi.mocked(posthog.opt_out_capturing).mock.invocationCallOrder[0],
+				)
+				expect(posthog.opt_out_capturing).toHaveBeenCalledTimes(1)
+				telemetryClient.capture("after_revocation")
+				expect(posthog.capture).not.toHaveBeenCalled()
+
+				telemetryClient.updateTelemetryState("enabled", "test-key", "test-user")
+				expect(posthog.init).toHaveBeenCalledTimes(1)
+				expect(posthog.opt_in_capturing).toHaveBeenCalledTimes(2)
+				expect(posthog.identify).toHaveBeenNthCalledWith(2, "test-user")
+			},
+		)
 
 		it("initializes PostHog when telemetry is enabled with API key and distinctId", () => {
 			// Arrange
@@ -57,16 +78,12 @@ describe("TelemetryClient", () => {
 				expect.objectContaining({
 					api_host: "https://us.i.posthog.com",
 					persistence: "localStorage",
-					loaded: expect.any(Function),
+					advanced_disable_flags: true,
+					enable_heatmaps: false,
 				}),
 			)
 
-			// Instead of trying to extract and call the callback, manually call identify
-			// This simulates what would happen when the loaded callback is triggered
-			posthog.identify(DISTINCT_ID)
-
-			// Now verify identify was called
-			expect(posthog.identify).toHaveBeenCalled()
+			expect(vi.mocked(posthog.identify).mock.calls).toEqual([[DISTINCT_ID]])
 		})
 
 		it("doesn't initialize PostHog when telemetry is disabled", () => {
@@ -120,7 +137,8 @@ describe("TelemetryClient", () => {
 				expect.objectContaining({
 					api_host: "https://us.i.posthog.com",
 					persistence: "localStorage",
-					loaded: expect.any(Function),
+					advanced_disable_flags: true,
+					enable_heatmaps: false,
 				}),
 			)
 		})
@@ -177,7 +195,7 @@ describe("TelemetryClient", () => {
 		 */
 		it("doesn't capture events when telemetry is unset", () => {
 			// Arrange - set telemetry to unset
-			telemetryClient.updateTelemetryState("unset")
+			telemetryClient.updateTelemetryState("unset", "test-key", "test-user")
 			vi.clearAllMocks() // Clear previous calls
 
 			// Act

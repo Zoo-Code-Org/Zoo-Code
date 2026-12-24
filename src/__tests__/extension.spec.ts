@@ -264,6 +264,7 @@ vi.mock("../core/webview/ClineProvider", async () => {
 				// Static method used by extension.ts
 				getVisibleInstance: vi.fn().mockReturnValue(mockInstance),
 				getAllInstances: vi.fn().mockReturnValue([]),
+				broadcastTelemetryState: vi.fn().mockResolvedValue(undefined),
 				sideBarId: "zoo-code.SidebarProvider",
 			},
 		),
@@ -1234,6 +1235,25 @@ describe("extension.ts", () => {
 			expect(vscode.env.onDidChangeTelemetryEnabled).toHaveBeenCalledWith(expect.any(Function))
 		})
 
+		test.each([
+			["unset", false],
+			[undefined, false],
+			["disabled", false],
+			["enabled", true],
+		] as const)("applies stored consent %s during activation", async (setting, enabled) => {
+			const { TelemetryService } = await import("@roo-code/telemetry")
+			const { ContextProxy } = await import("../core/config/ContextProxy")
+			const proxy = await ContextProxy.getInstance(mockContext)
+			vi.mocked(proxy.getGlobalState).mockReturnValue(setting)
+			const update = vi.mocked(TelemetryService.instance.updateTelemetryState)
+			update.mockClear()
+
+			const { activate } = await import("../extension")
+			await activate(mockContext)
+
+			expect(update).toHaveBeenCalledExactlyOnceWith(enabled)
+		})
+
 		test("re-evaluates telemetry state from stored settings when VS Code's global toggle changes", async () => {
 			const vscode = await import("vscode")
 			const { TelemetryService } = await import("@roo-code/telemetry")
@@ -1317,17 +1337,12 @@ describe("extension.ts", () => {
 			const { activate } = await import("../extension")
 			await activate(mockContext)
 
-			const visibleInstance = (
-				ClineProvider as unknown as {
-					getVisibleInstance(): { postStateToWebviewWithoutClineMessages: ReturnType<typeof vi.fn> }
-				}
-			).getVisibleInstance()
-			vi.mocked(visibleInstance.postStateToWebviewWithoutClineMessages).mockClear()
+			vi.mocked(ClineProvider.broadcastTelemetryState).mockClear()
 
 			const onDidChangeHandler = vi.mocked(vscode.env.onDidChangeTelemetryEnabled).mock.calls[0][0]
 			onDidChangeHandler(undefined as never)
 
-			expect(visibleInstance.postStateToWebviewWithoutClineMessages).toHaveBeenCalled()
+			expect(ClineProvider.broadcastTelemetryState).toHaveBeenCalledOnce()
 		})
 	})
 

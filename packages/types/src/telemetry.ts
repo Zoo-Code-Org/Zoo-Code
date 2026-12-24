@@ -19,9 +19,7 @@ export type TelemetrySetting = z.infer<typeof telemetrySettingsSchema>
  * Telemetry is opt-in: only an explicit "enabled" setting allows capture.
  * "unset" (no choice made yet) is treated the same as "disabled", so no events
  * are sent before the user answers the consent banner. Users who already
- * selected "enabled" or "disabled" keep their choice. The consent banner's
- * dismiss/close action never writes a setting, so it stays neutral -- it just
- * leaves the choice open rather than recording an affirmative opt-in either way.
+ * selected "enabled" or "disabled" keep their choice.
  */
 export function isTelemetryOptedIn(telemetrySetting: TelemetrySetting | undefined): boolean {
 	return telemetrySetting === "enabled"

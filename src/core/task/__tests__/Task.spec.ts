@@ -10361,6 +10361,7 @@ describe("Telemetry installments (idle/shutdown flush)", () => {
 			TelemetryService.createInstance([])
 		}
 
+		vi.spyOn(TelemetryService.instance, "isTelemetryEnabled").mockReturnValue(true)
 		captureTaskCompletedSpy = vi.spyOn(TelemetryService.instance, "captureTaskCompleted")
 
 		const storageUri = { fsPath: path.join(os.tmpdir(), "test-storage") }
@@ -10418,6 +10419,7 @@ describe("Telemetry installments (idle/shutdown flush)", () => {
 		}
 		createdTasks.length = 0
 		vi.useRealTimers()
+		vi.mocked(TelemetryService.instance.isTelemetryEnabled).mockRestore()
 		captureTaskCompletedSpy.mockRestore()
 	})
 
@@ -10440,6 +10442,29 @@ describe("Telemetry installments (idle/shutdown flush)", () => {
 			task.flushTelemetryInstallment("idle")
 
 			expect(captureTaskCompletedSpy).not.toHaveBeenCalled()
+		})
+
+		it("excludes activity recorded before consent while keeping the full task totals", () => {
+			const task = createTask()
+			const enabled = vi.mocked(TelemetryService.instance.isTelemetryEnabled)
+			enabled.mockReturnValue(false)
+			task.recordToolUsage("read_file")
+			task.recordToolError("read_file")
+			task["recordMessageCount"]("user")
+
+			enabled.mockReturnValue(true)
+			task.recordToolUsage("read_file")
+			task["recordMessageCount"]("assistant")
+			task.flushTelemetryInstallment("idle")
+
+			expect(task.toolUsage.read_file).toEqual({ attempts: 2, failures: 1 })
+			expect(task.messageCounts).toEqual({ user: 1, assistant: 1 })
+			expect(captureTaskCompletedSpy).toHaveBeenCalledExactlyOnceWith(
+				task.taskId,
+				{ read_file: { attempts: 1, failures: 0 } },
+				{ user: 0, assistant: 1 },
+				"idle",
+			)
 		})
 
 		it("reports the current toolUsage/messageCounts as the delta on the first flush", () => {
