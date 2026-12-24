@@ -4353,6 +4353,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					let item = await nextChunkWithAbort()
 					while (!item.done) {
 						const chunk = item.value
+						// Accumulate usage before the look-ahead read below: that read can
+						// reject or return done (usage-then-error/end), and the held chunk
+						// must already be recorded when control leaves the loop.
+						if (chunk?.type === "usage") {
+							inputTokens += chunk.inputTokens
+							outputTokens += chunk.outputTokens
+							cacheWriteTokens += chunk.cacheWriteTokens ?? 0
+							cacheWrite1hTokens += chunk.cacheWrite1hTokens ?? 0
+							cacheWrite12hTokens += chunk.cacheWrite12hTokens ?? 0
+							cacheReadTokens += chunk.cacheReadTokens ?? 0
+							totalCost = chunk.totalCost
+						}
 						item = await nextChunkWithAbort()
 						if (!chunk) {
 							// Sometimes chunk is undefined, no idea that can cause
@@ -4378,13 +4390,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								break
 							}
 							case "usage":
-								inputTokens += chunk.inputTokens
-								outputTokens += chunk.outputTokens
-								cacheWriteTokens += chunk.cacheWriteTokens ?? 0
-								cacheWrite1hTokens += chunk.cacheWrite1hTokens ?? 0
-								cacheWrite12hTokens += chunk.cacheWrite12hTokens ?? 0
-								cacheReadTokens += chunk.cacheReadTokens ?? 0
-								totalCost = chunk.totalCost
+								// Recorded above, before the look-ahead read (see the loop head).
 								break
 							case "grounding":
 								// Handle grounding sources separately from regular content
@@ -4750,11 +4756,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								}
 
 								const chunk = item.value
-								item = await (requestApi.requiresThoughtSignatureDrain
-									? nextChunkWithAbort()
-									: iterator.next())
-								chunkCount++
-
+								// Record usage before the next read: a timeout break or a
+								// rejecting read must not drop the held chunk (same look-ahead
+								// order as the main loop).
 								if (chunk && chunk.type === "usage") {
 									usageFound = true
 									bgInputTokens += chunk.inputTokens
@@ -4765,6 +4769,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 									bgCacheReadTokens += chunk.cacheReadTokens ?? 0
 									bgTotalCost = chunk.totalCost
 								}
+								item = await (requestApi.requiresThoughtSignatureDrain
+									? nextChunkWithAbort()
+									: iterator.next())
+								chunkCount++
 							}
 						} finally {
 							// Only stream consumption controls history readiness. Usage reporting stays independent.
