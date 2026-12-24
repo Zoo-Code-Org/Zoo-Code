@@ -536,7 +536,7 @@ describe("Cline", () => {
 					expect(task.isTaskLoopActive).toBe(false)
 				}
 				if (exit === "abandon") {
-					task.abandoned = true
+					task.requestAbort(true)
 					expect(task.isTaskLoopActive).toBe(false)
 				}
 				if (exit === "throw") throw new Error("request failed")
