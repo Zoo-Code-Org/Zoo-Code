@@ -38,6 +38,7 @@ function createDeferred<T>() {
 }
 
 vi.mock("vscode", () => ({
+	env: { isTelemetryEnabled: true },
 	workspace: {
 		getConfiguration: vi.fn().mockReturnValue({
 			get: vi.fn(),
@@ -221,6 +222,32 @@ describe("importExport", () => {
 			mockContextProxy.setValues.mockResolvedValue(undefined)
 			mockContextProxy.setValue.mockResolvedValue(undefined)
 			mockContextProxy.setProviderSettings.mockResolvedValue(undefined)
+		})
+
+		it.each([
+			["enabled", true],
+			["disabled", false],
+			["unset", false],
+		] as const)("applies imported telemetry consent %s to the active host", async (setting, enabled) => {
+			const { providerProfiles } = JSON.parse(validFileContent)
+			vi.mocked(fs.readFile).mockResolvedValue(
+				JSON.stringify({ providerProfiles, globalSettings: { telemetrySetting: setting } }),
+			)
+			mockContextProxy.getValue.mockReturnValue(setting)
+			const update = vi.spyOn(TelemetryService.instance, "updateTelemetryState")
+			try {
+				const result = await importSettingsFromPath("/mock/path/settings.json", {
+					providerSettingsManager: mockProviderSettingsManager,
+					contextProxy: mockContextProxy,
+					customModesManager: mockCustomModesManager,
+				})
+
+				expect(result.success).toBe(true)
+				expect(mockContextProxy.setValues).toHaveBeenCalledWith({ telemetrySetting: setting })
+				expect(update).toHaveBeenCalledExactlyOnceWith(enabled)
+			} finally {
+				update.mockRestore()
+			}
 		})
 
 		it("waits for each provider-state write before reporting success", async () => {
