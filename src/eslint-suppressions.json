@@ -924,11 +924,6 @@
 			"count": 1
 		}
 	},
-	"core/webview/__tests__/telemetrySettingsTracking.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 4
-		}
-	},
 	"core/webview/__tests__/webviewMessageHandler.cloudAuth.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 3

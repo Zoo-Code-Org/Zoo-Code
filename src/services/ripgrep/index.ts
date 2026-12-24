@@ -182,6 +182,7 @@ export async function regexSearchFiles(
 		throw new Error("Could not find ripgrep binary")
 	}
 
+	// The tool checks the requested root. Do not follow child links or load user ripgrep config.
 	const args = ["--no-config", "--no-follow", "--json", `--regexp=${regex}`]
 
 	// Only add --glob if a specific file pattern is provided

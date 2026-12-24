@@ -1512,6 +1512,39 @@ export const ChatRowContent = ({
 					if (!sayTool) return null
 
 					switch (sayTool.tool) {
+						case "searchFiles":
+							return (
+								<>
+									<div className="mb-2.5 flex items-center gap-2.5 break-words">
+										<span className="codicon codicon-search" />
+										<span className="font-bold">
+											<Trans
+												t={t}
+												i18nKey={
+													sayTool.isOutsideWorkspace
+														? "chat:directoryOperations.didSearchOutsideWorkspace"
+														: "chat:directoryOperations.didSearch"
+												}
+												components={{
+													code: <code className="font-medium">{sayTool.regex}</code>,
+												}}
+												values={{ regex: sayTool.regex }}
+											/>
+										</span>
+									</div>
+									<div className="pl-6">
+										<CodeAccordion
+											path={
+												sayTool.path! + (sayTool.filePattern ? `/(${sayTool.filePattern})` : "")
+											}
+											code={sayTool.content}
+											language="shellsession"
+											isExpanded={isExpanded}
+											onToggleExpand={handleToggleExpand}
+										/>
+									</div>
+								</>
+							)
 						case "runSlashCommand": {
 							const slashCommandInfo = sayTool
 							return (

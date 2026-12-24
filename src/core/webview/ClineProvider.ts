@@ -149,6 +149,7 @@ import {
 } from "../auto-approval/commandScope"
 import { PendingActionSettlementError, Task } from "../task/Task"
 
+import { queueTelemetryConsentUpdate } from "../config/telemetryConsentQueue"
 import { webviewMessageHandler } from "./webviewMessageHandler"
 import type { WebviewFocusTracker } from "./WebviewFocusTracker"
 import type { ClineMessage, MentionSegment, TodoItem } from "@roo-code/types"
@@ -1102,6 +1103,14 @@ export class ClineProvider
 
 	public static getAllInstances(): ClineProvider[] {
 		return Array.from(this.activeInstances)
+	}
+
+	public static async broadcastTelemetryState(origin?: ClineProvider): Promise<void> {
+		await Promise.all(
+			this.getAllInstances()
+				.filter((provider) => provider !== origin && provider.viewLaunched)
+				.map((provider) => provider.postStateToWebviewWithoutClineMessages()),
+		)
 	}
 
 	public static async getInstance(): Promise<ClineProvider | undefined> {
@@ -3096,7 +3105,6 @@ export class ClineProvider
 			maxOpenTabsContext,
 			maxWorkspaceFiles,
 			disabledTools,
-			telemetrySetting,
 			showRooIgnoredFiles,
 			enableSubfolderRules,
 			language,
@@ -3165,7 +3173,6 @@ export class ClineProvider
 		// The webview uses this value as its PostHog distinct ID, so it must be the
 		// salted hash: the raw machine ID never crosses the webview boundary (issue #830).
 		const machineId = hashDistinctId(vscode.env.machineId)
-		const vscodeTelemetryEnabled = vscode.env.isTelemetryEnabled
 		const cwd = this.cwd
 		const currentTask = this.getCurrentTask()
 		let currentTaskMode: string | undefined
@@ -3208,6 +3215,7 @@ export class ClineProvider
 			// Keep the default unauthenticated state if the optional Zoo Code auth service is unavailable.
 		}
 
+		const telemetrySetting = this.contextProxy.getValue("telemetrySetting") ?? "unset"
 		return {
 			version: this.context.extension?.packageJSON?.version ?? "",
 			apiConfiguration: currentTaskApiConfiguration ?? apiConfiguration,
@@ -3293,7 +3301,7 @@ export class ClineProvider
 			telemetrySetting,
 			telemetryKey,
 			machineId,
-			vscodeTelemetryEnabled,
+			vscodeTelemetryEnabled: vscode.env.isTelemetryEnabled,
 			showRooIgnoredFiles: showRooIgnoredFiles ?? false,
 			enableSubfolderRules: enableSubfolderRules ?? false,
 			language: language ?? formatLanguage(vscode.env.language),
@@ -3770,7 +3778,13 @@ export class ClineProvider
 			}
 		}
 
-		await this.contextProxy.resetAllState()
+		await queueTelemetryConsentUpdate(async () => {
+			if (TelemetryService.hasInstance()) {
+				TelemetryService.instance.updateTelemetryState(false)
+			}
+			await this.contextProxy.resetAllState()
+			await ClineProvider.broadcastTelemetryState()
+		})
 		await this.providerSettingsManager.resetAllConfigs()
 		// Cached choices point at profiles that no longer exist; re-read the reset mapping.
 		this.localModeConfigIds.clear()

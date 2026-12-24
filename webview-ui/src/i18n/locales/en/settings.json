@@ -1080,7 +1080,7 @@
 	"footer": {
 		"telemetry": {
 			"label": "Allow error and usage reporting",
-			"description": "Help improve Zoo Code by sending usage data and error reports, linked to a per-install identifier rather than your name or account. This telemetry does not collect your code or prompts. See our <privacyLink>privacy policy</privacyLink> for more details."
+			"description": "Help improve Zoo Code by sending usage data and error reports, linked to a per-install identifier rather than your name or account. This telemetry does not collect your code or prompts. Telemetry stays off until you allow it. See our <privacyLink>privacy policy</privacyLink> for more details."
 		},
 		"settings": {
 			"import": "Import",
