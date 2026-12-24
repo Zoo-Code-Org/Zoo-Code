@@ -5,11 +5,12 @@
 \* or follows an outside link during an approved root scan.
 \* Expect these four failures in fault configs before the implementation fix.
 \* The prior expectations are in 3052-sdd-expectations.md outside this tree.
-\* Cost: six TLC configurations, 40 base states and 11-37 fault states.
+\* Cost: seven TLC configurations, 80 base states and 19-73 fault states.
 \* Findings: the old chat row hid approved results; --no-follow hid link names.
 \* Review ratchet for #3052: covered 2, added 2, gap 3.
 \* Added: requested and scanned paths must both pass .rooignore after approval.
-\* Gaps: root identity and path races need file checks; chat grouping uses a UI test.
+\* Gaps: the model does not retarget links or model nested ignore files.
+\* Root identity and path races need file checks; chat grouping uses a UI test.
 
 EXTENDS TLC
 
