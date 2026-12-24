@@ -67,8 +67,8 @@ describe("SearchFilesTool workspace approval", () => {
 		await tool.execute({ path: "src", regex: "needle", file_pattern: "*.ts" }, task, cb)
 
 		expect(regexSearchFiles).toHaveBeenCalledExactlyOnceWith(
-			root,
-			path.join(root, "src"),
+			cwd,
+			path.join(cwd, "src"),
 			"needle",
 			"*.ts",
 			undefined,
@@ -87,7 +87,13 @@ describe("SearchFilesTool workspace approval", () => {
 
 			await tool.execute({ path: path.join("reference", "docs"), regex: "needle" }, task, cb)
 
-			expect(regexSearchFiles).toHaveBeenCalledExactlyOnceWith(root, target, "needle", undefined, undefined)
+			expect(regexSearchFiles).toHaveBeenCalledExactlyOnceWith(
+				cwd,
+				path.join(cwd, "reference", "docs"),
+				"needle",
+				undefined,
+				undefined,
+			)
 			expect(cb.askApproval).toHaveBeenCalledOnce()
 			expect(JSON.parse(cb.askApproval.mock.calls[0][1] ?? "{}")).toMatchObject({
 				path: target.toPosix(),
@@ -153,5 +159,13 @@ describe("SearchFilesTool workspace approval", () => {
 		expect(cb.handleError).not.toHaveBeenCalled()
 		expect(JSON.parse(cb.askApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ isOutsideWorkspace: false })
 		expect(cb.pushToolResult).toHaveBeenCalledExactlyOnceWith("search preview")
+	})
+
+	it("classifies the exact parent path as outside the workspace", async () => {
+		const cb = callbacks()
+		await tool.execute({ path: "..", regex: "needle" }, task, cb)
+
+		expect(JSON.parse(cb.askApproval.mock.calls[0][1] ?? "{}")).toMatchObject({ isOutsideWorkspace: true })
+		expect(cb.pushToolResult).not.toHaveBeenCalled()
 	})
 })

@@ -66,16 +66,22 @@ export class SearchFilesTool extends BaseTool<"search_files"> {
 
 		try {
 			const { target, isOutsideWorkspace } = await resolveSearchTarget(task.cwd, relDirPath)
-			// Use the real task root for result labels when the workspace is opened through a symlink.
-			const resultCwd = await realpath(path.resolve(task.cwd)).catch(() => task.cwd)
+			const requestedPath = path.resolve(task.cwd, relDirPath)
 			const sharedMessageProps: ClineSayTool = {
 				tool: "searchFiles",
-				path: isOutsideWorkspace ? target.toPosix() : getReadablePath(resultCwd, target),
+				path: isOutsideWorkspace ? target.toPosix() : getReadablePath(task.cwd, relDirPath),
 				regex,
 				filePattern,
 				isOutsideWorkspace,
 			}
-			const results = await regexSearchFiles(resultCwd, target, regex, filePattern, task.rooIgnoreController)
+			// Preserve the requested name so .rooignore can reject a linked path by that name.
+			const results = await regexSearchFiles(
+				task.cwd,
+				requestedPath,
+				regex,
+				filePattern,
+				task.rooIgnoreController,
+			)
 
 			const completeMessage = JSON.stringify({ ...sharedMessageProps, content: results } satisfies ClineSayTool)
 			const didApprove = await askApproval("tool", completeMessage)
