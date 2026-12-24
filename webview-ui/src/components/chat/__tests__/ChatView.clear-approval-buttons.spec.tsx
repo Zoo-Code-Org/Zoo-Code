@@ -452,6 +452,39 @@ describe("ChatView approval button behavior", () => {
 		},
 	)
 
+	function notifyTaskCreated() {
+		act(() => {
+			const data = { type: "invoke", invoke: "newChat", success: true }
+			window.dispatchEvent(new MessageEvent("message", { data }))
+		})
+	}
+
+	it("keeps the next draft and its image when task creation completes", () => {
+		renderChatView()
+		const composer = screen.getByRole("textbox")
+		fireEvent.input(composer, { target: { value: "first" } })
+		fireEvent.keyDown(composer, { key: "Enter" })
+		expect(composer).toHaveValue("")
+		const image = "data:image/png;base64,c2VsZWN0ZWQ="
+		invoke("setChatBoxMessage", "next draft", [image])
+		notifyTaskCreated()
+		expect(composer).toHaveValue("next draft")
+		fireEvent.keyDown(composer, { key: "Enter" })
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "queueMessage", text: "next draft", images: [image] }),
+		)
+	})
+
+	it("keeps an unanswered command visible after a late task creation notice", async () => {
+		renderChatView()
+		await act(async () => hydrateState(commandAsk(), "task-1"))
+		expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
+		notifyTaskCreated()
+		expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
+		expect(screen.getByText(DENY_BUTTON_LABEL)).toBeEnabled()
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+	})
+
 	it("keeps the composer image limit when the extension adds multiple attachments", () => {
 		renderChatView()
 		const selected = Array.from(
