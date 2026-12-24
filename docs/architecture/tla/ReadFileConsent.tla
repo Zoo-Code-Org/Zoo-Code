@@ -8,8 +8,8 @@
 \* Model: target resolution and redirect are oracles, not a path parser.
 \* Result: safe 8 states pass; three fault configs fail as expected.
 \* Cost: about 5 agent minutes for the first model; replay is pending.
-\* Findings: review covered the outside redirect. Four findings are gaps:
-\* Windows stat data, valid inside links, dead code, and missing code tests.
+\* Findings: 1 covered, 0 added, 5 gaps. Outside redirect is covered;
+\* Windows stat and spelling, inside links, dead code, and tests are gaps.
 \* Gate: direct TLC 2.19 passes; public entry-point replay is pending.
 EXTENDS Naturals
 CONSTANTS EarlyLookup, AcceptRedirect, UseStaleSize

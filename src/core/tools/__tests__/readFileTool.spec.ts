@@ -802,6 +802,20 @@ describe("ReadFileTool", () => {
 	})
 
 	describe("error handling", () => {
+		it("accepts a direct outside file when realpath only changes its spelling", async () => {
+			const mockTask = createMockTask()
+			const callbacks = createMockCallbacks()
+			vi.mocked(fsPromises.realpath)
+				.mockResolvedValueOnce("/OUTSIDE/NOTES.TXT")
+				.mockResolvedValueOnce("/OUTSIDE/NOTES.TXT")
+				.mockResolvedValueOnce("/OUTSIDE/NOTES.TXT")
+
+			await readFileTool.execute({ path: "/outside/notes.txt" }, mockTask as unknown as Task, callbacks)
+
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("test content"))
+			expect(callbacks.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("through a link"))
+		})
+
 		it("closes a descriptor when its inode differs from the resolved target", async () => {
 			useTaskCwdAsWorkspace()
 			const mockTask = createMockTask()

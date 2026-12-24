@@ -175,7 +175,9 @@ describe.each(formats)("$name read approval", ({ params }) => {
 			await fs.writeFile(target, "outside secret")
 			await fs.symlink(target, link)
 			const result = await executeRead(cwd, params(link), { allowedReadFiles: [link] })
-			expect(result.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("through a link"))
+			expect(result.pushToolResult).toHaveBeenCalledWith(
+				expect.stringContaining(`Request ${target} for a new read`),
+			)
 			expect(result.pushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("outside secret"))
 		})
 	})

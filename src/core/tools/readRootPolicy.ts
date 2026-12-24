@@ -15,6 +15,16 @@ function relativeWithin(root: string, target: string): string | undefined {
 	return target.startsWith(prefix) ? target.slice(prefix.length) : undefined
 }
 
+/** Detect static links in the requested spelling after approval. */
+export async function hasLinkedComponent(root: string, relative: string): Promise<boolean> {
+	let current = root
+	for (const part of relative.split(path.sep).filter(Boolean)) {
+		current = path.join(current, part)
+		if ((await lstat(current)).isSymbolicLink()) return true
+	}
+	return false
+}
+
 /** Classify the name only. Do not inspect the target before approval. */
 export function isOutsideLocalWorkspace(requestedPath: string): boolean {
 	return !(workspace.workspaceFolders ?? []).some(
@@ -66,12 +76,8 @@ export async function approvedReadRoot(
 	}
 
 	if (!allowLinkedDescendants) {
-		let current = root.physical
-		for (const part of root.relative!.split(path.sep).filter(Boolean)) {
-			current = path.join(current, part)
-			if ((await lstat(current)).isSymbolicLink()) {
-				throw new Error("Search cannot use a linked path below the workspace root.")
-			}
+		if (await hasLinkedComponent(root.physical, root.relative!)) {
+			throw new Error("Search cannot use a linked path below the workspace root.")
 		}
 	}
 	return root.physical

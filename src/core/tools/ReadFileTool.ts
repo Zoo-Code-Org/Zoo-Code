@@ -24,7 +24,7 @@ import { extractTextFromBuffer, addLineNumbers, getSupportedBinaryFormats } from
 import { readWithIndentation, readWithSlice } from "../../integrations/misc/indentation-reader"
 import { DEFAULT_LINE_LIMIT } from "../prompts/tools/native-tools/read_file"
 import type { ApprovalFileTarget, ToolUse, PushToolResult } from "../../shared/tools"
-import { approvedReadRoot, isOutsideLocalWorkspace } from "./readRootPolicy"
+import { approvedReadRoot, hasLinkedComponent, isOutsideLocalWorkspace } from "./readRootPolicy"
 
 import {
 	DEFAULT_MAX_IMAGE_FILE_SIZE_MB,
@@ -555,8 +555,11 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				throw new Error("File resolved outside the approved workspace. Request a new read.")
 			}
 		}
-		if (requested.isOutsideWorkspace && target.approval.absolutePath !== requested.absolutePath) {
-			throw new Error("File resolved through a link. Request the target path for a new read.")
+		if (requested.isOutsideWorkspace && !physicalRoot) {
+			const filesystemRoot = path.parse(requested.absolutePath).root
+			if (await hasLinkedComponent(filesystemRoot, requested.absolutePath.slice(filesystemRoot.length))) {
+				throw new Error(`File resolved through a link. Request ${target.approval.absolutePath} for a new read.`)
+			}
 		}
 		if (!requested.isOutsideWorkspace && target.approval.isOutsideWorkspace) {
 			throw new Error("File resolved outside the approved workspace. Request a new read.")
