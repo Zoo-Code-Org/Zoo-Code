@@ -87,6 +87,8 @@ export class RunSlashCommandTool extends BaseTool<"run_slash_command"> {
 						path: filePath,
 						isOutsideWorkspace,
 					}),
+					undefined,
+					true,
 				))
 				return !denied && (await canRead(filePath))
 			})

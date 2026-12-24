@@ -93,16 +93,21 @@ describe("file-backed slash command authorization", () => {
 		const target = path.join(dir, "build.md")
 		await fs.mkdir(dir, { recursive: true })
 		await fs.writeFile(target, "Global instructions")
-		const read = vi.spyOn(fs, "readFile")
+		const open = vi.spyOn(fs, "open")
 		const { callbacks, run } = invoke(outsideAllowed)
 		await run()
 
-		expect(callbacks.askApproval).toHaveBeenCalledWith("tool", expect.stringContaining('"isOutsideWorkspace":true'))
+		expect(callbacks.askApproval).toHaveBeenCalledWith(
+			"tool",
+			expect.stringContaining('"isOutsideWorkspace":true'),
+			undefined,
+			true,
+		)
 		if (outsideAllowed) {
-			expect(read).toHaveBeenCalledWith(target, "utf-8")
+			expect(open).toHaveBeenCalledWith(target, expect.any(Number))
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Global instructions"))
 		} else {
-			expect(read).not.toHaveBeenCalled()
+			expect(open).not.toHaveBeenCalledWith(target, expect.any(Number))
 			expect(callbacks.pushToolResult).not.toHaveBeenCalled()
 		}
 	})
