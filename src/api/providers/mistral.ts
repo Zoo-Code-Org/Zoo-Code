@@ -4,6 +4,7 @@ import OpenAI from "openai"
 
 import {
 	type MistralModelId,
+	type ModelInfo,
 	mistralDefaultModelId,
 	mistralModels,
 	MISTRAL_DEFAULT_TEMPERATURE,
@@ -11,7 +12,7 @@ import {
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
-import { ApiHandlerOptions } from "../../shared/api"
+import { type ApiHandlerOptions, getModelMaxOutputTokens } from "../../shared/api"
 
 import { convertToMistralMessages } from "../transform/mistral-format"
 import { ApiStream } from "../transform/stream"
@@ -53,15 +54,14 @@ type MistralTool = {
 // The pinned @mistralai/mistralai (1.15.1) has no typed field for
 // `prompt_tokens_details`; its `UsageInfo$inboundSchema` collects unknown keys
 // into `additionalProperties`, so the documented cache-read count survives the
-// SDK parse but only there. Mistral bills these tokens at 10% of the input
-// price, and `prompt_tokens` already includes them, so the count is reported as
-// `cacheReadTokens` and never added to `inputTokens`.
+// SDK parse. Cost calculation uses the model's `cacheReadsPrice`.
+// `prompt_tokens` includes these tokens, so report the count separately as
+// `cacheReadTokens` without adding it to `inputTokens`.
 //
 // The `cachedTokens <= promptTokens` subset guard mirrors the OpenAI sibling
 // that reads the identical nested wire field (src/api/providers/openai.ts:304-313,
 // `reportedCacheReadTokens <= inputTokens`): a malformed upstream value larger
-// than the prompt total is dropped instead of billing reads at 0.1x and
-// surfacing as cacheReads > tokensIn.
+// than the prompt total is dropped so cache reads cannot exceed input tokens.
 function readCachedPromptTokens(
 	usage: { additionalProperties?: { [key: string]: unknown } },
 	promptTokens: number,
@@ -262,10 +262,15 @@ export class MistralHandler extends BaseProvider implements SingleCompletionHand
 
 	override getModel() {
 		const id = this.options.apiModelId ?? mistralDefaultModelId
-		const info = mistralModels[id as MistralModelId] ?? mistralModels[mistralDefaultModelId]
+		const info: ModelInfo & { maxTokens: number } =
+			mistralModels[id as MistralModelId] ?? mistralModels[mistralDefaultModelId]
 
 		// @TODO: Move this to the `getModelParams` function.
-		const maxTokens = this.options.includeMaxTokens ? info.maxTokens : undefined
+		const maxTokens = info.supportsMaxTokens
+			? getModelMaxOutputTokens({ modelId: id, model: info, settings: this.options })
+			: this.options.includeMaxTokens
+				? info.maxTokens
+				: undefined
 		const temperature = this.options.modelTemperature ?? MISTRAL_DEFAULT_TEMPERATURE
 
 		return { id, info, maxTokens, temperature }
