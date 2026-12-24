@@ -459,8 +459,11 @@ describe("ClineProvider - Sticky Mode", () => {
 			provider["initialModeConfigIds"] = Promise.resolve({ architect: "p" })
 			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([own])
 			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue(own)
+			await provider.contextProxy.setValue("currentApiConfigName", "in use")
 			const openTask = () => void vi.spyOn(provider, "getCurrentTask").mockReturnValue(opened)
-			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockImplementation(async () => {
+			let storedActive = "in use"
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockImplementation(async (args) => {
+				storedActive = "name" in args ? args.name : own.name
 				if (step === "activateProfile") openTask()
 				return own
 			})
@@ -481,6 +484,7 @@ describe("ClineProvider - Sticky Mode", () => {
 
 			expect(provider.contextProxy.getValue("mode")).toBe(mode)
 			expect(setProviderSettings).not.toHaveBeenCalled()
+			expect(storedActive).toBe("in use")
 			expect(opened["_taskMode"]).not.toBe("architect")
 		})
 

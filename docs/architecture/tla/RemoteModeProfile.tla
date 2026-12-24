@@ -9,8 +9,9 @@
 \* The first check lets "missing" pass, as isOnProvider does. The load then keeps the current profile.
 \* Modes: None (no guard), Once (check only before the switch), Twice (check again on the loaded profile).
 \* Result: "None" and "Once" fail StaysOnRequired. "Once" fails when an edit lands between the check and the load. "Twice" holds.
-\* Review: 0 covered, 1 added (PR 2014, CodeRabbit: provider change between the check and the activation), 1 gap.
-\* The gap is another task that the user opens during the switch. ClineProvider.sticky-mode.spec.ts tests it.
+\* Review: 0 covered, 1 added (PR 2014, CodeRabbit: provider change between the check and the activation), 2 gap.
+\* The gaps are another task that the user opens during the switch, and the profile name that the store keeps after
+\* a refusal. ClineProvider.sticky-mode.spec.ts tests them.
 \* Findings about this file: 1 (the first check refused "missing", which the code lets pass).
 \* Not modeled: the organization allow-list. The same two checks read it.
 \* Configs: RemoteModeProfile.cfg (Twice) must pass. Must fail: .None and .Once (StaysOnRequired).

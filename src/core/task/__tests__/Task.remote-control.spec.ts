@@ -274,6 +274,19 @@ describe("remote commands on a real task", () => {
 			await expect(asked).resolves.toMatchObject({ response: "yesButtonClicked", text })
 		})
 
+		it("keeps a message queued in the IDE behind it, and both arrive in order", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			task.messageQueueService.addMessage("use tabs")
+
+			task.processQueuedMessages()
+			await new Promise((resolve) => setTimeout(resolve, 50))
+
+			await expect(task.ask("followup", "Which one?", false)).resolves.toMatchObject({ text })
+			await expect(task.ask("followup", "And now?", false)).resolves.toMatchObject({ text: "use tabs" })
+		})
+
 		it("still answers a question", async () => {
 			const task = buildTask()
 			await attachQueue(task)

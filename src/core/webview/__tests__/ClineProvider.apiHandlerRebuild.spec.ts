@@ -596,6 +596,46 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect(saveConfig.mock.calls[1][1]).toMatchObject({ openRouterModelId: "openai/gpt-4" })
 				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 			})
+
+			test("tells the user when that change cannot be undone", async () => {
+				vi.mocked(provider["providerSettingsManager"].saveConfig)
+					.mockImplementationOnce(async () => {
+						await openTask()
+						return "test-id"
+					})
+					.mockRejectedValueOnce(new Error("disk full"))
+
+				await expect(update(null)).rejects.toThrow("Another task was opened")
+
+				expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+					"errors.update_profile_model_partial",
+				)
+			})
+
+			test("keeps an edit that the settings panel saves while the change is running", async () => {
+				const manager = provider["providerSettingsManager"]
+				let saved: Record<string, unknown> = storedProfile
+				let edit: Promise<unknown> | undefined
+				manager.getProfile = vi.fn(async () => {
+					const read = { ...saved }
+					edit ??= provider.upsertProviderProfile("test-config", {
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterModelId: "openai/gpt-4",
+						rateLimitSeconds: 60,
+					})
+					await new Promise((resolve) => setTimeout(resolve, 20))
+					return read
+				}) as unknown as typeof manager.getProfile
+				vi.mocked(manager.saveConfig).mockImplementation(async (_name, settings) => {
+					saved = settings
+					return "test-id"
+				})
+
+				await expect(update(null)).resolves.toBe(true)
+				await edit
+
+				expect(saved).toMatchObject({ rateLimitSeconds: 60 })
+			})
 		})
 
 		test("rejects patch keys outside the model and reset allow-list", async () => {

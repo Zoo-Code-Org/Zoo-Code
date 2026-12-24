@@ -2457,7 +2457,10 @@ export class ClineProvider
 			)
 			return true
 		} catch (error) {
-			if (refused) throw error
+			if (refused) {
+				if (partialState) vscode.window.showErrorMessage(t("common:errors.update_profile_model_partial"))
+				throw error
+			}
 			this.log(`Error update profile model: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`)
 
 			vscode.window.showErrorMessage(
