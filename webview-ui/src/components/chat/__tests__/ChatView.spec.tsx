@@ -1812,6 +1812,24 @@ describe("ChatView - Follow-up Suggestions", () => {
 				}),
 			)
 		})
+		const first = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.findLast(([message]) => message.type === "askResponse")?.[0]
+		await dispatchExtensionMessage({ type: "askResponseResult", requestId: first?.requestId, accepted: false })
+		expect(getAllByTestId("followup-suggestion")[1].closest('[data-testid="chat-row"]')).toHaveAttribute(
+			"data-answered",
+			"false",
+		)
+		fireEvent.click(getAllByTestId("followup-suggestion")[1])
+		const second = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.findLast(([message]) => message.type === "askResponse")?.[0]
+		expect(second?.requestId).not.toBe(first?.requestId)
+		await dispatchExtensionMessage({ type: "askResponseResult", requestId: second?.requestId, accepted: true })
+		expect(getAllByTestId("followup-suggestion")[1].closest('[data-testid="chat-row"]')).toHaveAttribute(
+			"data-answered",
+			"true",
+		)
 	})
 
 	it("appends a valid suggestion to the input on shift-click without sending it (issue #1226)", async () => {

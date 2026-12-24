@@ -8,7 +8,7 @@
 \* check.sh returned unknown with this older TLC jar; direct TLC runs passed.
 \* The model checks order, not production code. It does not model internal auto
 \* decisions, public API replies, the image parser, or task-scoped draft UI.
-\* Review ratchet: 0 covered, 0 added, 4 gaps from Claude UI findings.
+\* Review ratchet: 0 covered, 0 added, 5 gaps from UI review and CI.
 EXTENDS TLC
 
 VARIABLES currentTask, currentAsk, pending, submitted, submittedTask,

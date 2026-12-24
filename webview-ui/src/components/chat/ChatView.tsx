@@ -1054,6 +1054,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						selectedImagesRef.current.length === pending.composerImages.length &&
 						selectedImagesRef.current.every((image, index) => image === pending.composerImages[index])
 					if (message.accepted) {
+						if (
+							sameTask &&
+							messagesRef.current.at(-1)?.ask === "followup" &&
+							messagesRef.current.at(-1)?.askToken === pending.askToken
+						) {
+							markFollowUpAsAnswered()
+						}
 						if (pending.clearDraft && sameTask && sameDraft) {
 							inputValueRef.current = ""
 							setInputValue("")
@@ -1162,6 +1169,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			enableButtons,
 			handleChatReset,
 			clearApprovalButtons,
+			markFollowUpAsAnswered,
 			handleSendMessage,
 			handleSetChatBoxMessage,
 			setInputValueWithSegments,
@@ -1619,11 +1627,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				userRespondedRef.current = true
 			}
 
-			// Mark the current follow-up question as answered when a suggestion is clicked
-			if (clineAsk === "followup" && !event?.shiftKey) {
-				markFollowUpAsAnswered()
-			}
-
 			// Check if we need to switch modes
 			const suggestionMode = getSuggestionMode(suggestion.mode)
 			if (suggestionMode) {
@@ -1651,14 +1654,37 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				// The message should be sent but the text area should preserve what the user typed
 				const preservedInput = inputValueRef.current
 				const preservedSegments = segmentsRef.current
-				// A suggestion is model text, so it is generated.
-				handleSendMessage(answer, [], generatedSegments(answer))
+				// The visible follow-up can be clicked before its controls effect runs.
+				// Bind the choice to that ask instead of treating it as a queued message.
+				if (
+					lastMessage?.type === "ask" &&
+					lastMessage.ask === "followup" &&
+					!lastMessage.isAnswered &&
+					lastMessage.askToken
+				) {
+					if (apiConfiguration.apiProvider && isRetiredProvider(apiConfiguration.apiProvider)) {
+						setShowRetiredProviderWarning(true)
+						return
+					}
+					askTokenRef.current = lastMessage.askToken
+					postAskResponse("messageResponse", answer, [], generatedSegments(answer), false)
+				} else {
+					handleSendMessage(answer, [], generatedSegments(answer))
+				}
 				// Restore the input value and its segments after sending
 				setInputValue(preservedInput)
 				segmentsRef.current = preservedSegments
 			}
 		},
-		[handleSendMessage, setInputValue, switchToMode, alwaysAllowModeSwitch, clineAsk, markFollowUpAsAnswered],
+		[
+			handleSendMessage,
+			setInputValue,
+			switchToMode,
+			alwaysAllowModeSwitch,
+			lastMessage,
+			postAskResponse,
+			apiConfiguration.apiProvider,
+		],
 	)
 
 	const handleBatchFileResponse = useCallback((response: { [key: string]: boolean }) => {

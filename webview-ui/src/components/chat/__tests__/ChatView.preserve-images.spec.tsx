@@ -2,6 +2,7 @@
 
 import React from "react"
 import { renderWithExtensionState, waitFor, act } from "@/utils/test-utils"
+import { vscode } from "@src/utils/vscode"
 
 import ChatView, { ChatViewProps } from "../ChatView"
 
@@ -13,6 +14,7 @@ interface ClineMessage {
 	ts: number
 	text?: string
 	partial?: boolean
+	askToken?: string
 }
 
 interface ExtensionState {
@@ -406,6 +408,7 @@ describe("ChatView - Preserve Images During Chat Activity", () => {
 					{
 						type: "ask",
 						ask: "followup",
+						askToken: "image-followup",
 						ts: Date.now(),
 						text: "What do you want to do?",
 					},
@@ -415,6 +418,7 @@ describe("ChatView - Preserve Images During Chat Activity", () => {
 
 		await waitFor(() => {
 			expect(getByTestId("chat-textarea")).toBeInTheDocument()
+			expect(mockInputRef.current?.getAttribute("data-sending-disabled")).toBe("false")
 		})
 
 		// Add an image
@@ -450,7 +454,16 @@ describe("ChatView - Preserve Images During Chat Activity", () => {
 			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
 		})
 
-		// After sending, images should be cleared
+		// Keep the image until the host accepts the reply.
+		const sent = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.findLast(([message]) => message.type === "askResponse")?.[0]
+		expect(sent).toEqual(expect.objectContaining({ askToken: "image-followup" }))
+		expect(JSON.parse(getByTestId("chat-textarea").getAttribute("data-selected-images") || "[]")).toHaveLength(1)
+		await act(async () => {
+			window.postMessage({ type: "askResponseResult", requestId: sent?.requestId, accepted: true }, "*")
+		})
+		// After acceptance, images should be cleared.
 		await waitFor(() => {
 			const textArea = getByTestId("chat-textarea")
 			const images = JSON.parse(textArea.getAttribute("data-selected-images") || "[]")
