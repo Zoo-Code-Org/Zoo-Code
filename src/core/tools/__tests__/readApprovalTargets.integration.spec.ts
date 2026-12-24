@@ -8,24 +8,17 @@ import type { ClineSayTool } from "@roo-code/types"
 import type { ApprovalFileTarget, AutoApprovalContext } from "../../../shared/tools"
 import { regexSearchFiles } from "../../../services/ripgrep"
 import { listFiles } from "../../../services/glob/list-files"
-import { createRooIgnoreControllerForTest } from "../../../test-utils/ignore"
 import { baseState } from "../../auto-approval/__tests__/fixtures"
 import { checkAutoApproval } from "../../auto-approval"
 import type { Task } from "../../task/Task"
 import type { ToolCallbacks } from "../BaseTool"
 import { listFilesTool } from "../ListFilesTool"
 import { searchFilesTool } from "../SearchFilesTool"
-import { normalizeVolumePath } from "../helpers/approvalFileTarget"
 
 vi.mock("../../../services/glob/list-files", () => ({ listFiles: vi.fn() }))
 vi.mock("../../../services/ripgrep", () => ({ regexSearchFiles: vi.fn() }))
 
 const originalFolders = vscode.workspace.workspaceFolders
-
-it("normalizes only the Windows drive letter", () => {
-	expect(normalizeVolumePath("c:\\Case\\src", "win32")).toBe("C:\\Case\\src")
-	expect(normalizeVolumePath("C:\\case\\src", "win32")).toBe("C:\\case\\src")
-})
 
 let temp: string
 let cwd: string
@@ -62,7 +55,7 @@ beforeEach(async () => {
 		activeToolContexts: new Map(),
 		api: { getModel: () => ({ info: {} }) },
 		providerRef: { deref: () => undefined },
-		rooIgnoreController: { validateAccess: () => true },
+		rooIgnoreController: { validateAccess: () => true, waitForInitialLoad: async () => {} },
 		fileContextTracker: { trackFileContext: vi.fn() },
 		say: vi.fn(),
 		ask: vi.fn(
@@ -104,116 +97,53 @@ describe.each([
 		service: regexSearchFiles,
 	},
 ])("$name", ({ run, service }) => {
-	it("does not access an outside directory before approval", async () => {
-		await run("linked")
+	it("uses the requested name for approval and scans only after consent", async () => {
+		vi.mocked(listFiles).mockResolvedValue([[], false])
+		vi.mocked(regexSearchFiles).mockResolvedValue("search results")
+		let release: (approved: boolean) => void = () => {}
+		callbacks.askApproval = vi.fn(() => new Promise<boolean>((resolve) => (release = resolve)))
 
+		const pending = run(".")
+		await vi.waitFor(() => expect(callbacks.askApproval).toHaveBeenCalledOnce())
 		const message: ClineSayTool = JSON.parse(vi.mocked(callbacks.askApproval).mock.calls[0][1] ?? "")
-		expect(message).toMatchObject({ path: "linked", isOutsideWorkspace: true })
-		expect(message.resolvedPath).toContain("workspace-other")
-		expect(message.content).toBeUndefined()
+		expect(message).toMatchObject({ path: "opened-workspace", isOutsideWorkspace: false })
+		expect(message.resolvedPath).toBeUndefined()
 		expect(service).not.toHaveBeenCalled()
+		release(true)
+		await pending
+
+		expect(service).toHaveBeenCalled()
+		expect(vi.mocked(service).mock.calls[0]).toContain(cwd)
+		expect(callbacks.pushToolResult).toHaveBeenCalled()
+		expect(callbacks.handleError).not.toHaveBeenCalled()
+	})
+
+	it("does not scan after denied approval", async () => {
+		approve = async () => false
+		await run("missing")
+		expect(service).not.toHaveBeenCalled()
+		expect(callbacks.handleError).not.toHaveBeenCalled()
+	})
+
+	it("refuses an outside link below the workspace after approval", async () => {
+		approve = async () => true
+		await run("linked")
+		expect(service).not.toHaveBeenCalled()
+		expect(callbacks.handleError).toHaveBeenCalled()
 		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
 	})
 
-	it("runs the operation for an approved workspace directory", async () => {
+	it("refuses a retargeted workspace root after it was pinned", async () => {
 		vi.mocked(listFiles).mockResolvedValue([[], false])
 		vi.mocked(regexSearchFiles).mockResolvedValue("search results")
-
+		approve = async () => true
 		await run(".")
-
-		expect(service).toHaveBeenCalled()
-		expect(vi.mocked(service).mock.calls[0]).toContain(internal)
-		expect(callbacks.pushToolResult).toHaveBeenCalled()
-		expect(callbacks.handleError).not.toHaveBeenCalled()
-		if (service === regexSearchFiles) {
-			expect(regexSearchFiles).toHaveBeenCalledWith(
-				cwd,
-				internal,
-				"notes",
-				undefined,
-				task.rooIgnoreController,
-				cwd,
-			)
-			const approvalMessage = JSON.parse(vi.mocked(callbacks.askApproval).mock.calls[0][1] ?? "") as ClineSayTool
-			expect(task.say).toHaveBeenCalledWith(
-				"tool",
-				JSON.stringify({ ...approvalMessage, content: "search results" }),
-			)
-		}
-	})
-
-	it("does not scan when the approved target becomes a link", async () => {
-		approve = async () => {
-			await fs.rename(internal, path.join(temp, "moved"))
-			await fs.symlink(external, internal, "junction")
-			return true
-		}
-
+		expect(service).toHaveBeenCalledOnce()
+		vi.mocked(service).mockClear()
+		await fs.rename(internal, path.join(temp, "moved"))
+		await fs.symlink(external, internal, "junction")
 		await run(".")
-
 		expect(service).not.toHaveBeenCalled()
 		expect(callbacks.handleError).toHaveBeenCalled()
-	})
-})
-
-describe("listing a linked directory", () => {
-	it("filters the scanned target when the requested alias changes during approval", async () => {
-		task.rooIgnoreController = {
-			validateAccess: (file: string) => !file.startsWith(external),
-		} as Task["rooIgnoreController"]
-		approve = async () => {
-			await fs.unlink(path.join(internal, "linked"))
-			await fs.symlink(internal, path.join(internal, "linked"), "junction")
-			return true
-		}
-		vi.mocked(listFiles).mockResolvedValue([[path.join(external, "notes.txt")], false])
-
-		await listFilesTool.execute({ path: "linked", recursive: true }, task, callbacks)
-
-		expect(vi.mocked(callbacks.pushToolResult).mock.calls[0]?.[0]).toBe("No files found.")
-		expect(callbacks.handleError).not.toHaveBeenCalled()
-	})
-
-	it("keeps a directory marker when a linked result is shown", async () => {
-		approve = async () => true
-		vi.mocked(listFiles).mockResolvedValue([[path.join(external, "sub") + "/"], false])
-
-		await listFilesTool.execute({ path: "linked", recursive: true }, task, callbacks)
-
-		expect(listFiles).toHaveBeenCalledWith(external, true, 200, false, path.join(cwd, "linked"), {
-			ignoreRipgrepConfig: true,
-		})
-		expect(vi.mocked(callbacks.pushToolResult).mock.calls[0]?.[0]).toContain("sub/")
-	})
-
-	it("passes the requested subdirectory to search", async () => {
-		const requested = path.join(cwd, "nested")
-		const resolved = path.join(internal, "nested")
-		await fs.mkdir(resolved)
-		vi.mocked(regexSearchFiles).mockResolvedValue("nested result")
-
-		await searchFilesTool.execute({ path: "nested", regex: "notes" }, task, callbacks)
-
-		expect(regexSearchFiles).toHaveBeenCalledWith(
-			cwd,
-			resolved,
-			"notes",
-			undefined,
-			task.rooIgnoreController,
-			requested,
-		)
-	})
-
-	it.each(["linked/", "other/"])("applies the requested alias rule %s before showing results", async (rule) => {
-		const controller = createRooIgnoreControllerForTest(cwd, rule)
-		task.rooIgnoreController = controller
-		approve = async () => true
-		vi.mocked(listFiles).mockResolvedValue([[path.join(external, "notes.txt")], false])
-
-		await listFilesTool.execute({ path: "linked", recursive: true }, task, callbacks)
-
-		const result = vi.mocked(callbacks.pushToolResult).mock.calls[0]?.[0] as string
-		expect(result.includes("notes.txt")).toBe(rule !== "linked/")
-		expect(callbacks.handleError).not.toHaveBeenCalled()
 	})
 })

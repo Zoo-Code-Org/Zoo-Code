@@ -6,15 +6,11 @@ import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { listFiles } from "../../services/glob/list-files"
 import { getReadablePath } from "../../utils/path"
-import { isPathOutsideWorkspace, mapResolvedReadResult } from "../../utils/pathUtils"
+import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import type { ToolUse } from "../../shared/tools"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
-import {
-	readApprovalDisplayPaths,
-	resolveReadApprovalTarget,
-	verifyReadApprovalTarget,
-} from "./helpers/approvalFileTarget"
+import { approvedReadRoot, isOutsideLocalWorkspace } from "./readRootPolicy"
 
 interface ListFilesParams {
 	path: string
@@ -40,10 +36,10 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 			task.consecutiveMistakeCount = 0
 
 			const requestedPath = path.resolve(task.cwd, relDirPath)
-			const { absolutePath, isOutsideWorkspace } = await resolveReadApprovalTarget(task.cwd, relDirPath)
+			const isOutsideWorkspace = isOutsideLocalWorkspace(requestedPath)
 			const message: ClineSayTool = {
 				tool: !recursive ? "listFilesTopLevel" : "listFilesRecursive",
-				...readApprovalDisplayPaths(task.cwd, requestedPath, absolutePath),
+				path: isOutsideWorkspace ? requestedPath.toPosix() : getReadablePath(task.cwd, relDirPath),
 				isOutsideWorkspace,
 			}
 
@@ -51,21 +47,24 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 				return
 			}
 
-			await verifyReadApprovalTarget(absolutePath)
-			const [files, didHitLimit] = await listFiles(absolutePath, recursive || false, 200, false, requestedPath, {
+			await approvedReadRoot(task, requestedPath, !isOutsideWorkspace)
+			const ignoreController = task.rooIgnoreController
+			if (!ignoreController) {
+				throw new Error("The .rooignore policy is not available.")
+			}
+			await ignoreController.waitForInitialLoad()
+			const [files, didHitLimit] = await listFiles(requestedPath, recursive || false, 200, false, requestedPath, {
 				ignoreRipgrepConfig: true,
 			})
-			const requestedFiles = files.map((file) => mapResolvedReadResult(absolutePath, requestedPath, file))
 			const { showRooIgnoredFiles = false } = (await task.providerRef.deref()?.getState()) ?? {}
 
 			const result = formatResponse.formatFilesList(
 				requestedPath,
-				requestedFiles,
+				files,
 				didHitLimit,
-				task.rooIgnoreController,
+				ignoreController,
 				showRooIgnoredFiles,
 				task.rooProtectedController,
-				absolutePath,
 			)
 
 			await task.say("tool", JSON.stringify({ ...message, content: result } satisfies ClineSayTool))

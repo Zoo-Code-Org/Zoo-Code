@@ -13,20 +13,15 @@ vi.mock("../../../services/glob/list-files", () => ({
 
 vi.mock("../../../utils/pathUtils", () => ({
 	isPathOutsideWorkspace: vi.fn(),
-	mapResolvedReadResult: (_resolvedRoot: string, _requestedRoot: string, resultPath: string) => resultPath,
 }))
 
 vi.mock("../../../utils/path", () => ({
 	getReadablePath: vi.fn(),
 }))
 
-vi.mock("../helpers/approvalFileTarget", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../helpers/approvalFileTarget")>()),
-	resolveReadApprovalTarget: (cwd: string, input: string) => {
-		const absolutePath = path.resolve(cwd, input)
-		return Promise.resolve({ absolutePath, isOutsideWorkspace: isPathOutsideWorkspace(absolutePath) })
-	},
-	verifyReadApprovalTarget: vi.fn().mockResolvedValue(undefined),
+vi.mock("../readRootPolicy", () => ({
+	isOutsideLocalWorkspace: vi.fn(() => false),
+	approvedReadRoot: vi.fn().mockResolvedValue(undefined),
 }))
 
 // Mock formatResponse inline
@@ -40,6 +35,7 @@ import { listFiles } from "../../../services/glob/list-files"
 import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
 import { getReadablePath } from "../../../utils/path"
 import { formatResponse } from "../../prompts/responses"
+import { approvedReadRoot, isOutsideLocalWorkspace } from "../readRootPolicy"
 
 /**
  * Test suite for the ListFilesTool.
@@ -68,7 +64,7 @@ describe("ListFilesTool", () => {
 			didToolFailInCurrentTurn: false,
 			sayAndCreateMissingParamError: vi.fn().mockResolvedValue("Missing parameter error"),
 			cwd: TEST_WORKSPACE,
-			rooIgnoreController: undefined,
+			rooIgnoreController: { waitForInitialLoad: vi.fn().mockResolvedValue(undefined) },
 			rooProtectedController: undefined,
 			providerRef: {
 				deref: vi.fn().mockReturnValue({
@@ -89,6 +85,7 @@ describe("ListFilesTool", () => {
 		// Default mock implementations
 		vi.mocked(listFiles).mockResolvedValue([[], false])
 		vi.mocked(isPathOutsideWorkspace).mockReturnValue(false)
+		vi.mocked(isOutsideLocalWorkspace).mockReturnValue(false)
 		vi.mocked(getReadablePath).mockReturnValue("src")
 		vi.mocked(formatResponse.formatFilesList).mockReturnValue("formatted file list")
 	})
@@ -155,10 +152,9 @@ describe("ListFilesTool", () => {
 			expectedPath,
 			["file1.ts", "file2.ts"],
 			false,
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
-			path.resolve(mockTask.cwd, params.path),
 		)
 		expect(mockCallbacks.askApproval).toHaveBeenCalledWith("tool", expect.stringContaining("listFilesTopLevel"))
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith("src/\n  file1.ts\n  file2.ts")
@@ -219,10 +215,9 @@ describe("ListFilesTool", () => {
 			path.resolve(mockTask.cwd, "src"),
 			["file1.ts"],
 			true,
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
-			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 
@@ -238,10 +233,9 @@ describe("ListFilesTool", () => {
 			expect.anything(),
 			expect.anything(),
 			expect.anything(),
-			undefined,
+			mockTask.rooIgnoreController,
 			true,
 			undefined,
-			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 
@@ -255,10 +249,9 @@ describe("ListFilesTool", () => {
 			expect.anything(),
 			expect.anything(),
 			expect.anything(),
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
-			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 
@@ -274,10 +267,9 @@ describe("ListFilesTool", () => {
 			expect.anything(),
 			expect.anything(),
 			expect.anything(),
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
-			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 
@@ -291,8 +283,45 @@ describe("ListFilesTool", () => {
 
 		expect(mockCallbacks.askApproval).toHaveBeenCalled()
 		expect(listFiles).not.toHaveBeenCalled()
+		expect(approvedReadRoot).not.toHaveBeenCalled()
 		expect(mockCallbacks.pushToolResult).not.toHaveBeenCalled()
 		expect(mockCallbacks.handleError).not.toHaveBeenCalled()
+	})
+
+	it("does not inspect the target while approval is pending", async () => {
+		let approve: (value: boolean) => void = () => {}
+		vi.mocked(mockCallbacks.askApproval).mockImplementation(
+			() => new Promise<boolean>((resolve) => (approve = resolve)),
+		)
+		const pending = tool.execute({ path: "src" }, mockTask, mockCallbacks)
+		await vi.waitFor(() => expect(mockCallbacks.askApproval).toHaveBeenCalledOnce())
+		expect(approvedReadRoot).not.toHaveBeenCalled()
+		expect(listFiles).not.toHaveBeenCalled()
+		approve(false)
+		await pending
+		expect(approvedReadRoot).not.toHaveBeenCalled()
+	})
+
+	it("waits for the ignore policy before listing", async () => {
+		let finishLoad: () => void = () => {}
+		const load = new Promise<void>((resolve) => (finishLoad = resolve))
+		// The double supplies the policy readiness method used by this tool.
+		mockTask.rooIgnoreController = {
+			waitForInitialLoad: vi.fn(() => load),
+		} as unknown as Task["rooIgnoreController"]
+		const pending = tool.execute({ path: "src" }, mockTask, mockCallbacks)
+		await vi.waitFor(() => expect(mockTask.rooIgnoreController?.waitForInitialLoad).toHaveBeenCalledOnce())
+		expect(listFiles).not.toHaveBeenCalled()
+		finishLoad()
+		await pending
+		expect(listFiles).toHaveBeenCalledOnce()
+	})
+
+	it("fails closed when the ignore policy is unavailable", async () => {
+		mockTask.rooIgnoreController = undefined
+		await tool.execute({ path: "src" }, mockTask, mockCallbacks)
+		expect(listFiles).not.toHaveBeenCalled()
+		expect(mockCallbacks.handleError).toHaveBeenCalledOnce()
 	})
 
 	it("should push result when user approves", async () => {
@@ -323,7 +352,7 @@ describe("ListFilesTool", () => {
 	})
 
 	it("should pass rooIgnoreController and rooProtectedController to formatFilesList", async () => {
-		const mockIgnoreController = { someMethod: vi.fn() }
+		const mockIgnoreController = { waitForInitialLoad: vi.fn().mockResolvedValue(undefined) }
 		const mockProtectedController = { someMethod: vi.fn() }
 		mockTask.rooIgnoreController = mockIgnoreController as any
 		mockTask.rooProtectedController = mockProtectedController as any
@@ -338,12 +367,11 @@ describe("ListFilesTool", () => {
 			mockIgnoreController,
 			false,
 			mockProtectedController,
-			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 
 	it("should set isOutsideWorkspace to true when path is outside", async () => {
-		vi.mocked(isPathOutsideWorkspace).mockReturnValue(true)
+		vi.mocked(isOutsideLocalWorkspace).mockReturnValue(true)
 		const params = { path: "../outside", recursive: false }
 
 		await tool.execute(params, mockTask, mockCallbacks)
@@ -355,7 +383,7 @@ describe("ListFilesTool", () => {
 	})
 
 	it("should set isOutsideWorkspace to false when path is inside", async () => {
-		vi.mocked(isPathOutsideWorkspace).mockReturnValue(false)
+		vi.mocked(isOutsideLocalWorkspace).mockReturnValue(false)
 		const params = { path: "src", recursive: false }
 
 		await tool.execute(params, mockTask, mockCallbacks)
@@ -372,7 +400,7 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(getReadablePath).toHaveBeenCalledWith(TEST_WORKSPACE, path.resolve(TEST_WORKSPACE, "src/utils"))
+		expect(getReadablePath).toHaveBeenCalledWith(TEST_WORKSPACE, "src/utils")
 		expect(mockCallbacks.askApproval).toHaveBeenCalledWith("tool", expect.stringContaining('"path":"src/utils"'))
 	})
 
@@ -580,10 +608,9 @@ describe("ListFilesTool", () => {
 			path.resolve(mockTask.cwd, "empty-dir"),
 			[],
 			false,
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
-			path.resolve(mockTask.cwd, params.path),
 		)
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith("No files found.")
 	})
@@ -600,10 +627,9 @@ describe("ListFilesTool", () => {
 			path.resolve(mockTask.cwd, "huge-dir"),
 			manyFiles,
 			true,
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
-			path.resolve(mockTask.cwd, params.path),
 		)
 	})
 

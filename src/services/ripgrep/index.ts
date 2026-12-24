@@ -6,7 +6,6 @@ import * as vscode from "vscode"
 
 import { RooIgnoreController } from "../../core/ignore/RooIgnoreController"
 import { fileExistsAtPath } from "../../utils/fs"
-import { mapResolvedReadResult } from "../../utils/pathUtils"
 /*
 This file provides functionality to perform regex searches on files using ripgrep.
 Inspired by: https://github.com/DiscreteTom/vscode-ripgrep-utils
@@ -173,7 +172,6 @@ export async function regexSearchFiles(
 	regex: string,
 	filePattern?: string,
 	rooIgnoreController?: RooIgnoreController,
-	requestedDirectoryPath?: string,
 ): Promise<string> {
 	const vscodeAppRoot = vscode.env.appRoot
 	const rgPath = await getBinPath(vscodeAppRoot)
@@ -255,16 +253,10 @@ export async function regexSearchFiles(
 
 	// Filter results using RooIgnoreController if provided
 	const filteredResults = results.flatMap((result) => {
-		const requestedFile = requestedDirectoryPath
-			? mapResolvedReadResult(directoryPath, requestedDirectoryPath, result.file)
-			: result.file
-		if (
-			rooIgnoreController &&
-			(!rooIgnoreController.validateAccess(result.file) || !rooIgnoreController.validateAccess(requestedFile))
-		) {
+		if (rooIgnoreController && !rooIgnoreController.validateAccess(result.file)) {
 			return []
 		}
-		return [{ ...result, file: requestedFile }]
+		return [result]
 	})
 
 	return formatResults(filteredResults, cwd)
