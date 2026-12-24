@@ -140,6 +140,21 @@ describe("projectClineMessageForRemote", () => {
 		expect(JSON.parse(shaped.text!)).toEqual(Object.fromEntries(Object.entries(fields).slice(0, 459)))
 	})
 
+	it("keeps the shortened values when an object of many strings is still over budget after string halving", () => {
+		const names = Array.from({ length: 500 }, (_, index) => `k${index}`)
+		const text = projectClineMessageForRemote({
+			ts: 1,
+			type: "ask",
+			ask: "tool",
+			text: JSON.stringify(Object.fromEntries(names.map((name) => [name, "v".repeat(1_000)]))),
+		}).text!
+		expect(text.length).toBeLessThanOrEqual(REMOTE_MESSAGE_JSON_MAX_CHARS)
+		// Halving stops at 375 characters per string, so far more keys fit than at their full 1,000.
+		const marker = `\n…[truncated ${1_000 - 375} chars]`
+		const kept = `${"v".repeat(375 - marker.length)}${marker}`
+		expect(JSON.parse(text)).toEqual(Object.fromEntries(names.slice(0, 248).map((name) => [name, kept])))
+	})
+
 	it("keeps the leading items of a top-level array that is still over budget after string halving", () => {
 		// Each top-level item holds its own index, so a tail or reordered result would not match.
 		const grid = Array.from({ length: 20 }, (_, index) =>
