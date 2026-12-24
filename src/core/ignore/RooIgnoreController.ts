@@ -7,6 +7,40 @@ import * as vscode from "vscode"
 
 export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 
+function workspaceRelativePath(root: string, target: string): string | undefined {
+	const relative = path.relative(root, target)
+	if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) {
+		return undefined
+	}
+	return relative
+}
+
+function resolveTargetPath(target: string): string {
+	let current = target
+	for (;;) {
+		try {
+			return path.resolve(fsSync.realpathSync.native(current), path.relative(current, target))
+		} catch (error) {
+			const parent = path.dirname(current)
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === current) {
+				throw error
+			}
+			// Writes may name a new file. Walk to an existing parent only when the
+			// entry is absent; a dangling symlink cannot be evaluated safely.
+			try {
+				fsSync.lstatSync(current)
+			} catch (statError) {
+				if ((statError as NodeJS.ErrnoException).code !== "ENOENT") {
+					throw statError
+				}
+				current = parent
+				continue
+			}
+			throw error
+		}
+	}
+}
+
 /**
  * Controls LLM access to files by enforcing ignore patterns.
  * Designed to be instantiated once in Cline.ts and passed to file manipulation services.
@@ -15,6 +49,9 @@ export const LOCK_TEXT_SYMBOL = "\u{1F512}"
 export class RooIgnoreController {
 	private cwd: string
 	private ignoreInstance: Ignore
+	private loadGeneration = 0
+	private initialLoad?: Promise<void>
+	private policyLoaded = false
 	private disposables: vscode.Disposable[] = []
 	rooIgnoreContent: string | undefined
 
@@ -31,7 +68,19 @@ export class RooIgnoreController {
 	 * Must be called after construction and before using the controller
 	 */
 	async initialize(): Promise<void> {
-		await this.loadRooIgnore()
+		const load = this.loadRooIgnore()
+		this.initialLoad ??= load
+		await load
+	}
+
+	async waitForInitialLoad(): Promise<void> {
+		if (!this.initialLoad) {
+			throw new Error("The .rooignore policy is not initialized.")
+		}
+		await this.initialLoad
+		if (!this.policyLoaded) {
+			throw new Error("The .rooignore policy could not be loaded.")
+		}
 	}
 
 	/**
@@ -62,17 +111,20 @@ export class RooIgnoreController {
 	 * Load custom patterns from .rooignore if it exists
 	 */
 	private async loadRooIgnore(): Promise<void> {
+		const generation = ++this.loadGeneration
 		try {
-			// Reset ignore instance to prevent duplicate patterns
-			this.ignoreInstance = ignore()
+			const nextIgnore = ignore()
 			const ignorePath = path.join(this.cwd, ".rooignore")
+			let content: string | undefined
 			if (await fileExistsAtPath(ignorePath)) {
-				const content = await fs.readFile(ignorePath, "utf8")
+				content = await fs.readFile(ignorePath, "utf8")
+				nextIgnore.add(content)
+				nextIgnore.add(".rooignore")
+			}
+			if (generation === this.loadGeneration) {
+				this.ignoreInstance = nextIgnore
 				this.rooIgnoreContent = content
-				this.ignoreInstance.add(content)
-				this.ignoreInstance.add(".rooignore")
-			} else {
-				this.rooIgnoreContent = undefined
+				this.policyLoaded = true
 			}
 		} catch (error) {
 			// Should never happen: reading file failed even though it exists
@@ -92,26 +144,32 @@ export class RooIgnoreController {
 			return true
 		}
 		try {
-			const absolutePath = path.resolve(this.cwd, filePath)
-
-			// Follow symlinks to get the real path
-			let realPath: string
-			try {
-				realPath = fsSync.realpathSync(absolutePath)
-			} catch {
-				// If realpath fails (file doesn't exist, broken symlink, etc.),
-				// use the original path
-				realPath = absolutePath
+			const root = path.resolve(this.cwd)
+			const target = path.resolve(root, filePath)
+			const requestedName = workspaceRelativePath(root, target)
+			if (requestedName && this.ignoreInstance.ignores(requestedName.split(path.sep).join("/"))) {
+				return false
 			}
 
-			// Convert real path to relative for .rooignore checking
-			const relativePath = path.relative(this.cwd, realPath).toPosix()
-
-			// Check if the real path is ignored
-			return !this.ignoreInstance.ignores(relativePath)
-		} catch {
-			// Allow access to files outside cwd or on errors (backward compatibility)
-			return true
+			const realRoot = fsSync.realpathSync.native(root)
+			const physicalName = workspaceRelativePath(realRoot, target)
+			if (physicalName && this.ignoreInstance.ignores(physicalName.split(path.sep).join("/"))) {
+				return false
+			}
+			const realName = workspaceRelativePath(realRoot, resolveTargetPath(target))
+			// Outside targets have no workspace-relative name. The root itself has
+			// an empty name, which the ignore library does not accept.
+			return !realName || !this.ignoreInstance.ignores(realName.split(path.sep).join("/"))
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code
+			if (code !== "ENOTDIR" && code !== "ENAMETOOLONG") return false
+			// Allow a non-path command operand only if its name cannot be opened.
+			try {
+				fsSync.lstatSync(path.resolve(this.cwd, filePath))
+				return false
+			} catch (statError) {
+				return (statError as NodeJS.ErrnoException).code === code
+			}
 		}
 	}
 

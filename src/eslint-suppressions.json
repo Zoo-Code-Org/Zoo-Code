@@ -96,7 +96,7 @@
 	},
 	"api/providers/__tests__/native-ollama.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 21
+			"count": 18
 		}
 	},
 	"api/providers/__tests__/openai-codex-native-tool-calls.spec.ts": {
@@ -251,7 +251,7 @@
 	},
 	"api/providers/fetchers/__tests__/zoo-gateway.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 8
+			"count": 1
 		}
 	},
 	"api/providers/fetchers/litellm.ts": {
@@ -454,11 +454,6 @@
 			"count": 2
 		}
 	},
-	"core/assistant-message/__tests__/presentAssistantMessage-custom-tool.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 3
-		}
-	},
 	"core/assistant-message/__tests__/presentAssistantMessage-images.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 14
@@ -471,7 +466,7 @@
 	},
 	"core/assistant-message/presentAssistantMessage.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 3
+			"count": 2
 		}
 	},
 	"core/auto-approval/__tests__/AutoApprovalHandler.spec.ts": {
@@ -896,7 +891,7 @@
 	},
 	"core/webview/__tests__/ClineProvider.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 195
+			"count": 186
 		}
 	},
 	"core/webview/__tests__/ClineProvider.sticky-mode.spec.ts": {
@@ -927,11 +922,6 @@
 	"core/webview/__tests__/skillsMessageHandler.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 1
-		}
-	},
-	"core/webview/__tests__/telemetrySettingsTracking.spec.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 4
 		}
 	},
 	"core/webview/__tests__/webviewMessageHandler.cloudAuth.spec.ts": {
@@ -971,7 +961,7 @@
 	},
 	"core/webview/__tests__/webviewMessageHandler.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 28
+			"count": 22
 		}
 	},
 	"core/webview/messageEnhancer.ts": {
@@ -1101,12 +1091,12 @@
 	},
 	"services/code-index/processors/__tests__/parser.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 22
+			"count": 21
 		}
 	},
 	"services/code-index/processors/__tests__/scanner.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 26
+			"count": 25
 		}
 	},
 	"services/code-index/processors/file-watcher.ts": {

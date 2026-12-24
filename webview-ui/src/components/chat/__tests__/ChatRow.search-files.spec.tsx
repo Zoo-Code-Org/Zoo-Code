@@ -1,0 +1,71 @@
+import React from "react"
+import { renderWithExtensionState, screen } from "@/utils/test-utils"
+import { ChatRowContent } from "../ChatRow"
+
+vi.mock("../../common/MarkdownBlock", () => ({
+	default: ({ markdown }: { markdown?: string }) => <div>{markdown}</div>,
+}))
+
+vi.mock("@src/i18n/TranslationContext", () => ({
+	useAppTranslation: () => ({ t: (key: string) => key }),
+}))
+
+vi.mock("react-i18next", () => ({
+	Trans: ({ i18nKey }: { i18nKey: string }) => <span>{i18nKey}</span>,
+}))
+
+vi.mock("@src/components/common/CodeBlock", () => ({
+	default: ({ source }: { source: string }) => <pre>{source}</pre>,
+}))
+
+type ChatRowMessage = React.ComponentProps<typeof ChatRowContent>["message"]
+
+function renderSearch(message: ChatRowMessage) {
+	return renderWithExtensionState(
+		<ChatRowContent
+			message={message}
+			isExpanded={true}
+			isLast={false}
+			isStreaming={false}
+			onToggleExpand={() => {}}
+			onSuggestionClick={() => {}}
+			onBatchFileResponse={() => {}}
+			onFollowUpUnmount={() => {}}
+			isFollowUpAnswered={false}
+		/>,
+	)
+}
+
+describe("ChatRow search results", () => {
+	it.each([false, true])("shows the result after a blank approval preview (outside: %s)", (isOutsideWorkspace) => {
+		const preview = JSON.stringify({
+			tool: "searchFiles",
+			path: "src",
+			regex: "needle",
+			content: "",
+			isOutsideWorkspace,
+		})
+		const result = JSON.stringify({
+			tool: "searchFiles",
+			path: "src",
+			regex: "needle",
+			content: "src/a.ts: needle",
+			isOutsideWorkspace,
+		})
+		const ask: ChatRowMessage = { type: "ask", ask: "tool", ts: 1, text: preview }
+		const say: ChatRowMessage = { type: "say", say: "tool", ts: 2, text: result }
+
+		const approval = renderSearch(ask)
+		expect(screen.queryByText("src/a.ts: needle")).not.toBeInTheDocument()
+		approval.unmount()
+		renderSearch(say)
+		expect(screen.getByText("src/a.ts: needle")).toBeInTheDocument()
+		expect(
+			screen.getByText(
+				isOutsideWorkspace
+					? "chat:directoryOperations.didSearchOutsideWorkspace"
+					: "chat:directoryOperations.didSearch",
+			),
+		).toBeInTheDocument()
+	})
+})
