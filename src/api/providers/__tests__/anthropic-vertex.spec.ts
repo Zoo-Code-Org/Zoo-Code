@@ -6,7 +6,7 @@ import { Anthropic } from "@anthropic-ai/sdk"
 import { AnthropicVertex } from "@anthropic-ai/vertex-sdk"
 import { GoogleAuth } from "google-auth-library"
 
-import { VERTEX_1M_CONTEXT_MODEL_IDS } from "@roo-code/types"
+import { VERTEX_1M_CONTEXT_MODEL_IDS, vertexDefaultModelId } from "@roo-code/types"
 
 import { AnthropicVertexHandler } from "../anthropic-vertex"
 import { MAX_TIMEOUT_MS } from "../utils/abort-signal"
@@ -2520,5 +2520,79 @@ describe("VertexHandler", () => {
 				arguments: '"London"}',
 			})
 		})
+	})
+})
+
+describe("AnthropicVertexHandler model resolution", () => {
+	const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "user message" }]
+
+	const stubCreate = (handler: AnthropicVertexHandler, mockCreate: ReturnType<typeof vitest.fn>) => {
+		// The handler's client is private; reach it once here rather than casting at
+		// each call site. `messages.create` is replaced with a plain vitest mock.
+		const client = handler["client"] as unknown as { messages: { create: unknown } }
+		client.messages.create = mockCreate
+	}
+
+	it.each([
+		["createMessage", "claude-unknown-99"],
+		["createMessage", "toString"],
+		["completePrompt", "claude-unknown-99"],
+		["completePrompt", "toString"],
+	] as const)("rejects %s for unknown model %s", async (entry, apiModelId) => {
+		const handler = new AnthropicVertexHandler({
+			apiModelId,
+			vertexProjectId: "test-project",
+		})
+		const mockCreate = vitest.fn()
+		stubCreate(handler, mockCreate)
+
+		const result =
+			entry === "createMessage"
+				? collectStream(handler.createMessage("system prompt", messages))
+				: handler.completePrompt("test prompt")
+
+		await expect(result).rejects.toThrow(
+			`Anthropic Vertex: the selected model "${apiModelId}" is not in the model list`,
+		)
+
+		expect(mockCreate).not.toHaveBeenCalled()
+	})
+
+	it("resolves the provider default when no model was selected", async () => {
+		const handler = new AnthropicVertexHandler({ vertexProjectId: "test-project" })
+		const mockCreate = vitest.fn().mockImplementation(async () =>
+			asyncStreamFrom([
+				{
+					type: "message_start",
+					message: { usage: { input_tokens: 10, output_tokens: 5 } },
+				},
+			]),
+		)
+		stubCreate(handler, mockCreate)
+
+		await collectStream(handler.createMessage("system prompt", messages))
+
+		expect(mockCreate).toHaveBeenCalled()
+		expect(mockCreate.mock.calls[0][0]).toMatchObject({ model: vertexDefaultModelId })
+	})
+
+	it("sends a registered model ID unchanged", async () => {
+		const handler = new AnthropicVertexHandler({
+			apiModelId: "claude-3-5-sonnet-v2@20241022",
+			vertexProjectId: "test-project",
+		})
+		const mockCreate = vitest.fn().mockImplementation(async () =>
+			asyncStreamFrom([
+				{
+					type: "message_start",
+					message: { usage: { input_tokens: 10, output_tokens: 5 } },
+				},
+			]),
+		)
+		stubCreate(handler, mockCreate)
+
+		await collectStream(handler.createMessage("system prompt", messages))
+
+		expect(mockCreate.mock.calls[0][0]).toMatchObject({ model: "claude-3-5-sonnet-v2@20241022" })
 	})
 })

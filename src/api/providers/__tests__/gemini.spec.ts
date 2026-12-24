@@ -60,6 +60,38 @@ describe("GeminiHandler", () => {
 		} as any
 	})
 
+	it.each(["createMessage", "completePrompt"] as const)("rejects an unknown model in %s", async (entry) => {
+		const invalid = new GeminiHandler({ apiModelId: "toString", geminiApiKey: "test-key" })
+		invalid["client"] = handler["client"]
+		const result =
+			entry === "createMessage"
+				? collectStream(invalid.createMessage("System prompt", []))
+				: invalid.completePrompt("Test prompt")
+
+		await expect(result).rejects.toThrow('Gemini: the selected model "toString" is not in the model list')
+		expect(handler["client"].models.generateContentStream).not.toHaveBeenCalled()
+		expect(handler["client"].models.generateContent).not.toHaveBeenCalled()
+	})
+
+	it.each(["createMessage", "completePrompt"] as const)("sends an unlisted Gemini ID in %s", async (entry) => {
+		const model = "gemini-future-preview"
+		const custom = new GeminiHandler({ apiModelId: model, geminiApiKey: "test-key" })
+		custom["client"] = handler["client"]
+
+		const stream = vitest.spyOn(handler["client"].models, "generateContentStream")
+		const complete = vitest.spyOn(handler["client"].models, "generateContent")
+		stream.mockResolvedValue(asyncStreamFrom([]))
+		complete.mockResolvedValue(stubGenerateContentResponse("done"))
+
+		if (entry === "createMessage") {
+			await collectStream(custom.createMessage("System prompt", []))
+			expect(stream).toHaveBeenCalledWith(expect.objectContaining({ model }))
+		} else {
+			await expect(custom.completePrompt("Test prompt")).resolves.toBe("done")
+			expect(complete).toHaveBeenCalledWith(expect.objectContaining({ model }))
+		}
+	})
+
 	describe("constructor", () => {
 		it("should initialize with provided config", () => {
 			expect(handler["options"].geminiApiKey).toBe("test-key")

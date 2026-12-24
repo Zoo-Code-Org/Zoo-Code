@@ -36,6 +36,7 @@ import {
 	rejectOnAbort,
 	throwIfAborted,
 } from "./utils/abort-signal"
+import { assertModelResolved } from "./utils/model-resolution"
 
 export type OpenAiCodexModel = ReturnType<OpenAiCodexHandler["getModel"]>
 
@@ -242,6 +243,7 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
 		const model = this.getModel()
+		this.validateModelResolution()
 		yield* this.handleResponsesApiMessage(model, systemPrompt, messages, metadata, metadata?.abortSignal)
 	}
 
@@ -1387,10 +1389,21 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 		}
 	}
 
+	/**
+	 * Stops the request when an explicitly selected model ID is not in the
+	 * Codex model list. A missing selection still resolves the default model.
+	 */
+	private validateModelResolution(): void {
+		assertModelResolved(this.providerName, this.options.apiModelId, openAiCodexModels)
+	}
+
 	override getModel() {
 		const modelId = this.options.apiModelId
 
-		const id = modelId && modelId in openAiCodexModels ? (modelId as OpenAiCodexModelId) : openAiCodexDefaultModelId
+		const id =
+			modelId && Object.hasOwn(openAiCodexModels, modelId)
+				? (modelId as OpenAiCodexModelId)
+				: openAiCodexDefaultModelId
 
 		const info: ModelInfo = openAiCodexModels[id]
 
@@ -1434,6 +1447,7 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 	 * from having to be duplicated here.
 	 */
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
+		this.validateModelResolution()
 		// Fast-fail if the caller's stop signal already fired before we started: a cancelled
 		// request must not spend the OAuth setup (token and account fetch) or an SDK request on
 		// a completion that is already gone.

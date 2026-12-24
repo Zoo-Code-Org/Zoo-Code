@@ -1007,3 +1007,62 @@ describe("MiniMaxHandler", () => {
 		})
 	})
 })
+
+describe("MiniMaxHandler model resolution", () => {
+	const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content: "user message" }]
+
+	// The SDK mock shares one `messages.create` mock across all client instances.
+	const sharedCreateMock = () => {
+		const instance = (Anthropic as unknown as () => { messages: { create: unknown } })()
+		return instance.messages.create as ReturnType<typeof vitest.fn>
+	}
+
+	beforeEach(() => {
+		clearAllMocks()
+	})
+
+	it.each([
+		["createMessage", "MiniMax-Unknown-99"],
+		["createMessage", "toString"],
+		["completePrompt", "MiniMax-Unknown-99"],
+		["completePrompt", "toString"],
+	] as const)("rejects %s for unknown model %s", async (entry, apiModelId) => {
+		const handler = new MiniMaxHandler({ apiModelId, minimaxApiKey: "test-api-key" })
+		const mockCreate = sharedCreateMock()
+
+		const result =
+			entry === "createMessage"
+				? collectStream(handler.createMessage("system prompt", messages))
+				: handler.completePrompt("test prompt")
+
+		await expect(result).rejects.toThrow(`MiniMax: the selected model "${apiModelId}" is not in the model list`)
+
+		expect(mockCreate).not.toHaveBeenCalled()
+	})
+
+	it("resolves the provider default when no model was selected", async () => {
+		const handler = new MiniMaxHandler({ minimaxApiKey: "test-api-key" })
+		const mockCreate = sharedCreateMock()
+		mockCreate.mockResolvedValueOnce({
+			content: [{ type: "text", text: "response" }],
+		})
+
+		const result = await handler.completePrompt("test prompt")
+
+		expect(result).toBe("response")
+		expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: minimaxDefaultModelId }), undefined)
+	})
+
+	it("sends a registered model ID unchanged", async () => {
+		const handler = new MiniMaxHandler({ apiModelId: "MiniMax-M2", minimaxApiKey: "test-api-key" })
+		const mockCreate = sharedCreateMock()
+		mockCreate.mockResolvedValueOnce({
+			content: [{ type: "text", text: "response" }],
+		})
+
+		const result = await handler.completePrompt("test prompt")
+
+		expect(result).toBe("response")
+		expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: "MiniMax-M2" }), undefined)
+	})
+})
