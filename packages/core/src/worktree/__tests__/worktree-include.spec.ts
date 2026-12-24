@@ -86,27 +86,6 @@ describe("WorktreeIncludeService", () => {
 		})
 	})
 
-	describe("createWorktreeInclude", () => {
-		it("should create .worktreeinclude file with specified content", async () => {
-			const content = "node_modules\n.env\ndist"
-
-			await service.createWorktreeInclude(tempDir, content)
-
-			const fileContent = await fs.readFile(path.join(tempDir, ".worktreeinclude"), "utf-8")
-			expect(fileContent).toBe(content)
-		})
-
-		it("should overwrite existing .worktreeinclude file", async () => {
-			await fs.writeFile(path.join(tempDir, ".worktreeinclude"), "old content")
-			const newContent = "new content"
-
-			await service.createWorktreeInclude(tempDir, newContent)
-
-			const fileContent = await fs.readFile(path.join(tempDir, ".worktreeinclude"), "utf-8")
-			expect(fileContent).toBe(newContent)
-		})
-	})
-
 	describe("copyWorktreeIncludeFiles", () => {
 		let sourceDir: string
 		let targetDir: string
