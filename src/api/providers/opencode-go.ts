@@ -261,7 +261,14 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 			...convertedMessages,
 		]
 
-		const body: OpenAI.Chat.ChatCompletionCreateParams = {
+		const binaryThinking =
+			info.supportsReasoningBinary && !info.supportsReasoningEffort
+				? ({ type: this.options.enableReasoningEffort === true ? "enabled" : "disabled" } as const)
+				: undefined
+
+		const body: OpenAI.Chat.ChatCompletionCreateParams & {
+			thinking?: { type: "enabled" | "disabled" }
+		} = {
 			model: modelId,
 			messages: openAiMessages,
 			temperature: this.supportsTemperature(modelId) ? temperature : undefined,
@@ -275,6 +282,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 			...(reasoningEffort && {
 				reasoning_effort: reasoningEffort as OpenAI.Chat.ChatCompletionCreateParams["reasoning_effort"],
 			}),
+			...(binaryThinking && { thinking: binaryThinking }),
 		}
 
 		const completion = await this.client.chat.completions.create(body, {
