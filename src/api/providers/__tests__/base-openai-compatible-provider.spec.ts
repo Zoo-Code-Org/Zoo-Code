@@ -79,7 +79,8 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "partial" } })
 			if (terminated) {
 				await expect(stream.next()).rejects.toMatchObject({
-					message: expect.stringContaining("socket closed; code: ECONNRESET"),
+					message:
+						"TestProvider completion error: terminated (response stream ended unexpectedly; code: ECONNRESET)",
 					cause: error,
 				})
 			} else {
