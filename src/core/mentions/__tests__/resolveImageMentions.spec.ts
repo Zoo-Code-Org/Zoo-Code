@@ -261,7 +261,7 @@ describe("resolveImageMentions", () => {
 	})
 
 	it.each(["policy load", "image validation", "image read"])(
-		"does not attach an image denied during $wait",
+		"does not attach an image denied during %s",
 		async (wait) => {
 			const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-adopted-race-"))
 			let release: (() => void) | undefined
@@ -313,6 +313,30 @@ describe("resolveImageMentions", () => {
 			}
 		},
 	)
+
+	it("continues to a later allowed image after the first image is denied during its read", async () => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-adopted-next-"))
+		let denyFirst = false
+		const adoptedPolicy = {
+			validateAccess: vi.fn((relativePath: string) => relativePath !== "first.png" || !denyFirst),
+		}
+		mockReadImageAsDataUrl.mockImplementation(async (filePath) => {
+			if (path.basename(filePath) === "first.png") {
+				denyFirst = true
+			}
+			return {
+				dataUrl: `data:image/png;base64,${Buffer.from(path.basename(filePath)).toString("base64")}`,
+				buffer: Buffer.from("photo"),
+			}
+		})
+		try {
+			const result = await resolveImageMentions({ text: "See @/first.png and @/second.png", cwd, adoptedPolicy })
+			expect(result.images).toEqual([`data:image/png;base64,${Buffer.from("second.png").toString("base64")}`])
+			expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(2)
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
+	})
 
 	it.skipIf(process.platform === "win32").each([
 		{ source: "dangling policy link", content: undefined, linkTarget: undefined, shouldRead: false },
