@@ -29,6 +29,16 @@ describe("mergeReadToolResults", () => {
 		expect(mergeReadToolResults([ask])).toEqual([ask])
 	})
 
+	it("marks an empty search result as completed", () => {
+		const rows = mergeReadToolResults([
+			toolMessage("ask", "searchFiles", "src", ""),
+			toolMessage("say", "searchFiles", "src", ""),
+		])
+		expect(rows).toHaveLength(1)
+		expect(rows[0]).toMatchObject({ type: "say", say: "tool", isAnswered: true })
+		expect(JSON.parse(rows[0].text ?? "").content).toBe("")
+	})
+
 	it("keeps a result when the requested path differs", () => {
 		const rows = mergeReadToolResults([
 			toolMessage("ask", "listFilesRecursive", "one"),
