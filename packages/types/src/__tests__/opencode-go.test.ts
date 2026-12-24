@@ -50,6 +50,8 @@ describe("opencode-go registry", () => {
 		"grok-4.6",
 		"muse-spark-1.3-contributor",
 		"muse-spark-1.2-contributor",
+		"subq-savant-1.4",
+		"subq-savant-1.5",
 	]
 
 	describe("isOpencodeGoAnthropicFormatModel", () => {
@@ -241,6 +243,31 @@ describe("opencode-go registry", () => {
 				},
 			})
 		})
+
+		it.each(["subq-savant-1.4", "subq-savant-1.5"] as const)(
+			"curates %s with its 4M context, flat rates, and opt-out temperature",
+			(id) => {
+				expect(getOpencodeGoModelInfo(id)).toMatchObject({
+					maxTokens: 4_194_304,
+					contextWindow: 4_194_304,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsMaxTokens: true,
+					supportsTemperature: false,
+					supportsReasoningEffort: ["low", "high", "max"],
+					reasoningEffort: "high",
+					inputPrice: 0.1,
+					outputPrice: 0.5,
+					cacheReadsPrice: 0.01,
+				})
+				// The gateway reports temperature: false, so no temperature is
+				// ever sent for the Savant models.
+				expect(opencodeGoResponsesSupportsTemperature(id, undefined)).toBe(false)
+				for (const effort of ["low", "high", "max"] as const) {
+					expect(opencodeGoResponsesSupportsTemperature(id, effort)).toBe(false)
+				}
+			},
+		)
 
 		it("is disjoint from the Anthropic-format set", () => {
 			for (const id of OPENCODE_GO_RESPONSES_FORMAT_MODELS) {

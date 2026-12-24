@@ -109,6 +109,67 @@ export const openAiNativeModels = {
 		],
 		description: "GPT-6.2 Astra for complex software engineering and professional work",
 	},
+	// https://developers.openai.com/api/docs/models/gpt-6-cyber
+	"gpt-6-cyber": {
+		maxTokens: 128_000,
+		contextWindow: 1_050_000, // 1.05M context window; maximum input is 922,000 tokens
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		supportsPromptCache: true,
+		// GPT-6 Cyber is purpose-trained for authorized security work and is
+		// available to API organizations with Daybreak Red access. It supports
+		// reasoning tokens, but OpenAI does not document a configurable
+		// reasoning-effort control or verbosity/temperature parameters for it,
+		// so none are declared here.
+		inputPrice: 20.0,
+		outputPrice: 100.0,
+		cacheWritesPrice: 25, // $25 per million tokens (30-minute cache writes)
+		cacheWritesPrice12h: 50, // $50 per million tokens (2.5x input price, 12h cache writes)
+		cacheReadsPrice: 2.0,
+		// Long-context pricing for requests above 272K input tokens.
+		longContextPricing: {
+			thresholdTokens: 272_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 1.5,
+			cacheWritesPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+			appliesToServiceTiers: ["default"],
+		},
+		description:
+			"GPT-6 Cyber: OpenAI's cybersecurity model for authorized vulnerability investigation, reproduction, and fix verification. Requires Daybreak Red access.",
+	},
+	// https://developers.openai.com/api/docs/models/gpt-6.2-cyber
+	"gpt-6.2-cyber": {
+		maxTokens: 128_000,
+		contextWindow: 1_050_000, // 1.05M context window; maximum input is 922,000 tokens
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		// The official model page lists text-only input, unlike GPT-6 Cyber.
+		supportsImages: false,
+		supportsPromptCache: true,
+		// GPT-6.2 Cyber is a reasoning model for authorized security research.
+		// It requires Daybreak Red access and approval, and it is served
+		// through the Responses API only. OpenAI does not document a
+		// configurable reasoning-effort control or verbosity/temperature
+		// parameters for it, so none are declared here.
+		inputPrice: 40.0,
+		outputPrice: 200.0,
+		cacheWritesPrice: 50, // $50 per million tokens (30-minute cache writes)
+		cacheWritesPrice12h: 100, // $100 per million tokens (2.5x input price, 12h cache writes)
+		cacheReadsPrice: 2.0,
+		// Long-context pricing for requests above 272K input tokens.
+		longContextPricing: {
+			thresholdTokens: 272_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 1.5,
+			cacheWritesPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+			appliesToServiceTiers: ["default"],
+		},
+		description:
+			"GPT-6.2 Cyber: OpenAI's cybersecurity model for authorized vulnerability investigation and patch verification in code and binaries. Requires Daybreak Red access and approval.",
+	},
 	// https://developers.openai.com/api/docs/models/gpt-6.1-terra
 	"gpt-6.1-terra": {
 		maxTokens: 128000,

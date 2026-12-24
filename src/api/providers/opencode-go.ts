@@ -81,8 +81,9 @@ type OpencodeGoFormat = "anthropic" | "openai" | "responses"
  *     qwen3.7-max, qwen3.7-plus, qwen3.6-plus) and MiniMax (minimax-m3,
  *     minimax-m2.7, minimax-m2.5) models.
  *   - OpenAI Responses (`/v1/responses`) — used by the models in
- *     `OPENCODE_GO_RESPONSES_FORMAT_MODELS` (GPT Luna, Grok, and Muse Spark),
- *     whose chat-completions adapters are not supported by the Go gateway.
+ *     `OPENCODE_GO_RESPONSES_FORMAT_MODELS` (GPT Luna, Grok, Muse Spark, and
+ *     SubQ Savant), whose chat-completions adapters are not supported by the
+ *     Go gateway.
  *
  * Sending an Anthropic-format model to the chat completions endpoint is
  * rejected with `401 Model <id> is not supported for format oa-compat`, so this

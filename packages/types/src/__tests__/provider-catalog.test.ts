@@ -1,3 +1,4 @@
+import { friendliModels } from "../providers/friendli.js"
 import { xaiModels } from "../providers/xai.js"
 import { getZAiModels } from "../providers/zai.js"
 
@@ -101,5 +102,19 @@ describe("provider catalog contracts", () => {
 			cacheWritesPrice: 0,
 			cacheReadsPrice: 0.2,
 		})
+	})
+
+	it("registers the newly listed Friendli Gemma 4 entry with its catalog rates", () => {
+		// https://friendli.ai/api/public/model-apis · https://deepmind.google/models/gemma/
+		expect(friendliModels["google/gemma-4-31B-it"]).toMatchObject({
+			contextWindow: 262_144,
+			supportsImages: true,
+			supportsPromptCache: false,
+			inputPrice: 0.14,
+			outputPrice: 0.4,
+		})
+		// The catalog documents no cached-input price and no output-token cap.
+		expect("maxTokens" in friendliModels["google/gemma-4-31B-it"]).toBe(false)
+		expect("cacheReadsPrice" in friendliModels["google/gemma-4-31B-it"]).toBe(false)
 	})
 })
