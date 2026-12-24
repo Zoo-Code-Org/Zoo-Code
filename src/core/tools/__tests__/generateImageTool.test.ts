@@ -105,6 +105,9 @@ describe("generateImageTool", () => {
 				trackFileContext: vi.fn(),
 			},
 			didEditFile: false,
+			abort: false,
+			abandoned: false,
+			cancellationGeneration: 0,
 		}
 
 		mockAskApproval = vi.fn().mockResolvedValue(true)
@@ -462,6 +465,43 @@ describe("generateImageTool", () => {
 				"generating image",
 				expect.objectContaining({ message: expect.stringContaining("changed") }),
 			)
+			expect(mockCline.didToolFailInCurrentTurn).toBe(true)
+		})
+
+		it("does not upload if the task is cancelled during the approved read", async () => {
+			const input = path.resolve(mockCline.cwd, "reference.png")
+			vi.mocked(fs.realpath).mockResolvedValue(input)
+			vi.mocked(pathUtils.isRealPathOutsideWorkspace).mockResolvedValue(false)
+			const generateImage = vi.fn<OpenRouterHandler["generateImage"]>()
+			vi.mocked(OpenRouterHandler).mockImplementation(function (this: OpenRouterHandler) {
+				this.generateImage = generateImage
+				return this
+			})
+			let finishRead!: (bytes: Buffer) => void
+			const pendingRead = new Promise<Buffer>((resolve) => {
+				finishRead = resolve
+			})
+			inputImageHandle.readFile.mockReturnValue(pendingRead)
+
+			const execution = generateImageTool.execute(
+				{ prompt: "Resize", path: "result.png", image: "reference.png" },
+				mockCline as Task,
+				{
+					askApproval: mockAskApproval,
+					handleError: mockHandleError,
+					pushToolResult: mockPushToolResult,
+					toolCallId: "test-tool-call-id",
+				},
+			)
+			await vi.waitFor(() => expect(inputImageHandle.readFile).toHaveBeenCalledOnce())
+			mockCline.abort = true
+			mockCline.cancellationGeneration++
+			finishRead(Buffer.from("fake-image-data"))
+			await execution
+
+			expect(inputImageHandle.close).toHaveBeenCalledOnce()
+			expect(generateImage).not.toHaveBeenCalled()
+			expect(mockHandleError).not.toHaveBeenCalled()
 		})
 
 		it.each(["ignored resolved path", "changed path after approval"] as const)(
@@ -540,6 +580,7 @@ describe("generateImageTool", () => {
 				"resolving input image",
 				expect.objectContaining({ message: expect.stringContaining("regular file") }),
 			)
+			expect(mockCline.didToolFailInCurrentTurn).toBe(true)
 		})
 
 		it.each(["opened file during read", "path before upload"] as const)(

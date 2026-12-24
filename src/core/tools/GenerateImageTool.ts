@@ -125,6 +125,7 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 				}
 				inputMimeType = imageExtension === "jpg" ? "jpeg" : imageExtension
 			} catch (error) {
+				task.didToolFailInCurrentTurn = true
 				await handleError("resolving input image", error as Error)
 				return
 			}
@@ -201,6 +202,7 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 				return
 			}
 
+			const cancellationGeneration = task.cancellationGeneration
 			let inputImageData: string | undefined
 			if (inputTarget && inputVersion) {
 				// Refuse a target that changed while approval was pending.
@@ -227,6 +229,9 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 					await handle.close()
 				}
 				inputImageData = `data:image/${inputMimeType};base64,${imageBuffer.toString("base64")}`
+			}
+			if (task.abort || task.abandoned || task.cancellationGeneration !== cancellationGeneration) {
+				return
 			}
 
 			const openRouterHandler = new OpenRouterHandler({})
@@ -293,6 +298,7 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 			await task.say("image", JSON.stringify({ imageUri, imagePath: fullImagePath }))
 			pushToolResult(formatResponse.toolResult(getReadablePath(task.cwd, finalPath)))
 		} catch (error) {
+			task.didToolFailInCurrentTurn = true
 			await handleError("generating image", error as Error)
 		}
 	}
