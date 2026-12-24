@@ -560,12 +560,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[lastAction, currentTaskId, resetPrompt],
 	)
 
-	const handleChatReset = useCallback(() => {
-		setInputValue("")
-		setSelectedImages([])
-		segmentsRef.current = null
-		dismissPrompt()
-	}, [dismissPrompt])
+	const handleChatReset = useCallback(
+		(running: boolean) => {
+			setInputValue("")
+			setSelectedImages([])
+			segmentsRef.current = null
+			dismissPrompt(running)
+		},
+		[dismissPrompt],
+	)
 
 	/**
 	 * Sends the chat box as one message and clears it. The only place that reads the segments for a send,
@@ -667,7 +670,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					})
 				}
 
-				handleChatReset()
+				handleChatReset(true)
 			}
 		},
 	)
@@ -853,7 +856,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "invoke":
 					switch (message.invoke!) {
 						case "newChat":
-							handleChatReset()
+							handleChatReset(messagesRef.current.length > 0)
 							break
 						case "sendMessage":
 							handleSendMessage(

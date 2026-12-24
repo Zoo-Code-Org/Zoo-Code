@@ -932,6 +932,15 @@ describe("ChatView - Focus Grabbing Tests", () => {
 		}
 	})
 
+	it("allows another send after task creation fails in an empty chat", async () => {
+		const { getByRole } = renderChatView()
+		await dispatchExtensionMessage({ type: "state", state: makeExtensionState({ clineMessages: [] }) })
+		await dispatchExtensionMessage({ type: "invoke", invoke: "sendMessage", text: "first" })
+		expect(getByRole("textbox")).toHaveAttribute("data-sending-disabled", "true")
+		await dispatchExtensionMessage({ type: "invoke", invoke: "newChat" })
+		expect(getByRole("textbox")).toHaveAttribute("data-sending-disabled", "false")
+	})
+
 	it.each([false, true])("only refocuses re-enabled input when this document has focus=%s", async (hasFocus) => {
 		vi.mocked(document.hasFocus).mockReturnValue(hasFocus)
 		vi.useFakeTimers()
