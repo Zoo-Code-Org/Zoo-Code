@@ -276,6 +276,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const lastMessage = messages.at(-1)
 	// A usage update or a background message must not reopen an answered prompt.
+	// Task.say("error") ends the pending ask. The task can still retry or request recovery.
 	const lastAction = useMemo(
 		() =>
 			messages.findLast(
@@ -284,6 +285,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					message.say === "api_req_started" ||
 					message.say === "api_req_finished" ||
 					(message.say === "completion_result" && !message.partial) ||
+					(message.say === "error" && !message.partial) ||
+					message.say === "api_req_retried" ||
 					message.say === "api_req_retry_delayed" ||
 					message.say === "api_req_rate_limit_wait" ||
 					(message.say === "command_output" && !message.partial),

@@ -258,6 +258,45 @@ describe("ChatView approval button behavior", () => {
 		expect(stopButton()).toBeNull()
 	})
 
+	it("keeps Stop visible after a model error until the user must decide whether to retry", async () => {
+		renderChatView()
+		const [task] = commandAsk()
+		const error = { type: "say", say: "error", ts: 3, text: "MODEL_NO_ASSISTANT_MESSAGES" } as const
+		const history = [task, request, error]
+		await act(async () => hydrateState(history, "task-1"))
+		expect(stopButton()).toBeInTheDocument()
+
+		const retry = { type: "ask", ask: "api_req_failed", ts: 4 } as const
+		await act(async () => hydrateState([...history, retry], "task-1"))
+		expect(stopButton()).toBeNull()
+		expect(screen.getByText("chat:retry.title")).toBeEnabled()
+
+		await act(async () =>
+			hydrateState([...history, retry, { type: "say", say: "api_req_retried", ts: 5 }], "task-1"),
+		)
+		expect(screen.queryByText("chat:retry.title")).toBeNull()
+		expect(stopButton()).toBeInTheDocument()
+	})
+
+	it("clears command controls when an error ends the prompt and shows Stop until recovery", async () => {
+		renderChatView()
+		const [task, prompt] = askMessages("command_output")
+		const history = [task, request, { ...prompt, ts: 3 }]
+		await act(async () => hydrateState(history, "task-1"))
+		expect(screen.getByText("chat:proceedWhileRunning.title")).toBeEnabled()
+		expect(stopButton()).toBeNull()
+
+		const error = { type: "say", say: "error", ts: 4, text: "Command timed out" } as const
+		await act(async () => hydrateState([...history, error], "task-1"))
+		expect(screen.queryByText("chat:proceedWhileRunning.title")).toBeNull()
+		expect(screen.queryByText("chat:killCommand.title")).toBeNull()
+		expect(stopButton()).toBeInTheDocument()
+
+		await act(async () => hydrateState([...history, error, { type: "ask", ask: "resume_task", ts: 5 }], "task-1"))
+		expect(screen.getByText(RESUME_BUTTON_LABEL)).toBeEnabled()
+		expect(stopButton()).toBeNull()
+	})
+
 	it("keeps a prompt open when a checkpoint arrives and clears it on resolution", async () => {
 		renderChatView()
 		const [task, prompt] = commandAsk()
