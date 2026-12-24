@@ -1,4 +1,5 @@
 import * as path from "path"
+import type { ApiMessage } from "../task-persistence"
 import { Task } from "../task/Task"
 import { cleanupAfterTruncation } from "../condense"
 import { OutputInterceptor } from "../../integrations/terminal/OutputInterceptor"
@@ -9,6 +10,12 @@ export interface RewindOptions {
 	includeTargetMessage?: boolean
 	/** Skip cleanup for special cases (default: false) */
 	skipCleanup?: boolean
+	/** API history boundary when the UI target is resolved by ID/index. */
+	apiCutoffTs?: number
+	/** Stable identity of the UI turn at the API cutoff, if available. */
+	apiCutoffMessageId?: string
+	/** Result of the cutoff check completed before restoring a checkpoint. */
+	validatedApiCutoff?: { index: number | undefined }
 }
 
 interface ContextEventIds {
@@ -66,7 +73,7 @@ export class MessageManager {
 	 * @param options - Rewind options
 	 */
 	async rewindToIndex(toIndex: number, options: RewindOptions = {}): Promise<void> {
-		const cutoffTs = this.task.clineMessages[toIndex]?.ts ?? Date.now()
+		const cutoffTs = options.apiCutoffTs ?? this.task.clineMessages[toIndex]?.ts ?? Date.now()
 		await this.performRewind(toIndex, cutoffTs, options)
 	}
 
@@ -74,16 +81,141 @@ export class MessageManager {
 	 * Internal method that performs the actual rewind operation.
 	 */
 	private async performRewind(toIndex: number, cutoffTs: number, options: RewindOptions): Promise<void> {
-		const { skipCleanup = false } = options
+		const { skipCleanup = false, apiCutoffMessageId, validatedApiCutoff } = options
+		const apiCutoffIndex = validatedApiCutoff
+			? validatedApiCutoff.index
+			: apiCutoffMessageId === undefined
+				? undefined
+				: this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
 
-		// Step 1: Collect context event IDs from messages being removed
 		const removedIds = this.collectRemovedContextEventIds(toIndex)
-
-		// Step 2: Truncate clineMessages
 		await this.truncateClineMessages(toIndex)
+		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
+	}
 
-		// Step 3: Truncate and clean API history (combined with cleanup for efficiency)
-		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup)
+	/** Resolve before applying the workspace checkpoint or deleting either history. */
+	resolveApiCutoffIndex(messageId: string, cutoffTs: number): number | undefined {
+		const history = this.task.apiConversationHistory
+		const exact = history.findIndex(
+			(message) => message.messageId === messageId && !message.isSummary && !message.isTruncationMarker,
+		)
+		if (exact !== -1) return exact
+
+		const ui = this.task.clineMessages
+		const targetIndex = ui.findIndex((message) => message.messageId === messageId)
+		const target = ui[targetIndex]
+		if (target?.type !== "say" || (target.say !== "user_feedback" && !(targetIndex === 0 && target.say === "text")))
+			return undefined
+
+		// UI and API turns are written separately, so the API timestamp may be later.
+		// Legacy history also has user-role tool results that have no matching UI prompt.
+		const nextPrompt = ui.find(
+			(message, index) => index > targetIndex && message.say === "user_feedback" && message.ts > cutoffTs,
+		)
+		let precedingIndex = targetIndex - 1
+		while (precedingIndex > 0 && ui[precedingIndex].say !== "user_feedback") precedingIndex--
+		const preceding = ui[precedingIndex]
+		const precedingPrompt =
+			preceding?.say === "user_feedback" || (precedingIndex === 0 && preceding?.say === "text")
+				? preceding
+				: undefined
+		const text = target.text?.trim()
+		const precedingText = precedingPrompt?.text?.trim()
+		const precedingSavedSeparately =
+			text !== undefined &&
+			text === precedingText &&
+			precedingPrompt !== undefined &&
+			history.some(
+				(message) =>
+					message.role === "user" &&
+					!message.isSummary &&
+					!message.isTruncationMarker &&
+					message.ts !== undefined &&
+					message.ts >= precedingPrompt.ts &&
+					message.ts < cutoffTs &&
+					this.countUserPrompts(message, text) === 1,
+			)
+		let candidatesAtCutoff = 0
+		let hasCandidates = false
+		let overlapsPrecedingPrompt = false
+		let targetSharesApiTurn = false
+		const matchingText: number[] = []
+		for (const [index, message] of history.entries()) {
+			if (
+				message.role !== "user" ||
+				message.isSummary ||
+				message.isTruncationMarker ||
+				message.ts === undefined ||
+				message.ts < cutoffTs ||
+				(nextPrompt && message.ts > nextPrompt.ts)
+			)
+				continue
+			hasCandidates = true
+			if (message.ts === cutoffTs) candidatesAtCutoff++
+			const targetCount = text ? this.countUserPrompts(message, text) : 0
+			const containsPrecedingPrompt =
+				precedingText === text
+					? targetCount > (precedingSavedSeparately ? 1 : 0)
+					: !!precedingText && this.countUserPrompts(message, precedingText) > 0
+			if (containsPrecedingPrompt) overlapsPrecedingPrompt = true
+			if (targetCount > 0) {
+				matchingText.push(index)
+				if (containsPrecedingPrompt) targetSharesApiTurn = true
+			}
+		}
+		if (matchingText.length === 1 && !targetSharesApiTurn) return matchingText[0]
+
+		// Ambiguous legacy data cannot safely decide which turn the user selected.
+		// Abort before restoring files or changing the two persisted histories.
+
+		if (
+			matchingText.length > 1 ||
+			(hasCandidates && precedingPrompt?.ts === cutoffTs) ||
+			candidatesAtCutoff > 1 ||
+			overlapsPrecedingPrompt
+		) {
+			throw new Error(
+				"Cannot identify the selected prompt in the saved API history. No files or messages were changed.",
+			)
+		}
+		return undefined
+	}
+
+	private countUserPrompts(message: ApiMessage, text: string): number {
+		const wrapped = `<user_message>\n${text}\n</user_message>`
+		const matches = (value: string) => value.trim() === text || value.trim() === wrapped
+		if (typeof message.content === "string") return Number(matches(message.content))
+		return message.content.reduce((count, block) => {
+			if (block.type === "text") return count + Number(matches(block.text))
+			if (block.type !== "tool_result") return count
+			const matchesFeedback = (value: string) => {
+				const trimmed = value.trim()
+				if (trimmed === wrapped || trimmed.endsWith(`\n${wrapped}`)) return true
+				if (!trimmed.startsWith("{")) return false
+				try {
+					// Producers serialize an envelope on one line, optionally followed by tool output.
+					const [envelope] = trimmed.split(/\r?\n/, 1)
+					const result: unknown = JSON.parse(envelope)
+					return (
+						typeof result === "object" &&
+						result !== null &&
+						"status" in result &&
+						(result.status === "approved" || result.status === "denied") &&
+						"feedback" in result &&
+						typeof result.feedback === "string" &&
+						matches(result.feedback)
+					)
+				} catch {
+					return false
+				}
+			}
+			return (
+				count +
+				(typeof block.content === "string"
+					? Number(matchesFeedback(block.content))
+					: (block.content?.filter((item) => item.type === "text" && matchesFeedback(item.text)).length ?? 0))
+			)
+		}, 0)
 	}
 
 	/**
@@ -147,9 +279,10 @@ export class MessageManager {
 		cutoffTs: number,
 		removedIds: ContextEventIds,
 		skipCleanup: boolean,
+		apiCutoffIndex?: number,
 	): Promise<void> {
 		const originalHistory = this.task.apiConversationHistory
-		let apiHistory = [...originalHistory]
+		let apiHistory = apiCutoffIndex === undefined ? [...originalHistory] : originalHistory.slice(0, apiCutoffIndex)
 
 		// Step 1: Determine the actual cutoff timestamp
 		// Check if there's an API message with an exact timestamp match
@@ -177,7 +310,9 @@ export class MessageManager {
 		}
 
 		// Step 2: Filter by the actual cutoff timestamp
-		apiHistory = apiHistory.filter((m) => !m.ts || m.ts < actualCutoff)
+		if (apiCutoffIndex === undefined) {
+			apiHistory = apiHistory.filter((m) => !m.ts || m.ts < actualCutoff)
+		}
 
 		// Step 3: Remove Summaries whose condense_context was removed
 		if (removedIds.condenseIds.size > 0) {

@@ -237,6 +237,108 @@ describe("Checkpoint functionality", () => {
 			expect(mockProvider.cancelTask).toHaveBeenCalled()
 		})
 
+		it("restores the selected message when two UI messages share a timestamp", async () => {
+			mockTask.clineMessages[1].ts = 3
+			mockTask.clineMessages[1].messageId = "earlier"
+			mockTask.clineMessages[2].messageId = "selected"
+
+			await checkpointRestore(mockTask, {
+				ts: 3,
+				messageId: "selected",
+				commitHash: RESTORE_HASH,
+				mode: "restore",
+				operation: "delete",
+			})
+
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledWith(mockTask.clineMessages.slice(0, 2))
+		})
+
+		it("uses the API cutoff established before the filesystem restore", async () => {
+			mockTask.clineMessages[2] = {
+				ts: 3,
+				type: "say",
+				say: "user_feedback",
+				messageId: "selected",
+				text: "Message 3",
+			}
+			const precedingApiAtSameTimestamp = { ts: 3, role: "user", content: "Earlier API turn" }
+			mockTask.apiConversationHistory.splice(2, 0, precedingApiAtSameTimestamp)
+			mockTask.apiConversationHistory[3] = { ...mockTask.apiConversationHistory[3], ts: 4, messageId: "selected" }
+			const retainedApi = mockTask.apiConversationHistory.slice(0, 3)
+			let finishRestore!: () => void
+			const restorePending = new Promise<void>((resolve) => {
+				finishRestore = resolve
+			})
+			mockCheckpointService.restoreCheckpoint.mockReturnValueOnce(restorePending)
+
+			const restoration = checkpointRestore(mockTask, {
+				ts: 3,
+				messageId: "selected",
+				commitHash: RESTORE_HASH,
+				mode: "restore",
+				operation: "delete",
+			})
+
+			await vi.waitFor(() => expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(RESTORE_HASH))
+			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+
+			mockTask.apiConversationHistory[3] = { ts: 4, role: "user", content: "Changed during restore" }
+			finishRestore()
+			await restoration
+
+			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledExactlyOnceWith(RESTORE_HASH)
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith(retainedApi)
+		})
+
+		it("does not restore files when a legacy API cutoff cannot be identified", async () => {
+			mockTask.clineMessages[1] = {
+				ts: 3,
+				type: "say",
+				say: "user_feedback",
+				text: "earlier prompt",
+			}
+			mockTask.clineMessages[2] = {
+				ts: 3,
+				type: "say",
+				say: "user_feedback",
+				text: "selected",
+				messageId: "selected",
+			}
+
+			await expect(
+				checkpointRestore(mockTask, {
+					ts: 3,
+					messageId: "selected",
+					commitHash: RESTORE_HASH,
+					mode: "restore",
+				}),
+			).rejects.toThrow("Cannot identify the selected prompt")
+			expect(mockCheckpointService.restoreCheckpoint).not.toHaveBeenCalled()
+			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+		})
+
+		it("retains the edited UI row but removes its API turn when selected by ID", async () => {
+			mockTask.clineMessages[1].ts = 3
+			mockTask.clineMessages[1].messageId = "earlier"
+			mockTask.clineMessages[2].messageId = "selected"
+
+			await checkpointRestore(mockTask, {
+				ts: 3,
+				messageId: "selected",
+				commitHash: RESTORE_HASH,
+				mode: "restore",
+				operation: "edit",
+			})
+
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledWith(mockTask.clineMessages.slice(0, 3))
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledWith([
+				{ ts: 1, role: "user", content: [{ type: "text", text: "Message 1" }] },
+				{ ts: 2, role: "assistant", content: [{ type: "text", text: "Message 2" }] },
+			])
+		})
+
 		it("should restore checkpoint for edit operation", async () => {
 			await checkpointRestore(mockTask, {
 				ts: 2,
