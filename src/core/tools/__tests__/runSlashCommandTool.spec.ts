@@ -161,6 +161,20 @@ Use skill workflow`,
 		expect(getCommandNames).not.toHaveBeenCalled()
 	})
 
+	it("does not use a skill when the selected command fails to load", async () => {
+		const provider = mockTask.providerRef.deref()
+		mockTask.providerRef.deref = vi.fn().mockReturnValue(provider)
+		vi.mocked(getCommand).mockRejectedValue(new Error("The selected slash command file cannot be read."))
+
+		await runSlashCommandTool.execute({ command: "setup" }, mockTask as Task, mockCallbacks)
+
+		expect(provider.getSkillsManager).not.toHaveBeenCalled()
+		expect(mockCallbacks.handleError).toHaveBeenCalledWith(
+			"running slash command",
+			expect.objectContaining({ message: expect.stringContaining("cannot be read") }),
+		)
+	})
+
 	it("should preserve command precedence over skill fallback", async () => {
 		const block: ToolUse<"run_slash_command"> = {
 			type: "tool_use" as const,

@@ -27,9 +27,34 @@ it("selects an empty project command for deletion and preserves a same-named glo
 
 		const selected = await getCommand(cwd, "shared")
 		expect(selected).toMatchObject({ source: "project", filePath: projectEntry, content: "" })
+		await expect(getCommand(cwd, "shared", async () => true)).resolves.toMatchObject({
+			source: "project",
+			content: "",
+		})
 		if (!selected) throw new Error("Expected the project command")
 		await fs.unlink(selected.filePath)
 		await expect(fs.readFile(globalEntry, "utf8")).resolves.toBe("Global content")
+	} finally {
+		await fs.rm(root, { recursive: true, force: true })
+	}
+})
+
+it("rejects an in-place command change while approval is pending", async () => {
+	const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "command-approval-")))
+	try {
+		const cwd = path.join(root, "workspace")
+		roots.global = path.join(root, "global", ".roo")
+		const projectEntry = path.join(cwd, ".roo", "commands", "shared.md")
+		await fs.mkdir(path.dirname(projectEntry), { recursive: true })
+		await fs.writeFile(projectEntry, "Original")
+
+		await expect(
+			getCommand(cwd, "shared", async () => {
+				await fs.writeFile(projectEntry, "Modified")
+				await fs.utimes(projectEntry, new Date(0), new Date(0))
+				return true
+			}),
+		).rejects.toThrow("changed during approval")
 	} finally {
 		await fs.rm(root, { recursive: true, force: true })
 	}

@@ -48,6 +48,18 @@ describe("Symlink command support", () => {
 	})
 
 	describe("getCommand with symlinks", () => {
+		it("does not select another source when the project command cannot be read", async () => {
+			mockFs.realpath = vi.fn().mockImplementation(async (filePath: string) => filePath)
+			mockFs.stat = vi.fn().mockResolvedValue({ isFile: () => true })
+			mockFs.readFile = vi.fn().mockRejectedValue(new Error("File is unreadable"))
+
+			await expect(getCommand("/test/cwd", "setup")).rejects.toThrow("cannot be read")
+			expect(mockFs.readFile).toHaveBeenCalledExactlyOnceWith(
+				path.join("/mock/project", ".roo", "commands", "setup.md"),
+				"utf-8",
+			)
+		})
+
 		it.each(["unchanged", "changed before read", "changed during read", "changed path after read"] as const)(
 			"binds an approved command to its %s file version",
 			async (stage) => {
@@ -136,7 +148,7 @@ description: Symlinked command
 			mockFs.stat = vi.fn().mockResolvedValue({ isFile: () => true })
 			mockFs.readFile = vi.fn().mockRejectedValueOnce(new Error("EACCES")).mockResolvedValue("Global content")
 
-			await expect(getCommand("/test/cwd", "shared")).resolves.toBeUndefined()
+			await expect(getCommand("/test/cwd", "shared")).rejects.toThrow("cannot be read")
 			expect(mockFs.readFile).toHaveBeenCalledTimes(1)
 		})
 	})

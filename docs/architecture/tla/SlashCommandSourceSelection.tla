@@ -2,11 +2,11 @@
 \* Source: getCommand selects a project entry before a global entry.
 \* Sink: slash-command open/delete uses the selected entry path.
 \* Failure: a project entry selects a same-named global entry.
-\* Invariants: present project entries never select global; empty files can
-\* be selected; absent project entries can use global.
+\* Invariants: present project entries never select global or skill; empty
+\* files can be selected; absent project entries can use global.
 \* Expectation: fallback on read failure or empty content violates a rule.
 \* Cost: safe 16 states pass; Fallback and EmptySkip faults fail at 13 and
-\* 16 states. Findings: #3028 Claude review, 0 covered, 2 added, 0 gaps.
+\* 16 states. Findings: #3028 Claude review, 0 covered, 3 added, 0 gaps.
 \* Limit: file existence and read outcome are oracles; filesystem identity
 \* and linked-root ignore policy are outside this model.
 CONSTANTS StopOnProjectEntry, EmptyLoads
@@ -19,13 +19,14 @@ Init == /\ present \in BOOLEAN
 Choose == /\ selected = "pending"
           /\ selected' = IF ~present THEN "global"
                          ELSE IF readable /\ (~empty \/ EmptyLoads) THEN "project"
-                         ELSE IF StopOnProjectEntry THEN "none" ELSE "global"
+                         ELSE IF StopOnProjectEntry THEN "error" ELSE "global"
           /\ UNCHANGED <<present, readable, empty>>
 Next == Choose
 Spec == Init /\ [][Next]_vars
 TypeOK == /\ present \in BOOLEAN /\ readable \in BOOLEAN /\ empty \in BOOLEAN
-          /\ selected \in {"pending", "project", "global", "none"}
+          /\ selected \in {"pending", "project", "global", "error"}
 NoWrongSource == (present /\ selected # "pending") => selected # "global"
+NoFailedFallback == (present /\ ~readable /\ selected # "pending") => selected = "error"
 EmptySelectable == (present /\ readable /\ empty /\ selected # "pending") => selected = "project"
 AbsentCanUseGlobal == (~present /\ selected # "pending") => selected = "global"
 ====
