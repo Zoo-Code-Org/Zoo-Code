@@ -1,0 +1,695 @@
+import * as vscode from "vscode"
+
+import {
+	chunkRemoteEvents,
+	currentStatusEventType,
+	generateZooRemoteInstanceId,
+	isZooRemoteControlEligible,
+	nextZooRemoteEventSeq,
+	partialFlushDecision,
+	projectClineMessageForRemote,
+	projectClineMessagesForSnapshot,
+	readTaskMode,
+	remoteMessageKey,
+	requeueRemoteEventsKeepingNewest,
+	resolveRemoteMessageAction,
+	setZooRemoteControlAvailable,
+	setZooRemoteControlConsentedTasks,
+	withoutEventsInSnapshot,
+	workspaceNicknameFromFsPath,
+	ZooRemoteControlClient,
+	ZooRemoteServerWait,
+	type ZooRemoteEvent,
+} from "@roo-code/core"
+import { providerIdentifiers, RooCodeEventName, type ClineMessage, type RooCodeAPI } from "@roo-code/types"
+
+import type { ClineProvider } from "../../core/webview/ClineProvider"
+import { getAllModes } from "../../shared/modes"
+import { Package } from "../../shared/package"
+import { getCachedZooCodeToken, getZooCodeBaseUrl, onZooCodeTokenChanged } from "../zoo-code-auth"
+
+const PRESENCE_INTERVAL_MS = 15_000
+const EVENT_FLUSH_INTERVAL_MS = 100
+const PARTIAL_EVENT_MIN_INTERVAL_MS = 75
+const EVENT_BATCH_MAX_CHARS = 1_500_000
+/** Events kept while uploads wait; when older ones are dropped, a new snapshot replaces them. */
+const MAX_PENDING_EVENTS = 1_000
+/** The server refuses a whole presence update when one field is over its limit. */
+const PRESENCE_LIMITS = { modes: 100, slug: 64, name: 120, description: 500 }
+
+export type ZooRemoteControlBridgeDeps = {
+	api: Pick<RooCodeAPI, "on" | "off">
+	provider: ClineProvider
+	context: vscode.ExtensionContext
+	log?: (message: string) => void
+	client?: ZooRemoteControlClient
+	now?: () => number
+}
+
+/** Publishes the shared task's messages and state to Zoo while the user is eligible. */
+export class ZooRemoteControlBridge implements vscode.Disposable {
+	private readonly api: ZooRemoteControlBridgeDeps["api"]
+	private readonly provider: ClineProvider
+	private readonly context: vscode.ExtensionContext
+	private readonly log: (message: string) => void
+	private readonly client: ZooRemoteControlClient
+	private readonly now: () => number
+	private readonly instanceId: string
+
+	private disposed = false
+	private active = false
+	private readonly serverWait: ZooRemoteServerWait
+	private lastPostedAvailability: boolean | undefined
+	private eventSeq = 0
+	/**
+	 * Tasks the user opted in, plus subtasks they spawn and tasks started from the dashboard.
+	 * Held in memory so each window keeps its own session and a reload ends it.
+	 */
+	private readonly consentedTaskIds = new Set<string>()
+	/** The session token the user opted in under. Consent never carries over to another account. */
+	private consentToken: string | undefined
+	/** The token the active session was started with; offline presence goes only to that account. */
+	private activeToken: string | undefined
+	/**
+	 * The message list the dashboard's copy was built from. A rewind, an edit, a reopened task and a
+	 * switch to another task all install a new list, which makes a snapshot due. Undefined when one is
+	 * due for the same list, because an upload failed or events were dropped.
+	 */
+	private mirroredMessages: ClineMessage[] | undefined
+	/** The copy of the task that list belonged to; reopening a task makes a new copy. */
+	private mirroredInstanceId: string | undefined
+	/** The task the last online presence named. */
+	private announcedTaskId: string | undefined
+	private pendingEvents: ZooRemoteEvent[] = []
+	/** Asks answered in this session. The IDE does not store the mark on every kind of ask, so snapshots add it. */
+	private readonly answeredAsks = new Set<string>()
+	private lastPartialFlushAt = 0
+	private pendingPartials = new Map<string, { taskId: string; action?: string; message: ClineMessage }>()
+	/** Bumped whenever sharing starts, ends or moves, so a late result of the earlier session changes nothing. */
+	private lifecycleEpoch = 0
+	/** Serializes eligibility sync so activate and deactivate cannot overlap. */
+	private syncChain: Promise<void> = Promise.resolve()
+	/** One upload at a time: a snapshot replaces the task's stored messages, so events must not overtake it. */
+	private flushInFlight = false
+	/** Counts session toggles, so a start the user has since undone is not reported as failed. */
+	private sessionToggles = 0
+
+	private presenceTimer: ReturnType<typeof setInterval> | undefined
+	private flushTimer: ReturnType<typeof setInterval> | undefined
+	private readonly disposables: vscode.Disposable[] = []
+
+	private readonly onMessage = (payload: { taskId: string; action?: string; message: ClineMessage }) => {
+		void this.handleMessageEvent(payload)
+	}
+
+	private taskEventHandler(type: ZooRemoteEvent["type"]) {
+		return (taskId: string) => {
+			this.enqueueEvent({ type, taskId, timestamp: this.now() })
+		}
+	}
+
+	private readonly onTaskActive = this.taskEventHandler("task_active")
+	private readonly onTaskInteractive = this.taskEventHandler("task_interactive")
+	private readonly onTaskIdle = this.taskEventHandler("task_idle")
+	private readonly onTaskResumable = this.taskEventHandler("task_resumable")
+	private readonly onTaskCompleted = this.taskEventHandler("task_completed")
+	private readonly onTaskAborted = this.taskEventHandler("task_aborted")
+
+	private readonly onModeSwitched = (taskId: string, mode: string) => {
+		this.enqueueEvent({ type: "mode_switched", taskId, mode, timestamp: this.now() })
+	}
+
+	/** Fires once the new mode is stored, unlike TaskModeSwitched, so presence reads the new one. */
+	private readonly onModeChanged = () => {
+		if (this.active) void this.publishPresence(true)
+	}
+
+	/** The dashboard learns an ask was answered here, whichever side answered it. */
+	private readonly onTaskAskResponded = (taskId: string) => {
+		const task = this.provider.getCurrentTask()
+		if (task?.taskId !== taskId) return
+		const ask = task.clineMessages.find((message) => message.type === "ask" && message.ts === task.lastMessageTs)
+		if (!ask) return
+		if (this.acceptsTaskContent(taskId)) this.answeredAsks.add(remoteMessageKey(taskId, ask))
+		this.enqueueMessageEvent({
+			taskId,
+			action: "updated",
+			message: { ...projectClineMessageForRemote(ask), isAnswered: true },
+		})
+	}
+
+	private readonly onSubtaskStarted = (parentTaskId: string, childTaskId: string) => {
+		if (!this.active || !this.consentedTaskIds.has(parentTaskId)) return
+		this.consentTask(childTaskId)
+		void this.flushEvents()
+	}
+
+	// applyEligibility republishes presence when the session stays eligible, and ends it otherwise.
+	private readonly onProviderProfileChanged = () => {
+		void this.syncActiveState()
+	}
+
+	constructor(deps: ZooRemoteControlBridgeDeps) {
+		this.api = deps.api
+		this.provider = deps.provider
+		this.context = deps.context
+		this.log = deps.log ?? (() => {})
+		this.now = deps.now ?? (() => Date.now())
+		this.serverWait = new ZooRemoteServerWait(this.now, this.log)
+		// sessionId is per window. A shared globalState id lets a second window ack the first window's commands.
+		// The suffix is new after an extension host restart, which keeps the sessionId but forgets which commands already ran.
+		this.instanceId = `${generateZooRemoteInstanceId(this.now(), vscode.env.sessionId)}-${Math.random().toString(36).slice(2, 10)}`
+		this.client =
+			deps.client ??
+			new ZooRemoteControlClient({
+				getBaseUrl: getZooCodeBaseUrl,
+				getSessionToken: getCachedZooCodeToken,
+				log: this.log,
+				// Only a build run from source may talk to a local website over plain HTTP.
+				allowLoopbackHttp: this.context.extensionMode === vscode.ExtensionMode.Development,
+			})
+
+		this.provider.on(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
+		this.provider.on(RooCodeEventName.ModeChanged, this.onModeChanged)
+
+		// The auth cache is updated before this runs; a raw secrets listener would read the old token.
+		this.disposables.push(onZooCodeTokenChanged(() => void this.syncActiveState()))
+
+		void this.syncActiveState()
+	}
+
+	/** Remote control follows the sidebar's tasks; an editor tab has its own provider and task. */
+	public followsProvider(provider: ClineProvider): boolean {
+		return provider === this.provider
+	}
+
+	/** Whether the user has an active remote session in this window. */
+	public isSessionActive(): boolean {
+		return this.consentedTaskIds.size > 0
+	}
+
+	/**
+	 * Start or end remote session (does not cancel the task). The session covers the current task only.
+	 * Rejects when the server refuses the start, so the caller does not report a session that is not running.
+	 */
+	public async setSessionActive(active: boolean, taskId?: string): Promise<void> {
+		const toggle = ++this.sessionToggles
+		try {
+			if (active) {
+				// Another panel can ask while this one shows a different task; share only the task that asked.
+				if (!taskId || this.provider.getCurrentTask()?.taskId !== taskId) {
+					throw new Error("remote session requires the task that asked for it to be current")
+				}
+				this.lifecycleEpoch += 1
+				this.consentedTaskIds.clear()
+				this.consentTask(taskId)
+				this.consentToken = getCachedZooCodeToken() || undefined
+				this.dropContentOfUnconsentedTasks()
+				this.mirroredMessages = undefined
+			} else {
+				this.clearConsent()
+				// Teardown can wait for a slow request; the chat shows at once that nothing is shared any more.
+				void this.refreshChat()
+			}
+			await this.syncActiveState()
+			if (active && !this.active && toggle === this.sessionToggles) {
+				this.clearConsent()
+				throw new Error("the remote session could not start for this account and provider")
+			}
+		} finally {
+			await this.refreshChat()
+		}
+	}
+
+	/** Shows the current state in the chat. A failed refresh must not change the result of the action before it. */
+	private async refreshChat(): Promise<boolean> {
+		try {
+			await this.provider.postStateToWebview()
+			return true
+		} catch (error) {
+			this.log(`[ZooRemoteControl] chat refresh failed: ${error}`)
+			return false
+		}
+	}
+
+	private consentTask(taskId: string): void {
+		this.consentedTaskIds.add(taskId)
+		setZooRemoteControlConsentedTasks(this.consentedTaskIds)
+	}
+
+	private clearConsent(): void {
+		this.lifecycleEpoch += 1
+		this.consentedTaskIds.clear()
+		this.answeredAsks.clear()
+		this.consentToken = undefined
+		// Sharing the same task again, maybe under another account, must not send what was queued before.
+		this.dropContentOfUnconsentedTasks()
+		setZooRemoteControlConsentedTasks(this.consentedTaskIds)
+	}
+
+	/** Queued content of a task the user no longer shares must not be uploaded. */
+	private dropContentOfUnconsentedTasks(): void {
+		this.pendingEvents = this.pendingEvents.filter((event) => this.acceptsTaskContent(event.taskId))
+		for (const [key, partial] of this.pendingPartials) {
+			if (!this.acceptsTaskContent(partial.taskId)) this.pendingPartials.delete(key)
+		}
+	}
+
+	/**
+	 * Consent belongs to the account and provider it was given under. Signing out, signing in
+	 * as someone else or leaving Zoo Gateway ends it; the user opts in again to share.
+	 */
+	private dropStaleConsent(): void {
+		if (this.consentedTaskIds.size === 0) return
+		const token = getCachedZooCodeToken() || undefined
+		if (token === this.consentToken && this.getApiProvider() === providerIdentifiers.zooGateway) return
+		this.log("[ZooRemoteControl] session ended: the account or provider changed")
+		this.clearConsent()
+		void this.refreshChat()
+	}
+
+	/** The server refused this account (401/403): end the session and drop what was queued for it. */
+	private async endSessionForAuth(status: number | undefined): Promise<void> {
+		this.log(`[ZooRemoteControl] session ended: the server refused the session (${status})`)
+		this.clearConsent()
+		await this.deactivate({ notifyOffline: false })
+		await this.refreshChat()
+	}
+
+	/** Awaitable teardown so offline presence can finish before extension deactivate returns. */
+	public async shutdown(): Promise<void> {
+		if (this.disposed) return
+		// Without consent, a profile change during the wait below cannot start the session again.
+		this.clearConsent()
+		await this.deactivate({ notifyOffline: true })
+		this.releaseResources()
+	}
+
+	public dispose(): void {
+		if (this.disposed) return
+		void this.deactivate({ notifyOffline: true })
+		this.releaseResources()
+	}
+
+	private releaseResources(): void {
+		this.disposed = true
+		setZooRemoteControlAvailable(false)
+		this.clearConsent()
+		this.provider.off(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
+		this.provider.off(RooCodeEventName.ModeChanged, this.onModeChanged)
+		this.disposables.forEach((disposable) => disposable.dispose())
+		this.disposables.length = 0
+	}
+
+	private isLifecycleCurrent(epoch: number): boolean {
+		return !this.disposed && this.active && epoch === this.lifecycleEpoch
+	}
+
+	/** Test helper */
+	public isActive(): boolean {
+		return this.active
+	}
+
+	/** Test helper */
+	public getInstanceId(): string {
+		return this.instanceId
+	}
+
+	private getApiProvider(): string | undefined {
+		try {
+			return this.provider.contextProxy.getProviderSettings().apiProvider
+		} catch {
+			return undefined
+		}
+	}
+
+	private evaluateEligible(): boolean {
+		const sessionToken = getCachedZooCodeToken() || undefined
+		// Another account can sign in while an earlier sync is still running; nothing may go out under it.
+		if (sessionToken !== this.consentToken) return false
+		return isZooRemoteControlEligible({
+			remoteControlEnabled: this.isSessionActive(),
+			apiProvider: this.getApiProvider(),
+			sessionToken,
+		})
+	}
+
+	private async syncActiveState(): Promise<void> {
+		// Before waiting: the user can switch back meanwhile, and that must not revive the ended session.
+		this.dropStaleConsent()
+		let release!: () => void
+		const gate = new Promise<void>((resolve) => (release = resolve))
+		const previous = this.syncChain
+		this.syncChain = gate
+		await previous
+		try {
+			await this.applyEligibility()
+		} finally {
+			release()
+		}
+	}
+
+	private async applyEligibility(): Promise<void> {
+		if (this.disposed) return
+		// The account or provider can also have changed while this sync waited its turn.
+		this.dropStaleConsent()
+
+		try {
+			// A session shared under another account since then starts over, on its own token.
+			if (this.active && (!this.evaluateEligible() || this.activeToken !== this.consentToken)) {
+				await this.deactivate({ notifyOffline: true })
+			}
+			if (!this.evaluateEligible()) return
+			if (!this.active) {
+				await this.activate()
+			} else {
+				await this.publishPresence(true)
+				void this.flushEvents()
+			}
+		} catch (error) {
+			this.log(`[ZooRemoteControl] sync failed: ${error instanceof Error ? error.message : String(error)}`)
+		}
+	}
+
+	private async activate(): Promise<void> {
+		if (this.active || this.disposed) return
+
+		this.active = true
+		this.activeToken = getCachedZooCodeToken() || undefined
+		this.serverWait.reset()
+		this.bindApiListeners(true)
+		this.presenceTimer = setInterval(() => void this.publishPresence(true), PRESENCE_INTERVAL_MS)
+		this.flushTimer = setInterval(() => void this.flushEvents(), EVENT_FLUSH_INTERVAL_MS)
+
+		this.log("[ZooRemoteControl] enabled")
+		await this.publishPresence(true)
+		void this.flushEvents()
+	}
+
+	private async deactivate({ notifyOffline }: { notifyOffline: boolean }): Promise<void> {
+		if (!this.active) return
+
+		this.lifecycleEpoch += 1
+		this.active = false
+		this.clearTimers()
+		this.bindApiListeners(false)
+		// What a session started meanwhile has already queued is its own, and goes out once it is active.
+		this.dropContentOfUnconsentedTasks()
+		this.mirroredMessages = undefined
+		this.announcedTaskId = undefined
+		this.publishAvailabilityToWebview()
+
+		if (notifyOffline) {
+			// Always try offline presence while a session token remains (even if provider changed).
+			await this.publishPresence(false, { force: true })
+		}
+
+		this.log("[ZooRemoteControl] disabled")
+	}
+
+	private clearTimers(): void {
+		for (const key of ["presenceTimer", "flushTimer"] as const) {
+			const timer = this[key]
+			if (timer) {
+				clearInterval(timer)
+				this[key] = undefined
+			}
+		}
+	}
+
+	private bindApiListeners(bind: boolean): void {
+		const method = bind ? "on" : "off"
+		this.api[method](RooCodeEventName.Message, this.onMessage)
+		this.api[method](RooCodeEventName.TaskActive, this.onTaskActive)
+		this.api[method](RooCodeEventName.TaskAskResponded, this.onTaskAskResponded)
+		this.api[method](RooCodeEventName.TaskDelegated, this.onSubtaskStarted)
+		this.api[method](RooCodeEventName.TaskInteractive, this.onTaskInteractive)
+		this.api[method](RooCodeEventName.TaskIdle, this.onTaskIdle)
+		this.api[method](RooCodeEventName.TaskResumable, this.onTaskResumable)
+		this.api[method](RooCodeEventName.TaskCompleted, this.onTaskCompleted)
+		this.api[method](RooCodeEventName.TaskAborted, this.onTaskAborted)
+		this.api[method](RooCodeEventName.TaskModeSwitched, this.onModeSwitched)
+	}
+
+	private acceptsTaskContent(taskId: string | undefined): boolean {
+		return typeof taskId === "string" && this.consentedTaskIds.has(taskId)
+	}
+
+	private async handleMessageEvent(payload: {
+		taskId: string
+		action?: string
+		message: ClineMessage
+	}): Promise<void> {
+		if (!this.active || !this.acceptsTaskContent(payload.taskId)) return
+
+		const shaped = {
+			taskId: payload.taskId,
+			action: payload.action,
+			message: projectClineMessageForRemote(payload.message),
+		}
+
+		const key = remoteMessageKey(shaped.taskId, shaped.message)
+		if (shaped.message.partial === true) {
+			this.pendingPartials.set(key, shaped)
+			// Start the throttle window on the first partial without flushing so rapid
+			// updates to the same message coalesce to the latest text.
+			const decision = partialFlushDecision(this.lastPartialFlushAt, this.now(), PARTIAL_EVENT_MIN_INTERVAL_MS)
+			if (decision === "arm") {
+				this.lastPartialFlushAt = this.now()
+				return
+			}
+			if (decision === "wait") return
+			this.flushPendingPartials()
+			return
+		}
+
+		this.pendingPartials.delete(key)
+		this.enqueueMessageEvent(shaped)
+	}
+
+	private flushPendingPartials(): void {
+		if (this.pendingPartials.size === 0) return
+		this.lastPartialFlushAt = this.now()
+		for (const shaped of this.pendingPartials.values()) {
+			this.enqueueMessageEvent(shaped)
+		}
+		this.pendingPartials.clear()
+	}
+
+	private enqueueMessageEvent(shaped: { taskId: string; action?: string; message: ClineMessage }): void {
+		this.enqueueEvent({
+			type: "message",
+			taskId: shaped.taskId,
+			action: resolveRemoteMessageAction(shaped.action, shaped.message.partial),
+			message: shaped.message,
+			timestamp: this.now(),
+		})
+	}
+
+	private enqueueEvent(event: Omit<ZooRemoteEvent, "seq">): void {
+		if (!this.active || !this.acceptsTaskContent(event.taskId)) return
+
+		this.eventSeq = nextZooRemoteEventSeq(this.eventSeq, this.now())
+		this.pendingEvents.push({ ...event, seq: this.eventSeq })
+		if (this.pendingEvents.length > MAX_PENDING_EVENTS) {
+			this.pendingEvents = requeueRemoteEventsKeepingNewest([], this.pendingEvents, MAX_PENDING_EVENTS)
+			this.mirroredMessages = undefined
+		}
+	}
+
+	private async applyHttpResult(result: {
+		ok: boolean
+		status?: number
+	}): Promise<"success" | "retry" | "drop" | "stop"> {
+		const outcome = this.serverWait.record(result)
+		this.publishAvailabilityToWebview()
+		if (outcome === "refused" && this.active) await this.endSessionForAuth(result.status)
+		return outcome === "paused" || outcome === "refused" ? "stop" : outcome
+	}
+
+	private publishAvailabilityToWebview(): void {
+		const available = this.active && this.serverWait.available
+		if (this.lastPostedAvailability === available) return
+		this.lastPostedAvailability = available
+		setZooRemoteControlAvailable(available)
+		void this.refreshChat().then((shown) => {
+			// The next server result tries again, so the chat does not keep showing the old state.
+			if (!shown) this.lastPostedAvailability = undefined
+		})
+	}
+
+	private canCallServer(): boolean {
+		return this.serverWait.canCall()
+	}
+
+	private async publishPresence(online: boolean, options?: { force?: boolean }): Promise<void> {
+		if (!options?.force && !this.canCallServer() && online) return
+		const token = getCachedZooCodeToken()
+		if (!token) return
+		if (online) this.announcedTaskId = this.provider.getCurrentTask()?.taskId
+		// Offline presence belongs to the account the session ran under, not one signed in since.
+		if (!online && token !== this.activeToken) return
+
+		const epoch = this.lifecycleEpoch
+		const picker = online ? await this.readPickerState() : {}
+		// The session can end, the user sign out or leave Zoo Gateway, or a request fail, while the picker is read.
+		if (online && (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible() || !this.canCallServer())) return
+		// Nickname only — never send an absolute disk path (home dir / username fingerprint).
+		const workspacePath = workspaceNicknameFromFsPath(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)
+		const currentTaskId = this.provider.getCurrentTask()?.taskId
+		const taskId = this.acceptsTaskContent(currentTaskId) ? currentTaskId : undefined
+		const body = {
+			instanceId: this.instanceId,
+			apiProvider: this.getApiProvider() ?? providerIdentifiers.zooGateway,
+			workspacePath,
+			taskId,
+			online,
+			editorName: vscode.env.appName,
+			extensionVersion: Package.version,
+			...picker,
+		}
+		const result = await this.serverWait.track(() => this.client.postPresence(body))
+
+		// Online publishes must still belong to the active lifecycle. Offline notify is allowed
+		// after deactivate (active=false) as long as a newer activation has not started.
+		if (online) {
+			if (!this.isLifecycleCurrent(epoch)) return
+		} else if (this.active && epoch !== this.lifecycleEpoch) return
+		if (!online) return
+
+		await this.applyHttpResult(result)
+	}
+
+	/** What the chat box's mode and model pickers show, so the dashboard can offer the same choices. */
+	private async readPickerState(): Promise<{
+		mode?: string
+		modes?: { slug: string; name: string; description?: string }[]
+		modelId?: string
+	}> {
+		try {
+			const state = await this.provider.getState()
+			// A shared task can run on another profile and mode than the selected ones, and the chat box shows the task's.
+			const task = this.provider.getCurrentTask()
+			const shared = this.acceptsTaskContent(task?.taskId) ? task : undefined
+			const configuration = shared?.apiConfiguration ?? state.apiConfiguration
+			const mode = readTaskMode(shared) ?? state.mode
+			const fits = (slug: string | undefined) => slug !== undefined && slug.length <= PRESENCE_LIMITS.slug
+			return {
+				mode: fits(mode) ? mode : undefined,
+				modes: getAllModes(state.customModes)
+					.filter((mode) => fits(mode.slug))
+					.slice(0, PRESENCE_LIMITS.modes)
+					.map((mode) => ({
+						slug: mode.slug,
+						name: mode.name.slice(0, PRESENCE_LIMITS.name),
+						...(mode.description
+							? { description: mode.description.slice(0, PRESENCE_LIMITS.description) }
+							: {}),
+					})),
+				modelId: configuration?.zooGatewayModelId,
+			}
+		} catch {
+			return {}
+		}
+	}
+
+	/** The current shared task, when the dashboard's copy of its messages is out of date. */
+	private taskNeedingSnapshot() {
+		const task = this.provider.getCurrentTask()
+		if (!this.acceptsTaskContent(task?.taskId) || !Array.isArray(task?.clineMessages)) return undefined
+		// A reopened copy has no messages until its saved ones load; on a copy already sent, the user deleted them.
+		const loaded = task.clineMessages.length > 0 || task.instanceId === this.mirroredInstanceId
+		return loaded && task.clineMessages !== this.mirroredMessages ? task : undefined
+	}
+
+	/** Sends the current shared task's messages when the dashboard's copy is out of date. False when uploads must wait. */
+	private async publishSnapshot(): Promise<boolean> {
+		const task = this.taskNeedingSnapshot()
+		if (!task) return true
+		const messages = task.clineMessages
+		if (task.taskId !== this.announcedTaskId) void this.publishPresence(true)
+
+		const epoch = this.lifecycleEpoch
+		const { taskId } = task
+		this.flushPendingPartials()
+		const lastCoveredSeq = this.eventSeq
+		const isAnswered = (message: ClineMessage) => this.answeredAsks.has(remoteMessageKey(taskId, message))
+		const snapshot = projectClineMessagesForSnapshot(
+			messages.map((message) => (isAnswered(message) ? { ...message, isAnswered: true } : message)),
+		)
+		this.mirroredMessages = messages
+		this.mirroredInstanceId = task.instanceId
+		const body = { instanceId: this.instanceId, taskId, messages: snapshot, mode: readTaskMode(task) }
+		const result = await this.serverWait.track(() => this.client.postSnapshot(body))
+		if (!this.isLifecycleCurrent(epoch)) return false
+
+		const outcome = await this.applyHttpResult(result)
+		if (outcome === "retry" || outcome === "stop") {
+			this.mirroredMessages = undefined
+			return false
+		}
+		if (outcome === "drop") {
+			this.log(`[ZooRemoteControl] snapshot rejected with ${result.status}`)
+		} else {
+			this.pendingEvents = withoutEventsInSnapshot(this.pendingEvents, taskId, lastCoveredSeq, snapshot)
+			// A snapshot has no status, and the last one sent can be from before a time the task was not shared.
+			this.enqueueEvent({ type: currentStatusEventType(task), taskId, timestamp: this.now() })
+		}
+		// Sharing can have moved to another task meanwhile, whose snapshot must also go before its events.
+		return !this.taskNeedingSnapshot()
+	}
+
+	private async flushEvents(): Promise<void> {
+		if (!this.active) return
+		const eligible = this.evaluateEligible()
+		// Saving the profile in use with another provider ends the session too, and no event reports it.
+		if (!eligible && this.isSessionActive()) void this.syncActiveState()
+		if (!eligible || this.flushInFlight || !this.canCallServer()) return
+
+		this.flushInFlight = true
+		try {
+			if (await this.publishSnapshot()) await this.flushEventsOnce()
+		} finally {
+			this.flushInFlight = false
+		}
+	}
+
+	private async flushEventsOnce(): Promise<void> {
+		const epoch = this.lifecycleEpoch
+		this.flushPendingPartials()
+		if (this.pendingEvents.length === 0) return
+
+		const chunks = chunkRemoteEvents(this.pendingEvents.splice(0), EVENT_BATCH_MAX_CHARS)
+		for (let index = 0; index < chunks.length; index += 1) {
+			// Sharing can move to another task while events wait, also during the upload before this one.
+			const batch = chunks[index].filter((event) => this.acceptsTaskContent(event.taskId))
+			if (batch.length === 0) continue
+			if (!this.evaluateEligible()) return
+			// An overlapping presence can start a wait at any point; the batch then stays queued.
+			if (this.canCallServer()) {
+				const result = await this.serverWait.track(() => this.client.postEvents(this.instanceId, batch))
+				if (!this.isLifecycleCurrent(epoch)) return
+
+				const outcome = await this.applyHttpResult(result)
+				if (outcome === "success") continue
+				if (outcome === "drop") {
+					// The server will reject this batch every time. Retrying it would block every later event.
+					this.log(`[ZooRemoteControl] dropped ${batch.length} events rejected with ${result.status}`)
+					// The next snapshot brings back the messages this batch held, but not its other events.
+					const others = batch.filter(({ message }) => !message)
+					if (others.length === batch.length) continue
+					this.mirroredMessages = undefined
+					chunks.splice(index + 1, 0, others)
+					continue
+				}
+				if (!this.isLifecycleCurrent(epoch)) return
+			}
+			// Keep the unsent batches ahead of anything enqueued during the await; cap from the
+			// tail so the newest events survive under pressure.
+			const waiting = chunks.slice(index).flat()
+			if (waiting.length + this.pendingEvents.length > MAX_PENDING_EVENTS) this.mirroredMessages = undefined
+			this.pendingEvents = requeueRemoteEventsKeepingNewest(waiting, this.pendingEvents, MAX_PENDING_EVENTS)
+			return
+		}
+	}
+}

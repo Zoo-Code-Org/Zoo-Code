@@ -402,6 +402,15 @@ describe("ExtensionStateContext", () => {
 		)
 	})
 
+	it("keeps the remote session state of the task that it shows when a late push describes another task", () => {
+		const initial = { ...createInitialExtensionState(), currentTaskId: "task-a", remoteControlEnabled: true }
+		const other = { currentTaskId: "task-b", remoteControlEnabled: false }
+
+		expect(mergeExtensionState(initial, other).remoteControlEnabled).toBe(true)
+		expect(mergeExtensionState(initial, { ...other, clineMessages: [] }).remoteControlEnabled).toBe(false)
+		expect(mergeExtensionState(initial, { ...other, currentTaskId: "task-a" }).remoteControlEnabled).toBe(false)
+	})
+
 	// Webview rules of docs/architecture/tla/McpToolStatus.tla.
 	it("applies the MCP tool status only for the task that it shows, and clears it on null", () => {
 		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }

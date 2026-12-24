@@ -41,6 +41,7 @@
 		"save_api_config": "Falha ao salvar a configuração da API",
 		"create_api_config": "Falha ao criar a configuração da API",
 		"update_profile_model_partial": "Não foi possível atualizar o modelo nem restaurar a configuração de API anterior. Verifique sua configuração de API nas configurações.",
+		"remote_session_start_failed": "Não foi possível iniciar a sessão remota. Verifique se você entrou no Zoo Code e está usando o Zoo Gateway e tente novamente.",
 		"rename_api_config": "Falha ao renomear a configuração da API",
 		"load_api_config": "Falha ao carregar a configuração da API",
 		"delete_api_config": "Falha ao excluir a configuração da API",

@@ -1,11 +1,63 @@
 import { describe, expect, it } from "vitest"
 
+import { TaskStatus, type ClineMessage } from "@roo-code/types"
+
+import type { ZooRemoteEvent } from "../types.js"
+import { currentStatusEventType, withoutEventsInSnapshot } from "../bridgeHelpers.js"
+
+describe("currentStatusEventType", () => {
+	const said: ClineMessage = { ts: 1, type: "say", say: "text" }
+	const result: ClineMessage = { ts: 2, type: "ask", ask: "completion_result" }
+
+	it.each([
+		["task_active", TaskStatus.Running, [said]],
+		["task_active", TaskStatus.Running, []],
+		["task_active", TaskStatus.Running, [result, said]],
+		["task_completed", TaskStatus.Running, [said, result]],
+		["task_idle", TaskStatus.Idle, [said, result]],
+		["task_interactive", TaskStatus.Interactive, [said]],
+		["task_resumable", TaskStatus.Resumable, [said]],
+	])("is %s for a task that is %s with the messages %j", (type, taskStatus, clineMessages) => {
+		expect(currentStatusEventType({ taskStatus, clineMessages })).toBe(type)
+	})
+})
+
+describe("withoutEventsInSnapshot", () => {
+	const event = (seq: number, ts: number | undefined, taskId = "t1", isAnswered?: boolean) =>
+		({
+			type: ts === undefined ? "task_idle" : "message",
+			taskId,
+			seq,
+			timestamp: seq,
+			...(ts === undefined ? {} : { message: { ts, type: "ask", ...(isAnswered ? { isAnswered } : {}) } }),
+		}) as ZooRemoteEvent
+
+	it("drops only older versions of the task's messages, and keeps an answered mark the snapshot needs", () => {
+		const older = event(1, 10)
+		const answered = event(2, 10, "t1", true)
+		const answeredButDeleted = event(3, 99, "t1", true)
+		const status = event(4, undefined)
+		const otherTask = event(5, 10, "t2")
+		const lastCovered = event(6, 10)
+		const newer = event(7, 10)
+
+		const kept = withoutEventsInSnapshot(
+			[older, answered, answeredButDeleted, status, otherTask, lastCovered, newer],
+			"t1",
+			6,
+			[{ ts: 10 }],
+		)
+		expect(kept).toEqual([answered, status, otherTask, newer])
+	})
+})
+
 import {
 	classifyRemoteControlHttpResult,
 	generateZooRemoteInstanceId,
 	isRemoteAuthBlockedStatus,
 	isRemoteNotFoundStatus,
 	partialFlushDecision,
+	readTaskMode,
 	remoteMessageKey,
 	requeueRemoteEventsKeepingNewest,
 	resolveRemoteMessageAction,
@@ -16,7 +68,6 @@ import {
 	chunkRemoteEvents,
 	workspaceNicknameFromFsPath,
 } from "../bridgeHelpers.js"
-import type { ZooRemoteEvent } from "../types.js"
 
 describe("bridgeHelpers", () => {
 	it("keeps valid commands when one entry in the batch is invalid", () => {
@@ -207,6 +258,17 @@ describe("bridgeHelpers", () => {
 		expect(chunkRemoteEvents([event, other], 2 * size + 3)).toEqual([[event, other]])
 		expect(chunkRemoteEvents([event, other], 2 * size + 2)).toEqual([[event], [other]])
 		expect(chunkRemoteEvents([event, other, third], 2 * size + 3)).toEqual([[event, other], [third]])
+	})
+
+	it("reads no mode from a task that is still loading it", () => {
+		const loading = {
+			get taskMode(): string {
+				throw new Error("Task mode accessed before initialization")
+			},
+		}
+		expect(readTaskMode(loading)).toBeUndefined()
+		expect(readTaskMode(undefined)).toBeUndefined()
+		expect(readTaskMode({ taskMode: "ask" })).toBe("ask")
 	})
 
 	it("normalizes instance ids", () => {

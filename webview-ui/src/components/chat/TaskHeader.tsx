@@ -1,4 +1,5 @@
 import { memo, useRef, useState, useMemo } from "react"
+import { useEvent } from "react-use"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import {
 	ChevronUp,
@@ -11,7 +12,7 @@ import {
 } from "lucide-react"
 import prettyBytes from "pretty-bytes"
 
-import type { ClineMessage } from "@roo-code/types"
+import { providerIdentifiers, type ClineMessage, type ExtensionMessage } from "@roo-code/types"
 
 import { getModelMaxOutputTokens } from "@roo/api"
 
@@ -30,6 +31,7 @@ import { ContextWindowProgress } from "./ContextWindowProgress"
 import { Mention } from "./Mention"
 import { TodoListDisplay } from "./TodoListDisplay"
 import { LucideIconButton } from "./LucideIconButton"
+import { RemoteSessionButton, type RemoteSessionState } from "./RemoteSessionButton"
 
 export interface TaskHeaderProps {
 	task: ClineMessage
@@ -65,7 +67,18 @@ const TaskHeader = ({
 	todos,
 }: TaskHeaderProps) => {
 	const { t } = useAppTranslation()
-	const { apiConfiguration, currentTaskItem, timeFormat, dateFormat } = useExtensionState()
+	const {
+		apiConfiguration,
+		currentTaskItem,
+		timeFormat,
+		dateFormat,
+		zooCodeIsAuthenticated,
+		zooCodeBaseUrl,
+		remoteControlEnabled,
+		remoteControlSessionActive,
+		remoteControlAvailable,
+		renderContext,
+	} = useExtensionState()
 	const { id: modelId, info: model } = useSelectedModel(apiConfiguration)
 	const [isTaskExpanded, setIsTaskExpanded] = useState(false)
 	const [isRenaming, setIsRenaming] = useState(false)
@@ -74,6 +87,70 @@ const TaskHeader = ({
 	const textContainerRef = useRef<HTMLDivElement>(null)
 	const textRef = useRef<HTMLDivElement>(null)
 	const contextWindow = model?.contextWindow || 1
+
+	const isZooGateway = apiConfiguration?.apiProvider === providerIdentifiers.zooGateway
+	// Remote control follows the sidebar's task; an editor tab runs its own.
+	const canShowRemoteSession = Boolean(
+		currentTaskItem && renderContext !== "editor" && (zooCodeIsAuthenticated || !isZooGateway),
+	)
+
+	const openRemoteDashboard = () => {
+		const base = (zooCodeBaseUrl || "https://www.zoocode.dev").replace(/\/$/, "")
+		vscode.postMessage({ type: "openExternal", url: `${base}/dashboard/agents/ide` })
+	}
+
+	const openProviderSettings = () => {
+		vscode.postMessage({ type: "switchTab", tab: "settings" })
+	}
+
+	// Connecting takes a few seconds; the extension reports when it has finished, whether it worked or not.
+	const [pendingStart, setPendingStart] = useState<{ taskId?: string; requestId: string }>()
+	const steerStarting = pendingStart !== undefined && pendingStart.taskId === currentTaskItem?.id
+	const [remoteSessionOpen, setRemoteSessionOpen] = useState(false)
+	useEvent("message", (event: MessageEvent) => {
+		const message: ExtensionMessage = event.data
+		if (message.type !== "remoteControlSessionStarted") return
+		// A late reply to an earlier start must not end or complete a newer one, also for the same task.
+		if (!pendingStart || message.requestId !== pendingStart.requestId) return
+		setPendingStart(undefined)
+		if (!message.success) return
+		setRemoteSessionOpen(false)
+		// Open the dashboard only once the session runs, so it never shows a task that is not shared.
+		openRemoteDashboard()
+	})
+
+	const startRemoteSessionAndOpenDashboard = () => {
+		const taskId = currentTaskItem?.id
+		const requestId = crypto.randomUUID()
+		setPendingStart({ taskId, requestId })
+		vscode.postMessage({ type: "startRemoteControlSession", text: taskId, requestId })
+	}
+
+	const endRemoteSession = () => {
+		// A start that is still running must not open the dashboard after the user has ended it.
+		setPendingStart(undefined)
+		vscode.postMessage({ type: "endRemoteControlSession" })
+	}
+
+	const remoteSessionState = ((): RemoteSessionState => {
+		// The session turns on before its first contact with Zoo, which would read as a lost connection.
+		if (remoteControlEnabled && !steerStarting) return remoteControlAvailable ? "active" : "reconnecting"
+		return isZooGateway ? "offer" : "needs-gateway"
+	})()
+
+	const remoteSessionButton = canShowRemoteSession && (
+		<RemoteSessionButton
+			state={remoteSessionState}
+			starting={steerStarting}
+			canEnd={Boolean(remoteControlEnabled || remoteControlSessionActive)}
+			open={remoteSessionOpen}
+			onOpenChange={setRemoteSessionOpen}
+			onStart={startRemoteSessionAndOpenDashboard}
+			onEnd={endRemoteSession}
+			onOpenDashboard={openRemoteDashboard}
+			onOpenSettings={openProviderSettings}
+		/>
+	)
 
 	// Calculate maxTokens (reserved for output) once for reuse in percentage and tooltip
 	const maxTokens = useMemo(
@@ -97,6 +174,14 @@ const TaskHeader = ({
 			disabled={buttonsDisabled}
 			onClick={() => currentTaskItem && handleCondenseContext(currentTaskItem.id)}
 		/>
+	)
+
+	// Kept together, so that both move below the context bar when a narrow sidebar has no room beside it.
+	const headerButtons = (
+		<div className="ml-auto flex shrink-0 items-center gap-1">
+			{remoteSessionButton}
+			{condenseButton}
+		</div>
 	)
 
 	const hasTodos = todos && Array.isArray(todos) && todos.length > 0
@@ -322,14 +407,14 @@ const TaskHeader = ({
 							)}
 						</div>
 						<div
-							className="flex items-center gap-1 ml-8 w-60 min-w-[120px] shrink"
+							className="flex flex-wrap items-center gap-1 ml-8 w-60 min-w-[120px] shrink"
 							onClick={(e) => e.stopPropagation()}>
 							<ContextWindowProgress
 								contextWindow={contextWindow}
 								contextTokens={contextTokens || 0}
 								maxTokens={maxTokens ?? undefined}
 							/>
-							{condenseButton}
+							{headerButtons}
 						</div>
 					</div>
 				)}
@@ -378,13 +463,13 @@ const TaskHeader = ({
 												{t("chat:task.contextWindow")}
 											</th>
 											<td className="font-light align-top">
-												<div className={`max-w-md -mt-1.5 flex flex-nowrap gap-1`}>
+												<div className="max-w-md -mt-1.5 flex flex-wrap gap-1">
 													<ContextWindowProgress
 														contextWindow={contextWindow}
 														contextTokens={contextTokens || 0}
 														maxTokens={maxTokens ?? undefined}
 													/>
-													{condenseButton}
+													{headerButtons}
 												</div>
 											</td>
 										</tr>

@@ -31,6 +31,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { defaultModeSlug } from "../../../shared/modes"
 import { joinSegments } from "../../../shared/mentionSegments"
 import type { MentionSegment } from "@roo-code/types"
+import { setZooRemoteControlAvailable, setZooRemoteControlConsentedTasks } from "@roo-code/core"
 import { experimentDefault } from "../../../shared/experiments"
 import { setTtsEnabled } from "../../../utils/tts"
 import { makeUri, makeWorkspaceConfiguration } from "../../../test-utils/vscode"
@@ -1297,6 +1298,75 @@ describe("ClineProvider", () => {
 		const state = await provider.getStateToPostToWebview()
 
 		expect(state.execaShellPath).toBe("/bin/zsh")
+	})
+
+	describe("getStateToPostToWebview remote control fields", () => {
+		afterEach(() => {
+			setZooRemoteControlConsentedTasks(new Set())
+			setZooRemoteControlAvailable(false)
+		})
+
+		test.each([
+			{
+				name: "the current task is shared and Zoo can be reached",
+				consented: ["task-1"],
+				available: true,
+				currentTaskId: "task-1" as string | undefined,
+				expected: {
+					remoteControlEnabled: true,
+					remoteControlSessionActive: true,
+					remoteControlAvailable: true,
+				},
+			},
+			{
+				name: "another task is shared and Zoo cannot be reached",
+				consented: ["other-task"],
+				available: false,
+				currentTaskId: "task-1",
+				expected: {
+					remoteControlEnabled: false,
+					remoteControlSessionActive: true,
+					remoteControlAvailable: false,
+				},
+			},
+			{
+				name: "a task is shared but there is no current task",
+				consented: ["task-1"],
+				available: true,
+				currentTaskId: undefined,
+				expected: {
+					remoteControlEnabled: false,
+					remoteControlSessionActive: true,
+					remoteControlAvailable: true,
+				},
+			},
+			{
+				name: "nothing is shared",
+				consented: [],
+				available: false,
+				currentTaskId: "task-1",
+				expected: {
+					remoteControlEnabled: false,
+					remoteControlSessionActive: false,
+					remoteControlAvailable: false,
+				},
+			},
+		])("reports remote control when $name", async ({ consented, available, currentTaskId, expected }) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			setZooRemoteControlConsentedTasks(new Set(consented))
+			setZooRemoteControlAvailable(available)
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(
+				currentTaskId === undefined ? undefined : ({ taskId: currentTaskId } as never),
+			)
+
+			const state = await provider.getStateToPostToWebview()
+
+			expect({
+				remoteControlEnabled: state.remoteControlEnabled,
+				remoteControlSessionActive: state.remoteControlSessionActive,
+				remoteControlAvailable: state.remoteControlAvailable,
+			}).toEqual(expected)
+		})
 	})
 
 	test("getStateToPostToWebview returns an empty string when execaShellPath is unset", async () => {
