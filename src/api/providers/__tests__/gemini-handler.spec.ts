@@ -14,6 +14,8 @@ vi.mock("@roo-code/telemetry", () => ({
 import { GeminiHandler } from "../gemini"
 import { makeApiHandlerOptions } from "../../../test-utils/api"
 
+const makeGeminiOptions = () => makeApiHandlerOptions({ apiModelId: "gemini-2.5-flash" })
+
 describe("GeminiHandler backend support", () => {
 	beforeEach(() => {
 		mockCaptureException.mockClear()
@@ -23,7 +25,7 @@ describe("GeminiHandler backend support", () => {
 		// URL context and grounding are mutually exclusive with function declarations
 		// in Gemini API, so createMessage only uses function declarations.
 		// URL context/grounding are only added in completePrompt.
-		const options = makeApiHandlerOptions()
+		const options = makeGeminiOptions()
 		const handler = new GeminiHandler(options)
 		const stub = vi.fn().mockReturnValue((async function* () {})())
 		// @ts-ignore access private client
@@ -36,7 +38,7 @@ describe("GeminiHandler backend support", () => {
 	})
 
 	it("completePrompt passes config overrides without tools when URL context and grounding disabled", async () => {
-		const options = makeApiHandlerOptions()
+		const options = makeGeminiOptions()
 		const handler = new GeminiHandler(options)
 		const stub = vi.fn().mockResolvedValue({ text: "ok" })
 		// @ts-ignore access private client
@@ -48,7 +50,7 @@ describe("GeminiHandler backend support", () => {
 	})
 
 	it("completePrompt should pass abort signal through to client via config.abortSignal", async () => {
-		const options = makeApiHandlerOptions()
+		const options = makeGeminiOptions()
 		const handler = new GeminiHandler(options)
 
 		const controller = new AbortController()
@@ -67,7 +69,7 @@ describe("GeminiHandler backend support", () => {
 	})
 
 	it("completePrompt should work without options (backward compatible)", async () => {
-		const options = makeApiHandlerOptions()
+		const options = makeGeminiOptions()
 		const handler = new GeminiHandler(options)
 
 		const stub = vi.fn().mockResolvedValue({ text: "response" })
@@ -79,7 +81,7 @@ describe("GeminiHandler backend support", () => {
 
 	describe("error scenarios", () => {
 		it("should handle grounding metadata extraction failure gracefully", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 
 			const mockStream = async function* () {
@@ -111,7 +113,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should handle malformed grounding metadata", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 
 			const mockStream = async function* () {
@@ -159,7 +161,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should handle API errors when tools are enabled", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 
 			const mockError = new Error("API rate limit exceeded")
@@ -203,7 +205,7 @@ describe("GeminiHandler backend support", () => {
 		]
 
 		it("should ignore allowedFunctionNames because Gemini rejects larger restriction lists", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -222,7 +224,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should include all tools when allowedFunctionNames is provided", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -243,7 +245,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should not pass large allowedFunctionNames lists to Gemini", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -272,7 +274,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should not pass allowedFunctionNames even when history includes tool calls", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -307,7 +309,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should fall back to tool_choice when allowedFunctionNames is provided", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -328,7 +330,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should fall back to tool_choice when allowedFunctionNames is empty", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -350,7 +352,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should not set toolConfig when allowedFunctionNames is undefined and no tool_choice", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -371,7 +373,7 @@ describe("GeminiHandler backend support", () => {
 
 	describe("Gemini schema compatibility", () => {
 		it("should strip broad JSON Schema metadata from function declarations", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -430,7 +432,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should collapse composition and type arrays in function declaration schemas", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -489,7 +491,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should deep-merge allOf fragments instead of overwriting earlier properties", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -534,7 +536,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should resolve $ref entries before dropping $defs", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -583,7 +585,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should preserve top-level properties and required entries when allOf is also present", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -625,7 +627,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should stop recursive $ref expansion before the sanitized schema becomes cyclic", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client
@@ -677,7 +679,7 @@ describe("GeminiHandler backend support", () => {
 		})
 
 		it("should preserve parameter names that collide with stripped schema keywords", async () => {
-			const options = makeApiHandlerOptions()
+			const options = makeGeminiOptions()
 			const handler = new GeminiHandler(options)
 			const stub = vi.fn().mockReturnValue((async function* () {})())
 			// @ts-ignore access private client

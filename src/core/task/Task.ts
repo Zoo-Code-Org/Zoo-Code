@@ -8,6 +8,7 @@ import EventEmitter from "events"
 
 import { AskIgnoredError } from "./AskIgnoredError"
 import { ZooGatewaySessionChangedError } from "../../utils/errors"
+import { UnresolvedModelIdError } from "../../api/providers/utils/model-resolution"
 import { InvalidRequestyUrlError } from "../../shared/utils/requesty"
 import { snapshotHistory } from "../task-persistence/historySnapshot"
 import { RateLimitClock, createRateLimitClock } from "./RateLimitClock"
@@ -6244,6 +6245,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			if (
 				autoApprovalEnabled &&
 				!(error instanceof InvalidRequestyUrlError) &&
+				!(error instanceof UnresolvedModelIdError) &&
 				!(error instanceof ZooGatewaySessionChangedError) &&
 				!isZooPassSubscriptionError(error)
 			) {

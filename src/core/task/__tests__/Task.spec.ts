@@ -42,6 +42,7 @@ import { convertToOpenAiMessages } from "../../../api/transform/openai-format"
 import { toolResultsMessage } from "../../../test-utils/thought-signature"
 import * as timeoutConfig from "../../../api/providers/utils/timeout-config"
 import { OutputTokenLimitError } from "../../../api/providers/utils/output-token-limit-error"
+import { UnresolvedModelIdError } from "../../../api/providers/utils/model-resolution"
 import { ContextProxy } from "../../config/ContextProxy"
 import { parseMentions } from "../../mentions"
 import { MultiSearchReplaceDiffStrategy } from "../../diff/strategies/multi-search-replace"
@@ -7598,28 +7599,30 @@ describe("Cline", () => {
 				}
 			})
 
-			it.each(["zoo_pass_required", "zoo_pass_payment_failed", "zoo_pass_paused"])(
-				"requires manual retry for %s even with auto-approval",
-				async (code) => {
-					const task = await createRetryForwardingTask({ autoApprovalEnabled: true })
-					const error = Object.assign(new Error("Pass requires action"), { status: 403, code })
-					const create = vi.spyOn(task.api, "createMessage").mockImplementation(() => failingStream(error))
-					const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
-					const backoff = vi
-						.spyOn(getTaskTestAccess(task), "backoffAndAnnounce")
-						.mockRejectedValue(new Error("Unexpected automatic retry"))
-					try {
-						await expect(task.attemptApiRequest(0, retryForwardingOptions()).next()).rejects.toThrow(
-							"API request failed",
-						)
-						expect(ask).toHaveBeenCalledExactlyOnceWith("api_req_failed", error.message)
-						expect(backoff).not.toHaveBeenCalled()
-						expect(create).toHaveBeenCalledTimes(1)
-					} finally {
-						await task.dispose()
-					}
-				},
-			)
+			it.each([
+				...["zoo_pass_required", "zoo_pass_payment_failed", "zoo_pass_paused"].map((code) => ({
+					name: code,
+					error: Object.assign(new Error("Pass requires action"), { status: 403, code }),
+				})),
+				{ name: "an unresolved model", error: new UnresolvedModelIdError("Gemini", "invalid-model") },
+			])("requires manual retry for $name even with auto-approval", async ({ error }) => {
+				const task = await createRetryForwardingTask({ autoApprovalEnabled: true })
+				const create = vi.spyOn(task.api, "createMessage").mockImplementation(() => failingStream(error))
+				const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+				const backoff = vi
+					.spyOn(getTaskTestAccess(task), "backoffAndAnnounce")
+					.mockRejectedValue(new Error("Unexpected automatic retry"))
+				try {
+					await expect(task.attemptApiRequest(0, retryForwardingOptions()).next()).rejects.toThrow(
+						"API request failed",
+					)
+					expect(ask).toHaveBeenCalledExactlyOnceWith("api_req_failed", error.message)
+					expect(backoff).not.toHaveBeenCalled()
+					expect(create).toHaveBeenCalledTimes(1)
+				} finally {
+					await task.dispose()
+				}
+			})
 
 			it("forwards the caller's options to the context-window retry recursion", async () => {
 				const task = await createRetryForwardingTask()

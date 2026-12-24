@@ -4,6 +4,7 @@ import type { ApiHandlerOptions } from "../../shared/api"
 
 import { getModelParams } from "../transform/model-params"
 
+import { assertModelResolved } from "./utils/model-resolution"
 import { GeminiHandler } from "./gemini"
 import { SingleCompletionHandler } from "../index"
 
@@ -12,9 +13,13 @@ export class VertexHandler extends GeminiHandler implements SingleCompletionHand
 		super({ ...options, isVertex: true })
 	}
 
+	protected override validateModelResolution(): void {
+		assertModelResolved("Vertex", this.options.apiModelId, vertexModels)
+	}
+
 	override getModel() {
 		const modelId = this.options.apiModelId
-		const id = modelId && modelId in vertexModels ? (modelId as VertexModelId) : vertexDefaultModelId
+		const id = modelId && Object.hasOwn(vertexModels, modelId) ? (modelId as VertexModelId) : vertexDefaultModelId
 		let info: ModelInfo = vertexModels[id]
 		const params = getModelParams({
 			format: "gemini",

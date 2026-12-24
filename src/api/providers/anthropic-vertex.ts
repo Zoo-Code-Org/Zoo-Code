@@ -268,13 +268,12 @@ export class AnthropicVertexHandler extends BaseProvider implements SingleComple
 	 * Vertex model list. A missing selection still resolves the default model.
 	 */
 	private validateModelResolution(): void {
-		const requestedModelId = this.options.apiModelId
-		assertModelResolved("Anthropic Vertex", requestedModelId, !requestedModelId || requestedModelId in vertexModels)
+		assertModelResolved("Anthropic Vertex", this.options.apiModelId, vertexModels)
 	}
 
 	getModel() {
 		const modelId = this.options.apiModelId
-		const id = modelId && modelId in vertexModels ? (modelId as VertexModelId) : vertexDefaultModelId
+		const id = modelId && Object.hasOwn(vertexModels, modelId) ? (modelId as VertexModelId) : vertexDefaultModelId
 		let info: ModelInfo = vertexModels[id]
 
 		// Check if 1M context beta should be enabled for supported models

@@ -1789,19 +1789,16 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 		if (this.options.openAiNativeDeploymentName?.trim()) {
 			return
 		}
-		const requestedModelId = this.options.apiModelId
-		assertModelResolved(
-			this.providerName,
-			requestedModelId,
-			!requestedModelId || requestedModelId in openAiNativeModels,
-		)
+		assertModelResolved(this.providerName, this.options.apiModelId, openAiNativeModels)
 	}
 
 	override getModel() {
 		const modelId = this.options.apiModelId
 
 		const id =
-			modelId && modelId in openAiNativeModels ? (modelId as OpenAiNativeModelId) : openAiNativeDefaultModelId
+			modelId && Object.hasOwn(openAiNativeModels, modelId)
+				? (modelId as OpenAiNativeModelId)
+				: openAiNativeDefaultModelId
 
 		const info: ModelInfo = openAiNativeModels[id]
 

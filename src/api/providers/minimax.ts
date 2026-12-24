@@ -317,13 +317,13 @@ export class MiniMaxHandler extends BaseProvider implements SingleCompletionHand
 	 * MiniMax model list. A missing selection still resolves the default model.
 	 */
 	private validateModelResolution(): void {
-		const requestedModelId = this.options.apiModelId
-		assertModelResolved("MiniMax", requestedModelId, !requestedModelId || requestedModelId in minimaxModels)
+		assertModelResolved("MiniMax", this.options.apiModelId, minimaxModels)
 	}
 
 	getModel() {
 		const modelId = this.options.apiModelId
-		const id = modelId && modelId in minimaxModels ? (modelId as MinimaxModelId) : minimaxDefaultModelId
+		const id =
+			modelId && Object.hasOwn(minimaxModels, modelId) ? (modelId as MinimaxModelId) : minimaxDefaultModelId
 		const info = minimaxModels[id]
 
 		const params = getModelParams({

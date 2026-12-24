@@ -4440,30 +4440,29 @@ describe("OpenAiNativeHandler model resolution", () => {
 		deleteGlobalFetch()
 	})
 
-	it("stops createMessage with an error that names the provider and requested model ID", async () => {
-		const handler = new OpenAiNativeHandler({
-			apiModelId: "not-a-real-openai-model",
-			openAiNativeApiKey: "test-api-key",
+	describe.each(["createMessage", "completePrompt"] as const)("%s", (entry) => {
+		it.each([
+			{ apiModelId: "not-a-real-openai-model", deployment: undefined },
+			{ apiModelId: "not-a-real-openai-model", deployment: "  \t " },
+			{ apiModelId: "toString", deployment: undefined },
+		])("rejects $apiModelId with deployment name $deployment", async ({ apiModelId, deployment }) => {
+			const handler = new OpenAiNativeHandler({
+				apiModelId,
+				openAiNativeApiKey: "test-api-key",
+				openAiNativeDeploymentName: deployment,
+			})
+
+			const result =
+				entry === "createMessage"
+					? collectStream(handler.createMessage(systemPrompt, messages))
+					: handler.completePrompt("test prompt")
+
+			await expect(result).rejects.toThrow(
+				`OpenAI Native: the selected model "${apiModelId}" is not in the model list`,
+			)
+
+			expect(mockResponsesCreate).not.toHaveBeenCalled()
 		})
-
-		await expect(collectStream(handler.createMessage(systemPrompt, messages))).rejects.toThrow(
-			'OpenAI Native: the selected model "not-a-real-openai-model" is not in the model registry',
-		)
-
-		expect(mockResponsesCreate).not.toHaveBeenCalled()
-	})
-
-	it("stops completePrompt with the same error when the selected model is not in the model list", async () => {
-		const handler = new OpenAiNativeHandler({
-			apiModelId: "not-a-real-openai-model",
-			openAiNativeApiKey: "test-api-key",
-		})
-
-		await expect(handler.completePrompt("Test prompt")).rejects.toThrow(
-			'OpenAI Native: the selected model "not-a-real-openai-model" is not in the model registry',
-		)
-
-		expect(mockResponsesCreate).not.toHaveBeenCalled()
 	})
 
 	it("resolves the provider default when no model was selected", async () => {

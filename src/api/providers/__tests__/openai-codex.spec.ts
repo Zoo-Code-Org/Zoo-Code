@@ -35,30 +35,28 @@ describe("OpenAiCodexHandler model resolution", () => {
 		vitest.restoreAllMocks()
 	})
 
-	it("stops createMessage with an error that names the provider and requested model ID", async () => {
-		const handler = new OpenAiCodexHandler({ apiModelId: "not-a-real-model" })
+	it.each([
+		["createMessage", "not-a-real-model"],
+		["createMessage", "toString"],
+		["completePrompt", "not-a-real-model"],
+		["completePrompt", "toString"],
+	] as const)("rejects %s for unknown model %s", async (entry, apiModelId) => {
+		const handler = new OpenAiCodexHandler({ apiModelId })
 		const mockCreate = vitest.fn()
 		Reflect.set(handler, "client", { responses: { create: mockCreate } })
-		vitest.spyOn(openAiCodexOAuthManager, "getAccessToken").mockResolvedValue("test-token")
+		const getAccessToken = vitest.spyOn(openAiCodexOAuthManager, "getAccessToken").mockResolvedValue("test-token")
 
-		await expect(collectStream(handler.createMessage("System prompt", []))).rejects.toThrow(
-			'OpenAI Codex: the selected model "not-a-real-model" is not in the model registry',
+		const result =
+			entry === "createMessage"
+				? collectStream(handler.createMessage("System prompt", []))
+				: handler.completePrompt("test prompt")
+
+		await expect(result).rejects.toThrow(
+			`OpenAI Codex: the selected model "${apiModelId}" is not in the model list`,
 		)
 
 		expect(mockCreate).not.toHaveBeenCalled()
-	})
-
-	it("stops completePrompt with the same error when the selected model is not in the model list", async () => {
-		const handler = new OpenAiCodexHandler({ apiModelId: "not-a-real-model" })
-		const mockCreate = vitest.fn()
-		Reflect.set(handler, "client", { responses: { create: mockCreate } })
-		vitest.spyOn(openAiCodexOAuthManager, "getAccessToken").mockResolvedValue("test-token")
-
-		await expect(handler.completePrompt("Test prompt")).rejects.toThrow(
-			'OpenAI Codex: the selected model "not-a-real-model" is not in the model registry',
-		)
-
-		expect(mockCreate).not.toHaveBeenCalled()
+		expect(getAccessToken).not.toHaveBeenCalled()
 	})
 
 	it("resolves the provider default when no model was selected", async () => {

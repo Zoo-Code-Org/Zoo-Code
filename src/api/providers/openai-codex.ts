@@ -1394,18 +1394,16 @@ export class OpenAiCodexHandler extends BaseProvider implements SingleCompletion
 	 * Codex model list. A missing selection still resolves the default model.
 	 */
 	private validateModelResolution(): void {
-		const requestedModelId = this.options.apiModelId
-		assertModelResolved(
-			this.providerName,
-			requestedModelId,
-			!requestedModelId || requestedModelId in openAiCodexModels,
-		)
+		assertModelResolved(this.providerName, this.options.apiModelId, openAiCodexModels)
 	}
 
 	override getModel() {
 		const modelId = this.options.apiModelId
 
-		const id = modelId && modelId in openAiCodexModels ? (modelId as OpenAiCodexModelId) : openAiCodexDefaultModelId
+		const id =
+			modelId && Object.hasOwn(openAiCodexModels, modelId)
+				? (modelId as OpenAiCodexModelId)
+				: openAiCodexDefaultModelId
 
 		const info: ModelInfo = openAiCodexModels[id]
 

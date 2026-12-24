@@ -2451,31 +2451,26 @@ describe("AnthropicVertexHandler model resolution", () => {
 		client.messages.create = mockCreate
 	}
 
-	it("stops createMessage with an error that names the provider and requested model ID", async () => {
+	it.each([
+		["createMessage", "claude-unknown-99"],
+		["createMessage", "toString"],
+		["completePrompt", "claude-unknown-99"],
+		["completePrompt", "toString"],
+	] as const)("rejects %s for unknown model %s", async (entry, apiModelId) => {
 		const handler = new AnthropicVertexHandler({
-			apiModelId: "claude-unknown-99",
+			apiModelId,
 			vertexProjectId: "test-project",
 		})
 		const mockCreate = vitest.fn()
 		stubCreate(handler, mockCreate)
 
-		await expect(collectStream(handler.createMessage("system prompt", messages))).rejects.toThrow(
-			'Anthropic Vertex: the selected model "claude-unknown-99" is not in the model registry',
-		)
+		const result =
+			entry === "createMessage"
+				? collectStream(handler.createMessage("system prompt", messages))
+				: handler.completePrompt("test prompt")
 
-		expect(mockCreate).not.toHaveBeenCalled()
-	})
-
-	it("stops completePrompt with the same error when the selected model is not in the model list", async () => {
-		const handler = new AnthropicVertexHandler({
-			apiModelId: "claude-unknown-99",
-			vertexProjectId: "test-project",
-		})
-		const mockCreate = vitest.fn()
-		stubCreate(handler, mockCreate)
-
-		await expect(handler.completePrompt("test prompt")).rejects.toThrow(
-			'Anthropic Vertex: the selected model "claude-unknown-99" is not in the model registry',
+		await expect(result).rejects.toThrow(
+			`Anthropic Vertex: the selected model "${apiModelId}" is not in the model list`,
 		)
 
 		expect(mockCreate).not.toHaveBeenCalled()
