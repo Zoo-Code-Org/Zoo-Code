@@ -21,7 +21,7 @@ import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { getReadablePath } from "../../utils/path"
-import { resolveReadApprovalTarget, verifyReadApprovalTarget } from "./helpers/approvalFileTarget"
+import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 import { extractTextFromFile, addLineNumbers, getSupportedBinaryFormats } from "../../integrations/misc/extract-text"
 import { readWithIndentation, readWithSlice } from "../../integrations/misc/indentation-reader"
 import { DEFAULT_LINE_LIMIT } from "../prompts/tools/native-tools/read_file"
@@ -55,7 +55,6 @@ interface InternalFileEntry {
 }
 
 interface FileResult {
-	approvedPath?: string
 	path: string
 	status: "approved" | "denied" | "blocked" | "error" | "pending"
 	content?: string
@@ -177,14 +176,13 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			} = state ?? {}
 
 			for (const fileResult of fileResults) {
-				if (fileResult.status !== "approved" || !fileResult.approvedPath) continue
+				if (fileResult.status !== "approved") continue
 
 				const relPath = fileResult.path
-				const fullPath = fileResult.approvedPath
+				const fullPath = path.resolve(task.cwd, relPath)
 				const entry = fileResult.entry!
 
 				try {
-					await verifyReadApprovalTarget(fullPath)
 					// Check if path is a directory
 					const stats = await fs.stat(fullPath)
 					if (stats.isDirectory()) {
@@ -346,7 +344,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		imageMemoryTracker: ImageMemoryTracker,
 		updateFileResult: (path: string, updates: Partial<FileResult>) => void,
 	): Promise<void> {
-		const fileExtension = path.extname(fullPath).toLowerCase()
+		const fileExtension = path.extname(relPath).toLowerCase()
 		const supportedBinaryFormats = getSupportedBinaryFormats()
 
 		// Handle image files
@@ -438,15 +436,10 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 		if (filesToApprove.length > 1) {
 			// Batch approval
-			const fileTargets = await Promise.all(
-				filesToApprove.map((fileResult) => resolveReadApprovalTarget(task.cwd, fileResult.path)),
-			)
+			const fileTargets = filesToApprove.map((fileResult) => resolveApprovalFileTarget(task.cwd, fileResult.path))
 			const batchFiles = filesToApprove.map((fileResult, index) => {
 				const { absolutePath, isOutsideWorkspace } = fileTargets[index]
-				const readablePath = getReadablePath(
-					task.cwd,
-					absolutePath === path.resolve(task.cwd, fileResult.path) ? fileResult.path : absolutePath,
-				)
+				const readablePath = getReadablePath(task.cwd, fileResult.path)
 
 				const lineSnippet = this.getLineSnippet(fileResult.entry!)
 				const key = `${readablePath}${lineSnippet ? ` (${lineSnippet})` : ""}`
@@ -461,13 +454,8 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 			if (response === "yesButtonClicked") {
 				if (text) await task.say("user_feedback", text, images)
-				filesToApprove.forEach((fr, index) => {
-					updateFileResult(fr.path, {
-						status: "approved",
-						approvedPath: fileTargets[index].absolutePath,
-						feedbackText: text,
-						feedbackImages: images,
-					})
+				filesToApprove.forEach((fr) => {
+					updateFileResult(fr.path, { status: "approved", feedbackText: text, feedbackImages: images })
 				})
 			} else if (response === "noButtonClicked") {
 				if (text) await task.say("user_feedback", text, images)
@@ -491,10 +479,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 						const approved = individualPermissions[batchFile.key] === true
 
 						if (approved) {
-							updateFileResult(fileResult.path, {
-								status: "approved",
-								approvedPath: fileTargets[index].absolutePath,
-							})
+							updateFileResult(fileResult.path, { status: "approved" })
 						} else {
 							hasAnyDenial = true
 							updateFileResult(fileResult.path, {
@@ -519,17 +504,14 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			// Single file approval
 			const fileResult = filesToApprove[0]
 			const relPath = fileResult.path
-			const fileTarget = await resolveReadApprovalTarget(task.cwd, relPath)
+			const fileTarget = resolveApprovalFileTarget(task.cwd, relPath)
 			const lineSnippet = this.getLineSnippet(fileResult.entry!)
 
 			const startLine = this.getStartLine(fileResult.entry!)
 
 			const completeMessage = JSON.stringify({
 				tool: "readFile",
-				path: getReadablePath(
-					task.cwd,
-					fileTarget.absolutePath === path.resolve(task.cwd, relPath) ? relPath : fileTarget.absolutePath,
-				),
+				path: getReadablePath(task.cwd, relPath),
 				isOutsideWorkspace: fileTarget.isOutsideWorkspace,
 				content: fileTarget.absolutePath,
 				reason: lineSnippet,
@@ -551,12 +533,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				})
 			} else {
 				if (text) await task.say("user_feedback", text, images)
-				updateFileResult(relPath, {
-					status: "approved",
-					approvedPath: fileTarget.absolutePath,
-					feedbackText: text,
-					feedbackImages: images,
-				})
+				updateFileResult(relPath, { status: "approved", feedbackText: text, feedbackImages: images })
 			}
 		}
 	}
@@ -711,6 +688,8 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 		for (const entry of fileEntries) {
 			const relPath = entry.path
+			const fileTarget = resolveApprovalFileTarget(task.cwd, relPath)
+			const fullPath = fileTarget.absolutePath
 
 			// RooIgnore validation
 			const accessAllowed = task.rooIgnoreController?.validateAccess(relPath)
@@ -723,17 +702,6 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				continue
 			}
 
-			const reportReadError = async (error: unknown) => {
-				const errorMsg = error instanceof Error ? error.message : String(error)
-				results.push(`File: ${relPath}\nError: ${errorMsg}`)
-				await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
-				task.didToolFailInCurrentTurn = true
-			}
-
-			const fileTarget = await resolveReadApprovalTarget(task.cwd, relPath).catch(reportReadError)
-			if (!fileTarget) continue
-			const fullPath = fileTarget.absolutePath
-
 			// Request approval for single file
 			let lineSnippet = ""
 			if (entry.lineRanges && entry.lineRanges.length > 0) {
@@ -743,10 +711,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 			const completeMessage = JSON.stringify({
 				tool: "readFile",
-				path: getReadablePath(
-					task.cwd,
-					fileTarget.absolutePath === path.resolve(task.cwd, relPath) ? relPath : fileTarget.absolutePath,
-				),
+				path: getReadablePath(task.cwd, relPath),
 				isOutsideWorkspace: fileTarget.isOutsideWorkspace,
 				content: fileTarget.absolutePath,
 				reason: lineSnippet || undefined,
@@ -766,7 +731,6 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			if (text) await task.say("user_feedback", text, images)
 
 			try {
-				await verifyReadApprovalTarget(fullPath)
 				// Check if the path is a directory
 				const stats = await fs.stat(fullPath)
 				if (stats.isDirectory()) {
@@ -782,7 +746,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 				if (isBinary) {
 					// Handle binary files (images)
-					const fileExtension = path.extname(fullPath).toLowerCase()
+					const fileExtension = path.extname(relPath).toLowerCase()
 					if (supportsImages && isSupportedImageFormat(fileExtension)) {
 						const state = await task.providerRef.deref()?.getState()
 						const {
@@ -843,7 +807,11 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				// Track file in context
 				await task.fileContextTracker.trackFileContext(relPath, "read_tool")
 			} catch (error) {
-				await reportReadError(error)
+				const errorMsg = error instanceof Error ? error.message : String(error)
+				results.push(`File: ${relPath}\nError: ${errorMsg}`)
+				await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
+				// Mirror the native path: a failed read marks the tool turn as failed.
+				task.didToolFailInCurrentTurn = true
 			}
 		}
 

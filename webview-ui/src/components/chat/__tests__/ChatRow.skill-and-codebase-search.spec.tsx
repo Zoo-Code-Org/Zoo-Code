@@ -33,6 +33,10 @@ vi.mock("@src/components/common/CodeBlock", () => ({
 	default: () => null,
 }))
 
+vi.mock("../../common/CodeAccordion", () => ({
+	default: ({ code }: { code?: string }) => <div>{code}</div>,
+}))
+
 type ChatRowMessage = React.ComponentProps<typeof ChatRowContent>["message"]
 
 const renderChatRow = (message: ChatRowMessage, isExpanded = false) =>
@@ -51,6 +55,20 @@ const renderChatRow = (message: ChatRowMessage, isExpanded = false) =>
 	)
 
 describe("ChatRow - skill and codebase search", () => {
+	it("shows an approved listing result to the user", () => {
+		const message: ChatRowMessage = {
+			type: "say",
+			say: "tool",
+			ts: Date.now(),
+			text: JSON.stringify({ tool: "listFilesRecursive", path: "/workspace", content: "notes.txt" }),
+			partial: false,
+		}
+
+		renderChatRow(message)
+
+		expect(screen.getByText("notes.txt")).toBeInTheDocument()
+	})
+
 	it("renders the translated arguments label for a skill with args", () => {
 		const message: ChatRowMessage = {
 			type: "ask",

@@ -31,7 +31,12 @@ interface ScanContext {
  * @param limit - Maximum number of files to return
  * @returns Tuple of [file paths array, whether the limit was reached]
  */
-export async function listFiles(dirPath: string, recursive: boolean, limit: number): Promise<[string[], boolean]> {
+export async function listFiles(
+	dirPath: string,
+	recursive: boolean,
+	limit: number,
+	followSymlinks = true,
+): Promise<[string[], boolean]> {
 	// Early return for limit of 0 - no need to scan anything
 	if (limit === 0) {
 		return [[], false]
@@ -53,20 +58,26 @@ export async function listFiles(dirPath: string, recursive: boolean, limit: numb
 
 	if (!recursive) {
 		// For non-recursive, use the existing approach
-		const files = await listFilesWithRipgrep(rgPath, dirPath, false, limit)
+		const files = await listFilesWithRipgrep(rgPath, dirPath, false, limit, followSymlinks)
 		const ignoreInstance = await createIgnoreInstance(dirPath)
 		// Calculate remaining limit for directories
 		const remainingLimit = Math.max(0, limit - files.length)
-		const directories = await listFilteredDirectories(dirPath, false, ignoreInstance, remainingLimit)
+		const directories = await listFilteredDirectories(
+			dirPath,
+			false,
+			ignoreInstance,
+			remainingLimit,
+			!followSymlinks,
+		)
 		return formatAndCombineResults(files, directories, limit)
 	}
 
 	// For recursive mode, use the original approach but ensure first-level directories are included
-	const files = await listFilesWithRipgrep(rgPath, dirPath, true, limit)
+	const files = await listFilesWithRipgrep(rgPath, dirPath, true, limit, followSymlinks)
 	const ignoreInstance = await createIgnoreInstance(dirPath)
 	// Calculate remaining limit for directories
 	const remainingLimit = Math.max(0, limit - files.length)
-	const directories = await listFilteredDirectories(dirPath, true, ignoreInstance, remainingLimit)
+	const directories = await listFilteredDirectories(dirPath, true, ignoreInstance, remainingLimit, !followSymlinks)
 
 	// Combine and check if we hit the limits
 	const [results, limitReached] = formatAndCombineResults(files, directories, limit)
@@ -207,9 +218,10 @@ async function listFilesWithRipgrep(
 	dirPath: string,
 	recursive: boolean,
 	limit: number,
+	followSymlinks: boolean,
 ): Promise<string[]> {
 	const absolutePath = path.resolve(dirPath)
-	const rgArgs = buildRipgrepArgs(".", recursive, dirPath)
+	const rgArgs = buildRipgrepArgs(".", recursive, dirPath, followSymlinks)
 
 	const relativePaths = await execRipgrep(rgPath, rgArgs, limit, absolutePath)
 
@@ -222,9 +234,14 @@ async function listFilesWithRipgrep(
 /**
  * Build appropriate ripgrep arguments based on whether we're doing a recursive search
  */
-function buildRipgrepArgs(searchPath: string, recursive: boolean, targetDirPath: string): string[] {
+function buildRipgrepArgs(
+	searchPath: string,
+	recursive: boolean,
+	targetDirPath: string,
+	followSymlinks: boolean,
+): string[] {
 	// Base arguments to list files
-	const args = ["--no-config", "--no-follow", "--files", "--hidden"]
+	const args = ["--no-config", followSymlinks ? "--follow" : "--no-follow", "--files", "--hidden"]
 
 	if (recursive) {
 		return [...args, ...buildRecursiveArgs(targetDirPath), searchPath]
@@ -396,6 +413,7 @@ async function listFilteredDirectories(
 	recursive: boolean,
 	ignoreInstance: ReturnType<typeof ignore>,
 	limit?: number,
+	includeSymlinkNames = false,
 ): Promise<string[]> {
 	const absolutePath = path.resolve(dirPath)
 	const directories: string[] = []
@@ -425,14 +443,20 @@ async function listFilteredDirectories(
 			// List all entries in the current directory
 			const entries = await fs.promises.readdir(currentPath, { withFileTypes: true })
 
-			// Filter for directories only, excluding symbolic links to prevent circular traversal
+			// A listing can show a link's name without traversing its target.
 			for (const entry of entries) {
 				// Check limit before processing each directory
 				if (dirCount >= effectiveLimit) {
 					return true
 				}
 
-				if (entry.isDirectory() && !entry.isSymbolicLink()) {
+				if (entry.isSymbolicLink() && includeSymlinkNames) {
+					const fullLinkPath = path.join(currentPath, entry.name)
+					if (shouldIncludeDirectory(entry.name, fullLinkPath, { ...context, isTargetDir: false })) {
+						directories.push(fullLinkPath)
+						dirCount++
+					}
+				} else if (entry.isDirectory() && !entry.isSymbolicLink()) {
 					const dirName = entry.name
 					const fullDirPath = path.join(currentPath, dirName)
 

@@ -47,7 +47,7 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 			}
 
 			await verifyReadApprovalTarget(absolutePath)
-			const [files, didHitLimit] = await listFiles(absolutePath, recursive || false, 200)
+			const [files, didHitLimit] = await listFiles(absolutePath, recursive || false, 200, false)
 			const { showRooIgnoredFiles = false } = (await task.providerRef.deref()?.getState()) ?? {}
 
 			const result = formatResponse.formatFilesList(

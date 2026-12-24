@@ -454,10 +454,19 @@ export const ChatRowContent = ({
 		wordBreak: "break-word",
 	}
 
-	const tool = useMemo(
-		() => (message.ask === "tool" ? safeJsonParse<ClineSayTool>(message.text) : null),
-		[message.ask, message.text],
-	)
+	const tool = useMemo(() => {
+		const parsed = safeJsonParse<ClineSayTool>(message.text)
+		if (message.ask === "tool") return parsed
+		if (
+			message.say === "tool" &&
+			(parsed?.tool === "listFilesTopLevel" ||
+				parsed?.tool === "listFilesRecursive" ||
+				parsed?.tool === "searchFiles")
+		) {
+			return parsed
+		}
+		return null
+	}, [message.ask, message.say, message.text])
 
 	// Unified diff content (provided by backend when relevant)
 	const unifiedDiff = useMemo(() => {

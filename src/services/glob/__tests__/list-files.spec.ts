@@ -115,7 +115,7 @@ describe("list-files symlink support", () => {
 		mockSpawn.mockReturnValue(createMockRipgrepProcess(["test-file.txt\n"]) as any)
 
 		const testDir = "/test/dir"
-		await listFiles(testDir, recursive, 100)
+		await listFiles(testDir, recursive, 100, false)
 
 		const [rgPath, args, options] = mockSpawn.mock.calls[0]
 		expect(rgPath).toBe("/mock/path/to/rg")
@@ -123,6 +123,37 @@ describe("list-files symlink support", () => {
 		expect(args).not.toContain("--follow")
 		expect(args.at(-1)).toBe(".")
 		expect(options).toMatchObject({ cwd: path.resolve(testDir) })
+	})
+
+	it("preserves link names without following their targets in a tool listing", async () => {
+		// The process double provides the events used by execRipgrep.
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess(["plain.txt\n"]) as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+		vi.mocked(fs.promises.readdir).mockResolvedValue([
+			// readdir's other Dirent methods are not used by this listing.
+			{ name: "linked.txt", isDirectory: () => false, isSymbolicLink: () => true } as unknown as fs.Dirent,
+		])
+
+		const [files] = await listFiles("/test/dir", true, 100, false)
+
+		expect(files).toContain(path.resolve("/test/dir/linked.txt"))
+		expect(files).toContain(path.resolve("/test/dir/plain.txt"))
+		expect(vi.mocked(fs.promises.readdir)).toHaveBeenCalledWith(path.resolve("/test/dir"), {
+			withFileTypes: true,
+		})
+	})
+
+	it("preserves link traversal for existing non-tool callers", async () => {
+		const mockSpawn = vi.mocked(childProcess.spawn)
+		// The process double provides the events used by execRipgrep.
+		mockSpawn.mockReturnValue(
+			createMockRipgrepProcess(["plain.txt\n"]) as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+
+		await listFiles("/test/dir", true, 100)
+
+		expect(mockSpawn.mock.calls[0][1]).toContain("--follow")
 	})
 
 	it("should keep ignored ancestor directories like /tmp from excluding recursive file results", async () => {

@@ -42,7 +42,6 @@ vi.mock("path", async () => {
 
 vi.mock("fs/promises", () => ({
 	readFile: vi.fn(),
-	realpath: vi.fn(async (filePath: string) => filePath),
 	stat: vi.fn(),
 }))
 
@@ -958,10 +957,7 @@ describe("ReadFileTool", () => {
 
 				expect(mockTask.didRejectTool).toBe(true)
 				expect(context.didReject).toBe(true)
-				expect(updateFileResult).toHaveBeenCalledWith("file1.ts", {
-					status: "approved",
-					approvedPath: "/test/workspace/file1.ts",
-				})
+				expect(updateFileResult).toHaveBeenCalledWith("file1.ts", { status: "approved" })
 				expect(updateFileResult).toHaveBeenCalledWith("file2.ts", expect.objectContaining({ status: "denied" }))
 			})
 
@@ -992,14 +988,8 @@ describe("ReadFileTool", () => {
 
 				expect(mockTask.didRejectTool).toBe(false)
 				expect(context.didReject).toBe(false)
-				expect(updateFileResult).toHaveBeenCalledWith("file1.ts", {
-					status: "approved",
-					approvedPath: "/test/workspace/file1.ts",
-				})
-				expect(updateFileResult).toHaveBeenCalledWith("file2.ts", {
-					status: "approved",
-					approvedPath: "/test/workspace/file2.ts",
-				})
+				expect(updateFileResult).toHaveBeenCalledWith("file1.ts", { status: "approved" })
+				expect(updateFileResult).toHaveBeenCalledWith("file2.ts", { status: "approved" })
 			})
 		})
 

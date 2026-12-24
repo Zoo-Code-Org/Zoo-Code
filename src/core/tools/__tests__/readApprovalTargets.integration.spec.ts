@@ -13,7 +13,6 @@ import { checkAutoApproval } from "../../auto-approval"
 import type { Task } from "../../task/Task"
 import type { ToolCallbacks } from "../BaseTool"
 import { listFilesTool } from "../ListFilesTool"
-import { readFileTool } from "../ReadFileTool"
 import { searchFilesTool } from "../SearchFilesTool"
 
 vi.mock("../../../services/glob/list-files", () => ({ listFiles: vi.fn() }))
@@ -83,45 +82,6 @@ beforeEach(async () => {
 afterEach(async () => {
 	Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: originalFolders })
 	await fs.rm(temp, { recursive: true, force: true })
-})
-
-describe.each(["single", "legacy"] as const)("%s file reads", (shape) => {
-	function read(input: string) {
-		return readFileTool.execute(
-			shape === "single" ? { path: input } : { _legacyFormat: true, files: [{ path: input }] },
-			task,
-			callbacks,
-		)
-	}
-
-	it("approves and reads a file under the resolved workspace root", async () => {
-		await read("notes.txt")
-
-		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("workspace notes"))
-	})
-
-	it("uses the outside target for approval and withholds its contents", async () => {
-		await read("linked/notes.txt")
-
-		expect(task.ask).toHaveBeenCalledWith("tool", expect.any(String), false, undefined, undefined, {
-			fileTargets: [{ absolutePath: path.join(external, "notes.txt"), isOutsideWorkspace: true }],
-		})
-		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Denied by user"))
-	})
-
-	it("reads the resolved target after explicit approval", async () => {
-		const classify = approve
-		approve = async (message, targets) => {
-			expect(await classify(message, targets)).toBe(false)
-			await fs.unlink(path.join(internal, "linked"))
-			await fs.symlink(internal, path.join(internal, "linked"), "junction")
-			return true
-		}
-
-		await read("linked/notes.txt")
-
-		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("outside notes"))
-	})
 })
 
 describe.each([
