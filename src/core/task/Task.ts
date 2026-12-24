@@ -151,7 +151,6 @@ import { MessageManager } from "../message-manager"
 import { validateAndFixToolResultIds } from "./validateToolResultIds"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
 import { hoistToolResultsToFront } from "./hoistToolResultsToFront"
-import { latestHistoryTimestamp, nextHistoryTimestamp } from "../task-persistence/historyTimestamp"
 import { prepareApiConversationMessage } from "./apiConversationHistory"
 import { waitForThoughtSignatureDrain } from "./thoughtSignatureDrain"
 import { detachOnAbort } from "../../api/providers/utils/abort-signal"
@@ -527,7 +526,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private blanketDeniedCommandThisTurn = false
 	public lastMessageTs?: number
-	private lastAllocatedMessageTs?: number
+	private lastBlockingAskId?: number
+	private activeBlockingAskId?: number
 	private autoApprovalTimeoutRef?: NodeJS.Timeout
 
 	// Tool Use
@@ -1567,7 +1567,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			apiConfiguration: source.apiConfiguration,
 			apiConversationHistory: this.apiConversationHistory,
 		})
-		prepared.ts = this.allocateMessageTimestamp()
 		if (message.role === "assistant" && this.currentAssistantMessageId) {
 			prepared.messageId = this.currentAssistantMessageId
 		}
@@ -1732,7 +1731,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const userMessageWithTs = {
 			...validatedMessage,
 			messageId: crypto.randomUUID(),
-			ts: this.allocateMessageTimestamp(),
+			ts: Date.now(),
 		}
 		this.apiConversationHistory.push(userMessageWithTs as ApiMessage)
 
@@ -1865,18 +1864,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
 		this.clineMessages = ensureMessageIdentifiers(messages)
-		for (const { ts } of this.clineMessages) {
-			this.lastAllocatedMessageTs = latestHistoryTimestamp(this.lastAllocatedMessageTs ?? 0, ts)
-		}
 		restoreTodoListForTask(this)
 	}
 
 	private hydrateApiConversationHistory(messages: ApiMessage[]) {
 		const previousLength = this.apiConversationHistory.length
 		this.apiConversationHistory = ensureMessageIdentifiers(messages)
-		for (const { ts } of this.apiConversationHistory) {
-			this.lastAllocatedMessageTs = latestHistoryTimestamp(this.lastAllocatedMessageTs ?? 0, ts)
-		}
 		this.mcpToolSelection.replaceHistory(previousLength, messages.length)
 	}
 
@@ -2059,18 +2052,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		 */
 		autoDenyDetail?: AutoDenyDetail
 	}> {
-		let blockingAskTs: number | undefined
+		let blockingAskId: number | undefined
 		try {
 			return await this.askWithShadowState(
-				(askTs) => {
-					blockingAskTs = askTs
+				(askId) => {
+					blockingAskId = askId
 					const tag =
 						type === "completion_result"
 							? "completion"
 							: type === "command" || type === "tool" || type === "use_mcp_server"
 								? "approval"
 								: "other"
-					this.markAskStarted({ tag, askTs }, autoApprovalContext?.handoffCompletionAskTs)
+					this.markAskStarted({ tag, askTs: askId }, autoApprovalContext?.handoffCompletionAskTs)
 				},
 				type,
 				text,
@@ -2080,22 +2073,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				autoApprovalContext,
 			)
 		} finally {
-			if (blockingAskTs !== undefined) {
-				this.markAskSettled(blockingAskTs)
+			if (blockingAskId !== undefined) {
+				if (this.activeBlockingAskId === blockingAskId) this.activeBlockingAskId = undefined
+				this.markAskSettled(blockingAskId)
 			}
 		}
 	}
 
-	private allocateMessageTimestamp(): number {
-		// The webview uses the timestamp as the row key for incremental updates.
-		const latest = latestHistoryTimestamp(this.lastAllocatedMessageTs ?? 0, this.lastMessageTs)
-		const ts = nextHistoryTimestamp(latest)
-		this.lastAllocatedMessageTs = ts
-		return ts
-	}
-
 	private async askWithShadowState(
-		onStart: (askTs: number) => void,
+		onStart: (askId: number) => void,
 		type: ClineAsk,
 		text?: string,
 		partial?: boolean,
@@ -2116,6 +2102,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		let askTs: number
+		let askId: number | undefined
+		const startBlockingAsk = () => {
+			// A complete ask owns its response even if two rows share a wall-clock timestamp.
+			askId = (this.lastBlockingAskId ?? 0) + 1
+			this.lastBlockingAskId = this.activeBlockingAskId = askId
+			this.lastMessageTs = askTs
+			onStart(askId)
+		}
+		const isCurrentAsk = () => this.activeBlockingAskId === askId && this.lastMessageTs === askTs
 
 		// Resolve auto-approval before adding the message so the state snapshot
 		// sent to the webview already carries isAnswered:true when the ask will
@@ -2183,15 +2178,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			throw new Error(`[RooCode#ask] task ${this.taskId}.${this.instanceId} aborted`)
 		}
 
-		const allocateAskTimestamp = (): number => {
-			try {
-				return this.allocateMessageTimestamp()
-			} catch (error) {
-				if (queuedMessage) this.messageQueueService.releaseMessage(queuedMessage.id)
-				throw error
-			}
-		}
-
 		if (partial !== undefined) {
 			const lastMessage = this.clineMessages.at(-1)
 
@@ -2215,7 +2201,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				} else {
 					// This is a new partial message, so add it with partial
 					// state.
-					askTs = allocateAskTimestamp()
+					askTs = Date.now()
 					this.lastMessageTs = askTs
 					await this.addToClineMessages({ ts: askTs, type: "ask", ask: type, text, partial, isProtected })
 					// console.log("Task#ask: current ask promise was ignored (#2)")
@@ -2241,8 +2227,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// So in this case we must make sure that the message ts is
 					// never altered after first setting it.
 					askTs = lastMessage.ts
-					this.lastMessageTs = askTs
-					onStart(askTs)
+					startBlockingAsk()
 					lastMessage.text = text
 					lastMessage.partial = false
 					lastMessage.progressStatus = progressStatus
@@ -2259,12 +2244,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					})
 				} else {
 					// This is a new and complete message, so add it like normal.
-					askTs = allocateAskTimestamp()
+					askTs = Date.now()
 					this.askResponse = undefined
 					this.askResponseText = undefined
 					this.askResponseImages = undefined
-					this.lastMessageTs = askTs
-					onStart(askTs)
+					startBlockingAsk()
 					await this.addToClineMessages({
 						ts: askTs,
 						type: "ask",
@@ -2278,12 +2262,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		} else {
 			// This is a new non-partial message, so add it like normal.
-			askTs = allocateAskTimestamp()
+			askTs = Date.now()
 			this.askResponse = undefined
 			this.askResponseText = undefined
 			this.askResponseImages = undefined
-			this.lastMessageTs = askTs
-			onStart(askTs)
+			startBlockingAsk()
 			await this.addToClineMessages({
 				ts: askTs,
 				type: "ask",
@@ -2293,6 +2276,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				isAnswered: isAutoAnswered || undefined,
 				autoApprovalDecision,
 			})
+		}
+
+		if (!isCurrentAsk()) {
+			if (queuedMessage) this.messageQueueService.releaseMessage(queuedMessage.id)
+			throw new AskIgnoredError("superseded")
 		}
 
 		const timeouts: NodeJS.Timeout[] = []
@@ -2326,6 +2314,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		} else if (approval.decision === "timeout") {
 			// Store the auto-approval timeout so it can be cancelled if user interacts
 			this.autoApprovalTimeoutRef = setTimeout(() => {
+				if (this.abort || !isCurrentAsk()) return
 				const { askResponse, text, images } = approval.fn()
 				this.handleWebviewAskResponse(askResponse, text, images)
 				this.autoApprovalTimeoutRef = undefined
@@ -2335,7 +2324,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// The state is mutable if the message is complete and the task will
 		// block (via the `pWaitFor`).
-		const isBlocking = !(this.askResponse !== undefined || this.lastMessageTs !== askTs)
+		const isBlocking = this.askResponse === undefined && isCurrentAsk()
 		const isMessageQueued = !this.messageQueueService.isEmpty()
 		// Keep queued user messages intact during command_output asks. Those asks
 		// are terminal flow-control, not conversational turns.
@@ -2360,7 +2349,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// can outrun that teardown, and a status transition published after
 		// abort would describe a task that no longer runs.
 		const armAskStatusTimers = (): void => {
-			const askStillPending = this.askResponse === undefined && this.lastMessageTs === askTs
+			const askStillPending = this.askResponse === undefined && isCurrentAsk()
 			if (!askStillPending || this.abort || partial || approval.decision !== "ask" || timeouts.length > 0) {
 				return
 			}
@@ -2373,8 +2362,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// `ask()`'s continuation reaches the teardown sweep, so liveness has
 			// to be re-checked here. Read-only: the `timeouts` ledger is never
 			// touched from the callbacks.
-			const statusTimerStillLive = (): boolean =>
-				!this.abort && this.askResponse === undefined && this.lastMessageTs === askTs
+			const statusTimerStillLive = (): boolean => !this.abort && this.askResponse === undefined && isCurrentAsk()
 
 			if (isInteractiveAsk(type)) {
 				timeouts.push(
@@ -2455,7 +2443,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						},
 						recheckAbort.signal,
 					)
-					if (!this.abort && this.askResponse === undefined && this.lastMessageTs === askTs) {
+					if (!this.abort && this.askResponse === undefined && isCurrentAsk()) {
 						// Any outcome on a still-live ask — the user answered or the
 						// ask was superseded — leaves the message for the next
 						// consumer; the `finally` below releases the claim and the ask
@@ -2529,7 +2517,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					},
 					recheckAbort.signal,
 				)
-				if (!this.abort && this.askResponse === undefined && this.lastMessageTs === askTs) {
+				if (!this.abort && this.askResponse === undefined && isCurrentAsk()) {
 					queuedMessageId = this.applyQueuedCommandPolicyAction(action, message, resolution)
 					// A "release" outcome leaves the ask pending while the queue stays
 					// non-empty, so the arm that `isStatusMutable` gates — computed
@@ -2553,7 +2541,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		try {
 			await pWaitFor(
 				() => {
-					if (this.abort || this.askResponse !== undefined || this.lastMessageTs !== askTs) {
+					if (this.abort || this.askResponse !== undefined || !isCurrentAsk()) {
 						return true
 					}
 
@@ -2618,7 +2606,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				throw new Error(`[ZooCode#ask] task ${this.taskId}.${this.instanceId} aborted`)
 			}
 
-			if (this.lastMessageTs !== askTs) {
+			if (!isCurrentAsk()) {
 				// Could happen if we send multiple asks in a row i.e. with
 				// command_output. It's important that when we know an ask could
 				// fail, it is handled gracefully.
@@ -2634,7 +2622,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				images: this.askResponseImages,
 				segments: this.askResponseSegments,
 				queuedMessageId,
-				...(type === "completion_result" && { askTs }),
+				...(type === "completion_result" && { askTs: askId }),
 				autoDenyDetail: this.pendingAutoDenyDetail,
 			}
 			this.askResponse = undefined
@@ -2740,7 +2728,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	public supersedePendingAsk(): void {
-		this.lastMessageTs = this.allocateMessageTimestamp()
+		this.activeBlockingAskId = undefined
+		this.lastMessageTs = Date.now()
 	}
 
 	/**
@@ -3069,7 +3058,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.postPartialMessageUpdate(lastMessage, "say")
 				} else {
 					// This is a new partial message, so add it with partial state.
-					const sayTs = this.allocateMessageTimestamp()
+					const sayTs = Date.now()
 
 					if (!options.isNonInteractive) {
 						this.lastMessageTs = sayTs
@@ -3113,7 +3102,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					})
 				} else {
 					// This is a new and complete message, so add it like normal.
-					const sayTs = this.allocateMessageTimestamp()
+					const sayTs = Date.now()
 
 					if (!options.isNonInteractive) {
 						this.lastMessageTs = sayTs
@@ -3132,7 +3121,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		} else {
 			// This is a new non-partial message, so add it like normal.
-			const sayTs = this.allocateMessageTimestamp()
+			const sayTs = Date.now()
 
 			// A "non-interactive" message is a message is one that the user
 			// does not need to respond to. We don't want these message types

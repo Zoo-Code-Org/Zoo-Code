@@ -17,7 +17,6 @@ import {
 	saveApiMessages,
 	saveTaskMessages,
 } from "../../task-persistence"
-import type { ApiMessage } from "../../task-persistence/apiMessages"
 import * as taskMessages from "../../task-persistence/taskMessages"
 import { ClineProvider } from "../ClineProvider"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
@@ -177,73 +176,6 @@ describe("subtask return production contract (#2677)", () => {
 		await provider?.dispose()
 		vi.restoreAllMocks()
 		await fs.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
-	})
-
-	it.each(["transcript", "API"] as const)(
-		"saves new delegated result rows after parent history dominated by %s",
-		async (source) => {
-			const future = Date.now() + 60_000
-			const uiTs = future + (source === "transcript" ? 1 : 0)
-			const apiTs = future + (source === "API" ? 1 : 0)
-			await saveTaskMessages({
-				taskId: "parent",
-				globalStoragePath: storage,
-				messages: [{ type: "say", say: "text", text: "Before delegation", ts: uiTs }],
-			})
-			const imported = JSON.parse('[{"role":"user","content":"Imported","ts":"invalid"}]') as ApiMessage[]
-			await saveApiMessages({
-				taskId: "parent",
-				globalStoragePath: storage,
-				messages: [
-					...imported,
-					{
-						role: "assistant",
-						content: [{ type: "tool_use", name: "new_task", id: "new-child", input: {} }],
-						ts: apiTs,
-					},
-				],
-			})
-			await expect(
-				provider.reopenParentFromDelegation({
-					parentTaskId: "parent",
-					childTaskId: "child",
-					completionResultSummary: "Result",
-				}),
-			).resolves.toBe(true)
-
-			const ui = await readTaskMessages({ taskId: "parent", globalStoragePath: storage })
-			const api = await readApiMessages({ taskId: "parent", globalStoragePath: storage })
-			expect(ui).toEqual([
-				expect.objectContaining({ ts: uiTs, text: "Before delegation" }),
-				expect.objectContaining({ say: "subtask_result", ts: future + 2 }),
-			])
-			expect(api).toEqual([
-				expect.objectContaining({ role: "user", content: "Imported", ts: "invalid" }),
-				expect.objectContaining({ role: "assistant", ts: apiTs }),
-				expect.objectContaining({ role: "user", ts: future + 2 }),
-			])
-		},
-	)
-
-	it("rejects an exhausted parent history before writing either result", async () => {
-		await saveTaskMessages({
-			taskId: "parent",
-			globalStoragePath: storage,
-			messages: [{ type: "say", say: "text", text: "Last supported row", ts: 8_640_000_000_000_000 }],
-		})
-		const beforeUi = await readTaskMessages({ taskId: "parent", globalStoragePath: storage })
-		const beforeApi = await readApiMessages({ taskId: "parent", globalStoragePath: storage })
-		await expect(
-			provider.reopenParentFromDelegation({
-				parentTaskId: "parent",
-				childTaskId: "child",
-				completionResultSummary: "Result",
-			}),
-		).rejects.toThrow(RangeError)
-
-		expect(await readTaskMessages({ taskId: "parent", globalStoragePath: storage })).toEqual(beforeUi)
-		expect(await readApiMessages({ taskId: "parent", globalStoragePath: storage })).toEqual(beforeApi)
-		expect(provider["taskHistoryStore"].get("parent")?.awaitingChildId).toBe("child")
 	})
 
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {

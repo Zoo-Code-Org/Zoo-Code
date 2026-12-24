@@ -65,10 +65,10 @@ AskTimestamps == {n + 1}
 latches == <<abort, abandoned, disposed, reason>>
 
 \* The guards and effects of the Transitions table. RunStateKernelMC.tla overrides one of them in each sabotage config.
-\* PR 3183, discussion_r5041045646. Expect distinct ask timestamps even when the clock repeats.
-\* A partial row keeps its timestamp when it becomes a blocking ask. Reuse breaks NewestShown.
+\* PR 3183, discussion_r5041045646. Use a distinct task-local ID even when row timestamps match.
+\* The ID is assigned at blocking ask start. Partial rows do not consume IDs.
 \* Covered 1, added 0, gap 0. The base passes with 12390 states. Reuse fails at 115 states.
-\* The three Task.ask cases failed before the fix and pass after it. TLC took under one minute.
+\* The Task.ask tests use the same wall-clock value for both rows. TLC takes under one minute.
 AskTsFresh(t) == t = n + 1
 InitializedLatches == UNCHANGED <<abort, abandoned, disposed>>
 StreamStartGuard == phase = "running"

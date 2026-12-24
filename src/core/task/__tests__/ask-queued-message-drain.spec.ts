@@ -124,7 +124,7 @@ describe("Task.ask queued message drain", () => {
 				})
 				const older = task.ask("followup", "Older ask")
 				void older.catch(() => undefined)
-				await vi.waitFor(() => expect(task.runState.ask).toMatchObject({ tag: "other", askTs: 100 }))
+				await vi.waitFor(() => expect(task.runState.ask).toMatchObject({ tag: "other", askTs: 1 }))
 
 				if (kind === "finalized partial") {
 					await expect(task.ask("tool", "Approval", true)).rejects.toThrow("new partial")
@@ -133,9 +133,10 @@ describe("Task.ask queued message drain", () => {
 				const approval = task.ask("tool", "Approval", kind === "standalone" ? undefined : false)
 				void approval.catch(() => undefined)
 				await vi.waitFor(() => expect(task.runState.ask).toMatchObject({ tag: "approval" }))
-				expect(task.runState.ask).toMatchObject({ tag: "approval", askTs: 101 })
+				expect(task.runState.ask).toMatchObject({ tag: "approval", askTs: 2 })
+				expect(task.clineMessages.map(({ ts }) => ts)).toEqual([100, 100])
 				await expect(older).rejects.toThrow("superseded")
-				expect(task.runState.ask).toMatchObject({ tag: "approval", askTs: 101 })
+				expect(task.runState.ask).toMatchObject({ tag: "approval", askTs: 2 })
 				if (kind === "finalized partial") {
 					expect(task.clineMessages.at(-1)).toMatchObject({ ts: partialTs, partial: false })
 				}
@@ -149,74 +150,21 @@ describe("Task.ask queued message drain", () => {
 		},
 	)
 
-	it.each([undefined, false, true])(
-		"keeps say rows distinct from a pending approval (partial = %s)",
-		async (partial) => {
-			const task = await createTask()
-			const clock = vi.spyOn(Date, "now").mockReturnValue(100)
-			try {
-				vi.mocked(task["addToClineMessages"]).mockImplementation(async (message) => {
-					task.clineMessages.push(message)
-				})
-				await task.overwriteClineMessages([{ ts: 101, type: "say", say: "text", text: "Restored" }], false)
-				const approval = task.ask("tool", "Approval")
-				void approval.catch(() => undefined)
-				await vi.waitFor(() => expect(task.runState.ask).toMatchObject({ tag: "approval" }))
-				const approvalTs = task.lastMessageTs!
-				clock.mockReturnValue(approvalTs)
-				await task.say("text", "Progress", undefined, partial, undefined, undefined, { isNonInteractive: true })
-				if (partial) {
-					await task.say("text", "Done", undefined, false, undefined, undefined, { isNonInteractive: true })
-				}
-				expect(task.clineMessages.map(({ ts }) => ts)).toEqual([101, 102, 103])
-				expect(task.lastMessageTs).toBe(approvalTs)
-				task["askResponse"] = "yesButtonClicked"
-				await expect(approval).resolves.toMatchObject({ response: "yesButtonClicked" })
-			} finally {
-				task.requestAbort(false)
-				clock.mockRestore()
-			}
-		},
-	)
-
-	it("does not reuse a transcript timestamp after rewind removes the row", async () => {
+	it("can supersede an ask without allocating a new transcript timestamp", async () => {
 		const task = await createTask()
 		const clock = vi.spyOn(Date, "now").mockReturnValue(100)
 		try {
-			vi.mocked(task["addToClineMessages"]).mockImplementation(async (message) => {
-				task.clineMessages.push(message)
-			})
-			await task.say("text", "Before rewind", undefined, undefined, undefined, undefined, {
-				isNonInteractive: true,
-			})
-			expect(task.clineMessages.at(-1)?.ts).toBe(100)
-			await task.overwriteClineMessages([], false)
-			expect(task.clineMessages).toEqual([])
-			expect(task.lastMessageTs).toBeUndefined()
-			await task.say("text", "After rewind")
-			expect(task.clineMessages.at(-1)?.ts).toBe(101)
+			const ask = task.ask("followup", "Pending")
+			const result = expect(ask).rejects.toThrow("superseded")
+			await vi.waitFor(() => expect(task.runState.ask).toMatchObject({ tag: "other", askTs: 1 }))
+			task.supersedePendingAsk()
+			await result
+			expect(task.lastMessageTs).toBe(100)
+			expect(task.runState.ask).toEqual({ tag: "none" })
 		} finally {
+			task.requestAbort(false)
 			clock.mockRestore()
 		}
-	})
-
-	it("continues from the last supported timestamp after reload without writing a duplicate row", async () => {
-		const maximum = 8_640_000_000_000_000
-		const original = await createTask()
-		vi.mocked(original["addToClineMessages"]).mockImplementation(async (message) => {
-			original.clineMessages.push(message)
-		})
-		await original.overwriteClineMessages([{ type: "say", say: "text", text: "Previous", ts: maximum - 1 }], false)
-		await original.say("text", "Last supported row")
-		expect(original.clineMessages.at(-1)?.ts).toBe(maximum)
-
-		const reloaded = await createTask()
-		await reloaded.overwriteClineMessages(original.clineMessages, false)
-		reloaded.messageQueueService.addMessage("Retain feedback")
-		await expect(reloaded.ask("followup", "No remaining timestamp")).rejects.toThrow(RangeError)
-		expect(reloaded["addToClineMessages"]).not.toHaveBeenCalled()
-		expect(reloaded.runState.ask).toEqual({ tag: "none" })
-		expect(reloaded.messageQueueService.claimNextMessage()?.text).toBe("Retain feedback")
 	})
 
 	it("tracks the pre-turn recovery ask after local completion", async () => {

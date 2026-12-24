@@ -173,7 +173,6 @@ import { getNonce } from "./getNonce"
 import { getUri } from "./getUri"
 import { omitOriginalContentFromExtensionMessage } from "./stripOriginalContent"
 import { REQUESTY_BASE_URL } from "../../shared/utils/requesty"
-import { latestHistoryTimestamp, nextHistoryTimestamp } from "../task-persistence/historyTimestamp"
 import { validateAndFixToolResultIds } from "../task/validateToolResultIds"
 import { PendingEditOperationStore, type PendingEditOperationInput } from "./PendingEditOperationStore"
 
@@ -5114,14 +5113,12 @@ export class ClineProvider
 				return false
 			}
 
+			// 2) Inject synthetic records: UI subtask_result and update API tool_result
+			const ts = Date.now()
+
 			// Defensive: ensure arrays
 			if (!Array.isArray(parentClineMessages)) parentClineMessages = []
 			if (!Array.isArray(parentApiMessages)) parentApiMessages = []
-
-			// The parent task is closed. Start after its saved transcript and API turns.
-			const includeTimestamp = (latest: number, { ts }: { ts?: number }) => latestHistoryTimestamp(latest, ts)
-			const latest = parentApiMessages.reduce(includeTimestamp, parentClineMessages.reduce(includeTimestamp, 0))
-			const ts = nextHistoryTimestamp(latest)
 
 			const subtaskUiMessage: ClineMessage = {
 				messageId: crypto.randomUUID(),
