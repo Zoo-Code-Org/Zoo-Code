@@ -14,6 +14,8 @@
 \* A hidden canonical ancestor must not disable ignores for a visible requested path.
 \* Claude #3052 test gaps: covered 3 in RenderResults and UseLogicalIgnorePath.
 \* Tests now check task.say, the requested path, and the resolved display path.
+\* Claude follow-up: covered 2 more logical path/result payload test gaps.
+\* Gap: plain chat parse noise is a UI guard outside this scan model.
 
 EXTENDS TLC
 

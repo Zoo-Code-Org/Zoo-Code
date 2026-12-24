@@ -455,6 +455,7 @@ export const ChatRowContent = ({
 	}
 
 	const tool = useMemo(() => {
+		if (message.ask !== "tool" && message.say !== "tool") return null
 		const parsed = safeJsonParse<ClineSayTool>(message.text)
 		if (message.ask === "tool") return parsed
 		if (

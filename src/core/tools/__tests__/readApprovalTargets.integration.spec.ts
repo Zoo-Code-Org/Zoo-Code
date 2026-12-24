@@ -134,7 +134,11 @@ describe.each([
 				task.rooIgnoreController,
 				cwd,
 			)
-			expect(task.say).toHaveBeenCalledWith("tool", expect.stringContaining('"content":"search results"'))
+			const approvalMessage = JSON.parse(vi.mocked(callbacks.askApproval).mock.calls[0][1] ?? "") as ClineSayTool
+			expect(task.say).toHaveBeenCalledWith(
+				"tool",
+				JSON.stringify({ ...approvalMessage, content: "search results" }),
+			)
 		}
 	})
 
@@ -176,7 +180,26 @@ describe("listing a linked directory", () => {
 
 		await listFilesTool.execute({ path: "linked", recursive: true }, task, callbacks)
 
+		expect(listFiles).toHaveBeenCalledWith(external, true, 200, false, path.join(cwd, "linked"))
 		expect(vi.mocked(callbacks.pushToolResult).mock.calls[0]?.[0]).toContain("sub/")
+	})
+
+	it("passes the requested subdirectory to search", async () => {
+		const requested = path.join(cwd, "nested")
+		const resolved = path.join(internal, "nested")
+		await fs.mkdir(resolved)
+		vi.mocked(regexSearchFiles).mockResolvedValue("nested result")
+
+		await searchFilesTool.execute({ path: "nested", regex: "notes" }, task, callbacks)
+
+		expect(regexSearchFiles).toHaveBeenCalledWith(
+			cwd,
+			resolved,
+			"notes",
+			undefined,
+			task.rooIgnoreController,
+			requested,
+		)
 	})
 
 	it.each(["linked/", "other/"])("applies the requested alias rule %s before showing results", async (rule) => {

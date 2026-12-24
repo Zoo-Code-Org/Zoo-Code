@@ -55,6 +55,16 @@ const renderChatRow = (message: ChatRowMessage, isExpanded = false) =>
 	)
 
 describe("ChatRow - skill and codebase search", () => {
+	it("does not parse plain chat text as tool JSON", () => {
+		const parseError = vi.spyOn(console, "error").mockImplementation(() => {})
+		try {
+			renderChatRow({ type: "say", say: "text", ts: Date.now(), text: "hello", partial: false })
+			expect(parseError).not.toHaveBeenCalled()
+		} finally {
+			parseError.mockRestore()
+		}
+	})
+
 	it("shows an approved listing result to the user", () => {
 		const message: ChatRowMessage = {
 			type: "say",
