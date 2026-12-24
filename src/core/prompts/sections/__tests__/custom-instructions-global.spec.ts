@@ -1,3 +1,4 @@
+import fs from "fs/promises"
 import * as path from "path"
 
 // Use vi.hoisted to ensure mocks are available during hoisting
@@ -35,6 +36,7 @@ vi.mock("os", () => ({
 vi.mock("fs/promises", () => ({
 	default: {
 		stat: mockStat,
+		realpath: async (filename: string) => filename,
 		readFile: mockReadFile,
 		readdir: mockReaddir,
 		lstat: mockLstat,
@@ -276,3 +278,10 @@ describe("custom-instructions global .roo support", () => {
 		})
 	})
 })
+
+// These tests exercise prompt assembly and error handling; filesystem authorization has its own tests.
+vi.mock("../project-rule-files", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../project-rule-files")>()),
+	resolveProjectRulePath: async (_root: string, filename: string) => filename,
+	readProjectRuleFile: (_root: string, filename: string) => fs.readFile(filename, "utf-8"),
+}))

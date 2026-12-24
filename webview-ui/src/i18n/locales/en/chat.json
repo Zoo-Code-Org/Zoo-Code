@@ -210,7 +210,7 @@
 		"current": "Current"
 	},
 	"instructionRefresh": {
-		"warningHeader": "Some instructions could not be reloaded",
+		"warningHeader": "Some instructions could not be loaded",
 		"description": "Continuing with the instructions that could be loaded. Affected sources:"
 	},
 	"contextManagement": {

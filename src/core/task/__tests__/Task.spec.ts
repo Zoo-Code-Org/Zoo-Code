@@ -3694,6 +3694,36 @@ describe("Cline", () => {
 		const warningCalls = (saySpy: { mock: { calls: unknown[][] } }) =>
 			saySpy.mock.calls.filter(([type]) => type === "instruction_refresh_warning")
 
+		it("reports a rejected rule on the initial prompt before the model call", async () => {
+			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([
+				{ sourcePath: "/workspace/.roorules", code: "ERR_RULE_PATH" },
+			])
+			task["pendingInstructionRefresh"] = false
+
+			await task.attemptApiRequest(0).next()
+
+			expect(Array.isArray(promptSpy.mock.calls[0][2])).toBe(true)
+			expect(warningCalls(saySpy).map(([, text]) => text)).toEqual(["/workspace/.roorules (ERR_RULE_PATH)"])
+			expect(saySpy.mock.invocationCallOrder[0]).toBeLessThan(createSpy.mock.invocationCallOrder[0])
+		})
+
+		it("continues past a persistent rule read failure on the next request", async () => {
+			const { task, promptSpy, saySpy, createSpy } = await armRefreshRequest([])
+			task["pendingInstructionRefresh"] = false
+			promptSpy.mockImplementation(async (_state, _modelInfo, collector) => {
+				if (!collector) throw new Error("A rule read failed without a collector")
+				collector.push({ sourcePath: "/workspace/.roorules", code: "EACCES" })
+				return "system prompt without the unreadable rule"
+			})
+
+			await task.attemptApiRequest(0).next()
+			await task.attemptApiRequest(0).next()
+
+			expect(promptSpy).toHaveBeenCalledTimes(2)
+			expect(createSpy).toHaveBeenCalledTimes(2)
+			expect(warningCalls(saySpy)).toHaveLength(1)
+		})
+
 		it("settles an aborted first read even while the provider is still pending", async () => {
 			const { task, createSpy } = await armRefreshRequest([])
 			const { default: realWaitFor } = await vi.importActual<typeof import("p-wait-for")>("p-wait-for")
@@ -3782,7 +3812,7 @@ describe("Cline", () => {
 			expect(task["pendingInstructionRefresh"]).toBe(false)
 
 			await task.attemptApiRequest(0).next()
-			expect(promptSpy.mock.calls[1][2]).toBeUndefined()
+			expect(Array.isArray(promptSpy.mock.calls[1][2])).toBe(true)
 			expect(warningCalls(saySpy)).toHaveLength(1)
 		})
 
@@ -3809,7 +3839,7 @@ describe("Cline", () => {
 			expect(task["pendingInstructionRefresh"]).toBe(false)
 
 			await task.attemptApiRequest(0).next()
-			expect(promptSpy.mock.calls[2][2]).toBeUndefined()
+			expect(Array.isArray(promptSpy.mock.calls[2][2])).toBe(true)
 			expect(warningCalls(saySpy)).toHaveLength(1)
 
 			task["onContextCondensed"]()
