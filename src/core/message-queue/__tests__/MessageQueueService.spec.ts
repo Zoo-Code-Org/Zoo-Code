@@ -53,6 +53,19 @@ describe("MessageQueueService claims", () => {
 		expect(queue.hasUnclaimed()).toBe(false)
 	})
 
+	it("is answering an ask while a message is claimed for one, not while a message is edited", () => {
+		const queue = new MessageQueueService()
+		const edited = queue.addMessage("edited")!
+		const answer = queue.addMessage("answer")!
+		queue.beginEdit(edited.id)
+		expect(queue.isAnsweringAsk()).toBe(false)
+
+		expect(queue.claimNextMessage()).toEqual(answer)
+		expect(queue.isAnsweringAsk()).toBe(true)
+		queue.releaseMessage(answer.id)
+		expect(queue.isAnsweringAsk()).toBe(false)
+	})
+
 	it("pins isEmpty() to queue length so an outstanding claim does not empty it", () => {
 		const queue = new MessageQueueService()
 		const message = queue.addMessage("held")!

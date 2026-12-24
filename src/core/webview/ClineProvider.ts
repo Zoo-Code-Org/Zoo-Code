@@ -1573,7 +1573,8 @@ export class ClineProvider
 				options?.beforeReplace?.()
 			} catch (error) {
 				refusal = error
-				undoMode?.()
+				// A task the user opened meanwhile has taken over the restored mode.
+				if (!isSuperseded()) undoMode?.()
 				throw error
 			}
 		}

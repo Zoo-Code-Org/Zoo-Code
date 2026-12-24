@@ -105,7 +105,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private lifecycleEpoch = 0
 	/** Serializes eligibility sync so activate and deactivate cannot overlap. */
 	private syncChain: Promise<void> = Promise.resolve()
-	private commandPollInFlight = false
+	/** The lifecycle whose poll is in flight. A new session does not wait for the poll of the ended one. */
+	private commandPollEpoch: number | undefined
 	private commandPollsToSkip = 0
 	/** Polling goes on while commands wait and run, so a later Stop or Abort still gets through. */
 	private readonly commandQueue = new RemoteCommandQueue((message) => this.log(message))
@@ -750,7 +751,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private async pollCommands(): Promise<void> {
-		if (!this.active || this.disposed || this.commandPollInFlight || !this.canCallServer()) return
+		if (!this.active || this.disposed || this.commandPollEpoch === this.lifecycleEpoch || !this.canCallServer())
+			return
 		// flushEvents ends a session that is no longer eligible.
 		if (!this.evaluateEligible()) return
 		if (this.commandPollsToSkip > 0) {
@@ -758,8 +760,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			return
 		}
 
-		this.commandPollInFlight = true
 		const epoch = this.lifecycleEpoch
+		this.commandPollEpoch = epoch
 		try {
 			const result = await this.serverWait.track(() => this.client.getCommands(this.instanceId))
 			if (!this.isLifecycleCurrent(epoch)) return
@@ -780,7 +782,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				this.commandQueue.enqueue(command, isCurrent, () => this.executeCommand(command, epoch))
 			}
 		} finally {
-			this.commandPollInFlight = false
+			if (this.commandPollEpoch === epoch) this.commandPollEpoch = undefined
 		}
 	}
 

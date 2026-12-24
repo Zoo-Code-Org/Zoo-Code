@@ -11,7 +11,14 @@ import { toRemoteHostTask } from "../remoteHostTask"
 const cloud = vi.hoisted(() => ({ hasInstance: vi.fn(() => false), instance: { getAllowList: vi.fn() } }))
 vi.mock("@roo-code/cloud", () => ({ CloudService: cloud }))
 
-function setup({ pendingAsk = false, running = false, ask = "followup", abort = false, abandoned = false } = {}) {
+function setup({
+	pendingAsk = false,
+	running = false,
+	ask = "followup",
+	abort = false,
+	abandoned = false,
+	answering = false,
+} = {}) {
 	const task = {
 		abort,
 		abandoned,
@@ -29,7 +36,7 @@ function setup({ pendingAsk = false, running = false, ask = "followup", abort = 
 		denyAsk: vi.fn(),
 		handleTerminalOperation: vi.fn().mockResolvedValue(undefined),
 		submitUserMessage: vi.fn().mockResolvedValue(undefined),
-		messageQueueService: { addMessage: vi.fn() },
+		messageQueueService: { addMessage: vi.fn(), isAnsweringAsk: () => answering },
 	}
 	return { task, host: toRemoteHostTask(task as unknown as Task) }
 }
@@ -108,6 +115,13 @@ describe("toRemoteHostTask", () => {
 			expect(task.messageQueueService.addMessage).toHaveBeenCalledOnce()
 		},
 	)
+
+	it("queues a message behind one that is about to answer the ask", async () => {
+		const { task, host } = setup({ pendingAsk: true, answering: true })
+		await host.submitMessage("and use tabs")
+		expect(task.submitUserMessage).not.toHaveBeenCalled()
+		expect(task.messageQueueService.addMessage).toHaveBeenCalledOnce()
+	})
 
 	it.each([{ abort: true }, { abandoned: true }])("refuses a message for a stopping task (%o)", async (stopping) => {
 		const { task, host } = setup(stopping)

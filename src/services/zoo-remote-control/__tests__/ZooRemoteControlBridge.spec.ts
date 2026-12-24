@@ -182,7 +182,7 @@ describe("ZooRemoteControlBridge", () => {
 			approveAsk: vi.fn(),
 			denyAsk: vi.fn(),
 			submitUserMessage: api.sendMessage,
-			messageQueueService: { addMessage: queueMessage },
+			messageQueueService: { addMessage: queueMessage, isAnsweringAsk: () => false },
 		}
 		provider.getCurrentTask.mockReturnValue(task)
 		return task
@@ -1435,6 +1435,33 @@ describe("ZooRemoteControlBridge", () => {
 		void bridge.setSessionActive(true, "task-1").catch(() => {})
 		await vi.advanceTimersByTimeAsync(0)
 		expect(await pollsWithin(2_000)).toBe(1)
+		bridge.dispose()
+	})
+
+	it("polls for a new session at once while a poll of the ended one is still waiting", async () => {
+		const bridge = await activateEligibleBridge()
+		const settle: (() => void)[] = []
+		client.getCommands.mockClear()
+		client.getCommands.mockImplementation(
+			() =>
+				new Promise((resolve) => settle.push(() => resolve({ ok: true, status: 200, body: { commands: [] } }))),
+		)
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(1)
+
+		await bridge.setSessionActive(false)
+		useLiveTask()
+		void bridge.setSessionActive(true, "task-1").catch(() => {})
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(2)
+
+		// The late answer to the ended session does not let a second poll of the new one start beside the first.
+		settle[0]()
+		await vi.advanceTimersByTimeAsync(4_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(2)
+		settle[1]()
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(3)
 		bridge.dispose()
 	})
 

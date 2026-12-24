@@ -807,10 +807,13 @@ describe("Single-open-task invariant", () => {
 		})
 
 		it.each([
-			{ picked: undefined, kept: "architect" },
-			{ picked: "debug", kept: "debug" },
-		])("leaves the IDE in $kept mode when a resume is refused after it set its own", async ({ picked, kept }) => {
-			const { provider } = makeProvider()
+			{ when: "the session ended", picked: undefined, opened: false, kept: "architect" },
+			{ when: "the user picked another mode", picked: "debug", opened: false, kept: "debug" },
+			// The user's new task started in the restored mode, so the IDE stays in it.
+			{ when: "the user opened a task", picked: undefined, opened: true, kept: "code" },
+		])("leaves the IDE in $kept mode when $when during a resume that set its own", async (testCase) => {
+			const { picked, opened, kept } = testCase
+			const { provider, registry } = makeProvider()
 			let mode: unknown = "architect"
 			let sessionOn = true
 			Object.assign(provider, {
@@ -823,7 +826,8 @@ describe("Single-open-task invariant", () => {
 			vi.mocked(provider.getState).mockImplementationOnce(async () => {
 				expect(mode).toBe("code")
 				mode = picked ?? mode
-				sessionOn = false
+				if (opened) registry.push({ taskId: "newer", instanceId: "newer-1" } as unknown as Task)
+				else sessionOn = false
 				return { apiConfiguration: {}, experiments: {} } as Awaited<ReturnType<ClineProvider["getState"]>>
 			})
 			await expect(
@@ -836,7 +840,7 @@ describe("Single-open-task invariant", () => {
 						},
 					},
 				),
-			).rejects.toThrow("session ended")
+			).rejects.toThrow(opened ? TaskSupersededError : "session ended")
 			expect(mode).toBe(kept)
 		})
 	})

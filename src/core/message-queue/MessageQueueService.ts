@@ -207,6 +207,11 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		return this._messages.some((message) => !this.claimedMessageIds.has(message.id))
 	}
 
+	/** Whether an ask is taking a message as its answer. An open editor also holds a claim, but answers nothing. */
+	public isAnsweringAsk(): boolean {
+		return [...this.claimedMessageIds].some((id) => !this.editTokens.has(id))
+	}
+
 	public dispose(): void {
 		this._messages = []
 		this.claimedMessageIds.clear()

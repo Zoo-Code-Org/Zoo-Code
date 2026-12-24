@@ -1,5 +1,7 @@
 import { executeRemoteCommand, type ZooRemoteCommand } from "@roo-code/core"
 
+import type { ClineMessage } from "@roo-code/types"
+
 import { Task } from "../Task"
 import { setAbortLatch } from "../../../test-utils/run-state"
 import { toRemoteHostTask } from "../../../services/zoo-remote-control/remoteHostTask"
@@ -285,6 +287,20 @@ describe("remote commands on a real task", () => {
 
 			await expect(task.ask("followup", "Which one?", false)).resolves.toMatchObject({ text })
 			await expect(task.ask("followup", "And now?", false)).resolves.toMatchObject({ text: "use tabs" })
+		})
+
+		it("does not lose a message that arrives while an earlier one is about to answer a question", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			// The question is on screen, but not saved yet, so the queued message has not answered it.
+			fields(task).addToClineMessages = vi.fn(async (message: ClineMessage) => {
+				task.clineMessages.push(message)
+				if (message.text === "Which one?") await toRemoteHostTask(task).submitMessage("and use tabs")
+			})
+
+			await expect(task.ask("followup", "Which one?", false)).resolves.toMatchObject({ text })
+			await expect(task.ask("followup", "And now?", false)).resolves.toMatchObject({ text: "and use tabs" })
 		})
 
 		it("still answers a question", async () => {

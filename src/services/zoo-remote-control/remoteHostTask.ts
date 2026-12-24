@@ -42,7 +42,8 @@ export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
 			const ask = task.hasPendingAsk()
 				? task.clineMessages.find(({ ts, type }) => ts === task.lastMessageTs && type === "ask")?.ask
 				: undefined
-			if (ask && !isButtonOnlyAsk(ask)) {
+			// An earlier message that is about to answer the ask would overwrite this one.
+			if (ask && !isButtonOnlyAsk(ask) && !task.messageQueueService.isAnsweringAsk()) {
 				await task.submitUserMessage(text, undefined, undefined, undefined, segments)
 				return
 			}
