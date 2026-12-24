@@ -5,6 +5,19 @@
 
 import * as path from "path"
 
+// Platform stub for publish tests (#2203). Restores the real platform after.
+// The publish helper reads process.platform at every call, so a stub takes
+// effect without a module re-import.
+export function stubPlatform(value: string): () => void {
+	const original = Object.getOwnPropertyDescriptor(process, "platform")
+	Object.defineProperty(process, "platform", { value, configurable: true, writable: true })
+	return () => {
+		if (original) {
+			Object.defineProperty(process, "platform", original)
+		}
+	}
+}
+
 // Platform-agnostic test paths
 // Use forward slashes for consistency, then normalize with path.normalize
 const HOME_DIR = process.platform === "win32" ? "C:\\Users\\testuser" : "/home/user"
