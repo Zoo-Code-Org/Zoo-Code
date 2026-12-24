@@ -1307,17 +1307,9 @@ describe("ChatView - Message Queueing Tests", () => {
 			],
 		})
 
-		// Wait for state to be updated
-		await waitFor(() => {
-			expect(getByTestId("chat-textarea")).toBeInTheDocument()
-		})
-
-		// Clear message calls before simulating user input
+		const input = getByTestId("chat-textarea").querySelector("input")!
+		await waitFor(() => expect(input).toHaveAttribute("data-sending-disabled", "true"))
 		vscodePostMessageMock.cleanup()
-
-		// Simulate user typing and sending a message during the spinner
-		const chatTextArea = getByTestId("chat-textarea")
-		const input = chatTextArea.querySelector("input")! as HTMLInputElement
 
 		// Trigger message send by simulating typing and Enter key press
 		await act(async () => {

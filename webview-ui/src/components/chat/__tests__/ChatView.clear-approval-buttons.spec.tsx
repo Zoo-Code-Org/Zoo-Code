@@ -112,22 +112,24 @@ const START_NEW_TASK_BUTTON_LABEL = "chat:startNewTask.title"
 const SEE_NEW_CHANGES_BUTTON_LABEL = "chat:seeNewChanges.title"
 const RESTORE_CHANGES_BUTTON_LABEL = "chat:restoreChanges.title"
 
-const hydrateState = (clineMessages: ClineMessage[]) => {
-	window.postMessage(
-		{
-			type: "state",
-			state: {
-				version: "1.0.0",
-				clineMessages,
-				taskHistory: [],
-				shouldShowAnnouncement: false,
-				allowedCommands: [],
-				alwaysAllowExecute: false,
-				cloudIsAuthenticated: false,
-				telemetrySetting: "enabled",
+const hydrateState = (clineMessages: ClineMessage[], currentTaskId?: string) => {
+	window.dispatchEvent(
+		new MessageEvent("message", {
+			data: {
+				type: "state",
+				state: {
+					version: "1.0.0",
+					currentTaskId,
+					clineMessages,
+					taskHistory: [],
+					shouldShowAnnouncement: false,
+					allowedCommands: [],
+					alwaysAllowExecute: false,
+					cloudIsAuthenticated: false,
+					telemetrySetting: "enabled",
+				},
 			},
-		},
-		"*",
+		}),
 	)
 }
 
@@ -239,6 +241,94 @@ describe("ChatView approval button behavior", () => {
 			},
 		)
 	})
+
+	const stopButton = () => screen.queryByRole("button", { name: "chat:stop.title" })
+	const request = { type: "say", say: "api_req_started", ts: 2, text: '{"cost":0.01}' } as const
+
+	it("keeps Stop through a usage update until the task completes", async () => {
+		renderChatView()
+		const task = { type: "say", say: "text", ts: 1, text: "Initial task" } as const
+		await act(async () => hydrateState([task], "task-1"))
+		expect(stopButton()).toBeInTheDocument()
+		await act(async () => hydrateState([task, { ...request, text: "{}" }], "task-1"))
+		expect(stopButton()).toBeInTheDocument()
+		await act(async () => hydrateState([task, request], "task-1"))
+		expect(stopButton()).toBeInTheDocument()
+		await act(async () => hydrateState([task, request, { type: "say", say: "completion_result", ts: 3 }], "task-1"))
+		expect(stopButton()).toBeNull()
+	})
+
+	it("keeps a prompt open when a checkpoint arrives and clears it on resolution", async () => {
+		renderChatView()
+		const [task, prompt] = commandAsk()
+		const checkpoint = { type: "say", say: "checkpoint_saved", ts: 3 } as const
+		await act(async () => hydrateState([task, prompt, checkpoint]))
+		expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
+		expect(stopButton()).toBeNull()
+		await act(async () => hydrateState([task, { ...prompt, isAnswered: true }, checkpoint]))
+		expect(screen.queryByText(RUN_BUTTON_LABEL)).toBeNull()
+		expect(stopButton()).toBeInTheDocument()
+	})
+
+	it.each([
+		["tool", '{"tool":"readFile","path":"file.ts"}', "chat:approve.title"],
+		["tool", '{"tool":"editedExistingFile","path":"file.ts"}', "chat:save.title"],
+		["command", "echo hi", RUN_BUTTON_LABEL],
+		["use_mcp_server", "{}", "chat:approve.title"],
+	])("shows the %s controls only when the request needs a decision", async (ask, text, label) => {
+		renderChatView()
+		const prompt = { type: "ask", ask, ts: 3, text } as const
+		const history = [commandAsk()[0], request]
+		await act(async () => hydrateState([...history, { ...prompt, partial: true }]))
+		expect(stopButton()).toBeInTheDocument()
+		expect(screen.queryByText(label)).toBeNull()
+		expect(screen.queryByText(DENY_BUTTON_LABEL)).toBeNull()
+
+		await act(async () => hydrateState([...history, { ...prompt, partial: false }]))
+		expect(screen.getByText(label)).toBeEnabled()
+		expect(screen.getByText(DENY_BUTTON_LABEL)).toBeEnabled()
+		expect(stopButton()).toBeNull()
+	})
+
+	it.each([RUN_BUTTON_LABEL, DENY_BUTTON_LABEL])(
+		"keeps Stop visible after %s and a late usage update",
+		async (label) => {
+			renderChatView()
+			const [task, prompt] = commandAsk()
+			const pending = { ...prompt, ts: 3 }
+			await act(async () => hydrateState([task, { ...request, text: "{}" }, pending]))
+			fireEvent.click(screen.getByText(label))
+			expect(stopButton()).toBeInTheDocument()
+			await act(async () => hydrateState([task, request, { ...pending, text: "echo hi updated" }]))
+			expect(stopButton()).toBeInTheDocument()
+			expect(screen.queryByText(RUN_BUTTON_LABEL)).toBeNull()
+			expect(screen.queryByText(DENY_BUTTON_LABEL)).toBeNull()
+
+			await act(async () => hydrateState([task, request, pending, { ...pending, ts: 4 }]))
+			expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
+			expect(stopButton()).toBeNull()
+		},
+	)
+
+	it("shows Stop when a partial command is automatically approved", async () => {
+		renderChatView()
+		const [task, prompt] = autoApprovedCommandAsk()
+		await act(async () => hydrateState([task, request, { ...prompt, ts: 3, partial: true, isAnswered: false }]))
+		await act(async () => hydrateState([task, request, { ...prompt, ts: 3 }]))
+		expect(stopButton()).toBeInTheDocument()
+		expect(screen.queryByText(RUN_BUTTON_LABEL)).toBeNull()
+		expect(screen.queryByText(DENY_BUTTON_LABEL)).toBeNull()
+	})
+
+	it.each(["followup", "completion_result", "api_req_failed", "resume_task"])(
+		"hides Stop during %s even when API usage is still pending",
+		async (ask) => {
+			renderChatView()
+			const [task, prompt] = askMessages(ask)
+			await act(async () => hydrateState([task, { ...request, text: "{}" }, { ...prompt, ts: 3 }]))
+			expect(stopButton()).toBeNull()
+		},
+	)
 
 	it("shows Run/Deny buttons for a command ask that requires manual approval", async () => {
 		const { queryByText } = renderChatView()
