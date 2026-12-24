@@ -37,6 +37,22 @@ function renderSearch(message: ChatRowMessage) {
 }
 
 describe("ChatRow search results", () => {
+	it.each([
+		["listFilesTopLevel", "didViewTopLevel", "wantsToViewTopLevel"],
+		["listFilesRecursive", "didViewRecursive", "wantsToViewRecursive"],
+		["searchFiles", "didSearch", "wantsToSearch"],
+	])("shows a completed label on a merged %s approval", (tool, completed, pending) => {
+		const message: ChatRowMessage = {
+			type: "ask",
+			ask: "tool",
+			ts: 1,
+			text: JSON.stringify({ tool, path: "src", regex: "needle", content: "src/a.ts: needle" }),
+		}
+		renderSearch(message)
+		expect(screen.getByText(`chat:directoryOperations.${completed}`)).toBeInTheDocument()
+		expect(screen.queryByText(`chat:directoryOperations.${pending}`)).not.toBeInTheDocument()
+	})
+
 	it.each([false, true])("shows the pending label and then the result (outside: %s)", (isOutsideWorkspace) => {
 		const preview = JSON.stringify({
 			tool: "searchFiles",

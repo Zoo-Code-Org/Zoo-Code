@@ -491,13 +491,6 @@ export const ChatRowContent = ({
 	}, [message.type, message.ask, message.partial, message.text])
 
 	if (tool) {
-		const resolvedTarget = tool.resolvedPath ? (
-			<div className="pl-6 text-sm text-vscode-descriptionForeground">
-				<code>
-					{tool.path} → {tool.resolvedPath}
-				</code>
-			</div>
-		) : null
 		const toolIcon = (name: string) => (
 			<span
 				className={`codicon codicon-${name}`}
@@ -786,7 +779,6 @@ export const ChatRowContent = ({
 										: t("chat:directoryOperations.didViewTopLevel")}
 							</span>
 						</div>
-						{resolvedTarget}
 						<div className="pl-6">
 							<CodeAccordion
 								path={tool.path}
@@ -813,7 +805,6 @@ export const ChatRowContent = ({
 										: t("chat:directoryOperations.didViewRecursive")}
 							</span>
 						</div>
-						{resolvedTarget}
 						<div className="pl-6">
 							<CodeAccordion
 								path={tool.path}
@@ -856,7 +847,6 @@ export const ChatRowContent = ({
 								)}
 							</span>
 						</div>
-						{resolvedTarget}
 						<div className="pl-6">
 							<CodeAccordion
 								path={tool.path! + (tool.filePattern ? `/(${tool.filePattern})` : "")}
@@ -1512,39 +1502,6 @@ export const ChatRowContent = ({
 					if (!sayTool) return null
 
 					switch (sayTool.tool) {
-						case "searchFiles":
-							return (
-								<>
-									<div className="mb-2.5 flex items-center gap-2.5 break-words">
-										<span className="codicon codicon-search" />
-										<span className="font-bold">
-											<Trans
-												t={t}
-												i18nKey={
-													sayTool.isOutsideWorkspace
-														? "chat:directoryOperations.didSearchOutsideWorkspace"
-														: "chat:directoryOperations.didSearch"
-												}
-												components={{
-													code: <code className="font-medium">{sayTool.regex}</code>,
-												}}
-												values={{ regex: sayTool.regex }}
-											/>
-										</span>
-									</div>
-									<div className="pl-6">
-										<CodeAccordion
-											path={
-												sayTool.path! + (sayTool.filePattern ? `/(${sayTool.filePattern})` : "")
-											}
-											code={sayTool.content}
-											language="shellsession"
-											isExpanded={isExpanded}
-											onToggleExpand={handleToggleExpand}
-										/>
-									</div>
-								</>
-							)
 						case "runSlashCommand": {
 							const slashCommandInfo = sayTool
 							return (

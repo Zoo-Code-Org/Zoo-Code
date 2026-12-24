@@ -107,7 +107,6 @@ describe.each([
 		await vi.waitFor(() => expect(callbacks.askApproval).toHaveBeenCalledOnce())
 		const message: ClineSayTool = JSON.parse(vi.mocked(callbacks.askApproval).mock.calls[0][1] ?? "")
 		expect(message).toMatchObject({ path: "opened-workspace", isOutsideWorkspace: false })
-		expect(message.resolvedPath).toBeUndefined()
 		expect(service).not.toHaveBeenCalled()
 		release(true)
 		await pending
@@ -131,6 +130,26 @@ describe.each([
 		expect(service).not.toHaveBeenCalled()
 		expect(callbacks.handleError).toHaveBeenCalled()
 		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
+	})
+
+	it("allows an approved direct outside directory", async () => {
+		approve = async () => true
+		vi.mocked(listFiles).mockResolvedValue([[], false])
+		vi.mocked(regexSearchFiles).mockResolvedValue("search results")
+		await run(external)
+		expect(service).toHaveBeenCalledOnce()
+		expect(vi.mocked(service).mock.calls[0]).toContain(external)
+		expect(callbacks.handleError).not.toHaveBeenCalled()
+	})
+
+	it("refuses a removed workspace root after approval", async () => {
+		approve = async () => {
+			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: [] })
+			return true
+		}
+		await run(".")
+		expect(service).not.toHaveBeenCalled()
+		expect(callbacks.handleError).toHaveBeenCalledOnce()
 	})
 
 	it("refuses a retargeted workspace root after it was pinned", async () => {

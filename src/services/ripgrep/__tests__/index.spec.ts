@@ -165,6 +165,7 @@ describe("regexSearchFiles traversal", () => {
 		spawn.mockReturnValue(proc as unknown as childProcess.ChildProcess)
 		await regexSearchFiles(appRoot, "/fake/project", "needle")
 		expect(spawn).toHaveBeenCalledOnce()
+		expect(spawn.mock.calls[0][1]).toContain("--no-config")
 		expect(spawn.mock.calls[0][1]).toContain("--no-follow")
 	})
 })
