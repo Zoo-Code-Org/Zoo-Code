@@ -318,7 +318,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	public dispose(): void {
 		if (this.disposed) return
-		this.lifecycleEpoch += 1
 		void this.deactivate({ notifyOffline: true })
 		this.releaseResources()
 	}
@@ -331,9 +330,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			this.provider.off(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
 			this.provider.off(RooCodeEventName.ModeChanged, this.onModeChanged)
 		}
-		for (const disposable of this.disposables) {
-			disposable.dispose()
-		}
+		this.disposables.forEach((disposable) => disposable.dispose())
 		this.disposables.length = 0
 	}
 
@@ -683,10 +680,9 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const { taskId } = task
 		this.flushPendingPartials()
 		const lastCoveredSeq = this.eventSeq
+		const isAnswered = (message: ClineMessage) => this.answeredAsks.has(remoteMessageKey(taskId, message))
 		const snapshot = projectClineMessagesForSnapshot(
-			messages.map((message) =>
-				this.answeredAsks.has(remoteMessageKey(taskId, message)) ? { ...message, isAnswered: true } : message,
-			),
+			messages.map((message) => (isAnswered(message) ? { ...message, isAnswered: true } : message)),
 		)
 		this.mirroredMessages = messages
 		this.mirroredInstanceId = task.instanceId
@@ -710,12 +706,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private async flushEvents(): Promise<void> {
 		if (!this.active) return
-		if (!this.evaluateEligible()) {
-			// Saving the profile in use with another provider ends the session too, and no event reports it.
-			if (this.isSessionActive()) void this.syncActiveState()
-			return
-		}
-		if (this.flushInFlight || !this.canCallServer()) return
+		const eligible = this.evaluateEligible()
+		// Saving the profile in use with another provider ends the session too, and no event reports it.
+		if (!eligible && this.isSessionActive()) void this.syncActiveState()
+		if (!eligible || this.flushInFlight || !this.canCallServer()) return
 
 		this.flushInFlight = true
 		try {
