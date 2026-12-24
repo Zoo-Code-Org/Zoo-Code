@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react"
+import { useEffect, useMemo, useRef } from "react"
 import {
 	type ProviderSettings,
 	type OrganizationAllowList,
@@ -98,18 +98,25 @@ const ZooProviderSettings = ({
 	const currentModelId = apiConfiguration[modelIdKey]
 	// The welcome view writes its draft to the extension state, so nothing there is a saved ID.
 	const savedModelId = simplifySettings ? undefined : savedApiConfiguration?.[modelIdKey]
+	const suggestedModelId = useRef<string>()
 
 	useEffect(() => {
 		if (modelIds.length === 0) {
 			return
 		}
 
-		// Requests send the saved ID, even when the model is not available. Keep that ID, so the
-		// user can see which model to change. The catalog can replace an ID that is not saved.
-		if (!currentModelId || (currentModelId !== savedModelId && !modelIds.includes(currentModelId))) {
+		const runtimeDefault =
+			provider === providerIdentifiers.zooGateway ? zooGatewayDefaultModelId : zooPassDefaultModelId
+		// A provider change writes the runtime default before the catalog loads.
+		const isUnsavedSuggestion =
+			currentModelId !== savedModelId &&
+			(currentModelId === runtimeDefault || currentModelId === suggestedModelId.current)
+
+		// Requests send the configured ID, even when the model is not available. Keep an ID that the
+		// user saved or selected, so the user can see which model to change.
+		if (!currentModelId || (isUnsavedSuggestion && !modelIds.includes(currentModelId))) {
+			suggestedModelId.current = resolvedDefaultModelId
 			// Offer Save when the displayed default differs from the runtime's default.
-			const runtimeDefault =
-				provider === providerIdentifiers.zooGateway ? zooGatewayDefaultModelId : zooPassDefaultModelId
 			setApiConfigurationField(modelIdKey, resolvedDefaultModelId, resolvedDefaultModelId !== runtimeDefault)
 		}
 	}, [currentModelId, modelIdKey, modelIds, provider, resolvedDefaultModelId, savedModelId, setApiConfigurationField])

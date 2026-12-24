@@ -185,21 +185,23 @@ describe("ZooGateway component", () => {
 describe.each([
 	["Zoo Gateway", ZooGateway, providerIdentifiers.zooGateway, "zooGatewayModelId"],
 	["Zoo Pass", ZooPass, providerIdentifiers.zooPass, "zooPassModelId"],
-] as const)("%s stored model", (_name, Settings, provider, modelIdKey) => {
+] as const)("%s configured model", (_name, Settings, provider, modelIdKey) => {
 	afterEach(() => {
 		extensionStateMock.apiConfiguration = undefined
 	})
 
 	it.each([
-		["while the catalog loads", false],
-		["after the catalog loads", true],
-	])("stays selected when the catalog no longer lists it, %s", (_case, isLoaded) => {
+		["is saved, while the catalog loads", true, false],
+		["is saved, after the catalog loads", true, true],
+		["is selected but not saved, while the catalog loads", false, false],
+		["is selected but not saved, after the catalog loads", false, true],
+	])("stays selected when the catalog does not list it and it %s", (_case, isSaved, isLoaded) => {
 		const setApiConfigurationField = vi.fn()
 		const routerModels = {
 			[provider]: { "vendor/available": baseInfo, "vendor/other": baseInfo },
 		} as unknown as RouterModels
 		const apiConfiguration: ProviderSettings = { apiProvider: provider, [modelIdKey]: "vendor/unavailable" }
-		extensionStateMock.apiConfiguration = apiConfiguration
+		extensionStateMock.apiConfiguration = isSaved ? apiConfiguration : undefined
 		const queryClient = createTestQueryClient()
 		if (isLoaded) {
 			queryClient.setQueryData([RouterModelsMessageType.routerModels, provider], routerModels)
@@ -217,6 +219,32 @@ describe.each([
 
 		expect(screen.getByTestId("model-picker-button").textContent).toBe("vendor/unavailable")
 		expect(setApiConfigurationField).not.toHaveBeenCalled()
+	})
+
+	it("stays selected when the user enters an ID that the catalog does not list", async () => {
+		const routerModels = { [provider]: { "vendor/available": baseInfo } } as unknown as RouterModels
+		const queryClient = createTestQueryClient()
+		queryClient.setQueryData([RouterModelsMessageType.routerModels, provider], routerModels)
+
+		function SettingsHarness() {
+			const [draft, setDraft] = React.useState<ProviderSettings>({ apiProvider: provider })
+			return (
+				<Settings
+					apiConfiguration={draft}
+					setApiConfigurationField={(field, value) => setDraft((prev) => ({ ...prev, [field]: value }))}
+					routerModels={routerModels}
+					organizationAllowList={{ allowAll: true, providers: {} }}
+				/>
+			)
+		}
+		renderWithExtensionState(<SettingsHarness />, { queryClient })
+		expect(screen.getByTestId("model-picker-button").textContent).toBe("vendor/available")
+
+		fireEvent.click(screen.getByTestId("model-picker-button"))
+		fireEvent.change(await screen.findByTestId("model-input"), { target: { value: "vendor/custom" } })
+		fireEvent.click(await screen.findByTestId("use-custom-model"))
+
+		await waitFor(() => expect(screen.getByTestId("model-picker-button").textContent).toBe("vendor/custom"))
 	})
 })
 
