@@ -17,7 +17,7 @@
 		"backToParentTask": "上層工作",
 		"waitingOnSubtask": "等待子任務",
 		"steerRemotely": "在 Zoo 中查看此任務",
-		"steerRemotelyHint": "將此任務的對話（包括它啟動的子任務）、檔案內容和指令輸出傳送到你的 Zoo 帳戶。Zoo 會將這份紀錄保留 7 天，方便你在主控台中查看任務。也會傳送你的工作區資料夾名稱、編輯器、擴充功能版本、模型和模式。",
+		"steerRemotelyHint": "將此任務的對話（包括它啟動的子任務）、檔案內容和指令輸出傳送到你的 Zoo 帳戶。Zoo 會將這份紀錄保留 7 天，方便你在主控台中查看任務。也會傳送你的工作區資料夾名稱、編輯器、擴充功能版本、模型，以及模式的名稱和描述。",
 		"steerRemotelyStart": "開始分享",
 		"steerRemotelyStarting": "正在啟動…",
 		"steerRemotelyNeedsGatewayTitle": "遠端工作階段需要 Zoo Gateway",

@@ -17,7 +17,7 @@
 		"backToParentTask": "Tugas Induk",
 		"waitingOnSubtask": "Menunggu subtugas",
 		"steerRemotely": "Ikuti tugas ini di Zoo",
-		"steerRemotelyHint": "Mengirim percakapan tugas ini, termasuk subtugas yang dimulainya, isi file, dan output perintah ke akun Zoo Anda. Zoo menyimpan transkrip itu selama 7 hari agar Anda dapat mengikuti tugas dari dasbor. Nama folder ruang kerja, editor, versi ekstensi, model, dan mode Anda juga dikirim.",
+		"steerRemotelyHint": "Mengirim percakapan tugas ini, termasuk subtugas yang dimulainya, isi file, dan output perintah ke akun Zoo Anda. Zoo menyimpan transkrip itu selama 7 hari agar Anda dapat mengikuti tugas dari dasbor. Nama folder ruang kerja, editor, versi ekstensi, model, serta nama dan deskripsi mode Anda juga dikirim.",
 		"steerRemotelyStart": "Mulai berbagi",
 		"steerRemotelyStarting": "Memulai…",
 		"steerRemotelyNeedsGatewayTitle": "Sesi jarak jauh memerlukan Zoo Gateway",

@@ -17,7 +17,7 @@
 		"backToParentTask": "Parent task",
 		"waitingOnSubtask": "Waiting on subtask",
 		"steerRemotely": "Follow this task on Zoo",
-		"steerRemotelyHint": "Sends this task's conversation, including any subtasks it starts, its file contents and command output to your Zoo account. Zoo keeps that transcript for 7 days so you can follow the task from the dashboard. It also sends your workspace folder name, editor, extension version, model and modes.",
+		"steerRemotelyHint": "Sends this task's conversation, including any subtasks it starts, its file contents and command output to your Zoo account. Zoo keeps that transcript for 7 days so you can follow the task from the dashboard. It also sends your workspace folder name, editor, extension version, model, and the names and descriptions of your modes.",
 		"steerRemotelyStart": "Start sharing",
 		"steerRemotelyStarting": "Starting…",
 		"steerRemotelyNeedsGatewayTitle": "Remote sessions need Zoo Gateway",
