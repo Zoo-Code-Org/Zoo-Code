@@ -1595,9 +1595,7 @@ export class ClineProvider
 			// Not over a mode the user picked in the meantime.
 			undoMode = () => {
 				if (this.contextProxy.getValue("mode") !== historyItem.mode) return
-				this.updateGlobalState("mode", previousMode).catch((error) =>
-					this.log(`Could not undo the mode: ${error}`),
-				)
+				this.updateGlobalState("mode", previousMode).catch((e) => this.log(`Could not undo the mode: ${e}`))
 			}
 			await this.updateGlobalState("mode", historyItem.mode)
 
@@ -2092,14 +2090,8 @@ export class ClineProvider
 			}
 			// The guard accepts the open task by its ID, and the task can have been restored as a new instance since.
 			const task = guard ? this.getCurrentTask() : targetTask
-			return this.handleModeSwitchUnlocked(
-				newMode,
-				task,
-				keepProfile,
-				signal,
-				guard?.expectedCurrentTaskId,
-				assertAllowed,
-			)
+			const openTaskId = guard?.expectedCurrentTaskId
+			return this.handleModeSwitchUnlocked(newMode, task, keepProfile, signal, openTaskId, assertAllowed)
 		})
 	}
 
@@ -2382,6 +2374,7 @@ export class ClineProvider
 	): Promise<boolean> {
 		let partialState = false
 		let refused = false
+		const openTaskId = guard?.expectedCurrentTaskId
 
 		try {
 			await this.enqueueProviderProfileMutation(
@@ -2451,13 +2444,7 @@ export class ClineProvider
 					}
 
 					try {
-						await this.persistProviderProfile(
-							name,
-							merged as ProviderSettings,
-							true,
-							signal,
-							guard?.expectedCurrentTaskId,
-						)
+						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal, openTaskId)
 					} catch (persistError) {
 						refused = persistError instanceof TaskSupersededError
 						// Saving and activating are separate writes. Put the previous profile back so
@@ -2471,7 +2458,7 @@ export class ClineProvider
 									stored as ProviderSettings,
 									true,
 									signal,
-									guard?.expectedCurrentTaskId,
+									openTaskId,
 								)
 						} catch (restoreError) {
 							partialState = true
