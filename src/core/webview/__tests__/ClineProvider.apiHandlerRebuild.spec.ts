@@ -1004,6 +1004,8 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			if (open && open !== child) throw new Error("the open task is not shared")
 		}
 		const started = await provider.createTask("New task", undefined, undefined, { beforeReplace, startTask: false })
+		expect(started).not.toBe(child)
+		expect(provider.getCurrentTask()).toBe(started)
 		expect(provider.getCurrentTaskStack()).toEqual([started.taskId])
 	})
 

@@ -273,7 +273,9 @@ export const webviewMessageHandler = async (
 			maxImageFileSize: state.maxImageFileSize,
 			maxTotalImageSize: state.maxTotalImageSize,
 		})
-		return { text, images: resolved.images }
+		// The user wrote this to the task that was open. Another one can have opened during the image scan.
+		const openTask = provider.getCurrentTask()
+		return { text, images: resolved.images, task: openTask?.taskId === currentTask?.taskId ? openTask : undefined }
 	}
 	// Fails closed: segments that are missing or do not match the text are all generated.
 	const segmentsOf = (message: { text?: string; segments?: unknown }) =>
@@ -792,9 +794,7 @@ export const webviewMessageHandler = async (
 					images: message.images,
 					segments,
 				})
-				provider
-					.getCurrentTask()
-					?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
+				resolved.task?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
 			}
 			break
 
@@ -4372,7 +4372,7 @@ export const webviewMessageHandler = async (
 		case "queueMessage": {
 			const segments = segmentsOf(message)
 			const resolved = await resolveIncomingImages({ text: message.text, images: message.images, segments })
-			provider.getCurrentTask()?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
+			resolved.task?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
 			break
 		}
 		case "removeQueuedMessage": {

@@ -141,6 +141,24 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		})
 	})
 
+	it.each([
+		["does not reach another task that opened", "other", 0],
+		["reaches the same task when it was restored", "task", 1],
+	])("what the user sent %s during the image scan", async (_what, taskId, calls) => {
+		const before = { ...currentTask, taskId: "task" }
+		const after = { taskId, handleWebviewAskResponse: vi.fn(), messageQueueService: { addMessage: vi.fn() } }
+		for (const type of ["askResponse", "queueMessage"] as const) {
+			provider.getCurrentTask.mockReturnValue(before)
+			resolveImageMentions.mockImplementationOnce(async () => {
+				provider.getCurrentTask.mockReturnValue(after)
+				return { text: "", images: [] }
+			})
+			await webviewMessageHandler(providerAsClineProvider, { type, askResponse: "yesButtonClicked", text })
+		}
+		expect(after.handleWebviewAskResponse).toHaveBeenCalledTimes(calls)
+		expect(after.messageQueueService.addMessage).toHaveBeenCalledTimes(calls)
+	})
+
 	it("keeps the original text and images when it forwards", async () => {
 		const message: WebviewMessage = { type: "newTask", text, segments }
 		await webviewMessageHandler(providerAsClineProvider, message)

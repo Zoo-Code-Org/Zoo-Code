@@ -446,14 +446,23 @@ describe("ClineProvider - Sticky Mode", () => {
 		)
 
 		it.each([
-			["the mode is being saved", "updateTaskHistory", undefined],
-			["the mode's profile is being read", "activateProfile", "architect"],
+			["the mode is being saved, and undoes the switch", "updateTaskHistory", undefined],
+			["the mode's profile is being read, with the switch done", "activateProfile", "architect"],
 		] as const)("leaves the IDE to a task that the user opens while %s", async (_when, step, mode) => {
 			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
 			const [before, opened] = [new Task(options), new Task({ ...options, taskId: "opened" })]
 			await provider.addClineToStack(before)
 			await seedTaskHistory([
-				{ id: before.taskId, ts: 1, task: "Task", number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 },
+				{
+					id: before.taskId,
+					ts: 1,
+					task: "Task",
+					number: 1,
+					tokensIn: 0,
+					tokensOut: 0,
+					totalCost: 0,
+					mode: "ask",
+				},
 			])
 			const own = { id: "p", name: "own", apiProvider: providerIdentifiers.openrouter }
 			provider["initialModeConfigIds"] = Promise.resolve({ architect: "p" })
@@ -468,20 +477,27 @@ describe("ClineProvider - Sticky Mode", () => {
 				return own
 			})
 			if (step === "updateTaskHistory") {
-				vi.spyOn(provider, "updateTaskHistory").mockImplementationOnce(async () => {
+				const upsert = provider.taskHistoryStore.upsert.bind(provider.taskHistoryStore)
+				vi.spyOn(provider.taskHistoryStore, "upsert").mockImplementationOnce(async (item) => {
+					const saved = await upsert(item)
+					expect(provider.taskHistoryStore.get(before.taskId)?.mode).toBe("architect")
+					await upsert({ ...item, tokensOut: 7 })
 					openTask()
-					return []
+					return saved
 				})
 			}
 			const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
 
-			await expect(
-				provider.handleModeSwitch("architect", undefined, {
-					expectedCurrentTaskId: before.taskId,
-					beforeApply: () => {},
-				}),
-			).rejects.toThrow("Another task was opened")
+			const change = provider.handleModeSwitch("architect", undefined, {
+				expectedCurrentTaskId: before.taskId,
+				beforeApply: () => {},
+			})
+			if (mode) await change
+			else await expect(change).rejects.toThrow("Another task was opened")
 
+			const stored = provider.taskHistoryStore.get(before.taskId)
+			expect(stored).toMatchObject({ mode: mode ?? "ask", tokensOut: mode ? 0 : 7 })
+			expect(before["_taskMode"]).toBe(mode)
 			expect(provider.contextProxy.getValue("mode")).toBe(mode)
 			expect(setProviderSettings).not.toHaveBeenCalled()
 			expect(storedActive).toBe("in use")

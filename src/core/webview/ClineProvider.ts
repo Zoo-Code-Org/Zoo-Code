@@ -2136,6 +2136,14 @@ export class ClineProvider
 
 				if (taskHistoryItem) {
 					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
+					try {
+						this.assertTaskStillOpen(expectedCurrentTaskId)
+					} catch (error) {
+						// The switch is refused, so the task must not have the new mode when the user opens it again.
+						const latest = this.getTaskHistoryItem(task.taskId) ?? taskHistoryItem
+						await this.updateTaskHistory({ ...latest, mode: taskHistoryItem.mode })
+						throw error
+					}
 				}
 
 				// Only update the task's mode after successful persistence. The task can have been restored
@@ -2211,11 +2219,13 @@ export class ClineProvider
 					} catch (error) {
 						const refused =
 							error instanceof OrganizationAllowListViolationError ||
-							error instanceof ModeProfileRefusedError
+							error instanceof ModeProfileRefusedError ||
+							error instanceof TaskSupersededError
 						if (!refused) throw error
-						// The profile was edited to one that may not be used after the switch was allowed. The mode is on by
-						// now, and like any mode without a usable profile it goes on with the current one.
-						this.log(`Mode '${newMode}' keeps the current profile: '${profile.name}' is not allowed`)
+						// The profile was edited to one that may not be used after the switch was allowed, or the user opened
+						// another task. The mode is on by now, and like any mode without a usable profile it goes on with
+						// the current one.
+						this.log(`Mode '${newMode}' keeps the current profile, not '${profile.name}': ${error.message}`)
 					}
 				} else {
 					// The task will continue with the current/default configuration.
