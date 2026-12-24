@@ -1403,6 +1403,41 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("polls as far apart as the server asks, up to 10 s, and every 2 s when it does not say", async () => {
+		const pollsWithin = async (ms: number) => {
+			client.getCommands.mockClear()
+			await vi.advanceTimersByTimeAsync(ms)
+			return client.getCommands.mock.calls.length
+		}
+		const serve = (nextPollMs?: number) =>
+			client.getCommands.mockResolvedValue({ ok: true, status: 200, body: { commands: [], nextPollMs } })
+		serve()
+		const bridge = await activateEligibleBridge()
+		expect(await pollsWithin(12_000)).toBe(6)
+
+		serve(6_000)
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(await pollsWithin(12_000)).toBe(2)
+
+		// The first poll that says otherwise takes effect at once.
+		serve(2_000)
+		await vi.advanceTimersByTimeAsync(6_000)
+		expect(await pollsWithin(12_000)).toBe(6)
+
+		serve(3_600_000)
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(await pollsWithin(20_000)).toBe(2)
+
+		// A new session starts at the normal pace.
+		await bridge.setSessionActive(false)
+		serve()
+		useLiveTask()
+		void bridge.setSessionActive(true, "task-1").catch(() => {})
+		await vi.advanceTimersByTimeAsync(0)
+		expect(await pollsWithin(2_000)).toBe(1)
+		bridge.dispose()
+	})
+
 	it("polls commands again only after the retry wait once the server fails", async () => {
 		const bridge = await activateEligibleBridge()
 		client.getCommands.mockClear()

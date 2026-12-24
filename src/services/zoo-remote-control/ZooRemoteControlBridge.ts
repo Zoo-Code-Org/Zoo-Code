@@ -43,6 +43,8 @@ import { toRemoteHostTask } from "./remoteHostTask"
 
 const PRESENCE_INTERVAL_MS = 15_000
 const COMMAND_POLL_INTERVAL_MS = 2_000
+/** The longest the server can space polls out, so a Stop or Abort still arrives soon. */
+const COMMAND_POLL_MAX_INTERVAL_MS = 10_000
 const EVENT_FLUSH_INTERVAL_MS = 100
 const PARTIAL_EVENT_MIN_INTERVAL_MS = 75
 const EVENT_BATCH_MAX_CHARS = 1_500_000
@@ -102,6 +104,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** Serializes eligibility sync so activate and deactivate cannot overlap. */
 	private syncChain: Promise<void> = Promise.resolve()
 	private commandPollInFlight = false
+	private commandPollsToSkip = 0
 	/** Polling goes on while commands wait and run, so a later Stop or Abort still gets through. */
 	private readonly commandQueue = new RemoteCommandQueue((message) => this.log(message))
 	/** Commands already carried out, kept for the window's lifetime: the server can deliver one again in a later session. */
@@ -404,6 +407,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.active = true
 		this.activeToken = getCachedZooCodeToken() || undefined
 		this.serverWait.reset()
+		this.commandPollsToSkip = 0
 		this.bindApiListeners(true)
 		this.presenceTimer = setInterval(() => void this.publishPresence(true), PRESENCE_INTERVAL_MS)
 		this.commandTimer = setInterval(() => void this.pollCommands(), COMMAND_POLL_INTERVAL_MS)
@@ -745,6 +749,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			await this.deactivate({ notifyOffline: true })
 			return
 		}
+		if (this.commandPollsToSkip > 0) {
+			this.commandPollsToSkip -= 1
+			return
+		}
 
 		this.commandPollInFlight = true
 		const epoch = this.lifecycleEpoch
@@ -754,6 +762,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 			const outcome = await this.applyHttpResult(result)
 			if (outcome !== "success" || !result.body) return
+			this.commandPollsToSkip = pollsToSkip(result.body.nextPollMs)
 
 			for (const commandId of result.body.invalidCommandIds ?? []) {
 				// Not awaited: a slow answer here must not hold back a Stop that came with it.
@@ -848,4 +857,9 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			},
 		})
 	}
+}
+
+function pollsToSkip(nextPollMs = COMMAND_POLL_INTERVAL_MS) {
+	const wait = Math.min(nextPollMs, COMMAND_POLL_MAX_INTERVAL_MS)
+	return Math.max(0, Math.round(wait / COMMAND_POLL_INTERVAL_MS) - 1)
 }
