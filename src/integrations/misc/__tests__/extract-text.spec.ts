@@ -8,7 +8,6 @@ import { DEFAULT_LINE_LIMIT } from "../../../core/prompts/tools/native-tools/rea
 import {
 	addLineNumbers,
 	extractTextFromBuffer,
-	extractTextFromFile,
 	extractTextFromFileWithMetadata,
 	getSupportedBinaryFormats,
 	everyLineHasLineNumbers,
@@ -264,12 +263,12 @@ describe("text path adapters", () => {
 		})
 	})
 
-	it("keeps the legacy content-only path adapter and default line limit", async () => {
+	it("applies the default line limit to path and buffer extraction", async () => {
 		const filePath = path.join(directory, "large.txt")
 		const source = Buffer.from(Array.from({ length: DEFAULT_LINE_LIMIT + 1 }, (_, i) => `line ${i + 1}`).join("\n"))
 		await fs.writeFile(filePath, source)
 
-		const content = await extractTextFromFile(filePath)
+		const content = (await extractTextFromFileWithMetadata(filePath)).content
 
 		expect(content.split("\n")).toHaveLength(DEFAULT_LINE_LIMIT)
 		expect(content).toContain(`${DEFAULT_LINE_LIMIT} | line ${DEFAULT_LINE_LIMIT}`)

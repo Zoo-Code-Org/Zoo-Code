@@ -43,7 +43,7 @@ const SUPPORTED_BINARY_FORMATS = {
 } as const
 
 /**
- * Returns the list of supported binary file formats that can be processed by extractTextFromFile
+ * Returns the list of supported binary file formats that can be processed by the file extractors.
  */
 export function getSupportedBinaryFormats(): string[] {
 	return Object.keys(SUPPORTED_BINARY_FORMATS)
@@ -118,19 +118,6 @@ export async function extractTextFromFileWithMetadata(
 	} else {
 		throw new Error(`Cannot read text for file type: ${fileExtension}`)
 	}
-}
-
-/**
- * Extracts text content from a file, with support for various formats including PDF, DOCX, XLSX, and plain text.
- * Now uses truncation to limit large files to DEFAULT_LINE_LIMIT lines.
- *
- * @param filePath - Path to the file to extract text from
- * @returns Promise resolving to the extracted text content with line numbers
- * @throws {Error} If file not found or unsupported binary format
- */
-export async function extractTextFromFile(filePath: string): Promise<string> {
-	const result = await extractTextFromFileWithMetadata(filePath)
-	return result.content
 }
 
 /**

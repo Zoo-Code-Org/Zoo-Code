@@ -15,6 +15,16 @@ function relativeWithin(root: string, target: string): string | undefined {
 	return target.startsWith(prefix) ? target.slice(prefix.length) : undefined
 }
 
+/** Detect static links in the requested spelling after approval. */
+export async function hasLinkedComponent(root: string, relative: string): Promise<boolean> {
+	let current = root
+	for (const part of relative.split(path.sep).filter(Boolean)) {
+		current = path.join(current, part)
+		if ((await lstat(current)).isSymbolicLink()) return true
+	}
+	return false
+}
+
 /** Classify the name only. Do not inspect the target before approval. */
 export function isOutsideLocalWorkspace(requestedPath: string): boolean {
 	return !(workspace.workspaceFolders ?? []).some(
@@ -29,7 +39,8 @@ export async function approvedReadRoot(
 	task: object,
 	requestedPath: string,
 	requiresWorkspaceRoot: boolean,
-): Promise<void> {
+	allowLinkedDescendants = false,
+): Promise<string | undefined> {
 	let roots = taskRoots.get(task)
 	if (!roots) {
 		const settled = await Promise.allSettled(
@@ -45,7 +56,11 @@ export async function approvedReadRoot(
 	}
 
 	const root = roots
-		.map((candidate) => ({ ...candidate, relative: relativeWithin(candidate.requested, requestedPath) }))
+		.map((candidate) => ({
+			...candidate,
+			relative:
+				relativeWithin(candidate.requested, requestedPath) ?? relativeWithin(candidate.physical, requestedPath),
+		}))
 		.filter((candidate) => candidate.relative !== undefined)
 		.sort((left, right) => right.requested.length - left.requested.length)[0]
 	if (!root) {
@@ -54,17 +69,16 @@ export async function approvedReadRoot(
 		}
 		// A direct outside path requires the separate outside-workspace approval.
 		await realpath(requestedPath)
-		return
+		return undefined
 	}
 	if ((await realpath(root.requested)) !== root.physical) {
 		throw new Error("The workspace root changed. Start a new task before searching.")
 	}
 
-	let current = root.physical
-	for (const part of root.relative!.split(path.sep).filter(Boolean)) {
-		current = path.join(current, part)
-		if ((await lstat(current)).isSymbolicLink()) {
+	if (!allowLinkedDescendants) {
+		if (await hasLinkedComponent(root.physical, root.relative!)) {
 			throw new Error("Search cannot use a linked path below the workspace root.")
 		}
 	}
+	return root.physical
 }

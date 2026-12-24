@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs"
 import { extractTextFromXLSX, formatWorkbook } from "../extract-text-from-xlsx"
-import { extractTextFromFile } from "../extract-text"
+import { extractTextFromFileWithMetadata } from "../extract-text"
 
 describe("XLSX buffer decoding", () => {
 	it("preserves empty columns in a populated row from real XLSX bytes", async () => {
@@ -438,7 +438,7 @@ describe("formatWorkbook", () => {
 		})
 
 		it("should reject invalid file paths", async () => {
-			await expect(extractTextFromFile("/non/existent/file.xlsx")).rejects.toThrow()
+			await expect(extractTextFromFileWithMetadata("/non/existent/file.xlsx")).rejects.toThrow()
 		})
 	})
 })
