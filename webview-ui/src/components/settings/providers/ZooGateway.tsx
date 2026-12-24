@@ -99,6 +99,7 @@ const ZooProviderSettings = ({
 	// The welcome view writes its draft to the extension state, so nothing there is a saved ID.
 	const savedModelId = simplifySettings ? undefined : savedApiConfiguration?.[modelIdKey]
 	const suggestedModelId = useRef<string>()
+	const userSelectedModelId = useRef<string>()
 
 	useEffect(() => {
 		if (modelIds.length === 0) {
@@ -110,6 +111,7 @@ const ZooProviderSettings = ({
 		// A provider change writes the runtime default before the catalog loads.
 		const isUnsavedSuggestion =
 			currentModelId !== savedModelId &&
+			currentModelId !== userSelectedModelId.current &&
 			(currentModelId === runtimeDefault || currentModelId === suggestedModelId.current)
 
 		// Requests send the configured ID, even when the model is not available. Keep an ID that the
@@ -155,6 +157,9 @@ const ZooProviderSettings = ({
 				defaultModelId={resolvedDefaultModelId}
 				models={zooModels}
 				modelIdKey={modelIdKey}
+				onModelChange={(modelId) => {
+					userSelectedModelId.current = modelId
+				}}
 				serviceName={serviceName}
 				serviceUrl={`${resolvedDashboardBase}/dashboard/models`}
 				organizationAllowList={organizationAllowList}
