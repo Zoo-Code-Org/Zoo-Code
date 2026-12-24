@@ -163,7 +163,7 @@ export async function getCommand(
 			return { ...command, filePath: candidate }
 		}
 		// An unreadable selected entry must not select a lower-priority command.
-		return undefined
+		throw new Error(`The selected slash command could not be read: ${candidate}`)
 	}
 
 	return getBuiltInCommand(name)

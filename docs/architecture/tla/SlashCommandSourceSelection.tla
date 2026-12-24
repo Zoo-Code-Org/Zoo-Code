@@ -6,7 +6,8 @@
 \* files can be selected; absent project entries can use global.
 \* Expectation: fallback on read failure or empty content violates a rule.
 \* Cost: safe 16 states pass; Fallback and EmptySkip faults fail at 13 and
-\* 16 states. Findings: #3028 Claude review, 0 covered, 3 added, 0 gaps.
+\* 16 states. Findings: #3028 Claude and CodeRabbit reviews, 0 covered,
+\* 3 added, 1 gap. The model has no skill source or fallback action.
 \* Limit: file existence and read outcome are oracles; filesystem identity
 \* and linked-root ignore policy are outside this model.
 CONSTANTS StopOnProjectEntry, EmptyLoads
