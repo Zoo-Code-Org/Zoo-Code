@@ -1,9 +1,12 @@
+import path from "path"
+
 import type { ToolName, ModeConfig, ExperimentId, GroupOptions, GroupEntry } from "@roo-code/types"
 import { toolNames as validToolNames } from "@roo-code/types"
 
 import { type Mode, FileRestrictionError, getModeBySlug, getGroupName } from "../../shared/modes"
 import { EXPERIMENT_IDS } from "../../shared/experiments"
 import { TOOL_GROUPS, ALWAYS_AVAILABLE_TOOLS, TOOL_ALIASES } from "../../shared/tools"
+import { parsePatch } from "./apply-patch/parser"
 
 /**
  * Checks if a tool name is a valid, known tool.
@@ -69,34 +72,6 @@ const EDIT_OPERATION_PARAMS = [
 	"old_string", // Used by search_replace and edit_file
 	"new_string", // Used by search_replace and edit_file
 ] as const
-
-// Markers used in apply_patch format to identify file operations
-const PATCH_FILE_MARKERS = ["*** Add File: ", "*** Delete File: ", "*** Update File: "] as const
-
-/**
- * Extract file paths from apply_patch content.
- * The patch format uses markers like "*** Add File: path", "*** Delete File: path", "*** Update File: path"
- * @param patchContent The patch content string
- * @returns Array of file paths found in the patch
- */
-function extractFilePathsFromPatch(patchContent: string): string[] {
-	const filePaths: string[] = []
-	const lines = patchContent.split("\n")
-
-	for (const line of lines) {
-		for (const marker of PATCH_FILE_MARKERS) {
-			if (line.startsWith(marker)) {
-				const path = line.substring(marker.length).trim()
-				if (path) {
-					filePaths.push(path)
-				}
-				break
-			}
-		}
-	}
-
-	return filePaths
-}
 
 function getGroupOptions(group: GroupEntry): GroupOptions | undefined {
 	return Array.isArray(group) ? group[1] : undefined
@@ -204,9 +179,13 @@ export function isToolAllowedForMode(
 
 			// Handle apply_patch: extract file paths from patch content and validate each
 			if (tool === "apply_patch" && typeof toolParams?.patch === "string") {
-				const patchFilePaths = extractFilePathsFromPatch(toolParams.patch)
+				// Authorize the same hunks that execution will use.
+				const { hunks } = parsePatch(toolParams.patch)
+				const patchFilePaths = hunks.map((hunk) => hunk.path)
 				for (const patchFilePath of patchFilePaths) {
-					if (!doesFileMatchRegex(patchFilePath, options.fileRegex)) {
+					if (
+						!doesFileMatchRegex(path.normalize(patchFilePath).split(path.sep).join("/"), options.fileRegex)
+					) {
 						throw new FileRestrictionError(
 							mode.name,
 							options.fileRegex,

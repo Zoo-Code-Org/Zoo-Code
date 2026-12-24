@@ -616,7 +616,12 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 			// Store approval feedback to merge into tool result (GitHub #10465)
 			let approvalFeedback: { text: string; images?: string[] } | undefined
 
+			let patchResults: ToolResponse[] | undefined
 			const pushToolResult = (content: ToolResponse) => {
+				if (patchResults) {
+					patchResults.push(content)
+					return
+				}
 				// Native tool calling: only allow ONE tool_result per tool call
 				if (hasToolResult) {
 					console.warn(
@@ -732,7 +737,11 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					await cline.say("user_feedback", text ?? "", images)
 				}
 				if (text || images?.length) {
-					approvalFeedback = { text: text ?? "", images }
+					if (patchResults) {
+						pushToolResult(formatResponse.toolResult(`Approval feedback: ${text ?? ""}`, images))
+					} else {
+						approvalFeedback = { text: text ?? "", images }
+					}
 				}
 
 				return true
@@ -949,12 +958,25 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					break
 				case "apply_patch":
 					await checkpointSaveAndMark(cline)
-					await applyPatchTool.handle(cline, block as ToolUse<"apply_patch">, {
-						askApproval,
-						handleError,
-						pushToolResult,
-						toolCallId,
-					})
+					patchResults = []
+					try {
+						await applyPatchTool.handle(cline, block as ToolUse<"apply_patch">, {
+							askApproval,
+							handleError,
+							pushToolResult,
+							toolCallId,
+						})
+					} finally {
+						const results = patchResults
+						patchResults = undefined
+						if (results.length > 0) {
+							pushToolResult(
+								results.flatMap((result) =>
+									typeof result === "string" ? [{ type: "text" as const, text: result }] : result,
+								),
+							)
+						}
+					}
 					break
 				case "read_file":
 					// Type assertion is safe here because we're in the "read_file" case

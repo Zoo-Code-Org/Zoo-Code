@@ -1,10 +1,15 @@
 // npx vitest src/core/assistant-message/__tests__/presentAssistantMessage-dispatch.spec.ts
 
 import { DispatchState } from "../../task/dispatchState"
+import fs from "fs/promises"
+import os from "os"
+import path from "path"
 import { describe, it, expect, beforeEach, vi, type Mock } from "vitest"
 import { presentAssistantMessage } from "../presentAssistantMessage"
 import { validateToolUse } from "../../tools/validateToolUse"
 import { readFileTool } from "../../tools/ReadFileTool"
+import { applyPatchTool } from "../../tools/ApplyPatchTool"
+import { EXPERIMENT_IDS } from "../../../shared/experiments"
 import type { RequestPolicySnapshot } from "../../prompts/tools/effective-tool-policy"
 import type { Task } from "../../task/Task"
 
@@ -47,7 +52,7 @@ const baseSnapshot: RequestPolicySnapshot = {
 	experiments: { imageGeneration: true },
 }
 
-type ResultBlock = { type?: string; is_error?: boolean; tool_use_id?: string }
+type ResultBlock = { type?: string; is_error?: boolean; tool_use_id?: string; content?: unknown }
 
 interface MockTask {
 	taskId: string
@@ -74,6 +79,7 @@ interface MockTask {
 	say: Mock
 	ask: Mock
 	finalizePartialToolAsk: Mock
+	checkpointSave: Mock
 	pushToolResultToUserContent: Mock
 }
 
@@ -127,6 +133,7 @@ describe("presentAssistantMessage dispatch and validation", () => {
 			say: vi.fn().mockResolvedValue(undefined),
 			ask: vi.fn().mockResolvedValue({ response: "yesButtonClicked" }),
 			finalizePartialToolAsk: vi.fn().mockResolvedValue(undefined),
+			checkpointSave: vi.fn().mockResolvedValue(undefined),
 			pushToolResultToUserContent: vi.fn(),
 		}
 
@@ -331,6 +338,173 @@ describe("presentAssistantMessage dispatch and validation", () => {
 	})
 
 	describe("Regular tool recording", () => {
+		it("waits for a complete apply_patch block before sending a result", async () => {
+			const patch = "*** Begin Patch\n*** Add File: note.md\n+note\n*** End Patch"
+			const block = {
+				type: "tool_use",
+				id: "streamed-patch",
+				name: "apply_patch",
+				params: { patch },
+				nativeArgs: { patch },
+				partial: true,
+			}
+			mockTask.assistantMessageContent = [block]
+			const handleSpy = vi
+				.spyOn(applyPatchTool, "handle")
+				.mockImplementation(async (_task, toolBlock, callbacks) => {
+					if (!toolBlock.partial) callbacks.pushToolResult("Patch complete")
+				})
+
+			try {
+				await presentAssistantMessage(asTask(mockTask), baseSnapshot)
+				expect(handleSpy).toHaveBeenCalledWith(
+					mockTask,
+					expect.objectContaining({ partial: true }),
+					expect.any(Object),
+				)
+				expect(mockTask.userMessageContent.filter((result) => result.type === "tool_result")).toHaveLength(0)
+				block.partial = false
+				await presentAssistantMessage(asTask(mockTask), baseSnapshot)
+				const results = mockTask.userMessageContent.filter((result) => result.type === "tool_result")
+				expect(results).toHaveLength(1)
+				expect(results[0].content).toBe("Patch complete")
+			} finally {
+				handleSpy.mockRestore()
+			}
+		})
+
+		it("sends the only result from an apply_patch call", async () => {
+			const patch = "*** Begin Patch\n*** Add File: note.md\n+note\n*** End Patch"
+			mockTask.assistantMessageContent = [
+				{
+					type: "tool_use",
+					id: "single-result-patch",
+					name: "apply_patch",
+					params: { patch },
+					nativeArgs: { patch },
+					partial: false,
+				},
+			]
+			const handleSpy = vi
+				.spyOn(applyPatchTool, "handle")
+				.mockImplementation(async (_task, _block, callbacks) => {
+					callbacks.pushToolResult("One file saved")
+				})
+
+			try {
+				await presentAssistantMessage(asTask(mockTask), baseSnapshot)
+				const results = mockTask.userMessageContent.filter((result) => result.type === "tool_result")
+				expect(results).toHaveLength(1)
+				expect(results[0].content).toBe("One file saved")
+			} finally {
+				handleSpy.mockRestore()
+			}
+		})
+
+		it("reports each approval and a stopped file through the real patch tool", async () => {
+			const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "patch-dispatch-"))
+			try {
+				await fs.writeFile(path.join(cwd, "old.md"), "keep\n")
+				const patch =
+					"*** Begin Patch\n*** Add File: first.md\n+first\n*** Add File: second.md\n+second\n*** Delete File: old.md\n*** End Patch"
+				mockTask.assistantMessageContent = [
+					{
+						type: "tool_use",
+						id: "real-patch-sequence",
+						name: "apply_patch",
+						params: { patch },
+						nativeArgs: { patch },
+						partial: false,
+					},
+				]
+				mockTask.ask
+					.mockResolvedValueOnce({
+						response: "yesButtonClicked",
+						text: "Keep the first note",
+						images: ["data:image/png;base64,iVBORw0KGgo="],
+					})
+					.mockResolvedValueOnce({ response: "yesButtonClicked", text: "Keep the second note" })
+					.mockResolvedValueOnce({ response: "noButtonClicked", text: "Do not delete the source" })
+				const diffViewProvider = {
+					reset: vi.fn(),
+					saveDirectly: vi.fn(async (relativePath: string, content: string) => {
+						await fs.writeFile(path.join(cwd, relativePath), content)
+					}),
+					pushToolWriteResult: vi.fn().mockResolvedValue("File saved"),
+				}
+				// The double supplies only the workspace, approval, and writer members used by this flow.
+				const task = {
+					...mockTask,
+					cwd,
+					rooIgnoreController: { validateAccess: vi.fn().mockReturnValue(true) },
+					rooProtectedController: { isWriteProtected: vi.fn().mockReturnValue(false) },
+					diffViewProvider,
+					fileContextTracker: { trackFileContext: vi.fn() },
+					processQueuedMessages: vi.fn(),
+					providerRef: {
+						deref: () => ({
+							getState: async () => ({
+								experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true },
+							}),
+						}),
+					},
+				} as unknown as Task
+
+				await presentAssistantMessage(task, baseSnapshot)
+
+				const results = mockTask.userMessageContent.filter((block) => block.type === "tool_result")
+				expect(results).toHaveLength(1)
+				const content = String(results[0].content)
+				expect(content).toContain("Keep the first note")
+				expect(content).toContain("Keep the second note")
+				expect(content).toContain("Do not delete the source")
+				expect(content).toContain("Patch stopped at old.md")
+				expect(mockTask.userMessageContent).toEqual(
+					expect.arrayContaining([expect.objectContaining({ type: "image" })]),
+				)
+				await expect(fs.readFile(path.join(cwd, "first.md"), "utf8")).resolves.toBe("first\n")
+				await expect(fs.readFile(path.join(cwd, "second.md"), "utf8")).resolves.toBe("second\n")
+				await expect(fs.readFile(path.join(cwd, "old.md"), "utf8")).resolves.toBe("keep\n")
+				expect(mockTask.ask).toHaveBeenCalledTimes(3)
+			} finally {
+				await fs.rm(cwd, { recursive: true, force: true })
+			}
+		})
+
+		it("sends one complete result for a partial apply_patch and a rejected approval", async () => {
+			const toolCallId = "patch-sequence"
+			mockTask.assistantMessageContent = [
+				{
+					type: "tool_use",
+					id: toolCallId,
+					name: "apply_patch",
+					params: { patch: "patch" },
+					nativeArgs: { patch: "patch" },
+					partial: false,
+				},
+			]
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "Do not delete the source" })
+			const handleSpy = vi
+				.spyOn(applyPatchTool, "handle")
+				.mockImplementation(async (_task, _block, callbacks) => {
+					callbacks.pushToolResult("Saved new.md")
+					await callbacks.askApproval("tool", "Delete old.md")
+					callbacks.pushToolResult("Patch stopped at old.md; 1 later file changes were skipped.")
+				})
+
+			try {
+				await presentAssistantMessage(asTask(mockTask), baseSnapshot)
+				const results = mockTask.userMessageContent.filter((block) => block.type === "tool_result")
+				expect(results).toHaveLength(1)
+				const content = results[0].content
+				expect(content).toEqual(expect.stringContaining("Saved new.md"))
+				expect(content).toEqual(expect.stringContaining("Do not delete the source"))
+				expect(content).toEqual(expect.stringContaining("1 later file changes were skipped"))
+			} finally {
+				handleSpy.mockRestore()
+			}
+		})
+
 		it("should record regular tool usage with actual tool name", async () => {
 			const toolCallId = "tool_call_read_file_123"
 			mockTask.assistantMessageContent = [

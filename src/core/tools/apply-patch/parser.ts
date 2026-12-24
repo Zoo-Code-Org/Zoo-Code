@@ -9,8 +9,7 @@
  * FileOp := AddFile | DeleteFile | UpdateFile
  * AddFile := "*** Add File: " path NEWLINE { "+" line NEWLINE }
  * DeleteFile := "*** Delete File: " path NEWLINE
- * UpdateFile := "*** Update File: " path NEWLINE [ MoveTo ] { Hunk }
- * MoveTo := "*** Move to: " newPath NEWLINE
+ * UpdateFile := "*** Update File: " path NEWLINE { Hunk }
  * Hunk := "@@" [ header ] NEWLINE { HunkLine } [ "*** End of File" NEWLINE ]
  * HunkLine := (" " | "-" | "+") text NEWLINE
  */
@@ -68,7 +67,6 @@ export type Hunk =
 	| {
 			type: "UpdateFile"
 			path: string
-			movePath: string | null
 			chunks: UpdateFileChunk[]
 	  }
 
@@ -238,12 +236,9 @@ function parseOneHunk(lines: string[], lineNumber: number): { hunk: Hunk; linesC
 		let remainingLines = lines.slice(1)
 		let parsedLines = 1
 
-		// Check for optional Move to line
-		let movePath: string | null = null
+		// Reject the unsupported move operation before any file is read or changed.
 		if (remainingLines[0]?.startsWith(MOVE_TO_MARKER)) {
-			movePath = remainingLines[0].substring(MOVE_TO_MARKER.length)
-			remainingLines = remainingLines.slice(1)
-			parsedLines++
+			throw new ParseError("Move to is not supported.", lineNumber + parsedLines)
 		}
 
 		const chunks: UpdateFileChunk[] = []
@@ -276,7 +271,7 @@ function parseOneHunk(lines: string[], lineNumber: number): { hunk: Hunk; linesC
 		}
 
 		return {
-			hunk: { type: "UpdateFile", path, movePath, chunks },
+			hunk: { type: "UpdateFile", path, chunks },
 			linesConsumed: parsedLines,
 		}
 	}
