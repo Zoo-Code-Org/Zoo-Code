@@ -175,6 +175,17 @@ describe("bridgeHelpers", () => {
 			])
 			expect(requeueRemoteEventsKeepingNewest([started, done], [active, ...messages], 1)).toEqual([active])
 		})
+
+		it("keeps that a task finished when a mode switch for the same task comes after it", () => {
+			const done = event(1, "task_completed")
+			const modeSwitched = event(2, "mode_switched")
+
+			expect(requeueRemoteEventsKeepingNewest([done, modeSwitched], [three, four], 3)).toEqual([
+				done,
+				three,
+				four,
+			])
+		})
 	})
 
 	it("reports a command with an unsupported payload field as invalid instead of dropping the field", () => {

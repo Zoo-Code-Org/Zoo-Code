@@ -165,6 +165,7 @@ import {
 	abort,
 	abortReason,
 	initialRunState,
+	isInitialized,
 	type Ask,
 	type RunEvent,
 	type RunState,
@@ -467,7 +468,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	interactiveAsk?: ClineMessage
 
 	didFinishAbortingStream = false
-	isInitialized = false
 
 	runState: RunState = initialRunState
 	private shadowAbandoned = false
@@ -3648,7 +3648,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	markInitialized(): void {
-		this.isInitialized = true
 		this.driveRunEvent({ tag: "initialized" })
 	}
 
@@ -3677,6 +3676,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	markCompletionAccepted(askTs: number): void {
 		this.driveRunEvent({ tag: "completionAccepted", askTs })
+	}
+
+	get isInitialized(): boolean {
+		return isInitialized(this.runState)
 	}
 
 	get abandoned(): boolean {
@@ -4213,7 +4216,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			})
 			if (shouldAddUserMessage && !currentItem.userTurnSaved) {
 				await this.addToApiConversationHistory({ role: "user", content: finalUserContent })
-				this.messageCounts.user++
+				this.recordMessageCount("user")
 			}
 
 			// Since we sent off a placeholder api_req_started message to update the
@@ -5290,7 +5293,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						{ api: requestApi, apiConfiguration: requestApiConfiguration },
 					)
 
-					this.messageCounts.assistant++
+					this.recordMessageCount("assistant")
 				}
 
 				// Present any partial blocks that were just completed.
@@ -5431,7 +5434,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								role: "assistant",
 								content: [{ type: "text", text: "Failure: I did not provide a response." }],
 							})
-							this.messageCounts.assistant++
+							this.recordMessageCount("assistant")
 							return false
 						}
 					}
@@ -6575,20 +6578,28 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return getApiMetrics(this.combineMessages(this.clineMessages.slice(1)))
 	}
 
-	public recordToolUsage(toolName: ToolName) {
-		if (!this.toolUsage[toolName]) {
-			this.toolUsage[toolName] = { attempts: 0, failures: 0 }
+	private recordMessageCount(role: keyof typeof this.messageCounts): void {
+		this.messageCounts[role]++
+		if (!TelemetryService.hasInstance() || !TelemetryService.instance.isTelemetryEnabled()) {
+			this.telemetryMessageCountsBaseline[role]++
 		}
+	}
 
-		this.toolUsage[toolName].attempts++
+	private recordToolCount(toolName: ToolName, key: "attempts" | "failures"): void {
+		const total = (this.toolUsage[toolName] ??= { attempts: 0, failures: 0 })
+		total[key]++
+		if (!TelemetryService.hasInstance() || !TelemetryService.instance.isTelemetryEnabled()) {
+			const baseline = (this.telemetryToolUsageBaseline[toolName] ??= { attempts: 0, failures: 0 })
+			baseline[key]++
+		}
+	}
+
+	public recordToolUsage(toolName: ToolName) {
+		this.recordToolCount(toolName, "attempts")
 	}
 
 	public recordToolError(toolName: ToolName, error?: string) {
-		if (!this.toolUsage[toolName]) {
-			this.toolUsage[toolName] = { attempts: 0, failures: 0 }
-		}
-
-		this.toolUsage[toolName].failures++
+		this.recordToolCount(toolName, "failures")
 
 		if (error) {
 			this.emit(RooCodeEventName.TaskToolFailed, this.taskId, toolName, error)
