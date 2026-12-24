@@ -6,6 +6,7 @@ import {
 	deepSeekDefaultModelId,
 	DEEP_SEEK_DEFAULT_TEMPERATURE,
 	OPENAI_AZURE_AI_INFERENCE_PATH,
+	type ModelInfo,
 	type ModelRecord,
 	DeepSeekModelId,
 } from "@roo-code/types"
@@ -105,6 +106,19 @@ export class DeepSeekHandler extends OpenAiHandler {
 
 	override getModelCacheScope(): ModelCacheScope {
 		return { urlScoped: true, keyScoped: false, authScoped: false }
+	}
+
+	/**
+	 * DeepSeek requests reserve `modelMaxTokens || the getModelParams cap`
+	 * (addDeepSeekMaxTokensIfNeeded): the 20%-of-context convention, not the raw
+	 * model ceiling. The constructor pins includeMaxTokens to true, so the gate
+	 * mirrors the wire helper exactly.
+	 */
+	protected override resolveOutputReserveTokens(_modelInfo: ModelInfo): number | undefined {
+		if (this.options.includeMaxTokens !== true) {
+			return undefined
+		}
+		return this.options.modelMaxTokens || this.getModel().maxTokens || undefined
 	}
 
 	async fetchModels(options: GetModelsOptions, signal?: AbortSignal): Promise<ModelRecord> {
