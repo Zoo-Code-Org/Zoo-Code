@@ -4,22 +4,22 @@
 \* Failure: a target is inspected or scanned before consent; an outside link is
 \* followed; a link name or approved result is hidden; or an ignored name leaks.
 \* Expected: the safe config passes and each named fault fails.
-\* Cost: seven TLC configs; safe 40 states, faults 11-37 states.
+\* Cost: eight TLC configs; safe 40 states, faults 10-37 states.
 \* Findings: old chat rows hid results; PR #3052 review found early target lookup.
-\* Current review ratchet: added 1 (early lookup), gap 1 (chat label).
-\* The chat label is a UI condition; a red-to-green component test checks it.
+\* Current review ratchet: added 2 (early lookup, legacy chat label).
+\* A legacy denied ask with blank content must not show a completed label.
 \* The model omits active link retargeting and nested ignore files. Real tests
 \* check the pinned root, the requested path, and the chat payload.
 \* Simplification: canonical remapping and its second ignore filter were removed.
 \* The scanner now uses the requested name as its scan root and result name.
-\* TLC: safe passes; all six faults fail. The blank-preview UI test failed
-\* before the payload fix and passed after it.
+\* TLC: safe passes; all seven faults fail. The pending and legacy-blank UI
+\* tests failed before their fixes and passed after them.
 \* check.sh reports unknown for each config with the available TLC 2.19 jar:
 \* its -noGenerateSpecTE option is unsupported. Direct TLC ran each config.
 
 EXTENDS TLC
 
-CONSTANTS ExposeBeforeApproval, InspectBeforeApproval, RetainLinkNames, RenderResults, FollowLinkedContent, FilterRequested
+CONSTANTS ExposeBeforeApproval, InspectBeforeApproval, RetainLinkNames, RenderResults, FollowLinkedContent, FilterRequested, TreatLegacyBlankAsResult
 VARIABLES phase, approved, targetInspected, entryIsLink, linkOutside, requestedIgnored, scanned, linkVisible, userVisible, modelVisible, escaped, ignoredNameLeak
 
 vars == <<phase, approved, targetInspected, entryIsLink, linkOutside, requestedIgnored, scanned, linkVisible, userVisible, modelVisible, escaped, ignoredNameLeak>>
@@ -81,4 +81,5 @@ LinkNameVisible == phase = "done" /\ approved /\ entryIsLink => linkVisible
 ResultVisibleToUser == phase = "done" /\ approved => userVisible = modelVisible
 NoOutsideTraversal == ~escaped
 NoIgnoredNameLeak == ~ignoredNameLeak
+CompletedLabelOnlyAfterResult == phase = "done" => (modelVisible \/ ~TreatLegacyBlankAsResult)
 ====

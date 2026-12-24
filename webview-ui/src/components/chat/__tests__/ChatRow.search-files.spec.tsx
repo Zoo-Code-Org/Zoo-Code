@@ -38,13 +38,30 @@ function renderSearch(message: ChatRowMessage) {
 
 describe("ChatRow search results", () => {
 	it.each([
-		["listFilesTopLevel", "didViewTopLevel", "wantsToViewTopLevel"],
-		["listFilesRecursive", "didViewRecursive", "wantsToViewRecursive"],
-		["searchFiles", "didSearch", "wantsToSearch"],
-	])("shows a completed label on a merged %s approval", (tool, completed, pending) => {
+		["listFilesTopLevel", "wantsToViewTopLevel", "didViewTopLevel"],
+		["listFilesRecursive", "wantsToViewRecursive", "didViewRecursive"],
+		["searchFiles", "wantsToSearch", "didSearch"],
+	])("keeps a denied legacy %s approval pending in restored history", (tool, pending, completed) => {
 		const message: ChatRowMessage = {
 			type: "ask",
 			ask: "tool",
+			isAnswered: true,
+			ts: 1,
+			text: JSON.stringify({ tool, path: "src", regex: "needle", content: "" }),
+		}
+		renderSearch(message)
+		expect(screen.getByText(`chat:directoryOperations.${pending}`)).toBeInTheDocument()
+		expect(screen.queryByText(`chat:directoryOperations.${completed}`)).not.toBeInTheDocument()
+	})
+
+	it.each([
+		["listFilesTopLevel", "didViewTopLevel", "wantsToViewTopLevel"],
+		["listFilesRecursive", "didViewRecursive", "wantsToViewRecursive"],
+		["searchFiles", "didSearch", "wantsToSearch"],
+	])("shows a completed label on a merged %s result", (tool, completed, pending) => {
+		const message: ChatRowMessage = {
+			type: "say",
+			say: "tool",
 			ts: 1,
 			text: JSON.stringify({ tool, path: "src", regex: "needle", content: "src/a.ts: needle" }),
 		}

@@ -770,7 +770,7 @@ export const ChatRowContent = ({
 						<div style={headerStyle}>
 							<ListTree className="w-4 shrink-0" />
 							<span style={{ fontWeight: "bold" }}>
-								{message.type === "ask" && tool.content === undefined
+								{message.type === "ask"
 									? tool.isOutsideWorkspace
 										? t("chat:directoryOperations.wantsToViewTopLevelOutsideWorkspace")
 										: t("chat:directoryOperations.wantsToViewTopLevel")
@@ -796,7 +796,7 @@ export const ChatRowContent = ({
 						<div style={headerStyle}>
 							<FolderTree className="w-4 shrink-0" />
 							<span style={{ fontWeight: "bold" }}>
-								{message.type === "ask" && tool.content === undefined
+								{message.type === "ask"
 									? tool.isOutsideWorkspace
 										? t("chat:directoryOperations.wantsToViewRecursiveOutsideWorkspace")
 										: t("chat:directoryOperations.wantsToViewRecursive")
@@ -822,7 +822,7 @@ export const ChatRowContent = ({
 						<div style={headerStyle}>
 							{toolIcon("search")}
 							<span style={{ fontWeight: "bold" }}>
-								{message.type === "ask" && tool.content === undefined ? (
+								{message.type === "ask" ? (
 									<Trans
 										t={t}
 										i18nKey={

@@ -37,6 +37,9 @@ export function mergeReadToolResults(messages: ClineMessage[]): ClineMessage[] {
 		) {
 			merged[requestIndex] = {
 				...previous,
+				type: "say",
+				ask: undefined,
+				say: "tool",
 				isAnswered: true,
 				text: JSON.stringify({ ...request, content: result.content }),
 			}

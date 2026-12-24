@@ -19,8 +19,14 @@ describe("mergeReadToolResults", () => {
 		])
 
 		expect(rows).toHaveLength(1)
-		expect(rows[0]).toMatchObject({ type: "ask", isAnswered: true })
+		expect(rows[0]).toMatchObject({ type: "say", say: "tool", isAnswered: true })
 		expect(JSON.parse(rows[0].text ?? "").content).toBe("notes.txt")
+	})
+
+	it("keeps a denied legacy ask with blank content as an ask", () => {
+		const ask = toolMessage("ask", "searchFiles", "src", "")
+		ask.isAnswered = true
+		expect(mergeReadToolResults([ask])).toEqual([ask])
 	})
 
 	it("keeps a result when the requested path differs", () => {
