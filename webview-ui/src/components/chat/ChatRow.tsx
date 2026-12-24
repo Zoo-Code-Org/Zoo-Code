@@ -492,7 +492,9 @@ export const ChatRowContent = ({
 	if (tool) {
 		const resolvedTarget = tool.resolvedPath ? (
 			<div className="pl-6 text-sm text-vscode-descriptionForeground">
-				{t("chat:directoryOperations.resolvedTarget")}: <code>{tool.resolvedPath}</code>
+				<code>
+					{tool.path} → {tool.resolvedPath}
+				</code>
 			</div>
 		) : null
 		const toolIcon = (name: string) => (

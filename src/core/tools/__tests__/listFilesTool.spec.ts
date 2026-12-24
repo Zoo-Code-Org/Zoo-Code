@@ -20,7 +20,8 @@ vi.mock("../../../utils/path", () => ({
 	getReadablePath: vi.fn(),
 }))
 
-vi.mock("../helpers/approvalFileTarget", () => ({
+vi.mock("../helpers/approvalFileTarget", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../helpers/approvalFileTarget")>()),
 	resolveReadApprovalTarget: (cwd: string, input: string) => {
 		const absolutePath = path.resolve(cwd, input)
 		return Promise.resolve({ absolutePath, isOutsideWorkspace: isPathOutsideWorkspace(absolutePath) })
@@ -527,14 +528,14 @@ describe("ListFilesTool", () => {
 		expect(message.isOutsideWorkspace).toBe(true)
 	})
 
-	it("should include empty content in partial message", async () => {
+	it("does not mark a partial request as a completed result", async () => {
 		const block = createBlock({ path: "src" }, true)
 
 		await tool.handlePartial(mockTask, block)
 
 		const callArgs = vi.mocked(mockTask.ask).mock.calls[0]
 		const message = JSON.parse(callArgs[1] as string)
-		expect(message.content).toBe("")
+		expect(message.content).toBeUndefined()
 	})
 
 	// ===== Edge case tests =====

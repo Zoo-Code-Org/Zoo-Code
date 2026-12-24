@@ -9,7 +9,11 @@ import { regexSearchFiles } from "../../services/ripgrep"
 import type { ToolUse } from "../../shared/tools"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
-import { resolveReadApprovalTarget, verifyReadApprovalTarget } from "./helpers/approvalFileTarget"
+import {
+	readApprovalDisplayPaths,
+	resolveReadApprovalTarget,
+	verifyReadApprovalTarget,
+} from "./helpers/approvalFileTarget"
 
 interface SearchFilesParams {
 	path: string
@@ -50,8 +54,7 @@ export class SearchFilesTool extends BaseTool<"search_files"> {
 			const { absolutePath, isOutsideWorkspace } = await resolveReadApprovalTarget(task.cwd, relDirPath)
 			const message: ClineSayTool = {
 				tool: "searchFiles",
-				path: getReadablePath(task.cwd, requestedPath),
-				resolvedPath: requestedPath === absolutePath ? undefined : getReadablePath(task.cwd, absolutePath),
+				...readApprovalDisplayPaths(task.cwd, requestedPath, absolutePath),
 				regex,
 				filePattern,
 				isOutsideWorkspace,
@@ -94,7 +97,7 @@ export class SearchFilesTool extends BaseTool<"search_files"> {
 			isOutsideWorkspace,
 		}
 
-		const partialMessage = JSON.stringify({ ...sharedMessageProps, content: "" } satisfies ClineSayTool)
+		const partialMessage = JSON.stringify(sharedMessageProps)
 		await task.ask("tool", partialMessage, block.partial).catch(() => {})
 	}
 }

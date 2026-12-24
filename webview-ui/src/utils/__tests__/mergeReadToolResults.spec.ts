@@ -32,13 +32,15 @@ describe("mergeReadToolResults", () => {
 		expect(rows).toHaveLength(2)
 	})
 
-	it("does not attach a result across a user message", () => {
+	it("attaches a result across approval feedback and keeps that feedback", () => {
 		const rows = mergeReadToolResults([
 			toolMessage("ask", "listFilesRecursive", "one"),
-			{ type: "say", say: "user_feedback", ts: 2, text: "stop" },
+			{ type: "say", say: "user_feedback", ts: 2, text: "approved with note" },
 			toolMessage("say", "listFilesRecursive", "one", "notes.txt"),
 		])
 
-		expect(rows).toHaveLength(3)
+		expect(rows).toHaveLength(2)
+		expect(JSON.parse(rows[0].text ?? "").content).toBe("notes.txt")
+		expect(rows[1]).toMatchObject({ say: "user_feedback", text: "approved with note" })
 	})
 })

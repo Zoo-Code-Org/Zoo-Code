@@ -189,7 +189,7 @@ describe("linked search results", () => {
 				path.join(root, "linked"),
 			)
 			expect(result.includes("private note")).toBe(rule !== "linked/")
-			if (rule !== "linked/") expect(result).toContain(`# linked${path.sep}notes.txt`)
+			if (rule !== "linked/") expect(result).toContain("# linked/notes.txt")
 			expect(vi.mocked(childProcess.spawn).mock.calls[0][1]).toContain("--no-follow")
 		} finally {
 			if (originalAppRoot) Object.defineProperty(vscode.env, "appRoot", originalAppRoot)

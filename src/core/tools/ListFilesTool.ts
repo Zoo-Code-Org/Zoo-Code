@@ -10,7 +10,11 @@ import { isPathOutsideWorkspace, mapResolvedReadResult } from "../../utils/pathU
 import type { ToolUse } from "../../shared/tools"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
-import { resolveReadApprovalTarget, verifyReadApprovalTarget } from "./helpers/approvalFileTarget"
+import {
+	readApprovalDisplayPaths,
+	resolveReadApprovalTarget,
+	verifyReadApprovalTarget,
+} from "./helpers/approvalFileTarget"
 
 interface ListFilesParams {
 	path: string
@@ -39,8 +43,7 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 			const { absolutePath, isOutsideWorkspace } = await resolveReadApprovalTarget(task.cwd, relDirPath)
 			const message: ClineSayTool = {
 				tool: !recursive ? "listFilesTopLevel" : "listFilesRecursive",
-				path: getReadablePath(task.cwd, requestedPath),
-				resolvedPath: requestedPath === absolutePath ? undefined : getReadablePath(task.cwd, absolutePath),
+				...readApprovalDisplayPaths(task.cwd, requestedPath, absolutePath),
 				isOutsideWorkspace,
 			}
 
@@ -83,7 +86,7 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 			isOutsideWorkspace,
 		}
 
-		const partialMessage = JSON.stringify({ ...sharedMessageProps, content: "" } satisfies ClineSayTool)
+		const partialMessage = JSON.stringify(sharedMessageProps)
 		await task.ask("tool", partialMessage, block.partial).catch(() => {})
 	}
 }

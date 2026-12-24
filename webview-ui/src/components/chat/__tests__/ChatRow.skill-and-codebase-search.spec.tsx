@@ -85,7 +85,21 @@ describe("ChatRow - skill and codebase search", () => {
 
 		renderChatRow(message)
 
-		expect(screen.getByText("/outside/private")).toBeInTheDocument()
+		expect(screen.getByText("linked → /outside/private")).toBeInTheDocument()
+	})
+
+	it("shows the request label while a listing path is incomplete", () => {
+		const message: ChatRowMessage = {
+			type: "ask",
+			ask: "tool",
+			ts: Date.now(),
+			text: JSON.stringify({ tool: "listFilesRecursive", path: "src" }),
+			partial: true,
+		}
+
+		renderChatRow(message)
+
+		expect(screen.getByText("chat:directoryOperations.wantsToViewRecursive")).toBeInTheDocument()
 	})
 
 	it("renders the translated arguments label for a skill with args", () => {

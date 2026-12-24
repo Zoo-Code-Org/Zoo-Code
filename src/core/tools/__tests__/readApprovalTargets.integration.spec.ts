@@ -15,11 +15,18 @@ import type { Task } from "../../task/Task"
 import type { ToolCallbacks } from "../BaseTool"
 import { listFilesTool } from "../ListFilesTool"
 import { searchFilesTool } from "../SearchFilesTool"
+import { normalizeVolumePath } from "../helpers/approvalFileTarget"
 
 vi.mock("../../../services/glob/list-files", () => ({ listFiles: vi.fn() }))
 vi.mock("../../../services/ripgrep", () => ({ regexSearchFiles: vi.fn() }))
 
 const originalFolders = vscode.workspace.workspaceFolders
+
+it("normalizes only the Windows drive letter", () => {
+	expect(normalizeVolumePath("c:\\Case\\src", "win32")).toBe("C:\\Case\\src")
+	expect(normalizeVolumePath("C:\\case\\src", "win32")).toBe("C:\\case\\src")
+})
+
 let temp: string
 let cwd: string
 let internal: string
@@ -134,6 +141,15 @@ describe.each([
 })
 
 describe("listing a linked directory", () => {
+	it("keeps a directory marker when a linked result is shown", async () => {
+		approve = async () => true
+		vi.mocked(listFiles).mockResolvedValue([[path.join(external, "sub") + "/"], false])
+
+		await listFilesTool.execute({ path: "linked", recursive: true }, task, callbacks)
+
+		expect(vi.mocked(callbacks.pushToolResult).mock.calls[0]?.[0]).toContain("sub/")
+	})
+
 	it.each(["linked/", "other/"])("applies the requested alias rule %s before showing results", async (rule) => {
 		const controller = createRooIgnoreControllerForTest(cwd, rule)
 		task.rooIgnoreController = controller

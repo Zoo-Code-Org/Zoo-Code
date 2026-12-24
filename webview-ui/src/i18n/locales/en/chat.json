@@ -250,7 +250,6 @@
 		"wantsToInsertAtEnd": "Zoo wants to append content to the end of this file"
 	},
 	"directoryOperations": {
-		"resolvedTarget": "Target path",
 		"wantsToViewTopLevel": "Zoo wants to view the top level files in this directory",
 		"didViewTopLevel": "Zoo viewed the top level files in this directory",
 		"wantsToViewTopLevelOutsideWorkspace": "Zoo wants to view the top level files in this directory (outside workspace)",

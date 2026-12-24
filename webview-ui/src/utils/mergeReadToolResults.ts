@@ -15,7 +15,15 @@ export function mergeReadToolResults(messages: ClineMessage[]): ClineMessage[] {
 	const merged: ClineMessage[] = []
 	for (const message of messages) {
 		const result = message.type === "say" && message.say === "tool" ? parseTool(message) : undefined
-		const previous = merged.at(-1)
+		let requestIndex = merged.length - 1
+		while (
+			requestIndex >= 0 &&
+			merged[requestIndex].type === "say" &&
+			merged[requestIndex].say === "user_feedback"
+		) {
+			requestIndex--
+		}
+		const previous = merged[requestIndex]
 		const request = previous?.type === "ask" && previous.ask === "tool" ? parseTool(previous) : undefined
 		if (
 			result &&
@@ -27,7 +35,7 @@ export function mergeReadToolResults(messages: ClineMessage[]): ClineMessage[] {
 			result.regex === request.regex &&
 			result.content !== undefined
 		) {
-			merged[merged.length - 1] = {
+			merged[requestIndex] = {
 				...previous,
 				isAnswered: true,
 				text: JSON.stringify({ ...request, content: result.content }),

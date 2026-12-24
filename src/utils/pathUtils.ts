@@ -46,7 +46,7 @@ export function mapResolvedReadResult(resolvedRoot: string, requestedRoot: strin
 		throw new Error(`Read result escaped the approved directory: ${resultPath}`)
 	}
 	const requestedPath = path.resolve(requestedRoot, relative)
-	return resultPath.endsWith(path.sep) ? requestedPath + path.sep : requestedPath
+	return resultPath.endsWith("/") || resultPath.endsWith(path.sep) ? requestedPath + "/" : requestedPath
 }
 
 /**
