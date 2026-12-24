@@ -66,6 +66,10 @@ export const moonshotModels = {
 		description: `Kimi K3 is Kimi's previous-generation flagship and the world's first open-source 3T-class model (2.8 trillion parameters), with native visual understanding and a 1M-token context window, designed for long-horizon coding, knowledge work, and deep reasoning. Thinking is always enabled with configurable reasoning effort (low/high/max, default max).`,
 	},
 	"kimi-k2-0711-preview": {
+		// Moonshot retires the whole K2 series by the end of December 2026 and
+		// already blocks it for newly registered users.
+		// https://platform.kimi.ai/docs/pricing/chat
+		deprecated: true,
 		maxTokens: 32_000,
 		contextWindow: 131_072,
 		supportsImages: false,
@@ -77,6 +81,7 @@ export const moonshotModels = {
 		description: `Kimi K2 is a state-of-the-art mixture-of-experts (MoE) language model with 32 billion activated parameters and 1 trillion total parameters.`,
 	},
 	"kimi-k2-0905-preview": {
+		deprecated: true,
 		maxTokens: 16384,
 		contextWindow: 262144,
 		supportsImages: false,
@@ -88,6 +93,7 @@ export const moonshotModels = {
 			"Kimi K2 model gets a new version update: Agentic coding: more accurate, better generalization across scaffolds. Frontend coding: improved aesthetics and functionalities on web, 3d, and other tasks. Context length: extended from 128k to 256k, providing better long-horizon support.",
 	},
 	"kimi-k2-turbo-preview": {
+		deprecated: true,
 		maxTokens: 32_000,
 		contextWindow: 262_144,
 		supportsImages: false,
@@ -99,6 +105,7 @@ export const moonshotModels = {
 		description: `Kimi K2 Turbo is a high-speed version of the state-of-the-art Kimi K2 mixture-of-experts (MoE) language model, with the same 32 billion activated parameters and 1 trillion total parameters, optimized for output speeds of up to 60 tokens per second, peaking at 100 tokens per second.`,
 	},
 	"kimi-k2-thinking": {
+		deprecated: true,
 		maxTokens: 16_000, // Recommended ≥ 16,000
 		contextWindow: 262_144, // 262,144 tokens
 		supportsImages: false, // Text-only (no image/vision support)
@@ -113,6 +120,7 @@ export const moonshotModels = {
 		description: `The kimi-k2-thinking model is a general-purpose agentic reasoning model developed by Moonshot AI. Thanks to its strength in deep reasoning and multi-turn tool use, it can solve even the hardest problems.`,
 	},
 	"kimi-k2.5": {
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 262_144,
 		supportsImages: true, // Supports text, image, and video input
@@ -126,6 +134,7 @@ export const moonshotModels = {
 			"Kimi K2.5 supports text, image, and video input, thinking and non-thinking modes, and dialogue and agent tasks. Context length 256k.",
 	},
 	"kimi-k2.6": {
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 262_144,
 		supportsImages: true, // Native multimodal: text, image, video
@@ -138,6 +147,7 @@ export const moonshotModels = {
 			"Kimi K2.6 is Kimi's latest and most intelligent model with stronger long-term code writing capabilities, improved instruction compliance, and self-correction. Native multimodal architecture supporting text, image, and video input. Context length 256k.",
 	},
 	"kimi-k2.7-code": {
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 262_144,
 		supportsImages: true, // Native multimodal: text, image, video
@@ -150,6 +160,7 @@ export const moonshotModels = {
 			"Kimi K2.7 Code is Kimi's most intelligent Coding model for higher success rates in long context programming tasks. Native multimodal architecture supporting text, image, and video input. Context length 256k.",
 	},
 	"kimi-k2.7-code-highspeed": {
+		deprecated: true,
 		maxTokens: 16_384,
 		contextWindow: 262_144,
 		supportsImages: true, // Native multimodal: text, image, video

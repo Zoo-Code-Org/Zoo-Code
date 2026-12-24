@@ -45,6 +45,33 @@ describe("fetchRouterModels", () => {
 		expect(removeSpy).toHaveBeenCalledWith("message", handler)
 	})
 
+	test("matches Zoo Pass responses to individual requests", async () => {
+		const provider = providerIdentifiers.zooPass
+		const first = fetchRouterModels(provider)
+		const oldRequest = vi.mocked(vscode.postMessage).mock.lastCall?.[0]
+		const second = fetchRouterModels(provider)
+		const newRequest = vi.mocked(vscode.postMessage).mock.lastCall?.[0]
+		const reply = (requestId: string | undefined, model: string) => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: RouterModelsMessageType.routerModels,
+						requestId,
+						values: { provider },
+						routerModels: { [provider]: { [model]: {} } },
+					},
+				}),
+			)
+		}
+
+		reply(oldRequest?.requestId, "vendor/old")
+		reply(newRequest?.requestId, "vendor/new")
+
+		expect(oldRequest?.requestId).not.toBe(newRequest?.requestId)
+		await expect(first).resolves.toEqual({ [provider]: { "vendor/old": {} } })
+		await expect(second).resolves.toEqual({ [provider]: { "vendor/new": {} } })
+	})
+
 	test("on abort, rejects, removes the same message listener, and clears the timeout", async () => {
 		vi.useFakeTimers()
 		const addSpy = vi.spyOn(window, "addEventListener")

@@ -704,6 +704,9 @@
 			"description": "Mengontrol seberapa detail respons model. Verbositas rendah menghasilkan jawaban singkat, sedangkan verbositas tinggi memberikan penjelasan menyeluruh."
 		},
 		"setReasoningLevel": "Aktifkan Upaya Reasoning",
+		"zooPass": {
+			"signInDescription": "Masuk untuk menggunakan Zoo Pass dengan akun Anda"
+		},
 		"zooGateway": {
 			"account": "Akun Zoo Code",
 			"signInButton": "Masuk ke Zoo Code",
@@ -991,7 +994,7 @@
 		"showLess": "Lebih sedikit"
 	},
 	"modelPicker": {
-		"automaticFetch": "Ekstensi secara otomatis mengambil daftar model terbaru yang tersedia di <serviceLink>{{serviceName}}</serviceLink>. Jika kamu tidak yakin model mana yang harus dipilih, Zoo Code bekerja terbaik dengan <defaultModelLink>{{defaultModelId}}</defaultModelLink>. Kamu juga dapat mencoba mencari \"free\" untuk opsi tanpa biaya yang saat ini tersedia.",
+		"automaticFetch": "Ekstensi secara otomatis mengambil daftar model terbaru yang tersedia di <serviceLink>{{serviceName}}</serviceLink>.",
 		"label": "Model",
 		"searchPlaceholder": "Cari",
 		"noMatchFound": "Tidak ada yang cocok ditemukan",
@@ -1001,7 +1004,7 @@
 	"footer": {
 		"telemetry": {
 			"label": "Izinkan pelaporan error dan penggunaan",
-			"description": "Bantu tingkatkan Zoo Code dengan mengirimkan data penggunaan dan laporan error, yang terkait dengan pengenal instalasi, bukan nama atau akun Anda. Telemetri ini tidak mengumpulkan kode atau prompt Anda. Lihat <privacyLink>kebijakan privasi</privacyLink> kami untuk detail lebih lanjut. Anda dapat menonaktifkannya kapan saja."
+			"description": "Bantu tingkatkan Zoo Code dengan mengirimkan data penggunaan dan laporan error, yang terkait dengan pengenal instalasi, bukan nama atau akun Anda. Telemetri ini tidak mengumpulkan kode atau prompt Anda. Telemetri tetap nonaktif sampai Anda mengizinkannya. Lihat <privacyLink>kebijakan privasi</privacyLink> kami untuk detail lebih lanjut."
 		},
 		"settings": {
 			"import": "Impor",
@@ -1034,6 +1037,7 @@
 		"modelNotAllowed": "Model '{{model}}' tidak diizinkan untuk provider '{{provider}}' oleh organisasi kamu",
 		"profileInvalid": "Profil ini berisi provider atau model yang tidak diizinkan oleh organisasi kamu",
 		"qwenCodeOauthPath": "Kamu harus memberikan jalur kredensial OAuth yang valid",
+		"zooPassSignIn": "Masuk ke Zoo Code untuk menggunakan Zoo Pass.",
 		"zooGatewaySignIn": "Masuk ke Zoo Code untuk menggunakan Zoo Gateway.",
 		"bedrockErgoArnInference": "Untuk Amazon Ergo 1.0, aktifkan \"{{globalOption}}\" atau gunakan ARN di Wilayah AS dengan \"{{crossRegionOption}}\".",
 		"bedrockErgoInference": "Untuk Amazon Ergo 1.0, aktifkan \"{{globalOption}}\", atau pilih Wilayah AS dengan \"{{crossRegionOption}}\"."

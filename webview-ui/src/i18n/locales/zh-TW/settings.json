@@ -731,6 +731,9 @@
 			"description": "控制模型回應的詳細程度。低詳細度產生簡潔的回答，而高詳細度提供詳盡的解釋。"
 		},
 		"setReasoningLevel": "啟用推理強度",
+		"zooPass": {
+			"signInDescription": "登入以使用您的帳戶存取 Zoo Pass"
+		},
 		"zooGateway": {
 			"account": "Zoo Code 帳戶",
 			"signInButton": "登入 Zoo Code",
@@ -1018,7 +1021,7 @@
 		"showLess": "收合"
 	},
 	"modelPicker": {
-		"automaticFetch": "此擴充功能會自動從 <serviceLink>{{serviceName}}</serviceLink> 取得最新的可用模型清單。如果不確定要選哪個模型，建議使用 <defaultModelLink>{{defaultModelId}}</defaultModelLink>，這是與 Zoo Code 最佳搭配的模型。您也可以搜尋「free」來檢視目前可用的免費選項。",
+		"automaticFetch": "此擴充功能會自動從 <serviceLink>{{serviceName}}</serviceLink> 取得最新的可用模型清單。",
 		"label": "模型",
 		"searchPlaceholder": "搜尋",
 		"noMatchFound": "找不到符合的結果",
@@ -1028,7 +1031,7 @@
 	"footer": {
 		"telemetry": {
 			"label": "允許錯誤與使用情況回報",
-			"description": "透過發送與安裝識別碼（而非您的姓名或帳戶）相關聯的使用資料和錯誤回報來協助改善 Zoo Code。此遙測不會收集您的程式碼或提示詞。查看我們的 <privacyLink>隱私權政策</privacyLink> 以了解更多資訊。您可以隨時關閉此功能。"
+			"description": "透過發送與安裝識別碼（而非您的姓名或帳戶）相關聯的使用資料和錯誤回報來協助改善 Zoo Code。此遙測不會收集您的程式碼或提示詞。在您允許之前，遙測會保持關閉狀態。查看我們的 <privacyLink>隱私權政策</privacyLink> 以了解更多資訊。"
 		},
 		"settings": {
 			"import": "匯入",
@@ -1061,6 +1064,7 @@
 		"modelNotAllowed": "模型 '{{model}}' 不允許用於供應商 '{{provider}}'，此設定已被組織禁止",
 		"profileInvalid": "此設定檔包含您的組織不允許的供應商或模型",
 		"qwenCodeOauthPath": "您必須提供有效的 OAuth 憑證路徑",
+		"zooPassSignIn": "請登入 Zoo Code 以使用 Zoo Pass。",
 		"zooGatewaySignIn": "請登入 Zoo Code 以使用 Zoo Gateway。",
 		"bedrockErgoArnInference": "Amazon Ergo 1.0 需要啟用「{{globalOption}}」，或使用美國區域的 ARN 並啟用「{{crossRegionOption}}」。",
 		"bedrockErgoInference": "Amazon Ergo 1.0 需要啟用「{{globalOption}}」，或選取美國區域並啟用「{{crossRegionOption}}」。"

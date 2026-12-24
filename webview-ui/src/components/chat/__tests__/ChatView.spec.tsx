@@ -236,9 +236,9 @@ vi.mock("@src/components/welcome/RooHero", () => ({
 }))
 
 // Mock TelemetryBanner component
-vi.mock("../common/TelemetryBanner", () => ({
+vi.mock("../../common/TelemetryBanner", () => ({
 	default: function MockTelemetryBanner() {
-		return null // Don't render anything to avoid interference
+		return <div data-testid="telemetry-consent-banner" />
 	},
 }))
 
@@ -445,6 +445,15 @@ const defaultProps: ChatViewProps = {
 const renderChatView = (props: Partial<ChatViewProps> = {}) => {
 	return renderWithExtensionState(<ChatView {...defaultProps} {...props} />)
 }
+
+it.each([
+	["unset", true],
+	["enabled", false],
+	["disabled", false],
+] as const)("shows the consent banner for %s only when a choice is pending", (telemetrySetting, visible) => {
+	renderWithExtensionState(<ChatView {...defaultProps} />, { state: { telemetrySetting } })
+	expect(screen.queryAllByTestId("telemetry-consent-banner")).toHaveLength(visible ? 1 : 0)
+})
 
 describe("ChatView - Tool Batching Tests", () => {
 	beforeEach(() => {
