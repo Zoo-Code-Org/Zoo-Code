@@ -1449,6 +1449,48 @@ describe("VertexHandler", () => {
 			expect(model.info.supportsTemperature).toBe(false)
 		})
 
+		it("should return Claude Fable 5.2 model info", () => {
+			const handler = new AnthropicVertexHandler({
+				apiModelId: "claude-fable-5-2",
+				vertexProjectId: "test-project",
+				vertexRegion: "us-central1",
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("claude-fable-5-2")
+			expect(model.info.maxTokens).toBe(128_000)
+			expect(model.info.contextWindow).toBe(1_000_000)
+			expect(model.info.inputPrice).toBe(8)
+			expect(model.info.outputPrice).toBe(40)
+			expect(model.info.cacheWritesPrice).toBe(10)
+			expect(model.info.cacheReadsPrice).toBe(0.2)
+			expect(model.info.supportsReasoningBinary).toBe(true)
+			expect(model.info.supportsReasoningBudget).toBe(true)
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsTemperature).toBe(false)
+		})
+
+		it("should return Claude Mythos 5.2 model info", () => {
+			const handler = new AnthropicVertexHandler({
+				apiModelId: "claude-mythos-5-2",
+				vertexProjectId: "test-project",
+				vertexRegion: "us-central1",
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("claude-mythos-5-2")
+			expect(model.info.maxTokens).toBe(128_000)
+			expect(model.info.contextWindow).toBe(1_000_000)
+			expect(model.info.inputPrice).toBe(8)
+			expect(model.info.outputPrice).toBe(40)
+			expect(model.info.cacheWritesPrice).toBe(10)
+			expect(model.info.cacheReadsPrice).toBe(0.2)
+			expect(model.info.supportsReasoningBinary).toBe(true)
+			expect(model.info.supportsReasoningBudget).toBe(true)
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsTemperature).toBe(false)
+		})
+
 		it("should return Claude Sonnet 5 model info", () => {
 			const handler = new AnthropicVertexHandler({
 				apiModelId: "claude-sonnet-5",
@@ -1804,6 +1846,46 @@ describe("VertexHandler", () => {
 			expect(request.thinking).not.toHaveProperty("budget_tokens")
 			expect(request.temperature).toBeUndefined()
 		})
+
+		it.each(["claude-fable-5-2", "claude-mythos-5-2"])(
+			"sends thinking binding controls for %s",
+			async (apiModelId) => {
+				const provider = new AnthropicVertexHandler({
+					apiModelId,
+					vertexProjectId: "test-project",
+					vertexRegion: "us-central1",
+					enableReasoningEffort: false,
+				})
+				const create = vi.spyOn(provider["client"].messages, "create")
+				create.mockImplementationOnce(() => {
+					throw new Error("Captured streaming request")
+				})
+				create.mockImplementationOnce(() => {
+					throw new Error("Captured completion request")
+				})
+
+				await expect(
+					provider.createMessage("System prompt", [{ role: "user", content: "Hello" }]).next(),
+				).rejects.toThrow("Captured streaming request")
+				await expect(provider.completePrompt("Hello")).rejects.toThrow("Captured completion request")
+
+				for (const [index, stream] of [true, false].entries()) {
+					expect(create).toHaveBeenNthCalledWith(
+						index + 1,
+						expect.objectContaining({
+							model: apiModelId,
+							stream,
+							temperature: undefined,
+							thinking: {
+								type: "adaptive",
+								block_binding: { prefix_mismatch_behavior: "drop_block" },
+							},
+						}),
+						{ headers: { "anthropic-beta": "thinking-binding-controls-2026-08-01" } },
+					)
+				}
+			},
+		)
 
 		it("should use adaptive thinking for Claude Fable 5.1", async () => {
 			const fableHandler = new AnthropicVertexHandler({
