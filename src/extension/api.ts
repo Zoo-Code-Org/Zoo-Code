@@ -225,6 +225,10 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		},
 		startOptions?: { focusSidebar?: boolean },
 	) {
+		// First, because closing the editors also closes a task that runs in an editor chat. A refused
+		// start must leave the open task running. Every provider reads the same saved settings.
+		await this.sidebarProvider.assertConfigurationAllowed(configuration)
+
 		let provider: ClineProvider
 
 		if (newTab) {
@@ -268,12 +272,15 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		return task.taskId
 	}
 
-	public async resumeTask(taskId: string): Promise<void> {
+	public async resumeTask(
+		taskId: string,
+		options?: Parameters<ClineProvider["createTaskWithHistoryItem"]>[1],
+	): Promise<void> {
 		await vscode.commands.executeCommand(`${Package.name}.SidebarProvider.focus`)
 		await this.waitForWebviewLaunch(5_000)
 
 		const { historyItem } = await this.sidebarProvider.getTaskWithId(taskId)
-		await this.sidebarProvider.createTaskWithHistoryItem(historyItem)
+		await this.sidebarProvider.createTaskWithHistoryItem(historyItem, options)
 
 		if (this.sidebarProvider.viewLaunched) {
 			await this.sidebarProvider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
@@ -393,8 +400,9 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		await this.sidebarProvider.postStateToWebview()
 	}
 
-	public async cancelCurrentTask() {
-		await this.sidebarProvider.cancelTask()
+	/** `beforeStop` runs right before the task begins to stop; an error before that leaves it running. */
+	public async cancelCurrentTask(beforeStop?: () => void) {
+		await this.sidebarProvider.cancelTask(beforeStop)
 	}
 
 	public async abandonSubtask(childTaskId: string): Promise<boolean> {

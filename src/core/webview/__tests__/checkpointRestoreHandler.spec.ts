@@ -76,7 +76,13 @@ function createFixture() {
 	const store = new PendingEditOperationStore(60_000, vi.fn())
 	const providerDouble = {
 		pendingEditOperations: store,
-		taskRegistry: { current: task as Pick<Task, "taskId" | "abortTask"> | undefined, replace: vi.fn() },
+		taskRegistry: {
+			current: task as Pick<Task, "taskId" | "abortTask"> | undefined,
+			getById(id: string) {
+				return this.current?.taskId === id ? this.current : undefined
+			},
+			replace: vi.fn(),
+		},
 		taskEventListeners: new Map<Task, Array<() => void>>(),
 		performPreparationTasks: vi.fn<(task: Task) => Promise<void>>(),
 		log: vi.fn<(message: string) => void>(),

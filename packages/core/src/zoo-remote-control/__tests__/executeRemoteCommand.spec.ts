@@ -21,6 +21,7 @@ function liveTask(overrides: Partial<ZooRemoteCommandHostTask> = {}): ZooRemoteC
 		hasPendingAsk: () => false,
 		pendingAskTs: () => undefined,
 		runningCommandTs: () => undefined,
+		assertMayContinue: vi.fn(),
 		approveAsk: vi.fn(),
 		denyAsk: vi.fn(),
 		handleTerminalOperation: vi.fn().mockResolvedValue(undefined),
@@ -46,6 +47,44 @@ function makeHost(overrides: Partial<ZooRemoteCommandHost> = {}): ZooRemoteComma
 }
 
 describe("executeRemoteCommand", () => {
+	it.each([
+		["message", "refused", { text: "go on", askTs: 7 }],
+		["answer_followup", "refused", { text: "yes", askTs: 7 }],
+		["approve_ask", "refused", { askTs: 7 }],
+		["deny_ask", "refused", { askTs: 7 }],
+		["terminal_operation", "done", { terminalOperation: "abort", askTs: 7 }],
+		["cancel_task", "done", undefined],
+	] as const)("%s on a task that may not continue is %s", async (type, outcome, payload) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({
+			hasPendingAsk: () => true,
+			pendingAskTs: () => 7,
+			runningCommandTs: () => 7,
+			assertMayContinue: () => {
+				throw new Error("blocked by your organization")
+			},
+		})
+		await executeRemoteCommand({
+			command: { commandId: "p1", type, taskId: "t1", payload },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => task }),
+		})
+		expect(task.submitMessage).not.toHaveBeenCalled()
+		expect(task.approveAsk).not.toHaveBeenCalled()
+		expect(task.denyAsk).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith(
+			outcome === "done"
+				? { commandId: "p1", status: "acked" }
+				: {
+						commandId: "p1",
+						status: "failed",
+						errorCode: "execution_failed",
+						message: "blocked by your organization",
+					},
+		)
+	})
+
 	it("aborts a running command", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		const task = liveTask({ runningCommandTs: () => 7 })

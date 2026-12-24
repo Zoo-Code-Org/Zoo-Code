@@ -36,7 +36,12 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		return { index, message: this._messages[index] }
 	}
 
-	public addMessage(text: string, images?: string[], segments?: MentionSegment[]): QueuedMessage | undefined {
+	public addMessage(
+		text: string,
+		images?: string[],
+		segments?: MentionSegment[],
+		options?: Pick<QueuedMessage, "remote">,
+	): QueuedMessage | undefined {
 		if (!text && !images?.length) {
 			return undefined
 		}
@@ -47,6 +52,7 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 			text,
 			images,
 			segments,
+			...options,
 		}
 
 		this._messages.push(message)
@@ -121,11 +127,16 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 	/**
 	 * One drain call. It returns the next message. If edits hold every message, the call waits.
 	 * The "drained" event then sends one of the held messages when its edit ends.
+	 *
+	 * A drain can run while no ask waits, and the next ask then discards the message. A remote message stays
+	 * queued instead: the next ask takes it, or sends it along with the decision.
 	 */
 	public drain(): QueuedMessage | undefined {
+		if (this.nextUnclaimed()?.remote) return undefined
 		const message = this.dequeueMessage()
-		if (!message && this.editTokens.size > 0) {
-			this.blockedDrains.push([...this.editTokens.keys()])
+		const held = [...this.editTokens.keys()].filter((id) => !this.findMessage(id).message?.remote)
+		if (!message && held.length > 0) {
+			this.blockedDrains.push(held)
 		}
 		return message
 	}
@@ -150,8 +161,13 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		}
 	}
 
+	/** The message that `claimNextMessage` would take. */
+	public nextUnclaimed(): QueuedMessage | undefined {
+		return this._messages.find((candidate) => !this.claimedMessageIds.has(candidate.id))
+	}
+
 	public claimNextMessage(): QueuedMessage | undefined {
-		const message = this._messages.find((candidate) => !this.claimedMessageIds.has(candidate.id))
+		const message = this.nextUnclaimed()
 		if (message) {
 			this.claimedMessageIds.add(message.id)
 		}
@@ -189,6 +205,11 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 	 */
 	public hasUnclaimed(): boolean {
 		return this._messages.some((message) => !this.claimedMessageIds.has(message.id))
+	}
+
+	/** Whether an ask is taking a message as its answer. An open editor also holds a claim, but answers nothing. */
+	public isAnsweringAsk(): boolean {
+		return [...this.claimedMessageIds].some((id) => !this.editTokens.has(id))
 	}
 
 	public dispose(): void {

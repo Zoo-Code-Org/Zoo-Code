@@ -271,7 +271,18 @@ export const webviewMessageHandler = async (
 			maxImageFileSize: state.maxImageFileSize,
 			maxTotalImageSize: state.maxTotalImageSize,
 		})
-		return { text, images: resolved.images }
+		// The user wrote this to the task that was open. Another one can have opened during the image scan.
+		const openTask = provider.getCurrentTask()
+		return { text, images: resolved.images, task: openTask?.taskId === currentTask?.taskId ? openTask : undefined }
+	}
+	/** Resolves chat box input for the open task. Without one to give it to, the input goes back to the chat box. */
+	const resolveForOpenTask = async (segments: MentionSegment[]) => {
+		const { text, images } = message
+		const resolved = await resolveIncomingImages({ text, images, segments })
+		if (!resolved.task && (text || images?.length)) {
+			await provider.postMessageToWebview({ type: "invoke", invoke: "setChatBoxMessage", text, images, segments })
+		}
+		return resolved
 	}
 	// Fails closed: segments that are missing or do not match the text are all generated.
 	const segmentsOf = (message: { text?: string; segments?: unknown }) =>
@@ -748,12 +759,17 @@ export const webviewMessageHandler = async (
 				// Task created successfully - notify the UI to reset
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 			} catch (error) {
-				// For all errors, reset the UI and show error
-				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
-				// Show error to user
 				vscode.window.showErrorMessage(
 					`Failed to create task: ${error instanceof Error ? error.message : String(error)}`,
 				)
+				if (provider.getCurrentTask()) {
+					// A reset would clear the draft and pending question of the task that is open now.
+					await provider
+						.postStateToWebview()
+						.catch((refreshError) => provider.log(`[newTask] state refresh failed: ${refreshError}`))
+				} else {
+					await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+				}
 			}
 			break
 		case "customInstructions":
@@ -763,14 +779,8 @@ export const webviewMessageHandler = async (
 		case "askResponse":
 			{
 				const segments = segmentsOf(message)
-				const resolved = await resolveIncomingImages({
-					text: message.text,
-					images: message.images,
-					segments,
-				})
-				provider
-					.getCurrentTask()
-					?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
+				const resolved = await resolveForOpenTask(segments)
+				resolved.task?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
 			}
 			break
 
@@ -4338,8 +4348,8 @@ export const webviewMessageHandler = async (
 
 		case "queueMessage": {
 			const segments = segmentsOf(message)
-			const resolved = await resolveIncomingImages({ text: message.text, images: message.images, segments })
-			provider.getCurrentTask()?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
+			const resolved = await resolveForOpenTask(segments)
+			resolved.task?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
 			break
 		}
 		case "removeQueuedMessage": {

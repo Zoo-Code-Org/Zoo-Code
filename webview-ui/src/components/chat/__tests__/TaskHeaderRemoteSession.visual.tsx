@@ -2,6 +2,7 @@ import { expect, test } from "../../../../playwright/coverage-fixture"
 import { expectBoundedLayout } from "../../../../playwright/layout-contracts"
 import { mountedStory } from "../../../../playwright/mounted-story"
 import { applyVisualTheme, visualThemes } from "../../../../playwright/themes"
+import french from "../../../i18n/locales/fr/chat.json" with { type: "json" }
 
 const states = [
 	{ state: "needs-gateway", action: "Open settings" },
@@ -55,3 +56,24 @@ for (const { state } of states) {
 		})
 	}
 }
+
+test("keeps the longest data notice and its buttons reachable in a small sidebar", async ({ mount, page }) => {
+	await page.setViewportSize({ width: 320, height: 340 })
+	const component = mountedStory(await mount("task-header-remote-session", { state: "offer" }))
+	await component.getByTestId("remote-session-button").click()
+	const popover = page.getByTestId("remote-session-popover")
+	// French is the longest translation of the notice.
+	await popover.locator("p").evaluate((hint, text) => (hint.textContent = text), french.task.steerRemotelyHint)
+
+	const start = popover.getByRole("button", { name: "Start sharing" })
+	await expect
+		.poll(async () => {
+			const box = await popover.boundingBox()
+			return box !== null && box.y >= 0 && box.y + box.height <= 340
+		})
+		.toBe(true)
+	await popover.locator("div").first().scrollIntoViewIfNeeded()
+	await expect(popover.locator("div").first()).toBeInViewport()
+	await start.scrollIntoViewIfNeeded()
+	await expect(start).toBeInViewport()
+})

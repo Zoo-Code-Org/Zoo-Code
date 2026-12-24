@@ -3,6 +3,9 @@ import * as vscode from "vscode"
 import {
 	chunkRemoteEvents,
 	currentStatusEventType,
+	executeRemoteCommand,
+	RemoteCommandQueue,
+	type ZooRemoteHandledCommands,
 	generateZooRemoteInstanceId,
 	isZooRemoteControlEligible,
 	nextZooRemoteEventSeq,
@@ -19,16 +22,23 @@ import {
 	workspaceNicknameFromFsPath,
 	ZooRemoteControlClient,
 	ZooRemoteServerWait,
+	type ZooRemoteCommand,
 	type ZooRemoteEvent,
 } from "@roo-code/core"
 import { providerIdentifiers, RooCodeEventName, type ClineMessage, type RooCodeAPI } from "@roo-code/types"
 
 import type { ClineProvider } from "../../core/webview/ClineProvider"
+import type { API } from "../../extension/api"
+import { userSegments } from "../../shared/mentionSegments"
 import { getAllModes } from "../../shared/modes"
 import { Package } from "../../shared/package"
 import { getCachedZooCodeToken, getZooCodeBaseUrl, onZooCodeTokenChanged } from "../zoo-code-auth"
+import { toRemoteHostTask } from "./remoteHostTask"
 
 const PRESENCE_INTERVAL_MS = 15_000
+const COMMAND_POLL_INTERVAL_MS = 2_000
+/** The longest the server can space polls out, so a Stop or Abort still arrives soon. */
+const COMMAND_POLL_MAX_INTERVAL_MS = 10_000
 const EVENT_FLUSH_INTERVAL_MS = 100
 const PARTIAL_EVENT_MIN_INTERVAL_MS = 75
 const EVENT_BATCH_MAX_CHARS = 1_500_000
@@ -38,7 +48,7 @@ const MAX_PENDING_EVENTS = 1_000
 const PRESENCE_LIMITS = { modes: 100, slug: 64, name: 120, description: 500 }
 
 export type ZooRemoteControlBridgeDeps = {
-	api: Pick<RooCodeAPI, "on" | "off">
+	api: Pick<RooCodeAPI, "on" | "off"> & Pick<API, "cancelCurrentTask" | "resumeTask">
 	provider: ClineProvider
 	context: vscode.ExtensionContext
 	log?: (message: string) => void
@@ -46,7 +56,7 @@ export type ZooRemoteControlBridgeDeps = {
 	now?: () => number
 }
 
-/** Publishes the shared task's messages and state to Zoo while the user is eligible. */
+/** Publishes task UI events to Zoo and applies inbound remote commands when eligible. */
 export class ZooRemoteControlBridge implements vscode.Disposable {
 	private readonly api: ZooRemoteControlBridgeDeps["api"]
 	private readonly provider: ClineProvider
@@ -89,12 +99,20 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private lifecycleEpoch = 0
 	/** Serializes eligibility sync so activate and deactivate cannot overlap. */
 	private syncChain: Promise<void> = Promise.resolve()
+	/** The lifecycle whose poll is in flight. A new session does not wait for the poll of the ended one. */
+	private commandPollEpoch: number | undefined
+	private commandPollsToSkip = 0
+	/** Polling goes on while commands wait and run, so a later Stop or Abort still gets through. */
+	private readonly commandQueue = new RemoteCommandQueue((message) => this.log(message))
+	/** Commands already carried out, kept for the window's lifetime: the server can deliver one again in a later session. */
+	private readonly handledCommands: ZooRemoteHandledCommands = new Map()
 	/** One upload at a time: a snapshot replaces the task's stored messages, so events must not overtake it. */
 	private flushInFlight = false
 	/** Counts session toggles, so a start the user has since undone is not reported as failed. */
 	private sessionToggles = 0
 
 	private presenceTimer: ReturnType<typeof setInterval> | undefined
+	private commandTimer: ReturnType<typeof setInterval> | undefined
 	private flushTimer: ReturnType<typeof setInterval> | undefined
 	private readonly disposables: vscode.Disposable[] = []
 
@@ -200,7 +218,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				if (!taskId || this.provider.getCurrentTask()?.taskId !== taskId) {
 					throw new Error("remote session requires the task that asked for it to be current")
 				}
-				this.lifecycleEpoch += 1
+				this.endLifecycle()
 				this.consentedTaskIds.clear()
 				this.consentTask(taskId)
 				this.consentToken = getCachedZooCodeToken() || undefined
@@ -237,8 +255,14 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		setZooRemoteControlConsentedTasks(this.consentedTaskIds)
 	}
 
-	private clearConsent(): void {
+	/** Nothing the ended session left unfinished may act on, refuse or hold up one the user starts meanwhile. */
+	private endLifecycle(): void {
 		this.lifecycleEpoch += 1
+		this.commandQueue.reset()
+	}
+
+	private clearConsent(): void {
+		this.endLifecycle()
 		this.consentedTaskIds.clear()
 		this.answeredAsks.clear()
 		this.consentToken = undefined
@@ -377,8 +401,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.active = true
 		this.activeToken = getCachedZooCodeToken() || undefined
 		this.serverWait.reset()
+		this.commandPollsToSkip = 0
 		this.bindApiListeners(true)
 		this.presenceTimer = setInterval(() => void this.publishPresence(true), PRESENCE_INTERVAL_MS)
+		this.commandTimer = setInterval(() => void this.pollCommands(), COMMAND_POLL_INTERVAL_MS)
 		this.flushTimer = setInterval(() => void this.flushEvents(), EVENT_FLUSH_INTERVAL_MS)
 
 		this.log("[ZooRemoteControl] enabled")
@@ -389,7 +415,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private async deactivate({ notifyOffline }: { notifyOffline: boolean }): Promise<void> {
 		if (!this.active) return
 
-		this.lifecycleEpoch += 1
+		this.endLifecycle()
 		this.active = false
 		this.clearTimers()
 		this.bindApiListeners(false)
@@ -408,7 +434,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private clearTimers(): void {
-		for (const key of ["presenceTimer", "flushTimer"] as const) {
+		for (const key of ["presenceTimer", "commandTimer", "flushTimer"] as const) {
 			const timer = this[key]
 			if (timer) {
 				clearInterval(timer)
@@ -593,6 +619,31 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 	}
 
+	/** Same change the chat box's model picker makes, on the profile the open task runs on. */
+	private async switchModel(modelId: string, openTaskId: string | undefined, beforeApply: () => void): Promise<void> {
+		// Without a task, or before the task has its own profile, the selected one applies.
+		const readProfileName = () =>
+			this.provider.getCurrentTask()?.taskApiConfigName ??
+			this.provider.contextProxy.getValue("currentApiConfigName") ??
+			"default"
+		const profileName = readProfileName()
+		const updated = await this.provider.updateProfileModel(
+			profileName,
+			providerIdentifiers.zooGateway,
+			{ zooGatewayModelId: modelId, reasoningEffort: null, modelMaxTokens: null, modelMaxThinkingTokens: null },
+			{
+				expectedCurrentTaskId: openTaskId ?? null,
+				beforeApply: () => {
+					// The user can pick another profile in the IDE while this change waits, and the later choice wins.
+					if (readProfileName() !== profileName) throw new Error("Another profile is in use now")
+					beforeApply()
+				},
+			},
+		)
+		if (!updated) throw new Error("The model could not be changed on the current profile")
+		await this.publishPresence(true)
+	}
+
 	/** The current shared task, when the dashboard's copy of its messages is out of date. */
 	private taskNeedingSnapshot() {
 		const task = this.provider.getCurrentTask()
@@ -692,4 +743,121 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			return
 		}
 	}
+
+	private async pollCommands(): Promise<void> {
+		if (!this.active || this.disposed || this.commandPollEpoch === this.lifecycleEpoch) return
+		// flushEvents ends a session that is no longer eligible.
+		if (!this.canCallServer() || !this.evaluateEligible()) return
+		if (this.commandPollsToSkip > 0) {
+			this.commandPollsToSkip -= 1
+			return
+		}
+
+		const epoch = this.lifecycleEpoch
+		this.commandPollEpoch = epoch
+		try {
+			const result = await this.serverWait.track(() => this.client.getCommands(this.instanceId))
+			if (!this.isLifecycleCurrent(epoch)) return
+
+			const outcome = await this.applyHttpResult(result)
+			if (outcome !== "success" || !result.body) return
+			this.commandPollsToSkip = pollsToSkip(result.body.nextPollMs)
+
+			for (const commandId of result.body.invalidCommandIds ?? []) {
+				// Not awaited: a slow answer here must not hold back a Stop that came with it.
+				void this.client
+					.ackCommand({ commandId, status: "failed", errorCode: "invalid_command" })
+					.catch(() => {})
+			}
+
+			const isCurrent = () => this.isLifecycleCurrent(epoch)
+			for (const command of result.body.commands) {
+				this.commandQueue.enqueue(command, isCurrent, () => this.executeCommand(command, epoch))
+			}
+		} finally {
+			if (this.commandPollEpoch === epoch) this.commandPollEpoch = undefined
+		}
+	}
+
+	/** The previous task may already be closed when opening another one fails, so the chat shows what is open now. */
+	private async refreshChatOnFailure<T>(opening: Promise<T>): Promise<T> {
+		try {
+			return await opening
+		} catch (error) {
+			await this.refreshChat()
+			throw error
+		}
+	}
+
+	private async executeCommand(command: ZooRemoteCommand, epoch: number): Promise<void> {
+		await executeRemoteCommand({
+			command,
+			epoch,
+			client: this.client,
+			handledCommands: this.handledCommands,
+			host: {
+				isLifecycleCurrent: (value) => this.isLifecycleCurrent(value),
+				isEligible: () => this.evaluateEligible(),
+				isTaskConsented: (taskId) => this.consentedTaskIds.has(taskId),
+				handleModeSwitch: (mode, openTaskId, beforeApply) =>
+					this.provider.handleModeSwitch(mode, undefined, {
+						expectedCurrentTaskId: openTaskId ?? null,
+						beforeApply,
+						// Another provider would end the session, and the user may be away from the IDE.
+						onlyProvider: providerIdentifiers.zooGateway,
+					}),
+				switchModel: (modelId, openTaskId, beforeApply) => this.switchModel(modelId, openTaskId, beforeApply),
+				getCurrentTask: () => {
+					const task = this.provider.getCurrentTask()
+					return task ? toRemoteHostTask(task) : undefined
+				},
+				cancelCurrentTask: (beforeStop) => this.api.cancelCurrentTask(beforeStop),
+				resumeTask: (taskId, beforeReplace) =>
+					this.refreshChatOnFailure(
+						// Another provider would end the session, with the open task already closed.
+						this.api.resumeTask(taskId, { beforeReplace, onlyProvider: providerIdentifiers.zooGateway }),
+					),
+				startNewTask: async (text, beforeReplace) => {
+					// Same start as the chat box, so the task keeps the usual mistake and repetition limits.
+					const task = await this.refreshChatOnFailure(
+						this.provider.createTask(text, undefined, undefined, {
+							segments: userSegments(text),
+							beforeReplace,
+							// Once the task runs it can ask something, and a reset would disable the buttons of that ask.
+							beforeRun: async (task) => {
+								// The user can open another task meanwhile; a reset would clear its draft and buttons.
+								const isOpen = () => this.provider.getCurrentTask() === task
+								try {
+									if (!isOpen()) return
+									await this.provider.postMessageToWebview({
+										type: "action",
+										action: "chatButtonClicked",
+									})
+									if (!isOpen()) return
+									await this.provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+								} catch (error) {
+									// The task is open by now, so it must still run.
+									this.log(`[ZooRemoteControl] chat reset failed: ${error}`)
+								}
+							},
+						}),
+					)
+					// The user no longer wants it, so it is not shared, and the dashboard learns that it never ran.
+					if (task.abort || task.abandoned) throw new Error("The task was closed in the IDE before it ran")
+					const taskId = task.taskId
+					// The session may have ended while the task started; a late start must not share it again.
+					if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return
+					// The user started this task from the dashboard, so it belongs to the session.
+					this.consentTask(taskId)
+					void this.flushEvents()
+				},
+				endRemoteSession: () => this.setSessionActive(false),
+			},
+		})
+	}
+}
+
+function pollsToSkip(nextPollMs = COMMAND_POLL_INTERVAL_MS) {
+	const wait = Math.min(nextPollMs, COMMAND_POLL_MAX_INTERVAL_MS)
+	return Math.max(0, Math.round(wait / COMMAND_POLL_INTERVAL_MS) - 1)
 }

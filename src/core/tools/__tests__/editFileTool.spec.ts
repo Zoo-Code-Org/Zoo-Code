@@ -38,8 +38,9 @@ vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: vi.fn().mockResolvedValue(true),
 }))
 
-vi.mock("../../prompts/responses", () => ({
+vi.mock("../../prompts/responses", async (importOriginal) => ({
 	formatResponse: {
+		...(await importOriginal<typeof import("../../prompts/responses")>()).formatResponse,
 		toolError: vi.fn((msg) => `Error: ${msg}`),
 		rooIgnoreError: vi.fn((path) => `Access denied: ${path}`),
 		createPrettyPatch: vi.fn(() => "mock-diff"),
@@ -610,6 +611,29 @@ describe("editFileTool", () => {
 			const hasFinalToolAsk = askCalls.some((call: any[]) => call[0] === "tool" && call[2] === false)
 			expect(hasFinalToolAsk).toBe(true)
 		})
+
+		it.each(["yesButtonClicked", "noButtonClicked"])(
+			"gives the agent what the user wrote with a failed edit's prompt (%s)",
+			async (response) => {
+				const image = "data:image/png;base64,AAAA"
+				const segments = [{ text: "also check b.ts", user: true }]
+				mockTask.userMessageContent = []
+				mockTask.userInputContent = vi.fn(async (text: string) => [{ type: "text", text }])
+				await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+				await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+				mockTask.ask.mockResolvedValue({ response, text: "also check b.ts", images: [image], segments })
+
+				const result = await executeEditFileTool({ old_string: "NonExistent" })
+
+				expect(result).toContain("No match found")
+				expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "also check b.ts", [image])
+				expect(mockTask.userInputContent).toHaveBeenCalledWith("also check b.ts", segments)
+				expect(mockTask.userMessageContent).toEqual([
+					{ type: "text", text: "also check b.ts" },
+					{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+				])
+			},
+		)
 
 		it("finalizes a partial tool preview row on no-op success (no changes needed)", async () => {
 			// Path stabilization requires two consecutive calls with the same path

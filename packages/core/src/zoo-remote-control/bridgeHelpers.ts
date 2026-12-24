@@ -183,7 +183,8 @@ export function partitionRemoteCommands(data: unknown): ZooRemoteCommandsRespons
 		const commandId = validCommandId(entry)
 		if (commandId !== undefined) invalidCommandIds.push(commandId)
 	})
-	return { commands, invalidCommandIds }
+	const nextPollMs = "nextPollMs" in data && typeof data.nextPollMs === "number" ? data.nextPollMs : undefined
+	return { commands, invalidCommandIds, ...(nextPollMs !== undefined && { nextPollMs }) }
 }
 
 /** Timestamp of the ask `lastMessageTs` still points at, even if a later say was appended. */

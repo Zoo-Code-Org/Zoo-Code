@@ -1492,6 +1492,33 @@ describe("ChatView - Message Queueing Tests", () => {
 		)
 	})
 
+	it.each([
+		["answers the prompt when only a remote message waits", true, "askResponse"],
+		["is queued behind a message from the IDE", undefined, "queueMessage"],
+	])("text typed at a command prompt %s", async (_name, remote, type) => {
+		const { getByTestId } = renderChatView()
+		const now = Date.now()
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: now - 2000, text: "Initial task" },
+				{ type: "ask", ask: "command", ts: now, text: "rm -rf data", partial: false },
+			],
+			messageQueue: [{ timestamp: now, id: "msg1", text: "queued earlier", images: [], remote }],
+		})
+		await waitFor(() => expect(getByTestId("queued-messages")).toBeInTheDocument())
+		vscodePostMessageMock.cleanup()
+		const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "no, stop" } })
+			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+		})
+
+		await waitFor(() =>
+			expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type, text: "no, stop" })),
+		)
+	})
+
 	it("queues messages during command_output state instead of losing them", async () => {
 		const { getByTestId } = renderChatView()
 

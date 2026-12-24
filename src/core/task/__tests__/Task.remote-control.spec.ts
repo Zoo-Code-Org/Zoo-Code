@@ -1,0 +1,328 @@
+import { executeRemoteCommand, type ZooRemoteCommand } from "@roo-code/core"
+
+import type { ClineMessage } from "@roo-code/types"
+
+import { Task } from "../Task"
+import { setAbortLatch } from "../../../test-utils/run-state"
+import { toRemoteHostTask } from "../../../services/zoo-remote-control/remoteHostTask"
+
+/** Private fields the tests set on a task built without its constructor. */
+function fields(task: Task) {
+	return task as unknown as Record<string, unknown>
+}
+
+function buildTask() {
+	const task = Object.create(Task.prototype) as Task
+	setAbortLatch(task, false)
+	const clineMessages: unknown[] = []
+	const provider = {
+		postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+		getState: async () => ({ autoApprovalEnabled: false, allowedCommands: [], deniedCommands: [] }),
+	}
+	Object.assign(fields(task), {
+		taskId: "task-1",
+		clineMessages,
+		askResponse: undefined,
+		askResponseText: undefined,
+		askResponseImages: undefined,
+		lastMessageTs: undefined,
+		addToClineMessages: vi.fn(async (message: unknown) => {
+			clineMessages.push(message)
+		}),
+		saveClineMessages: vi.fn(async () => {}),
+		updateClineMessage: vi.fn(async () => {}),
+		cancelAutoApprovalTimeout: vi.fn(() => {}),
+		checkpointSave: vi.fn(async () => {}),
+		emit: vi.fn(),
+		providerRef: { deref: () => provider },
+	})
+	return task
+}
+
+async function attachQueue(task: Task) {
+	const { MessageQueueService } = await import("../../message-queue/MessageQueueService")
+	fields(task).messageQueueService = new MessageQueueService()
+}
+
+async function runRemote(task: Task, command: ZooRemoteCommand) {
+	const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+	await executeRemoteCommand({
+		handledCommands: new Map(),
+		command,
+		epoch: 1,
+		client: { ackCommand },
+		host: {
+			isLifecycleCurrent: () => true,
+			isEligible: () => true,
+			isTaskConsented: (taskId) => taskId === task.taskId,
+			handleModeSwitch: vi.fn(),
+			switchModel: vi.fn(),
+			getCurrentTask: () => toRemoteHostTask(task),
+			cancelCurrentTask: vi.fn(),
+			resumeTask: vi.fn(),
+			startNewTask: vi.fn(),
+			endRemoteSession: vi.fn(),
+		},
+	})
+	return ackCommand.mock.calls.map(([ack]) => ack)
+}
+
+describe("Task.hasPendingAsk", () => {
+	it.each([
+		["no ask has been shown", [], undefined, undefined, false, false],
+		["a blocking ask waits", [{ ts: 5, type: "ask", ask: "command" }], 5, undefined, false, true],
+		[
+			"the ask is still streaming",
+			[{ ts: 5, type: "ask", ask: "command", partial: true }],
+			5,
+			undefined,
+			false,
+			false,
+		],
+		[
+			"the last message is a say at the ask's millisecond",
+			[{ ts: 5, type: "say", say: "text" }],
+			5,
+			undefined,
+			false,
+			false,
+		],
+		["the ask has been answered", [{ ts: 5, type: "ask", ask: "command" }], 5, "yesButtonClicked", false, false],
+		["the task was aborted", [{ ts: 5, type: "ask", ask: "command" }], 5, undefined, true, false],
+	])(
+		"matches whether an ask is waiting when %s",
+		(_name, messages, lastMessageTs, askResponse, aborted, expected) => {
+			const task = buildTask()
+			fields(task).clineMessages = messages
+			fields(task).lastMessageTs = lastMessageTs
+			fields(task).askResponse = askResponse
+			setAbortLatch(task, aborted)
+
+			expect(task.hasPendingAsk()).toBe(expected)
+			expect(toRemoteHostTask(task).pendingAskTs()).toBe(expected ? lastMessageTs : undefined)
+		},
+	)
+
+	it("is true while ask() waits and false once it is answered", async () => {
+		const task = buildTask()
+		await attachQueue(task)
+
+		const asked = task.ask("command", "echo hi", false)
+		await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+		expect(toRemoteHostTask(task).pendingAskTs()).toBe(task.lastMessageTs)
+
+		task.approveAsk()
+		await asked
+		expect(task.hasPendingAsk()).toBe(false)
+	})
+})
+
+describe("remote commands on a real task", () => {
+	it("approves the waiting ask with the dashboard's text", async () => {
+		const task = buildTask()
+		await attachQueue(task)
+		const asked = task.ask("command", "echo hi", false)
+		await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+
+		const acks = await runRemote(task, {
+			commandId: "a1",
+			type: "approve_ask",
+			taskId: "task-1",
+			payload: { askTs: task.lastMessageTs, text: "go ahead" },
+		})
+
+		await expect(asked).resolves.toEqual({ response: "yesButtonClicked", text: "go ahead", images: undefined })
+		expect(acks).toEqual([{ commandId: "a1", status: "acked" }])
+		expect(task.hasPendingAsk()).toBe(false)
+	})
+
+	it("refuses a denial that arrives right after the approval of the same ask", async () => {
+		const task = buildTask()
+		await attachQueue(task)
+		const asked = task.ask("command", "echo hi", false)
+		await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+		const payload = { askTs: task.lastMessageTs }
+
+		const approved = runRemote(task, { commandId: "a1", type: "approve_ask", taskId: "task-1", payload })
+		const denied = runRemote(task, { commandId: "d1", type: "deny_ask", taskId: "task-1", payload })
+
+		expect(await approved).toEqual([{ commandId: "a1", status: "acked" }])
+		expect(await denied).toEqual([{ commandId: "d1", status: "failed", errorCode: "no_pending_ask" }])
+		await expect(asked).resolves.toMatchObject({ response: "yesButtonClicked" })
+	})
+
+	it("refuses an approval aimed at an earlier ask and leaves the current one waiting", async () => {
+		const task = buildTask()
+		await attachQueue(task)
+		const asked = task.ask("command", "echo hi", false)
+		await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+		const askTs = task.lastMessageTs as number
+
+		const acks = await runRemote(task, {
+			commandId: "a1",
+			type: "approve_ask",
+			taskId: "task-1",
+			payload: { askTs: askTs - 1 },
+		})
+
+		expect(acks).toEqual([{ commandId: "a1", status: "failed", errorCode: "ask_mismatch" }])
+		expect(task.hasPendingAsk()).toBe(true)
+
+		await runRemote(task, { commandId: "d1", type: "deny_ask", taskId: "task-1", payload: { askTs } })
+		await expect(asked).resolves.toMatchObject({ response: "noButtonClicked" })
+	})
+
+	describe("a message sent while the task was busy", () => {
+		const text = "wait, do not delete anything"
+		const sendWhileBusy = (task: Task) =>
+			runRemote(task, { commandId: "m1", type: "message", taskId: "task-1", payload: { text } })
+
+		it.each([
+			["command", "rm -rf data"],
+			["tool", JSON.stringify({ tool: "editedExistingFile", path: "a.ts" })],
+			["use_mcp_server", JSON.stringify({ serverName: "s", toolName: "t" })],
+		] as const)("never approves a later %s, and goes along with the user's decision", async (ask, askText) => {
+			const task = buildTask()
+			await attachQueue(task)
+			expect(await sendWhileBusy(task)).toEqual([{ commandId: "m1", status: "acked" }])
+
+			const settled = vi.fn()
+			const asked = task.ask(ask, askText, false)
+			void asked.then(settled)
+			await new Promise((resolve) => setTimeout(resolve, 400))
+			expect(settled).not.toHaveBeenCalled()
+			expect(task.hasPendingAsk()).toBe(true)
+
+			task.denyAsk()
+			await expect(asked).resolves.toMatchObject({ response: "noButtonClicked", text })
+			expect(task.messageQueueService.isEmpty()).toBe(true)
+		})
+
+		it("never approves a command prompt that was already open", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			const settled = vi.fn()
+			const asked = task.ask("command", "rm -rf data", false)
+			void asked.then(settled)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+
+			task.messageQueueService.addMessage(text, undefined, undefined, { remote: true })
+			await new Promise((resolve) => setTimeout(resolve, 400))
+			expect(settled).not.toHaveBeenCalled()
+
+			task.approveAsk()
+			await expect(asked).resolves.toMatchObject({ response: "yesButtonClicked", text })
+		})
+
+		it("stays queued when the decision already has its own feedback", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			const asked = task.ask("command", "rm -rf data", false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+
+			task.denyAsk({ text: "use the trash instead" })
+
+			await expect(asked).resolves.toMatchObject({ text: "use the trash instead" })
+			expect(task.messageQueueService.messages).toMatchObject([{ text }])
+		})
+
+		it("reaches the agent with a command that the settings approve", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			const state = { autoApprovalEnabled: true, alwaysAllowExecute: true, allowedCommands: ["echo"] }
+			const provider = { postMessageToWebview: vi.fn().mockResolvedValue(undefined), getState: async () => state }
+			fields(task).providerRef = { deref: () => provider }
+			await sendWhileBusy(task)
+
+			await expect(task.ask("command", "echo hi", false)).resolves.toMatchObject({
+				response: "yesButtonClicked",
+				text,
+			})
+			expect(task.messageQueueService.isEmpty()).toBe(true)
+		})
+
+		it.each(["api_req_failed", "auto_approval_max_req_reached"] as const)(
+			"waits through an %s prompt, which reads only the button",
+			async (ask) => {
+				const task = buildTask()
+				await attachQueue(task)
+				await sendWhileBusy(task)
+				const asked = task.ask(ask, "{}", false)
+				await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+				await new Promise((resolve) => setTimeout(resolve, 250))
+				expect(task.hasPendingAsk()).toBe(true)
+
+				task.approveAsk()
+
+				const answer = await asked
+				expect(answer.response).toBe("yesButtonClicked")
+				expect(answer.text).toBeUndefined()
+				expect(task.messageQueueService.messages).toMatchObject([{ text }])
+			},
+		)
+
+		it("is not lost when a file edit finishes before the next prompt", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+
+			task.processQueuedMessages()
+			await new Promise((resolve) => setTimeout(resolve, 50))
+			const asked = task.ask("command", "rm -rf data", false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+			task.approveAsk()
+
+			await expect(asked).resolves.toMatchObject({ response: "yesButtonClicked", text })
+		})
+
+		it("keeps a message queued in the IDE behind it, and both arrive in order", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			task.messageQueueService.addMessage("use tabs")
+
+			task.processQueuedMessages()
+			await new Promise((resolve) => setTimeout(resolve, 50))
+
+			await expect(task.ask("followup", "Which one?", false)).resolves.toMatchObject({ text })
+			await expect(task.ask("followup", "And now?", false)).resolves.toMatchObject({ text: "use tabs" })
+		})
+
+		it("does not lose a message that arrives while an earlier one is about to answer a question", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			// The question is on screen, but not saved yet, so the queued message has not answered it.
+			fields(task).addToClineMessages = vi.fn(async (message: ClineMessage) => {
+				task.clineMessages.push(message)
+				if (message.text === "Which one?") await toRemoteHostTask(task).submitMessage("and use tabs")
+			})
+
+			await expect(task.ask("followup", "Which one?", false)).resolves.toMatchObject({ text })
+			await expect(task.ask("followup", "And now?", false)).resolves.toMatchObject({ text: "and use tabs" })
+		})
+
+		it("still answers a question", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+
+			await expect(task.ask("followup", "Which one?", false)).resolves.toMatchObject({
+				response: "messageResponse",
+				text,
+			})
+		})
+
+		it("leaves a message queued in the IDE as it was", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			task.messageQueueService.addMessage("go on")
+
+			await expect(task.ask("command", "echo hi", false)).resolves.toMatchObject({
+				response: "yesButtonClicked",
+				text: "go on",
+			})
+		})
+	})
+})

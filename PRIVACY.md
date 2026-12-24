@@ -36,12 +36,14 @@ go—and, importantly, where they don't.
 - **Remote control**: Turning on remote control is optional. When you do, Zoo
   Code sends that task's conversation, the file contents included in the task,
   and command output to your Zoo account. Zoo stores that transcript for 7 days
-  so you can view the task from the Zoo dashboard, then deletes it. This storage is separate from model-provider
+  so you can view the task and approve, reply, or otherwise control it from the
+  Zoo dashboard, then deletes it. This storage is separate from model-provider
   requests and from telemetry. The transcript also covers subtasks the task
-  starts, images in it and the model's reasoning. While the session is on, Zoo
-  Code also sends your workspace folder's name, your editor's name, the extension
-  version, the current model, and the names and descriptions of your modes, so the
-  dashboard can show them. Ending the remote session stops further uploads, after
+  starts, images in it and the model's reasoning. Tasks you start from the
+  dashboard join the session and are stored in the same way. While the session is
+  on, Zoo Code also sends your workspace folder's name, your editor's name, the
+  extension version, the current model, and the names and descriptions of your
+  modes, so the dashboard can show them. Ending the remote session stops further uploads, after
   one last notice that this window is offline. That notice repeats your workspace
   folder's name, your editor's name and the extension version. An upload that is
   already under way when you end the session can still finish.

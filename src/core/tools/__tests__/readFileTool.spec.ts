@@ -76,45 +76,21 @@ vi.mock("../helpers/imageHelpers", () => ({
 	}),
 }))
 
-vi.mock("../../prompts/responses", () => ({
-	formatResponse: {
-		toolDenied: vi.fn(() => "The user denied this operation."),
-		toolDeniedWithFeedback: vi.fn(
-			(feedback?: string) =>
-				`The user denied this operation and responded with the message:\n<user_message>\n${feedback}\n</user_message>`,
-		),
-		toolApprovedWithFeedback: vi.fn(
-			(feedback?: string) =>
-				`The user approved this operation and responded with the message:\n<user_message>\n${feedback}\n</user_message>`,
-		),
-		rooIgnoreError: vi.fn(
-			(filePath: string) =>
-				`Access to ${filePath} is blocked by the .rooignore file settings. You must try to continue in the task without using this file, or ask the user to update the .rooignore file.`,
-		),
-		toolResult: vi.fn((text: string, images?: string[]) => {
-			if (images && images.length > 0) {
-				return [
-					{ type: "text", text },
-					...images.map((img) => {
-						const [header, data] = img.split(",")
-						const media_type = header.match(/:(.*?);/)?.[1] || "image/png"
-						return { type: "image", source: { type: "base64", media_type, data } }
-					}),
-				]
-			}
-			return text
-		}),
-		imageBlocks: vi.fn((images?: string[]) => {
-			return images
-				? images.map((img) => {
-						const [header, data] = img.split(",")
-						const media_type = header.match(/:(.*?);/)?.[1] || "image/png"
-						return { type: "image", source: { type: "base64", media_type, data } }
-					})
-				: []
-		}),
-	},
-}))
+vi.mock("../../prompts/responses", async (importOriginal) => {
+	const { formatResponse } = await importOriginal<typeof import("../../prompts/responses")>()
+	return {
+		formatResponse: {
+			...formatResponse,
+			toolApprovedWithFeedback: vi.fn(formatResponse.toolApprovedWithFeedback),
+			toolDeniedWithFeedback: vi.fn(formatResponse.toolDeniedWithFeedback),
+			toolDenied: vi.fn(() => "The user denied this operation."),
+			rooIgnoreError: vi.fn(
+				(filePath: string) =>
+					`Access to ${filePath} is blocked by the .rooignore file settings. You must try to continue in the task without using this file, or ask the user to update the .rooignore file.`,
+			),
+		},
+	}
+})
 
 // Mock fs/promises
 const fsPromises = await import("fs/promises")
@@ -837,6 +813,30 @@ describe("ReadFileTool", () => {
 
 			// The legacy path emits "File: <path>" entries — proof the backward-compat branch ran.
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("File: legacy.ts"))
+		})
+
+		it.each([
+			{ response: "yesButtonClicked", status: "approved", supportsImages: true },
+			{ response: "noButtonClicked", status: "denied", supportsImages: false },
+		])("gives the model what the user wrote with a legacy read they $status", async (answer) => {
+			const mockTask = createMockTask({ supportsImages: answer.supportsImages })
+			const callbacks = createMockCallbacks()
+			const image = "data:image/png;base64,AAAA"
+			mockTask.ask.mockResolvedValue({ response: answer.response, text: "also check b.ts", images: [image] })
+			mockedFsReadFile.mockResolvedValue(Buffer.from("legacy content"))
+
+			const args = [{ files: [{ path: "legacy.ts" }] }, mockTask, callbacks] as unknown
+			await readFileTool.execute(...(args as Parameters<typeof readFileTool.execute>))
+
+			const result = callbacks.pushToolResult.mock.calls[0][0]
+			const text = answer.supportsImages ? result[0].text : result
+			expect(text).toContain(JSON.stringify({ status: answer.status, feedback: "also check b.ts" }))
+			expect(text).toContain("File: legacy.ts")
+			if (answer.supportsImages)
+				expect(result.slice(1)).toEqual([
+					{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+				])
+			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "also check b.ts", [image])
 		})
 
 		it("should return error when legacy files array is empty", async () => {

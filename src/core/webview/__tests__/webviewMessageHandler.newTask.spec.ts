@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
+import * as vscode from "vscode"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 import type { MentionSegment } from "@roo-code/types"
@@ -140,11 +141,127 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		})
 	})
 
+	describe.each(["askResponse", "queueMessage"] as const)("%s, when the image scan takes a while", (type) => {
+		const makeTask = (taskId: string) => ({
+			taskId,
+			handleWebviewAskResponse: vi.fn(),
+			messageQueueService: { addMessage: vi.fn() },
+		})
+		const received = (task: ReturnType<typeof makeTask>) => [
+			...task.handleWebviewAskResponse.mock.calls,
+			...task.messageQueueService.addMessage.mock.calls,
+		]
+		const sendDuringSwitch = async (after: object | undefined, input: Partial<WebviewMessage>) => {
+			const before = makeTask("task")
+			let finishScan!: (images: string[]) => void
+			resolveImageMentions.mockImplementationOnce(
+				() => new Promise((resolve) => (finishScan = (images) => resolve({ text: "", images }))),
+			)
+			provider.getCurrentTask.mockReturnValue(before)
+			const handled = webviewMessageHandler(providerAsClineProvider, {
+				type,
+				askResponse: "messageResponse",
+				...input,
+			})
+			await vi.waitFor(() => expect(finishScan).toBeDefined())
+			provider.getCurrentTask.mockReturnValue(after)
+			expect(received(before)).toEqual([])
+			return { before, finish: async () => (finishScan(["scanned"]), await handled) }
+		}
+
+		it("reaches the restored copy of the same task, once the scan is done", async () => {
+			const after = makeTask("task")
+			const { before, finish } = await sendDuringSwitch(after, { text, images: ["pasted"], segments })
+			expect(received(after)).toEqual([])
+			await finish()
+			expect(received(before)).toEqual([])
+			expect(received(after)).toEqual([
+				type === "askResponse"
+					? ["messageResponse", text, ["scanned"], segments]
+					: [text, ["scanned"], segments],
+			])
+			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			{ now: "another task is open", open: true, input: { text, images: ["pasted"], segments } },
+			{ now: "no task is open", open: false, input: { text, images: [], segments } },
+			{ now: "another task is open and only an image was sent", open: true, input: { images: ["pasted"] } },
+		])("goes back to the chat box when $now", async ({ open, input }) => {
+			const after = open ? makeTask("other") : undefined
+			const { before, finish } = await sendDuringSwitch(after, input)
+			await finish()
+			expect(received(before)).toEqual([])
+			expect(after ? received(after) : []).toEqual([])
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+				type: "invoke",
+				invoke: "setChatBoxMessage",
+				segments: expect.anything(),
+				...input,
+			})
+		})
+
+		it("gives nothing back for a button without text", async () => {
+			const { finish } = await sendDuringSwitch(makeTask("other"), {
+				askResponse: "yesButtonClicked",
+				images: [],
+			})
+			await finish()
+			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+		})
+	})
+
 	it("keeps the original text and images when it forwards", async () => {
 		const message: WebviewMessage = { type: "newTask", text, segments }
 		await webviewMessageHandler(providerAsClineProvider, message)
 
 		expect(provider.createTask).toHaveBeenCalledWith(text, [], undefined, expect.anything(), undefined)
+	})
+
+	describe("a start that fails", () => {
+		const start = () => webviewMessageHandler(providerAsClineProvider, { type: "newTask", text, segments })
+		const resetChat = { type: "invoke", invoke: "newChat" }
+
+		it.each([
+			{ name: "the task that was open", successor: false },
+			{ name: "a task that opened during the wait", successor: true },
+		])("keeps the chat of $name", async ({ successor }) => {
+			let openTask: object = currentTask
+			provider.getCurrentTask.mockImplementation(() => openTask)
+			provider.createTask.mockImplementation(async () => {
+				if (successor) openTask = { taskId: "successor" }
+				throw new Error("refused")
+			})
+
+			await start()
+
+			expect(provider.postMessageToWebview).not.toHaveBeenCalledWith(resetChat)
+			expect(provider.postStateToWebview).toHaveBeenCalledOnce()
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("refused"))
+		})
+
+		it("shows the error when the state refresh fails too", async () => {
+			provider.createTask.mockRejectedValue(new Error("refused"))
+			provider.postStateToWebview.mockRejectedValue(new Error("disk error"))
+
+			await start()
+
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("refused"))
+			expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("disk error"))
+			expect(provider.postMessageToWebview).not.toHaveBeenCalledWith(resetChat)
+		})
+
+		it("resets the chat when no task is open", async () => {
+			provider.createTask.mockImplementation(async () => {
+				provider.getCurrentTask.mockReturnValue(undefined)
+				throw new Error("failed")
+			})
+
+			await start()
+
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(resetChat)
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledOnce()
+		})
 	})
 
 	it("authorizes nothing in an edited message", async () => {

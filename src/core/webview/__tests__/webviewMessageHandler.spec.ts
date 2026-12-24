@@ -6782,7 +6782,7 @@ describe("updateProfileModel", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		updateProfileModel = vi.fn<ClineProvider["updateProfileModel"]>().mockResolvedValue(undefined)
+		updateProfileModel = vi.fn<ClineProvider["updateProfileModel"]>().mockResolvedValue(true)
 		mockClineProvider.updateProfileModel = updateProfileModel
 	})
 

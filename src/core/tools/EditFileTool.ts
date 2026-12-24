@@ -167,7 +167,12 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 			}
 
 			// Finalize the existing partial tool ask row so the UI doesn't get stuck in a spinner state.
-			await task.ask("tool", JSON.stringify(sharedMessageProps), false).catch(() => {})
+			const answer = await task.ask("tool", JSON.stringify(sharedMessageProps), false).catch(() => undefined)
+			// The edit has failed whatever the answer is, but what the user wrote with it must still reach the agent.
+			if (!answer?.text) return
+			await task.say("user_feedback", answer.text, answer.images)
+			const content = await task.userInputContent(answer.text, answer.segments)
+			task.userMessageContent.push(...content, ...formatResponse.imageBlocks(answer.images))
 		}
 
 		const recordFailureForPathAndMaybeEscalate = async (relPath: string, formattedError: string): Promise<void> => {

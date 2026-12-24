@@ -97,6 +97,14 @@ describe("bridgeHelpers", () => {
 		expect(partitionRemoteCommands(null)).toBeUndefined()
 	})
 
+	it("reads how soon to poll again, and ignores a value that is not a number", () => {
+		expect(partitionRemoteCommands({ commands: [], nextPollMs: 6_000 })?.nextPollMs).toBe(6_000)
+		expect(partitionRemoteCommands({ commands: [], nextPollMs: "6000" })).toEqual({
+			commands: [],
+			invalidCommandIds: [],
+		})
+	})
+
 	it("acks overflow past the batch limit as failed instead of running it late", () => {
 		const commands = Array.from({ length: 27 }, (_, i) => ({
 			commandId: `c${i}`,
