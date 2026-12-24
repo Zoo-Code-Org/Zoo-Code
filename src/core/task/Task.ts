@@ -49,6 +49,7 @@ import {
 	getApiProtocol,
 	getModelId,
 	isRetiredProvider,
+	isButtonOnlyAsk,
 	isIdleAsk,
 	isInteractiveAsk,
 	isResumableAsk,
@@ -1458,9 +1459,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * flipping those would re-enable interactive prompt timers whenever a claim
 	 * is outstanding.
 	 */
-	private mayDrainQueuedMessageForAsk(isApprovalAsk: boolean): boolean {
+	private mayDrainQueuedMessageForAsk(needsButton: boolean): boolean {
 		if (this.blanketDeniedCommandThisTurn || !this.messageQueueService.hasUnclaimed()) return false
-		return !(isApprovalAsk && this.messageQueueService.nextUnclaimed()?.remote)
+		return !(needsButton && this.messageQueueService.nextUnclaimed()?.remote)
 	}
 
 	/**
@@ -2043,6 +2044,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// unclaimed lets the policy decision stand and keeps the message queued.
 		const queueMayAnswerThisAsk = !(blanketDenyEngaged && type === "command")
 		const isApprovalAsk = queuedResponseForAsk(type, text)?.response === "yesButtonClicked"
+		const needsButton = isApprovalAsk || isButtonOnlyAsk(type)
 		// A queued message must not short-circuit protected asks (e.g.
 		// DCG-blocked commands): claiming one here skips checkAutoApproval, and
 		// the drain below would auto-approve what protection intentionally
@@ -2052,7 +2054,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			type === "command_output" ||
 			isProtected ||
 			!queueMayAnswerThisAsk ||
-			!this.mayDrainQueuedMessageForAsk(isApprovalAsk)
+			!this.mayDrainQueuedMessageForAsk(needsButton)
 				? undefined
 				: this.messageQueueService.claimNextMessage()
 		const queuedAskResolution = queuedMessage ? queuedResponseForAsk(type, text) : undefined
@@ -2460,7 +2462,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						shouldDrainQueuedMessageForAsk &&
 						!isProtected &&
 						!queuedCommandPolicyCheck &&
-						this.mayDrainQueuedMessageForAsk(isApprovalAsk)
+						this.mayDrainQueuedMessageForAsk(needsButton)
 					) {
 						const message = this.messageQueueService.claimNextMessage()
 						const resolution = message ? queuedResponseForAsk(type, text) : undefined

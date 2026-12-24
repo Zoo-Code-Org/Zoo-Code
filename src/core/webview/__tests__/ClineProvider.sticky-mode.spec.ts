@@ -445,6 +445,45 @@ describe("ClineProvider - Sticky Mode", () => {
 			},
 		)
 
+		it.each([
+			["the mode is being saved", "updateTaskHistory", undefined],
+			["the mode's profile is being read", "activateProfile", "architect"],
+		] as const)("leaves the IDE to a task that the user opens while %s", async (_when, step, mode) => {
+			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
+			const [before, opened] = [new Task(options), new Task({ ...options, taskId: "opened" })]
+			await provider.addClineToStack(before)
+			await seedTaskHistory([
+				{ id: before.taskId, ts: 1, task: "Task", number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 },
+			])
+			const own = { id: "p", name: "own", apiProvider: providerIdentifiers.openrouter }
+			provider["initialModeConfigIds"] = Promise.resolve({ architect: "p" })
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([own])
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue(own)
+			const openTask = () => void vi.spyOn(provider, "getCurrentTask").mockReturnValue(opened)
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockImplementation(async () => {
+				if (step === "activateProfile") openTask()
+				return own
+			})
+			if (step === "updateTaskHistory") {
+				vi.spyOn(provider, "updateTaskHistory").mockImplementationOnce(async () => {
+					openTask()
+					return []
+				})
+			}
+			const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
+
+			await expect(
+				provider.handleModeSwitch("architect", undefined, {
+					expectedCurrentTaskId: before.taskId,
+					beforeApply: () => {},
+				}),
+			).rejects.toThrow("Another task was opened")
+
+			expect(provider.contextProxy.getValue("mode")).toBe(mode)
+			expect(setProviderSettings).not.toHaveBeenCalled()
+			expect(opened["_taskMode"]).not.toBe("architect")
+		})
+
 		it("switches the open instance of a task that was restored while the guarded change waited", async () => {
 			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
 			const before = new Task(options)

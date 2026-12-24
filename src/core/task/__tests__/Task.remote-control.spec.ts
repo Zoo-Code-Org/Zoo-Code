@@ -240,6 +240,26 @@ describe("remote commands on a real task", () => {
 			expect(task.messageQueueService.isEmpty()).toBe(true)
 		})
 
+		it.each(["api_req_failed", "auto_approval_max_req_reached"] as const)(
+			"waits through an %s prompt, which reads only the button",
+			async (ask) => {
+				const task = buildTask()
+				await attachQueue(task)
+				await sendWhileBusy(task)
+				const asked = task.ask(ask, "{}", false)
+				await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+				await new Promise((resolve) => setTimeout(resolve, 250))
+				expect(task.hasPendingAsk()).toBe(true)
+
+				task.approveAsk()
+
+				const answer = await asked
+				expect(answer.response).toBe("yesButtonClicked")
+				expect(answer.text).toBeUndefined()
+				expect(task.messageQueueService.messages).toMatchObject([{ text }])
+			},
+		)
+
 		it("is not lost when a file edit finishes before the next prompt", async () => {
 			const task = buildTask()
 			await attachQueue(task)

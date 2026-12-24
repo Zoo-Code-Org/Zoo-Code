@@ -4,15 +4,17 @@ import type { Task } from "../../../core/task/Task"
 import { userSegments } from "../../../shared/mentionSegments"
 import { toRemoteHostTask } from "../remoteHostTask"
 
-function setup({ pendingAsk = false, running = false } = {}) {
+function setup({ pendingAsk = false, running = false, ask = "followup", abort = false, abandoned = false } = {}) {
 	const task = {
+		abort,
+		abandoned,
 		taskId: "task-1",
 		instanceId: "instance-1",
 		lastMessageTs: 42,
 		clineMessages: [
 			{ ts: 20, type: "ask", ask: "command" },
 			{ ts: 30, type: "ask", ask: "command" },
-			{ ts: 42, type: "say", say: "command_output" },
+			pendingAsk ? { ts: 42, type: "ask", ask } : { ts: 42, type: "say", say: "command_output" },
 		],
 		hasPendingAsk: () => pendingAsk,
 		terminalProcesses: new Map(running ? [["command", {}]] : []),
@@ -73,5 +75,22 @@ describe("toRemoteHostTask", () => {
 			{ remote: true },
 		)
 		expect(busy.task.submitUserMessage).not.toHaveBeenCalled()
+	})
+
+	it.each(["api_req_failed", "auto_approval_max_req_reached"])(
+		"queues a message at an %s prompt, which reads only the button",
+		async (ask) => {
+			const { task, host } = setup({ pendingAsk: true, ask })
+			await host.submitMessage("try the other file")
+			expect(task.submitUserMessage).not.toHaveBeenCalled()
+			expect(task.messageQueueService.addMessage).toHaveBeenCalledOnce()
+		},
+	)
+
+	it.each([{ abort: true }, { abandoned: true }])("refuses a message for a stopping task (%o)", async (stopping) => {
+		const { task, host } = setup(stopping)
+		await expect(host.submitMessage("hi")).rejects.toThrow("The task is stopping")
+		expect(task.submitUserMessage).not.toHaveBeenCalled()
+		expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
 	})
 })

@@ -14,7 +14,9 @@
 \* A replay of the "Any" counterexample on the real Task approved the command. Task.remote-control.spec.ts keeps it.
 \* A replay of the "Drain" counterexample lost the message. The same file keeps it.
 \* Review: 0 covered, 2 added (PR 2014, CodeRabbit: dashboard chat can authorize a later action; the drain after
-\* an edit loses a message that a decision with feedback kept), 0 gap.
+\* an edit loses a message that a decision with feedback kept), 2 gap.
+\* The gaps are a prompt that reads only the button, such as api_req_failed, and a message to a stopping task.
+\* The model has one kind of prompt and no Stop. Task.remote-control.spec.ts and remoteHostTask.spec.ts test them.
 \* Findings about this file: 1 (each decision took the message).
 \* Not modeled: blanket deny and protected prompts, which refuse more messages, and the drain of a local message.
 \* Configs: RemoteQueueApproval.cfg (Attach) must pass. Must fail: .Any, .Hold (Delivered) and .Drain (NothingLost).

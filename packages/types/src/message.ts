@@ -90,6 +90,18 @@ export function isInteractiveAsk(ask: ClineAsk): ask is InteractiveAsk {
 }
 
 /**
+ * ButtonOnlyAsk
+ *
+ * Asks that read only the button the user pressed. Text sent as the answer is lost, and counts as a refusal.
+ */
+
+export const buttonOnlyAsks = ["api_req_failed", "auto_approval_max_req_reached"] as const satisfies readonly ClineAsk[]
+
+export function isButtonOnlyAsk(ask: ClineAsk): boolean {
+	return (buttonOnlyAsks as readonly ClineAsk[]).includes(ask)
+}
+
+/**
  * NonBlockingAsk
  *
  * Asks that are not associated with an actual approval, and are only used

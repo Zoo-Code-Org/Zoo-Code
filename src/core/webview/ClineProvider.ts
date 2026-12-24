@@ -2110,6 +2110,12 @@ export class ClineProvider
 		return id && entry ? this.providerSettingsManager.getProfile({ name: entry.name }) : undefined
 	}
 
+	/** Stops a change that was asked for from outside the chat when the user opened another task meanwhile. */
+	private assertTaskStillOpen(expectedTaskId: string | null | undefined) {
+		if (expectedTaskId === undefined || (this.getCurrentTask()?.taskId ?? null) === expectedTaskId) return
+		throw new TaskSupersededError()
+	}
+
 	private async handleModeSwitchUnlocked(
 		newMode: Mode,
 		targetTask: Task | null | undefined,
@@ -2149,6 +2155,7 @@ export class ClineProvider
 			}
 		}
 
+		this.assertTaskStillOpen(expectedCurrentTaskId)
 		await this.updateGlobalState("mode", newMode)
 
 		this.emit(RooCodeEventName.ModeChanged, newMode)
@@ -2194,7 +2201,10 @@ export class ClineProvider
 								persistModeConfig: false,
 								skipCurrentTaskRebuild: targetTask === null,
 								expectedCurrentTaskId,
-								beforeApply: assertAllowed,
+								beforeApply: (profile) => {
+									this.assertTaskStillOpen(expectedCurrentTaskId)
+									assertAllowed?.(profile)
+								},
 							},
 							signal,
 						)
@@ -2422,13 +2432,14 @@ export class ClineProvider
 							guard?.expectedCurrentTaskId,
 						)
 					} catch (persistError) {
+						refused = persistError instanceof TaskSupersededError
 						// Saving and activating are separate writes. Put the previous profile back so
 						// storage, context settings, and the task do not disagree about the model.
 						try {
 							await this.persistProviderProfile(
 								name,
 								stored as ProviderSettings,
-								true,
+								!refused,
 								signal,
 								guard?.expectedCurrentTaskId,
 							)
@@ -2492,8 +2503,10 @@ export class ClineProvider
 			// We should probably switch to that and verify that it works.
 			// I left the original implementation in just to be safe.
 			// `allSettled` so a caller that rolls back after a failure never races a write still in flight.
+			const listApiConfig = await this.providerSettingsManager.listConfig()
+			this.assertTaskStillOpen(expectedCurrentTaskId)
 			const activationResults = await Promise.allSettled([
-				this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
+				this.updateGlobalState("listApiConfigMeta", listApiConfig),
 				this.updateGlobalState("currentApiConfigName", name),
 				this.setModeConfig(mode, id),
 				this.contextProxy.setProviderSettings(providerSettings),

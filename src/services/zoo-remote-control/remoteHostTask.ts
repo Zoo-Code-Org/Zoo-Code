@@ -1,4 +1,5 @@
 import type { ZooRemoteCommandHostTask } from "@roo-code/core"
+import { isButtonOnlyAsk } from "@roo-code/types"
 
 import type { Task } from "../../core/task/Task"
 import { findLast } from "../../shared/array"
@@ -21,13 +22,18 @@ export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
 		denyAsk: (payload) => task.denyAsk(payload),
 		handleTerminalOperation: (operation) => task.handleTerminalOperation(operation),
 		submitMessage: async (text) => {
+			// Stop keeps the task open until its restored copy replaces it, and the queue goes with it.
+			if (task.abort || task.abandoned) throw new Error("The task is stopping")
 			// Marked as typed by the user, so file mentions and slash commands work as in the chat box.
 			const segments = userSegments(text)
-			if (task.hasPendingAsk()) {
+			const ask = task.hasPendingAsk()
+				? task.clineMessages.find(({ ts, type }) => ts === task.lastMessageTs && type === "ask")?.ask
+				: undefined
+			if (ask && !isButtonOnlyAsk(ask)) {
 				await task.submitUserMessage(text, undefined, undefined, undefined, segments)
 				return
 			}
-			// Nothing is waiting for an answer, so the text would be lost. Queue it
+			// Nothing is waiting for a text answer, so the text would be lost. Queue it
 			// the way the chat box does while the agent is busy. Marked as remote, so
 			// that it does not approve a prompt the sender has not seen.
 			task.messageQueueService.addMessage(text, undefined, segments, { remote: true })

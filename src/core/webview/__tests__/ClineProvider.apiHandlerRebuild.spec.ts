@@ -577,14 +577,24 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 			})
 
-			test("leaves a task alone that opens while the profile is being saved", async () => {
+			test("undoes the change when a task opens while the profile is being saved", async () => {
 				let task!: Task
-				vi.mocked(provider["providerSettingsManager"].saveConfig).mockImplementationOnce(async () => {
+				const saveConfig = vi.mocked(provider["providerSettingsManager"].saveConfig)
+				saveConfig.mockImplementationOnce(async () => {
 					task = await openTask()
 					return "test-id"
 				})
-				await expect(update(null)).resolves.toBe(true)
+				const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
+				const setModeConfig = vi.spyOn(provider, "setModeConfig")
+
+				await expect(update(null)).rejects.toThrow("Another task was opened")
+
 				expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+				expect(setProviderSettings).not.toHaveBeenCalled()
+				expect(setModeConfig).not.toHaveBeenCalled()
+				expect(saveConfig).toHaveBeenCalledTimes(2)
+				expect(saveConfig.mock.calls[1][1]).toMatchObject({ openRouterModelId: "openai/gpt-4" })
+				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 			})
 		})
 
