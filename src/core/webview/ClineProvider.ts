@@ -2436,13 +2436,16 @@ export class ClineProvider
 						// Saving and activating are separate writes. Put the previous profile back so
 						// storage, context settings, and the task do not disagree about the model.
 						try {
-							await this.persistProviderProfile(
-								name,
-								stored as ProviderSettings,
-								!refused,
-								signal,
-								guard?.expectedCurrentTaskId,
-							)
+							// A refused change was saved but never activated, so the saved profile is all there is to undo.
+							if (refused) await this.providerSettingsManager.saveConfig(name, stored as ProviderSettings)
+							else
+								await this.persistProviderProfile(
+									name,
+									stored as ProviderSettings,
+									true,
+									signal,
+									guard?.expectedCurrentTaskId,
+								)
 						} catch (restoreError) {
 							partialState = true
 							this.log(

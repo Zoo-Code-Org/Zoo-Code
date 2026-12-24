@@ -5,7 +5,7 @@ import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 
 import { TelemetryService } from "@roo-code/telemetry"
-import { getModelId, RooCodeEventName } from "@roo-code/types"
+import { getModelId, type HistoryItem, type ProviderSettingsWithId, RooCodeEventName } from "@roo-code/types"
 
 import { ContextProxy } from "../../config/ContextProxy"
 import type { Mode } from "../../../shared/modes"
@@ -597,6 +597,22 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 			})
 
+			test("gives no notice when the saved profile is undone but the profile list cannot be read", async () => {
+				const manager = provider["providerSettingsManager"]
+				vi.mocked(manager.saveConfig).mockImplementationOnce(async () => {
+					await openTask()
+					vi.mocked(manager.listConfig).mockResolvedValueOnce([]).mockRejectedValue(new Error("unreadable"))
+					return "test-id"
+				})
+
+				await expect(update(null)).rejects.toThrow("Another task was opened")
+
+				expect(vi.mocked(manager.saveConfig).mock.lastCall?.[1]).toMatchObject({
+					openRouterModelId: "openai/gpt-4",
+				})
+				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+			})
+
 			test("tells the user when that change cannot be undone", async () => {
 				vi.mocked(provider["providerSettingsManager"].saveConfig)
 					.mockImplementationOnce(async () => {
@@ -614,10 +630,16 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 
 			test("keeps an edit that the settings panel saves while the change is running", async () => {
 				const manager = provider["providerSettingsManager"]
-				let saved: Record<string, unknown> = storedProfile
+				let saved: ProviderSettingsWithId & { name: string } = {
+					name: "test-config",
+					id: "test-id",
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "openai/gpt-4",
+					rateLimitSeconds: 5,
+				}
 				let edit: Promise<unknown> | undefined
 				manager.getProfile = vi.fn(async () => {
-					const read = { ...saved }
+					const read = saved
 					edit ??= provider.upsertProviderProfile("test-config", {
 						apiProvider: providerIdentifiers.openrouter,
 						openRouterModelId: "openai/gpt-4",
@@ -625,16 +647,25 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 					})
 					await new Promise((resolve) => setTimeout(resolve, 20))
 					return read
-				}) as unknown as typeof manager.getProfile
-				vi.mocked(manager.saveConfig).mockImplementation(async (_name, settings) => {
-					saved = settings
+				})
+				vi.mocked(manager.saveConfig).mockImplementation(async (name, settings) => {
+					saved = { ...settings, name }
 					return "test-id"
 				})
+				const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
 
 				await expect(update(null)).resolves.toBe(true)
 				await edit
 
 				expect(saved).toMatchObject({ rateLimitSeconds: 60 })
+				const applied = setProviderSettings.mock.calls.map(([settings]) => [
+					settings.openRouterModelId,
+					settings.rateLimitSeconds,
+				])
+				expect(applied).toEqual([
+					["anthropic/claude", 5],
+					["openai/gpt-4", 60],
+				])
 			})
 		})
 
@@ -934,6 +965,46 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(provider["providerSettingsManager"].saveConfig).not.toHaveBeenCalled()
 			expect(vscode.window.showErrorMessage).toHaveBeenCalled()
 		})
+	})
+
+	test("a start on a shared subtask is not refused over its parent, which closed when it delegated", async () => {
+		const parent = new Task({ ...defaultTaskOptions })
+		Object.assign(parent, {
+			taskId: "parent",
+			getTaskMode: vi.fn().mockResolvedValue("code"),
+			getTaskApiConfigName: vi.fn().mockResolvedValue("test-config"),
+			flushPendingToolResultsToHistory: vi.fn().mockResolvedValue(true),
+			apiConfiguration: defaultTaskOptions.apiConfiguration,
+		})
+		await provider.addClineToStack(parent)
+		const items = new Map<string, HistoryItem>([
+			[
+				parent.taskId,
+				{ id: parent.taskId, ts: 1, task: "Parent", number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 },
+			],
+		])
+		const store = provider["taskHistoryStore"]
+		vi.spyOn(store, "invalidate").mockResolvedValue(undefined)
+		vi.spyOn(store, "get").mockImplementation((id) => items.get(id))
+		vi.spyOn(store, "atomicReadAndUpdate").mockImplementation(async (id, update) => {
+			items.set(id, update(items.get(id)!))
+			return [...items.values()]
+		})
+
+		const child = await provider.delegateParentAndOpenChild({
+			parentTaskId: parent.taskId,
+			message: "Subtask",
+			initialTodos: [],
+			mode: "code",
+		})
+		expect(provider.getCurrentTaskStack()).toEqual([child.taskId])
+
+		const beforeReplace = () => {
+			const open = provider.getCurrentTask()
+			if (open && open !== child) throw new Error("the open task is not shared")
+		}
+		const started = await provider.createTask("New task", undefined, undefined, { beforeReplace, startTask: false })
+		expect(provider.getCurrentTaskStack()).toEqual([started.taskId])
 	})
 
 	describe("activateProviderProfile", () => {
