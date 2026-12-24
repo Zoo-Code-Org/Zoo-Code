@@ -1036,6 +1036,23 @@ describe("ClineProvider flicker-free cancel", () => {
 		await expect(provider.cancelTask()).resolves.toBeUndefined()
 	})
 
+	it("keeps the task closed when the user closes it while it stops", async () => {
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn(async () => void provider["taskRegistry"].remove(mockTask1.taskId)),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		seedRegistry(provider, mockTask1)
+		expect(provider.getCurrentTask()).toBe(mockTask1)
+
+		await provider.cancelTask()
+
+		expect(mockTask1.abortTask).toHaveBeenCalled()
+		expect(provider["taskRegistry"].getAll()).toEqual([])
+	})
+
 	it("calls beforeStop right before the task stops, and not when reading its history fails first", async () => {
 		const order: string[] = []
 		const task = {

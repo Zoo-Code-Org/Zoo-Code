@@ -527,8 +527,9 @@ describe("Single-open-task invariant", () => {
 				const { provider, registry, newer } = makeProvider()
 				const saved = { id: "p", name: "saved", apiProvider: providerIdentifiers.anthropic } as const
 				let activating = false
+				let storedName = "kept"
 				const contextProxy = {
-					getValue: vi.fn(),
+					getValue: vi.fn((key: string) => (key === "currentApiConfigName" ? "kept" : undefined)),
 					setValue: vi.fn().mockResolvedValue(undefined),
 					setProviderSettings: vi.fn().mockResolvedValue(undefined),
 				}
@@ -539,9 +540,10 @@ describe("Single-open-task invariant", () => {
 					evictCurrentTask: vi.fn(async () => void registry.remove("open")),
 					providerSettingsManager: {
 						getProfile: async () => saved,
-						activateProfile: async () => {
+						activateProfile: async ({ name }: { name: string }) => {
+							storedName = name
+							if (!activating && step === "activateProfile") registry.push(newer)
 							activating = true
-							if (step === "activateProfile") registry.push(newer)
 							return saved
 						},
 						listConfig: async () => {
@@ -557,6 +559,7 @@ describe("Single-open-task invariant", () => {
 				expect(registry.getAll()).toEqual([newer])
 				expect(contextProxy.setValue).not.toHaveBeenCalled()
 				expect(contextProxy.setProviderSettings).not.toHaveBeenCalled()
+				expect(storedName).toBe("kept")
 			},
 		)
 
@@ -581,6 +584,25 @@ describe("Single-open-task invariant", () => {
 				expect(schedule).not.toHaveBeenCalled()
 			},
 		)
+
+		it("still gets a copy that can continue when the remote session ends while the old copy stops", async () => {
+			const { provider, registry, schedule } = makeProvider()
+			const open = registry.current!
+			let sessionOn = true
+			Object.assign(open, { abortTask: async () => void (sessionOn = false) })
+			const restored = await privateClineProvider.createTaskWithHistoryItem.call(
+				provider,
+				{ ...historyItem, id: "open", mode: undefined },
+				{
+					beforeReplace: () => {
+						if (!sessionOn) throw new Error("session ended")
+					},
+				},
+			)
+			expect(restored).not.toBe(open)
+			expect(registry.getAll()).toEqual([restored])
+			expect(schedule).toHaveBeenCalledTimes(1)
+		})
 
 		it.each(["start", "resume while evicting", "resume while restoring"] as const)(
 			"does not open or run a task when the remote session ends during a %s",

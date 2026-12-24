@@ -1690,7 +1690,8 @@ export class ClineProvider
 			}
 
 			if (oldTask) {
-				// Abort the old task to stop running processes and mark as abandoned
+				// Abort the old task to stop running processes and mark as abandoned. From here on the restore
+				// finishes even if its remote session ends, or the user's open task would stay stopped for good.
 				try {
 					await oldTask.abortTask(true)
 				} catch (e) {
@@ -2033,29 +2034,39 @@ export class ClineProvider
 		return this.enqueueProviderProfileMutation(async (signal) => {
 			// Read once: a lock lifted during the switch must not activate a profile that was never checked.
 			const keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
+			let assertAllowed: ((profile?: ProviderSettings) => void) | undefined
 			if (guard) {
-				if (!keepProfile) await this.assertModeProfileAllowed(newMode)
+				const { organizationAllowList } = await this.getState()
+				assertAllowed = (profile) => {
+					// A profile without a provider is never activated.
+					if (profile?.apiProvider && !ProfileValidator.isProfileAllowed(profile, organizationAllowList)) {
+						throw new OrganizationAllowListViolationError(
+							t("common:errors.violated_organization_allowlist"),
+						)
+					}
+				}
+				if (!keepProfile) assertAllowed(await this.getModeProfile(newMode))
 				if (signal.aborted) return
 				guard.beforeApply()
 			}
 			// The guard accepts the open task by its ID, and the task can have been restored as a new instance since.
 			const task = guard ? this.getCurrentTask() : targetTask
-			return this.handleModeSwitchUnlocked(newMode, task, keepProfile, signal, guard?.expectedCurrentTaskId)
+			return this.handleModeSwitchUnlocked(
+				newMode,
+				task,
+				keepProfile,
+				signal,
+				guard?.expectedCurrentTaskId,
+				assertAllowed,
+			)
 		})
 	}
 
-	/** A mode switch activates the mode's own profile, which the organization may not allow. */
-	private async assertModeProfileAllowed(mode: Mode): Promise<void> {
+	/** The mode's own profile, which a switch to the mode activates. */
+	private async getModeProfile(mode: Mode) {
 		const id = await this.getModeConfigId(mode)
 		const entry = (await this.providerSettingsManager.listConfig()).find((config) => config.id === id)
-		if (!id || !entry) return
-		const profile = await this.providerSettingsManager.getProfile({ name: entry.name })
-		// A profile without a provider is never activated.
-		if (!profile.apiProvider) return
-		const { organizationAllowList } = await this.getState()
-		if (!ProfileValidator.isProfileAllowed(profile, organizationAllowList)) {
-			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
-		}
+		return id && entry ? this.providerSettingsManager.getProfile({ name: entry.name }) : undefined
 	}
 
 	private async handleModeSwitchUnlocked(
@@ -2064,6 +2075,7 @@ export class ClineProvider
 		keepProfile: boolean,
 		signal?: AbortSignal,
 		expectedCurrentTaskId?: string | null,
+		assertAllowed?: (profile?: ProviderSettings) => void,
 	): Promise<void> {
 		const task = targetTask
 
@@ -2140,6 +2152,8 @@ export class ClineProvider
 							persistModeConfig: false,
 							skipCurrentTaskRebuild: targetTask === null,
 							expectedCurrentTaskId,
+							// The profile can have been edited since the switch was allowed.
+							beforeApply: assertAllowed,
 						},
 						signal,
 					)
@@ -2519,8 +2533,8 @@ export class ClineProvider
 			skipCurrentTaskRebuild?: boolean
 			/** Rebuild and sticky-write only when this task is still current. */
 			expectedCurrentTaskId?: string
-			/** Called right before each write to the active profile; throwing stops the activation. */
-			beforeApply?: () => void
+			/** Called before the activation, and with the loaded profile right before its settings apply; throwing stops it. */
+			beforeApply?: (profile?: ProviderSettings) => void
 		},
 	) {
 		return this.enqueueProviderProfileMutation((signal) =>
@@ -2535,7 +2549,7 @@ export class ClineProvider
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
 			expectedCurrentTaskId?: string | null
-			beforeApply?: () => void
+			beforeApply?: (profile?: ProviderSettings) => void
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
@@ -2550,7 +2564,18 @@ export class ClineProvider
 
 		if (!skipCurrentTaskRebuild) {
 			const listApiConfig = await this.providerSettingsManager.listConfig()
-			options?.beforeApply?.()
+			try {
+				options?.beforeApply?.(providerSettings)
+			} catch (error) {
+				// The profile store already names the refused profile, and an export would carry that name.
+				const kept = this.contextProxy.getValue("currentApiConfigName")
+				if (kept) {
+					await this.providerSettingsManager.activateProfile({ name: kept }).catch((restoreError) => {
+						this.log(`Failed to keep profile '${kept}' active: ${restoreError}`)
+					})
+				}
+				throw error
+			}
 			// See `upsertProviderProfile` for a description of what this is doing.
 			await Promise.all([
 				this.contextProxy.setValue("listApiConfigMeta", listApiConfig),
@@ -4743,10 +4768,10 @@ export class ClineProvider
 			}
 		}
 
-		// Restoring waits for history navigations queued earlier, and must not close the task that one of them opened.
+		// Restoring waits for history navigations queued earlier, and must not close the task that one of them
+		// opened. A stopped task stays open, so when none is open the user closed it, and it stays closed.
 		const beforeReplace = () => {
-			const open = this.getCurrentTask()
-			if (open && open.instanceId !== originalInstanceId) throw new TaskSupersededError()
+			if (this.getCurrentTask()?.instanceId !== originalInstanceId) throw new TaskSupersededError()
 		}
 
 		try {
@@ -4754,7 +4779,7 @@ export class ClineProvider
 			await this.createTaskWithHistoryItem({ ...historyItem, rootTask, parentTask }, { beforeReplace })
 		} catch (error) {
 			if (!(error instanceof TaskSupersededError)) throw error
-			this.log(`[cancelTask] Skipping rehydrate of ${task.taskId}: another task was opened`)
+			this.log(`[cancelTask] Skipping rehydrate of ${task.taskId}: it was closed or replaced`)
 		}
 	}
 

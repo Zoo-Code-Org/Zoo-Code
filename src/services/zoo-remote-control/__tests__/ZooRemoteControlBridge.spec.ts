@@ -1845,6 +1845,12 @@ describe("ZooRemoteControlBridge", () => {
 		provider.postStateToWebview.mockClear()
 		await vi.advanceTimersByTimeAsync(2_000)
 		expect(provider.postStateToWebview).toHaveBeenCalledTimes(1)
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "r",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "The remote session ended",
+		})
 		bridge.dispose()
 	})
 
