@@ -5817,10 +5817,10 @@ describe("ClineProvider", () => {
 			const updateTelemetryState = vi.spyOn(telemetry, "updateTelemetryState")
 			telemetry.updateTelemetryState(true)
 			updateTelemetryState.mockClear()
-			provider["clineStack"].push(new Task(defaultTaskOptions))
+			provider["taskRegistry"].push(new Task(defaultTaskOptions))
 			const shutdown = vi.spyOn(provider, "removeClineFromStack").mockImplementation(async () => {
 				expect(updateTelemetryState).toHaveBeenLastCalledWith(false)
-				provider["clineStack"].pop()
+				provider["taskRegistry"].pop()
 				return undefined
 			})
 
