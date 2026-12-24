@@ -75,6 +75,7 @@ const TaskHeader = ({
 		zooCodeIsAuthenticated,
 		zooCodeBaseUrl,
 		remoteControlEnabled,
+		remoteControlSessionActive,
 		remoteControlAvailable,
 		renderContext,
 	} = useExtensionState()
@@ -141,7 +142,7 @@ const TaskHeader = ({
 		<RemoteSessionButton
 			state={remoteSessionState}
 			starting={steerStarting}
-			canEnd={Boolean(remoteControlEnabled)}
+			canEnd={Boolean(remoteControlEnabled || remoteControlSessionActive)}
 			open={remoteSessionOpen}
 			onOpenChange={setRemoteSessionOpen}
 			onStart={startRemoteSessionAndOpenDashboard}

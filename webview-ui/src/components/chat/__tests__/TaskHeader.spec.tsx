@@ -64,6 +64,7 @@ const mockExtensionState: {
 	zooCodeIsAuthenticated?: boolean
 	zooCodeBaseUrl?: string
 	remoteControlEnabled?: boolean
+	remoteControlSessionActive?: boolean
 	remoteControlAvailable?: boolean
 	renderContext?: "sidebar" | "editor"
 	timeFormat?: "auto" | "12h" | "24h"
@@ -79,6 +80,7 @@ const mockExtensionState: {
 	taskHistory: [],
 	zooCodeIsAuthenticated: false,
 	remoteControlEnabled: false,
+	remoteControlSessionActive: false,
 	remoteControlAvailable: false,
 }
 
@@ -518,6 +520,7 @@ describe("TaskHeader", () => {
 			} as ProviderSettings
 			mockExtensionState.zooCodeIsAuthenticated = true
 			mockExtensionState.remoteControlEnabled = false
+			mockExtensionState.remoteControlSessionActive = false
 			mockExtensionState.remoteControlAvailable = false
 			mockExtensionState.zooCodeBaseUrl = undefined
 			mockExtensionState.currentTaskItem = { id: "test-task-id" }
@@ -532,6 +535,7 @@ describe("TaskHeader", () => {
 			} as ProviderSettings
 			mockExtensionState.zooCodeIsAuthenticated = false
 			mockExtensionState.remoteControlEnabled = false
+			mockExtensionState.remoteControlSessionActive = false
 			mockExtensionState.remoteControlAvailable = false
 			mockExtensionState.zooCodeBaseUrl = undefined
 			mockExtensionState.currentTaskItem = { id: "test-task-id" }
@@ -686,6 +690,19 @@ describe("TaskHeader", () => {
 
 			reportStarted(true)
 			expect(sent("openExternal")).toHaveLength(0)
+		})
+
+		it("can end the session from a task that is not shared, without calling that task shared", () => {
+			mockExtensionState.remoteControlSessionActive = true
+			mockExtensionState.remoteControlAvailable = true
+			renderTaskHeader()
+			expect(remoteButton()).not.toHaveTextContent("chat:task.remoteSession")
+
+			openRemoteSession()
+			expect(screen.getByText("chat:task.steerRemotelyStart")).toBeEnabled()
+			fireEvent.click(screen.getByText("chat:task.endRemoteSession"))
+			expect(sent("endRemoteControlSession")).toHaveLength(1)
+			expect(sent("startRemoteControlSession")).toHaveLength(0)
 		})
 
 		it("keeps a visible label on the header while the task is shared", () => {

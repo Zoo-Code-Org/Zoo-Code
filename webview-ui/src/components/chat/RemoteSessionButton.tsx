@@ -12,7 +12,7 @@ export type RemoteSessionState = "needs-gateway" | "offer" | "active" | "reconne
 interface RemoteSessionButtonProps {
 	state: RemoteSessionState
 	starting: boolean
-	/** Task content can already go out while the session is still starting. */
+	/** Also true while a session is still starting, and while it shares another task of this window. */
 	canEnd: boolean
 	open: boolean
 	onOpenChange: (open: boolean) => void

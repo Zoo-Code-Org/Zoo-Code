@@ -36,6 +36,7 @@ import {
 } from "@roo-code/types"
 import { handleRequestProviderInfo } from "./providerInfoHandler"
 import { CloudService } from "@roo-code/cloud"
+import { isZooRemoteControlTaskConsented } from "@roo-code/core"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { type ApiMessage } from "../task-persistence/apiMessages"
@@ -2495,7 +2496,8 @@ export const webviewMessageHandler = async (
 				const taskId = provider.getCurrentTask()?.taskId
 				if (starting && message.text && message.text !== taskId) throw new Error("the task changed")
 				await bridge.setSessionActive(starting, taskId)
-				success = true
+				// The user can have ended the session while it was starting, which is no failure to report.
+				success = isZooRemoteControlTaskConsented(taskId)
 			} catch (error) {
 				provider.log(
 					`[ZooRemoteControl] session toggle failed: ${error instanceof Error ? error.message : String(error)}`,
