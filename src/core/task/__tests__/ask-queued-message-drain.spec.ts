@@ -179,6 +179,23 @@ describe("Task.ask queued message drain", () => {
 		},
 	)
 
+	it("does not reuse a transcript timestamp after rewind removes the row", async () => {
+		const task = await createTask()
+		const clock = vi.spyOn(Date, "now").mockReturnValue(100)
+		try {
+			vi.mocked(task["addToClineMessages"]).mockImplementation(async (message) => {
+				task.clineMessages.push(message)
+			})
+			await task.say("text", "Before rewind")
+			expect(task.clineMessages.at(-1)?.ts).toBe(100)
+			await task.overwriteClineMessages([], false)
+			await task.say("text", "After rewind")
+			expect(task.clineMessages.at(-1)?.ts).toBe(101)
+		} finally {
+			clock.mockRestore()
+		}
+	})
+
 	it("tracks the pre-turn recovery ask after local completion", async () => {
 		const task = await createTask()
 		task.markStreamStarted()

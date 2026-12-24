@@ -1,29 +1,44 @@
 ---- MODULE TaskTranscriptRowsMC ----
-\* Source: Task.askWithShadowState and Task.say. Sink: the timestamp used to update a webview row.
-\* Failure: an ask and a say share a row key. Finalizing a partial row must preserve its key.
-\* PR 3183, discussion_r5049833582. Expect the shared allocator to pass and wall-clock says to fail.
-\* TLC: the base passes with 43 states. Wall-clock says collide after 10 states.
-\* Wall-clock API turns break ordering after 9 states. Cost: under one minute.
+\* Source: Task ask, say and API writes, and ClineProvider's new delegated result.
+\* Sink: webview row identity and the cutoff used to rewind API history.
+\* PR 3183, discussion_r5049833582 and discussion_r5050446460.
+\* Expect shared ordering to hold across API saves, partial updates, and rewind.
+\* PR 3183, discussion_r5050601179. A new result must follow saved parent rows.
+\* The base passed with 522 states. All four fault cases failed. TLC took under one minute.
 EXTENDS Naturals, Sequences
 
-VARIABLES clock, keys, partial
-Vars == <<clock, keys, partial>>
-Init == clock = 1 /\ keys = <<>> /\ partial = FALSE
-NewKey == IF Len(keys) = 0 THEN clock ELSE
-             IF clock > keys[Len(keys)] THEN clock ELSE keys[Len(keys)] + 1
+VARIABLES clock, keys, partial, high, allocated
+Vars == <<clock, keys, partial, high, allocated>>
+Init == clock = 1 /\ keys = <<>> /\ partial = 0 /\ high = 0 /\ allocated = 0
+NewKey == IF clock > high THEN clock ELSE high + 1
+RetainedHigh == IF Len(keys) = 0 THEN 0 ELSE keys[Len(keys)]
+RetainedKey == IF clock > RetainedHigh THEN clock ELSE RetainedHigh + 1
 SayKey == NewKey
 ApiTurnKey == NewKey
+HandoffKey == RetainedKey
 WallClockApiKey == clock
 WallClockSayKey == clock
+WallClockHandoffKey == clock
 
-AppendRow(key, pending) == /\ Len(keys) < 3 /\ keys' = Append(keys, key)
-                           /\ partial' = pending /\ UNCHANGED clock
-Tick == /\ clock < 3 /\ clock' = clock + 1 /\ UNCHANGED <<keys, partial>>
-Finalize == /\ partial /\ partial' = FALSE /\ UNCHANGED <<clock, keys>>
-Next == Tick \/ Finalize \/ AppendRow(ApiTurnKey, FALSE) \/ \E pending \in BOOLEAN : AppendRow(NewKey, pending) \/ AppendRow(SayKey, pending)
+AppendRow(key, partialIndex) ==
+    /\ allocated < 4 /\ keys' = Append(keys, key) /\ allocated' = allocated + 1
+    /\ high' = IF key > high THEN key ELSE high
+    /\ partial' = partialIndex /\ UNCHANGED clock
+Tick == /\ clock < 3 /\ clock' = clock + 1 /\ UNCHANGED <<keys, partial, high, allocated>>
+Finalize == /\ partial # 0 /\ partial' = 0 /\ UNCHANGED <<clock, keys, high, allocated>>
+Rewind(n) == /\ n < Len(keys) /\ keys' = SubSeq(keys, 1, n)
+             /\ partial' = IF partial <= n THEN partial ELSE 0
+             /\ UNCHANGED <<clock, high, allocated>>
+Next ==
+    \/ Tick \/ Finalize \/ \E n \in 0..Len(keys) : Rewind(n)
+    \/ AppendRow(ApiTurnKey, partial)
+    \/ \E key \in {NewKey, SayKey}, pending \in BOOLEAN :
+          AppendRow(key, IF pending THEN Len(keys) + 1 ELSE 0)
+    \* The provider reads persisted parent histories from a closed task.
+    \/ /\ high = RetainedHigh /\ AppendRow(HandoffKey, 0)
 Spec == Init /\ [][Next]_Vars
-\* PR 3183, discussion_r5050446460. A later API turn must sort after its transcript cutoff.
 OrderedHistory == \A i, j \in 1..Len(keys) : i < j => keys[i] < keys[j]
 UniqueRows == \A i, j \in 1..Len(keys) : i # j => keys[i] # keys[j]
+AllocationAdvances == [][allocated' > allocated => high' > high]_Vars
 
 ====

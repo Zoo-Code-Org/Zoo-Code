@@ -178,6 +178,38 @@ describe("subtask return production contract (#2677)", () => {
 		await fs.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
 	})
 
+	it("saves new delegated result rows after both parent histories", async () => {
+		const future = Date.now() + 60_000
+		await saveTaskMessages({
+			taskId: "parent",
+			globalStoragePath: storage,
+			messages: [{ type: "say", say: "text", text: "Before delegation", ts: future }],
+		})
+		await saveApiMessages({
+			taskId: "parent",
+			globalStoragePath: storage,
+			messages: [
+				{
+					role: "assistant",
+					content: [{ type: "tool_use", name: "new_task", id: "new-child", input: {} }],
+					ts: future + 1,
+				},
+			],
+		})
+		await expect(
+			provider.reopenParentFromDelegation({
+				parentTaskId: "parent",
+				childTaskId: "child",
+				completionResultSummary: "Result",
+			}),
+		).resolves.toBe(true)
+
+		const ui = await readTaskMessages({ taskId: "parent", globalStoragePath: storage })
+		const api = await readApiMessages({ taskId: "parent", globalStoragePath: storage })
+		expect(ui.at(-1)).toMatchObject({ say: "subtask_result", ts: future + 2 })
+		expect(api.at(-1)).toMatchObject({ role: "user", ts: future + 2 })
+	})
+
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {
 		const completed = vi.fn()
 		provider.on(RooCodeEventName.TaskCompleted, completed)

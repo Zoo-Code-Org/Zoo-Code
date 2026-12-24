@@ -5113,12 +5113,13 @@ export class ClineProvider
 				return false
 			}
 
-			// 2) Inject synthetic records: UI subtask_result and update API tool_result
-			const ts = Date.now()
-
 			// Defensive: ensure arrays
 			if (!Array.isArray(parentClineMessages)) parentClineMessages = []
 			if (!Array.isArray(parentApiMessages)) parentApiMessages = []
+
+			// The parent task is closed. Start after its saved transcript and API turns.
+			const afterTimestamp = (next: number, message: { ts?: number }) => Math.max(next, (message.ts ?? 0) + 1)
+			const ts = parentApiMessages.reduce(afterTimestamp, parentClineMessages.reduce(afterTimestamp, Date.now()))
 
 			const subtaskUiMessage: ClineMessage = {
 				messageId: crypto.randomUUID(),
