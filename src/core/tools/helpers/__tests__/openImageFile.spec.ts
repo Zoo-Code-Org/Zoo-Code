@@ -3,7 +3,12 @@ import os from "os"
 import path from "path"
 
 import { readImageAsDataUrlWithBuffer } from "../imageHelpers"
-import { openImageFile, sameImageFileIdentity } from "../openImageFile"
+import { isWithinImageRoot, openImageFile, sameImageFileIdentity } from "../openImageFile"
+
+vi.mock("fs/promises", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("fs/promises")>()
+	return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) }
+})
 
 it("reads the checked file when the pathname is replaced after opening", async () => {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "image-read-"))
@@ -48,6 +53,34 @@ it("rejects a directory before opening an image handle", async () => {
 	try {
 		await expect(openImageFile(directory)).rejects.toThrow("regular file")
 	} finally {
+		await fs.rm(directory, { recursive: true, force: true })
+	}
+})
+
+it("accepts only paths under the image root", () => {
+	const root = path.join(os.tmpdir(), "workspace")
+	expect(isWithinImageRoot(root, root)).toBe(true)
+	expect(isWithinImageRoot(root, path.join(root, "photo.png"))).toBe(true)
+	expect(isWithinImageRoot(root, path.join(os.tmpdir(), "workspace-evil", "photo.png"))).toBe(false)
+})
+
+it("rejects a changed path and closes its opened handle", async () => {
+	const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "image-read-")))
+	const filename = path.join(directory, "photo.png")
+	try {
+		await fs.writeFile(filename, "image")
+		const realpath = vi.mocked(fs.realpath)
+		const open = vi.mocked(fs.open)
+		open.mockClear()
+		realpath.mockResolvedValueOnce(filename).mockResolvedValueOnce(path.join(directory, "other.png"))
+		await expect(openImageFile(filename)).rejects.toThrow("Image path changed while opening the file.")
+		const handle = await open.mock.results[0]?.value
+		expect(handle).toBeDefined()
+		await expect(handle.stat()).rejects.toThrow()
+		await fs.rm(filename)
+	} finally {
+		vi.mocked(fs.realpath).mockRestore()
+		vi.mocked(fs.open).mockRestore()
 		await fs.rm(directory, { recursive: true, force: true })
 	}
 })
