@@ -504,6 +504,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	// Ask
 	private askResponse?: ClineAskResponse
+	private pendingAskToken?: string
 	private askResponseText?: string
 	private askResponseImages?: string[]
 	private askResponseSegments?: MentionSegment[]
@@ -2022,7 +2023,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// while the policy would have auto-answered it — holding a prompt no user
 		// has to see and stalling a hands-free session. Leaving the message
 		// unclaimed lets the policy decision stand and keeps the message queued.
-		const queueMayAnswerThisAsk = !(blanketDenyEngaged && type === "command")
+		// A queued chat message also cannot authorize sending a local image to an external provider.
+		const queueMayAnswerThisAsk =
+			!autoApprovalContext?.disallowQueuedApproval && !(blanketDenyEngaged && type === "command")
 		// A queued message must not short-circuit protected asks (e.g.
 		// DCG-blocked commands): claiming one here skips checkAutoApproval, and
 		// the drain below would auto-approve what protection intentionally
@@ -2065,6 +2068,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 			throw new Error(`[RooCode#ask] task ${this.taskId}.${this.instanceId} aborted`)
 		}
+		const askToken = partial === true ? undefined : crypto.randomUUID()
+		this.pendingAskToken = isAutoAnswered ? undefined : askToken
 
 		if (partial !== undefined) {
 			const lastMessage = this.clineMessages.at(-1)
@@ -2120,6 +2125,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					lastMessage.partial = false
 					lastMessage.progressStatus = progressStatus
 					lastMessage.isProtected = isProtected
+					lastMessage.askToken = askToken
 					if (isAutoAnswered) {
 						lastMessage.isAnswered = true
 						lastMessage.autoApprovalDecision = autoApprovalDecision
@@ -2141,6 +2147,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						ts: askTs,
 						type: "ask",
 						ask: type,
+						askToken,
 						text,
 						isProtected,
 						isAnswered: isAutoAnswered || undefined,
@@ -2159,6 +2166,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				ts: askTs,
 				type: "ask",
 				ask: type,
+				askToken,
 				text,
 				isProtected,
 				isAnswered: isAutoAnswered || undefined,
@@ -2524,6 +2532,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.emit(RooCodeEventName.TaskAskResponded)
 			return result
 		} finally {
+			if (this.pendingAskToken === askToken) {
+				this.pendingAskToken = undefined
+			}
 			// Teardown for every settle path: the normal resolve and the
 			// abort/supersession throws that never reach the result handling
 			// above. The fire-time guard in the armed callbacks covers the
@@ -2531,6 +2542,28 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// sweep runs.
 			timeouts.forEach((timeout) => clearTimeout(timeout))
 		}
+	}
+
+	/** Accept a webview reply only for the ask that displayed its controls. */
+	tryHandleWebviewAskResponse(
+		askToken: string | undefined,
+		askResponse: ClineAskResponse,
+		text?: string,
+		images?: string[],
+		segments?: MentionSegment[],
+	): boolean {
+		if (
+			!askToken ||
+			this.abort ||
+			this.pendingAskToken !== askToken ||
+			this.clineMessages.find((message) => message.askToken === askToken)?.ts !== this.lastMessageTs ||
+			this.askResponse !== undefined
+		) {
+			return false
+		}
+		this.pendingAskToken = undefined
+		this.handleWebviewAskResponse(askResponse, text, images, segments)
+		return true
 	}
 
 	handleWebviewAskResponse(

@@ -207,6 +207,7 @@
 		"wantsToGenerateImage": "Zoo bir görsel oluşturmak istiyor",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo çalışma alanının dışında bir görsel oluşturmak istiyor",
 		"wantsToGenerateImageProtected": "Zoo korumalı bir konumda görsel oluşturmak istiyor",
+		"uploadImageToOpenRouter": "Bu girdi görselini OpenRouter'a (openrouter.ai) gönder:",
 		"didGenerateImage": "Zoo bir görsel oluşturdu"
 	},
 	"directoryOperations": {
@@ -505,6 +506,11 @@
 		"userEdits": "Kullanıcı düzenlemeleri",
 		"consoleLogs": "Konsol günlükleri",
 		"openFileAriaLabel": "Dosyayı aç: {{path}}"
+	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
 	},
 	"diffView": {
 		"hiddenLines_one": "{{count}} gizli satır",

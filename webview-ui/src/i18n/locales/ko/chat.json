@@ -206,6 +206,7 @@
 		"wantsToGenerateImage": "Zoo가 이미지를 생성하고 싶어합니다",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo가 워크스페이스 외부에서 이미지를 생성하고 싶어합니다",
 		"wantsToGenerateImageProtected": "Zoo가 보호된 위치에서 이미지를 생성하고 싶어합니다",
+		"uploadImageToOpenRouter": "이 입력 이미지를 OpenRouter(openrouter.ai)로 전송합니다:",
 		"didGenerateImage": "Zoo가 이미지를 생성했습니다"
 	},
 	"directoryOperations": {
@@ -499,6 +500,11 @@
 		"userEdits": "사용자 편집 내용",
 		"consoleLogs": "콘솔 로그",
 		"openFileAriaLabel": "파일 열기: {{path}}"
+	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
 	},
 	"diffView": {
 		"hiddenLines_other": "숨겨진 줄 {{count}}개"

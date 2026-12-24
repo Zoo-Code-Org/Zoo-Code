@@ -252,6 +252,8 @@ export type ContextTruncation = z.infer<typeof contextTruncationSchema>
  */
 export const clineMessageSchema = z.object({
 	messageId: z.string().optional(),
+	/** Identifies one live ask. A resumed task creates a new token. */
+	askToken: z.string().optional(),
 	ts: z.number(),
 	type: z.union([z.literal("ask"), z.literal("say")]),
 	ask: clineAskSchema.optional(),

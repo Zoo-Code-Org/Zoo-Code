@@ -1,4 +1,5 @@
 import { Task } from "../Task"
+import type { ClineMessage } from "@roo-code/types"
 import * as autoApprovalModule from "../../auto-approval"
 import { setAbortLatch } from "../../../test-utils/run-state"
 
@@ -83,7 +84,9 @@ describe("Task.ask forwards the task's own mode to checkAutoApproval", () => {
 		fields["taskModeReady"] = Promise.resolve()
 		const { MessageQueueService } = await import("../../message-queue/MessageQueueService")
 		fields["messageQueueService"] = new MessageQueueService()
-		fields["addToClineMessages"] = vi.fn(async () => {})
+		fields["addToClineMessages"] = vi.fn(async (message: ClineMessage) => {
+			task.clineMessages.push(message)
+		})
 		fields["saveClineMessages"] = vi.fn(async () => {})
 		fields["updateClineMessage"] = vi.fn(async () => {})
 		fields["cancelAutoApprovalTimeout"] = vi.fn(() => {})
@@ -105,5 +108,57 @@ describe("Task.ask forwards the task's own mode to checkAutoApproval", () => {
 
 		task.approveAsk()
 		await askPromise
+	})
+
+	it("accepts one reply for the live ask and rejects missing, duplicate, and older tokens", async () => {
+		const task = await createTask()
+		const first = task.ask("followup", "first", false)
+		await vi.waitFor(() => expect(task.clineMessages.at(-1)?.askToken).toBeTruthy())
+		const firstToken = task.clineMessages.at(-1)?.askToken
+		expect(task.tryHandleWebviewAskResponse(undefined, "yesButtonClicked")).toBe(false)
+		expect(task.tryHandleWebviewAskResponse(firstToken, "yesButtonClicked")).toBe(true)
+		expect(task.tryHandleWebviewAskResponse(firstToken, "yesButtonClicked")).toBe(false)
+		expect((await first).response).toBe("yesButtonClicked")
+
+		const second = task.ask("followup", "second", false)
+		await vi.waitFor(() => expect(task.clineMessages).toHaveLength(2))
+		const secondToken = task.clineMessages.at(-1)?.askToken
+		expect(secondToken).not.toBe(firstToken)
+		expect(task.tryHandleWebviewAskResponse(firstToken, "yesButtonClicked")).toBe(false)
+		expect(task.tryHandleWebviewAskResponse(secondToken, "noButtonClicked")).toBe(true)
+		expect((await second).response).toBe("noButtonClicked")
+	})
+
+	it("rejects a reply after another message supersedes its ask", async () => {
+		const task = await createTask()
+		const pending = task.ask("followup", "first", false)
+		const settled = pending.catch((error: unknown) => error)
+		await vi.waitFor(() => expect(task.clineMessages.at(-1)?.askToken).toBeTruthy())
+		const token = task.clineMessages.at(-1)?.askToken
+		await task.say("text", "another message")
+		expect(task.tryHandleWebviewAskResponse(token, "yesButtonClicked")).toBe(false)
+		await expect(settled).resolves.toMatchObject({ message: expect.stringContaining("superseded") })
+	})
+
+	it("accepts a reply after a non-interactive status row", async () => {
+		const task = await createTask()
+		const pending = task.ask("followup", "first", false)
+		await vi.waitFor(() => expect(task.clineMessages.at(-1)?.askToken).toBeTruthy())
+		const token = task.clineMessages.at(-1)?.askToken
+		await task.say("text", "status", undefined, undefined, undefined, undefined, { isNonInteractive: true })
+		expect(task.tryHandleWebviewAskResponse(token, "yesButtonClicked")).toBe(true)
+		expect((await pending).response).toBe("yesButtonClicked")
+	})
+
+	it("rejects a reply after explicit ask supersession without a new row", async () => {
+		const task = await createTask()
+		const pending = task.ask("followup", "first", false)
+		const settled = pending.catch((error: unknown) => error)
+		await vi.waitFor(() => expect(task.clineMessages.at(-1)?.askToken).toBeTruthy())
+		const token = task.clineMessages.at(-1)?.askToken
+		await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(task.clineMessages.at(-1)?.ts ?? 0))
+		task.supersedePendingAsk()
+		expect(task.tryHandleWebviewAskResponse(token, "yesButtonClicked")).toBe(false)
+		await expect(settled).resolves.toMatchObject({ message: expect.stringContaining("superseded") })
 	})
 })

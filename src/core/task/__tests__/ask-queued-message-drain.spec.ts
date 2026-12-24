@@ -305,6 +305,37 @@ describe("Task.ask queued message drain", () => {
 		expect(task.messageQueueService.claimNextMessage()?.text).toBe("mid-wait message")
 	})
 
+	it.each(["before approval", "while waiting"])(
+		"keeps image upload approval pending with a message queued %s",
+		async (timing) => {
+			const task = await createTask({
+				getState: async () => ({ autoApprovalEnabled: true, alwaysAllowWrite: true }),
+			})
+			if (timing === "before approval") {
+				task.messageQueueService.addMessage("Continue")
+			}
+			const ask = task.ask(
+				"tool",
+				JSON.stringify({ tool: "generateImage", path: "output.png", inputImage: "/fixtures/input.png" }),
+				false,
+				undefined,
+				false,
+				{ disallowQueuedApproval: true },
+			)
+			await vi.waitFor(() => expect(getQueueTaskTestAccess(task).lastMessageTs).toBeDefined())
+			if (timing === "while waiting") {
+				task.messageQueueService.addMessage("Continue")
+			}
+
+			expect(await Promise.race([ask, new Promise((resolve) => setTimeout(() => resolve("pending"), 250))])).toBe(
+				"pending",
+			)
+			task.approveAsk()
+			expect(await ask).toMatchObject({ response: "yesButtonClicked", text: undefined })
+			expect(task.messageQueueService.claimNextMessage()?.text).toBe("Continue")
+		},
+	)
+
 	it("claims lifecycle feedback that arrives while an ask is waiting", async () => {
 		const task = await createTask()
 		const ask = task.ask("tool", JSON.stringify({ tool: "finishTask" }), false)

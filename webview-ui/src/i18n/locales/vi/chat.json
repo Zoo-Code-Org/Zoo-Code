@@ -206,6 +206,7 @@
 		"wantsToGenerateImage": "Zoo muốn tạo một hình ảnh",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo muốn tạo hình ảnh bên ngoài không gian làm việc",
 		"wantsToGenerateImageProtected": "Zoo muốn tạo hình ảnh ở vị trí được bảo vệ",
+		"uploadImageToOpenRouter": "Gửi hình ảnh đầu vào này đến OpenRouter (openrouter.ai):",
 		"didGenerateImage": "Zoo đã tạo một hình ảnh"
 	},
 	"directoryOperations": {
@@ -500,6 +501,11 @@
 		"userEdits": "Các chỉnh sửa của người dùng",
 		"consoleLogs": "Nhật ký bảng điều khiển",
 		"openFileAriaLabel": "Mở tệp: {{path}}"
+	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
 	},
 	"diffView": {
 		"hiddenLines_other": "{{count}} dòng bị ẩn"

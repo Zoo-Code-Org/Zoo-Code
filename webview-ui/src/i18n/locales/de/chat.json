@@ -207,6 +207,7 @@
 		"wantsToGenerateImage": "Zoo möchte ein Bild generieren",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo möchte ein Bild außerhalb des Arbeitsbereichs generieren",
 		"wantsToGenerateImageProtected": "Zoo möchte ein Bild an einem geschützten Ort generieren",
+		"uploadImageToOpenRouter": "Dieses Eingabebild an OpenRouter (openrouter.ai) senden:",
 		"didGenerateImage": "Zoo hat ein Bild generiert"
 	},
 	"directoryOperations": {
@@ -504,6 +505,11 @@
 		"userEdits": "Benutzeränderungen",
 		"consoleLogs": "Konsolenprotokolle",
 		"openFileAriaLabel": "Datei öffnen: {{path}}"
+	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
 	},
 	"diffView": {
 		"hiddenLines_one": "{{count}} ausgeblendete Zeile",

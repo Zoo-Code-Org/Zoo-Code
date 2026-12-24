@@ -246,6 +246,7 @@
 		"wantsToGenerateImage": "Zoo 想要產生圖片",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo 想要在工作區外產生圖片",
 		"wantsToGenerateImageProtected": "Zoo 想要在受保護位置產生圖片",
+		"uploadImageToOpenRouter": "將此輸入圖片傳送至 OpenRouter (openrouter.ai)：",
 		"didGenerateImage": "Zoo 已產生圖片",
 		"wantsToInsertWithLineNumber": "Zoo 想要在此檔案第 {{lineNumber}} 行插入內容",
 		"wantsToInsertAtEnd": "Zoo 想要在此檔案尾端新增內容"
@@ -490,6 +491,11 @@
 		"userEdits": "使用者編輯",
 		"consoleLogs": "主控台記錄",
 		"openFileAriaLabel": "開啟檔案：{{path}}"
+	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
 	},
 	"diffView": {
 		"hiddenLines_other": "已隱藏 {{count}} 行"

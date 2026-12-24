@@ -48,6 +48,8 @@ export type AutoApprovalContext = {
 	 * if they are invalid or do not cover every named file.
 	 */
 	fileTargets?: readonly ApprovalFileTarget[]
+	/** Keep queued chat messages from serving as approval for an external file upload. */
+	disallowQueuedApproval?: boolean
 }
 
 export type AskApproval = (
