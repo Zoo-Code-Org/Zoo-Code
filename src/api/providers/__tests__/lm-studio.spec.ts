@@ -146,13 +146,21 @@ describe("LmStudioHandler abort wiring", () => {
 			{ status: 500, message: "Model not found", code: "model_not_found", type: undefined, targeted: false },
 			{ status: 401, message: "Unauthorized", code: undefined, type: undefined, targeted: false },
 			{ status: 400, message: "Context length exceeded", code: undefined, type: undefined, targeted: false },
+			{
+				status: 400,
+				message: "Model response format is not available",
+				code: undefined,
+				type: undefined,
+				targeted: false,
+			},
 			{ status: 404, message: "Endpoint not found", code: undefined, type: undefined, targeted: false },
 		])(
 			"handles $status $message without rewriting the saved selection",
 			async ({ status, message, code, type, targeted }) => {
 				const handler = new LmStudioHandler(options)
 				vitest.spyOn(handler, "countTokens").mockResolvedValue(1)
-				lastCreate().mockRejectedValue(Object.assign(new Error(message), { status, error: { code, type } }))
+				const original = Object.assign(new Error(message), { status, error: { code, type } })
+				lastCreate().mockRejectedValue(original)
 				const request =
 					mode === "stream"
 						? collectStream(handler.createMessage("system", []))
@@ -160,6 +168,7 @@ describe("LmStudioHandler abort wiring", () => {
 				await expect(request).rejects.toThrow(
 					targeted ? "Reselect a model" : "Please check the LM Studio developer logs",
 				)
+				if (targeted) await expect(request).rejects.toHaveProperty("cause", original)
 				expect(options.lmStudioModelId).toBe("llama2")
 			},
 		)
@@ -167,10 +176,12 @@ describe("LmStudioHandler abort wiring", () => {
 		it("tells the user to load a model when the server has none loaded", async () => {
 			const handler = new LmStudioHandler(options)
 			vitest.spyOn(handler, "countTokens").mockResolvedValue(1)
-			lastCreate().mockRejectedValue(Object.assign(new Error("No models loaded"), { status: 400 }))
+			const original = Object.assign(new Error("No models loaded"), { status: 400 })
+			lastCreate().mockRejectedValue(original)
 			const request =
 				mode === "stream" ? collectStream(handler.createMessage("system", [])) : handler.completePrompt("hello")
 			await expect(request).rejects.toThrow("Load a model in LM Studio")
+			await expect(request).rejects.toHaveProperty("cause", original)
 			expect(options.lmStudioModelId).toBe("llama2")
 		})
 

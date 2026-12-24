@@ -26,6 +26,7 @@ vi.mock("../../../services/zoo-code-auth", () => ({
 	getCachedZooCodeToken: vi.fn().mockReturnValue(""),
 }))
 vi.mock("../../../api/providers/fetchers/lmstudio", () => ({
+	getLMStudioModelAliases: vi.fn().mockReturnValue({}),
 	getLMStudioModels: vi.fn(),
 }))
 
@@ -115,7 +116,7 @@ import { registerCopilotModelBroadcast } from "../../../services/language-models
 import type { ClineProvider } from "../ClineProvider"
 import { experimentDefault } from "../../../shared/experiments"
 import { flushModels, getModels } from "../../../api/providers/fetchers/modelCache"
-import { getLMStudioModels } from "../../../api/providers/fetchers/lmstudio"
+import { getLMStudioModels, getLMStudioModelAliases } from "../../../api/providers/fetchers/lmstudio"
 import { getCommands } from "../../../services/command/commands"
 import { ensureDcgInstalled } from "../../../services/destructive-command-guard"
 import {
@@ -940,6 +941,8 @@ describe("webviewMessageHandler - requestLmStudioModels", () => {
 		}
 
 		mockGetModels.mockResolvedValue(mockModels)
+		const aliases = { instance: { ...mockModels["model-1"], supportsImages: true, contextWindow: 1024 } }
+		vi.mocked(getLMStudioModelAliases).mockReturnValueOnce(aliases)
 
 		await webviewMessageHandler(mockClineProvider, {
 			type: "requestLmStudioModels",
@@ -956,6 +959,8 @@ describe("webviewMessageHandler - requestLmStudioModels", () => {
 		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledWith({
 			type: "lmStudioModels",
 			lmStudioModels: mockModels,
+			lmStudioModelAliases: aliases,
+			lmStudioModelsPreview: false,
 		})
 	})
 
@@ -980,7 +985,10 @@ describe("webviewMessageHandler - requestLmStudioModels", () => {
 			values: { baseUrl: "http://127.0.0.1:4321" },
 		})
 
-		expect(mockGetLMStudioModels).toHaveBeenCalledWith("http://127.0.0.1:4321", { commit: false })
+		expect(mockGetLMStudioModels).toHaveBeenCalledWith("http://127.0.0.1:4321", {
+			commit: false,
+			onAliases: expect.any(Function),
+		})
 		expect(mockGetModels).not.toHaveBeenCalled()
 	})
 
@@ -992,7 +1000,7 @@ describe("webviewMessageHandler - requestLmStudioModels", () => {
 			values: { baseUrl: "" },
 		})
 
-		expect(mockGetLMStudioModels).toHaveBeenCalledWith("", { commit: false })
+		expect(mockGetLMStudioModels).toHaveBeenCalledWith("", { commit: false, onAliases: expect.any(Function) })
 		expect(mockGetModels).not.toHaveBeenCalled()
 	})
 })

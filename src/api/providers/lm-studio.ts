@@ -25,7 +25,12 @@ import type {
 	ModelCacheScope,
 } from "../index"
 import { getModels, getModelsFromCache } from "./fetchers/modelCache"
-import { getLMStudioModels, getLMStudioModelAlias } from "./fetchers/lmstudio"
+import {
+	getLMStudioModels,
+	getLMStudioModelAlias,
+	LmStudioModelSelectionError,
+	LM_STUDIO_RESELECT_MODEL,
+} from "./fetchers/lmstudio"
 import { normalizeLMStudioBaseUrl } from "./utils/lmstudio"
 import {
 	mergeAbortSignalAndTimeout,
@@ -39,8 +44,6 @@ import {
 } from "./utils/abort-signal"
 import { handleOpenAIError } from "./utils/error-handler"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
-
-class LmStudioModelSelectionError extends Error {}
 
 export class LmStudioHandler extends BaseProvider implements SingleCompletionHandler {
 	protected options: ApiHandlerOptions
@@ -320,16 +323,17 @@ export class LmStudioHandler extends BaseProvider implements SingleCompletionHan
 		if (/no models? loaded/i.test(message)) {
 			throw new LmStudioModelSelectionError(
 				"LM Studio has no model loaded. Load a model in LM Studio, or turn on just-in-time loading.",
+				{ cause: error },
 			)
 		}
 		if (
 			code === "model_not_found" ||
 			type === "model_not_found" ||
-			/model.*(?:not found|does not exist|not available)|no models? found/i.test(message)
-		) {
-			throw new LmStudioModelSelectionError(
-				"LM Studio could not find the selected model. Reselect a model in the LM Studio provider settings. Your saved model ID has not been changed.",
+			/\bmodel(?: (?:["'`][^"'`]+["'`]|[\w./:@-]+))? (?:was |is )?(?:not found|does not exist|not available)\b|\bno models? found\b/i.test(
+				message,
 			)
+		) {
+			throw new LmStudioModelSelectionError(LM_STUDIO_RESELECT_MODEL, { cause: error })
 		}
 	}
 

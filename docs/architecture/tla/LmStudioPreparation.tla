@@ -6,47 +6,59 @@
 \* Failure: a post-load refresh joins a pre-load flight and returns stale context.
 \* Failure: a failed preview clears metadata, or cleanup clears another operation's controller.
 \* Expect: Code holds. JoinOld, PreviewClear, NoAbort and ClearReplacement must fail.
-\* Review: PR 2170 summary supplied in chat. 0 covered, 3 added, 8 gap.
-\* Added: S1, M1 and M2. One invariant covers both parts of controller cleanup.
-\* Gaps: H1 needs file-path data absent from REST. P1 needs discovery before and after a load.
-\* Gaps: P2/P3 use LmStudioRetry. O1/O2 log levels, O3 warning frequency and DOC1 prose use tests or review.
+\* PR #2170, findings 5 and 6: added the cancellation boundary and the history restore guard.
+\* Finding 16 is covered by OwnedCleanup. Finding 19 corrects this header.
+\* Failure: startup runs after cancellation, or history restore repeats the cancelled load.
+\* Expect: UnfixedStart schedules a cancelled task. UnfixedRestore repeats a load.
+\* Round counts: 1 covered (16), 2 added (5, 6), and 4 gaps (19–22).
+\* Finding 19 is a header correction. Finding 20 needs the shared delegation model.
+\* Findings 21 and 22 concern the progress control and error notification.
+\* Result: Code holds in 80 states. All six variants violate an invariant.
 \* Not modeled: shared-flight cancellation and refresh tickets. LmStudioLoad models those rules.
 \* The old request's result is an oracle. Both loaded and stale context are valid responses.
 \* Replay tests: modelCache.spec.ts, lmstudio.test.ts and ClineProvider.spec.ts.
-\* Result: Code holds in 16 states. All four sabotage configs fail their target invariants.
-\* Replay: all four mutations fail the focused runtime tests. No new failure or false alarm was found.
-\* Cost: each TLC run takes less than 1 second. Agent work takes about 10 minutes.
+\* Replay: ClineProvider.spec.ts cancels a held POST for new and saved tasks.
+\* Cost: this model and its variants take under 10 seconds to check.
 \* Simplification: one phase orders the boundaries. Input oracles replace HTTP and task setup.
 EXTENDS Naturals
 CONSTANT Mode
-VARIABLES phase, oldVersion, returned, metadata, replaced, slot, aborted
-vars == <<phase, oldVersion, returned, metadata, replaced, slot, aborted>>
+VARIABLES phase, oldVersion, returned, metadata, replaced, slot, aborted, cancelled, history, started, loadedAgain
+vars == <<phase, oldVersion, returned, metadata, replaced, slot, aborted, cancelled, history, started, loadedAgain>>
 
 Init == /\ phase = "load" /\ oldVersion \in {0, 1}
         /\ returned = 0 /\ metadata = TRUE /\ replaced \in BOOLEAN
         /\ slot = IF replaced THEN "replacement" ELSE "owned"
         /\ aborted = FALSE
+        /\ cancelled \in BOOLEAN /\ history \in BOOLEAN
+        /\ started = FALSE /\ loadedAgain = FALSE
 
 \* The server load has finished. A new request sees version 1.
 Refresh == /\ phase = "load"
            /\ returned' = IF Mode = "JoinOld" THEN oldVersion ELSE 1
            /\ phase' = "preview"
-           /\ UNCHANGED <<oldVersion, metadata, replaced, slot, aborted>>
+           /\ UNCHANGED <<oldVersion, metadata, replaced, slot, aborted, cancelled, history, started, loadedAgain>>
 
 \* A failed settings preview cannot change committed runtime metadata.
 Preview == /\ phase = "preview"
            /\ metadata' = (Mode # "PreviewClear")
            /\ phase' = "cleanup"
-           /\ UNCHANGED <<oldVersion, returned, replaced, slot, aborted>>
+           /\ UNCHANGED <<oldVersion, returned, replaced, slot, aborted, cancelled, history, started, loadedAgain>>
 
 Cleanup == /\ phase = "cleanup"
            /\ aborted' = (Mode # "NoAbort")
            /\ slot' = IF replaced /\ Mode # "ClearReplacement" THEN "replacement" ELSE "empty"
+           /\ phase' = "startup"
+           /\ UNCHANGED <<oldVersion, returned, metadata, replaced, cancelled, history, started, loadedAgain>>
+Startup == /\ phase = "startup"
+           /\ started' = (~cancelled \/ Mode = "UnfixedStart")
+           /\ loadedAgain' = (cancelled /\ history /\ Mode = "UnfixedRestore")
            /\ phase' = "done"
-           /\ UNCHANGED <<oldVersion, returned, metadata, replaced>>
-Next == Refresh \/ Preview \/ Cleanup
+           /\ UNCHANGED <<oldVersion, returned, metadata, replaced, slot, aborted, cancelled, history>>
+Next == Refresh \/ Preview \/ Cleanup \/ Startup
 Spec == Init /\ [][Next]_vars
 PostLoadFresh == phase # "load" => returned = 1
 PreviewPreserves == metadata
-OwnedCleanup == phase = "done" => aborted /\ slot = (IF replaced THEN "replacement" ELSE "empty")
+OwnedCleanup == phase \in {"startup", "done"} => aborted /\ slot = (IF replaced THEN "replacement" ELSE "empty")
+CancelledPreparation == phase = "done" /\ cancelled => ~started
+CancelRestoreSkipsLoad == phase = "done" /\ cancelled /\ history => ~loadedAgain
 ====

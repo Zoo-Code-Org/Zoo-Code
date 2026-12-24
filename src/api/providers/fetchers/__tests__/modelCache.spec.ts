@@ -1851,3 +1851,27 @@ it.each([false, true])("fresh flush follows an older flight (failure=%s)", async
 	await Promise.all([first, flush])
 	expect(fetch).toHaveBeenCalledTimes(2)
 })
+
+it("aborts the fresh fetch when the flush caller cancels", async () => {
+	const { flushModels } = await import("../modelCache")
+	const controller = new AbortController()
+	let fetchSignal: AbortSignal | undefined
+	const fetch = vi.fn((_options: GetModelsOptions, signal?: AbortSignal) => {
+		fetchSignal = signal
+		return new Promise<ModelRecord>((_resolve, reject) => {
+			signal?.addEventListener("abort", () => reject(signal.reason), { once: true })
+		})
+	})
+	const handler = makeHandler(LITELLM_SCOPE, fetch)
+	const options = {
+		provider: providerIdentifiers.litellm,
+		baseUrl: "http://cancel-fresh-flush:4000",
+		signal: controller.signal,
+	}
+	const flush = flushModels(options, handler, true, true)
+	const outcome = expect(flush).rejects.toMatchObject({ name: "AbortError" })
+	expect(fetchSignal?.aborted).toBe(false)
+	controller.abort()
+	await outcome
+	expect(fetchSignal?.aborted).toBe(true)
+})

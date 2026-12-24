@@ -1,6 +1,14 @@
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Uri } from "vscode"
 import axios, { AxiosError, type GenericAbortSignal } from "axios"
 
 import { lMStudioDefaultModelInfo, providerIdentifiers } from "@roo-code/types"
+import { TelemetryService } from "@roo-code/telemetry"
+
+import { ContextProxy } from "../../../../core/config/ContextProxy"
+import { makeExtensionContext } from "../../../../test-utils/vscode"
 
 import {
 	forceFullModelDetailsLoad,
@@ -145,14 +153,14 @@ describe("LM Studio HTTP discovery", () => {
 		expect(get).toHaveBeenCalledOnce()
 	})
 
-	it("expires loaded details and aliases after a failed refresh", async () => {
+	it("expires loaded flags and preserves aliases after a failed refresh", async () => {
 		get.mockResolvedValueOnce(nativeResponse()).mockRejectedValueOnce(new Error("server offline"))
 		await getLMStudioModels(baseUrl)
 		expect(hasLoadedFullDetails(modelKey, baseUrl)).toBe(true)
 		expect(getLMStudioModelAlias("smollm2-135m-instruct", baseUrl)).toBeDefined()
 		await getLMStudioModels(baseUrl)
 		expect(hasLoadedFullDetails(modelKey, baseUrl)).toBe(false)
-		expect(getLMStudioModelAlias("smollm2-135m-instruct", baseUrl)).toBeUndefined()
+		expect(getLMStudioModelAlias("smollm2-135m-instruct", baseUrl)).toBeDefined()
 	})
 
 	it.each(["__proto__", "constructor"])("preserves catalog keys and aliases named %s", async (id) => {
@@ -203,7 +211,13 @@ describe("LM Studio HTTP discovery", () => {
 		get.mockRejectedValueOnce(httpError(status)).mockResolvedValueOnce({
 			data: {
 				data: [
-					{ id: "vision", type: "vlm", max_context_length: 8192, state: "loaded" },
+					{
+						id: "vision",
+						type: "vlm",
+						loaded_context_length: 2048,
+						max_context_length: 8192,
+						state: "loaded",
+					},
 					{ id: "text", type: "llm", max_context_length: 4096 },
 					{ id: "embedding", type: "embeddings", max_context_length: 2048 },
 				],
@@ -211,7 +225,7 @@ describe("LM Studio HTTP discovery", () => {
 		})
 		const models = await getLMStudioModels(baseUrl)
 		expect(Object.keys(models)).toEqual(["vision", "text"])
-		expect(models.vision).toMatchObject({ supportsImages: true, contextWindow: 8192 })
+		expect(models.vision).toMatchObject({ supportsImages: true, contextWindow: 2048, maxTokens: 2048 })
 		expect(models.text).toMatchObject({ supportsImages: false, contextWindow: 4096 })
 		expect(hasLoadedFullDetails("vision", baseUrl)).toBe(false)
 		expect(get.mock.calls.map(([url]) => url)).toEqual([`${baseUrl}/api/v1/models`, `${baseUrl}/api/v0/models`])
@@ -226,7 +240,7 @@ describe("LM Studio HTTP discovery", () => {
 		expect(Object.keys(models)).toEqual([modelKey])
 		expect(get).toHaveBeenCalledOnce()
 		expect(console.warn).toHaveBeenCalledExactlyOnceWith(
-			`LM Studio at ${baseUrl} dropped 1 invalid catalog entries`,
+			`LM Studio at ${baseUrl} dropped 1 invalid catalog entries (invalid fields: loaded_instances)`,
 		)
 	})
 
@@ -399,13 +413,14 @@ describe("LM Studio explicit loading", () => {
 				if (phase === "discovery") get.mockImplementationOnce(hang)
 				else post.mockImplementationOnce((url, _body, config) => hang(url, config))
 				const pending = forceFullModelDetailsLoad(baseUrl, modelKey, handler)
+				const outcome = phase === "load" ? expect(pending).rejects.toThrow("model load timed out") : pending
 				await vi.waitFor(() => expect(requestSignal).toBeInstanceOf(AbortSignal))
 				expect(timeout).toHaveBeenLastCalledWith(
 					phase === "discovery" ? MODEL_CATALOG_FETCH_TIMEOUT_MS : LM_STUDIO_MODEL_LOAD_TIMEOUT_MS,
 				)
 				deadline.abort(new DOMException("deadline", "TimeoutError"))
 				expect(requestSignal?.aborted).toBe(true)
-				await pending
+				await outcome
 				expect(console.error).toHaveBeenCalledWith(
 					expect.any(String),
 					`LM Studio model ${phase === "load" ? "load" : "discovery"} timed out`,
@@ -523,17 +538,49 @@ describe("LM Studio explicit loading", () => {
 		)
 	})
 
-	it("records loaded details from the refreshed catalog rather than an optimistic load flag", async () => {
-		get.mockResolvedValueOnce(nativeResponse([])).mockResolvedValueOnce(nativeResponse())
-		post.mockResolvedValue({ data: {} })
-		let loadedBeforeRefresh: boolean | undefined
-		mockFlushModels.mockImplementationOnce(async () => {
-			loadedBeforeRefresh = hasLoadedFullDetails(modelKey, baseUrl)
-			await getLMStudioModels(baseUrl)
+	it("retries immediately when the real post-load cache refresh falls back to cached data", async ({
+		onTestFinished,
+	}) => {
+		const storage = await mkdtemp(join(tmpdir(), "lmstudio-retry-"))
+		const context = new ContextProxy(makeExtensionContext({ globalStorageUri: Uri.file(storage) }))
+		const contextSpy = vi.spyOn(ContextProxy, "instance", "get").mockReturnValue(context)
+		if (!TelemetryService.hasInstance()) TelemetryService.createInstance([])
+		onTestFinished(async () => {
+			contextSpy.mockRestore()
+			await rm(storage, { recursive: true, force: true })
 		})
-		await forceFullModelDetailsLoad(baseUrl, modelKey, handler)
-		expect(loadedBeforeRefresh).toBe(false)
-		expect(hasLoadedFullDetails(modelKey, baseUrl)).toBe(true)
+		const { flushModels, getModelsFromCache } =
+			await vi.importActual<typeof import("../modelCache")>("../modelCache")
+		const options = { provider: providerIdentifiers.lmstudio, baseUrl: "http://retry-refresh:1234" } as const
+		const refreshHandler = {
+			...handler,
+			fetchModels: (_options: typeof options, signal?: AbortSignal) =>
+				getLMStudioModels(options.baseUrl, { signal }),
+		}
+		get.mockResolvedValueOnce(nativeResponse([]))
+		await flushModels(options, refreshHandler, true)
+		const oldCatalog = getModelsFromCache(options, refreshHandler)
+		expect(oldCatalog?.[modelKey]).toBeDefined()
+		mockFlushModels.mockImplementation(flushModels)
+		get.mockResolvedValueOnce(nativeResponse([]))
+			.mockRejectedValueOnce(new Error("refresh failed"))
+			.mockResolvedValueOnce(nativeResponse())
+			.mockResolvedValueOnce(nativeResponse())
+		post.mockResolvedValue({ data: {} })
+
+		await forceFullModelDetailsLoad(options.baseUrl, modelKey, refreshHandler)
+		expect(getModelsFromCache(options, refreshHandler)).toEqual(oldCatalog)
+		expect(hasLoadedFullDetails(modelKey, options.baseUrl)).toBe(false)
+		await forceFullModelDetailsLoad(options.baseUrl, modelKey, refreshHandler)
+
+		expect(post).toHaveBeenCalledOnce()
+		expect(get).toHaveBeenCalledTimes(5)
+		expect(getModelsFromCache(options, refreshHandler)?.[modelKey]).toMatchObject({
+			contextWindow: 1024,
+			maxTokens: 1024,
+			supportsImages: false,
+		})
+		expect(hasLoadedFullDetails(modelKey, options.baseUrl)).toBe(true)
 	})
 
 	it("does not combine loads for different servers", async () => {
@@ -550,9 +597,13 @@ describe("LM Studio explicit loading", () => {
 	it.each(["load", "refresh"])("permits a retry after a failed %s", async (failure) => {
 		get.mockResolvedValue(nativeResponse([]))
 		post.mockResolvedValue({ data: {} })
-		if (failure === "load") post.mockRejectedValueOnce(new Error("load failed"))
-		else mockFlushModels.mockRejectedValueOnce(new Error("refresh failed"))
-		await forceFullModelDetailsLoad(baseUrl, modelKey, handler)
+		if (failure === "load") {
+			post.mockRejectedValueOnce(new Error("load failed"))
+			await expect(forceFullModelDetailsLoad(baseUrl, modelKey, handler)).rejects.toThrow("could not load")
+		} else {
+			mockFlushModels.mockRejectedValueOnce(new Error("refresh failed"))
+			await forceFullModelDetailsLoad(baseUrl, modelKey, handler)
+		}
 		await forceFullModelDetailsLoad(baseUrl, modelKey, handler)
 		expect(post).toHaveBeenCalledTimes(2)
 		expect(mockFlushModels).toHaveBeenCalledTimes(failure === "load" ? 1 : 2)
@@ -560,7 +611,7 @@ describe("LM Studio explicit loading", () => {
 
 	it.each(["legacy/path/model.gguf", "unrelated-model"])("does not guess a key for %s", async (savedId) => {
 		get.mockResolvedValueOnce(nativeResponse([]))
-		await forceFullModelDetailsLoad(baseUrl, savedId, handler)
+		await expect(forceFullModelDetailsLoad(baseUrl, savedId, handler)).rejects.toThrow("Reselect a model")
 		expect(post).not.toHaveBeenCalled()
 		expect(mockFlushModels).not.toHaveBeenCalled()
 	})
@@ -575,15 +626,62 @@ describe("LM Studio explicit loading", () => {
 })
 
 describe("LM Studio review regressions", () => {
-	it("warns once per URL when discovery falls back and includes the reason", async () => {
+	it("logs the model and HTTP failure with a redacted server origin", async () => {
+		vi.mocked(console.error).mockClear()
+		const url = "http://user:secret@redacted-load:1234/private"
+		get.mockResolvedValueOnce(nativeResponse([]))
+		const failure = httpError(503)
+		post.mockRejectedValueOnce(failure)
+		await expect(forceFullModelDetailsLoad(url, modelKey, handler)).rejects.toHaveProperty("cause", failure)
+
+		expect(console.error).toHaveBeenCalledExactlyOnceWith(
+			`Error loading or refreshing LMStudio models at http://redacted-load:1234 (model "${modelKey}"):`,
+			"HTTP error (status=503, code=none)",
+		)
+	})
+
+	it.each(["load", "refresh"])("does not delay retry when cancelled after %s", async (stage) => {
+		const controller = new AbortController()
+		get.mockResolvedValue(nativeResponse([]))
+		post.mockResolvedValue({ data: {} })
+		if (stage === "load") {
+			post.mockImplementationOnce(async () => {
+				controller.abort()
+				return { data: {} }
+			})
+		} else {
+			mockFlushModels.mockImplementationOnce(async () => controller.abort())
+		}
+
+		await forceFullModelDetailsLoad(baseUrl, modelKey, handler, controller.signal)
+		expect(mockFlushModels).toHaveBeenCalledTimes(stage === "load" ? 0 : 1)
+		await forceFullModelDetailsLoad(baseUrl, modelKey, handler)
+		expect(post).toHaveBeenCalledTimes(2)
+	})
+
+	it("keeps a completed preparation delay scoped to its server", async () => {
+		get.mockResolvedValue(nativeResponse([]))
+		post.mockResolvedValue({ data: {} })
+		await forceFullModelDetailsLoad(baseUrl, modelKey, handler)
+		await forceFullModelDetailsLoad(baseUrl, modelKey, handler)
+		await forceFullModelDetailsLoad("http://retry-other:1234", modelKey, handler)
+		expect(post).toHaveBeenCalledTimes(2)
+	})
+
+	it("warns once per fallback route and includes the reason", async () => {
 		vi.mocked(console.warn).mockClear()
 		const url = "http://fallback-warning:1234"
 		for (let attempt = 0; attempt < 2; attempt++) {
-			get.mockRejectedValueOnce(httpError(404)).mockResolvedValueOnce({ data: { data: [] } })
+			get.mockRejectedValueOnce(httpError(404))
+				.mockRejectedValueOnce(httpError(405))
+				.mockResolvedValueOnce({ data: { data: [] } })
 			await getLMStudioModels(url)
 		}
-		expect(console.warn).toHaveBeenCalledTimes(1)
-		expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("HTTP 404"))
+		expect(console.warn).toHaveBeenCalledTimes(2)
+		expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("/api/v0/models: HTTP 404"))
+		expect(console.warn).toHaveBeenCalledWith(
+			expect.stringContaining("without vision or context metadata: HTTP 405"),
+		)
 	})
 
 	it("keeps preview metadata out of runtime state", async () => {
@@ -621,12 +719,17 @@ describe("LM Studio review regressions", () => {
 					: { data: { models: [{ ...nativeModel(), loaded_instances: [{ id: modelKey, config: {} }] }] } },
 			)
 			if (result === "failure") get.mockRejectedValueOnce(new Error("discovery failed"))
-			await forceFullModelDetailsLoad(baseUrl, modelKey, handler)
+			const prepare = async () => {
+				const attempt = forceFullModelDetailsLoad(baseUrl, modelKey, handler)
+				if (result === "missing") await expect(attempt).rejects.toThrow("Reselect a model")
+				else await attempt
+			}
+			await prepare()
 			now.mockReturnValue(100_000 + elapsed)
-			await forceFullModelDetailsLoad(baseUrl, modelKey, handler)
+			await prepare()
 			expect(get).toHaveBeenCalledTimes(requests)
 			await getLMStudioModels(baseUrl)
-			await forceFullModelDetailsLoad(baseUrl, modelKey, handler)
+			await prepare()
 			expect(get).toHaveBeenCalledTimes(requests + 2)
 		} finally {
 			now.mockRestore()
@@ -695,7 +798,7 @@ describe("LM Studio review regressions", () => {
 			})
 			await getLMStudioModels(baseUrl, { signal: deadline.signal })
 			expect(hasLoadedFullDetails(modelKey, baseUrl)).toBe(false)
-			expect(getLMStudioModelAlias("smollm2-135m-instruct", baseUrl)).toBeUndefined()
+			expect(getLMStudioModelAlias("smollm2-135m-instruct", baseUrl)).toBeDefined()
 			expect(console.error).toHaveBeenCalledWith(expect.any(String), "LM Studio model discovery timed out")
 		} finally {
 			timeout.mockRestore()

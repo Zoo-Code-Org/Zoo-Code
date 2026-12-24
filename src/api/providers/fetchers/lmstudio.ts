@@ -31,6 +31,7 @@ const legacyListSchema = z.object({
 		z.object({
 			id: z.string(),
 			type: z.string(),
+			loaded_context_length: contextLengthSchema.nullish().catch(undefined),
 			max_context_length: contextLengthSchema.nullish(),
 		}),
 	),
@@ -44,7 +45,12 @@ type Instance = z.infer<typeof instanceSchema>
 export const LM_STUDIO_MODEL_LOAD_TIMEOUT_MS = 10 * 60_000
 const modelsWithLoadedDetails = new Map<string, Set<string>>()
 const warnedFallbacks = new Set<string>()
-const preparationAttempts = new Map<string, number>()
+const warnedInvalidEntries = new Set<string>()
+const preparationAttempts = new Map<string, { time: number; missing: boolean }>()
+export class LmStudioModelSelectionError extends Error {}
+class LmStudioModelLoadError extends Error {}
+export const LM_STUDIO_RESELECT_MODEL =
+	"LM Studio could not find the selected model. Reselect a model in the LM Studio provider settings."
 const PREPARATION_RETRY_MS = 30_000
 const serverVersions = new Map<string, "v1" | "v0" | "openai">()
 type PendingLoad = { promise: Promise<void>; controller: AbortController; waiters: number }
@@ -59,6 +65,9 @@ const settleRefresh = (baseUrl: string, ticket: number): boolean =>
 
 export const getLMStudioModelAlias = (modelId: string, baseUrl?: string): ModelInfo | undefined =>
 	instanceAliases.get(normalizeLMStudioBaseUrl(baseUrl))?.get(modelId)
+
+export const getLMStudioModelAliases = (baseUrl?: string): Record<string, ModelInfo> =>
+	Object.fromEntries(instanceAliases.get(normalizeLMStudioBaseUrl(baseUrl)) ?? [])
 
 export const hasLoadedFullDetails = (modelId: string, baseUrl?: string): boolean =>
 	modelsWithLoadedDetails.get(normalizeLMStudioBaseUrl(baseUrl))?.has(modelId) ?? false
@@ -92,13 +101,20 @@ const endpoint = <T>(
 // Tried in order (LmStudioDiscovery.tla, endpoints 1 to 3).
 const discoveryEndpoints = [
 	endpoint("/api/v1/models", nativeListSchema, ({ models: entries }, baseUrl) => {
-		const models = entries.flatMap((entry) => {
+		const models: NativeModel[] = []
+		const invalidFields = new Set<string>()
+		for (const entry of entries) {
 			const parsed = nativeModelSchema.safeParse(entry)
-			return parsed.success ? [parsed.data] : []
-		})
+			if (parsed.success) models.push(parsed.data)
+			else invalidFields.add(String(parsed.error.issues[0]?.path[0] ?? "entry"))
+		}
 		const dropped = entries.length - models.length
-		if (dropped)
-			console.warn(`LM Studio at ${getLoggableOrigin(baseUrl)} dropped ${dropped} invalid catalog entries`)
+		if (dropped && !warnedInvalidEntries.has(baseUrl)) {
+			warnedInvalidEntries.add(baseUrl)
+			console.warn(
+				`LM Studio at ${getLoggableOrigin(baseUrl)} dropped ${dropped} invalid catalog entries (invalid fields: ${[...invalidFields].join(", ")})`,
+			)
+		}
 		return { version: "v1", models }
 	}),
 	endpoint(
@@ -121,8 +137,9 @@ async function discoverModels(baseUrl: string, externalSignal?: AbortSignal): Pr
 	let fallbackReason = "unsupported route"
 	for (const [index, { path, fallbackNote, parse }] of discoveryEndpoints.entries()) {
 		const last = index === discoveryEndpoints.length - 1
-		if (fallbackNote && !warnedFallbacks.has(baseUrl)) {
-			warnedFallbacks.add(baseUrl)
+		const warningKey = JSON.stringify([baseUrl, path])
+		if (fallbackNote && !warnedFallbacks.has(warningKey)) {
+			warnedFallbacks.add(warningKey)
 			console.warn(`LM Studio at ${getLoggableOrigin(baseUrl)} ${fallbackNote}: ${fallbackReason}`)
 		}
 		try {
@@ -152,7 +169,7 @@ async function discoverModels(baseUrl: string, externalSignal?: AbortSignal): Pr
 const selectInstance = (model: NativeModel, savedId: string): Instance | undefined =>
 	model.loaded_instances.find(({ id }) => id === savedId) ?? model.loaded_instances[0]
 
-export const parseLMStudioModel = (model: NativeModel, savedId = model.key): ModelInfo => {
+const parseLMStudioModel = (model: NativeModel, savedId = model.key): ModelInfo => {
 	const contextLength = selectInstance(model, savedId)?.config.context_length ?? model.max_context_length
 	return {
 		...lMStudioDefaultModelInfo,
@@ -162,12 +179,13 @@ export const parseLMStudioModel = (model: NativeModel, savedId = model.key): Mod
 	}
 }
 
-function logModelError(action: string, error: unknown, baseUrl: string) {
+function logModelError(action: string, error: unknown, baseUrl: string, modelKey?: string) {
+	const model = modelKey === undefined ? "" : ` (model ${JSON.stringify(modelKey.slice(0, 200))})`
 	if (axios.isAxiosError(error) && error.code === "ECONNREFUSED") {
 		console.warn(`Error connecting to LMStudio at ${getLoggableOrigin(baseUrl)}`)
 	} else {
 		console.error(
-			`Error ${action} LMStudio models at ${getLoggableOrigin(baseUrl)}:`,
+			`Error ${action} LMStudio models at ${getLoggableOrigin(baseUrl)}${model}:`,
 			axios.isAxiosError(error)
 				? `${error.message} (status=${error.response?.status ?? "none"}, code=${error.code ?? "none"})`
 				: error instanceof Error
@@ -193,7 +211,11 @@ export const forceFullModelDetailsLoad = async (
 		// only resolve by its catalog key; instance aliases already imply a load.
 		const loadKey = JSON.stringify([baseUrl, modelId])
 		let pending = pendingLoads.get(loadKey)
-		if (!pending && Date.now() - (preparationAttempts.get(loadKey) ?? -Infinity) < PREPARATION_RETRY_MS) return
+		const attempt = preparationAttempts.get(loadKey)
+		if (!pending && attempt && Date.now() - attempt.time < PREPARATION_RETRY_MS) {
+			if (attempt.missing) throw new LmStudioModelSelectionError(LM_STUDIO_RESELECT_MODEL)
+			return
+		}
 		if (!pending) {
 			const controller = new AbortController()
 			const loadSignal = controller.signal
@@ -207,10 +229,9 @@ export const forceFullModelDetailsLoad = async (
 				const model =
 					llms.find(({ key }) => key === modelId) ??
 					llms.find(({ loaded_instances }) => loaded_instances.some(({ id }) => id === modelId))
-				// Preserve unmatched SDK paths for chat rather than guessing a key.
 				if (!model) {
-					preparationAttempts.set(loadKey, Date.now())
-					return
+					preparationAttempts.set(loadKey, { time: Date.now(), missing: true })
+					throw new LmStudioModelSelectionError(LM_STUDIO_RESELECT_MODEL)
 				}
 				if (!selectInstance(model, modelId)) {
 					console.info(`LM Studio model load started at ${getLoggableOrigin(baseUrl)}`)
@@ -224,8 +245,13 @@ export const forceFullModelDetailsLoad = async (
 							},
 						)
 					} catch (error) {
-						if (isTimeoutAbort(requestSignal)) throw new Error("LM Studio model load timed out")
-						throw error
+						if (isTimeoutAbort(requestSignal))
+							throw new LmStudioModelLoadError("LM Studio model load timed out")
+						throwIfAborted(loadSignal)
+						throw new LmStudioModelLoadError(
+							"LM Studio could not load the selected model. Check the LM Studio server logs.",
+							{ cause: error },
+						)
 					}
 					console.info(`LM Studio model load completed at ${getLoggableOrigin(baseUrl)}`)
 				}
@@ -237,7 +263,7 @@ export const forceFullModelDetailsLoad = async (
 					true,
 				)
 				throwIfAborted(loadSignal)
-				preparationAttempts.set(loadKey, Date.now())
+				preparationAttempts.set(loadKey, { time: Date.now(), missing: false })
 			})().finally(() => {
 				if (pendingLoads.get(loadKey)?.promise === promise) pendingLoads.delete(loadKey)
 			})
@@ -256,13 +282,20 @@ export const forceFullModelDetailsLoad = async (
 		}
 	} catch (error) {
 		if (signal?.aborted && !isTimeoutAbort(signal)) return
-		logModelError("loading or refreshing", error, baseUrl)
+		if (error instanceof LmStudioModelSelectionError) throw error
+		logModelError(
+			"loading or refreshing",
+			error instanceof LmStudioModelLoadError ? (error.cause ?? error) : error,
+			baseUrl,
+			modelId,
+		)
+		if (error instanceof LmStudioModelLoadError) throw error
 	}
 }
 
 export async function getLMStudioModels(
 	baseUrl?: string,
-	opts?: { signal?: AbortSignal; commit?: boolean },
+	opts?: { signal?: AbortSignal; commit?: boolean; onAliases?: (aliases: Record<string, ModelInfo>) => void },
 ): Promise<Record<string, ModelInfo>> {
 	baseUrl = normalizeLMStudioBaseUrl(baseUrl)
 	const models = Object.create(null) as Record<string, ModelInfo>
@@ -289,13 +322,12 @@ export async function getLMStudioModels(
 			}
 		} else if (catalog.version === "v0") {
 			for (const model of catalog.models.filter(({ type }) => type === "llm" || type === "vlm")) {
+				const contextLength = model.loaded_context_length ?? model.max_context_length
 				models[model.id] = {
 					...lMStudioDefaultModelInfo,
 					description: model.id,
 					supportsImages: model.type === "vlm",
-					...(model.max_context_length
-						? { contextWindow: model.max_context_length, maxTokens: model.max_context_length }
-						: {}),
+					...(contextLength ? { contextWindow: contextLength, maxTokens: contextLength } : {}),
 				}
 			}
 		} else {
@@ -303,6 +335,7 @@ export async function getLMStudioModels(
 			for (const model of catalog.models)
 				models[model.id] = { ...lMStudioDefaultModelInfo, description: model.id, supportsImages: false }
 		}
+		opts?.onAliases?.(Object.fromEntries(aliases))
 		if (opts?.commit !== false && settleRefresh(baseUrl, ticket)) {
 			for (const key of preparationAttempts.keys()) {
 				if (JSON.parse(key)[0] === baseUrl) preparationAttempts.delete(key)
@@ -316,7 +349,6 @@ export async function getLMStudioModels(
 		if (opts?.commit !== false && settleRefresh(baseUrl, ticket)) {
 			serverVersions.delete(baseUrl)
 			modelsWithLoadedDetails.delete(baseUrl)
-			instanceAliases.delete(baseUrl)
 		}
 		logModelError("fetching", error, baseUrl)
 	}
