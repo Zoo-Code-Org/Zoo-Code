@@ -249,6 +249,7 @@
 		"wantsToGenerateImage": "Zoo ingin menghasilkan gambar",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo ingin menghasilkan gambar di luar workspace",
 		"wantsToGenerateImageProtected": "Zoo ingin menghasilkan gambar di lokasi yang dilindungi",
+		"uploadImageToOpenRouter": "Kirim gambar input ini ke OpenRouter (openrouter.ai):",
 		"didGenerateImage": "Zoo telah menghasilkan gambar",
 		"wantsToSearchReplace": "Zoo ingin mencari dan mengganti di file ini",
 		"didSearchReplace": "Zoo melakukan pencarian dan penggantian pada file ini",

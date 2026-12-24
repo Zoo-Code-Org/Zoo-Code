@@ -3,7 +3,10 @@ import { generateImageTool } from "../GenerateImageTool"
 import { ToolUse } from "../../../shared/tools"
 import { Task } from "../../task/Task"
 import * as fs from "fs/promises"
+import type { BigIntStats } from "fs"
+import type { FileHandle } from "fs/promises"
 import path from "path"
+import os from "os"
 import * as pathUtils from "../../../utils/pathUtils"
 import * as fileUtils from "../../../utils/fs"
 import { formatResponse } from "../../prompts/responses"
@@ -13,7 +16,14 @@ import { OpenRouterHandler } from "../../../api/providers/openrouter"
 
 // Mock dependencies
 vi.mock("fs/promises", () => {
-	const mocks = { mkdir: vi.fn(), readFile: vi.fn(), realpath: vi.fn(), writeFile: vi.fn() }
+	const mocks = {
+		mkdir: vi.fn(),
+		readFile: vi.fn(),
+		realpath: vi.fn(),
+		writeFile: vi.fn(),
+		stat: vi.fn(),
+		open: vi.fn(),
+	}
 	return { ...mocks, default: mocks }
 })
 vi.mock("../../../utils/pathUtils")
@@ -21,11 +31,30 @@ vi.mock("../../../utils/fs")
 vi.mock("../../../utils/safeWriteJson")
 vi.mock("../../../api/providers/openrouter")
 
+// These are the file identity and revision fields used by GenerateImageTool.
+const inputImageStats = {
+	isFile: () => true,
+	dev: 1n,
+	ino: 42n,
+	size: 15n,
+	mtimeNs: 1n,
+	ctimeNs: 1n,
+} as BigIntStats
+
+function makeInputImageHandle() {
+	return {
+		stat: vi.fn().mockResolvedValue(inputImageStats),
+		readFile: vi.fn().mockResolvedValue(Buffer.from("fake-image-data")),
+		close: vi.fn().mockResolvedValue(undefined),
+	}
+}
+
 describe("generateImageTool", () => {
 	let mockCline: any
 	let mockAskApproval: any
 	let mockHandleError: any
 	let mockPushToolResult: any
+	let inputImageHandle: ReturnType<typeof makeInputImageHandle>
 
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -68,6 +97,10 @@ describe("generateImageTool", () => {
 		// Mock file system operations
 		vi.mocked(fileUtils.fileExistsAtPath).mockResolvedValue(true)
 		vi.mocked(fs.readFile).mockResolvedValue(Buffer.from("fake-image-data"))
+		vi.mocked(fs.stat).mockResolvedValue(inputImageStats)
+		inputImageHandle = makeInputImageHandle()
+		// The tool uses stat, readFile, and close on this structural handle.
+		vi.mocked(fs.open).mockResolvedValue(inputImageHandle as unknown as FileHandle)
 		vi.mocked(fs.mkdir).mockResolvedValue(undefined)
 		vi.mocked(fs.writeFile).mockResolvedValue(undefined)
 		vi.mocked(pathUtils.isPathOutsideWorkspace).mockReturnValue(false)
@@ -339,7 +372,7 @@ describe("generateImageTool", () => {
 				return this
 			})
 			mockAskApproval.mockImplementation(async () => {
-				expect(fs.readFile).not.toHaveBeenCalled()
+				expect(inputImageHandle.readFile).not.toHaveBeenCalled()
 				expect(generateImage).not.toHaveBeenCalled()
 				return approved
 			})
@@ -364,7 +397,8 @@ describe("generateImageTool", () => {
 			})
 			expect(JSON.parse(mockAskApproval.mock.calls[0][1])).toMatchObject({ inputImage: input })
 			if (approved) {
-				expect(fs.readFile).toHaveBeenCalledWith(input)
+				expect(inputImageHandle.readFile).toHaveBeenCalledOnce()
+				expect(inputImageHandle.close).toHaveBeenCalledOnce()
 				expect(generateImage).toHaveBeenCalledWith(
 					"Resize",
 					expect.any(String),
@@ -372,8 +406,140 @@ describe("generateImageTool", () => {
 					`data:image/png;base64,${Buffer.from("fake-image-data").toString("base64")}`,
 				)
 			} else {
-				expect(fs.readFile).not.toHaveBeenCalled()
+				expect(inputImageHandle.readFile).not.toHaveBeenCalled()
+				expect(fs.open).not.toHaveBeenCalled()
 				expect(generateImage).not.toHaveBeenCalled()
+			}
+		})
+
+		it("rejects an in-place image change while approval is pending", async () => {
+			const input = path.resolve(mockCline.cwd, "reference.png")
+			vi.mocked(fs.realpath).mockResolvedValue(input)
+			vi.mocked(pathUtils.isRealPathOutsideWorkspace).mockResolvedValue(false)
+			const generateImage = vi.fn<OpenRouterHandler["generateImage"]>()
+			vi.mocked(OpenRouterHandler).mockImplementation(function (this: OpenRouterHandler) {
+				this.generateImage = generateImage
+				return this
+			})
+			mockAskApproval.mockImplementation(async () => {
+				inputImageHandle.stat.mockResolvedValue({ ...inputImageStats, ctimeNs: 2n })
+				return true
+			})
+
+			await generateImageTool.execute(
+				{ prompt: "Resize", path: "result.png", image: "reference.png" },
+				mockCline as Task,
+				{
+					askApproval: mockAskApproval,
+					handleError: mockHandleError,
+					pushToolResult: mockPushToolResult,
+					toolCallId: "test-tool-call-id",
+				},
+			)
+
+			expect(mockAskApproval).toHaveBeenCalledOnce()
+			expect(inputImageHandle.readFile).not.toHaveBeenCalled()
+			expect(inputImageHandle.close).toHaveBeenCalledOnce()
+			expect(generateImage).not.toHaveBeenCalled()
+			expect(mockHandleError).toHaveBeenCalledWith(
+				"generating image",
+				expect.objectContaining({ message: expect.stringContaining("changed") }),
+			)
+		})
+
+		it.each(["opened file during read", "path before upload"] as const)(
+			"rejects a changed input image at %s",
+			async (stage) => {
+				const input = path.resolve(mockCline.cwd, "reference.png")
+				const changed = { ...inputImageStats, ctimeNs: 2n }
+				vi.mocked(fs.realpath).mockResolvedValue(input)
+				vi.mocked(pathUtils.isRealPathOutsideWorkspace).mockResolvedValue(false)
+				if (stage === "opened file during read") {
+					inputImageHandle.stat.mockResolvedValueOnce(inputImageStats).mockResolvedValueOnce(changed)
+				} else {
+					vi.mocked(fs.stat).mockResolvedValueOnce(inputImageStats).mockResolvedValueOnce(changed)
+				}
+				const generateImage = vi.fn<OpenRouterHandler["generateImage"]>()
+				vi.mocked(OpenRouterHandler).mockImplementation(function (this: OpenRouterHandler) {
+					this.generateImage = generateImage
+					return this
+				})
+
+				await generateImageTool.execute(
+					{ prompt: "Resize", path: "result.png", image: "reference.png" },
+					mockCline as Task,
+					{
+						askApproval: mockAskApproval,
+						handleError: mockHandleError,
+						pushToolResult: mockPushToolResult,
+						toolCallId: "test-tool-call-id",
+					},
+				)
+
+				expect(inputImageHandle.readFile).toHaveBeenCalledOnce()
+				expect(inputImageHandle.close).toHaveBeenCalledOnce()
+				expect(generateImage).not.toHaveBeenCalled()
+				expect(mockHandleError).toHaveBeenCalledWith(
+					"generating image",
+					expect.objectContaining({ message: expect.stringContaining("changed") }),
+				)
+			},
+		)
+
+		it.each([false, true])("checks a real image file after approval (changed: %s)", async (changed) => {
+			const realFs = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			const directory = await realFs.realpath(await realFs.mkdtemp(path.join(os.tmpdir(), "zoo-image-upload-")))
+			const input = path.join(directory, "reference.png")
+			try {
+				await realFs.writeFile(input, "AAAA")
+				mockCline.cwd = directory
+				vi.mocked(fs.realpath).mockImplementation(realFs.realpath)
+				vi.mocked(fs.stat).mockImplementation(realFs.stat)
+				vi.mocked(fs.open).mockImplementation(realFs.open)
+				vi.mocked(pathUtils.isRealPathOutsideWorkspace).mockResolvedValue(false)
+				const generateImage = vi.fn<OpenRouterHandler["generateImage"]>().mockResolvedValue({
+					success: true,
+					imageData: "data:image/png;base64,AA==",
+				})
+				vi.mocked(OpenRouterHandler).mockImplementation(function (this: OpenRouterHandler) {
+					this.generateImage = generateImage
+					return this
+				})
+				mockAskApproval.mockImplementation(async () => {
+					if (changed) {
+						await realFs.writeFile(input, "BBBB")
+						await realFs.utimes(input, new Date(0), new Date(0))
+					}
+					return true
+				})
+
+				await generateImageTool.execute(
+					{ prompt: "Resize", path: "result.png", image: "reference.png" },
+					mockCline as Task,
+					{
+						askApproval: mockAskApproval,
+						handleError: mockHandleError,
+						pushToolResult: mockPushToolResult,
+						toolCallId: "test-tool-call-id",
+					},
+				)
+
+				if (changed) {
+					expect(generateImage).not.toHaveBeenCalled()
+					expect(mockHandleError).toHaveBeenCalledWith(
+						"generating image",
+						expect.objectContaining({ message: expect.stringContaining("changed") }),
+					)
+				} else {
+					expect(generateImage).toHaveBeenCalledWith(
+						"Resize",
+						expect.any(String),
+						"test-api-key",
+						`data:image/png;base64,${Buffer.from("AAAA").toString("base64")}`,
+					)
+				}
+			} finally {
+				await realFs.rm(directory, { recursive: true, force: true })
 			}
 		})
 

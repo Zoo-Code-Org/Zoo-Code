@@ -1,4 +1,5 @@
 import path from "path"
+import type { BigIntStats } from "fs"
 import fs from "fs/promises"
 import * as vscode from "vscode"
 import {
@@ -19,6 +20,19 @@ import { OpenRouterHandler } from "../../api/providers/openrouter"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ApprovalFileTarget, ToolUse } from "../../shared/tools"
 import { t } from "../../i18n"
+
+function isSameImageVersion(expected: BigIntStats, actual: BigIntStats): boolean {
+	return (
+		expected.isFile() &&
+		actual.isFile() &&
+		expected.ino !== 0n &&
+		expected.ino === actual.ino &&
+		(process.platform === "win32" && expected.dev === 0n ? true : expected.dev === actual.dev) &&
+		expected.size === actual.size &&
+		expected.mtimeNs === actual.mtimeNs &&
+		expected.ctimeNs === actual.ctimeNs
+	)
+}
 
 export class GenerateImageTool extends BaseTool<"generate_image"> {
 	readonly name = "generate_image" as const
@@ -65,6 +79,7 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 		}
 
 		let inputTarget: ApprovalFileTarget | undefined
+		let inputVersion: BigIntStats | undefined
 		let inputMimeType: string | undefined
 		if (inputImagePath) {
 			const inputImageFullPath = path.resolve(task.cwd, inputImagePath)
@@ -104,6 +119,10 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 					return
 				}
 				inputTarget = { absolutePath, isOutsideWorkspace: await isRealPathOutsideWorkspace(absolutePath) }
+				inputVersion = await fs.stat(absolutePath, { bigint: true })
+				if (!inputVersion.isFile()) {
+					throw new Error("The input image must be a regular file.")
+				}
 				inputMimeType = imageExtension === "jpg" ? "jpeg" : imageExtension
 			} catch (error) {
 				await handleError("resolving input image", error as Error)
@@ -183,12 +202,27 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 			}
 
 			let inputImageData: string | undefined
-			if (inputTarget) {
+			if (inputTarget && inputVersion) {
 				// Refuse a target that changed while approval was pending.
 				if ((await fs.realpath(inputTarget.absolutePath)) !== inputTarget.absolutePath) {
 					throw new Error("The input image path changed before it could be read.")
 				}
-				const imageBuffer = await fs.readFile(inputTarget.absolutePath)
+				const handle = await fs.open(inputTarget.absolutePath, "r")
+				let imageBuffer: Buffer
+				try {
+					if (!isSameImageVersion(inputVersion, await handle.stat({ bigint: true }))) {
+						throw new Error("The input image changed before it could be sent.")
+					}
+					imageBuffer = await handle.readFile()
+					if (
+						!isSameImageVersion(inputVersion, await handle.stat({ bigint: true })) ||
+						!isSameImageVersion(inputVersion, await fs.stat(inputTarget.absolutePath, { bigint: true }))
+					) {
+						throw new Error("The input image changed before it could be sent.")
+					}
+				} finally {
+					await handle.close()
+				}
 				inputImageData = `data:image/${inputMimeType};base64,${imageBuffer.toString("base64")}`
 			}
 

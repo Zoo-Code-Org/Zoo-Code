@@ -202,6 +202,7 @@
 		"wantsToGenerateImage": "Zoo wil een afbeelding genereren",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo wil een afbeelding genereren buiten de werkruimte",
 		"wantsToGenerateImageProtected": "Zoo wil een afbeelding genereren op een beschermde locatie",
+		"uploadImageToOpenRouter": "Deze invoerafbeelding naar OpenRouter (openrouter.ai) verzenden:",
 		"didGenerateImage": "Zoo heeft een afbeelding gegenereerd"
 	},
 	"directoryOperations": {
