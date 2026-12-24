@@ -133,6 +133,7 @@ describe("bridgeHelpers", () => {
 
 	it("resolves message actions from explicit values or partial flag", () => {
 		expect(resolveRemoteMessageAction("created", true)).toBe("created")
+		expect(resolveRemoteMessageAction("updated", false)).toBe("updated")
 		expect(resolveRemoteMessageAction(undefined, true)).toBe("updated")
 		expect(resolveRemoteMessageAction(undefined, false)).toBe("created")
 	})
@@ -196,6 +197,7 @@ describe("bridgeHelpers", () => {
 	it("decides when partial flushes should arm, wait, or flush", () => {
 		expect(partialFlushDecision(0, 100, 75)).toBe("arm")
 		expect(partialFlushDecision(100, 150, 75)).toBe("wait")
+		expect(partialFlushDecision(100, 175, 75)).toBe("flush")
 		expect(partialFlushDecision(100, 200, 75)).toBe("flush")
 	})
 
@@ -223,7 +225,7 @@ describe("bridgeHelpers", () => {
 	})
 
 	it("retries only transient failures", () => {
-		for (const status of [0, 408, 429, 500, 503]) expect(isRemoteRetryableStatus(status)).toBe(true)
+		for (const status of [undefined, 0, 408, 429, 500, 503]) expect(isRemoteRetryableStatus(status)).toBe(true)
 		for (const status of [400, 404, 413, 422]) expect(isRemoteRetryableStatus(status)).toBe(false)
 	})
 
