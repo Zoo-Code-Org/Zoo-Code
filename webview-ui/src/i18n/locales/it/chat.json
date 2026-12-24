@@ -17,7 +17,7 @@
 		"backToParentTask": "Attività principale",
 		"waitingOnSubtask": "In attesa di sottoattività",
 		"steerRemotely": "Controlla questa attività da remoto",
-		"steerRemotelyHint": "Invia la conversazione di questa attività, comprese le sottoattività che avvia, il contenuto dei file e l'output dei comandi al tuo account Zoo. Zoo conserva questa trascrizione per 7 giorni così puoi approvare, rispondere e continuare l'attività dalla dashboard. Vengono condivise anche le attività che avvii dalla dashboard. Invia anche il nome della cartella dell'area di lavoro, l'editor, la versione dell'estensione, il modello e le modalità.",
+		"steerRemotelyHint": "Invia la conversazione di questa attività, comprese le sottoattività che avvia, il contenuto dei file e l'output dei comandi al tuo account Zoo. Zoo conserva questa trascrizione per 7 giorni così puoi approvare, rispondere e continuare l'attività dalla dashboard. Vengono condivise anche le attività che avvii dalla dashboard. Invia anche il nome della cartella dell'area di lavoro, l'editor, la versione dell'estensione, il modello e i nomi e le descrizioni delle tue modalità.",
 		"steerRemotelyStart": "Inizia a condividere",
 		"steerRemotelyStarting": "Avvio…",
 		"steerRemotelyNeedsGatewayTitle": "Le sessioni remote richiedono Zoo Gateway",
