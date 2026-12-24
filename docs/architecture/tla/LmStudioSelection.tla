@@ -11,6 +11,7 @@
 \* HTTP parsing is an oracle. Inputs describe supported catalog results.
 \* Result: Code holds in 16 states. All five variants violate an invariant.
 \* Replay tests: lmstudio.test.ts, webviewMessageHandler.spec.ts and useLmStudioModels.spec.ts.
+\* Electron smoke: electron.visual.ts checks the saved alias context and native-miss notification.
 \* Replay: the unfixed runtime rejects both the empty string and an absent selection.
 \* Cost: this model and its variants take under 10 seconds to check.
 CONSTANT Mode
