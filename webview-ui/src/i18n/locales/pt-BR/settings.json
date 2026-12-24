@@ -1010,7 +1010,7 @@
 	"footer": {
 		"telemetry": {
 			"label": "Permitir relatórios de erros e uso",
-			"description": "Ajude a melhorar o Zoo Code enviando dados de uso e relatórios de erros, vinculados a um identificador de instalação em vez do seu nome ou conta. Esta telemetria não coleta seu código ou seus prompts. Consulte nossa <privacyLink>política de privacidade</privacyLink> para mais detalhes."
+			"description": "Ajude a melhorar o Zoo Code enviando dados de uso e relatórios de erros, vinculados a um identificador de instalação em vez do seu nome ou conta. Esta telemetria não coleta seu código ou seus prompts. A telemetria permanece desativada até que você a permita. Consulte nossa <privacyLink>política de privacidade</privacyLink> para mais detalhes."
 		},
 		"settings": {
 			"import": "Importar",

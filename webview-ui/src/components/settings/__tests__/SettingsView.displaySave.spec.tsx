@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -15,6 +15,16 @@ vi.mock("../ApiOptions", () => ({ default: () => null }))
 import { answerSave, lastSaveRequestId, saveAndConfirm } from "./saveAcknowledgement"
 
 vi.mock("@src/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
+
+vi.mock("@vscode/webview-ui-toolkit/react", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@vscode/webview-ui-toolkit/react")>()),
+	VSCodeCheckbox: ({ children, ...props }: React.InputHTMLAttributes<HTMLInputElement>) => (
+		<label>
+			<input type="checkbox" {...props} />
+			{children}
+		</label>
+	),
+}))
 
 vi.mock("@/utils/TelemetryClient", () => ({ telemetryClient: { capture: vi.fn() } }))
 
@@ -123,4 +133,22 @@ describe("SettingsView – saving the time and date settings", () => {
 		expect(posted("updateSettings")[0].requestId).toBeUndefined()
 		expect(screen.getByTestId("save-button")).toBeDisabled() // cleared without waiting for the host
 	})
+})
+
+it("sends the telemetry choice when the user saves the checkbox edit", async () => {
+	postMessage.mockClear()
+	const { container } = renderTab("about")
+	const checkbox = await waitFor(() => {
+		const setting = container.querySelector<HTMLElement>('[data-setting-id="about-telemetry"]')
+		expect(setting).toBeInTheDocument()
+		return within(setting!).getByRole("checkbox")
+	})
+	expect(checkbox).not.toBeChecked()
+
+	fireEvent.click(checkbox)
+	expect(checkbox).toBeChecked()
+	expect(posted("telemetrySetting")).toHaveLength(0)
+
+	fireEvent.click(screen.getByTestId("save-button"))
+	expect(posted("telemetrySetting")).toEqual([{ type: "telemetrySetting", text: "enabled" }])
 })
