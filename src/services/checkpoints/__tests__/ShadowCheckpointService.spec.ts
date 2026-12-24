@@ -393,7 +393,7 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 				},
 			)
 
-			it("still restores normally to a valid commit", async () => {
+			it("restores tracked files and keeps files no checkpoint recorded", async () => {
 				await fs.writeFile(testFile, "Checkpointed content")
 				const commit = await service.saveCheckpoint("Valid checkpoint")
 				expect(commit?.commit).toBeTruthy()
@@ -408,8 +408,41 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 
 				await service.restoreCheckpoint(commit!.commit)
 				expect(await fs.readFile(testFile, "utf-8")).toBe("Checkpointed content")
+				// Tracked after the checkpoint, absent from it: restore removes it.
 				await expect(fs.readFile(laterTrackedFile, "utf-8")).rejects.toThrow()
-				await expect(fs.readFile(unsavedFile, "utf-8")).rejects.toThrow()
+				// Never recorded by any checkpoint: restore must keep it.
+				expect(await fs.readFile(unsavedFile, "utf-8")).toBe("Never checkpointed")
+			})
+
+			it("restores to an earlier checkpoint without deleting files no checkpoint recorded", async () => {
+				// Prompt A edits the tracked file, then a checkpoint records it.
+				await fs.writeFile(testFile, "Prompt A change")
+				const commitA = await service.saveCheckpoint("After prompt A")
+				expect(commitA?.commit).toBeTruthy()
+
+				// Prompt B adds a tracked file, then a checkpoint records it.
+				const taskBFile = path.join(service.workspaceDir, "prompt-b.txt")
+				await fs.writeFile(taskBFile, "Prompt B file")
+				const commitB = await service.saveCheckpoint("After prompt B")
+				expect(commitB?.commit).toBeTruthy()
+
+				// User files appear after the last checkpoint save. No checkpoint
+				// records them, so restore cannot bring them back once deleted.
+				const userFile = path.join(service.workspaceDir, "user-notes.txt")
+				await fs.writeFile(userFile, "User work after the last checkpoint")
+				const userDir = path.join(service.workspaceDir, "GeneratedAssets")
+				await fs.mkdir(userDir)
+				const userNested = path.join(userDir, "scene.txt")
+				await fs.writeFile(userNested, "Generated content")
+
+				await service.restoreCheckpoint(commitA!.commit)
+
+				// Recorded state reverts: prompt B's file is removed, prompt A's edit is kept.
+				await expect(fs.readFile(taskBFile, "utf-8")).rejects.toThrow()
+				expect(await fs.readFile(testFile, "utf-8")).toBe("Prompt A change")
+				// Unrecorded files survive the restore.
+				expect(await fs.readFile(userFile, "utf-8")).toBe("User work after the last checkpoint")
+				expect(await fs.readFile(userNested, "utf-8")).toBe("Generated content")
 			})
 
 			it("does not modify the workspace when a saved checkpoint's commit object was removed", async () => {
@@ -434,6 +467,100 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 					i18n.t("common:errors.checkpoint_missing", { commitHash: savedHash }),
 				)
 				expect(await fs.readFile(untrackedFile, "utf-8")).toBe("Unsaved user work")
+			})
+
+			it("keeps files staged by getDiff but never checkpointed when restoring", async () => {
+				await fs.writeFile(testFile, "Checkpointed content")
+				const commitA = await service.saveCheckpoint("Checkpoint A")
+				expect(commitA?.commit).toBeTruthy()
+
+				// getDiff stages every workspace change without committing it, so the
+				// addition lives only in the shadow repo's index, never in a checkpoint.
+				const stagedFile = path.join(service.workspaceDir, "notes.txt")
+				await fs.writeFile(stagedFile, "Staged but never checkpointed")
+				await service.getDiff({ to: commitA!.commit })
+
+				await service.restoreCheckpoint(commitA!.commit)
+				// Never recorded by any checkpoint: restore must keep the file on disk.
+				expect(await fs.readFile(stagedFile, "utf-8")).toBe("Staged but never checkpointed")
+			})
+
+			it("refuses to restore when an untracked directory blocks a checkpointed file", async () => {
+				const blockedFile = path.join(service.workspaceDir, "a")
+				await fs.writeFile(blockedFile, "Checkpoint A file")
+				const commitA = await service.saveCheckpoint("Checkpoint A")
+				expect(commitA?.commit).toBeTruthy()
+
+				// Without saving, the checkpointed file becomes an untracked directory
+				// holding user work. git reset --hard would delete that work to write
+				// the checkpointed file again, so restore must refuse first.
+				await fs.unlink(blockedFile)
+				await fs.mkdir(blockedFile)
+				const userNested = path.join(blockedFile, "u.txt")
+				await fs.writeFile(userNested, "User work")
+
+				await expect(service.restoreCheckpoint(commitA!.commit)).rejects.toThrow(/untracked path/i)
+				expect(await fs.readFile(userNested, "utf-8")).toBe("User work")
+			})
+
+			it("refuses to restore when an untracked file blocks a checkpointed directory", async () => {
+				const checkpointedDir = path.join(service.workspaceDir, "d")
+				await fs.mkdir(checkpointedDir)
+				await fs.writeFile(path.join(checkpointedDir, "x.txt"), "Checkpoint A file")
+				const commitA = await service.saveCheckpoint("Checkpoint A")
+				expect(commitA?.commit).toBeTruthy()
+
+				// Without saving, the checkpointed directory becomes a plain untracked
+				// file. git reset --hard would replace it with the directory, so restore
+				// must refuse first.
+				await fs.rm(checkpointedDir, { recursive: true })
+				await fs.writeFile(checkpointedDir, "User work")
+
+				await expect(service.restoreCheckpoint(commitA!.commit)).rejects.toThrow(/untracked path/i)
+				expect(await fs.readFile(checkpointedDir, "utf-8")).toBe("User work")
+			})
+
+			it("refuses to restore when an untracked path conflicts by case on a case-insensitive workspace", async () => {
+				const originalPlatform = process.platform
+				Object.defineProperty(process, "platform", { value: "darwin", configurable: true })
+				try {
+					const blockedFile = path.join(service.workspaceDir, "Assets")
+					await fs.writeFile(blockedFile, "Checkpoint A file")
+					const commitA = await service.saveCheckpoint("Checkpoint A")
+					expect(commitA?.commit).toBeTruthy()
+
+					// Without saving, the checkpointed file comes back as a directory
+					// that only differs from the recorded name by case. A hard reset
+					// on a case-insensitive filesystem replaces the directory, so
+					// restore must refuse on folded path identity.
+					await fs.unlink(blockedFile)
+					await fs.mkdir(path.join(service.workspaceDir, "assets"))
+					const userNested = path.join(service.workspaceDir, "assets", "user.txt")
+					await fs.writeFile(userNested, "User work")
+
+					await expect(service.restoreCheckpoint(commitA!.commit)).rejects.toThrow(/untracked path/i)
+					expect(await fs.readFile(userNested, "utf-8")).toBe("User work")
+				} finally {
+					Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true })
+				}
+			})
+
+			it("refuses to restore when an untracked file sits at a checkpointed path", async () => {
+				// The equal-path clause: the target records x.txt, a later checkpoint
+				// removes it, and the user recreates x.txt with new content. The hard
+				// reset would overwrite that content, so restore must refuse.
+				const userFile = path.join(service.workspaceDir, "x.txt")
+				await fs.writeFile(userFile, "Checkpoint A file")
+				const commitA = await service.saveCheckpoint("Checkpoint A")
+				expect(commitA?.commit).toBeTruthy()
+
+				await fs.unlink(userFile)
+				await service.saveCheckpoint("Checkpoint B removes x.txt")
+
+				await fs.writeFile(userFile, "User work")
+
+				await expect(service.restoreCheckpoint(commitA!.commit)).rejects.toThrow(/untracked path/i)
+				expect(await fs.readFile(userFile, "utf-8")).toBe("User work")
 			})
 
 			it("reports unexpected Git failures during the commit check without changing files", async () => {

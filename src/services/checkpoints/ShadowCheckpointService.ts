@@ -4,7 +4,7 @@ import * as path from "path"
 import crypto from "crypto"
 import EventEmitter from "events"
 
-import { simpleGit, SimpleGit, SimpleGitOptions } from "simple-git"
+import { ResetMode, simpleGit, SimpleGit, SimpleGitOptions } from "simple-git"
 import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
 
@@ -393,6 +393,60 @@ export abstract class ShadowCheckpointService extends EventEmitter {
 		}
 	}
 
+	// git reset --hard silently deletes untracked paths that clash with a path in
+	// the target tree: a directory holding untracked work that a target file must
+	// replace, an untracked file that a target directory must replace, or an
+	// untracked file a target file would overwrite. Returns the first such path,
+	// or undefined when the restore deletes nothing untracked.
+	private async findBlockingUntrackedPath(commitHash: string): Promise<string | undefined> {
+		const untracked = (await this.git!.raw(["ls-files", "-z", "--others", "--full-name"]))
+			.split("\0")
+			.filter(Boolean)
+		if (untracked.length === 0) {
+			return undefined
+		}
+		const targetPaths = (await this.git!.raw(["ls-tree", "-r", "-z", "--name-only", commitHash]))
+			.split("\0")
+			.filter(Boolean)
+		// Compare paths with the workspace filesystem's case rules: win32 and
+		// darwin are case-insensitive, so "Assets" and "assets/user.txt" clash
+		// there and git would replace the directory during the reset. linux
+		// keeps exact comparison.
+		const foldCase = process.platform === "win32" || process.platform === "darwin"
+		const fold = (gitPath: string): string => (foldCase ? gitPath.toLowerCase() : gitPath)
+		const targetSet = new Set(targetPaths.map(fold))
+		const untrackedByFoldedPath = new Map<string, string>()
+		for (const candidate of untracked) {
+			untrackedByFoldedPath.set(fold(candidate), candidate)
+		}
+		// Equality and target-file-inside-untracked-directory conflicts.
+		for (const candidate of untracked) {
+			const foldedCandidate = fold(candidate)
+			if (targetSet.has(foldedCandidate)) {
+				return candidate
+			}
+			let ancestor = foldedCandidate
+			while (ancestor.includes("/")) {
+				ancestor = ancestor.slice(0, ancestor.lastIndexOf("/"))
+				if (targetSet.has(ancestor)) {
+					return candidate
+				}
+			}
+		}
+		// Untracked-file-inside-target-directory conflicts.
+		for (const foldedTarget of targetSet) {
+			let ancestor = foldedTarget
+			while (ancestor.includes("/")) {
+				ancestor = ancestor.slice(0, ancestor.lastIndexOf("/"))
+				const blocker = untrackedByFoldedPath.get(ancestor)
+				if (blocker !== undefined) {
+					return blocker
+				}
+			}
+		}
+		return undefined
+	}
+
 	public async restoreCheckpoint(commitHash: string) {
 		try {
 			this.log(`[${this.constructor.name}#restoreCheckpoint] starting checkpoint restore`)
@@ -406,7 +460,30 @@ export abstract class ShadowCheckpointService extends EventEmitter {
 			}
 
 			const start = Date.now()
-			await this.git.clean("f", ["-d", "-f"])
+			// Safety binding: restore deletes only files this task's checkpoints recorded.
+			// git reset --hard removes tracked files that the target commit does not hold.
+			// A blind `git clean -f -d -f` here also deleted files no checkpoint ever
+			// recorded — user files and command output — destroying work that restore
+			// could not restore, so it must never run (issue #861).
+			//
+			// Two more reset --hard hazards delete work no checkpoint recorded, so both
+			// are handled before the hard reset runs (issue #861, CR round 1):
+			// - getDiff stages every workspace change without committing it. Unstage
+			//   with an index-only reset so the hard reset keeps those additions on
+			//   disk as untracked files instead of deleting them. (simple-git's
+			//   reset() defaults to --soft when called without a mode, which leaves
+			//   the index untouched, so pass the mode explicitly.)
+			// - Untracked paths that block a target-tree write (a directory replaced
+			//   by a target file, a file replaced by a target directory, or an
+			//   equal-path overwrite) are deleted by git silently. Refuse the whole
+			//   restore when one exists instead of letting git destroy the work.
+			await this.git.reset(ResetMode.MIXED)
+			const blockingPath = await this.findBlockingUntrackedPath(commitHash)
+			if (blockingPath !== undefined) {
+				throw new Error(
+					`Cannot restore checkpoint ${commitHash}: untracked path "${blockingPath}" would be deleted or overwritten by the restore. Move or rename it, then retry.`,
+				)
+			}
 			await this.git.reset(["--hard", commitHash])
 
 			// Remove all checkpoints after the specified commitHash.
