@@ -256,22 +256,35 @@ export const webviewMessageHandler = async (
 	 * Resolves image file mentions in incoming messages.
 	 * Matches read_file behavior: respects size limits and model capabilities.
 	 */
-	const resolveIncomingImages = async (payload: { text?: string; images?: string[]; segments: MentionSegment[] }) => {
+	const resolveIncomingImages = async (
+		payload: { text?: string; images?: string[]; segments: MentionSegment[] },
+		task?: ReturnType<ClineProvider["getCurrentTask"]>,
+	) => {
 		const text = payload.text ?? ""
 		const images = payload.images
-		const currentTask = provider.getCurrentTask()
+		// Capture both values before the settings read can yield to a task switch.
+		const cwd = task?.cwd || provider.cwd
+		const adoptedPolicy = task?.rooIgnoreController
 		const state = await provider.getState()
 		// Scan only user segments, so generated mentions attach no images.
 		const resolved = await resolveImageMentions({
 			text: userText(payload.segments),
 			images,
-			cwd: getCurrentCwd(),
-			rooIgnoreController: currentTask?.rooIgnoreController,
+			cwd,
+			adoptedPolicy,
 			maxImageFileSize: state.maxImageFileSize,
 			maxTotalImageSize: state.maxTotalImageSize,
 		})
 		return { text, images: resolved.images }
 	}
+	const restoreUnsentMessage = (message: WebviewMessage, segments: MentionSegment[]) =>
+		provider.postMessageToWebview({
+			type: "invoke",
+			invoke: "setChatBoxMessage",
+			text: message.text ?? "",
+			images: message.images ?? [],
+			segments,
+		})
 	// Fails closed: segments that are missing or do not match the text are all generated.
 	const segmentsOf = (message: { text?: string; segments?: unknown }) =>
 		normalizeSegments(message.text ?? "", message.segments)
@@ -729,11 +742,16 @@ export const webviewMessageHandler = async (
 			// agentically running promises in old instance don't affect our new
 			// task. This essentially creates a fresh slate for the new task.
 			try {
-				const resolved = await resolveIncomingImages({
-					text: message.text,
-					images: message.images,
-					segments: segmentsOf(message),
-				})
+				const activeTask = provider.getCurrentTask()
+				const sameWorkspaceTask = activeTask?.cwd === provider.cwd ? activeTask : undefined
+				const resolved = await resolveIncomingImages(
+					{
+						text: message.text,
+						images: message.images,
+						segments: segmentsOf(message),
+					},
+					sameWorkspaceTask,
+				)
 				await provider.createTask(
 					resolved.text,
 					resolved.images,
@@ -761,15 +779,21 @@ export const webviewMessageHandler = async (
 
 		case "askResponse":
 			{
+				const task = provider.getCurrentTask()
 				const segments = segmentsOf(message)
-				const resolved = await resolveIncomingImages({
-					text: message.text,
-					images: message.images,
-					segments,
-				})
-				provider
-					.getCurrentTask()
-					?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
+				const resolved = await resolveIncomingImages(
+					{
+						text: message.text,
+						images: message.images,
+						segments,
+					},
+					task,
+				)
+				if (provider.getCurrentTask() !== task) {
+					await restoreUnsentMessage(message, segments)
+					break
+				}
+				task?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
 			}
 			break
 
@@ -4304,9 +4328,14 @@ export const webviewMessageHandler = async (
 		 */
 
 		case "queueMessage": {
+			const task = provider.getCurrentTask()
 			const segments = segmentsOf(message)
-			const resolved = await resolveIncomingImages({ text: message.text, images: message.images, segments })
-			provider.getCurrentTask()?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
+			const resolved = await resolveIncomingImages({ text: message.text, images: message.images, segments }, task)
+			if (provider.getCurrentTask() !== task) {
+				await restoreUnsentMessage(message, segments)
+				break
+			}
+			task?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
 			break
 		}
 		case "removeQueuedMessage": {
@@ -4317,13 +4346,15 @@ export const webviewMessageHandler = async (
 			const edit = editQueuedMessagePayloadSchema.safeParse(message.payload)
 			if (edit.success) {
 				const { id, text, segments: given } = edit.data
-				const queue = provider.getCurrentTask()?.messageQueueService
+				const task = provider.getCurrentTask()
+				const queue = task?.messageQueueService
 				// The edit holds the message during the image scan, so a drain cannot send the old text.
 				const token = queue?.beginEdit(id)
 				if (queue && token !== undefined) {
 					let images = edit.data.images
 					try {
-						images = (await resolveIncomingImages({ text, images, segments: segmentsOf(edit.data) })).images
+						images = (await resolveIncomingImages({ text, images, segments: segmentsOf(edit.data) }, task))
+							.images
 					} catch (error) {
 						provider.log(`[editQueuedMessage] Image scan failed: ${error}`)
 					}

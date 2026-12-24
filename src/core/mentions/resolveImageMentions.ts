@@ -2,6 +2,7 @@ import * as path from "path"
 
 import { mentionRegexGlobal, unescapeSpaces } from "../../shared/context-mentions"
 import { getImageMimeType, isSupportedImageMimeType } from "../../utils/imageMime"
+import { RooIgnoreController } from "../ignore/RooIgnoreController"
 import {
 	isSupportedImageFormat,
 	readImageAsDataUrlWithBuffer,
@@ -17,7 +18,8 @@ export interface ResolveImageMentionsOptions {
 	text: string
 	images?: string[]
 	cwd: string
-	rooIgnoreController?: { validateAccess: (filePath: string) => boolean }
+	/** The receiving Task's adopted rules must also allow the image. */
+	adoptedPolicy?: Pick<RooIgnoreController, "validateAccess">
 	/** Whether the current model supports images. Defaults to true. */
 	supportsImages?: boolean
 	/** Maximum size per image file in MB. Defaults to 5MB. */
@@ -59,13 +61,13 @@ function dedupePreserveOrder(values: string[]): string[] {
  * - Respects per-file size limits (default 5MB)
  * - Respects total memory limits (default 20MB)
  * - Skips images if model doesn't support them
- * - Respects `.rooignore` via `rooIgnoreController.validateAccess` when provided
+ * - Loads the workspace's `.rooignore` before opening any mentioned files
  */
 export async function resolveImageMentions({
 	text,
 	images,
 	cwd,
-	rooIgnoreController,
+	adoptedPolicy,
 	supportsImages = true,
 	maxImageFileSize = DEFAULT_MAX_IMAGE_FILE_SIZE_MB,
 	maxTotalImageSize = DEFAULT_MAX_TOTAL_IMAGE_SIZE_MB,
@@ -76,7 +78,7 @@ export async function resolveImageMentions({
 	}
 
 	// If model doesn't support images, skip image processing entirely
-	if (!supportsImages) {
+	if (!supportsImages || !cwd) {
 		return { text, images: existingImages }
 	}
 
@@ -117,8 +119,22 @@ export async function resolveImageMentions({
 		if (!isPathWithinCwd(absPath, cwd)) {
 			continue
 		}
+		if (adoptedPolicy && !adoptedPolicy.validateAccess(relPath)) {
+			continue
+		}
 
-		if (rooIgnoreController && !rooIgnoreController.validateAccess(relPath)) {
+		// Reload for each candidate so a changed or failed policy cannot expose a later image.
+		let policy: Awaited<ReturnType<typeof RooIgnoreController.loadSnapshot>>
+		try {
+			policy = await RooIgnoreController.loadSnapshot(cwd)
+		} catch (error) {
+			console.error("Failed to load .rooignore for image mentions:", error)
+			continue
+		}
+		if (!policy.validateAccess(relPath)) {
+			continue
+		}
+		if (adoptedPolicy && !adoptedPolicy.validateAccess(relPath)) {
 			continue
 		}
 
@@ -136,8 +152,14 @@ export async function resolveImageMentions({
 				// Skip this image due to size/memory limits, but continue processing others
 				continue
 			}
+			if (adoptedPolicy && !adoptedPolicy.validateAccess(relPath)) {
+				continue
+			}
 
 			const { dataUrl } = await readImageAsDataUrlWithBuffer(absPath)
+			if (adoptedPolicy && !adoptedPolicy.validateAccess(relPath)) {
+				continue
+			}
 			if (!isSupportedImageMimeType(getImageMimeType(dataUrl))) {
 				// Fail-soft: skip formats unsupported by the shared image-block contract.
 				continue
