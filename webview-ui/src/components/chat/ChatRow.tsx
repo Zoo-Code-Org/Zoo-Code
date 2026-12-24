@@ -490,6 +490,11 @@ export const ChatRowContent = ({
 	}, [message.type, message.ask, message.partial, message.text])
 
 	if (tool) {
+		const resolvedTarget = tool.resolvedPath ? (
+			<div className="pl-6 text-sm text-vscode-descriptionForeground">
+				{t("chat:directoryOperations.resolvedTarget")}: <code>{tool.resolvedPath}</code>
+			</div>
+		) : null
 		const toolIcon = (name: string) => (
 			<span
 				className={`codicon codicon-${name}`}
@@ -769,7 +774,7 @@ export const ChatRowContent = ({
 						<div style={headerStyle}>
 							<ListTree className="w-4 shrink-0" />
 							<span style={{ fontWeight: "bold" }}>
-								{message.type === "ask"
+								{message.type === "ask" && tool.content === undefined
 									? tool.isOutsideWorkspace
 										? t("chat:directoryOperations.wantsToViewTopLevelOutsideWorkspace")
 										: t("chat:directoryOperations.wantsToViewTopLevel")
@@ -778,6 +783,7 @@ export const ChatRowContent = ({
 										: t("chat:directoryOperations.didViewTopLevel")}
 							</span>
 						</div>
+						{resolvedTarget}
 						<div className="pl-6">
 							<CodeAccordion
 								path={tool.path}
@@ -795,7 +801,7 @@ export const ChatRowContent = ({
 						<div style={headerStyle}>
 							<FolderTree className="w-4 shrink-0" />
 							<span style={{ fontWeight: "bold" }}>
-								{message.type === "ask"
+								{message.type === "ask" && tool.content === undefined
 									? tool.isOutsideWorkspace
 										? t("chat:directoryOperations.wantsToViewRecursiveOutsideWorkspace")
 										: t("chat:directoryOperations.wantsToViewRecursive")
@@ -804,6 +810,7 @@ export const ChatRowContent = ({
 										: t("chat:directoryOperations.didViewRecursive")}
 							</span>
 						</div>
+						{resolvedTarget}
 						<div className="pl-6">
 							<CodeAccordion
 								path={tool.path}
@@ -821,7 +828,7 @@ export const ChatRowContent = ({
 						<div style={headerStyle}>
 							{toolIcon("search")}
 							<span style={{ fontWeight: "bold" }}>
-								{message.type === "ask" ? (
+								{message.type === "ask" && tool.content === undefined ? (
 									<Trans
 										t={t}
 										i18nKey={
@@ -846,6 +853,7 @@ export const ChatRowContent = ({
 								)}
 							</span>
 						</div>
+						{resolvedTarget}
 						<div className="pl-6">
 							<CodeAccordion
 								path={tool.path! + (tool.filePattern ? `/(${tool.filePattern})` : "")}

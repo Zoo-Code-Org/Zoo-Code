@@ -46,10 +46,12 @@ export class SearchFilesTool extends BaseTool<"search_files"> {
 		task.consecutiveMistakeCount = 0
 
 		try {
+			const requestedPath = path.resolve(task.cwd, relDirPath)
 			const { absolutePath, isOutsideWorkspace } = await resolveReadApprovalTarget(task.cwd, relDirPath)
 			const message: ClineSayTool = {
 				tool: "searchFiles",
-				path: getReadablePath(task.cwd, absolutePath),
+				path: getReadablePath(task.cwd, requestedPath),
+				resolvedPath: requestedPath === absolutePath ? undefined : getReadablePath(task.cwd, absolutePath),
 				regex,
 				filePattern,
 				isOutsideWorkspace,
@@ -60,7 +62,14 @@ export class SearchFilesTool extends BaseTool<"search_files"> {
 			}
 
 			await verifyReadApprovalTarget(absolutePath)
-			const results = await regexSearchFiles(task.cwd, absolutePath, regex, filePattern, task.rooIgnoreController)
+			const results = await regexSearchFiles(
+				task.cwd,
+				absolutePath,
+				regex,
+				filePattern,
+				task.rooIgnoreController,
+				requestedPath,
+			)
 			await task.say("tool", JSON.stringify({ ...message, content: results } satisfies ClineSayTool))
 
 			pushToolResult(results)

@@ -69,6 +69,25 @@ describe("ChatRow - skill and codebase search", () => {
 		expect(screen.getByText("notes.txt")).toBeInTheDocument()
 	})
 
+	it("shows a linked read destination before approval", () => {
+		const message: ChatRowMessage = {
+			type: "ask",
+			ask: "tool",
+			ts: Date.now(),
+			text: JSON.stringify({
+				tool: "searchFiles",
+				path: "linked",
+				resolvedPath: "/outside/private",
+				regex: "secret",
+			}),
+			partial: false,
+		}
+
+		renderChatRow(message)
+
+		expect(screen.getByText("/outside/private")).toBeInTheDocument()
+	})
+
 	it("renders the translated arguments label for a skill with args", () => {
 		const message: ChatRowMessage = {
 			type: "ask",

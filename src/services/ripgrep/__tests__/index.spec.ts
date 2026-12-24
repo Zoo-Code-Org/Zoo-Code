@@ -1,10 +1,18 @@
 // npx vitest run src/services/ripgrep/__tests__/index.spec.ts
 
 import path from "path"
+import fs from "fs/promises"
+import os from "os"
+import * as childProcess from "child_process"
+import { Readable } from "stream"
+import * as vscode from "vscode"
 import { vi, describe, it, expect, beforeEach } from "vitest"
 
-import { truncateLine, getBinPath } from "../index"
+import { truncateLine, getBinPath, regexSearchFiles } from "../index"
 import { fileExistsAtPath } from "../../../utils/fs"
+import { createRooIgnoreControllerForTest } from "../../../test-utils/ignore"
+
+vi.mock("child_process", () => ({ spawn: vi.fn() }))
 
 vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: vi.fn(),
@@ -139,6 +147,54 @@ describe("getBinPath", () => {
 			} else {
 				process.env.npm_config_arch = original
 			}
+		}
+	})
+})
+
+describe("linked search results", () => {
+	it.each(["linked/", "other/"])("applies the requested alias rule %s", async (rule) => {
+		const temp = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-search-alias-"))
+		const root = path.join(temp, "workspace")
+		const target = path.join(temp, "outside")
+		await fs.mkdir(root)
+		await fs.mkdir(target)
+		await fs.writeFile(path.join(root, ".rooignore"), rule)
+		await fs.writeFile(path.join(target, "notes.txt"), "private note")
+		await fs.symlink(target, path.join(root, "linked"), "junction")
+		const controller = createRooIgnoreControllerForTest(root, rule)
+		const originalAppRoot = Object.getOwnPropertyDescriptor(vscode.env, "appRoot")
+		try {
+			Object.defineProperty(vscode.env, "appRoot", { configurable: true, value: temp })
+			mockFileExists.mockResolvedValue(true)
+			const file = path.join(target, "notes.txt")
+			const events = [
+				{ type: "begin", data: { path: { text: file } } },
+				{ type: "match", data: { line_number: 1, lines: { text: "private note\n" }, absolute_offset: 0 } },
+				{ type: "end", data: {} },
+			]
+			// The process double supplies only the streams and error event used by execRipgrep.
+			vi.mocked(childProcess.spawn).mockReturnValue({
+				stdout: Readable.from([events.map((event) => JSON.stringify(event)).join("\n")]),
+				stderr: Readable.from([]),
+				on: vi.fn(),
+				kill: vi.fn(),
+			} as unknown as ReturnType<typeof childProcess.spawn>)
+
+			const result = await regexSearchFiles(
+				root,
+				target,
+				"private",
+				undefined,
+				controller,
+				path.join(root, "linked"),
+			)
+			expect(result.includes("private note")).toBe(rule !== "linked/")
+			if (rule !== "linked/") expect(result).toContain(`# linked${path.sep}notes.txt`)
+			expect(vi.mocked(childProcess.spawn).mock.calls[0][1]).toContain("--no-follow")
+		} finally {
+			if (originalAppRoot) Object.defineProperty(vscode.env, "appRoot", originalAppRoot)
+			else Reflect.deleteProperty(vscode.env, "appRoot")
+			await fs.rm(temp, { recursive: true, force: true })
 		}
 	})
 })

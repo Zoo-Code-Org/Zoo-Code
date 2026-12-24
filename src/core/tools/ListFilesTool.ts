@@ -6,7 +6,7 @@ import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { listFiles } from "../../services/glob/list-files"
 import { getReadablePath } from "../../utils/path"
-import { isPathOutsideWorkspace } from "../../utils/pathUtils"
+import { isPathOutsideWorkspace, mapResolvedReadResult } from "../../utils/pathUtils"
 import type { ToolUse } from "../../shared/tools"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
@@ -35,10 +35,12 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 
 			task.consecutiveMistakeCount = 0
 
+			const requestedPath = path.resolve(task.cwd, relDirPath)
 			const { absolutePath, isOutsideWorkspace } = await resolveReadApprovalTarget(task.cwd, relDirPath)
 			const message: ClineSayTool = {
 				tool: !recursive ? "listFilesTopLevel" : "listFilesRecursive",
-				path: getReadablePath(task.cwd, absolutePath),
+				path: getReadablePath(task.cwd, requestedPath),
+				resolvedPath: requestedPath === absolutePath ? undefined : getReadablePath(task.cwd, absolutePath),
 				isOutsideWorkspace,
 			}
 
@@ -48,11 +50,12 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 
 			await verifyReadApprovalTarget(absolutePath)
 			const [files, didHitLimit] = await listFiles(absolutePath, recursive || false, 200, false)
+			const requestedFiles = files.map((file) => mapResolvedReadResult(absolutePath, requestedPath, file))
 			const { showRooIgnoredFiles = false } = (await task.providerRef.deref()?.getState()) ?? {}
 
 			const result = formatResponse.formatFilesList(
-				absolutePath,
-				files,
+				requestedPath,
+				requestedFiles,
 				didHitLimit,
 				task.rooIgnoreController,
 				showRooIgnoredFiles,

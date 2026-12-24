@@ -22,7 +22,9 @@ export function resolveApprovalFileTarget(cwd: string, relPath: string): Approva
 export async function resolveReadApprovalTarget(cwd: string, relPath: string): Promise<ApprovalFileTarget> {
 	const absolutePath = await realpath(path.resolve(cwd, relPath))
 	const roots = await Promise.all(
-		(vscode.workspace.workspaceFolders ?? []).map((folder) => realpath(folder.uri.fsPath).catch(() => undefined)),
+		(vscode.workspace.workspaceFolders ?? []).map((folder) =>
+			folder.uri.scheme === "file" ? realpath(folder.uri.fsPath).catch(() => undefined) : undefined,
+		),
 	)
 	const isOutsideWorkspace = !roots.some(
 		(root) =>

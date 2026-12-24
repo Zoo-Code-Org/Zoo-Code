@@ -13,6 +13,7 @@ vi.mock("../../../services/glob/list-files", () => ({
 
 vi.mock("../../../utils/pathUtils", () => ({
 	isPathOutsideWorkspace: vi.fn(),
+	mapResolvedReadResult: (_resolvedRoot: string, _requestedRoot: string, resultPath: string) => resultPath,
 }))
 
 vi.mock("../../../utils/path", () => ({

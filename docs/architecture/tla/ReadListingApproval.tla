@@ -5,40 +5,42 @@
 \* or follows an outside link during an approved root scan.
 \* Expect these four failures in fault configs before the implementation fix.
 \* The prior expectations are in 3052-sdd-expectations.md outside this tree.
-\* Cost: five TLC configurations, 20 base states and 7-19 fault states.
+\* Cost: six TLC configurations, 40 base states and 11-37 fault states.
 \* Findings: the old chat row hid approved results; --no-follow hid link names.
-\* Both failures were reproduced in the UI and ripgrep behavior before the fix.
-\* Review ratchet for #3052: covered 2, added 0, gap 2.
-\* Gaps: root identity and path races need concrete filesystem checks.
+\* Review ratchet for #3052: covered 2, added 1, gap 3.
+\* Added: a requested symlink alias in .rooignore must hide its content.
+\* Gaps: root identity, path races, and chat grouping need concrete checks.
 
 EXTENDS TLC
 
-CONSTANTS ExposeBeforeApproval, RetainLinkNames, RenderResults, FollowLinkedContent
-VARIABLES phase, approved, entryIsLink, linkOutside, scanned, linkVisible, userVisible, modelVisible, escaped
+CONSTANTS ExposeBeforeApproval, RetainLinkNames, RenderResults, FollowLinkedContent, FilterAlias
+VARIABLES phase, approved, entryIsLink, linkOutside, aliasIgnored, scanned, linkVisible, userVisible, modelVisible, escaped, aliasLeak
 
-vars == <<phase, approved, entryIsLink, linkOutside, scanned, linkVisible, userVisible, modelVisible, escaped>>
+vars == <<phase, approved, entryIsLink, linkOutside, aliasIgnored, scanned, linkVisible, userVisible, modelVisible, escaped, aliasLeak>>
 
 Init ==
     /\ phase = "ask"
     /\ approved = FALSE
     /\ entryIsLink \in BOOLEAN
     /\ linkOutside \in BOOLEAN
+    /\ aliasIgnored \in BOOLEAN
     /\ scanned = FALSE
     /\ linkVisible = FALSE
     /\ userVisible = FALSE
     /\ modelVisible = FALSE
     /\ escaped = FALSE
+    /\ aliasLeak = FALSE
 
 Approve ==
     /\ phase = "ask"
     /\ phase' = "scan"
     /\ approved' = TRUE
-    /\ UNCHANGED <<entryIsLink, linkOutside, scanned, linkVisible, userVisible, modelVisible, escaped>>
+    /\ UNCHANGED <<entryIsLink, linkOutside, aliasIgnored, scanned, linkVisible, userVisible, modelVisible, escaped, aliasLeak>>
 
 Deny ==
     /\ phase = "ask"
     /\ phase' = "done"
-    /\ UNCHANGED <<approved, entryIsLink, linkOutside, scanned, linkVisible, userVisible, modelVisible, escaped>>
+    /\ UNCHANGED <<approved, entryIsLink, linkOutside, aliasIgnored, scanned, linkVisible, userVisible, modelVisible, escaped, aliasLeak>>
 
 Scan ==
     /\ (phase = "scan" \/ (phase = "ask" /\ ExposeBeforeApproval))
@@ -46,14 +48,15 @@ Scan ==
     /\ scanned' = TRUE
     /\ linkVisible' = (entryIsLink /\ RetainLinkNames)
     /\ escaped' = (entryIsLink /\ linkOutside /\ FollowLinkedContent)
-    /\ UNCHANGED <<approved, entryIsLink, linkOutside, userVisible, modelVisible>>
+    /\ UNCHANGED <<approved, entryIsLink, linkOutside, aliasIgnored, userVisible, modelVisible, aliasLeak>>
 
 Publish ==
     /\ phase = "publish"
     /\ phase' = "done"
     /\ modelVisible' = TRUE
     /\ userVisible' = RenderResults
-    /\ UNCHANGED <<approved, entryIsLink, linkOutside, scanned, linkVisible, escaped>>
+    /\ aliasLeak' = (aliasIgnored /\ ~FilterAlias)
+    /\ UNCHANGED <<approved, entryIsLink, linkOutside, aliasIgnored, scanned, linkVisible, escaped>>
 
 Next == Approve \/ Deny \/ Scan \/ Publish
 Spec == Init /\ [][Next]_vars
@@ -62,4 +65,5 @@ NoScanBeforeApproval == scanned => approved
 LinkNameVisible == phase = "done" /\ approved /\ entryIsLink => linkVisible
 ResultVisibleToUser == phase = "done" /\ approved => userVisible = modelVisible
 NoOutsideTraversal == ~escaped
+NoIgnoredAliasLeak == ~aliasLeak
 ====

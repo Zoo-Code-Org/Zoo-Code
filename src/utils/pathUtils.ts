@@ -38,6 +38,17 @@ export function isResolvedDirectoryOutsideWorkspace(directory: string): boolean 
 	})
 }
 
+/** Retain a requested alias when presenting or filtering a resolved read result. */
+export function mapResolvedReadResult(resolvedRoot: string, requestedRoot: string, resultPath: string): string {
+	if (resolvedRoot === requestedRoot) return resultPath
+	const relative = path.relative(resolvedRoot, resultPath)
+	if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) {
+		throw new Error(`Read result escaped the approved directory: ${resultPath}`)
+	}
+	const requestedPath = path.resolve(requestedRoot, relative)
+	return resultPath.endsWith(path.sep) ? requestedPath + path.sep : requestedPath
+}
+
 /**
  * Percent-decode an untrusted path to a fixed point.
  *

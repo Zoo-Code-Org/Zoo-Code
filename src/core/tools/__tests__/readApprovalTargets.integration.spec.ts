@@ -8,6 +8,7 @@ import type { ClineSayTool } from "@roo-code/types"
 import type { ApprovalFileTarget, AutoApprovalContext } from "../../../shared/tools"
 import { regexSearchFiles } from "../../../services/ripgrep"
 import { listFiles } from "../../../services/glob/list-files"
+import { createRooIgnoreControllerForTest } from "../../../test-utils/ignore"
 import { baseState } from "../../auto-approval/__tests__/fixtures"
 import { checkAutoApproval } from "../../auto-approval"
 import type { Task } from "../../task/Task"
@@ -100,7 +101,7 @@ describe.each([
 		await run("linked")
 
 		const message: ClineSayTool = JSON.parse(vi.mocked(callbacks.askApproval).mock.calls[0][1] ?? "")
-		expect(message).toMatchObject({ path: external.toPosix(), isOutsideWorkspace: true })
+		expect(message).toMatchObject({ path: "linked", isOutsideWorkspace: true })
 		expect(message.content).toBeUndefined()
 		expect(service).not.toHaveBeenCalled()
 		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
@@ -115,6 +116,34 @@ describe.each([
 		expect(service).toHaveBeenCalled()
 		expect(vi.mocked(service).mock.calls[0]).toContain(internal)
 		expect(callbacks.pushToolResult).toHaveBeenCalled()
+		expect(callbacks.handleError).not.toHaveBeenCalled()
+	})
+
+	it("does not scan when the approved target becomes a link", async () => {
+		approve = async () => {
+			await fs.rename(internal, path.join(temp, "moved"))
+			await fs.symlink(external, internal, "junction")
+			return true
+		}
+
+		await run(".")
+
+		expect(service).not.toHaveBeenCalled()
+		expect(callbacks.handleError).toHaveBeenCalled()
+	})
+})
+
+describe("listing a linked directory", () => {
+	it.each(["linked/", "other/"])("applies the requested alias rule %s before showing results", async (rule) => {
+		const controller = createRooIgnoreControllerForTest(cwd, rule)
+		task.rooIgnoreController = controller
+		approve = async () => true
+		vi.mocked(listFiles).mockResolvedValue([[path.join(external, "notes.txt")], false])
+
+		await listFilesTool.execute({ path: "linked", recursive: true }, task, callbacks)
+
+		const result = vi.mocked(callbacks.pushToolResult).mock.calls[0]?.[0] as string
+		expect(result.includes("notes.txt")).toBe(rule !== "linked/")
 		expect(callbacks.handleError).not.toHaveBeenCalled()
 	})
 })

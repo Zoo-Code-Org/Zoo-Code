@@ -1014,6 +1014,8 @@ export interface ClineSayTool {
 		| "updateTodoList"
 		| "skill"
 	path?: string
+	// For linked read targets, show the resolved destination before approval.
+	resolvedPath?: string
 	// For readCommandOutput
 	readStart?: number
 	readEnd?: number
