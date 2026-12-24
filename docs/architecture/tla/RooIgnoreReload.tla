@@ -5,7 +5,7 @@
 \* Invariants: rules stay during a read; the last successful read wins.
 \* Expect: safe mode passes; each fault violates its invariant.
 \* Model: file reads are oracles; this does not model the ignore parser.
-\* Review: CodeRabbit 6501135991 added the failed newer reload case.
+\* Review: CodeRabbit 6501135991 failure is in RooIgnoreInitialLoad.
 \* Result: safe 7 states pass; both fault configs fail as expected.
 \* Cost: about 15 agent minutes for model, replay, and focused checks.
 \* Findings: old rules were empty during reload in the unfixed code.

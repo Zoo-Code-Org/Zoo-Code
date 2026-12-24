@@ -6,9 +6,9 @@
 \* Invariants: scans obey scope; delivered results use the requested name.
 \* Expect: the safe model passes; each fault exposes its named failure.
 \* Model: approval, root identity, link checks, and display are oracles.
-\* Review: 2 covered, 2 added, 4 gaps for UI, ignore, Windows names, and
-\* inspection before approval. The public tool test checks that last gap.
-\* CodeRabbit 6501135991 adds the case-variant root name invariant.
+\* Review: 2 covered, 3 added, 4 gaps for UI, ignore, Windows filesystem
+\* behavior, and inspection before approval. Entry-point tests cover names.
+\* CodeRabbit 6501135991 adds the case-variant name oracle.
 \* Result: safe 31 states pass; all six fault configs fail as expected.
 \* Cost: about 30 agent minutes for model, replay, and focused checks.
 \* Findings: review found name, display, and outside-link bugs.

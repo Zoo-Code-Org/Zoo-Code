@@ -1,12 +1,12 @@
 ---- MODULE RooIgnoreInitialLoad ----
 \* Source: RooIgnoreController starts the first read and watcher reloads.
-\* Sink: SearchFilesTool scans; ReadFileTool validates access.
+\* Sink: SearchFilesTool scans after policy readiness.
 \* Failure: a scan starts before policy load or a failed newer reload
 \* drops the first successful restrictive policy.
 \* Invariants: a scan has a policy; the last successful read wins.
 \* Expect: safe passes; both fault modes violate their invariant.
 \* Model: each file read succeeds or fails as an oracle.
-\* Review: 0 covered, 2 added, 0 gap for the new load race.
+\* Review: 0 covered, 1 added, 1 gap for ReadFileTool's separate gate.
 \* Result: safe 18 states pass; both fault configs fail as expected.
 \* Cost: about 15 agent minutes for model, replay, and focused checks.
 \* Gate: direct TLC 2.19 and controller regression test pass.

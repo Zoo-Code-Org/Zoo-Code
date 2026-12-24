@@ -18,6 +18,8 @@ describe("read root names", () => {
 		})
 
 		expect(isOutsideLocalWorkspace(path.join(root, "notes"))).toBe(false)
+		expect(isOutsideLocalWorkspace(root)).toBe(false)
+		expect(isOutsideLocalWorkspace(`${root}-secrets`)).toBe(true)
 		expect(isOutsideLocalWorkspace(path.join(path.dirname(root), "project", "notes"))).toBe(true)
 	})
 })
