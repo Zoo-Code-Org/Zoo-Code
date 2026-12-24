@@ -7,7 +7,6 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
 import { ContextProxy } from "../../config/ContextProxy"
 import { Task } from "../../task/Task"
-import { OrganizationAllowListViolationError } from "../../../utils/errors"
 import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
@@ -382,7 +381,7 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect(activateProfile).not.toHaveBeenCalled()
 		})
 
-		it("keeps the profile when the mode's profile is edited to a blocked one after it passed the policy check", async () => {
+		it("switches the mode but keeps the profile when the mode's own is edited to a blocked one after the policy check", async () => {
 			provider["initialModeConfigIds"] = Promise.resolve({ architect: "p" })
 			const allowed = { id: "p", name: "edited", apiProvider: providerIdentifiers.anthropic }
 			const blocked = { ...allowed, apiProvider: providerIdentifiers.openrouter }
@@ -397,19 +396,18 @@ describe("ClineProvider - Sticky Mode", () => {
 			} as unknown as Awaited<ReturnType<ClineProvider["getState"]>>)
 			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([allowed])
 			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue(allowed)
-			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue(blocked)
+			const activateProfile = vi
+				.spyOn(provider.providerSettingsManager, "activateProfile")
+				.mockResolvedValue(blocked)
 			const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
-			const setValue = vi.spyOn(provider.contextProxy, "setValue")
-			await expect(
-				provider.handleModeSwitch("architect", undefined, {
-					expectedCurrentTaskId: task.taskId,
-					beforeApply: () => {},
-				}),
-			).rejects.toBeInstanceOf(OrganizationAllowListViolationError)
+			await provider.handleModeSwitch("architect", undefined, {
+				expectedCurrentTaskId: task.taskId,
+				beforeApply: () => {},
+			})
+			expect(activateProfile).toHaveBeenCalled()
 			expect(setProviderSettings).not.toHaveBeenCalled()
-			expect(setValue).toHaveBeenCalledWith("mode", "architect")
-			expect(provider.contextProxy.getValue("mode")).toBe("code")
-			expect(task["_taskMode"]).toBe("code")
+			expect(provider.contextProxy.getValue("mode")).toBe("architect")
+			expect(task["_taskMode"]).toBe("architect")
 		})
 
 		it("switches the open instance of a task that was restored while the guarded change waited", async () => {

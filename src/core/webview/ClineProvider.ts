@@ -227,6 +227,14 @@ function scheduleTask(
 }
 
 /** Limits a mode or model change that was asked for from outside the chat, because changes wait in a queue. */
+type HistoryTaskOptions = {
+	startTask?: boolean
+	/** Called right before the open task closes, where throwing leaves it open, and again before this one opens. */
+	beforeReplace?: () => void
+	/** Refuses, before the open task closes, a task whose own or mode's profile uses another provider. */
+	onlyProvider?: ProviderSettings["apiProvider"]
+}
+
 type QueuedChangeGuard = {
 	/** The only open task the change may reach. Null means that no task was open. */
 	expectedCurrentTaskId: string | null
@@ -1460,7 +1468,7 @@ export class ClineProvider
 
 	public createTaskWithHistoryItem(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean; beforeReplace?: () => void },
+		options?: HistoryTaskOptions,
 	): Promise<Task> {
 		// History navigation can arrive concurrently (for example, two rapid
 		// showTaskWithId messages). Serialize the full eviction/installation
@@ -1508,8 +1516,15 @@ export class ClineProvider
 
 	private async createTaskWithHistoryItemUnlocked(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean; beforeReplace?: () => void },
+		options?: HistoryTaskOptions,
 	): Promise<Task> {
+		const assertProvider = (apiProvider: ProviderSettings["apiProvider"]) => {
+			if (options?.onlyProvider && apiProvider && apiProvider !== options.onlyProvider) {
+				throw new Error(`The task's profile uses ${apiProvider}, so it can only be resumed in the IDE`)
+			}
+		}
+		if (options?.onlyProvider) assertProvider(await this.getHistoryTaskProvider(historyItem))
+
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
@@ -1523,8 +1538,9 @@ export class ClineProvider
 		// Checked before each change to the IDE's mode or profile, which the user's newer task now uses.
 		// What allowed the restore, such as a remote session, can end during any wait too.
 		let refusal: unknown
-		const assertStillWanted = () => {
+		const assertStillWanted = (profile?: ProviderSettings) => {
 			try {
+				assertProvider(profile?.apiProvider)
 				if (isSuperseded()) throw new TaskSupersededError()
 				options?.beforeReplace?.()
 			} catch (error) {
@@ -2035,10 +2051,8 @@ export class ClineProvider
 			// Read once: a lock lifted during the switch must not activate a profile that was never checked.
 			const keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 			let assertAllowed: ((profile?: ProviderSettings) => void) | undefined
-			let previousMode: Mode | undefined
 			if (guard) {
-				const { organizationAllowList, mode } = await this.getState()
-				previousMode = mode
+				const { organizationAllowList } = await this.getState()
 				assertAllowed = (profile) => {
 					// A profile without a provider is never activated.
 					if (profile?.apiProvider && !ProfileValidator.isProfileAllowed(profile, organizationAllowList)) {
@@ -2053,28 +2067,19 @@ export class ClineProvider
 			}
 			// The guard accepts the open task by its ID, and the task can have been restored as a new instance since.
 			const task = guard ? this.getCurrentTask() : targetTask
-			try {
-				await this.handleModeSwitchUnlocked(
-					newMode,
-					task,
-					keepProfile,
-					signal,
-					guard?.expectedCurrentTaskId,
-					assertAllowed,
-				)
-			} catch (error) {
-				// The mode is saved before its profile is loaded. A task opened since then keeps the mode it started in.
-				const undo = error instanceof OrganizationAllowListViolationError && this.getCurrentTask() === task
-				if (undo && previousMode && !signal.aborted) {
-					await this.handleModeSwitchUnlocked(previousMode, task, true, signal)
-				}
-				throw error
-			}
+			return this.handleModeSwitchUnlocked(
+				newMode,
+				task,
+				keepProfile,
+				signal,
+				guard?.expectedCurrentTaskId,
+				assertAllowed,
+			)
 		})
 	}
 
 	/** The provider that reopening the task from history would switch to, or undefined when it keeps the current one. */
-	public async getHistoryTaskProvider({ apiConfigName, mode }: HistoryItem) {
+	private async getHistoryTaskProvider({ apiConfigName, mode }: HistoryItem) {
 		if (apiConfigName) {
 			const profiles = await this.providerSettingsManager.listConfig()
 			return profiles.find(({ name }) => name === apiConfigName)?.apiProvider
@@ -2168,17 +2173,23 @@ export class ClineProvider
 				const hasActualSettings = !!fullProfile.apiProvider
 
 				if (hasActualSettings) {
-					await this.activateProviderProfileUnlocked(
-						{ name: profile.name },
-						{
-							persistModeConfig: false,
-							skipCurrentTaskRebuild: targetTask === null,
-							expectedCurrentTaskId,
-							// The profile can have been edited since the switch was allowed.
-							beforeApply: assertAllowed,
-						},
-						signal,
-					)
+					try {
+						await this.activateProviderProfileUnlocked(
+							{ name: profile.name },
+							{
+								persistModeConfig: false,
+								skipCurrentTaskRebuild: targetTask === null,
+								expectedCurrentTaskId,
+								beforeApply: assertAllowed,
+							},
+							signal,
+						)
+					} catch (error) {
+						if (!(error instanceof OrganizationAllowListViolationError)) throw error
+						// The profile was edited to a blocked one after the switch was allowed. The mode is on by
+						// now, and like any mode without a usable profile it goes on with the current one.
+						this.log(`Mode '${newMode}' keeps the current profile: '${profile.name}' is not allowed`)
+					}
 				} else {
 					// The task will continue with the current/default configuration.
 				}

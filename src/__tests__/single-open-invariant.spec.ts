@@ -565,6 +565,35 @@ describe("Single-open-task invariant", () => {
 			},
 		)
 
+		it.each([
+			{ when: "before the open task closes", changedAtOnce: true },
+			{ when: "while the open task closes", changedAtOnce: false },
+		])("never lets a resume limited to one provider activate another, changed $when", async ({ changedAtOnce }) => {
+			const { provider, registry } = makeProvider()
+			const open = registry.current
+			let apiProvider: string = changedAtOnce ? providerIdentifiers.openrouter : providerIdentifiers.zooGateway
+			const setProviderSettings = vi.fn()
+			const saved = () => ({ id: "p", name: "saved", apiProvider })
+			Object.assign(provider, {
+				contextProxy: { getValue: vi.fn(), setValue: vi.fn(), setProviderSettings },
+				providerProfileMutationQueue: Promise.resolve(),
+				evictCurrentTask: vi.fn(async () => {
+					registry.remove("open")
+					apiProvider = providerIdentifiers.openrouter
+				}),
+				providerSettingsManager: { activateProfile: async () => saved(), listConfig: async () => [saved()] },
+			})
+			await expect(
+				privateClineProvider.createTaskWithHistoryItem.call(
+					provider,
+					{ ...historyItem, apiConfigName: "saved" },
+					{ beforeReplace, onlyProvider: providerIdentifiers.zooGateway },
+				),
+			).rejects.toThrow("can only be resumed in the IDE")
+			expect(setProviderSettings).not.toHaveBeenCalled()
+			expect(registry.getAll()).toEqual(changedAtOnce ? [open] : [])
+		})
+
 		it.each([{ replaced: true }, { replaced: false }])(
 			"is not disturbed when it opens while the task being restored in place stops (replaced: $replaced)",
 			async ({ replaced }) => {

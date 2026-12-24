@@ -64,8 +64,6 @@ describe("ZooRemoteControlBridge", () => {
 		createTask: ReturnType<typeof vi.fn>
 		evictCurrentTask: ReturnType<typeof vi.fn>
 		postMessageToWebview: ReturnType<typeof vi.fn>
-		getTaskWithId: ReturnType<typeof vi.fn>
-		getHistoryTaskProvider: ReturnType<typeof vi.fn>
 	}
 	let client: {
 		postPresence: ReturnType<typeof vi.fn>
@@ -107,8 +105,6 @@ describe("ZooRemoteControlBridge", () => {
 			createTask: vi.fn().mockResolvedValue({ taskId: "task-1" }),
 			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
-			getTaskWithId: vi.fn(async (id: string) => ({ historyItem: { id } })),
-			getHistoryTaskProvider: vi.fn().mockResolvedValue(undefined),
 		})
 
 		client = {
@@ -1126,7 +1122,10 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(2_000)
 
 		expect(api.cancelCurrentTask).toHaveBeenCalled()
-		expect(api.resumeTask).toHaveBeenCalledWith("task-1", expect.any(Function))
+		expect(api.resumeTask).toHaveBeenCalledWith("task-1", {
+			beforeReplace: expect.any(Function),
+			onlyProvider: providerIdentifiers.zooGateway,
+		})
 		// The chat box's start: no relaxed mistake or repetition limits, and the chat view resets.
 		// createTask closes the current task itself, once it knows the new one is allowed.
 		expect(provider.evictCurrentTask).not.toHaveBeenCalled()
@@ -1836,29 +1835,6 @@ describe("ZooRemoteControlBridge", () => {
 			bridge.dispose()
 		},
 	)
-
-	it.each([
-		{ apiProvider: providerIdentifiers.openrouter, resumes: false },
-		{ apiProvider: providerIdentifiers.zooGateway, resumes: true },
-		{ apiProvider: undefined, resumes: true },
-	])("resumes a task whose profile uses $apiProvider: $resumes", async ({ apiProvider, resumes }) => {
-		useLiveTask()
-		provider.getHistoryTaskProvider.mockResolvedValue(apiProvider)
-		const bridge = await activateEligibleBridge()
-		client.getCommands.mockResolvedValueOnce({
-			ok: true,
-			status: 200,
-			body: { commands: [{ commandId: "r", type: "resume_task", taskId: "task-1" }] },
-		})
-		await vi.advanceTimersByTimeAsync(2_000)
-		expect(provider.getHistoryTaskProvider).toHaveBeenCalledWith({ id: "task-1" })
-		expect(api.resumeTask).toHaveBeenCalledTimes(resumes ? 1 : 0)
-		expect(client.ackCommand).toHaveBeenCalledWith(
-			expect.objectContaining({ commandId: "r", status: resumes ? "acked" : "failed" }),
-		)
-		expect(bridge.isActive()).toBe(true)
-		bridge.dispose()
-	})
 
 	it("shows the chat as it is when a resume fails after the open task closed", async () => {
 		useLiveTask()

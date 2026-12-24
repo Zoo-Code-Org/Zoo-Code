@@ -828,16 +828,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				},
 				cancelCurrentTask: (beforeStop) => this.api.cancelCurrentTask(beforeStop),
 				resumeTask: async (taskId, beforeReplace) => {
-					// Its own profile would take the IDE off Zoo Gateway and end the session, with the open task already closed.
-					const { historyItem } = await this.provider.getTaskWithId(taskId)
-					const apiProvider = await this.provider.getHistoryTaskProvider(historyItem)
-					if (apiProvider && apiProvider !== providerIdentifiers.zooGateway) {
-						throw new Error(
-							"This task's profile is not on Zoo Gateway, so it can only be resumed in the IDE",
-						)
-					}
 					try {
-						await this.api.resumeTask(taskId, beforeReplace)
+						// Another provider would end the session, with the open task already closed.
+						const onlyProvider = providerIdentifiers.zooGateway
+						await this.api.resumeTask(taskId, { beforeReplace, onlyProvider })
 					} catch (error) {
 						// The previous task may already be closed; show the chat as it is now.
 						await this.refreshChat()
