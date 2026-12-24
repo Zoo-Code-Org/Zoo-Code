@@ -36,7 +36,6 @@ export async function listFiles(
 	recursive: boolean,
 	limit: number,
 	followSymlinks = true,
-	logicalPath = dirPath,
 	{ ignoreRipgrepConfig = false }: { ignoreRipgrepConfig?: boolean } = {},
 ): Promise<[string[], boolean]> {
 	// Early return for limit of 0 - no need to scan anything
@@ -60,15 +59,7 @@ export async function listFiles(
 
 	if (!recursive) {
 		// For non-recursive, use the existing approach
-		const files = await listFilesWithRipgrep(
-			rgPath,
-			dirPath,
-			false,
-			limit,
-			followSymlinks,
-			logicalPath,
-			ignoreRipgrepConfig,
-		)
+		const files = await listFilesWithRipgrep(rgPath, dirPath, false, limit, followSymlinks, ignoreRipgrepConfig)
 		const ignoreInstance = await createIgnoreInstance(dirPath)
 		// Calculate remaining limit for directories
 		const remainingLimit = Math.max(0, limit - files.length)
@@ -83,15 +74,7 @@ export async function listFiles(
 	}
 
 	// For recursive mode, use the original approach but ensure first-level directories are included
-	const files = await listFilesWithRipgrep(
-		rgPath,
-		dirPath,
-		true,
-		limit,
-		followSymlinks,
-		logicalPath,
-		ignoreRipgrepConfig,
-	)
+	const files = await listFilesWithRipgrep(rgPath, dirPath, true, limit, followSymlinks, ignoreRipgrepConfig)
 	const ignoreInstance = await createIgnoreInstance(dirPath)
 	// Calculate remaining limit for directories
 	const remainingLimit = Math.max(0, limit - files.length)
@@ -237,11 +220,10 @@ async function listFilesWithRipgrep(
 	recursive: boolean,
 	limit: number,
 	followSymlinks: boolean,
-	logicalPath: string,
 	ignoreRipgrepConfig: boolean,
 ): Promise<string[]> {
 	const absolutePath = path.resolve(dirPath)
-	const rgArgs = buildRipgrepArgs(".", recursive, logicalPath, followSymlinks, ignoreRipgrepConfig)
+	const rgArgs = buildRipgrepArgs(".", recursive, dirPath, followSymlinks, ignoreRipgrepConfig)
 
 	const relativePaths = await execRipgrep(rgPath, rgArgs, limit, absolutePath)
 

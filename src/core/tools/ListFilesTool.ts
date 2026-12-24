@@ -6,7 +6,6 @@ import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { listFiles } from "../../services/glob/list-files"
 import { getReadablePath } from "../../utils/path"
-import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import type { ToolUse } from "../../shared/tools"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
@@ -53,7 +52,7 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 				throw new Error("The .rooignore policy is not available.")
 			}
 			await ignoreController.waitForInitialLoad()
-			const [files, didHitLimit] = await listFiles(requestedPath, recursive || false, 200, false, requestedPath, {
+			const [files, didHitLimit] = await listFiles(requestedPath, recursive || false, 200, false, {
 				ignoreRipgrepConfig: true,
 			})
 			const { showRooIgnoredFiles = false } = (await task.providerRef.deref()?.getState()) ?? {}
@@ -80,7 +79,7 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 		const recursive = recursiveRaw?.toLowerCase() === "true"
 
 		const absolutePath = relDirPath ? path.resolve(task.cwd, relDirPath) : task.cwd
-		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+		const isOutsideWorkspace = isOutsideLocalWorkspace(absolutePath)
 
 		const sharedMessageProps: ClineSayTool = {
 			tool: !recursive ? "listFilesTopLevel" : "listFilesRecursive",

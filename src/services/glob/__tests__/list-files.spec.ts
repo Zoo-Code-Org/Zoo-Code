@@ -167,7 +167,7 @@ describe("list-files symlink support", () => {
 				createMockRipgrepProcess(["plain.txt\n"]) as unknown as ReturnType<typeof childProcess.spawn>,
 			)
 
-			await listFiles("/test/dir", recursive, 100, false, "/test/dir", { ignoreRipgrepConfig: true })
+			await listFiles("/test/dir", recursive, 100, false, { ignoreRipgrepConfig: true })
 
 			expect(vi.mocked(childProcess.spawn).mock.calls[0][1]).toContain("--no-config")
 		},

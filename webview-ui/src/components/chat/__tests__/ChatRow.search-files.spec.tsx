@@ -37,12 +37,11 @@ function renderSearch(message: ChatRowMessage) {
 }
 
 describe("ChatRow search results", () => {
-	it.each([false, true])("shows the result after a blank approval preview (outside: %s)", (isOutsideWorkspace) => {
+	it.each([false, true])("shows the pending label and then the result (outside: %s)", (isOutsideWorkspace) => {
 		const preview = JSON.stringify({
 			tool: "searchFiles",
 			path: "src",
 			regex: "needle",
-			content: "",
 			isOutsideWorkspace,
 		})
 		const result = JSON.stringify({
@@ -58,6 +57,13 @@ describe("ChatRow search results", () => {
 
 		const approval = renderSearch(ask)
 		expect(screen.queryByText("src/a.ts: needle")).not.toBeInTheDocument()
+		expect(
+			screen.getByText(
+				isOutsideWorkspace
+					? "chat:directoryOperations.wantsToSearchOutsideWorkspace"
+					: "chat:directoryOperations.wantsToSearch",
+			),
+		).toBeInTheDocument()
 		approval.unmount()
 		renderSearch(say)
 		expect(screen.getByText("src/a.ts: needle")).toBeInTheDocument()

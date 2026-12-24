@@ -54,7 +54,7 @@ export class SearchFilesTool extends BaseTool<"search_files"> {
 				filePattern,
 				isOutsideWorkspace,
 			}
-			const didApprove = await askApproval("tool", JSON.stringify({ ...sharedMessageProps, content: "" }))
+			const didApprove = await askApproval("tool", JSON.stringify(sharedMessageProps))
 			if (!didApprove) {
 				return
 			}
@@ -92,7 +92,7 @@ export class SearchFilesTool extends BaseTool<"search_files"> {
 			isOutsideWorkspace,
 		}
 
-		const partialMessage = JSON.stringify({ ...sharedMessageProps, content: "" } satisfies ClineSayTool)
+		const partialMessage = JSON.stringify(sharedMessageProps satisfies ClineSayTool)
 		await task.ask("tool", partialMessage, block.partial).catch(() => {})
 	}
 }

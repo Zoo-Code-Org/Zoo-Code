@@ -152,7 +152,7 @@ describe("list-files gitignore integration", () => {
 		expect(files).not.toContain(path.join(nested, "hidden-link"))
 	})
 
-	it("keeps VCS ignores when the verified target has a hidden ancestor", async () => {
+	it("keeps VCS ignores when a linked requested root has a hidden physical ancestor", async () => {
 		const verified = path.join(tempDir, ".dotfiles", "project")
 		const requested = path.join(tempDir, "workspace")
 		await fs.promises.mkdir(verified, { recursive: true })
@@ -161,7 +161,7 @@ describe("list-files gitignore integration", () => {
 			createMockRipgrepProcess() as unknown as ReturnType<typeof childProcess.spawn>,
 		)
 
-		await listFiles(verified, true, 100, false, requested)
+		await listFiles(requested, true, 100, false)
 
 		const [, args] = vi.mocked(childProcess.spawn).mock.calls[0]
 		expect(args).not.toContain("--no-ignore")
