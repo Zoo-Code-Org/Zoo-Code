@@ -502,13 +502,20 @@ describe("ChatView approval button behavior", () => {
 
 	it("keeps unrelated composer text when a generated reply is pending during task switch", async () => {
 		const TaskIdProbe = () => <span data-testid="task-id">{useExtensionState().currentTaskId}</span>
-		renderWithExtensionState(<><ChatView {...defaultProps} /><TaskIdProbe /></>)
+		renderWithExtensionState(
+			<>
+				<ChatView {...defaultProps} />
+				<TaskIdProbe />
+			</>,
+		)
 		await act(async () => hydrateState(commandAsk(), "task-a"))
 		await waitFor(() => expect(screen.getByTestId("task-id")).toHaveTextContent("task-a"))
 		await screen.findByText(RUN_BUTTON_LABEL)
 		fireEvent.input(screen.getByRole("textbox"), { target: { value: "my notes" } })
 		invoke("sendMessage", "generated reply")
-		expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse", text: "generated reply" }))
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "askResponse", text: "generated reply" }),
+		)
 		await act(async () => hydrateState(commandAsk(), "task-b"))
 		await waitFor(() => expect(screen.getByTestId("task-id")).toHaveTextContent("task-b"))
 		expect(screen.getByRole("textbox")).toHaveValue("my notes")
