@@ -122,7 +122,8 @@ import { GetModelsOptions } from "../../shared/api"
 import { generateSystemPrompt } from "./generateSystemPrompt"
 import { resolveDefaultSaveUri, saveLastExportPath } from "../../utils/export"
 import { getCommand } from "../../utils/commands"
-import { getLMStudioModels } from "../../api/providers/fetchers/lmstudio"
+import { normalizeLMStudioBaseUrl } from "../../api/providers/utils/lmstudio"
+import { getLMStudioModels, getLMStudioModelAliases } from "../../api/providers/fetchers/lmstudio"
 
 const ALLOWED_VSCODE_SETTINGS = new Set(["terminal.integrated.inheritEnv"])
 
@@ -1908,23 +1909,32 @@ export const webviewMessageHandler = async (
 				const requestedBaseUrl = message.values?.baseUrl
 				const hasPreviewBaseUrl = typeof requestedBaseUrl === "string"
 				let lmStudioModels: ModelRecord
+				let lmStudioModelAliases: ModelRecord = {}
 				if (hasPreviewBaseUrl) {
-					lmStudioModels = await getLMStudioModels(requestedBaseUrl)
+					lmStudioModels = await getLMStudioModels(requestedBaseUrl, {
+						commit: false,
+						onAliases: (aliases) => {
+							lmStudioModelAliases = aliases
+						},
+					})
 				} else {
 					const lmStudioOptions = {
 						provider: providerIdentifiers.lmstudio,
-						baseUrl: lmStudioApiConfig.lmStudioBaseUrl,
+						baseUrl: normalizeLMStudioBaseUrl(lmStudioApiConfig.lmStudioBaseUrl),
 					}
 					const handler = handlerFor(lmStudioApiConfig, providerIdentifiers.lmstudio)
 					// Flush cache and refresh to ensure fresh models.
 					await flushModels(lmStudioOptions, handler, true)
 					lmStudioModels = await getModels(lmStudioOptions, handler)
+					lmStudioModelAliases = getLMStudioModelAliases(lmStudioOptions.baseUrl)
 				}
 
 				if (Object.keys(lmStudioModels).length > 0) {
 					await provider.postMessageToWebview({
 						type: LmStudioModelsMessageType.lmStudioModels,
-						lmStudioModels: lmStudioModels,
+						lmStudioModels,
+						lmStudioModelAliases,
+						lmStudioModelsPreview: hasPreviewBaseUrl,
 					})
 				}
 			} catch (error) {
