@@ -63,6 +63,7 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 				task.rooIgnoreController,
 				showRooIgnoredFiles,
 				task.rooProtectedController,
+				absolutePath,
 			)
 
 			await task.say("tool", JSON.stringify({ ...message, content: result } satisfies ClineSayTool))

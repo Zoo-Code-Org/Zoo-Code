@@ -141,6 +141,23 @@ describe.each([
 })
 
 describe("listing a linked directory", () => {
+	it("filters the scanned target when the requested alias changes during approval", async () => {
+		task.rooIgnoreController = {
+			validateAccess: (file: string) => !file.startsWith(external),
+		} as Task["rooIgnoreController"]
+		approve = async () => {
+			await fs.unlink(path.join(internal, "linked"))
+			await fs.symlink(internal, path.join(internal, "linked"), "junction")
+			return true
+		}
+		vi.mocked(listFiles).mockResolvedValue([[path.join(external, "notes.txt")], false])
+
+		await listFilesTool.execute({ path: "linked", recursive: true }, task, callbacks)
+
+		expect(vi.mocked(callbacks.pushToolResult).mock.calls[0]?.[0]).toBe("No files found.")
+		expect(callbacks.handleError).not.toHaveBeenCalled()
+	})
+
 	it("keeps a directory marker when a linked result is shown", async () => {
 		approve = async () => true
 		vi.mocked(listFiles).mockResolvedValue([[path.join(external, "sub") + "/"], false])

@@ -442,6 +442,17 @@ async function listFilteredDirectories(
 		try {
 			// List all entries in the current directory
 			const entries = await fs.promises.readdir(currentPath, { withFileTypes: true })
+			const nestedIgnore = ignore()
+			if (includeSymlinkNames && currentPath !== absolutePath) {
+				const nestedIgnorePath = path.join(currentPath, ".gitignore")
+				try {
+					if ((await fs.promises.lstat(nestedIgnorePath)).isFile()) {
+						nestedIgnore.add(await fs.promises.readFile(nestedIgnorePath, "utf8"))
+					}
+				} catch {
+					// An absent or unreadable nested .gitignore adds no rules.
+				}
+			}
 
 			// A listing can show a link's name without traversing its target.
 			for (const entry of entries) {
@@ -452,7 +463,10 @@ async function listFilteredDirectories(
 
 				if (entry.isSymbolicLink() && includeSymlinkNames) {
 					const fullLinkPath = path.join(currentPath, entry.name)
-					if (shouldIncludeDirectory(entry.name, fullLinkPath, { ...context, isTargetDir: false })) {
+					if (
+						!nestedIgnore.ignores(entry.name) &&
+						shouldIncludeDirectory(entry.name, fullLinkPath, { ...context, isTargetDir: false })
+					) {
 						directories.push(fullLinkPath)
 						dirCount++
 					}
