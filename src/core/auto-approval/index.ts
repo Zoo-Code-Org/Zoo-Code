@@ -116,6 +116,9 @@ function validFileTargets(
 			target !== null &&
 			typeof target.absolutePath === "string" &&
 			nativePath.isAbsolute(target.absolutePath) &&
+			(target.requestedAbsolutePath === undefined ||
+				(typeof target.requestedAbsolutePath === "string" &&
+					nativePath.isAbsolute(target.requestedAbsolutePath))) &&
 			typeof target.isOutsideWorkspace === "boolean",
 	)
 
@@ -233,15 +236,23 @@ async function isReadAllowed(
  * As for reads, one approval covers every file the action names, so every one of
  * them has to be matched.
  */
-function isWriteAllowedByPatterns(
+async function isWriteAllowedByPatterns(
 	tool: ClineSayTool,
 	targets: readonly ApprovalFileTarget[] | undefined,
 	cwd: string | undefined,
 	state: Pick<ExtensionState, "allowedWriteFiles">,
-): boolean {
-	return areAllFilesMatched(tool, targets, (filePath) =>
-		isFileMatchedByPatterns({ filePath, cwd, patterns: state.allowedWriteFiles }),
-	)
+): Promise<boolean> {
+	if (!state.allowedWriteFiles?.length) return false
+	const canonicalCwd = targets ? await resolveCanonicalWorkspaceRoot(cwd) : undefined
+	const matches = (filePath: string) =>
+		isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedWriteFiles })
+	return targets
+		? targets.every(
+				(target) =>
+					matches(target.absolutePath) &&
+					(target.requestedAbsolutePath === undefined || matches(target.requestedAbsolutePath)),
+			)
+		: areAllFilesMatched(tool, undefined, matches)
 }
 
 /**
@@ -323,6 +334,7 @@ export async function checkAutoApproval({
 	isProtected,
 	dcgDecision,
 	fileTargets,
+	currentMode,
 }: {
 	state?: Pick<ExtensionState, AutoApprovalState | AutoApprovalStateOptions>
 	/**
@@ -349,6 +361,14 @@ export async function checkAutoApproval({
 	dcgDecision?: DcgDecision
 	/** See `AutoApprovalContext.fileTargets`. */
 	fileTargets?: readonly ApprovalFileTarget[]
+	/**
+	 * The asking task's own mode slug (`Task.getTaskMode`), not the provider's
+	 * UI mode, which can belong to another task. Only the `new_task` branch
+	 * reads it: a delegation into a different mode is a mode switch and also
+	 * needs `alwaysAllowModeSwitch` (issue #2906). A caller that omits it gets
+	 * the strict rule: without a current mode, no ask counts as same-mode.
+	 */
+	currentMode?: string
 }): Promise<CheckAutoApprovalResult> {
 	if (isNonBlockingAsk(ask)) {
 		return { decision: "approve" }
@@ -571,6 +591,24 @@ export async function checkAutoApproval({
 			return state.alwaysAllowModeSwitch === true ? { decision: "approve" } : { decision: "ask" }
 		}
 
+		if (tool?.tool === "newTask") {
+			// The message slug is the delegation's target; `currentMode` is the
+			// task's own mode. A delegation into another mode is a mode switch,
+			// so it also needs `alwaysAllowModeSwitch` (issue #2906). An ask
+			// whose target cannot be compared is treated as cross-mode, so a
+			// crafted or malformed message cannot hide behind a missing slug.
+			// The same polarity applies when the caller omits the current mode:
+			// an unknown current mode is not a proof of same-mode.
+			const targetSlug = typeof tool.modeSlug === "string" ? tool.modeSlug : undefined
+			const isCrossMode = targetSlug === undefined || targetSlug.length === 0 || targetSlug !== currentMode
+
+			if (isCrossMode) {
+				return state.alwaysAllowSubtasks === true && state.alwaysAllowModeSwitch === true
+					? { decision: "approve" }
+					: { decision: "ask" }
+			}
+		}
+
 		if (["newTask", "finishTask"].includes(tool?.tool)) {
 			return state.alwaysAllowSubtasks === true ? { decision: "approve" } : { decision: "ask" }
 		}
@@ -612,7 +650,7 @@ export async function checkAutoApproval({
 			// It deliberately does not stand in for `alwaysAllowWriteProtected`:
 			// a broad pattern such as `*.md` would otherwise silently cover
 			// protected files like `AGENTS.md`.
-			const isAllowedWriteFile = isWriteAllowedByPatterns(tool, writeTargets, cwd, state)
+			const isAllowedWriteFile = await isWriteAllowedByPatterns(tool, writeTargets, cwd, state)
 
 			const isWriteAllowed =
 				isAllowedWriteFile ||

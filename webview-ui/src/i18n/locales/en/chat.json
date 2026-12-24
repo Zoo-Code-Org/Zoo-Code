@@ -353,11 +353,11 @@
 		"title": "Zoo Code {{version}} Released",
 		"support": "Please support Zoo Code by starring us on <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "What is new in Zoo Code v3.102.0",
-			"highlight0": "🤖 New models: Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1M context window. Add Claude Fable 5.2 on the Anthropic provider.",
+			"heading": "What is new in Zoo Code v3.104.0",
+			"highlight0": "🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "💻 Inline Terminal: Choose the shell the Inline Terminal uses in Settings → Features → Terminal. An empty value falls back to the VS Code default shell.",
-			"highlight2": "🧰 MCP tools: Zoo Code ranks MCP tools against the current task and sends only the best matches when a server exposes many tools. Ranked selections persist across turns."
+			"highlight1": "🧹 Breaking removals: Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload.",
+			"highlight2": "🛡️ Security and reliability fixes: Marketplace MCP parameters, Git commit search, and Linux text-to-speech now resist injection. Zoo Code preserves interleaved command and MCP output and keeps Databricks endpoints compatible."
 		}
 	},
 	"reasoning": {

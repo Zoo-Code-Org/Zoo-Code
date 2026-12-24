@@ -210,6 +210,11 @@ function validateModelsAndKeysProvided(
 				return t("settings:validation.apiKey")
 			}
 			break
+		case providerIdentifiers.zooPass:
+			if (!apiConfiguration.zooSessionToken && !zooCodeIsAuthenticated) {
+				return t("settings:validation.zooPassSignIn")
+			}
+			break
 		case providerIdentifiers.zooGateway:
 			if (!apiConfiguration.zooSessionToken && !zooCodeIsAuthenticated) {
 				return t("settings:validation.zooGatewaySignIn")
@@ -324,9 +329,11 @@ function validateDynamicProviderModelId(
 		return t("settings:validation.modelId")
 	}
 
-	const models = routerModels?.[provider]
+	const modelIds = Object.keys(routerModels?.[provider] ?? {})
+	// An account can have access to only one Zoo Gateway model, so one entry is a complete catalog.
+	const minimumCatalogSize = provider === providerIdentifiers.zooGateway ? 1 : 2
 
-	if (models && Object.keys(models).length > 1 && !Object.keys(models).includes(modelId)) {
+	if (modelIds.length >= minimumCatalogSize && !modelIds.includes(modelId)) {
 		return t("settings:validation.modelAvailability", { modelId })
 	}
 
@@ -375,7 +382,10 @@ export function validateApiConfigurationExcludingModelErrors(
 	_routerModels?: RouterModels, // Keeping this for compatibility with the old function.
 	organizationAllowList?: OrganizationAllowList,
 ): string | undefined {
-	if (apiConfiguration.apiProvider !== providerIdentifiers.zooGateway) {
+	if (
+		apiConfiguration.apiProvider !== providerIdentifiers.zooPass &&
+		apiConfiguration.apiProvider !== providerIdentifiers.zooGateway
+	) {
 		const keysAndIdsPresentErrorMessage = validateModelsAndKeysProvided(apiConfiguration, t)
 
 		if (keysAndIdsPresentErrorMessage) {

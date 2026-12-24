@@ -123,7 +123,9 @@ export const About = ({ telemetrySetting, setTelemetrySetting, debug, setDebug, 
 							t={t}
 							i18nKey="settings:footer.telemetry.description"
 							components={{
-								privacyLink: <VSCodeLink href="https://www.zoocode.dev/privacy" />,
+								privacyLink: (
+									<VSCodeLink href="https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/PRIVACY.md" />
+								),
 							}}
 						/>
 					</p>
