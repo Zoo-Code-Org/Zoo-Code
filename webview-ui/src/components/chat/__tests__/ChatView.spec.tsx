@@ -563,7 +563,10 @@ describe("ChatView - Tool Batching Tests", () => {
 				{ type: "say", say: "tool", ts: 4, text: output },
 			],
 		})
-		await waitFor(() => expect(mockVirtuosoState.lastData.map(({ ts }) => ts)).toEqual([2, 3, 4]))
+		await waitFor(() => {
+			expect(mockVirtuosoState.lastData.map(({ ts }) => ts)).toEqual([2, 3, 4])
+			expect(mockVirtuosoState.lastData[1]).toMatchObject({ ...boundary, ts: 3 })
+		})
 	})
 
 	it("hides a standalone whitespace-only assistant row", async () => {
