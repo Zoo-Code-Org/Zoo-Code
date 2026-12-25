@@ -323,19 +323,22 @@ const renderApiOptions = (props: Partial<ApiOptionsProps> = {}) => {
 	)
 }
 
-const switchToZooGateway = async ({
-	zooGatewayModelId,
+const switchToZooProvider = async ({
+	provider,
+	modelIdKey,
+	savedModelId,
 	modelIds,
-	laterModelIds,
+	laterCatalog,
 	fromWelcomeView,
 }: {
-	zooGatewayModelId?: string
+	provider: typeof providerIdentifiers.zooGateway | typeof providerIdentifiers.zooPass
+	modelIdKey: "zooGatewayModelId" | "zooPassModelId"
+	savedModelId?: string
 	modelIds: string[]
-	laterModelIds?: string[]
+	laterCatalog?: { modelIdBefore: string; modelIds: string[] }
 	fromWelcomeView?: boolean
 }) => {
-	const saved: ProviderSettings = { apiProvider: providerIdentifiers.anthropic, zooGatewayModelId }
-	const { zooGateway } = providerIdentifiers
+	const saved: ProviderSettings = { apiProvider: providerIdentifiers.anthropic, [modelIdKey]: savedModelId }
 
 	function SettingsHarness() {
 		const [draft, setDraft] = useState(saved)
@@ -352,15 +355,15 @@ const switchToZooGateway = async ({
 					}
 					fromWelcomeView={fromWelcomeView}
 				/>
-				<output data-testid="draft-model">{draft.zooGatewayModelId}</output>
+				<output data-testid="draft-model">{draft[modelIdKey]}</output>
 			</>
 		)
 	}
 
 	const queryClient = createTestQueryClient()
 	const setCatalog = (ids: string[]) =>
-		queryClient.setQueryData([RouterModelsMessageType.routerModels, zooGateway], {
-			[zooGateway]: Object.fromEntries(ids.map((id) => [id, openAiModelInfoSaneDefaults])),
+		queryClient.setQueryData([RouterModelsMessageType.routerModels, provider], {
+			[provider]: Object.fromEntries(ids.map((id) => [id, openAiModelInfoSaneDefaults])),
 		})
 	setCatalog(modelIds)
 	const actual = await vi.importActual<typeof import("@src/components/ui/hooks/useSelectedModel")>(
@@ -370,14 +373,14 @@ const switchToZooGateway = async ({
 	await vi.mocked(useSelectedModel).withImplementation(actual.useSelectedModel, async () => {
 		renderWithExtensionState(<SettingsHarness />, { queryClient, state: { apiConfiguration: saved } })
 		fireEvent.change(within(screen.getByTestId("provider-select")).getByRole("combobox"), {
-			target: { value: zooGateway },
+			target: { value: provider },
 		})
 
-		if (laterModelIds) {
-			expect(screen.getByTestId("draft-model").textContent).toBe(zooGatewayDefaultModelId)
-			setCatalog(laterModelIds)
+		if (laterCatalog) {
+			expect(screen.getByTestId("draft-model").textContent).toBe(laterCatalog.modelIdBefore)
+			setCatalog(laterCatalog.modelIds)
 			// The picker lists the new models only after the settings screen receives the catalog.
-			expect(await screen.findAllByText(laterModelIds[0])).not.toHaveLength(0)
+			expect(await screen.findAllByText(laterCatalog.modelIds[0])).not.toHaveLength(0)
 		}
 	})
 }
@@ -486,40 +489,60 @@ describe("ApiOptions", () => {
 		expect(mockSetApiConfigurationField).toHaveBeenCalledWith("zooGatewayModelId", zooGatewayDefaultModelId, false)
 	})
 
-	it.each([
-		["replaces an unsaved default", undefined, ["vendor/available"], "vendor/available"],
-		[
-			"keeps an unsaved default that is available",
-			undefined,
-			["vendor/available", zooGatewayDefaultModelId],
-			zooGatewayDefaultModelId,
-		],
-		["keeps an unsaved default while the catalog is empty", undefined, [], zooGatewayDefaultModelId],
-		["keeps a saved model", "vendor/saved", ["vendor/available"], "vendor/saved"],
-		["keeps a saved default", zooGatewayDefaultModelId, ["vendor/available"], zooGatewayDefaultModelId],
-	])("%s after a switch to Zoo Gateway", async (_case, zooGatewayModelId, modelIds, expected) => {
-		await switchToZooGateway({ zooGatewayModelId, modelIds })
+	describe.each([
+		["Zoo Gateway", providerIdentifiers.zooGateway, "zooGatewayModelId", zooGatewayDefaultModelId],
+		["Zoo Pass", providerIdentifiers.zooPass, "zooPassModelId", zooPassDefaultModelId],
+	] as const)("%s model", (_name, provider, modelIdKey, defaultModelId) => {
+		it.each([
+			["replaces an unsaved default", undefined, ["vendor/available"], "vendor/available"],
+			[
+				"keeps an unsaved default that is available",
+				undefined,
+				["vendor/available", defaultModelId],
+				defaultModelId,
+			],
+			["keeps an unsaved default while the catalog is empty", undefined, [], defaultModelId],
+			["keeps a saved model", "vendor/saved", ["vendor/available"], "vendor/saved"],
+			["keeps a saved default", defaultModelId, ["vendor/available"], defaultModelId],
+		])("%s after a provider switch", async (_case, savedModelId, modelIds, expected) => {
+			await switchToZooProvider({ provider, modelIdKey, savedModelId, modelIds })
 
-		expect(screen.getByTestId("draft-model").textContent).toBe(expected)
-	})
-
-	it.each([
-		["replaces an unsaved default", undefined, "vendor/available"],
-		["keeps a saved default", zooGatewayDefaultModelId, zooGatewayDefaultModelId],
-	])("%s when the catalog loads after a switch to Zoo Gateway", async (_case, zooGatewayModelId, expected) => {
-		await switchToZooGateway({ zooGatewayModelId, modelIds: [], laterModelIds: ["vendor/available"] })
-
-		expect(screen.getByTestId("draft-model").textContent).toBe(expected)
-	})
-
-	it("replaces an unavailable default in the welcome view, which has no saved profile", async () => {
-		await switchToZooGateway({
-			zooGatewayModelId: zooGatewayDefaultModelId,
-			modelIds: ["vendor/available"],
-			fromWelcomeView: true,
+			expect(screen.getByTestId("draft-model").textContent).toBe(expected)
 		})
 
-		expect(screen.getByTestId("draft-model").textContent).toBe("vendor/available")
+		it.each([
+			["replaces an unsaved default when the catalog loads", undefined, [], defaultModelId, "vendor/available"],
+			["keeps a saved default when the catalog loads", defaultModelId, [], defaultModelId, defaultModelId],
+			[
+				"replaces an unsaved suggestion when the catalog changes",
+				undefined,
+				["vendor/first"],
+				"vendor/first",
+				"vendor/available",
+			],
+		])("%s after a provider switch", async (_case, savedModelId, modelIds, modelIdBefore, expected) => {
+			await switchToZooProvider({
+				provider,
+				modelIdKey,
+				savedModelId,
+				modelIds,
+				laterCatalog: { modelIdBefore, modelIds: ["vendor/available"] },
+			})
+
+			expect(screen.getByTestId("draft-model").textContent).toBe(expected)
+		})
+
+		it("replaces an unavailable default in the welcome view, which has no saved profile", async () => {
+			await switchToZooProvider({
+				provider,
+				modelIdKey,
+				savedModelId: defaultModelId,
+				modelIds: ["vendor/available"],
+				fromWelcomeView: true,
+			})
+
+			expect(screen.getByTestId("draft-model").textContent).toBe("vendor/available")
+		})
 	})
 
 	it("initializes zooPassModelId to its default when switching provider to zoo-pass", () => {
