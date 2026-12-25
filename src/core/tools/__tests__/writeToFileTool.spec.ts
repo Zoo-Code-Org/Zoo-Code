@@ -475,6 +475,30 @@ describe("writeToFileTool", () => {
 			}
 		})
 
+		it.each([false, true])("rejects a document made dirty during approval (direct: %s)", async (direct) => {
+			mockCline.providerRef
+				.deref()
+				.getState.mockResolvedValue({ experiments: { preventFocusDisruption: direct } })
+			mockAskApproval.mockImplementation(async () => {
+				// The path and dirty-text members are the ones read by this guard.
+				;(vscode.workspace.textDocuments as vscode.TextDocument[]).push({
+					uri: { scheme: "file", fsPath: absoluteFilePath },
+					isDirty: true,
+					getText: () => "new user edit",
+				} as vscode.TextDocument)
+				return true
+			})
+
+			await executeWriteFileTool({}, { fileExists: true })
+
+			expect(mockHandleError).toHaveBeenCalledWith(
+				"writing file",
+				new Error("Document changed while awaiting approval"),
+			)
+			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.saveDirectly).not.toHaveBeenCalled()
+		})
+
 		it("shows a CRLF preview with the target file's line endings", async () => {
 			vi.mocked(fs.readFile).mockResolvedValue("old\r\ncontent\r\n")
 			await executeWriteFileTool({ content: "new\ncontent\n" }, { fileExists: true })

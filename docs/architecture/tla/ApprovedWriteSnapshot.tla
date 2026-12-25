@@ -5,7 +5,7 @@
 \* Invariants: NoEarlyWrite, NoStaleWrite and NoDirtyDirectWrite. The source version is an oracle.
 \* Expectation before the run: each fault config violates its named invariant; the safe config passes.
 \* Result: safe config passes (28 states); each fault config violates its named invariant.
-\* Cost: four TLC runs under five seconds each; one parametrized snapshot property test under two seconds.
+\* Cost: four TLC runs under five seconds each; parametrized snapshot cases in writeToFileTool.spec.ts under two seconds.
 \* Review ratchet: 1 covered (#3019 stale approval finding), 0 added, 1 gap (no atomic sink check).
 \* Gap: VS Code does not supply an atomic compare-and-swap across a text document and disk.
 
