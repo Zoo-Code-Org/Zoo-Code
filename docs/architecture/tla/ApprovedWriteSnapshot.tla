@@ -4,14 +4,14 @@
 \* Failure: a partial call or denial writes, a stale preview overwrites edits, or direct save writes past a dirty buffer.
 \* Invariants: NoEarlyWrite, NoStaleWrite and NoDirtyDirectWrite. The source version is an oracle.
 \* Expectation before the run: each fault config violates its named invariant; the safe config passes.
-\* Result: safe config passes (36 states); each fault config violates its named invariant.
-\* Cost: four TLC runs under five seconds each; parametrized snapshot cases in writeToFileTool.spec.ts under two seconds.
+\* Result: safe config passes (32 states); four fault configs violate their named invariants.
+\* Cost: five TLC runs under five seconds each; parametrized snapshot cases in writeToFileTool.spec.ts under two seconds.
 \* Review ratchet: 1 covered (stale approval), 1 added (#3019 comment 5052208109 discard), 1 gap (no atomic sink check).
 \* Gap: VS Code does not supply an atomic compare-and-swap across a text document and disk.
 
 EXTENDS Naturals
 
-CONSTANTS GuardSnapshot, BlockDirtyDirect, AllowEarlyWrite
+CONSTANTS GuardSnapshot, BlockDirtyDirect, AllowEarlyWrite, IgnoreCleanChanges
 
 VARIABLES phase, mode, version, approvedVersion, approved, dirty, wroteAt, wroteDirty
 vars == <<phase, mode, version, approvedVersion, approved, dirty, wroteAt, wroteDirty>>
@@ -47,6 +47,7 @@ Change == /\ phase \in {"preview", "approved"}
 
 \* Discarding an unsaved preview restores the disk baseline, even if the disk bytes have not changed.
 Discard == /\ phase \in {"preview", "approved"}
+           /\ mode = "editor"
            /\ version = 0
            /\ dirty = TRUE
            /\ version' = 1
@@ -54,7 +55,7 @@ Discard == /\ phase \in {"preview", "approved"}
            /\ UNCHANGED <<phase, mode, approvedVersion, approved, wroteAt, wroteDirty>>
 
 Commit == /\ phase = "approved"
-          /\ IF (~GuardSnapshot \/ version = approvedVersion)
+          /\ IF (~GuardSnapshot \/ version = approvedVersion \/ (IgnoreCleanChanges /\ ~dirty))
                   /\ (~BlockDirtyDirect \/ mode # "direct" \/ ~dirty)
              THEN /\ phase' = "saved"
                   /\ wroteAt' = version
