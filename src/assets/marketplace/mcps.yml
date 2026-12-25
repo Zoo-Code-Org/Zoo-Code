@@ -33,6 +33,39 @@ items:
                   "type": "streamable-http",
                   "url": "https://api.anysearch.com/mcp"
                 }
+    - id: ateve
+      name: Ateve Search
+      description:
+          Agent-native web search and page extraction over hosted Streamable HTTP MCP. Works keyless out of the box for
+          web search and Markdown URL fetching, with optional API key authentication for higher limits and media search.
+      author: ateve-ai
+      url: https://ateve.ai
+      tags:
+          - search-engine
+          - web-search
+          - ai-agents
+          - content-extraction
+          - research
+      content:
+          - name: Remote Server (Keyless)
+            content: |
+                {
+                  "type": "streamable-http",
+                  "url": "https://mcp.ateve.ai/mcp?client=zoocode"
+                }
+          - name: Remote Server (API Key)
+            content: |
+                {
+                  "type": "streamable-http",
+                  "url": "https://mcp.ateve.ai/mcp?client=zoocode",
+                  "headers": {
+                    "Authorization": "Bearer {{ATEVE_API_KEY}}"
+                  }
+                }
+            parameters:
+                - name: Ateve API Key
+                  key: ATEVE_API_KEY
+                  placeholder: your_ateve_api_key
     - id: atlassian
       name: Atlassian
       description:
