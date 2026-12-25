@@ -50,6 +50,7 @@ describe("opencode-go registry", () => {
 		"grok-4.6",
 		"muse-spark-1.3-contributor",
 		"muse-spark-1.2-contributor",
+		"muse-ember-1.1",
 	]
 
 	describe("isOpencodeGoAnthropicFormatModel", () => {
@@ -242,6 +243,26 @@ describe("opencode-go registry", () => {
 			})
 		})
 
+		it("curates muse-ember-1.1 with its Go Responses capabilities", () => {
+			expect(getOpencodeGoModelInfo("muse-ember-1.1")).toMatchObject({
+				maxTokens: 270_000,
+				contextWindow: 1_048_576,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				supportsTemperature: true,
+				supportsReasoningEffort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+				reasoningEffort: "medium",
+				inputPrice: 0.07,
+				outputPrice: 0.35,
+				cacheReadsPrice: 0.002,
+			})
+			expect(getOpencodeGoModelInfo("muse-ember-1.1")?.cacheWritesPrice).toBeUndefined()
+			// The gateway serves Muse Ember 1.1 through the Responses API only.
+			expect(isOpencodeGoResponsesFormatModel("muse-ember-1.1")).toBe(true)
+			expect(isOpencodeGoAnthropicFormatModel("muse-ember-1.1")).toBe(false)
+		})
+
 		it("is disjoint from the Anthropic-format set", () => {
 			for (const id of OPENCODE_GO_RESPONSES_FORMAT_MODELS) {
 				expect(OPENCODE_GO_ANTHROPIC_FORMAT_MODELS.has(id)).toBe(false)
@@ -251,7 +272,12 @@ describe("opencode-go registry", () => {
 
 	describe("opencodeGoResponsesSupportsTemperature (Zoo-Code-Org/Zoo-Code#2055)", () => {
 		const gptLunaModels = ["gpt-5.6-luna", "gpt-6-luna"]
-		const alwaysSupportedModels = ["grok-4.6", "muse-spark-1.3-contributor", "muse-spark-1.2-contributor"]
+		const alwaysSupportedModels = [
+			"grok-4.6",
+			"muse-spark-1.3-contributor",
+			"muse-spark-1.2-contributor",
+			"muse-ember-1.1",
+		]
 
 		it.each(alwaysSupportedModels)("%s supports temperature for every effort and with none sent", (id) => {
 			expect(getOpencodeGoModelInfo(id)?.supportsTemperature).toBe(true)
@@ -562,6 +588,36 @@ describe("opencode-go registry", () => {
 					cacheReadsPrice: 0.002,
 				},
 			})),
+			{
+				id: "muse-ember-1.1",
+				expected: {
+					maxTokens: 270_000,
+					contextWindow: 1_048_576,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsMaxTokens: true,
+					supportsTemperature: true,
+					supportsReasoningEffort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+					inputPrice: 0.07,
+					outputPrice: 0.35,
+					cacheReadsPrice: 0.002,
+				},
+			},
+			{
+				id: "deepseek-v4-pro",
+				expected: {
+					maxTokens: 384_000,
+					contextWindow: 1_000_000,
+					supportsImages: false,
+					supportsPromptCache: true,
+					supportsReasoningEffort: ["disable", "low", "medium", "high", "xhigh"],
+					preserveReasoning: true,
+					reasoningEffort: "high",
+					inputPrice: 1.32,
+					outputPrice: 3.96,
+					cacheReadsPrice: 0.044,
+				},
+			},
 		])("keeps independently asserted metadata for $id", ({ id, expected }) => {
 			expect(getOpencodeGoModelInfo(id)).toMatchObject(expected)
 		})
