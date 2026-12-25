@@ -1,4 +1,6 @@
 import * as path from "path"
+import fs from "fs/promises"
+import * as vscode from "vscode"
 
 import type { MockedFunction } from "vitest"
 
@@ -117,6 +119,8 @@ describe("writeToFileTool", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
+		vi.mocked(fs.readFile).mockResolvedValue("original content")
+		;(vscode.workspace.textDocuments as vscode.TextDocument[]).length = 0
 
 		mockedPathResolve.mockReturnValue(absoluteFilePath)
 		mockedFileExistsAtPath.mockResolvedValue(false)
@@ -404,6 +408,38 @@ describe("writeToFileTool", () => {
 
 			expect(mockHandleError).toHaveBeenCalledWith("writing file", expect.any(Error))
 			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
+		})
+
+		it.each([false, true])("rejects an existing file changed during approval (direct: %s)", async (direct) => {
+			mockCline.providerRef
+				.deref()
+				.getState.mockResolvedValue({ experiments: { preventFocusDisruption: direct } })
+			mockAskApproval.mockImplementation(async () => {
+				vi.mocked(fs.readFile).mockResolvedValue("changed by user")
+				return true
+			})
+
+			await executeWriteFileTool({}, { fileExists: true })
+
+			expect(mockHandleError).toHaveBeenCalledWith("writing file", expect.any(Error))
+			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.saveDirectly).not.toHaveBeenCalled()
+		})
+
+		it("rejects a direct write when the document has unsaved edits", async () => {
+			mockCline.providerRef.deref().getState.mockResolvedValue({
+				experiments: { preventFocusDisruption: true },
+			})
+			;(vscode.workspace.textDocuments as vscode.TextDocument[]).push({
+				uri: { scheme: "file", fsPath: absoluteFilePath },
+				isDirty: true,
+				getText: () => "unsaved edit",
+			} as vscode.TextDocument)
+
+			await executeWriteFileTool({}, { fileExists: true })
+
+			expect(mockHandleError).toHaveBeenCalledWith("writing file", expect.any(Error))
+			expect(mockCline.diffViewProvider.saveDirectly).not.toHaveBeenCalled()
 		})
 	})
 

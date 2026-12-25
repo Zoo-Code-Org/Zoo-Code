@@ -83,16 +83,14 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 			)
 
 			const fileExists = await fileExistsAtPath(absolutePath)
-			const dirtyDocument =
-				fileExists && !isPreventFocusDisruptionEnabled
-					? vscode.workspace.textDocuments.find(
-							(doc) =>
-								doc.isDirty && doc.uri.scheme === "file" && arePathsEqual(doc.uri.fsPath, absolutePath),
-						)
-					: undefined
-			const originalContent = fileExists
-				? (dirtyDocument?.getText() ?? (await fs.readFile(absolutePath, "utf-8")))
-				: ""
+			const openDocument = vscode.workspace.textDocuments.find(
+				(doc) => doc.uri.scheme === "file" && arePathsEqual(doc.uri.fsPath, absolutePath),
+			)
+			const diskContent = fileExists ? await fs.readFile(absolutePath, "utf-8") : ""
+			const originalContent =
+				fileExists && !isPreventFocusDisruptionEnabled && openDocument?.isDirty
+					? openDocument.getText()
+					: diskContent
 			if (!isPreventFocusDisruptionEnabled && everyLineHasLineNumbers(newContent)) {
 				newContent = stripLineNumbers(newContent)
 			}
@@ -119,6 +117,17 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 
 			if ((await fileExistsAtPath(absolutePath)) !== fileExists) {
 				throw new Error("File existence changed while awaiting approval")
+			}
+			if (fileExists && (await fs.readFile(absolutePath, "utf-8")) !== diskContent) {
+				throw new Error("File content changed while awaiting approval")
+			}
+			const currentDocument = vscode.workspace.textDocuments.find(
+				(doc) => doc.uri.scheme === "file" && arePathsEqual(doc.uri.fsPath, absolutePath),
+			)
+			if (currentDocument?.isDirty) {
+				if (isPreventFocusDisruptionEnabled || currentDocument.getText() !== originalContent) {
+					throw new Error("Document changed while awaiting approval")
+				}
 			}
 
 			task.diffViewProvider.editType = fileExists ? "modify" : "create"
