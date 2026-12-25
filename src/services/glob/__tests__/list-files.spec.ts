@@ -147,6 +147,48 @@ describe("list-files symlink support", () => {
 		})
 	})
 
+	it.each([false, true])("keeps a top-level link name when a %s listing reaches its cap", async (recursive) => {
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess(["a.txt\nb.txt\n"]) as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+		vi.mocked(fs.promises.readdir).mockResolvedValue([
+			{ name: "linked.txt", isDirectory: () => false, isSymbolicLink: () => true } as unknown as fs.Dirent<
+				Buffer<ArrayBuffer>
+			>,
+		])
+
+		const [files, didHitLimit] = await listFiles("/test/dir", recursive, 2, false)
+
+		expect(didHitLimit).toBe(true)
+		expect(files).toHaveLength(2)
+		expect(files).toContain(path.resolve("/test/dir/linked.txt"))
+		expect(vi.mocked(childProcess.spawn).mock.calls[0][1]).toContain("--no-follow")
+	})
+
+	it.each([false, true])("hides an ignored top-level link at the %s listing cap", async (recursive) => {
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess(["a.txt\nb.txt\n"]) as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+		vi.mocked(fs.promises.readdir).mockResolvedValue([
+			{ name: "linked.txt", isDirectory: () => false, isSymbolicLink: () => true } as unknown as fs.Dirent<
+				Buffer<ArrayBuffer>
+			>,
+		])
+		// The ignore-file probe only needs the isFile member of Stats.
+		vi.mocked(fs.promises.lstat).mockImplementation(async (filePath) => {
+			if (String(filePath) === "/test/dir/.gitignore") {
+				return { isFile: () => true } as unknown as fs.Stats
+			}
+			throw new Error("Not found")
+		})
+		vi.mocked(fs.promises.readFile).mockResolvedValue("linked.txt")
+
+		const [files] = await listFiles("/test/dir", recursive, 2, false)
+
+		expect(files).toEqual([path.resolve("/test/dir/a.txt"), path.resolve("/test/dir/b.txt")])
+		expect(files).not.toContain(path.resolve("/test/dir/linked.txt"))
+	})
+
 	it("preserves link traversal for existing non-tool callers", async () => {
 		const mockSpawn = vi.mocked(childProcess.spawn)
 		// The process double provides the events used by execRipgrep.

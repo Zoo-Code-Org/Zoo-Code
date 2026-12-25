@@ -70,7 +70,12 @@ export async function listFiles(
 			remainingLimit,
 			!followSymlinks,
 		)
-		return formatAndCombineResults(files, directories, limit)
+		const [results, limitReached] = formatAndCombineResults(files, directories, limit)
+		if (limitReached && !followSymlinks) {
+			const firstLevel = await getFirstLevelDirectories(dirPath, ignoreInstance, true)
+			return ensureFirstLevelDirectoriesIncluded(results, firstLevel, limit)
+		}
+		return [results, limitReached]
 	}
 
 	// For recursive mode, use the original approach but ensure first-level directories are included
@@ -85,7 +90,7 @@ export async function listFiles(
 
 	// If we hit the limit, ensure all first-level directories are included
 	if (limitReached) {
-		const firstLevelDirs = await getFirstLevelDirectories(dirPath, ignoreInstance)
+		const firstLevelDirs = await getFirstLevelDirectories(dirPath, ignoreInstance, !followSymlinks)
 		return ensureFirstLevelDirectoriesIncluded(results, firstLevelDirs, limit)
 	}
 
@@ -95,15 +100,31 @@ export async function listFiles(
 /**
  * Get only the first-level directories in a path
  */
-async function getFirstLevelDirectories(dirPath: string, ignoreInstance: ReturnType<typeof ignore>): Promise<string[]> {
+async function getFirstLevelDirectories(
+	dirPath: string,
+	ignoreInstance: ReturnType<typeof ignore>,
+	includeSymlinkNames = false,
+): Promise<string[]> {
 	const absolutePath = path.resolve(dirPath)
 	const directories: string[] = []
+	const links: string[] = []
 
 	try {
 		const entries = await fs.promises.readdir(absolutePath, { withFileTypes: true })
 
 		for (const entry of entries) {
-			if (entry.isDirectory() && !entry.isSymbolicLink()) {
+			if (includeSymlinkNames && entry.isSymbolicLink()) {
+				const fullLinkPath = path.join(absolutePath, entry.name)
+				const context: ScanContext = {
+					isTargetDir: false,
+					insideExplicitHiddenTarget: false,
+					basePath: dirPath,
+					ignoreInstance,
+				}
+				if (shouldIncludeDirectory(entry.name, fullLinkPath, context)) {
+					links.push(fullLinkPath)
+				}
+			} else if (entry.isDirectory() && !entry.isSymbolicLink()) {
 				const fullDirPath = path.join(absolutePath, entry.name)
 				const context: ScanContext = {
 					isTargetDir: false,
@@ -121,7 +142,7 @@ async function getFirstLevelDirectories(dirPath: string, ignoreInstance: ReturnT
 		console.warn(`Could not read directory ${absolutePath}: ${err}`)
 	}
 
-	return directories
+	return [...links.sort(), ...directories.sort()]
 }
 
 /**
@@ -132,46 +153,10 @@ function ensureFirstLevelDirectoriesIncluded(
 	firstLevelDirs: string[],
 	limit: number,
 ): [string[], boolean] {
-	// Create a set of existing paths for quick lookup
-	const existingPaths = new Set(results)
-
-	// Find missing first-level directories
-	const missingDirs = firstLevelDirs.filter((dir) => !existingPaths.has(dir))
-
-	if (missingDirs.length === 0) {
-		// All first-level directories are already included
-		return [results, true]
-	}
-
-	// We need to make room for the missing directories
-	// Remove items from the end (which are likely deeper in the tree)
-	const itemsToRemove = Math.min(missingDirs.length, results.length)
-	const adjustedResults = results.slice(0, results.length - itemsToRemove)
-
-	// Add the missing directories at the beginning (after any existing first-level dirs)
-	// First, separate existing results into first-level and others
-	const resultPaths = adjustedResults.map((r) => path.resolve(r))
-	const basePath = path.resolve(firstLevelDirs[0]).split(path.sep).slice(0, -1).join(path.sep)
-
-	const firstLevelResults: string[] = []
-	const otherResults: string[] = []
-
-	for (let i = 0; i < adjustedResults.length; i++) {
-		const resolvedPath = resultPaths[i]
-		const relativePath = path.relative(basePath, resolvedPath)
-		const depth = relativePath.split(path.sep).length
-
-		if (depth === 1) {
-			firstLevelResults.push(adjustedResults[i])
-		} else {
-			otherResults.push(adjustedResults[i])
-		}
-	}
-
-	// Combine: existing first-level dirs + missing first-level dirs + other results
-	const finalResults = [...firstLevelResults, ...missingDirs, ...otherResults].slice(0, limit)
-
-	return [finalResults, true]
+	// Keep first-level names before deeper results when a capped file scan used all slots.
+	const firstLevelSet = new Set(firstLevelDirs)
+	const remainingResults = results.filter((result) => !firstLevelSet.has(result))
+	return [[...firstLevelDirs, ...remainingResults].slice(0, limit), true]
 }
 
 /**
