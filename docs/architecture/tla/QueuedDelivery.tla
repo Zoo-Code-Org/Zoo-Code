@@ -6,6 +6,8 @@
 \* Result: Safe passes in 8 states; EarlyAck fails in 3 states. Storage and expansion are Save or Fail.
 \* Review: PR 3011 initial loss covered. Claude e91fd125: 0 covered, 1 added, 4 gaps.
 \* The added user removal action checks conservation. Gaps: save liveness, rewind time, ask status, payload.
+\* Review 2026-12-25: Claude 81b62562: 0 covered, 0 added, 2 gaps.
+\* Saved-turn identity and superseded ask callbacks need Task tests; this model abstracts both.
 \* Cost: both checks take under 2 seconds. Limitations: one message, no restart or concurrent process.
 
 EXTENDS Naturals
