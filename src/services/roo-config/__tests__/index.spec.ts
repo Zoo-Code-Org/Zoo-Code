@@ -28,6 +28,7 @@ vi.mock("../../search/file-search", () => ({
 
 import {
 	getGlobalRooDirectory,
+	getGlobalHomeDirectory,
 	getGlobalAgentsDirectory,
 	getProjectRooDirectoryForCwd,
 	getProjectAgentsDirectoryForCwd,
@@ -61,6 +62,19 @@ describe("RooConfigService", () => {
 			mockHomedir.mockReturnValue("/different/home")
 			const result = getGlobalRooDirectory()
 			expect(result).toBe(path.join("/different/home", ".roo"))
+		})
+	})
+
+	describe("getGlobalHomeDirectory", () => {
+		it("should return the home directory", () => {
+			const result = getGlobalHomeDirectory()
+			expect(result).toBe("/mock/home")
+		})
+
+		it("should handle different home directories", () => {
+			mockHomedir.mockReturnValue("/different/home")
+			const result = getGlobalHomeDirectory()
+			expect(result).toBe("/different/home")
 		})
 	})
 
