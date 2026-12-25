@@ -6,6 +6,11 @@ import type { ClineMessage } from "@roo-code/types"
 import { TranslationProvider } from "@/i18n/__mocks__/TranslationContext"
 import FileChangesPanel from "../components/chat/FileChangesPanel"
 
+vi.mock("diff", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("diff")>()
+	return { ...actual, createTwoFilesPatch: vi.fn(actual.createTwoFilesPatch) }
+})
+
 const mockPostMessage = vi.fn()
 
 vi.mock("@src/utils/vscode", () => ({
@@ -494,6 +499,7 @@ describe("FileChangesPanel", () => {
 			for (const toggle of screen.getAllByTestId("accordian-toggle")) fireEvent.click(toggle)
 			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "before\n" } })
 			respond({ type: "fileContent", fileContent: { path: "other.ts", content: "neighbor\n" } })
+			vi.mocked(createTwoFilesPatch).mockClear()
 			const changed = { ...createEditWithOriginal({ diff: "revised" }), ts: TS + 1 }
 			rerender(
 				<TranslationProvider>
@@ -506,6 +512,8 @@ describe("FileChangesPanel", () => {
 				"src/foo.ts",
 			])
 			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "after\n" } })
+			expect(createTwoFilesPatch).toHaveBeenCalledTimes(1)
+			expect(createTwoFilesPatch).toHaveBeenCalledWith("src/foo.ts", "src/foo.ts", "start\n", "after\n")
 			const rows = screen.getAllByTestId("accordian-code").map((row) => row.textContent)
 			expect(rows).toContain(createTwoFilesPatch("src/foo.ts", "src/foo.ts", "start\n", "after\n"))
 			expect(rows).toContain(createTwoFilesPatch("other.ts", "other.ts", "other\n", "neighbor\n"))
