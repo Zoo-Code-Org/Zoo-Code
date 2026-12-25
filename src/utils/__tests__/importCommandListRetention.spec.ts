@@ -147,6 +147,7 @@ describe("imported command lists survive a later save", () => {
 			}),
 			setProviderSettings: vi.fn().mockResolvedValue(undefined),
 			canReplaceProviderSettings: vi.fn().mockReturnValue(true),
+			checkProviderSettingsFreshness: vi.fn().mockResolvedValue(undefined),
 			getValue: vi.fn((key: string) => state[key]),
 		} as unknown as ContextProxy
 
