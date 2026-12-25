@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { providerIdentifiers } from "@roo-code/types"
+import { providerIdentifiers, providerSettingsWithIdSchema } from "@roo-code/types"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 import { ProviderSettingsManager } from "../ProviderSettingsManager"
 import { LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../activeProviderSettings"
@@ -65,6 +65,24 @@ async function recoveryStore() {
 	})
 	return { context, manager: new ProviderSettingsManager(context), read: () => raw }
 }
+
+it("deletes a visible sanitized profile without restoring its invalid raw entry", async () => {
+	const { context, manager, read } = await recoveryStore()
+	await manager.initialize()
+	await manager.saveConfig("keep", { apiProvider: providerIdentifiers.openai, openAiApiKey: "keep-key" })
+	const before = envelope.parse(JSON.parse(read())).apiConfigs
+	expect(providerSettingsWithIdSchema.safeParse(before.old).success).toBe(false)
+	expect(await manager.listConfig()).toContainEqual(expect.objectContaining({ name: "old", id: "old-id" }))
+
+	await manager.deleteConfig("old")
+
+	const stored = envelope.parse(JSON.parse(read())).apiConfigs
+	expect(stored).not.toHaveProperty("old")
+	expect(stored.keep).toEqual(before.keep)
+	const restarted = new ProviderSettingsManager(context)
+	await restarted.initialize()
+	expect(await restarted.listConfig()).not.toContainEqual(expect.objectContaining({ name: "old" }))
+})
 
 it("keeps migrated fields and the removed provider recovery identifier", async () => {
 	const { context, manager, read } = await recoveryStore()

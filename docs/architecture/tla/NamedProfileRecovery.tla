@@ -1,5 +1,9 @@
 ---------------------- MODULE NamedProfileRecovery ----------------------
 EXTENDS TLC
+\* Claude3093 session6e7c8ce7 M1: explicit deletion must remove a schema-invalid visible entry.
+\* Expected: deleteName restores raw data; the real delete regression must reject that source fault.
+\* Reuse phase and requested. No new state variable or runtime change.
+\* Result: base24 passes; all6 faults fail. The source deletion fault fails the new regression.
 (***************************************************************************
 Claude #3112 e7f10aa1 model ratchet: added1. Activation observes and acknowledges within one atomic model action.
 A peer save can precede or follow that action; two-lock fault permits a save between observation and acknowledgement.
@@ -41,6 +45,12 @@ Init == ( /\ explicit \in BOOLEAN /\ requested \in {"valid", "removed"}
         \/ ( /\ explicit = TRUE /\ requested = "old"
              /\ stored = [target |-> "old", other |-> "hidden"]
              /\ phase = "activation-ready" /\ migrated = FALSE )
+        \/ ( /\ explicit = TRUE /\ requested = "removed" /\ stored = Raw
+             /\ phase = "delete-ready" /\ migrated = FALSE )
+DeleteVisible == /\ phase = "delete-ready" /\ phase' = "deleted"
+                 /\ stored' = [stored EXCEPT !.target = IF Fault = "deleteName" THEN Raw.target ELSE "missing"]
+                 /\ UNCHANGED <<explicit, requested, migrated>>
+ExplicitDeletion == phase # "deleted" \/ stored.target = "missing"
 Write == /\ phase = "ready" /\ phase' = "stored"
          /\ stored' = [target |-> IF (explicit /\ Fault # "restoreTarget") \/ Fault = "hiddenSave" THEN requested ELSE Raw.target,
                         other |-> IF Fault = "dropOther" THEN "missing" ELSE Raw.other]
@@ -65,7 +75,7 @@ ActivationReturn == /\ ((Fault # "staleActivation" /\ phase \in {"activation-rea
                     /\ requested' = IF Fault = "staleActivation" THEN requested ELSE stored.target
                     /\ UNCHANGED <<explicit,stored,migrated>>
 ActivationMatchesAcknowledgedSnapshot == phase # "activated" \/ requested = stored.target
-Next == ActivationObserve \/ ActivationPeerSave \/ ActivationReturn \/ Write \/ Reject \/ Migrate
+Next == ActivationObserve \/ ActivationPeerSave \/ ActivationReturn \/ Write \/ Reject \/ Migrate \/ DeleteVisible
 ExplicitTargetWins == phase # "stored" \/ ~explicit \/ stored.target = requested
 OtherRecoveryStays == stored.other = Raw.other
 NoSilentRepair == phase # "stored" \/ explicit \/ stored.target = Raw.target
