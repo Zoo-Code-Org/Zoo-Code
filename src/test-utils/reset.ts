@@ -5,6 +5,10 @@ export function clearAllMocks(): void {
 	vi.clearAllMocks()
 }
 
+export function resetAllMocks(): void {
+	vi.resetAllMocks()
+}
+
 export function restoreGlobals(): void {
 	vi.restoreAllMocks()
 }
