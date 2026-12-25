@@ -193,7 +193,7 @@ const PARTIAL_MESSAGE_UPDATE_INTERVAL_MS = 120
 export const MODEL_FETCH_TIMEOUT_MS = 5_000
 const QUEUED_FEEDBACK_SAVE_RETRY_DELAYS_MS = [250, 1_000, 4_000] as const
 
-type QueuedAskResolution = { response: ClineAskResponse; requiresDurableAck: boolean }
+type QueuedAskResolution = { requiresDurableAck: boolean }
 
 /**
  * Denial kinds the command policy produces only while blanket auto-deny is on
@@ -210,7 +210,7 @@ export const BLANKET_DENY_AUTO_DENY_KINDS: ReadonlySet<AutoDenyDetail["kind"]> =
 ])
 
 /**
- * What to do with a claimed queued message about to answer a command ask,
+ * What to do with a claimed queued message about to provide feedback on a command ask,
  * decided against the auto-approval policy as it stands NOW.
  */
 type QueuedCommandPolicyAction =
@@ -238,27 +238,20 @@ export function isBlanketDenyEngaged(
 }
 
 function queuedResponseForAsk(type: ClineAsk, text?: string): QueuedAskResolution | undefined {
-	if (type === "command_output") {
+	if (type === "command_output" || type === "api_req_failed" || type === "auto_approval_max_req_reached") {
 		return undefined
 	}
 
 	if (type === "tool") {
 		try {
 			const tool = JSON.parse(text || "{}") as { tool?: string }
-			if (tool.tool === "newTask" || tool.tool === "finishTask") {
-				return { response: "messageResponse", requiresDurableAck: true }
-			}
+			return { requiresDurableAck: tool.tool === "newTask" || tool.tool === "finishTask" }
 		} catch {
-			// Malformed tool asks retain the existing approve-with-feedback behavior.
+			return { requiresDurableAck: false }
 		}
-
-		return { response: "yesButtonClicked", requiresDurableAck: false }
-	}
-	if (type === "command" || type === "use_mcp_server") {
-		return { response: "yesButtonClicked", requiresDurableAck: false }
 	}
 
-	return { response: "messageResponse", requiresDurableAck: type === "completion_result" }
+	return { requiresDurableAck: type === "completion_result" }
 }
 
 const FORCED_CONTEXT_REDUCTION_PERCENT = 75 // Keep 75% of context (remove 25%) on context window errors
@@ -897,7 +890,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		this.messageQueueService.on("stateChanged", this.messageQueueStateChangedHandler)
-		this.messageQueueService.on("drained", (queued) => this.submitQueuedMessage(queued))
 
 		// Set up diff strategy
 		this.diffStrategy = new MultiSearchReplaceDiffStrategy(diffFuzzyThreshold)
@@ -1322,7 +1314,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	private handleQueuedAskResponse(message: QueuedMessage, resolution: QueuedAskResolution): string | undefined {
-		this.handleWebviewAskResponse(resolution.response, message.text, message.images, message.segments)
+		this.handleWebviewAskResponse("messageResponse", message.text, message.images, message.segments)
 		if (resolution.requiresDurableAck) {
 			return message.id
 		}
@@ -1331,18 +1323,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	/**
-	 * Re-read the auto-approval policy immediately before a queued message would
-	 * stand in for a command ask's approval, and consult the full command policy
-	 * under the fresh state if blanket deny now engages.
-	 *
-	 * The queued-answer shortcut skips `checkAutoApproval` and the ask's decision
-	 * otherwise rides on a single settings snapshot taken before the prompt was
-	 * shown. A blanket-deny flip landing between the snapshot and the consume is
-	 * invisible to that frozen gate, and the queued message would auto-approve an
-	 * unallowlisted command — fail-OPEN through a window as wide as the prompt
-	 * dwell. Re-reading here closes it: while blanket deny engages, the message
-	 * is never consumed as approval and the ask gets the structured denial policy
-	 * would have produced without a queued message.
+	 * Check current command policy before consuming feedback. Settings can
+	 * change while the prompt is pending. A policy answer leaves feedback queued;
+	 * if the command still needs approval, feedback declines the operation.
 	 *
 	 * With `abortSignal`, the re-check settles on the abort itself instead of
 	 * merely losing a race against it: the fresh-state read ends in uncancellable
@@ -1386,12 +1369,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		if (freshState === "aborted" || signal?.aborted) {
 			return { action: "release" }
 		}
-		if (!isBlanketDenyEngaged(freshState)) {
-			// Disengaged: the queued answer is a legitimate approval, as before.
-			return { action: "consume" }
-		}
-		// Engaged: the full policy decides with the fresh state and the same
-		// inputs as the ask-time `checkAutoApproval` call.
 		const approval = await checkAutoApproval({
 			state: freshState,
 			cwd: commandCwd ?? this.cwd,
@@ -1409,13 +1386,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		if (approval.decision === "approve") {
 			return { action: "approve" }
 		}
-		return { action: "release" }
+		return { action: isBlanketDenyEngaged(freshState) ? "release" : "consume" }
 	}
 
 	/**
 	 * Apply a queued-command policy re-check outcome to a claimed message: the
-	 * claim is released on every path except the legitimate consume, and an
-	 * engaged-policy outcome resolves the ask the same way the no-queued-message
+	 * claim is released on every path except consumption, and a policy outcome
+	 * resolves the ask the same way the no-queued-message
 	 * path would (structured denial, approval, or — for a plain `ask` decision —
 	 * left pending for the user).
 	 */
@@ -1464,8 +1441,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * Latch the turn after a blanket-caused command denial detected outside
 	 * the ask path (the tool's execute-time policy re-check). A message left
 	 * in the queue by that denial answers the denial, not the next ask, so
-	 * without the latch a later non-command ask would consume it as an
-	 * approval. Deliberately not cleared mid-turn: the per-turn reset owns
+	 * without the latch a later ask could consume it as feedback for the
+	 * wrong operation. Deliberately not cleared mid-turn: the per-turn reset owns
 	 * clearing.
 	 */
 	public recordBlanketCommandDenial(): void {
@@ -1498,7 +1475,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		message: Anthropic.MessageParam,
 		reasoning?: string,
 		source = { api: this.api, apiConfiguration: this.apiConfiguration },
-	): Promise<void> {
+	): Promise<boolean> {
 		const resolvesPendingAction =
 			this.pendingAction &&
 			message.role === "user" &&
@@ -1534,6 +1511,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.assistantMessageSavedToHistory = saved
 			this.resolveAssistantMessagePersistence(saved)
 		}
+		return saved
 	}
 
 	/** Cancels the current persistence generation before creating the next assistant-turn boundary. */
@@ -1972,6 +1950,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		progressStatus?: ToolProgressStatus,
 		isProtected?: boolean,
 		autoApprovalContext?: AutoApprovalContext,
+		allowQueuedResponse = true,
 	): Promise<{
 		response: ClineAskResponse
 		text?: string
@@ -2008,53 +1987,42 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// rendered, leaving them stuck on-screen).
 		const provider = this.providerRef.deref()
 		const state = provider ? await provider.getState() : undefined
-		// The blanket auto-deny setting only engages while command auto-approval
-		// is on; while it is disengaged, the queued-message shortcut below is
-		// unaffected.
 		const blanketDenyEngaged = isBlanketDenyEngaged(state)
-		// A queued message normally answers the pending ask, which for command asks
-		// means an unconditional auto-approve. That shortcut must never bypass
-		// blanket deny: while it is engaged, a command ask keeps its policy
-		// decision and the queued message is left in place for a later turn
-		// instead of being consumed as approval. The shared claim gate adds the
-		// per-turn latch: a message a blanket denial left behind answers that
-		// denial, not this ask, and a claim would force the `ask` decision below
-		// while the policy would have auto-answered it — holding a prompt no user
-		// has to see and stalling a hands-free session. Leaving the message
-		// unclaimed lets the policy decision stand and keeps the message queued.
-		const queueMayAnswerThisAsk = !(blanketDenyEngaged && type === "command")
-		// A queued message must not short-circuit protected asks (e.g.
-		// DCG-blocked commands): claiming one here skips checkAutoApproval, and
-		// the drain below would auto-approve what protection intentionally
-		// leaves pending for explicit user approval.
+		const queuedAskResolution = queuedResponseForAsk(type, text)
+		// Use the actual command directory or this task's workspace, which can
+		// differ from the provider's workspace for a resumed or child task.
+		const policy = await checkAutoApproval({
+			state,
+			cwd: autoApprovalContext?.commandCwd ?? this.cwd,
+			ask: type,
+			text,
+			isProtected,
+			dcgDecision: autoApprovalContext?.dcgDecision,
+			fileTargets: autoApprovalContext?.fileTargets,
+			// Judge a cross-mode new_task ask against this task's mode.
+			currentMode: await this.getTaskMode(),
+		})
+		const isOperationAsk =
+			type === "command" ||
+			type === "use_mcp_server" ||
+			(type === "tool" && !queuedAskResolution?.requiresDurableAck)
+		// Prequeued feedback can still interrupt a task handoff or answer a
+		// conversation prompt. Operation policy answers always take precedence.
+		const queueMayAnswerThisAsk =
+			allowQueuedResponse &&
+			!isProtected &&
+			!(blanketDenyEngaged && type === "command") &&
+			policy.decision !== "deny" &&
+			(!isOperationAsk || policy.decision === "ask")
 		const queuedMessage =
-			partial === true ||
-			type === "command_output" ||
-			isProtected ||
-			!queueMayAnswerThisAsk ||
-			!this.mayDrainQueuedMessageForAsk()
-				? undefined
-				: this.messageQueueService.claimNextMessage()
-		const queuedAskResolution = queuedMessage ? queuedResponseForAsk(type, text) : undefined
-		// `this.cwd`, not `provider.cwd`:
-		// The path inside `text` was made relative to this task's workspace,
-		// which for a resumed or child task need not be the one the provider
-		// currently reports. A forwarded `commandCwd` overrides that for policy:
-		// the command lists judge the directory the command actually runs in.
-		const approval = queuedAskResolution
-			? ({ decision: "ask" } as const)
-			: await checkAutoApproval({
-					state,
-					cwd: autoApprovalContext?.commandCwd ?? this.cwd,
-					ask: type,
-					text,
-					isProtected,
-					dcgDecision: autoApprovalContext?.dcgDecision,
-					fileTargets: autoApprovalContext?.fileTargets,
-					// The task's own mode, so a cross-mode `new_task` ask is
-					// judged as the mode switch it is (issue #2906).
-					currentMode: await this.getTaskMode(),
-				})
+			!this.abort &&
+			partial !== true &&
+			queuedAskResolution &&
+			queueMayAnswerThisAsk &&
+			this.mayDrainQueuedMessageForAsk()
+				? this.messageQueueService.claimNextMessage()
+				: undefined
+		const approval = queuedMessage ? ({ decision: "ask" } as const) : policy
 		const isAutoAnswered = approval.decision === "approve" || approval.decision === "deny"
 		const autoApprovalDecision = isAutoAnswered ? approval.decision : undefined
 
@@ -2176,7 +2144,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// reason is system-generated.
 		this.pendingAutoDenyDetail = approval.decision === "deny" ? approval.autoDeny : undefined
 		// A blanket-caused denial leaves the queued messages this turn for later
-		// turns; latch so no ask in this turn consumes one as approval. Set only on
+		// turns; latch so no other ask in this turn consumes it. Set only on
 		// blanket-caused denials — here and at the consume-site re-check
 		// (`applyQueuedCommandPolicyAction`) — and never cleared mid-turn: the
 		// per-turn reset owns clearing, so a later non-denied ask cannot drop the
@@ -2208,9 +2176,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// block (via the `pWaitFor`).
 		const isBlocking = !(this.askResponse !== undefined || this.lastMessageTs !== askTs)
 		const isMessageQueued = !this.messageQueueService.isEmpty()
-		// Keep queued user messages intact during command_output asks. Those asks
-		// are terminal flow-control, not conversational turns.
-		const shouldDrainQueuedMessageForAsk = type !== "command_output"
 		const isStatusMutable = !partial && isBlocking && !isMessageQueued && approval.decision === "ask"
 
 		let queuedMessageId: string | undefined
@@ -2301,7 +2266,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		} else if (queuedMessage && queuedAskResolution) {
 			if (type === "command") {
 				// The snapshot gate is frozen; blanket deny may have engaged since the
-				// ask began. Re-read policy before the message stands in for approval.
+				// ask began. Re-read policy before consuming feedback.
 				// Drain-site parity for cancellation and cleanup: the fresh policy
 				// read ends in an uncancellable provider read, so an abort poller
 				// aborts a signal the re-check itself awaits — settling it on the
@@ -2327,7 +2292,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						recheckAbort.signal,
 					)
 					if (!this.abort && this.askResponse === undefined && this.lastMessageTs === askTs) {
-						// Any outcome on a still-live ask — the user answered or the
+						// Any outcome on an ask that is no longer live — the user answered or the
 						// ask was superseded — leaves the message for the next
 						// consumer; the `finally` below releases the claim and the ask
 						// resolves with the user's own response via the pWaitFor.
@@ -2356,10 +2321,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						this.messageQueueService.releaseMessage(queuedMessage.id)
 					}
 				}
-			} else {
+			} else if (!this.abort && this.askResponse === undefined && this.lastMessageTs === askTs) {
 				queuedMessageId = this.handleQueuedAskResponse(queuedMessage, queuedAskResolution)
+			} else {
+				this.messageQueueService.releaseMessage(queuedMessage.id)
 			}
-		} else if (shouldDrainQueuedMessageForAsk && isMessageQueued) {
+		} else if (isMessageQueued) {
 			// The claim gate (per-turn latch, or blanket deny engaged for a command
 			// ask) left the queued message untouched. If the policy still leaves the
 			// prompt pending, the non-empty queue keeps `isStatusMutable` false, so
@@ -2428,40 +2395,33 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						return true
 					}
 
-					// If a queued message arrives while we're blocked on an ask (e.g. a follow-up
-					// suggestion click that was incorrectly queued due to UI state), consume it
-					// immediately so the task doesn't hang. Command asks under blanket deny are
-					// excluded (`queueMayAnswerThisAsk`): a queued message must never stand in
-					// for the explicit approval the policy withheld. Protected asks are exempt
-					// too: like the pre-block drain above, they must wait for explicit user
-					// approval.
+					// Drain feedback that arrived during a still-pending ask.
 					if (
 						queueMayAnswerThisAsk &&
-						shouldDrainQueuedMessageForAsk &&
-						!isProtected &&
+						queuedAskResolution &&
 						!queuedCommandPolicyCheck &&
 						this.mayDrainQueuedMessageForAsk()
 					) {
 						const message = this.messageQueueService.claimNextMessage()
-						const resolution = message ? queuedResponseForAsk(type, text) : undefined
-						if (message && resolution) {
+						if (message) {
 							if (type === "command") {
 								// Claim first, then verify the policy off-predicate: a
 								// blanket-deny flip landing during the prompt dwell is
 								// invisible to the frozen snapshot gate, so the claim is
 								// provisional until the fresh check clears it.
-								queuedCommandPolicyCheck = verifyDrainedCommandMessage(message, resolution).catch(
-									(error) => {
-										// The background check must never reject unhandled;
-										// on failure the claim is released so the message
-										// stays available to a later consumer.
-										console.error("[Task#ask] queued command policy re-check failed:", error)
-										this.messageQueueService.releaseMessage(message.id)
-										armAskStatusTimers()
-									},
-								)
+								queuedCommandPolicyCheck = verifyDrainedCommandMessage(
+									message,
+									queuedAskResolution,
+								).catch((error) => {
+									// The background check must never reject unhandled;
+									// on failure the claim is released so the message
+									// stays available to a later consumer.
+									console.error("[Task#ask] queued command policy re-check failed:", error)
+									this.messageQueueService.releaseMessage(message.id)
+									armAskStatusTimers()
+								})
 							} else {
-								queuedMessageId = this.handleQueuedAskResponse(message, resolution)
+								queuedMessageId = this.handleQueuedAskResponse(message, queuedAskResolution)
 							}
 						}
 					}
@@ -2901,9 +2861,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			{ isNonInteractive: true } /* options */,
 			contextCondense,
 		)
-
-		// Process any queued messages after condensing completes
-		this.processQueuedMessages()
 	}
 
 	async say(
@@ -4177,16 +4134,80 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			// Add environment details as its own text block, separate from tool
 			// results.
-			const finalUserContent = [...contentWithoutEnvDetails, { type: "text" as const, text: environmentDetails }]
+			const baseUserContent = [...contentWithoutEnvDetails, { type: "text" as const, text: environmentDetails }]
+			const finalUserContent = [...baseUserContent]
 			// Retries reuse the saved turn. Empty content can resume a turn already in history.
 			const isEmptyUserContent = currentUserContent.length === 0
-			const shouldAddUserMessage = shouldAddUserMessageToHistory({
-				retryAttempt: currentItem.retryAttempt,
-				isEmptyUserContent,
-			})
-			if (shouldAddUserMessage && !currentItem.userTurnSaved) {
-				await this.addToApiConversationHistory({ role: "user", content: finalUserContent })
-				this.recordMessageCount("user")
+			const firstAttempt = (currentItem.retryAttempt ?? 0) === 0
+			const queuedMessage =
+				firstAttempt && !currentItem.userTurnSaved && !this.abort && this.apiConversationHistory.length > 0
+					? this.messageQueueService.claimNextMessage()
+					: undefined
+			const shouldAddUserMessage =
+				!!queuedMessage ||
+				shouldAddUserMessageToHistory({
+					retryAttempt: currentItem.retryAttempt,
+					isEmptyUserContent,
+				})
+			let queuedMessageSaved = false
+			let queuedMessageIncluded = false
+			let feedbackTs: number | undefined
+			const historyLength = this.apiConversationHistory.length
+			try {
+				if (queuedMessage) {
+					const queuedContent = await this.userInputContent(queuedMessage.text, queuedMessage.segments)
+					// The user can remove the message while mention expansion waits for a file.
+					if (
+						!this.abort &&
+						this.messageQueueService.messages.some((message) => message.id === queuedMessage.id)
+					) {
+						finalUserContent.push(...queuedContent, ...formatResponse.imageBlocks(queuedMessage.images))
+						queuedMessageIncluded = true
+					}
+				}
+				if (
+					shouldAddUserMessage &&
+					!currentItem.userTurnSaved &&
+					(!queuedMessage || queuedMessageIncluded || !isEmptyUserContent)
+				) {
+					// The row timestamp must precede the API turn for edit and rewind.
+					feedbackTs = queuedMessageIncluded ? Date.now() : undefined
+					const saved = await this.addToApiConversationHistory({
+						role: "user",
+						content: finalUserContent,
+					})
+					if (queuedMessageIncluded && !saved) {
+						// Keep the tool results and continue the turn. A later request can
+						// retry the queued feedback without sending it twice.
+						this.apiConversationHistory.pop()
+						if (!isEmptyUserContent) {
+							await this.addToApiConversationHistory({ role: "user", content: baseUserContent })
+						}
+					} else {
+						queuedMessageSaved = queuedMessageIncluded && saved
+					}
+					if (!queuedMessageIncluded || saved || !isEmptyUserContent) this.recordMessageCount("user")
+				}
+			} catch (error) {
+				if (queuedMessage && this.apiConversationHistory.length > historyLength) {
+					this.apiConversationHistory.pop()
+				}
+				throw error
+			} finally {
+				if (queuedMessage) {
+					if (queuedMessageSaved && queuedMessageIncluded) {
+						this.messageQueueService.removeMessage(queuedMessage.id)
+						await this.addToClineMessages({
+							ts: feedbackTs!,
+							type: "say",
+							say: "user_feedback",
+							text: queuedMessage.text,
+							images: queuedMessage.images,
+						})
+					} else {
+						this.messageQueueService.releaseMessage(queuedMessage.id)
+					}
+				}
 			}
 
 			// Since we sent off a placeholder api_req_started message to update the
@@ -6714,33 +6735,5 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this._messageManager = new MessageManager(this)
 		}
 		return this._messageManager
-	}
-
-	private submitQueuedMessage(queued: QueuedMessage): void {
-		setTimeout(() => {
-			this.submitUserMessage(queued.text, queued.images, undefined, undefined, queued.segments).catch((err) =>
-				console.error(`[Task] Failed to submit queued message:`, err),
-			)
-		}, 0)
-	}
-
-	/**
-	 * Process any queued messages by dequeuing and submitting them.
-	 * This ensures that queued user messages are sent when appropriate,
-	 * preventing them from getting stuck in the queue.
-	 *
-	 * @param context - Context string for logging (e.g., the calling tool name)
-	 */
-	public processQueuedMessages(): void {
-		try {
-			if (!this.messageQueueService.isEmpty()) {
-				const queued = this.messageQueueService.drain()
-				if (queued) {
-					this.submitQueuedMessage(queued)
-				}
-			}
-		} catch (e) {
-			console.error(`[Task] Queue processing error:`, e)
-		}
 	}
 }

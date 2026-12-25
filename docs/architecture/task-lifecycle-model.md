@@ -151,11 +151,13 @@ Merged PR #1625 changed the confirmed downstream readers: `getEnvironmentDetails
 
 `scripts/check-delegated-mode-readers.ts` does not execute `getEnvironmentDetails`, `presentAssistantMessage`, or `validateToolUse`. It checks the production handoff selector and a pure built-in-mode permission divergence, establishing that the wrong source is observable. It is refinement support, not exhaustive reader coverage. Other mode-sensitive consumers remain an explicit inventory gap, and this suite does not claim universal task-local reader isolation.
 
-## Queue ask landing model
+## Queue delivery model
 
-`scripts/check-queue-ask-landing.ts` is a bounded model of where a queued message lands after `MessageQueueService` drains it. It imports the real `MessageQueueService` and the `nextRunState` kernel. The `askResponse` slot and the `setTimeout(0)` hop in `Task.ts` are model abstractions, because `Task.ts` needs VS Code.
+`QueuedDelivery.tla` checks that an added message stays queued until an ask consumes it or the next API request saves it. The `EarlyAck` fault removes a claimed message before saving and violates `NoLoss`. The model treats mention expansion and storage as success or failure. It does not model process restart or other processes.
 
-The invariant is that every added message is queued, in flight, in the slot, or consumed. Nothing is dropped. The production policy sets the slot with no ask pending, and the next `ask()` resets it. The model keeps this gap as a known witness (#2421). The requeue policy is the proposed fix and must stay clean. Remove the witness when production changes.
+`QueuedFirstTurn.tla` checks that deleting queued feedback cannot erase the original task turn. Its `EarlyMerge` fault puts feedback in the first API turn and fails `TaskPreserved`. The fixed policy sends first-turn queued feedback at a later request. A focused `Task` test runs the actual request boundary and `MessageManager` rewind.
+
+`scripts/check-queue-ask-landing.ts` explores the real `MessageQueueService` through claim, release, save, acknowledge, ask, edit, and user removal actions. It checks conservation for two messages across bounded action orders. Focused `Task` tests check the actual request and ask boundaries. The script does not execute `Task` because it requires the VS Code host.
 
 ## Task fan-out protocol model
 
