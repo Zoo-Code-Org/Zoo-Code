@@ -163,7 +163,17 @@ async function broadcastTelemetryState(origin?: ClineProvider): Promise<void> {
 // Webview messages run concurrently. A draft can arrive before the first image scan finishes.
 const pendingTaskCreations = new WeakMap<ClineProvider, Promise<Task>>()
 // Posting can fail silently or reach a view that has not mounted ChatView yet.
+const MAX_RETURNED_DRAFTS = 32
 const returnedDrafts = new WeakMap<ClineProvider, Map<string, ReturnedDraft>>()
+
+export function pruneReturnedDrafts(provider: ClineProvider, deletedIds: readonly string[] = []) {
+	const pending = returnedDrafts.get(provider)
+	if (!pending) return
+	const currentId = provider.getCurrentTask()?.taskId
+	for (const [id, draft] of pending) {
+		if (draft.taskId !== currentId || (draft.taskId && deletedIds.includes(draft.taskId))) pending.delete(id)
+	}
+}
 
 export const webviewMessageHandler = async (
 	provider: ClineProvider,
@@ -4327,6 +4337,7 @@ export const webviewMessageHandler = async (
 		 */
 
 		case "requestReturnedDrafts": {
+			pruneReturnedDrafts(provider)
 			for (const returnedDraft of returnedDrafts.get(provider)?.values() ?? []) {
 				await provider.postMessageToWebview({ type: "returnedDraft", returnedDraft })
 			}
@@ -4336,6 +4347,7 @@ export const webviewMessageHandler = async (
 			const pending = returnedDrafts.get(provider)
 			if (message.requestId && pending?.get(message.requestId)?.taskId === message.taskId) {
 				pending?.delete(message.requestId)
+				await provider.postMessageToWebview({ type: "returnedDraftAccepted", requestId: message.requestId })
 			}
 			break
 		}
@@ -4365,9 +4377,14 @@ export const webviewMessageHandler = async (
 			} catch (error) {
 				provider.log(`[queueMessage] Could not queue the draft: ${error}`)
 			}
+			if (draft.taskId !== provider.getCurrentTask()?.taskId) break
 			const pending = returnedDrafts.get(provider) ?? new Map<string, ReturnedDraft>()
 			returnedDrafts.set(provider, pending)
 			pending.set(draft.requestId, draft)
+			if (pending.size > MAX_RETURNED_DRAFTS) {
+				const oldest = pending.keys().next()
+				if (!oldest.done) pending.delete(oldest.value)
+			}
 			await provider.postMessageToWebview({ type: "returnedDraft", returnedDraft: draft })
 			break
 		}

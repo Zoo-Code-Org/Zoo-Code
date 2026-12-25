@@ -635,7 +635,28 @@ describe("ChatView approval button behavior", () => {
 			)
 		})
 
-		it("waits for the original task and restores each draft with its own mention sources", () => {
+		it("drops pending and late drafts on task switch and requests replay on visibility", () => {
+			renderChatView()
+			act(() => hydrateState([], "task-1"))
+			invoke("setChatBoxMessage", "busy", [])
+			deliver(draft)
+			act(() => hydrateState([], "other"))
+			deliver({ ...draft, requestId: "late" })
+			vi.mocked(vscode.postMessage).mockClear()
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", { data: { type: "action", action: "didBecomeVisible" } }),
+				)
+			})
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "requestReturnedDrafts" })
+			act(() => hydrateState([], "task-1"))
+			invoke("setChatBoxMessage", "", [])
+			expect(vscode.postMessage).not.toHaveBeenCalledWith(
+				expect.objectContaining({ type: "acceptReturnedDraft" }),
+			)
+		})
+
+		it("restores each current draft with its own mention sources", () => {
 			renderChatView()
 			act(() => hydrateState([], "other"))
 			const segments = [
@@ -650,6 +671,9 @@ describe("ChatView approval button behavior", () => {
 				expect.objectContaining({ type: "acceptReturnedDraft" }),
 			)
 			act(() => hydrateState([], "task-1"))
+			expect(screen.getByRole("textbox")).toHaveValue("")
+			deliver({ ...draft, text, segments: [...segments] })
+			deliver({ ...draft, requestId: "submission-2" })
 			expect(screen.getByRole("textbox")).toHaveValue(text)
 			send()
 			send()

@@ -160,7 +160,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		const replay = () => webviewMessageHandler(providerAsClineProvider, { type: "requestReturnedDrafts" })
 
 		it("retains each refused submission until the matching chat accepts it", async () => {
-			provider.getCurrentTask.mockReturnValue(undefined)
+			currentTask.messageQueueService.addMessage.mockReturnValue(undefined)
 			const imageOnly = { ...draft, requestId: "submission-2", text: "", segments: [] }
 			await enqueue()
 			await webviewMessageHandler(providerAsClineProvider, { type: "queueMessage", ...imageOnly })
@@ -177,6 +177,11 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 
 			provider.postMessageToWebview.mockClear()
 			await webviewMessageHandler(providerAsClineProvider, accept)
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+				type: "returnedDraftAccepted",
+				requestId: draft.requestId,
+			})
+			provider.postMessageToWebview.mockClear()
 			await replay()
 			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
 				type: "returnedDraft",
@@ -184,11 +189,44 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			})
 		})
 
+		it.each([undefined, "other"])(
+			"removes stale drafts on visibility replay with active task %s",
+			async (taskId) => {
+				currentTask.messageQueueService.addMessage.mockReturnValue(undefined)
+				await enqueue()
+				expect(provider.postMessageToWebview).toHaveBeenCalledWith(restoreDraft)
+				provider.postMessageToWebview.mockClear()
+				provider.getCurrentTask.mockReturnValue(taskId ? { taskId } : undefined)
+				await replay()
+				provider.getCurrentTask.mockReturnValue(currentTask)
+				await replay()
+				expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+			},
+		)
+
+		it("evicts the oldest refused submission", async () => {
+			currentTask.messageQueueService.addMessage.mockReturnValue(undefined)
+			for (let i = 0; i < 33; i++) {
+				await webviewMessageHandler(providerAsClineProvider, {
+					type: "queueMessage",
+					...draft,
+					requestId: String(i),
+				})
+			}
+			provider.postMessageToWebview.mockClear()
+			await replay()
+			expect(provider.postMessageToWebview).toHaveBeenCalledTimes(32)
+			expect(provider.postMessageToWebview).toHaveBeenNthCalledWith(1, {
+				type: "returnedDraft",
+				returnedDraft: { ...draft, requestId: "1" },
+			})
+		})
+
 		it("does not queue a submission addressed to a different task", async () => {
 			currentTask.taskId = "other"
 			await enqueue()
 			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
-			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(restoreDraft)
+			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
 		})
 
 		it("queues a text submission once without returning the accepted draft", async () => {
@@ -244,7 +282,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			expect(provider.postMessageToWebview).toHaveBeenCalledWith(restoreDraft)
 		})
 
-		it("returns the draft if the user switches tasks during the image scan", async () => {
+		it("drops the draft if the user switches tasks during the image scan", async () => {
 			const otherQueue = { addMessage: vi.fn() }
 			resolveImageMentions.mockImplementationOnce(async () => {
 				provider.getCurrentTask.mockReturnValue({ messageQueueService: otherQueue })
@@ -255,11 +293,10 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 
 			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
 			expect(otherQueue.addMessage).not.toHaveBeenCalled()
-			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(restoreDraft)
+			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
 		})
 
 		it.each([
-			{ reason: "no task is active", setup: () => provider.getCurrentTask.mockReturnValue(undefined) },
 			{
 				reason: "the image scan fails",
 				setup: () => resolveImageMentions.mockRejectedValueOnce(new Error("disk")),

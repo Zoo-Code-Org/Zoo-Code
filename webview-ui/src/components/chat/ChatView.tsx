@@ -878,10 +878,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							break
 					}
 					break
+				case "returnedDraftAccepted":
+					if (message.requestId) acceptedDrafts.current.delete(message.requestId)
+					break
 				case "returnedDraft": {
 					const draft = message.returnedDraft
 					// Leave oversized submissions on the host without blocking later drafts.
-					if (!draft || draft.images.length > MAX_IMAGES_PER_MESSAGE) break
+					if (
+						!draft ||
+						draft.taskId !== currentTaskIdRef.current ||
+						draft.images.length > MAX_IMAGES_PER_MESSAGE
+					)
+						break
 					if (acceptedDrafts.current.has(draft.requestId)) {
 						acceptReturnedDraft(draft)
 					} else {
@@ -971,9 +979,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	useEvent("message", handleMessage)
 
+	useLayoutEffect(() => {
+		acceptedDrafts.current.clear()
+		setReturnedDrafts((pending) => pending.filter((draft) => draft.taskId === currentTaskId))
+	}, [currentTaskId])
+
 	useEffect(() => {
 		vscode.postMessage({ type: "requestReturnedDrafts" })
-	}, [])
+	}, [currentTaskId])
 
 	const visibleMessages = useMemo(() => {
 		// Pre-compute checkpoint hashes that have associated user messages for O(1) lookup

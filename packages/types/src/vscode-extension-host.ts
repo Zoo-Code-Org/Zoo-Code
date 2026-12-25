@@ -73,6 +73,7 @@ export interface ExtensionMessage {
 		| "taskHistoryItemUpdated"
 		| "selectedImages"
 		| "returnedDraft"
+		| "returnedDraftAccepted"
 		| "theme"
 		| "workspaceUpdated"
 		| "invoke"
