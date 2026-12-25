@@ -240,6 +240,35 @@ describe("ChatView approval button behavior", () => {
 	const stopButton = () => screen.queryByRole("button", { name: "chat:stop.title" })
 	const request = { type: "say", say: "api_req_started", ts: 2, text: '{"cost":0.01}' } as const
 
+	it("shows Stop from the first task snapshot and hides it when the task closes", async () => {
+		renderChatView()
+		expect(stopButton()).toBeNull()
+		await act(async () => hydrateState([], "task-1"))
+		expect(stopButton()).toBeInTheDocument()
+		fireEvent.click(stopButton()!)
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "cancelTask" })
+		await act(async () => hydrateState([]))
+		expect(stopButton()).toBeNull()
+	})
+
+	it.each(["command", "followup", "completion_result"])(
+		"keeps Stop hidden when background output arrives after %s",
+		async (ask) => {
+			renderChatView()
+			const [task, prompt] = askMessages(ask)
+			const history = [task, request, { ...prompt, ts: 3 }]
+			await act(async () => hydrateState(history, "task-1"))
+			expect(stopButton()).toBeNull()
+			const output = { type: "say", say: "command_output", ts: 4, text: "done", partial: false } as const
+			await act(async () => hydrateState([...history, output], "task-1"))
+			expect(stopButton()).toBeNull()
+			if (ask === "command") {
+				expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
+				expect(screen.getByText(DENY_BUTTON_LABEL)).toBeEnabled()
+			}
+		},
+	)
+
 	it("keeps Stop through a usage update until the task completes", async () => {
 		renderChatView()
 		const task = { type: "say", say: "text", ts: 1, text: "Initial task" } as const

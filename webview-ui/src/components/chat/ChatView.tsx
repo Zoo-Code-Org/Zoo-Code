@@ -277,22 +277,27 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const lastMessage = messages.at(-1)
 	// A usage update or a background message must not reopen an answered prompt.
 	// Task.say("error") ends the pending ask. The task can still retry or request recovery.
-	const lastAction = useMemo(
-		() =>
-			messages.findLast(
-				(message) =>
-					message.type === "ask" ||
-					message.say === "api_req_started" ||
-					message.say === "api_req_finished" ||
-					(message.say === "completion_result" && !message.partial) ||
-					(message.say === "error" && !message.partial) ||
-					message.say === "api_req_retried" ||
-					message.say === "api_req_retry_delayed" ||
-					message.say === "api_req_rate_limit_wait" ||
-					(message.say === "command_output" && !message.partial),
-			),
-		[messages],
-	)
+	const lastAction = useMemo(() => {
+		const action = messages.findLast(
+			(message) =>
+				message.type === "ask" ||
+				message.say === "api_req_started" ||
+				message.say === "api_req_finished" ||
+				(message.say === "completion_result" && !message.partial) ||
+				(message.say === "error" && !message.partial) ||
+				message.say === "api_req_retried" ||
+				message.say === "api_req_retry_delayed" ||
+				message.say === "api_req_rate_limit_wait",
+		)
+		// Background commands can finish after a new prompt or task completion.
+		// Only the Proceed/Kill prompt ends when the final output arrives.
+		if (action?.ask === "command_output") {
+			return messages.findLast(
+				(message) => message === action || (message.say === "command_output" && !message.partial),
+			)
+		}
+		return action
+	}, [messages])
 
 	const volume = typeof soundVolume === "number" ? soundVolume : 0.5
 	const [playNotification] = useSound(`${audioBaseUri}/notification.wav`, { volume, soundEnabled, interrupt: true })
@@ -539,7 +544,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// the task needs input, including follow-ups that have no approval buttons.
 	const isStreaming =
 		isExecuting ||
-		(!lastAction && !!currentTaskId && task?.say === "text") ||
+		(!lastAction && !!currentTaskId && (!task || task.say === "text")) ||
 		((!lastAction || lastAction.say === "api_req_started") && lastMessage?.partial === true)
 	const sendingDisabled = isStreaming || clineAsk === "api_req_failed" || manualCondenseTaskId !== undefined
 
