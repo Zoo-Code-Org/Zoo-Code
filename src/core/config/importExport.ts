@@ -187,6 +187,7 @@ async function applySettingsImport(
 	let importedCommandLists: ImportedCommandListWrite[] = []
 
 	try {
+		await contextProxy.checkProviderSettingsFreshness()
 		const previousProviderProfiles = await providerSettingsManager.export()
 
 		const rawData = JSON.parse(await fs.readFile(filePath, "utf-8"))

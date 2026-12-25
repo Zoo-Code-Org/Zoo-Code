@@ -137,7 +137,7 @@ import { t } from "../../i18n"
 import { buildApiHandler } from "../../api"
 import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/providers/fetchers/lmstudio"
 
-import { ContextProxy, ProviderSettingsUnavailableError } from "../config/ContextProxy"
+import { ContextProxy, isProviderSettingsAccessError, ProviderSettingsResetCleanupError } from "../config/ContextProxy"
 import {
 	assertProviderProfileBound,
 	isNewOrEmptyProviderProfileName,
@@ -1560,7 +1560,11 @@ export class ClineProvider
 							if (hasActualSettings) {
 								await this.activateProviderProfile(
 									{ name: profile.name },
-									{ persistModeConfig: false, expectedCurrentTaskId: historyItem.id },
+									{
+										automatic: true,
+										persistModeConfig: false,
+										expectedCurrentTaskId: historyItem.id,
+									},
 								)
 							} else {
 								// The task will continue with the current/default configuration.
@@ -1596,6 +1600,7 @@ export class ClineProvider
 							{
 								persistModeConfig: false,
 								persistTaskHistory: false,
+								automatic: true,
 								expectedCurrentTaskId: historyItem.id,
 							},
 						)
@@ -2052,7 +2057,7 @@ export class ClineProvider
 				if (hasActualSettings) {
 					await this.activateProviderProfileUnlocked(
 						{ name: profile.name },
-						{ persistModeConfig: false, skipCurrentTaskRebuild: targetTask === null },
+						{ automatic: true, persistModeConfig: false, skipCurrentTaskRebuild: targetTask === null },
 						signal,
 					)
 				} else {
@@ -2169,7 +2174,9 @@ export class ClineProvider
 				`Error create new api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 			)
 
-			vscode.window.showErrorMessage(t("common:errors.create_api_config"))
+			void vscode.window.showErrorMessage(
+				isProviderSettingsAccessError(error) ? error.message : t("common:errors.create_api_config"),
+			)
 			return undefined
 		}
 	}
@@ -2242,10 +2249,13 @@ export class ClineProvider
 
 					if (signal.aborted) return
 
+					let writeStarted = false
 					try {
-						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal)
+						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal, () => {
+							writeStarted = true
+						})
 					} catch (persistError) {
-						if (persistError instanceof ProviderSettingsUnavailableError) throw persistError
+						if (!writeStarted) throw persistError
 						// Saving and activating are separate writes. Put the previous profile back so
 						// storage, context settings, and the task do not disagree about the model.
 						try {
@@ -2268,8 +2278,7 @@ export class ClineProvider
 			vscode.window.showErrorMessage(
 				partialState
 					? t("common:errors.update_profile_model_partial")
-					: error instanceof OrganizationAllowListViolationError ||
-						  error instanceof ProviderSettingsUnavailableError
+					: error instanceof OrganizationAllowListViolationError || isProviderSettingsAccessError(error)
 						? error.message
 						: t("common:errors.create_api_config"),
 			)
@@ -2281,10 +2290,12 @@ export class ClineProvider
 		providerSettings: ProviderSettings,
 		activate: boolean,
 		signal: AbortSignal,
+		onWriteStart?: () => void,
 	): Promise<string | undefined> {
 		assertProviderProfileBound(providerSettings)
 		parseActiveProviderValues(providerSettings)
 		const persist = async (commit: (values: ProviderSettings, selectedName?: string) => Promise<void>) => {
+			onWriteStart?.()
 			// Named profiles and mode maps support the complete active snapshot.
 			const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
 
@@ -2386,6 +2397,8 @@ export class ClineProvider
 		options?: {
 			/** Only an explicit user selection can repair an unavailable record. */
 			allowUnloaded?: boolean
+			/** Mode and history restoration must not revive an empty reset snapshot. */
+			automatic?: boolean
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
@@ -2403,6 +2416,8 @@ export class ClineProvider
 		options?: {
 			/** Only an explicit user selection can repair an unavailable record. */
 			allowUnloaded?: boolean
+			/** Mode and history restoration must not revive an empty reset snapshot. */
+			automatic?: boolean
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
@@ -2410,64 +2425,74 @@ export class ClineProvider
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
+		if (options?.automatic && !this.contextProxy.canAutomaticallyRestoreProviderSettings()) return
 		const candidate = await this.providerSettingsManager.getProfile(args)
 		assertProviderProfileBound(candidate)
 		parseActiveProviderValues(candidate)
 		if (signal?.aborted) return
-		return this.contextProxy.withProviderSettingsMutation(
-			async (commit) => {
-				const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
+		return this.contextProxy
+			.withProviderSettingsMutation(
+				async (commit) => {
+					if (options?.automatic && !this.contextProxy.canAutomaticallyRestoreProviderSettings()) return
+					const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
 
-				if (signal?.aborted) return
+					if (signal?.aborted) return
 
-				const persistModeConfig = options?.persistModeConfig ?? true
-				const persistTaskHistory = options?.persistTaskHistory ?? true
-				const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
+					const persistModeConfig = options?.persistModeConfig ?? true
+					const persistTaskHistory = options?.persistTaskHistory ?? true
+					const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
 
-				if (!skipCurrentTaskRebuild) {
-					// See `upsertProviderProfile` for a description of what this is doing.
-					await Promise.all([
-						this.contextProxy.setValue(
-							"listApiConfigMeta",
-							await this.providerSettingsManager.listConfig(),
-						),
-						commit(providerSettings, name),
-					])
-				}
+					if (!skipCurrentTaskRebuild) {
+						// See `upsertProviderProfile` for a description of what this is doing.
+						await Promise.all([
+							this.contextProxy.setValue(
+								"listApiConfigMeta",
+								await this.providerSettingsManager.listConfig(),
+							),
+							commit(providerSettings, name),
+						])
+					}
 
-				const { mode } = await this.getState()
+					const { mode } = await this.getState()
 
-				if (id && persistModeConfig) {
-					await this.setModeConfig(mode, id)
-				}
+					if (id && persistModeConfig) {
+						await this.setModeConfig(mode, id)
+					}
 
-				// Change the provider for the current task.
-				const expectedCurrentTaskId = options?.expectedCurrentTaskId
-				this.updateTaskApiHandlerIfNeeded(providerSettings, {
-					forceRebuild: true,
-					skipCurrentTaskRebuild,
-					expectedCurrentTaskId,
-				})
-
-				// Update the current task's sticky provider profile, unless this activation is
-				// being used purely as a non-persisting restoration (e.g., reopening a task from history).
-				if (persistTaskHistory) {
-					await this.persistStickyProviderProfileToCurrentTask(name, {
+					// Change the provider for the current task.
+					const expectedCurrentTaskId = options?.expectedCurrentTaskId
+					this.updateTaskApiHandlerIfNeeded(providerSettings, {
+						forceRebuild: true,
 						skipCurrentTaskRebuild,
 						expectedCurrentTaskId,
 					})
-				}
 
-				if (!skipCurrentTaskRebuild) {
-					await this.postStateToWebview()
-				}
+					// Update the current task's sticky provider profile, unless this activation is
+					// being used purely as a non-persisting restoration (e.g., reopening a task from history).
+					if (persistTaskHistory) {
+						await this.persistStickyProviderProfileToCurrentTask(name, {
+							skipCurrentTaskRebuild,
+							expectedCurrentTaskId,
+						})
+					}
 
-				if (providerSettings.apiProvider && !skipCurrentTaskRebuild) {
-					this.emit(RooCodeEventName.ProviderProfileChanged, { name, provider: providerSettings.apiProvider })
-				}
-			},
-			{ allowUnloaded: !!options?.allowUnloaded && !!candidate.apiProvider },
-		)
+					if (!skipCurrentTaskRebuild) {
+						await this.postStateToWebview()
+					}
+
+					if (providerSettings.apiProvider && !skipCurrentTaskRebuild) {
+						this.emit(RooCodeEventName.ProviderProfileChanged, {
+							name,
+							provider: providerSettings.apiProvider,
+						})
+					}
+				},
+				{ allowUnloaded: !!options?.allowUnloaded && !!candidate.apiProvider },
+			)
+			.catch((error: unknown) => {
+				if (!options?.automatic || !isProviderSettingsAccessError(error)) throw error
+				void vscode.window.showWarningMessage(error.message)
+			})
 	}
 
 	async updateCustomInstructions(instructions?: string) {
@@ -2510,6 +2535,7 @@ export class ClineProvider
 	// OpenRouter
 
 	async handleOpenRouterCallback(code: string) {
+		await this.contextProxy.checkProviderSettingsFreshness()
 		const { apiConfiguration, currentApiConfigName = "default" } = await this.getState()
 
 		let apiKey: string
@@ -2624,6 +2650,7 @@ export class ClineProvider
 	// Requesty
 
 	async handleRequestyCallback(code: string, baseUrl: string | null) {
+		await this.contextProxy.checkProviderSettingsFreshness()
 		const { apiConfiguration } = await this.getState()
 
 		const newConfiguration: ProviderSettings = {
@@ -3779,6 +3806,20 @@ export class ClineProvider
 			return
 		}
 
+		let cleanupError: ProviderSettingsResetCleanupError | undefined
+		await queueTelemetryConsentUpdate(async () => {
+			if (TelemetryService.hasInstance()) {
+				TelemetryService.instance.updateTelemetryState(false)
+			}
+			try {
+				await this.contextProxy.resetAllState()
+			} catch (error) {
+				if (!(error instanceof ProviderSettingsResetCleanupError)) throw error
+				cleanupError = error
+			}
+			await ClineProvider.broadcastTelemetryState()
+		})
+
 		// Log out from cloud if authenticated
 		if (CloudService.hasInstance()) {
 			try {
@@ -3791,14 +3832,11 @@ export class ClineProvider
 			}
 		}
 
-		await queueTelemetryConsentUpdate(async () => {
-			if (TelemetryService.hasInstance()) {
-				TelemetryService.instance.updateTelemetryState(false)
-			}
-			await this.contextProxy.resetAllState()
-			await ClineProvider.broadcastTelemetryState()
-		})
-		await this.providerSettingsManager.resetAllConfigs()
+		try {
+			await this.providerSettingsManager.resetAllConfigs()
+		} catch (error) {
+			cleanupError ??= new ProviderSettingsResetCleanupError(error)
+		}
 		// Cached choices point at profiles that no longer exist; re-read the reset mapping.
 		this.localModeConfigIds.clear()
 		this.captureInitialModeConfigIds()
@@ -3806,6 +3844,7 @@ export class ClineProvider
 		await this.removeClineFromStack()
 		await this.postStateToWebview()
 		await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
+		if (cleanupError) await vscode.window.showErrorMessage(cleanupError.message)
 	}
 
 	// logging

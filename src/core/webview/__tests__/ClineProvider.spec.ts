@@ -34,7 +34,9 @@ import type { MentionSegment } from "@roo-code/types"
 import { experimentDefault } from "../../../shared/experiments"
 import { setTtsEnabled } from "../../../utils/tts"
 import { makeUri, makeWorkspaceConfiguration } from "../../../test-utils/vscode"
-import { ContextProxy } from "../../config/ContextProxy"
+import { ContextProxy, ProviderSettingsConflictError } from "../../config/ContextProxy"
+import { ProviderRevisionReadError } from "../../config/providerSettingsLock"
+import { LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../../config/activeProviderSettings"
 import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
 import { importSettingsFromPath } from "../../config/importExport"
 import { WorkspaceIndexingEnablementManager } from "../../../services/code-index/workspace-indexing-enablement-manager"
@@ -4039,6 +4041,93 @@ describe("ClineProvider", () => {
 		expect(remainingTask.dispose).toHaveBeenCalledOnce()
 	})
 
+	test.each([false, true])("fences launch profile seeding after a peer reset: %s", async (reset) => {
+		await provider.providerSettingsManager.resetAllConfigs()
+		const original = { apiProvider: providerIdentifiers.openai, openAiApiKey: "original-key" }
+		await provider.contextProxy.withProviderSettingsMutation((commit) => commit(original, "loaded"))
+		const state = await provider.getState()
+		const peer = new ContextProxy(mockContext)
+		await peer.initialize()
+		if (reset) {
+			await peer.resetAllState()
+			await new ProviderSettingsManager(mockContext).resetAllConfigs()
+		}
+		expect(await provider.providerSettingsManager.listConfig()).toHaveLength(1)
+		vi.spyOn(provider, "getState").mockResolvedValue({ ...state, apiConfiguration: original })
+		const activate = vi.spyOn(provider, "activateProviderProfile")
+		const log = vi.spyOn(provider, "log")
+		await provider.resolveWebviewView(mockWebviewView)
+		const messageHandler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0][0]
+
+		await messageHandler({ type: "webviewDidLaunch" })
+		await vi.waitFor(() => {
+			const rejected = log.mock.calls.some(([message]) => message.startsWith("Error list api configuration:"))
+			expect(rejected || activate.mock.calls.length > 0).toBe(true)
+		})
+		await Promise.allSettled(activate.mock.results.map((result) => result.value))
+		const saved = await mockContext.secrets.get(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
+		if (reset) {
+			expect(saved ?? "").not.toContain("original-key")
+			expect(peer.getProviderSettings()).toEqual({})
+		} else expect(saved).toContain("original-key")
+	})
+
+	test("returns an upsert failure while its error notification remains open", async () => {
+		vi.spyOn(provider.contextProxy, "withProviderSettingsMutation").mockRejectedValueOnce(
+			new ProviderSettingsConflictError(),
+		)
+		let close = () => {}
+		const notification = new Promise<undefined>((resolve) => {
+			close = () => resolve(undefined)
+		})
+		vi.mocked(vscode.window.showErrorMessage).mockReturnValueOnce(notification)
+		let returned = false
+		const saving = provider
+			.upsertProviderProfile("blocked", { apiProvider: providerIdentifiers.openai })
+			.then((result) => {
+				returned = true
+				return result
+			})
+		try {
+			await vi.waitFor(() => expect(returned).toBe(true), { timeout: 500 })
+			await expect(saving).resolves.toBeUndefined()
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(new ProviderSettingsConflictError().message)
+		} finally {
+			close()
+			await saving
+		}
+	})
+
+	test.each(["openrouter", "requesty"] as const)("checks freshness before %s sign-in side effects", async (kind) => {
+		const conflict = new ProviderSettingsConflictError()
+		vi.spyOn(provider.contextProxy, "checkProviderSettingsFreshness").mockRejectedValueOnce(conflict)
+		const save = vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("signed-in")
+		vi.mocked(axios.post).mockClear()
+		const result =
+			kind === "openrouter"
+				? provider.handleOpenRouterCallback("new-code")
+				: provider.handleRequestyCallback("new-key", null)
+		await expect(result).rejects.toBe(conflict)
+		expect(axios.post).not.toHaveBeenCalled()
+		expect(save).not.toHaveBeenCalled()
+	})
+
+	test.each(["openrouter", "requesty"] as const)("accepts a fresh %s sign-in", async (kind) => {
+		vi.spyOn(provider.contextProxy, "checkProviderSettingsFreshness").mockResolvedValueOnce(undefined)
+		const save = vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("signed-in")
+		vi.mocked(axios.post).mockResolvedValueOnce({ data: { key: "new-key" } })
+		if (kind === "openrouter") await provider.handleOpenRouterCallback("new-code")
+		else await provider.handleRequestyCallback("new-key", null)
+		expect(save).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining(
+				kind === "openrouter"
+					? { apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "new-key" }
+					: { apiProvider: providerIdentifiers.requesty, requestyApiKey: "new-key" },
+			),
+		)
+	})
+
 	test("handles webviewDidLaunch message", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 
@@ -6306,6 +6395,47 @@ describe("ClineProvider", () => {
 	})
 
 	describe("handleModeSwitch", () => {
+		test.each([false, true])("only automatic activation skips an unreadable revision: %s", async (automatic) => {
+			const profile = { apiProvider: providerIdentifiers.openai, openAiApiKey: "current-key" }
+			await provider.contextProxy.withProviderSettingsMutation((commit) => commit(profile, "current"))
+			await provider.providerSettingsManager.saveConfig("mapped", profile)
+			const error = new ProviderRevisionReadError("unreadable")
+			vi.spyOn(provider.contextProxy, "withProviderSettingsMutation").mockRejectedValue(error)
+			const activation = provider.activateProviderProfile({ name: "mapped" }, { automatic })
+			if (automatic) {
+				await expect(activation).resolves.toBeUndefined()
+				expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(error.message)
+			} else await expect(activation).rejects.toBe(error)
+		})
+
+		test.each([false, true])("completes a mode switch with a stale peer snapshot: %s", async (stale) => {
+			const original = { apiProvider: providerIdentifiers.openai, openAiApiKey: "original-key" }
+			await provider.contextProxy.withProviderSettingsMutation((commit) => commit(original, "current"))
+			const id = await provider.providerSettingsManager.saveConfig("mapped", {
+				apiProvider: providerIdentifiers.openai,
+				openAiApiKey: "mapped-key",
+			})
+			provider["initialModeConfigIds"] = Promise.resolve({ code: id })
+			const peer = new ContextProxy(mockContext)
+			await peer.initialize()
+			if (stale) await peer.setValue("apiModelId", "peer-model")
+			const activate = vi.spyOn(provider.providerSettingsManager, "activateProfile")
+			const post = vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			vi.mocked(vscode.window.showWarningMessage).mockClear()
+
+			await expect(provider.handleModeSwitch("code")).resolves.toBeUndefined()
+
+			expect(provider.contextProxy.getGlobalState("mode")).toBe("code")
+			expect(provider.contextProxy.getProviderSettings().openAiApiKey).toBe(stale ? "original-key" : "mapped-key")
+			expect(activate).toHaveBeenCalledTimes(stale ? 0 : 1)
+			expect(post).toHaveBeenCalled()
+			if (stale) {
+				expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(
+					new ProviderSettingsConflictError().message,
+				)
+				expect(peer.getProviderSettings().apiModelId).toBe("peer-model")
+			} else expect(vscode.window.showWarningMessage).not.toHaveBeenCalled()
+		})
 		beforeEach(async () => {
 			// Set up webview for each test
 			await provider.resolveWebviewView(mockWebviewView)

@@ -4,7 +4,7 @@ import * as path from "node:path"
 import { providerIdentifiers } from "@roo-code/types"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { flushMacrotasks } from "../../../test-utils/timers"
-import { ContextProxy } from "../ContextProxy"
+import { ContextProxy, ProviderSettingsUnavailableError } from "../ContextProxy"
 import * as revisionStorage from "../providerSettingsLock"
 import * as jsonWriter from "../../../utils/safeWriteJson"
 import {
@@ -436,6 +436,62 @@ it("keeps clients on one host root independent when their SecretStorage differs"
 	}
 })
 
+it.each(["callback", "direct"] as const)(
+	"blocks a legacy-only owner through %s after another client establishes the host domain",
+	async (entry) => {
+		const { root, context, secrets, proxy } = await domainFixture()
+		const vscode = await import("vscode")
+		const identity = vi.spyOn(vscode.env, "machineId", "get")
+		try {
+			identity.mockReturnValue("client-a")
+			const profile = { apiProvider: providerIdentifiers.openai, openAiApiKey: "legacy-key" }
+			const saved = JSON.stringify({ currentApiConfigName: "saved", apiConfigs: { saved: profile } })
+			secrets.set("roo_cline_config_api_config", saved)
+			await proxy.initialize()
+			expect(proxy.isProviderSettingsAvailable).toBe(true)
+			identity.mockReturnValue("client-b")
+			const otherContext = makeExtensionContext({ globalStorageUri: makeUri(root) })
+			const otherSecrets = new Map<string, string>()
+			vi.mocked(otherContext.secrets.get).mockImplementation(async (key) => otherSecrets.get(key))
+			vi.mocked(otherContext.secrets.store).mockImplementation(async (key, value) => {
+				otherSecrets.set(key, value)
+			})
+			const other = new ContextProxy(otherContext)
+			await other.initialize()
+			await other.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "other-key" })
+			const otherNamespace = (await readProviderRevision(otherContext))?.namespace
+			identity.mockReturnValue("client-a")
+			const operation = vi.fn(async () => {
+				await proxy.setValue("timeFormat", "24h")
+			})
+			const before = new Map(secrets)
+			const otherBefore = new Map(otherSecrets)
+			if (entry === "callback") {
+				await expect(proxy.withProviderSettingsMutation(operation)).rejects.toThrow(
+					ProviderSettingsUnavailableError,
+				)
+			} else {
+				await expect(proxy.setValue("modelTemperature", 0)).rejects.toThrow(ProviderSettingsUnavailableError)
+			}
+			expect(operation).not.toHaveBeenCalled()
+			expect(proxy.getGlobalState("timeFormat")).toBeUndefined()
+			expect(proxy.isProviderSettingsAvailable).toBe(false)
+			expect((await readProviderRevision(context))?.namespace).toBeUndefined()
+			expect(secrets).toEqual(before)
+			expect(otherSecrets).toEqual(otherBefore)
+			expect(secrets.get("roo_cline_config_api_config")).toBe(saved)
+			const fresh = new ContextProxy(context)
+			await fresh.initialize()
+			await fresh.setProviderSettings(profile, "saved")
+			expect(fresh.getSecret("openAiApiKey")).toBe("legacy-key")
+			expect((await readProviderRevision(context))?.namespace).not.toBe(otherNamespace)
+		} finally {
+			identity.mockRestore()
+			await fs.rm(root, { recursive: true, force: true })
+		}
+	},
+)
+
 it.each(["saved", "missing", "damaged"] as const)("resets the real storage domain with %s metadata", async (kind) => {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-provider-reset-"))
 	const secrets = new Map<string, string>([
@@ -469,8 +525,7 @@ it.each(["saved", "missing", "damaged"] as const)("resets the real storage domai
 		}
 		await proxy.resetAllState()
 		if (key !== null) {
-			expect(context.secrets.delete).toHaveBeenCalledWith(key)
-			expect(secrets.has(key)).toBe(false)
+			expect(secrets.get(key)).toContain('"values":{}')
 		} else expect(getActiveProviderSecretKey(undefined)).toBeNull()
 		expect(context.secrets.delete).not.toHaveBeenCalledWith("unrelated-secret")
 		expect(secrets.get("unrelated-secret")).toBe("keep")
