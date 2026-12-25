@@ -116,7 +116,6 @@ export function isProviderSettingsAccessError(
 	)
 }
 
-
 /** Recovery permission comes from an operation, not from a caller-supplied bypass flag. */
 export type ProviderSettingsMutationIntent =
 	| { kind: "edit" }
