@@ -152,19 +152,21 @@ describe("list-files gitignore integration", () => {
 		expect(files).not.toContain(path.join(nested, "hidden-link"))
 	})
 
-	it("does not load ignore rules through a linked .gitignore", async () => {
+	it.each([".", "sub"])("does not load ignore rules through a linked .gitignore in %s", async (relativeDir) => {
+		const listedDir = path.join(tempDir, relativeDir)
+		await fs.promises.mkdir(listedDir, { recursive: true })
 		const ignoreFile = path.join(tempDir, "ignore-rules")
 		await fs.promises.writeFile(ignoreFile, "hidden-link\n")
-		await fs.promises.symlink(ignoreFile, path.join(tempDir, ".gitignore"))
+		await fs.promises.symlink(ignoreFile, path.join(listedDir, ".gitignore"))
 		await fs.promises.writeFile(path.join(tempDir, "target.txt"), "target")
-		await fs.promises.symlink(path.join(tempDir, "target.txt"), path.join(tempDir, "hidden-link"))
+		await fs.promises.symlink(path.join(tempDir, "target.txt"), path.join(listedDir, "hidden-link"))
 		vi.mocked(childProcess.spawn).mockReturnValue(
 			createMockRipgrepProcess() as unknown as ReturnType<typeof childProcess.spawn>,
 		)
 
 		const [files] = await listFiles(tempDir, true, 100, false)
 
-		expect(files).toContain(path.join(tempDir, "hidden-link"))
+		expect(files).toContain(path.join(listedDir, "hidden-link"))
 	})
 
 	it("keeps VCS ignores when a linked requested root has a hidden physical ancestor", async () => {
