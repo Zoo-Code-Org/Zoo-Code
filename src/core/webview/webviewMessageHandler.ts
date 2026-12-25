@@ -99,6 +99,7 @@ import { fileExistsAtPath } from "../../utils/fs"
 import { playTts, setTtsEnabled, setTtsSpeed, stopTts } from "../../utils/tts"
 import { searchCommits } from "../../utils/git"
 import { queueTelemetryConsentUpdate } from "../config/telemetryConsentQueue"
+import { isProviderSettingsAccessError } from "../config/ContextProxy"
 import { withCommandListLock, exportSettings, importSettingsWithFeedback } from "../config/importExport"
 import { getOpenAiModels } from "../../api/providers/openai"
 import { getVsCodeLmModels } from "../../api/providers/vscode-lm"
@@ -668,12 +669,13 @@ export const webviewMessageHandler = async (
 							// fallback when no real config exists, which can happen during
 							// CLI initialization before provider settings are applied.
 							if (checkExistKey(apiConfiguration)) {
-								await provider.providerSettingsManager.saveConfig(
-									listApiConfig[0].name ?? "default",
-									apiConfiguration,
-								)
-
-								listApiConfig[0].apiProvider = apiConfiguration.apiProvider
+								await provider.contextProxy.withProviderSettingsMutation(async () => {
+									await provider.providerSettingsManager.saveConfig(
+										listApiConfig[0].name ?? "default",
+										apiConfiguration,
+									)
+									listApiConfig[0].apiProvider = apiConfiguration.apiProvider
+								})
 							}
 						}
 					}
@@ -2827,7 +2829,9 @@ export const webviewMessageHandler = async (
 					provider.log(
 						`Error save api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
-					vscode.window.showErrorMessage(t("common:errors.save_api_config"))
+					await vscode.window.showErrorMessage(
+						isProviderSettingsAccessError(error) ? error.message : t("common:errors.save_api_config"),
+					)
 				}
 			}
 			break
@@ -2879,7 +2883,9 @@ export const webviewMessageHandler = async (
 						`Error rename api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
 
-					vscode.window.showErrorMessage(t("common:errors.rename_api_config"))
+					await vscode.window.showErrorMessage(
+						isProviderSettingsAccessError(error) ? error.message : t("common:errors.rename_api_config"),
+					)
 				}
 			}
 			break
@@ -2891,7 +2897,9 @@ export const webviewMessageHandler = async (
 					provider.log(
 						`Error load api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
-					vscode.window.showErrorMessage(t("common:errors.load_api_config"))
+					await vscode.window.showErrorMessage(
+						isProviderSettingsAccessError(error) ? error.message : t("common:errors.load_api_config"),
+					)
 				}
 			}
 			break
@@ -2903,7 +2911,9 @@ export const webviewMessageHandler = async (
 					provider.log(
 						`Error load api configuration by ID: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
-					vscode.window.showErrorMessage(t("common:errors.load_api_config"))
+					await vscode.window.showErrorMessage(
+						isProviderSettingsAccessError(error) ? error.message : t("common:errors.load_api_config"),
+					)
 				}
 			}
 			break
@@ -2940,7 +2950,9 @@ export const webviewMessageHandler = async (
 						`Error delete api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 					)
 
-					vscode.window.showErrorMessage(t("common:errors.delete_api_config"))
+					await vscode.window.showErrorMessage(
+						isProviderSettingsAccessError(error) ? error.message : t("common:errors.delete_api_config"),
+					)
 				}
 			}
 			break

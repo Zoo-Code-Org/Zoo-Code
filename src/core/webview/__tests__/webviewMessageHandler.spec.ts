@@ -150,6 +150,7 @@ const mockClineProvider = {
 		globalStorageUri: { fsPath: "/mock/global/storage" },
 	},
 	contextProxy: {
+		checkProviderSettingsFreshness: vi.fn().mockResolvedValue(undefined),
 		context: {
 			extensionPath: "/mock/extension/path",
 			globalStorageUri: { fsPath: "/mock/global/storage" },

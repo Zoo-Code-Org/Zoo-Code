@@ -73,6 +73,7 @@ vi.mock("../../services/zoo-code-auth", () => ({
 }))
 
 import { handleUri } from "../handleUri"
+import { ProviderSettingsConflictError } from "../../core/config/ContextProxy"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
 
 const makeUri = (uri: Pick<vscode.Uri, "path" | "query">): vscode.Uri => uri as vscode.Uri
@@ -82,6 +83,17 @@ const makeCallbackProvider = (callback = vi.fn()): ClineProvider =>
 	({ handleZooCodeCallback: callback }) as unknown as ClineProvider
 
 describe("handleUri", () => {
+	it.each(["/openrouter", "/requesty"])("shows the reload instruction for a stale %s callback", async (path) => {
+		mockShowWarningMessage.mockResolvedValue("Activate Requesty")
+		const conflict = new ProviderSettingsConflictError()
+		const callback =
+			path === "/openrouter"
+				? mockVisibleProvider.handleOpenRouterCallback
+				: mockVisibleProvider.handleRequestyCallback
+		vi.mocked(callback).mockRejectedValueOnce(conflict)
+		await expect(handleUri(makeUri({ path, query: "code=unused-code" }))).resolves.toBeUndefined()
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(conflict.message)
+	})
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mockShowWarningMessage.mockResolvedValue(undefined)

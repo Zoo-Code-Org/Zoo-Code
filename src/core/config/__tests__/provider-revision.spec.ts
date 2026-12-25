@@ -3,10 +3,16 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { providerIdentifiers } from "@roo-code/types"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
-import { ContextProxy, ProviderSettingsConflictError } from "../ContextProxy"
+import {
+	ContextProxy,
+	ProviderSettingsConflictError,
+	ProviderSettingsUnavailableError,
+	isProviderSettingsAccessError,
+} from "../ContextProxy"
 import { ACTIVE_PROVIDER_SECRET_KEY, getActiveProviderSecretKey } from "../activeProviderSettings"
 
-import { getProviderRevisionPath } from "../providerSettingsLock"
+import { ProviderRevisionReadError, getProviderRevisionPath } from "../providerSettingsLock"
+import { getErrorCode } from "../../../utils/errorCode"
 
 vi.unmock("../activeProviderSettings")
 vi.unmock("../providerSettingsLock")
@@ -18,6 +24,107 @@ vi.mock("vscode", () => ({
 	},
 	ExtensionMode: { Development: 1, Production: 2, Test: 3 },
 }))
+
+it.each([
+	[new ProviderSettingsConflictError(), true],
+	[new ProviderSettingsUnavailableError(), true],
+	[new ProviderRevisionReadError("unreadable"), true],
+	[new Error("private details"), false],
+	[{ name: "ProviderSettingsConflictError", message: "private details" }, false],
+	[undefined, false],
+] as const)("only exposes typed provider access errors: %s", (error, expected) => {
+	expect(isProviderSettingsAccessError(error)).toBe(expected)
+})
+
+async function sharedRevisionStore() {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-provider-owner-"))
+	const context = makeExtensionContext({ globalStorageUri: makeUri(root) })
+	const secrets = new Map<string, string>()
+	vi.mocked(context.secrets.get).mockImplementation(async (key) => secrets.get(key))
+	vi.mocked(context.secrets.store).mockImplementation(async (key, value) => {
+		secrets.set(key, value)
+	})
+	const first = new ContextProxy(context)
+	await first.initialize()
+	await first.withProviderSettingsMutation((commit) =>
+		commit({ apiProvider: providerIdentifiers.openai, openAiApiKey: "original-key" }),
+	)
+	const second = new ContextProxy(context)
+	await second.initialize()
+	return { root, context, secrets, first, second }
+}
+
+it("preflights stale windows without writes and accepts a reloaded window", async () => {
+	const { root, context, first, second } = await sharedRevisionStore()
+	try {
+		await first.setValue("apiModelId", "peer-model")
+		const store = vi.mocked(context.secrets.store)
+		store.mockClear()
+		await expect(second.checkProviderSettingsFreshness()).rejects.toBeInstanceOf(ProviderSettingsConflictError)
+		const reloaded = new ContextProxy(context)
+		await reloaded.initialize()
+		await expect(reloaded.checkProviderSettingsFreshness()).resolves.toBeUndefined()
+		expect(store).not.toHaveBeenCalled()
+	} finally {
+		await fs.rm(root, { recursive: true, force: true })
+	}
+})
+
+it("holds the real mutation lock while the callback outlives normal lock retries", async () => {
+	const { root, context, first, second } = await sharedRevisionStore()
+	let release = () => {}
+	let entered = () => {}
+	const blocked = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	const started = new Promise<void>((resolve) => {
+		entered = resolve
+	})
+	const writing = first.withProviderSettingsMutation(async (commit) => {
+		entered()
+		await blocked
+		await commit({ apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" })
+	})
+	try {
+		await started
+		const competing = vi.fn(async () => undefined)
+		const error = await second.withProviderSettingsMutation(competing).catch((reason: unknown) => reason)
+		expect(getErrorCode(error)).toBe("ELOCKED")
+		expect(competing).not.toHaveBeenCalled()
+		expect(second.getProviderSettings().openAiApiKey).toBe("original-key")
+		release()
+		await writing
+		const reloaded = new ContextProxy(context)
+		await reloaded.initialize()
+		await expect(reloaded.withProviderSettingsMutation(competing)).resolves.toBeUndefined()
+		expect(competing).toHaveBeenCalledOnce()
+	} finally {
+		release()
+		await writing
+		await fs.rm(root, { recursive: true, force: true })
+	}
+}, 15_000)
+
+it("blocks ordinary saves when a reserved active record and saved profiles are absent", async () => {
+	const { root, context, secrets, first } = await sharedRevisionStore()
+	try {
+		const key = getActiveProviderSecretKey(first["activeProviderNamespace"])
+		if (key === null) throw new Error("Expected an active namespace")
+		secrets.delete(key)
+		const store = vi.mocked(context.secrets.store)
+		store.mockClear()
+		const reloaded = new ContextProxy(context)
+		await reloaded.initialize()
+		expect(reloaded.getProviderSettings()).toEqual({})
+		await expect(reloaded.setValue("openAiApiKey", "replacement")).rejects.toBeInstanceOf(
+			ProviderSettingsUnavailableError,
+		)
+		expect(store).not.toHaveBeenCalled()
+		expect(secrets.has(key)).toBe(false)
+	} finally {
+		await fs.rm(root, { recursive: true, force: true })
+	}
+})
 
 it("holds the real file lock across the active-record read, store, and stale-writer check", async () => {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-provider-cas-"))

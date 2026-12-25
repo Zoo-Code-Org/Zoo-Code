@@ -36,7 +36,10 @@
    Review ratchet: covered 0, added 1, gap 0 for the cleanup finding.
    The model is an abstraction, not a proof of the code.
 *)
-CONSTANTS UseFileEpoch, HoldResetLock, CheckCleanupEpoch
+(* Caller ratchet result: base1740 passes; all5 faults fail. No new stored variable.
+   Real mode and startup regressions distinguish fresh admission from stale rejection.
+   Error presentation and OAuth/import preflight remain source-test boundaries, not a network transaction model. *)
+CONSTANTS UseFileEpoch, HoldResetLock, CheckCleanupEpoch, HandleAutomaticConflict, FenceStartupSeed
 Windows == {"a", "b"}
 VARIABLES epoch, secret, visible, accepted, loaded, phase, owner, kind,
           safeWrite, safeReset, safeRecovery
@@ -81,7 +84,23 @@ Cleanup(w) == /\ owner = "none" /\ visible[w] = "initial"
               /\ (~CheckCleanupEpoch \/ visible[w] = epoch)
               /\ safeRecovery' = (safeRecovery /\ visible[w] = secret)
               /\ UNCHANGED <<epoch,secret,visible,accepted,loaded,phase,owner,kind,safeWrite,safeReset>>
-Next == \E w \in Windows : Begin(w) \/ Store(w) \/ Finish(w) \/ Crash(w) \/ Propagate(w) \/ Hydrate(w) \/ Cleanup(w)
+(* Claude3095 H1/H2 ratchet: mode completion and stale startup admission.
+   Reuse phase and safeRecovery; no new stored state variable.
+   Admission is atomic in this abstraction. Later active commits retain their own fence.
+   Preflight does not promise a network or cross-store transaction. *)
+CommitMode(w) == /\ phase[w] = "ready" /\ loaded[w]
+                 /\ phase' = [phase EXCEPT ![w] = "mode-saved"]
+                 /\ UNCHANGED <<epoch,secret,visible,accepted,loaded,owner,kind,safeWrite,safeReset,safeRecovery>>
+FinishMode(w) == /\ phase[w] = "mode-saved"
+                 /\ phase' = [phase EXCEPT ![w] = IF Fresh(w) \/ HandleAutomaticConflict THEN "mode-done" ELSE "mode-failed"]
+                 /\ UNCHANGED <<epoch,secret,visible,accepted,loaded,owner,kind,safeWrite,safeReset,safeRecovery>>
+SeedProfile(w) == /\ phase[w] = "ready" /\ loaded[w]
+                  /\ (~FenceStartupSeed \/ Fresh(w))
+                  /\ safeRecovery' = (safeRecovery /\ accepted[w] = epoch)
+                  /\ phase' = [phase EXCEPT ![w] = "seeded"]
+                  /\ UNCHANGED <<epoch,secret,visible,accepted,loaded,owner,kind,safeWrite,safeReset>>
+NoFalseModeFailure == \A w \in Windows : phase[w] # "mode-failed"
+Next == \E w \in Windows : Begin(w) \/ Store(w) \/ Finish(w) \/ Crash(w) \/ Propagate(w) \/ Hydrate(w) \/ Cleanup(w) \/ CommitMode(w) \/ FinishMode(w) \/ SeedProfile(w)
 RecoveryAuthority == safeRecovery
 NoStaleWrite == safeWrite
 ResetCannotOverwriteLaterReservation == safeReset
