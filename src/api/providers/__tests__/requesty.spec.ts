@@ -256,6 +256,24 @@ describe("RequestyHandler", () => {
 		})
 	})
 
+	it("reports a disconnect after yielding the first response chunk", async () => {
+		const error = new TypeError("terminated", { cause: { message: "socket reset", code: "ECONNRESET" } })
+		mockCreate.mockResolvedValueOnce(
+			(async function* () {
+				yield { choices: [{ delta: { content: "started" }, index: 0 }] }
+				throw error
+			})(),
+		)
+		const stream = new RequestyHandler(mockOptions).createMessage("instructions", [])
+		await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+		const failure = await stream.next().catch((error: unknown) => error)
+		expect(failure).toMatchObject({
+			message:
+				"Requesty completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
+		})
+		expect((failure as Error).cause).toBe(error)
+	})
+
 	describe("createMessage", () => {
 		it("generates correct stream chunks", async () => {
 			const handler = new RequestyHandler(mockOptions)

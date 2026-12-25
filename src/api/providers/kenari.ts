@@ -23,6 +23,7 @@ import type {
 } from "../index"
 import { RouterProvider } from "./router-provider"
 import { getKenariModels } from "./fetchers/kenari"
+import { describeOpenAIStreamErrors } from "./utils/error-handler"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 
 /**
@@ -95,7 +96,7 @@ export class KenariHandler extends RouterProvider implements SingleCompletionHan
 
 		const completion = await this.client.chat.completions.create(body)
 
-		for await (const chunk of completion) {
+		for await (const chunk of describeOpenAIStreamErrors(completion, "Kenari")) {
 			const delta = chunk.choices[0]?.delta
 
 			// Several Kenari models (GLM, DeepSeek) stream reasoning via reasoning_content,

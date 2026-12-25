@@ -69,6 +69,32 @@ export function getNumericHttpStatus(error: unknown): number | undefined {
 	return Number.isFinite(candidate.statusCode) ? (candidate.statusCode as number) : undefined
 }
 
+// Only known diagnostics are safe to copy into user-visible messages and history.
+const transportMessages = new Set(["other side closed", "socket reset"])
+const transportCodes = new Set([
+	"ECONNABORTED",
+	"ECONNRESET",
+	"EPIPE",
+	"ETIMEDOUT",
+	"UND_ERR_BODY_TIMEOUT",
+	"UND_ERR_CONNECT_TIMEOUT",
+	"UND_ERR_HEADERS_TIMEOUT",
+	"UND_ERR_SOCKET",
+])
+
+function getTransportCauseDetails(cause: unknown): string[] {
+	if (!cause || typeof cause !== "object") return []
+
+	const details: string[] = []
+	if ("message" in cause && typeof cause.message === "string" && transportMessages.has(cause.message)) {
+		details.push(`cause: ${cause.message}`)
+	}
+	if ("code" in cause && typeof cause.code === "string" && transportCodes.has(cause.code)) {
+		details.push(`code: ${cause.code}`)
+	}
+	return details
+}
+
 export function handleProviderError(
 	error: unknown,
 	providerName: string,
@@ -79,20 +105,36 @@ export function handleProviderError(
 		messageTransformer?: (msg: string) => string
 	},
 ): Error {
+	return wrapProviderError(error, providerName, options, true)
+}
+
+function wrapProviderError(
+	error: unknown,
+	providerName: string,
+	options: Parameters<typeof handleProviderError>[2],
+	logError: boolean,
+): Error {
 	const messagePrefix = options?.messagePrefix || "completion"
 
 	if (error instanceof Error) {
 		const anyErr = error as any
 		const msg = anyErr?.error?.metadata?.raw || error.message || ""
+		const details = msg === "terminated" ? getTransportCauseDetails(error.cause) : []
+		const causeDetail = details.length ? ` (response stream ended unexpectedly; ${details.join("; ")})` : ""
+		const displayMessage = msg + causeDetail
 
-		// Log the original error details for debugging
-		console.error(`[${providerName}] API error:`, {
-			message: msg,
-			name: error.name,
-			stack: error.stack,
-			status: anyErr.status,
-			statusCode: anyErr.statusCode,
-		})
+		const transformedMessage = options?.messageTransformer?.(displayMessage)
+
+		if (logError) {
+			// A transformer can redact credentials. Never log the original stack or cause in that case.
+			console.error(`[${providerName}] API error:`, {
+				message: transformedMessage ?? msg,
+				name: error.name,
+				...(!options?.messageTransformer ? { stack: error.stack } : {}),
+				status: anyErr.status,
+				statusCode: anyErr.statusCode,
+			})
+		}
 
 		let wrapped: Error
 
@@ -101,11 +143,8 @@ export function handleProviderError(
 		if (msg.includes("Cannot convert argument to a ByteString")) {
 			wrapped = new Error(i18n.t("common:errors.api.invalidKeyInvalidChars"))
 		} else {
-			// Apply custom transformer if provided, otherwise use default format
-			const finalMessage = options?.messageTransformer
-				? options.messageTransformer(msg)
-				: `${providerName} ${messagePrefix} error: ${msg}`
-			wrapped = new Error(finalMessage)
+			const finalMessage = transformedMessage ?? `${providerName} ${messagePrefix} error: ${displayMessage}`
+			wrapped = new Error(finalMessage, options?.messageTransformer ? undefined : { cause: error })
 		}
 
 		// Preserve HTTP status and structured details for retry/backoff + UI
@@ -162,4 +201,20 @@ export function handleProviderError(
  */
 export function handleOpenAIError(error: unknown, providerName: string): Error {
 	return handleProviderError(error, providerName, { messagePrefix: "completion" })
+}
+
+/** Normalize transport termination raised while reading an SDK stream. Preserve all other errors as-is. */
+export async function* describeOpenAIStreamErrors<T>(
+	stream: AsyncIterable<T>,
+	providerName: string,
+): AsyncGenerator<T> {
+	try {
+		yield* stream
+	} catch (error) {
+		if (error instanceof Error && error.message === "terminated" && getTransportCauseDetails(error.cause).length) {
+			// Task owns stream diagnostics and can suppress them after cancellation.
+			throw wrapProviderError(error, providerName, undefined, false)
+		}
+		throw error
+	}
 }
