@@ -251,23 +251,31 @@ describe("ChatView approval button behavior", () => {
 		expect(stopButton()).toBeNull()
 	})
 
-	it.each(["command", "followup", "completion_result"])(
-		"keeps Stop hidden when background output arrives after %s",
-		async (ask) => {
-			renderChatView()
-			const [task, prompt] = askMessages(ask)
-			const history = [task, request, { ...prompt, ts: 3 }]
-			await act(async () => hydrateState(history, "task-1"))
-			expect(stopButton()).toBeNull()
-			const output = { type: "say", say: "command_output", ts: 4, text: "done", partial: false } as const
-			await act(async () => hydrateState([...history, output], "task-1"))
-			expect(stopButton()).toBeNull()
-			if (ask === "command") {
-				expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
-				expect(screen.getByText(DENY_BUTTON_LABEL)).toBeEnabled()
-			}
-		},
-	)
+	it.each([
+		{ ask: "command", button: RUN_BUTTON_LABEL, response: "yesButtonClicked" },
+		{ ask: "command", button: DENY_BUTTON_LABEL, response: "noButtonClicked" },
+		{ ask: "followup" },
+		{ ask: "completion_result" },
+	])("preserves $ask controls after background output (case %#)", async ({ ask, button, response }) => {
+		renderChatView()
+		const [task, prompt] = askMessages(ask)
+		const history = [task, request, { ...prompt, ts: 3 }]
+		await act(async () => hydrateState(history, "task-1"))
+		expect(stopButton()).toBeNull()
+		const output = { type: "say", say: "command_output", ts: 4, text: "done", partial: false } as const
+		await act(async () => hydrateState([...history, output], "task-1"))
+		expect(stopButton()).toBeNull()
+		if (button) {
+			const control = screen.getByText(button)
+			expect(control).toBeEnabled()
+			fireEvent.click(control)
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "askResponse", askResponse: response }),
+			)
+			expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "queueMessage" }))
+			expect(stopButton()).toBeInTheDocument()
+		}
+	})
 
 	it("keeps Stop through a usage update until the task completes", async () => {
 		renderChatView()
