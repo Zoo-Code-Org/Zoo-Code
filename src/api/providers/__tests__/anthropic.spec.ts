@@ -1885,9 +1885,9 @@ describe("AnthropicHandler", () => {
 			})
 			const model = handler.getModel()
 			expect(model.id).toBe("totally-unknown-custom-model")
-			expect(model.info.maxTokens).toBe(64000)
-			expect(model.info.contextWindow).toBe(200000)
-			expect(model.info.supportsReasoningBinary).toBeUndefined()
+			expect(model.info.maxTokens).toBe(128000)
+			expect(model.info.contextWindow).toBe(1000000)
+			expect(model.info.supportsReasoningBinary).toBe(true)
 		})
 	})
 

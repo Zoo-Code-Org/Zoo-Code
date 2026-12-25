@@ -16,7 +16,7 @@ import {
 // on all active Claude models, so each one advertises both TTL classes. The 5m class
 // is the vendor default and is never emitted explicitly (ADR-0006 I3).
 export type AnthropicModelId = keyof typeof anthropicModels
-export const anthropicDefaultModelId: AnthropicModelId = "claude-sonnet-4-5"
+export const anthropicDefaultModelId: AnthropicModelId = "claude-sonnet-5-6"
 export const ANTHROPIC_API_PROTOCOL = "anthropic"
 
 export const anthropicModels = {
@@ -50,11 +50,11 @@ export const anthropicModels = {
 		supportsImages: true,
 		supportsPromptCache: true,
 		promptCacheTtlSupport: ["5m", "1h"],
-		inputPrice: 2.0, // $2 per million input tokens (introductory pricing through Aug 31, 2026)
-		outputPrice: 10.0, // $10 per million output tokens (introductory pricing through Aug 31, 2026)
-		cacheWritesPrice: 2.5, // $2.50 per million tokens (introductory pricing through Aug 31, 2026)
+		inputPrice: 2.0, // $2 per million input tokens (standard price since launch; the scheduled increase did not happen)
+		outputPrice: 10.0, // $10 per million output tokens (standard price since launch; the scheduled increase did not happen)
+		cacheWritesPrice: 2.5, // $2.50 per million tokens (5m cache writes)
 		cacheWritesPrice1h: 4, // $4.00 per million tokens (2x input price, 1h cache writes)
-		cacheReadsPrice: 0.2, // $0.20 per million tokens (introductory pricing through Aug 31, 2026)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (10% of base input price)
 		// Sonnet 5 uses the same adaptive-thinking / binary-toggle convention as
 		// Opus 4.7+ and Fable 5 on the direct Anthropic provider path. Manual
 		// extended thinking (budget_tokens) is removed and returns a 400, and
@@ -101,6 +101,8 @@ export const anthropicModels = {
 			"Claude Sonnet 5.6 is the best combination of speed and intelligence for everyday tasks, with always-on adaptive thinking.",
 	},
 	"claude-sonnet-4-5": {
+		// Retired from the Anthropic API on 2026-11-30.
+		deprecated: true,
 		maxTokens: 64_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000, // Default 200K, extendable to 1M with beta flag 'context-1m-2025-08-07'
 		supportsImages: true,
@@ -125,6 +127,8 @@ export const anthropicModels = {
 		],
 	},
 	"claude-sonnet-4-20250514": {
+		// Retired from the Anthropic API on 2026-06-15.
+		deprecated: true,
 		maxTokens: 64_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000, // Default 200K, extendable to 1M with beta flag 'context-1m-2025-08-07'
 		supportsImages: true,
@@ -379,6 +383,8 @@ export const anthropicModels = {
 			"Claude Fable 5 is Anthropic's most capable widely released model for the most demanding reasoning and long-horizon agentic work.",
 	},
 	"claude-opus-4-5-20251101": {
+		// Deprecated on the Anthropic API on 2026-11-23; retires 2027-01-22.
+		deprecated: true,
 		maxTokens: 32_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -392,6 +398,8 @@ export const anthropicModels = {
 		supportsReasoningBudget: true,
 	},
 	"claude-opus-4-1-20250805": {
+		// Retired from the Anthropic API on 2026-08-05.
+		deprecated: true,
 		maxTokens: 32_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -405,6 +413,8 @@ export const anthropicModels = {
 		supportsReasoningBudget: true,
 	},
 	"claude-opus-4-20250514": {
+		// Retired from the Anthropic API on 2026-06-15.
+		deprecated: true,
 		maxTokens: 32_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -418,6 +428,8 @@ export const anthropicModels = {
 		supportsReasoningBudget: true,
 	},
 	"claude-3-7-sonnet-20250219:thinking": {
+		// Retired from the Anthropic API on 2026-02-19.
+		deprecated: true,
 		maxTokens: 128_000, // Unlocked by passing `beta` flag to the model. Otherwise, it's 64k.
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -432,7 +444,9 @@ export const anthropicModels = {
 		requiredReasoningBudget: true,
 	},
 	"claude-3-7-sonnet-20250219": {
-		maxTokens: 8192, // Since we already have a `:thinking` virtual model we aren't setting `supportsReasoningBudget: true` here.
+		// Retired from the Anthropic API on 2026-02-19.
+		deprecated: true,
+		maxTokens: 8192,
 		contextWindow: 200_000,
 		supportsImages: true,
 		supportsPromptCache: true,
@@ -444,6 +458,8 @@ export const anthropicModels = {
 		cacheReadsPrice: 0.3, // $0.30 per million tokens
 	},
 	"claude-3-5-sonnet-20241022": {
+		// Retired from the Anthropic API on 2025-10-28.
+		deprecated: true,
 		maxTokens: 8192,
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -456,6 +472,8 @@ export const anthropicModels = {
 		cacheReadsPrice: 0.3, // $0.30 per million tokens
 	},
 	"claude-3-5-haiku-20241022": {
+		// Retired from the Anthropic API on 2026-02-19.
+		deprecated: true,
 		maxTokens: 8192,
 		contextWindow: 200_000,
 		supportsImages: false,
@@ -468,6 +486,8 @@ export const anthropicModels = {
 		cacheReadsPrice: 0.1,
 	},
 	"claude-3-opus-20240229": {
+		// Retired from the Anthropic API on 2026-01-05.
+		deprecated: true,
 		maxTokens: 4096,
 		contextWindow: 200_000,
 		supportsImages: true,
@@ -480,6 +500,8 @@ export const anthropicModels = {
 		cacheReadsPrice: 1.5,
 	},
 	"claude-3-haiku-20240307": {
+		// Retired from the Anthropic API on 2026-04-20.
+		deprecated: true,
 		maxTokens: 4096,
 		contextWindow: 200_000,
 		supportsImages: true,
