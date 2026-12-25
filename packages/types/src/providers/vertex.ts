@@ -49,11 +49,11 @@ export const vertexModels = {
 		reasoningEffort: "medium",
 		supportsReasoningBudget: false,
 		supportsTemperature: false,
-		// Track price updates: https://github.com/Zoo-Code-Org/Zoo-Code/issues/2642
-		// TODO (2026-12-01): Set input to $4, output to $20, and cache reads to $0.20 per million tokens.
-		inputPrice: 2,
-		outputPrice: 10,
-		cacheReadsPrice: 0.1,
+		// Standard pricing since 2026-12-01 (launch promo expired):
+		// https://aistudio.google.com/docs/pricing
+		inputPrice: 4,
+		outputPrice: 20,
+		cacheReadsPrice: 0.2,
 	},
 	// https://aistudio.google.com/docs/models/gemini-4-hydrogen
 	"gemini-4-hydrogen": {
@@ -117,12 +117,11 @@ export const vertexModels = {
 		supportsReasoningBudget: false,
 		// The backend ignores temperature/top_p/top_k.
 		supportsTemperature: false,
-		// Standard tier promo pricing (Global) through Nov 30, 2026; from
-		// Dec 1, 2026: input $4.00, output $20.00, cached input $0.20 per 1M
-		// tokens. Non-global locations are +10%.
-		inputPrice: 2.0,
-		outputPrice: 10.0, // Includes thinking tokens.
-		cacheReadsPrice: 0.1,
+		// Standard tier pricing (Global) since Dec 1, 2026 (promo through
+		// Nov 30, 2026 expired). Non-global locations are +10%.
+		inputPrice: 4.0,
+		outputPrice: 20.0, // Includes thinking tokens.
+		cacheReadsPrice: 0.2,
 	},
 	"gemini-3.7-flash": {
 		maxTokens: 65_536,

@@ -8,7 +8,7 @@ describe.each([
 	["Vertex AI", vertexModels["gemini-4-argon"]],
 ])("Gemini 4 Argon on %s", (_provider, model) => {
 	// https://cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-4-argon
-	it("exposes the documented limits, thinking levels, and promo pricing", () => {
+	it("exposes the documented limits, thinking levels, and standard pricing", () => {
 		expect(model.maxTokens).toBe(65_536)
 		expect(model.contextWindow).toBe(1_048_576)
 		expect(model.supportsImages).toBe(true)
@@ -21,11 +21,10 @@ describe.each([
 		expect(model.supportsReasoningBudget).toBe(false)
 		// The backend ignores temperature/top_p/top_k.
 		expect(model.supportsTemperature).toBe(false)
-		// Promo pricing through Nov 30, 2026 (input $4 / output $20 / cache
-		// $0.20 per 1M tokens from Dec 1, 2026).
-		expect(model.inputPrice).toBe(2.0)
-		expect(model.outputPrice).toBe(10.0)
-		expect(model.cacheReadsPrice).toBe(0.1)
+		// Standard pricing since Dec 1, 2026 (launch promo through Nov 30, 2026 expired).
+		expect(model.inputPrice).toBe(4.0)
+		expect(model.outputPrice).toBe(20.0)
+		expect(model.cacheReadsPrice).toBe(0.2)
 	})
 })
 
@@ -87,7 +86,7 @@ const newGeminiModels = [
 	{
 		id: "gemini-4-carbon",
 		levels: ["low", "medium", "high"],
-		price: [2, 10, 0.1],
+		price: [4, 20, 0.2],
 		defaultLevel: "medium",
 	},
 	{

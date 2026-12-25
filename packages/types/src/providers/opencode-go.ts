@@ -121,6 +121,22 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"GLM-5.3 Flash is Zhipu's fast multimodal coding and agent model with a 1M context window and configurable reasoning effort. Available via the Opencode Go plan.",
 	},
+	"glm-5.4": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		// Go pricing matches Z.AI direct ($1.4 in / $0.26 cache / $4.4 out per 1M tokens).
+		inputPrice: 1.4,
+		outputPrice: 4.4,
+		cacheReadsPrice: 0.26,
+		description:
+			"GLM-5.4 is Zhipu's flagship Loop Transformer coding and agent model with a 1M context window, 128k max output, multimodal input (image/video/text/file), and always-on reasoning with configurable effort (Low/High/Max). Available via the Opencode Go plan.",
+	},
 	"glm-5.2": {
 		maxTokens: 131_072,
 		contextWindow: 1_000_000,
@@ -155,6 +171,40 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.3,
 		description:
 			"Kimi K3 is Moonshot AI's flagship model with 2.8 trillion parameters, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
+	},
+	"kimi-k3.1-pro": {
+		maxTokens: 131_072, // Default max_completion_tokens (configurable up to 1,048,576)
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		// Go pricing matches Moonshot direct ($2 in / $0.20 cache / $10 out per 1M tokens).
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheReadsPrice: 0.2,
+		description:
+			"Kimi K3.1 Pro is Moonshot AI's most capable flagship: a 3T-class model with native visual understanding, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
+	},
+	"kimi-k3.1-pro-fast": {
+		maxTokens: 131_072, // Default max_completion_tokens (configurable up to 1,048,576)
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		// Go pricing matches Moonshot direct ($4 in / $0.20 cache / $20 out per 1M tokens).
+		inputPrice: 4.0,
+		outputPrice: 20.0,
+		cacheReadsPrice: 0.2,
+		description:
+			"Kimi K3.1 Pro Fast is the high-speed variant of Kimi K3.1 Pro with the same intelligence and approximately 2-3x the output speed. Available via the Opencode Go plan.",
 	},
 	"kimi-k2.5": {
 		maxTokens: 16_384,
@@ -355,6 +405,38 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.06,
 		description:
 			"MiniMax M3, a frontier multimodal coding model with a 1M context window, agentic reasoning, and tool use. Available via the Opencode Go plan.",
+	},
+	"minimax-m4": {
+		maxTokens: 16_384,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		preserveReasoning: true,
+		// Go pricing matches MiniMax direct ($0.8 in / $0.8 cache write / $0.05 cache read / $3.1 out per 1M tokens).
+		inputPrice: 0.8,
+		outputPrice: 3.1,
+		cacheWritesPrice: 0.8,
+		cacheReadsPrice: 0.05,
+		description:
+			"MiniMax M4, MiniMax's flagship coding model with native multimodal (image and video) input, a 1M context window, and always-on interleaved thinking. Available via the Opencode Go plan.",
+	},
+	"minimax-m3.1-flash": {
+		maxTokens: 16_384,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		preserveReasoning: true,
+		// Go pricing matches MiniMax direct ($0.15 in / $0.15 cache write / $0.015 cache read / $0.6 out per 1M tokens).
+		inputPrice: 0.15,
+		outputPrice: 0.6,
+		cacheWritesPrice: 0.15,
+		cacheReadsPrice: 0.015,
+		description:
+			"MiniMax M3.1 Flash, MiniMax's cost-efficient frontier multimodal coding model with a 1M context window and always-on thinking. Available via the Opencode Go plan.",
 	},
 
 	// --- Alibaba Qwen ---
@@ -719,6 +801,27 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		},
 		description:
 			"Grok 4.6 is xAI's multimodal reasoning and agent model with a 500k context window. Available via the Opencode Go plan.",
+	},
+	"grok-4.7": {
+		maxTokens: 500_000,
+		contextWindow: 500_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsTemperature: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
+		reasoningEffort: "high",
+		inputPrice: 2.0,
+		outputPrice: 6.0,
+		cacheReadsPrice: 0.5,
+		longContextPricing: {
+			thresholdTokens: 200_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+		},
+		description:
+			"Grok 4.7 is xAI's flagship multimodal reasoning and agent model with a 500k context window. Available via the Opencode Go plan.",
 	},
 	"muse-spark-1.3-contributor": {
 		maxTokens: 131_072,
