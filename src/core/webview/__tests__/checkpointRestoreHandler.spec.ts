@@ -328,7 +328,7 @@ describe("checkpointRestoreHandler", () => {
 			name: "by a navigation queued first",
 			setup: (current: ReturnType<typeof createFixture>) =>
 				showWarningMessage.mockImplementationOnce(async () => {
-					void ClineProvider.prototype["enqueueHistoryTaskTransition"].call(current.provider, async () => {
+					void ClineProvider.prototype["enqueueTaskTransition"].call(current.provider, async () => {
 						current.providerDouble.getCurrentTask.mockReturnValue(undefined)
 					})
 					return "common:checkpoints.restart"

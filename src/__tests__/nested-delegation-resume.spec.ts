@@ -211,7 +211,7 @@ describe("Nested delegation resume (A → B → C)", () => {
 		vi.mocked(readApiMessages).mockResolvedValue([])
 
 		// Step 1: C completes -> should reopen B automatically
-		const clineC = {
+		const clineC = Object.assign(currentTask!, {
 			taskId: "C",
 			parentTask: undefined, // parent ref may or may not exist; metadata path should still work
 			parentTaskId: "B",
@@ -227,7 +227,7 @@ describe("Nested delegation resume (A → B → C)", () => {
 			emitFinalTokenUsageUpdate: vi.fn(),
 			flushTelemetryInstallment: vi.fn(),
 			waitForCurrentAssistantMessagePersistence: vi.fn().mockResolvedValue(true),
-		} as unknown as Task
+		}) as unknown as Task
 
 		const blockC: ToolUse<"attempt_completion"> = {
 			type: "tool_use",
@@ -262,7 +262,7 @@ describe("Nested delegation resume (A → B → C)", () => {
 		expect(eventNamesAfterC).toContain(RooCodeEventName.TaskDelegationResumed)
 
 		// Step 2: B completes -> should reopen A automatically (parent reference missing, must use parentTaskId path)
-		const clineB = {
+		const clineB = Object.assign(currentTask!, {
 			taskId: "B",
 			parentTask: undefined, // simulate missing live parent reference
 			parentTaskId: "A", // persisted parent id
@@ -278,7 +278,7 @@ describe("Nested delegation resume (A → B → C)", () => {
 			emitFinalTokenUsageUpdate: vi.fn(),
 			flushTelemetryInstallment: vi.fn(),
 			waitForCurrentAssistantMessagePersistence: vi.fn().mockResolvedValue(true),
-		} as unknown as Task
+		}) as unknown as Task
 
 		const blockB: ToolUse<"attempt_completion"> = {
 			type: "tool_use",

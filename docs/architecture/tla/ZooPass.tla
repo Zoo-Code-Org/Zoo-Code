@@ -5,7 +5,7 @@
 \* Expect a shared route or model setting to fail provider isolation.
 \* Model requests must use the selected provider's endpoint and model setting.
 \* Review ratchet for PR 3130: 4 covered, 16 added, 2 gaps.
-\* Fixed run: 1034 states. Each of 17 fault configs failed as expected.
+\* Earlier fixed run: 1034 states. Each of 17 fault configs failed as expected.
 \* TLC cost: about 10 seconds for the full gate. The model found no new issue.
 \* Focused tests replay the review cases at the request, profile and UI entry points.
 \* TLC checks bounded choices and action order. Tests check the code and the SDK.
@@ -74,7 +74,8 @@ Send(provider) ==
     /\ UNCHANGED <<session, inFlight, active, model, cleanup>>
 
 \* PR 3130 review threads are identified by their GitHub discussion IDs.
-\* 4990376808: handleZooCodeCallback preserves a profile using the seed name.
+\* #3112 removes Gateway preset creation. The old seed inputs and fault are removed.
+\* Notification preserves profiles in ZooSessionRecovery. Base: 982 states; all 16 retained faults fail.
 \* Review 6427166175: sign-out preserves the latest settings and selection.
 \* Review 6427166175 and 4990707421: send and 401 handling use the request session.
 \* 4990706420: ZooPassHandler excludes headers from another provider.
@@ -91,7 +92,6 @@ Send(provider) ==
 \* Gap: an older extension can rewrite Zoo Pass profiles. This code cannot guard its writes.
 \* Gap: the live service tool-continuation contract needs a signed-in service test.
 Inputs == [
-    seed       |-> {"occupied", "available"},
     headers    |-> {"foreign", "empty"},
     lookup     |-> {"live", "cached"},
     retry      |-> {"subscription", "transient"},
@@ -107,8 +107,7 @@ Inputs == [
 
 Decision(check, input) ==
     LET fault == implementation = check IN
-    CASE check = "seed"       -> IF input = "available" \/ fault THEN "seed" ELSE "keep"
-      [] check = "headers"    -> IF input = "foreign" /\ fault THEN "forward" ELSE "omit"
+    CASE check = "headers"    -> IF input = "foreign" /\ fault THEN "forward" ELSE "omit"
       [] check = "lookup"     -> IF input = "cached" \/ fault THEN "two" ELSE "one"
       [] check = "retry"      -> IF input = "subscription" /\ ~fault THEN "manual" ELSE "automatic"
       [] check = "validation" -> IF input = "excluded" /\ ~fault THEN "blocked" ELSE "accepted"
@@ -140,7 +139,6 @@ ProviderIsolation ==
       [] request[1] = "credential" -> request[2] = request[3]
       [] request[1] = "reject" -> request[2] # request[3] => request[4] = request[2]
       [] request[1] = "cleanup" -> request[2] = request[3]
-      [] request[1] = "seed" -> (request[2] = "occupied") = (request[3] = "keep")
       [] request[1] = "headers" -> request[3] = "omit"
       [] request[1] = "lookup" -> (request[2] = "live") = (request[3] = "one")
       [] request[1] = "retry" -> (request[2] = "subscription") = (request[3] = "manual")

@@ -1,7 +1,11 @@
+vi.mock("@roo-code/ipc", () => ({ IpcServer: class {} }))
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
+import { flushMacrotasks } from "../../../test-utils/timers"
 // pnpm --filter roo-cline test core/webview/__tests__/ClineProvider.spec.ts
 
 import fsPromises from "fs/promises"
 import * as path from "path"
+import { ZodError } from "zod"
 import { TaskRegistry } from "../../task/TaskRegistry"
 
 import Anthropic from "@anthropic-ai/sdk"
@@ -10,6 +14,7 @@ import axios from "axios"
 import pWaitFor from "p-wait-for"
 
 import {
+	type HistoryItem,
 	type ProviderSettingsEntry,
 	type ProviderSettings,
 	type ClineMessage,
@@ -34,7 +39,11 @@ import type { MentionSegment } from "@roo-code/types"
 import { experimentDefault } from "../../../shared/experiments"
 import { setTtsEnabled } from "../../../utils/tts"
 import { makeUri, makeWorkspaceConfiguration } from "../../../test-utils/vscode"
-import { ContextProxy, ProviderSettingsConflictError } from "../../config/ContextProxy"
+import {
+	ContextProxy,
+	ProviderSettingsConflictError,
+	ProviderSettingsResetCleanupError,
+} from "../../config/ContextProxy"
 import { ProviderRevisionReadError } from "../../config/providerSettingsLock"
 import { LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../../config/activeProviderSettings"
 import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
@@ -189,6 +198,7 @@ vi.mock("vscode", () => ({
 		QuickFix: { value: "quickfix" },
 		RefactorRewrite: { value: "refactor.rewrite" },
 	},
+	ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
 	ViewColumn: { Active: -1 },
 	commands: {
 		getCommands: vi.fn().mockResolvedValue([]),
@@ -294,6 +304,7 @@ vi.mock("../../task/Task", () => ({
 		return {
 			api: undefined,
 			abortTask: vi.fn(),
+			run: vi.fn().mockResolvedValue(undefined),
 			dispose: vi.fn().mockResolvedValue(undefined),
 			handleWebviewAskResponse: vi.fn(),
 			clineMessages: [],
@@ -304,7 +315,8 @@ vi.mock("../../task/Task", () => ({
 			setTaskNumber: vi.fn(),
 			setParentTask: vi.fn(),
 			setRootTask: vi.fn(),
-			taskId: options?.historyItem?.id || "test-task-id",
+			setTaskApiConfigName: vi.fn(),
+			taskId: options?.taskId || options?.historyItem?.id || "test-task-id",
 			emit: vi.fn(),
 		}
 	}),
@@ -418,12 +430,15 @@ vi.mock("../diff/strategies/multi-search-replace", () => ({
 	}),
 }))
 
+const cloudGetAllowList = vi.hoisted(() => vi.fn().mockResolvedValue({ allowAll: true, providers: {} }))
+
 vi.mock("@roo-code/cloud", () => ({
 	CloudService: {
 		hasInstance: vi.fn().mockReturnValue(true),
 		get instance() {
 			return {
 				isAuthenticated: vi.fn().mockReturnValue(false),
+				getAllowList: cloudGetAllowList,
 				login: vi.fn().mockResolvedValue(undefined),
 				logout: vi.fn().mockResolvedValue(undefined),
 				off: vi.fn(),
@@ -462,6 +477,7 @@ describe("ClineProvider", () => {
 			const task: any = {
 				api: undefined,
 				abortTask: vi.fn(),
+				run: vi.fn().mockResolvedValue(undefined),
 				dispose: vi.fn().mockResolvedValue(undefined),
 				handleWebviewAskResponse: vi.fn(),
 				clineMessages: [],
@@ -472,7 +488,8 @@ describe("ClineProvider", () => {
 				setTaskNumber: vi.fn(),
 				setParentTask: vi.fn(),
 				setRootTask: vi.fn(),
-				taskId: options?.historyItem?.id || "test-task-id",
+				setTaskApiConfigName: vi.fn(),
+				taskId: options?.taskId || options?.historyItem?.id || "test-task-id",
 				emit: vi.fn(),
 			}
 
@@ -550,6 +567,7 @@ describe("ClineProvider", () => {
 		const mockCustomModesManager = {
 			updateCustomMode: vi.fn().mockResolvedValue(undefined),
 			getCustomModes: vi.fn().mockResolvedValue([]),
+			resetCustomModes: vi.fn().mockResolvedValue(undefined),
 			dispose: vi.fn(),
 		}
 
@@ -3360,7 +3378,7 @@ describe("ClineProvider", () => {
 		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 		try {
 			const apiConfiguration = { apiProvider: providerIdentifiers.anthropic, apiKey: "test-key" }
-			await provider.contextProxy.setProviderSettings(apiConfiguration)
+			await replaceProviderSettings(provider.contextProxy, apiConfiguration)
 			await provider.contextProxy.setValue("telemetrySetting", "disabled")
 			await ClineProvider.broadcastTelemetryState()
 			expect(post).not.toHaveBeenCalled()
@@ -4343,7 +4361,7 @@ describe("ClineProvider", () => {
 
 	test("getState and getStateToPostToWebview return the complete NanoGPT configuration", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
-		await provider.contextProxy.setProviderSettings({
+		await replaceProviderSettings(provider.contextProxy, {
 			apiProvider: providerIdentifiers.nanogpt,
 			nanoGptApiKey: "nanogpt-secret",
 			nanoGptModelId: "openai/model",
@@ -4375,7 +4393,7 @@ describe("ClineProvider", () => {
 				reasoningEffort: "low",
 				openAiCustomModelInfo: { ...openAiModelInfoSaneDefaults, reasoningEffort: "max" },
 			}
-			await provider.contextProxy.setProviderSettings(configuration)
+			await replaceProviderSettings(provider.contextProxy, configuration)
 
 			expect(provider.contextProxy.getProviderSettings()).toMatchObject(configuration)
 			expect((await provider.getState()).apiConfiguration).toMatchObject(configuration)
@@ -5674,7 +5692,7 @@ describe("ClineProvider", () => {
 			await expect(first["getModeConfigId"]("new-mode")).resolves.toBeUndefined()
 			await expect(second["getModeConfigId"]("new-mode")).resolves.toBe("id2")
 			await first.contextProxy.initialize()
-			await first.contextProxy.setProviderSettings({ apiProvider: providerIdentifiers.openrouter }, "first")
+			await replaceProviderSettings(first.contextProxy, { apiProvider: providerIdentifiers.openrouter }, "first")
 			await first.handleModeSwitch("new-mode")
 			await first.handleModeSwitch("code")
 			await first.handleModeSwitch("new-mode")
@@ -5791,7 +5809,7 @@ describe("ClineProvider", () => {
 			vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(t("common:answers.yes") as never)
 			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
 			vi.spyOn(provider.providerSettingsManager, "resetAllConfigs").mockResolvedValue(undefined)
-			vi.spyOn(provider.contextProxy, "resetAllState").mockResolvedValue(undefined)
+			const reset = vi.spyOn(provider.contextProxy, "resetAllState").mockResolvedValue(undefined)
 			// The shared custom-modes mock does not implement reset.
 			Object.assign(provider.customModesManager, { resetCustomModes: vi.fn().mockResolvedValue(undefined) })
 			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
@@ -5803,13 +5821,16 @@ describe("ClineProvider", () => {
 			const updateTelemetryState = vi.spyOn(telemetry, "updateTelemetryState")
 			telemetry.updateTelemetryState(true)
 			updateTelemetryState.mockClear()
+			provider["taskRegistry"].push(new Task(defaultTaskOptions))
 			const shutdown = vi.spyOn(provider, "removeClineFromStack").mockImplementation(async () => {
 				expect(updateTelemetryState).toHaveBeenLastCalledWith(false)
+				provider["taskRegistry"].pop()
 				return undefined
 			})
 
 			await provider.resetState()
 
+			expect(reset).toHaveBeenCalledOnce()
 			expect(shutdown).toHaveBeenCalledOnce()
 			shutdown.mockRestore()
 			updateTelemetryState.mockRestore()
@@ -9468,26 +9489,1204 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			},
 		)
 
-		describe("handleZooCodeCallback", () => {
-			it.each([false, true])("seeds Gateway only if its name is available (taken: %s)", async (taken) => {
-				const manager = provider.providerSettingsManager
-				if (taken) await manager.saveConfig("Zoo Gateway", { apiProvider: providerIdentifiers.zooPass })
-				await provider.contextProxy.setProviderSettings(
-					{ apiProvider: providerIdentifiers.anthropic, zooGatewayModelId: "anthropic/claude-sonnet-4" },
-					"Anthropic",
+		it.each([false, true])(
+			"changes task command policy only after real profile selection (reject: %s)",
+			async (reject) => {
+				const profile = { apiProvider: providerIdentifiers.anthropic, apiKey: "selected-key" }
+				await replaceProviderSettings(
+					provider.contextProxy,
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "original-key" },
+					"original",
 				)
+				await provider.providerSettingsManager.saveConfig("selected", profile)
+				let release = () => {}
+				let entered = () => {}
+				const blocked = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				const started = new Promise<void>((resolve) => {
+					entered = resolve
+				})
+				const getProfile = provider.providerSettingsManager.getProfile.bind(provider.providerSettingsManager)
+				vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementationOnce(async (args) => {
+					entered()
+					await blocked
+					if (reject) throw new Error("selection unavailable")
+					return getProfile(args)
+				})
+				const config = makeWorkspaceConfiguration({})
+				const policy = vi.fn(async () => {
+					expect(provider.contextProxy.getProviderSettings()).toMatchObject(profile)
+				})
+				config.update = policy
+				vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				const activation = vi.spyOn(provider, "activateProviderProfile")
+				const creating = provider
+					.createTask(
+						"policy order",
+						undefined,
+						undefined,
+						{ startTask: false },
+						{
+							currentApiConfigName: "selected",
+							allowedCommands: ["echo"],
+							deniedCommands: ["git push"],
+							commandExecutionTimeout: 30,
+						},
+					)
+					.then(
+						() => undefined,
+						(error: unknown) => error,
+					)
+				try {
+					await started
+					await flushMacrotasks()
+					expect(policy).not.toHaveBeenCalled()
+					release()
+					const outcome = await creating
+					if (reject) expect(String(outcome)).toContain("selection unavailable")
+					else expect(outcome).toBeUndefined()
+					expect(policy).toHaveBeenCalledTimes(reject ? 0 : 3)
+					if (!reject) expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("selected")
+				} finally {
+					const settled = Promise.allSettled([
+						creating,
+						...activation.mock.results.map((result) =>
+							result.type === "return" ? result.value : undefined,
+						),
+					])
+					release()
+					await settled
+				}
+			},
+		)
+
+		it.each([
+			["policy", "different"],
+			["policy", "same-name"],
+			["policy", "same-values"],
+			["policy", "unchanged"],
+			["policy", "empty"],
+			["state", "different"],
+			["state", "same-values"],
+			["eviction", "different"],
+		] as const)("keeps the requested task launch profile across %s wait (%s)", async (boundary, change) => {
+			const profile: ProviderSettings =
+				change === "empty" ? {} : { apiProvider: providerIdentifiers.anthropic, apiKey: "selected-key" }
+			await replaceProviderSettings(
+				provider.contextProxy,
+				{ apiProvider: providerIdentifiers.anthropic, apiKey: "original-key" },
+				"original",
+			)
+			await provider.providerSettingsManager.saveConfig("selected", profile)
+			await provider.providerSettingsManager.saveConfig("other", {
+				...profile,
+				apiKey: change === "same-values" ? profile.apiKey : "other-key",
+			})
+			let release = () => {}
+			let entered = () => {}
+			const blocked = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			const started = new Promise<void>((resolve) => {
+				entered = resolve
+			})
+			const config = makeWorkspaceConfiguration({})
+			let stateBlocked = false
+			let setupSelected = false
+			if (boundary === "state") {
+				const activate = provider.activateProviderProfile.bind(provider)
+				vi.spyOn(provider, "activateProviderProfile").mockImplementation(async (...args) => {
+					const result = await activate(...args)
+					setupSelected = true
+					return result
+				})
+				vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementation(async () => {
+					if (!stateBlocked && setupSelected) {
+						stateBlocked = true
+						entered()
+						await blocked
+					}
+					return []
+				})
+			}
+			config.update = vi.fn(async () => {
+				if (boundary === "policy") {
+					entered()
+					await blocked
+				}
+			})
+			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+			const evict = provider.evictCurrentTask.bind(provider)
+			const eviction = vi.spyOn(provider, "evictCurrentTask")
+			if (boundary === "eviction") {
+				eviction.mockImplementationOnce(async () => {
+					entered()
+					await blocked
+					await evict()
+				})
+			}
+			vi.mocked(Task).mockClear()
+			const creating = provider
+				.createTask(
+					"requested task",
+					undefined,
+					undefined,
+					{ startTask: false },
+					{
+						currentApiConfigName: "selected",
+						allowedCommands: ["echo"],
+					},
+				)
+				.then(
+					(task) => task,
+					(error: unknown) => error,
+				)
+			try {
+				await started
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("selected")
+				if (change === "same-name") {
+					await provider.providerSettingsManager.saveConfig("selected", { ...profile, apiKey: "new-key" })
+				}
+				await provider.setProviderProfile(
+					change === "unchanged" || change === "empty" || change === "same-name" ? "selected" : "other",
+				)
+				release()
+				const outcome = await creating
+				if (boundary !== "state") {
+					expect(outcome).not.toBeInstanceOf(Error)
+					expect(
+						vi.mocked(Task).mock.results.at(-1)?.value.setTaskApiConfigName,
+					).toHaveBeenCalledExactlyOnceWith("selected")
+					expect(Task).toHaveBeenCalledExactlyOnceWith(
+						expect.objectContaining({
+							apiConfiguration: expect.objectContaining({
+								...profile,
+								apiProvider: profile.apiProvider ?? providerIdentifiers.anthropic,
+							}),
+						}),
+					)
+				} else {
+					expect(outcome).toBeInstanceOf(Error)
+					expect(String(outcome)).toContain("profile changed during task setup")
+					expect(Task).not.toHaveBeenCalled()
+					expect(eviction).not.toHaveBeenCalled()
+					expect(provider.getCurrentTask()).toBeUndefined()
+				}
+			} finally {
+				release()
+				await creating
+			}
+		})
+
+		describe("task start preserves the incumbent", () => {
+			async function setupIncumbent() {
+				const original = { apiProvider: providerIdentifiers.anthropic, apiKey: "original-key" }
+				await replaceProviderSettings(provider.contextProxy, original, "original")
+				await provider.providerSettingsManager.saveConfig("selected", { ...original, apiKey: "selected-key" })
+				const task = await provider.createTask("incumbent", undefined, undefined, { startTask: false })
+				task.apiConfiguration = original
+				const update = vi.fn<Task["updateApiConfiguration"]>((settings) => {
+					task.apiConfiguration = settings
+				})
+				const sticky = vi.fn<Task["setTaskApiConfigName"]>()
+				task.updateApiConfiguration = update
+				task.setTaskApiConfigName = sticky
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				return { task, original, update, sticky }
+			}
+
+			it("binds an unnamed start to the checked profile identity", async () => {
+				await setupIncumbent()
+				const replacement = await provider.createTask("replacement", undefined, undefined, { startTask: false })
+				expect(replacement.setTaskApiConfigName).toHaveBeenCalledExactlyOnceWith("original")
+			})
+
+			it("captures an unnamed profile before custom-mode I/O", async () => {
+				await setupIncumbent()
+				let release = () => {}
+				const blocked = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				let entered = () => {}
+				const started = new Promise<void>((resolve) => {
+					entered = resolve
+				})
+				vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+					entered()
+					await blocked
+					return []
+				})
+				const creating = provider.createTask("unnamed", undefined, undefined, { startTask: false })
+				try {
+					await started
+					await provider.activateProviderProfile(
+						{ name: "selected" },
+						{ expectedCurrentTaskId: null, persistModeConfig: false },
+					)
+					release()
+					const replacement = await creating
+					expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration.apiKey).toBe("original-key")
+					expect(replacement.setTaskApiConfigName).toHaveBeenCalledExactlyOnceWith("original")
+				} finally {
+					release()
+					await Promise.allSettled([creating])
+				}
+			})
+
+			it.each(["reset", "peer-reset", "start", "delegate", "return", "dispose"] as const)(
+				"orders a pending start before a later %s",
+				async (next) => {
+					await setupIncumbent()
+					const { CloudService } = await import("@roo-code/cloud")
+					const cloudAvailable = vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
+					const peer =
+						next === "peer-reset"
+							? new ClineProvider(
+									mockContext,
+									mockOutputChannel,
+									"editor",
+									provider.contextProxy,
+									new WebviewFocusTracker(),
+								)
+							: undefined
+					if (peer) {
+						vi.spyOn(peer, "postStateToWebview").mockResolvedValue(undefined)
+						vi.spyOn(peer.customModesManager, "resetCustomModes").mockResolvedValue(undefined)
+					}
+					// Vitest retains the MessageItem overload; reset uses the string-choice overload.
+					vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(
+						t("common:answers.yes") as never,
+					)
+					const config = makeWorkspaceConfiguration({})
+					vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+					let release = () => {}
+					const blocked = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					let entered = () => {}
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					vi.mocked(config.update).mockImplementation(async (...args) => {
+						if (args[0] === "allowedCommands") {
+							entered()
+							await blocked
+						}
+					})
+					const resetting = vi.spyOn(provider.contextProxy, "resetAllState")
+					const parentLocks = vi.spyOn(ClineProvider["delegationTransitionLocks"], "set")
+					const constructors = vi.mocked(Task).mock.calls.length
+					const creating = provider.createTask(
+						"first",
+						undefined,
+						undefined,
+						{ taskId: "first-start", startTask: false },
+						{ allowedCommands: ["first"] },
+					)
+					await started
+					let settled = false
+					const action: Promise<unknown> =
+						next === "dispose"
+							? provider.dispose()
+							: next === "reset"
+								? provider.resetState()
+								: next === "peer-reset" && peer
+									? peer.resetState()
+									: next === "start"
+										? provider.createTask("second", undefined, undefined, {
+												taskId: "second-start",
+												startTask: false,
+											})
+										: next === "delegate"
+											? provider.delegateParentAndOpenChild({
+													parentTaskId: "missing-parent",
+													message: "child",
+													initialTodos: [],
+													mode: "code",
+												})
+											: provider.reopenParentFromDelegation({
+													parentTaskId: "missing-parent",
+													childTaskId: "missing-child",
+													completionResultSummary: "done",
+												})
+					const following = action
+						.then(
+							(value) => ({ value }),
+							(error: unknown) => ({ error }),
+						)
+						.finally(() => {
+							settled = true
+						})
+					try {
+						await flushMacrotasks()
+						if (next === "reset" || next === "peer-reset") expect(resetting).not.toHaveBeenCalled()
+						expect(parentLocks).not.toHaveBeenCalled()
+						expect(settled).toBe(false)
+						expect(Task).toHaveBeenCalledTimes(constructors)
+						release()
+						await creating
+						const result = await following
+						if (next === "delegate" || next === "return") {
+							if (next === "delegate") {
+								expect("error" in result).toBe(true)
+								if ("error" in result) expect(result.error).toBeInstanceOf(Error)
+							} else expect(result).toEqual({ value: false })
+							expect(provider.getCurrentTask()?.taskId).toBe("first-start")
+						} else {
+							expect("value" in result).toBe(true)
+							if (next === "dispose") {
+								expect(provider.getCurrentTask()).toBeUndefined()
+								await expect(provider.createTask("after disposal")).rejects.toThrow("disposed")
+							} else if (next === "reset" || next === "peer-reset") {
+								expect(provider.contextProxy.getProviderSettings().apiKey).toBeUndefined()
+								expect(provider.getCurrentTask()).toBeUndefined()
+								if (peer) expect(peer.getCurrentTask()).toBeUndefined()
+							} else
+								expect(provider["taskRegistry"].getAll().map((task) => task.taskId)).toEqual([
+									"second-start",
+								])
+						}
+					} finally {
+						release()
+						await Promise.allSettled([creating, following])
+						parentLocks.mockRestore()
+						await peer?.dispose()
+						cloudAvailable.mockRestore()
+					}
+				},
+			)
+
+			it.each([false, true])(
+				"checks live named credentials after custom-mode I/O (changed: %s)",
+				async (changed) => {
+					const { task } = await setupIncumbent()
+					let release = () => {}
+					let entered = () => {}
+					const blocked = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					const select = provider.activateProviderProfile.bind(provider)
+					vi.spyOn(provider, "activateProviderProfile").mockImplementation(async (...args) => {
+						await select(...args)
+						vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+							entered()
+							await blocked
+							return []
+						})
+					})
+					const evict = vi.spyOn(provider, "evictCurrentTask")
+					const creating = provider.createTask(
+						"named",
+						undefined,
+						undefined,
+						{ startTask: false },
+						{ currentApiConfigName: "selected" },
+					)
+					try {
+						await started
+						if (changed)
+							await replaceProviderSettings(
+								provider.contextProxy,
+								{ ...provider.contextProxy.getProviderSettings(), apiKey: "newer-key" },
+								"selected",
+							)
+						release()
+						if (changed) {
+							await expect(creating).rejects.toThrow("profile changed during task setup")
+							expect(evict).not.toHaveBeenCalled()
+							expect(provider.getCurrentTask()).toBe(task)
+						} else {
+							const replacement = await creating
+							expect(provider.getCurrentTask()).toBe(replacement)
+							expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration.apiKey).toBe("selected-key")
+						}
+					} finally {
+						release()
+						await Promise.allSettled([creating])
+					}
+				},
+			)
+
+			it.each([
+				{ operation: "delegate", timing: "queued-default" },
+				{ operation: "delegate", timing: "queued-explicit" },
+				{ operation: "delegate", timing: "late-explicit" },
+				{ operation: "return", timing: "queued-default" },
+				{ operation: "return", timing: "queued-explicit" },
+				{ operation: "return", timing: "late-explicit" },
+			] as const)(
+				"rejects an old $operation approval before history access ($timing)",
+				async ({ operation, timing }) => {
+					const { task } = await setupIncumbent()
+					await provider.taskHistoryStore.initialized
+					let release = () => {}
+					let entered = () => {}
+					const blocked = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					if (timing !== "late-explicit")
+						vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+							entered()
+							await blocked
+							return []
+						})
+					const replacing = provider.createTask("same history replacement", undefined, undefined, {
+						taskId: task.taskId,
+						startTask: false,
+					})
+					if (timing === "late-explicit") await replacing
+					else await started
+					const read =
+						operation === "delegate"
+							? vi
+									.spyOn(provider.taskHistoryStore, "invalidate")
+									.mockRejectedValue(new Error("Stale origin reached history"))
+							: vi
+									.spyOn(provider, "getTaskWithId")
+									.mockRejectedValue(new Error("Stale origin reached history"))
+					const origin = timing === "queued-default" ? {} : { originTask: task }
+					const acting = (
+						operation === "delegate"
+							? provider.delegateParentAndOpenChild({
+									parentTaskId: task.taskId,
+									message: "old approval",
+									initialTodos: [],
+									mode: "code",
+									...origin,
+								})
+							: provider.reopenParentFromDelegation({
+									parentTaskId: "parent",
+									childTaskId: task.taskId,
+									completionResultSummary: "old result",
+									...origin,
+								})
+					).catch((error: unknown) => error)
+					try {
+						release()
+						const replacement = await replacing
+						expect(replacement).not.toBe(task)
+						expect(replacement.taskId).toBe(task.taskId)
+						expect(await acting).toMatchObject({ message: expect.stringContaining("no longer current") })
+						expect(read).not.toHaveBeenCalled()
+						expect(provider.getCurrentTask()).toBe(replacement)
+					} finally {
+						release()
+						await Promise.allSettled([replacing, acting])
+						read.mockRestore()
+					}
+				},
+			)
+
+			it.each(["unchanged", "replacement", "same-id"] as const)(
+				"checks cancellation ownership inside admission (%s)",
+				async (outcome) => {
+					const { task } = await setupIncumbent()
+					Object.assign(task, {
+						instanceId: "cancel-original",
+						setAbortReason: vi.fn(),
+						cancelCurrentRequest: vi.fn(),
+						requestAbandon: vi.fn(),
+						abortTask: vi.fn().mockResolvedValue(undefined),
+					})
+					await vi.waitFor(() => expect(provider["taskHistoryStoreInitialized"]).toBe(true))
+					provider.taskHistoryStore["cache"].set(task.taskId, {
+						id: task.taskId,
+						number: 1,
+						ts: 1,
+						task: "original",
+						tokensIn: 0,
+						tokensOut: 0,
+						totalCost: 0,
+					})
+					let release = () => {}
+					let entered = () => {}
+					const blocked = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					if (outcome !== "unchanged")
+						vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+							entered()
+							await blocked
+							return []
+						})
+					const creating =
+						outcome === "unchanged"
+							? undefined
+							: provider.createTask("replacement", undefined, undefined, {
+									taskId: outcome === "same-id" ? task.taskId : "cancel-replacement",
+									startTask: false,
+								})
+					if (creating) await started
+					const admission = vi.spyOn(ClineProvider["taskAdmissions"], "set")
+					const cancelling = provider.cancelTask()
+					try {
+						await vi.waitFor(() => expect(admission).toHaveBeenCalled())
+						expect(task.abortTask).toHaveBeenCalled()
+						release()
+						const replacement = await creating
+						await cancelling
+						if (replacement) expect(provider.getCurrentTask()).toBe(replacement)
+						else {
+							expect(provider.getCurrentTask()?.taskId).toBe(task.taskId)
+							expect(provider.getCurrentTask()).not.toBe(task)
+						}
+					} finally {
+						release()
+						await Promise.allSettled([creating, cancelling])
+						admission.mockRestore()
+					}
+				},
+			)
+
+			it("resets all task views in its context and preserves another context", async () => {
+				await setupIncumbent()
+				const { CloudService } = await import("@roo-code/cloud")
+				vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
+				const peer = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					provider.contextProxy,
+					new WebviewFocusTracker(),
+				)
+				const foreignContext = { ...mockContext, globalStorageUri: makeUri("/test/other-context") }
+				const foreignProxy = new ContextProxy(foreignContext)
+				await foreignProxy.initialize()
+				const foreign = new ClineProvider(
+					foreignContext,
+					mockOutputChannel,
+					"editor",
+					foreignProxy,
+					new WebviewFocusTracker(),
+				)
+				vi.spyOn(peer, "postStateToWebview").mockResolvedValue(undefined)
+				vi.spyOn(foreign, "postStateToWebview").mockResolvedValue(undefined)
+				try {
+					await peer.createTask("peer", undefined, undefined, { taskId: "peer-loaded", startTask: false })
+					const foreignTask = await foreign.createTask("foreign", undefined, undefined, {
+						taskId: "foreign-loaded",
+						startTask: false,
+					})
+					vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(
+						t("common:answers.yes") as never,
+					)
+					await provider.resetState()
+					expect(provider.getCurrentTask()).toBeUndefined()
+					expect(peer.getCurrentTask()).toBeUndefined()
+					expect(foreign.getCurrentTask()).toBe(foreignTask)
+					expect(peer.postStateToWebview).toHaveBeenCalled()
+					expect(foreign.postStateToWebview).not.toHaveBeenCalled()
+				} finally {
+					await peer.dispose()
+					await foreign.dispose()
+				}
+			})
+
+			it("releases reset admission before a pending cleanup error message", async () => {
+				await setupIncumbent()
+				const { CloudService } = await import("@roo-code/cloud")
+				vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
+				vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(t("common:answers.yes") as never)
+				vi.spyOn(provider.providerSettingsManager, "resetAllConfigs").mockRejectedValueOnce(
+					new ProviderSettingsResetCleanupError(new Error("cleanup failed")),
+				)
+				let release = () => {}
+				const message = new Promise<undefined>((resolve) => {
+					release = () => resolve(undefined)
+				})
+				vi.mocked(vscode.window.showErrorMessage).mockReturnValueOnce(message)
+				const resetting = provider.resetState()
+				try {
+					await vi.waitFor(() => expect(vscode.window.showErrorMessage).toHaveBeenCalled())
+					const task = await provider.createTask("after reset", undefined, undefined, {
+						taskId: "after-reset",
+						startTask: false,
+					})
+					expect(provider.getCurrentTask()).toBe(task)
+					expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration.apiKey).toBeUndefined()
+				} finally {
+					release()
+					await resetting
+				}
+			})
+
+			it("rejects delegation when the parent is cancelled during flush", async () => {
+				const { task: parent } = await setupIncumbent()
+				parent.getTaskMode = vi.fn().mockResolvedValue("code")
+				parent.getTaskApiConfigName = vi.fn().mockResolvedValue("original")
+				vi.spyOn(provider.taskHistoryStore, "invalidate").mockResolvedValue(undefined)
+				let release = () => {}
+				let entered = () => {}
+				const blocked = new Promise<boolean>((resolve) => {
+					release = () => resolve(true)
+				})
+				const flushing = new Promise<void>((resolve) => {
+					entered = resolve
+				})
+				parent.flushPendingToolResultsToHistory = vi.fn(async () => {
+					entered()
+					return blocked
+				})
+				const remove = vi.spyOn(provider, "removeClineFromStack")
+				const constructors = vi.mocked(Task).mock.calls.length
+				const delegation = provider.delegateParentAndOpenChild({
+					parentTaskId: parent.taskId,
+					message: "child",
+					initialTodos: [],
+					mode: "code",
+				})
+				try {
+					await flushing
+					Object.defineProperty(parent, "abort", { get: () => true, configurable: true })
+					release()
+					await expect(delegation).rejects.toThrow("Delegating task is no longer current")
+					expect(remove).not.toHaveBeenCalled()
+					expect(Task).toHaveBeenCalledTimes(constructors)
+					expect(provider.getCurrentTask()).toBe(parent)
+				} finally {
+					release()
+					await Promise.allSettled([delegation])
+				}
+			})
+
+			it.each(["return", "rollback", "stale-return"] as const)(
+				"installs delegated history without queue reentry (%s)",
+				async (outcome) => {
+					await replaceProviderSettings(
+						provider.contextProxy,
+						{ apiProvider: providerIdentifiers.anthropic },
+						"original",
+					)
+					vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+					const parent = await provider.createTask("parent", undefined, undefined, {
+						taskId: "admission-parent",
+						startTask: false,
+					})
+					parent.apiConfiguration = { apiProvider: providerIdentifiers.anthropic }
+					parent.getTaskMode = vi.fn().mockResolvedValue("code")
+					parent.getTaskApiConfigName = vi.fn().mockResolvedValue("original")
+					parent.flushPendingToolResultsToHistory = vi.fn().mockResolvedValue(true)
+					const parentHistory: HistoryItem = {
+						id: parent.taskId,
+						number: 1,
+						ts: 1,
+						task: "parent",
+						status: "active",
+						tokensIn: 0,
+						tokensOut: 0,
+						totalCost: 0,
+					}
+					const store = provider.taskHistoryStore
+					await vi.waitFor(() => expect(provider["taskHistoryStoreInitialized"]).toBe(true))
+					store["cache"].set(parent.taskId, parentHistory)
+					vi.spyOn(store, "invalidate").mockResolvedValue(undefined)
+					vi.mocked(fsPromises.readFile).mockResolvedValue("[]")
+					// Task startup is the external boundary; provider installation and history reducers stay real.
+					const child = new Task({ ...defaultTaskOptions, taskId: "admission-child", parentTask: parent })
+					Object.assign(child, {
+						parentTask: parent,
+						apiConfiguration: parent.apiConfiguration,
+						run: vi.fn().mockResolvedValue(undefined),
+					})
+					vi.mocked(Task).mockImplementationOnce(function () {
+						return child
+					})
+					const publicHistory = vi
+						.spyOn(provider, "createTaskWithHistoryItem")
+						.mockRejectedValue(new Error("Nested history publication must use its private body"))
+					const createTask = provider.createTask.bind(provider)
+					vi.spyOn(provider, "createTask").mockImplementation((...args) => {
+						if (args[2])
+							return Promise.reject(new Error("Nested child publication must use its private body"))
+						return createTask(...args)
+					})
+					if (outcome === "rollback")
+						vi.spyOn(store, "atomicReadAndUpdate").mockRejectedValueOnce(new Error("parent store failed"))
+					const delegation = provider.delegateParentAndOpenChild({
+						parentTaskId: parent.taskId,
+						originTask: parent,
+						message: "child",
+						initialTodos: [],
+						mode: "code",
+					})
+					if (outcome === "rollback") {
+						await expect(delegation).rejects.toThrow("parent store failed")
+						expect(provider.getCurrentTask()?.taskId).toBe(parent.taskId)
+						expect(vi.mocked(Task).mock.calls.at(-1)?.[0].historyItem?.id).toBe(parent.taskId)
+					} else {
+						await expect(delegation).resolves.toBe(child)
+						expect(provider.getCurrentTask()).toBe(child)
+						store["cache"].set(child.taskId, {
+							...parentHistory,
+							id: child.taskId,
+							parentTaskId: parent.taskId,
+						})
+						await flushMacrotasks()
+						if (outcome === "stale-return")
+							await provider.createTask("new root", undefined, undefined, {
+								taskId: "intervening-root",
+								startTask: false,
+							})
+						let releaseRead = () => {}
+						let readEntered = () => {}
+						const readStarted = new Promise<void>((resolve) => {
+							readEntered = resolve
+						})
+						const readGate = new Promise<void>((resolve) => {
+							releaseRead = resolve
+						})
+						if (outcome === "return")
+							vi.mocked(fsPromises.readFile).mockImplementationOnce(async () => {
+								readEntered()
+								await readGate
+								return "[]"
+							})
+						const returning = provider.reopenParentFromDelegation({
+							parentTaskId: parent.taskId,
+							childTaskId: child.taskId,
+							originTask: child,
+							completionResultSummary: "done",
+						})
+						let following: Promise<Task> | undefined
+						try {
+							if (outcome === "return") {
+								await readStarted
+								const constructors = vi.mocked(Task).mock.calls.length
+								following = provider.createTask("following root", undefined, undefined, {
+									taskId: "following-root",
+									startTask: false,
+								})
+								await flushMacrotasks()
+								expect(Task).toHaveBeenCalledTimes(constructors)
+								expect(provider.getCurrentTask()).toBe(child)
+							}
+						} finally {
+							releaseRead()
+						}
+						await expect(returning).resolves.toBe(outcome === "return")
+						if (following) {
+							await following
+							expect(provider.getCurrentTask()?.taskId).toBe("following-root")
+							expect(
+								vi
+									.mocked(Task)
+									.mock.calls.some(([options]) => options.historyItem?.id === parent.taskId),
+							).toBe(true)
+						} else expect(provider.getCurrentTask()?.taskId).toBe("intervening-root")
+					}
+					expect(publicHistory).not.toHaveBeenCalled()
+				},
+			)
+
+			it.each([false, true])(
+				"uses the updated organization policy after handoff (restricted: %s)",
+				async (restricted) => {
+					await setupIncumbent()
+					const { OrganizationAllowListViolationError } = await import("../../../utils/errors")
+					let allowList = ORGANIZATION_ALLOW_ALL
+					const fresh = { allowAll: !restricted, providers: {} }
+					const { CloudService } = await import("@roo-code/cloud")
+					Object.assign(CloudService.instance, { getAllowList: cloudGetAllowList })
+					cloudGetAllowList.mockImplementation(async () => allowList)
+					const setValues = provider.setValues.bind(provider)
+					const settingsSpy = vi.spyOn(provider, "setValues").mockImplementation(async (settings) => {
+						await setValues(settings)
+						if (settings.mcpEnabled === false) allowList = fresh
+					})
+					const constructors = vi.mocked(Task).mock.calls.length
+					try {
+						const creating = provider.createTask(
+							"replacement",
+							undefined,
+							undefined,
+							{ startTask: false },
+							{ currentApiConfigName: "selected", mcpEnabled: false },
+						)
+						if (restricted) {
+							await expect(creating).rejects.toBeInstanceOf(OrganizationAllowListViolationError)
+							expect(provider.getCurrentTask()).toBeUndefined()
+							expect(Task).toHaveBeenCalledTimes(constructors)
+						} else {
+							const replacement = await creating
+							expect(provider.getCurrentTask()).toBe(replacement)
+							expect(Task).toHaveBeenCalledTimes(constructors + 1)
+						}
+						expect(allowList).toBe(fresh)
+					} finally {
+						cloudGetAllowList.mockResolvedValue(ORGANIZATION_ALLOW_ALL)
+						settingsSpy.mockRestore()
+					}
+				},
+			)
+
+			it("keeps the old shared mode mapping during new-task preparation", async () => {
+				await setupIncumbent()
+				const mapping = vi.spyOn(provider, "setModeConfig")
+				await provider.createTask(
+					"replacement",
+					undefined,
+					undefined,
+					{ startTask: false },
+					{
+						currentApiConfigName: "selected",
+						mode: "architect",
+					},
+				)
+				expect(mapping).not.toHaveBeenCalled()
+				expect(provider.contextProxy.getValue("mode")).toBe("architect")
+			})
+
+			it.each([false, true])("validates custom modes before handoff (valid: %s)", async (valid) => {
+				const { task } = await setupIncumbent()
+				const before = provider.contextProxy.getProviderSettings()
+				const mode = {
+					slug: valid ? "review-mode" : "",
+					name: "Review",
+					roleDefinition: "Review code",
+					groups: [],
+				}
+				const update = vi.spyOn(provider.customModesManager, "updateCustomMode").mockResolvedValue(undefined)
+				const eviction = vi.spyOn(provider, "evictCurrentTask")
+				const constructors = vi.mocked(Task).mock.calls.length
+				const creating = provider.createTask(
+					"replacement",
+					undefined,
+					undefined,
+					{ startTask: false },
+					{ apiKey: "changed-key", customModes: [mode] },
+				)
+				if (valid) {
+					const replacement = await creating
+					expect(provider.getCurrentTask()).toBe(replacement)
+					expect(eviction).toHaveBeenCalledTimes(1)
+					expect(update).toHaveBeenCalledExactlyOnceWith(mode.slug, mode)
+				} else {
+					await expect(creating).rejects.toBeInstanceOf(ZodError)
+					expect(provider.contextProxy.getProviderSettings()).toEqual(before)
+					expect(provider.getCurrentTask()).toBe(task)
+					expect(eviction).not.toHaveBeenCalled()
+					expect(update).not.toHaveBeenCalled()
+					expect(Task).toHaveBeenCalledTimes(constructors)
+				}
+			})
+
+			it.each(["eviction", "settings"] as const)("stops replacement when %s rejects", async (boundary) => {
+				const { task } = await setupIncumbent()
+				await provider.contextProxy.setValue("allowedCommands", ["old"])
+				const config = makeWorkspaceConfiguration({ allowedCommands: ["old"] })
+				vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+				const cause = new Error("handoff unavailable")
+				if (boundary === "eviction") vi.spyOn(provider, "evictCurrentTask").mockRejectedValueOnce(cause)
+				else {
+					const write = provider.setValues.bind(provider)
+					vi.spyOn(provider, "setValues").mockImplementation(async (values) => {
+						if ("allowedCommands" in values) throw cause
+						await write(values)
+					})
+				}
+				const constructors = vi.mocked(Task).mock.calls.length
+				await expect(
+					provider.createTask(
+						"replacement",
+						undefined,
+						undefined,
+						{ startTask: false },
+						{
+							currentApiConfigName: "selected",
+							allowedCommands: ["new"],
+						},
+					),
+				).rejects.toBe(cause)
+				expect(Task).toHaveBeenCalledTimes(constructors)
+				expect(config.update).not.toHaveBeenCalled()
+				expect(provider.contextProxy.getValue("allowedCommands")).toEqual(["old"])
+				expect(provider.getCurrentTask()).toBe(boundary === "eviction" ? task : undefined)
+				const recovered = await provider.createTask("retry", undefined, undefined, { startTask: false })
+				expect(provider.getCurrentTask()).toBe(recovered)
+			})
+
+			it("keeps replacement command policy out of live settings until eviction completes", async () => {
+				const { task } = await setupIncumbent()
+				const mode = { slug: "review-mode", name: "Review", roleDefinition: "Review code", groups: [] }
+				const modes = vi.spyOn(provider.customModesManager, "updateCustomMode").mockResolvedValue(undefined)
+				await provider.contextProxy.setValues({
+					customModes: [],
+					experiments: { parallelToolExecution: false },
+					mcpEnabled: false,
+					diffFuzzyThreshold: 0.5,
+					disabledTools: ["read_file"],
+					allowedMaxRequests: 5,
+					allowedMaxCost: 5,
+					enableCheckpoints: true,
+					autoApprovalEnabled: false,
+					alwaysAllowExecute: false,
+					allowedCommands: ["old"],
+					deniedCommands: ["blocked"],
+					commandExecutionTimeout: 10,
+				})
+				const config = makeWorkspaceConfiguration({
+					allowedCommands: ["old"],
+					deniedCommands: ["blocked"],
+					commandExecutionTimeout: 10,
+				})
+				vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+				let release = () => {}
+				let entered = () => {}
+				const blocked = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				const started = new Promise<void>((resolve) => {
+					entered = resolve
+				})
+				const evict = provider.evictCurrentTask.bind(provider)
+				vi.spyOn(provider, "evictCurrentTask").mockImplementationOnce(async () => {
+					entered()
+					await blocked
+					await evict()
+				})
+				const creating = provider.createTask(
+					"replacement",
+					undefined,
+					undefined,
+					{ startTask: false },
+					{
+						currentApiConfigName: "selected",
+						customModes: [mode],
+						experiments: { parallelToolExecution: true },
+						mcpEnabled: true,
+						diffFuzzyThreshold: 0.9,
+						disabledTools: ["execute_command"],
+						allowedMaxRequests: 1,
+						allowedMaxCost: 1,
+						enableCheckpoints: false,
+						checkpointTimeout: 30,
+						autoApprovalEnabled: true,
+						alwaysAllowExecute: true,
+						allowedCommands: ["new"],
+						deniedCommands: [],
+						commandExecutionTimeout: 30,
+					},
+				)
+				try {
+					await started
+					expect(provider.contextProxy.getValue("autoApprovalEnabled")).toBe(false)
+					expect(provider.contextProxy.getValue("alwaysAllowExecute")).toBe(false)
+					expect(provider.contextProxy.getValue("disabledTools")).toEqual(["read_file"])
+					expect(provider.contextProxy.getValue("allowedMaxRequests")).toBe(5)
+					expect(provider.contextProxy.getValue("allowedMaxCost")).toBe(5)
+					expect(provider.getCurrentTask()).toBe(task)
+					expect(provider.contextProxy.getValue("allowedCommands")).toEqual(["old"])
+					expect(provider.contextProxy.getValue("deniedCommands")).toEqual(["blocked"])
+					expect(provider.contextProxy.getValue("commandExecutionTimeout")).toBe(10)
+					expect(config.get("allowedCommands")).toEqual(["old"])
+					expect(modes).not.toHaveBeenCalled()
+					expect(provider.contextProxy.getValue("customModes")).toEqual([])
+					expect(provider.contextProxy.getValue("experiments")).toEqual({ parallelToolExecution: false })
+					expect(provider.contextProxy.getValue("mcpEnabled")).toBe(false)
+					expect(config.update).not.toHaveBeenCalled()
+					release()
+					const replacement = await creating
+					expect(provider.getCurrentTask()).toBe(replacement)
+					expect(vi.mocked(Task).mock.calls.at(-1)?.[0]).toMatchObject({
+						enableCheckpoints: false,
+						checkpointTimeout: 30,
+						experiments: expect.objectContaining({ parallelToolExecution: true }),
+						diffFuzzyThreshold: 0.9,
+					})
+					expect(modes).toHaveBeenCalledExactlyOnceWith(mode.slug, mode)
+					expect(provider.contextProxy.getValue("allowedCommands")).toEqual(["new"])
+				} finally {
+					release()
+					await creating
+				}
+			})
+
+			it.each(["allowedCommands", "deniedCommands", "commandExecutionTimeout"] as const)(
+				"evicts without retargeting the incumbent before %s can fail",
+				async (failedKey) => {
+					const { task, original, update, sticky } = await setupIncumbent()
+					let release = () => {}
+					let entered = () => {}
+					const blocked = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					const config = makeWorkspaceConfiguration({})
+					config.update = vi.fn(async (key) => {
+						if (key === failedKey) {
+							entered()
+							await blocked
+							throw new Error("policy unavailable")
+						}
+					})
+					vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+					const eviction = vi.spyOn(provider, "evictCurrentTask")
+					const constructors = vi.mocked(Task).mock.calls.length
+					const creating = provider
+						.createTask(
+							"new request",
+							undefined,
+							undefined,
+							{ startTask: false },
+							{
+								currentApiConfigName: "selected",
+								allowedCommands: ["echo"],
+								deniedCommands: ["git push"],
+								commandExecutionTimeout: 30,
+							},
+						)
+						.then(
+							() => undefined,
+							(error: unknown) => error,
+						)
+					try {
+						await started
+						expect(provider.getCurrentTask()).toBeUndefined()
+						expect(task.apiConfiguration).toEqual(original)
+						expect(update).not.toHaveBeenCalled()
+						expect(sticky).not.toHaveBeenCalled()
+						release()
+						expect(String(await creating)).toContain("Task was not created")
+						expect(provider.getCurrentTask()).toBeUndefined()
+						expect(eviction).toHaveBeenCalledTimes(1)
+						expect(Task).toHaveBeenCalledTimes(constructors)
+					} finally {
+						release()
+						await creating
+					}
+				},
+			)
+
+			it("checks task permission before evicting the incumbent", async () => {
+				const { task } = await setupIncumbent()
+				const { ProfileValidator } = await import("../../../shared/ProfileValidator")
+				const { OrganizationAllowListViolationError } = await import("../../../utils/errors")
+				vi.spyOn(ProfileValidator, "isProfileAllowed").mockReturnValueOnce(false)
+				const eviction = vi.spyOn(provider, "evictCurrentTask").mockResolvedValue(undefined)
+				await expect(
+					provider.createTask(
+						"denied request",
+						undefined,
+						undefined,
+						{ startTask: false },
+						{
+							currentApiConfigName: "selected",
+						},
+					),
+				).rejects.toBeInstanceOf(OrganizationAllowListViolationError)
+				expect(eviction).not.toHaveBeenCalled()
+				expect(provider.getCurrentTask()).toBe(task)
+			})
+
+			it.each(["any", "none", "match", "other"] as const)(
+				"activation targets %s existing task",
+				async (target) => {
+					const { task, update, sticky } = await setupIncumbent()
+					await provider.activateProviderProfile(
+						{ name: "selected" },
+						{
+							expectedCurrentTaskId:
+								target === "none"
+									? null
+									: target === "match"
+										? task.taskId
+										: target === "other"
+											? "another-task"
+											: undefined,
+						},
+					)
+					const accepted = target === "any" || target === "match"
+					expect(update).toHaveBeenCalledTimes(accepted ? 1 : 0)
+					expect(sticky).toHaveBeenCalledTimes(accepted ? 1 : 0)
+					if (accepted) {
+						expect(task.apiConfiguration.apiKey).toBe("selected-key")
+						expect(sticky).toHaveBeenCalledWith("selected")
+					}
+					expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("selected")
+				},
+			)
+		})
+
+		it.each(["allowedCommands", "deniedCommands", "commandExecutionTimeout"] as const)(
+			"reports retained profile and policy effects without creating a task when %s fails",
+			async (failedKey) => {
+				const profile = { apiProvider: providerIdentifiers.anthropic, apiKey: "selected-key" }
+				await replaceProviderSettings(
+					provider.contextProxy,
+					{ apiProvider: providerIdentifiers.anthropic, apiKey: "original-key" },
+					"original",
+				)
+				await provider.providerSettingsManager.saveConfig("selected", profile)
+				const saved = new Map<string, unknown>()
+				const cause = new Error("command settings unavailable")
+				const config = makeWorkspaceConfiguration({})
+				config.update = vi.fn(async (key, value) => {
+					if (key === failedKey) throw cause
+					saved.set(key, value)
+				})
+				vi.mocked(vscode.workspace.getConfiguration).mockReturnValue(config)
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+				const creating = provider.createTask(
+					"policy failure",
+					undefined,
+					undefined,
+					{ startTask: false },
+					{
+						currentApiConfigName: "selected",
+						allowedCommands: ["echo"],
+						deniedCommands: ["git push"],
+						commandExecutionTimeout: 30,
+					},
+				)
+				await expect(creating).rejects.toMatchObject({
+					cause,
+					message: expect.stringContaining("Task was not created"),
+				})
+				expect(provider.getCurrentTask()).toBeUndefined()
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("selected")
+				expect(provider.contextProxy.getProviderSettings()).toMatchObject(profile)
+				const writes = [
+					["allowedCommands", ["echo"]],
+					["deniedCommands", ["git push"]],
+					["commandExecutionTimeout", 30],
+				] as const
+				expect([...saved]).toEqual(
+					writes.slice(
+						0,
+						writes.findIndex(([key]) => key === failedKey),
+					),
+				)
+			},
+		)
+
+		describe("handleZooCodeCallback", () => {
+			it.each([false, true])("notifies without profile I/O (existing preset: %s)", async (existing) => {
+				const manager = provider.providerSettingsManager
+				if (existing) await manager.saveConfig("Zoo Gateway", { apiProvider: providerIdentifiers.zooPass })
+				const list = vi.spyOn(manager, "listConfig")
 				const save = vi.spyOn(manager, "saveConfig")
+				const read = vi.spyOn(provider.contextProxy, "getProviderSettings")
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 				const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 				await provider.handleZooCodeCallback()
+				expect(list).not.toHaveBeenCalled()
+				expect(save).not.toHaveBeenCalled()
+				expect(read).not.toHaveBeenCalled()
 				expect(post).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
-				if (taken) expect(save).not.toHaveBeenCalled()
-				else
-					expect(save).toHaveBeenCalledWith(
-						"Zoo Gateway",
-						{ apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId: "anthropic/claude-sonnet-4" },
-						{ ifAbsent: true },
-					)
 			})
 
 			it.each([true, false])(
@@ -9501,7 +10700,8 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						zooSessionToken: "legacy-token",
 					}
 					await manager.saveConfig("Gateway", profile)
-					await provider.contextProxy.setProviderSettings(
+					await replaceProviderSettings(
+						provider.contextProxy,
 						{ ...profile, zooGatewayModelId: "active-model" },
 						"Gateway",
 					)
@@ -9526,22 +10726,6 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					expect(post).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
 				},
 			)
-
-			it("logs and posts state when profile persistence fails", async () => {
-				vi.spyOn(provider, "getState").mockRejectedValue(new Error("state unavailable"))
-				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-				;(provider as any).providerSettingsManager = {
-					listConfig: vi.fn().mockResolvedValue([]),
-				}
-
-				await provider.handleZooCodeCallback()
-
-				expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
-					expect.stringContaining("[handleZooCodeCallback] Failed to save zoo-gateway profile"),
-				)
-				// State must still be refreshed even when profile persistence fails.
-				expect(provider.postStateToWebview).toHaveBeenCalled()
-			})
 		})
 
 		it("skips profile sync when signed out", async () => {

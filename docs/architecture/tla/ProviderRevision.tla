@@ -3,7 +3,9 @@
    The failure replay injects the writer rejection, not a directory fixture. *)
 (* Namespace recovery ratchet: gap 1 for an established host with no reservation for this client.
    The epoch model has no separate host-binding presence. Real owner callback and direct-save regressions cover that input.
-   Freshness returns its observed reservation; the owner closes ordinary mutation permission before supporting writes.
+   Historical adaptation returned the observed reservation to its callers.
+   The current freshness guard closes ordinary permission itself when the host has no client reservation.
+   Both direct and callback regression cases cover this shared guard. No protocol transition changed.
    Reset retains the recovered identity and rejects damaged immutable bindings before clearing recovery data.
    Expected: existing epoch invariants and faults are unchanged. No new model state or runtime retry path.
    Result: base stays at 1011 states; faults fail at 177, 180 and 86. All 123 real fencing/reset/domain tests pass.

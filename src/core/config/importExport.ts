@@ -25,6 +25,7 @@ import { CustomModesManager } from "./CustomModesManager"
 import { downgradeLegacyRooConfig, ROUTER_REMOVAL_IMPORT_WARNING } from "./routerRemoval"
 import { resolveDefaultSaveUri, saveLastExportPath } from "../../utils/export"
 import { t } from "../../i18n"
+import { getErrorCode } from "../../utils/errorCode"
 import {
 	commandListConfiguration,
 	rollbackFailedCommandListWrite,
@@ -326,11 +327,15 @@ async function applySettingsImport(
 
 		// Import keeps saved profiles, but an empty selection cannot replace unavailable recovery data.
 		if (currentProvider) {
-			if (contextProxy.canReplaceProviderSettings(currentProvider)) {
-				await contextProxy.setProviderSettings(currentProvider, currentProviderName)
-			} else {
+			const activated = await contextProxy
+				.selectImportedProviderSettings(currentProvider, currentProviderName)
+				.catch((error: unknown) => {
+					if (getErrorCode(error) === "ELOCKED") return false
+					throw error
+				})
+			if (!activated) {
 				warnings.push(
-					"The imported profile was saved but not activated. Select a profile with an explicit provider to restore unavailable settings.",
+					"The imported profile was saved but not activated. When storage is available, select a saved profile with an explicit provider.",
 				)
 			}
 		}

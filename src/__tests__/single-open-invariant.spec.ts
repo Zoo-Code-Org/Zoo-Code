@@ -39,6 +39,7 @@ vi.mock("../core/task/Task", () => {
 		public abort = false
 		public abandoned = false
 		public abortTask = vi.fn().mockResolvedValue(undefined)
+		public setTaskApiConfigName = vi.fn<Task["setTaskApiConfigName"]>()
 		constructor(opts: {
 			historyItem?: { id: string }
 			parentTask?: unknown
@@ -106,7 +107,6 @@ describe("Single-open-task invariant", () => {
 				extensionUri: {},
 				setValue: vi.fn(),
 				getValue: vi.fn(),
-				setProviderSettings: vi.fn(),
 				getProviderSettings: vi.fn(() => ({})),
 			},
 		} as unknown as ClineProvider
@@ -150,7 +150,6 @@ describe("Single-open-task invariant", () => {
 				extensionUri: {},
 				setValue: vi.fn(),
 				getValue: vi.fn(),
-				setProviderSettings: vi.fn(),
 				getProviderSettings: vi.fn(() => ({})),
 			},
 		} as unknown as ClineProvider
@@ -200,7 +199,6 @@ describe("Single-open-task invariant", () => {
 				extensionUri: {},
 				getValue: vi.fn(),
 				setValue: vi.fn(),
-				setProviderSettings: vi.fn(),
 				getProviderSettings: vi.fn(() => ({})),
 			},
 			postStateToWebview: vi.fn(),
@@ -275,7 +273,6 @@ describe("Single-open-task invariant", () => {
 				extensionUri: {},
 				getValue: vi.fn(),
 				setValue: vi.fn(),
-				setProviderSettings: vi.fn(),
 				getProviderSettings: vi.fn(() => ({})),
 			},
 			postStateToWebview: vi.fn(),
@@ -347,7 +344,6 @@ describe("Single-open-task invariant", () => {
 				extensionUri: {},
 				getValue: vi.fn(),
 				setValue: vi.fn(),
-				setProviderSettings: vi.fn(),
 				getProviderSettings: vi.fn(() => ({})),
 			},
 			postStateToWebview: vi.fn(),
@@ -381,7 +377,7 @@ describe("Single-open-task invariant", () => {
 		expect(schedulespy).toHaveBeenCalledTimes(2)
 	})
 
-	it("IPC StartNewTask path closes current before new task", async () => {
+	it("IPC StartNewTask leaves cleanup to task creation", async () => {
 		const removeClineFromStack = vi.fn().mockResolvedValue(undefined)
 		const createTask = vi.fn().mockResolvedValue({ taskId: "ipc-1" })
 		const provider = {
@@ -417,7 +413,7 @@ describe("Single-open-task invariant", () => {
 		})
 
 		expect(taskId).toBe("ipc-1")
-		expect(removeClineFromStack).toHaveBeenCalledTimes(1)
+		expect(removeClineFromStack).not.toHaveBeenCalled()
 		expect(createTask).toHaveBeenCalled()
 		// API tasks have no reachable hard stop, so the soft repetition tier
 		// must be disabled rather than soft-blocking forever.

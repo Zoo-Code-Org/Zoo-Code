@@ -651,7 +651,7 @@
 	},
 	"core/task/Task.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 17
+			"count": 16
 		}
 	},
 	"core/task/__tests__/Task.dispose.test.ts": {
@@ -740,11 +740,6 @@
 		}
 	},
 	"core/tools/GenerateImageTool.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 1
-		}
-	},
-	"core/tools/NewTaskTool.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 1
 		}
@@ -876,7 +871,7 @@
 	},
 	"core/webview/ClineProvider.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 7
+			"count": 6
 		}
 	},
 	"core/webview/__tests__/ClineProvider.apiHandlerRebuild.spec.ts": {
@@ -886,7 +881,7 @@
 	},
 	"core/webview/__tests__/ClineProvider.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 178
+			"count": 177
 		}
 	},
 	"core/webview/__tests__/ClineProvider.sticky-mode.spec.ts": {

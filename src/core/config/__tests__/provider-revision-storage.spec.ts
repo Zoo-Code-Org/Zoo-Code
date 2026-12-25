@@ -1,3 +1,4 @@
+import { replaceProviderSettings } from "../../../test-utils/providerSettings"
 import * as fs from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -65,7 +66,7 @@ it("allocates a fresh namespace without reading an unscoped active record", asyn
 		const proxy = new ContextProxy(context)
 		await proxy.initialize()
 		expect(proxy.getSecret("openAiApiKey")).toBeUndefined()
-		await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" })
+		await replaceProviderSettings(proxy, { apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" })
 		const metadata = await readProviderRevision(context)
 		const key = getActiveProviderSecretKey(metadata?.namespace)
 		if (key === null) throw new Error("Missing reserved namespace")

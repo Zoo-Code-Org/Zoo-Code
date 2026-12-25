@@ -95,12 +95,19 @@ ManagedConnection == sent[1] = "connection" =>
                       ELSE "old")
     /\ sent[3][3] = "generated"
 
+\* #3112 simplification: sign-in publishes a notification and does not write saved profiles.
+\* Expect the seedProfile fault to fail. Real callback tests observe no profile I/O. Base: 5312 states; all ten faults fail.
+Notify == /\ profile' = IF fault = "seedProfile" THEN "new" ELSE profile
+          /\ sent' = <<"notification", profile, profile'>>
+          /\ UNCHANGED <<stored, cached, pending, retry>>
+NotificationPreservesProfile == sent[1] = "notification" => sent[2] = sent[3]
+
 Next == (\E provider \in {"gateway", "pass"}, cache \in {"managed", "unset", "signed-out"},
               origin \in {"none", "same", "foreign", "invalid"}, legacy, headers \in BOOLEAN,
               storage \in {"available", "unavailable", "failed"} :
               ObserveConnection(provider, cache, origin, legacy, headers, storage))
         \/ (\E activeProvider \in {"gateway", "pass"} : DiscoverPass(activeProvider))
-        \/ Rotate \/ Reload \/ Send \/ FinishClear \/ SaveStaleProfile
+        \/ Rotate \/ Reload \/ Send \/ FinishClear \/ SaveStaleProfile \/ Notify
         \/ (\E position \in {"before", "after"}, kind \in {"subscription", "transient"} :
              StreamError(position, kind))
 

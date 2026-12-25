@@ -1,3 +1,4 @@
+import { replaceProviderSettings } from "../../test-utils/providerSettings"
 import type * as vscode from "vscode"
 import { providerIdentifiers, type ProviderSettings, type RooCodeSettings } from "@roo-code/types"
 import { API } from "../api"
@@ -21,7 +22,7 @@ async function setup(initial: ProviderSettings | undefined, name: string) {
 	})
 	const proxy = new ContextProxy(context)
 	await proxy.initialize()
-	if (initial !== undefined) await proxy.setProviderSettings(initial, name)
+	if (initial !== undefined) await replaceProviderSettings(proxy, initial, name)
 	const manager = new ProviderSettingsManager(context)
 	if (initial !== undefined) await manager.saveConfig(name, initial)
 	// This double supplies configuration storage, event ingress and state-post methods.
@@ -138,6 +139,53 @@ it.each([false, true])("accepts a new name only with a provider: %s", async (has
 	}
 })
 
+it.each([false, true])("rejects a stale API target switch before companion globals, existing=%s", async (exists) => {
+	const { api, proxy, manager, context } = await setup(
+		{ apiProvider: providerIdentifiers.openai, openAiApiKey: "original-key" },
+		"work",
+	)
+	const target = { apiProvider: providerIdentifiers.ollama, ollamaBaseUrl: "http://localhost:11434" }
+	if (exists) await manager.saveConfig("target", target)
+	const other = new ContextProxy(context)
+	await other.initialize()
+	await other.setValue("openAiApiKey", "rotated-key")
+	const before = await context.secrets.get("zoo_active_provider")
+	const save = vi.spyOn(manager, "saveConfig")
+	vi.mocked(context.globalState.update).mockClear()
+	vi.mocked(context.secrets.store).mockClear()
+	await expect(
+		api.setConfiguration({ currentApiConfigName: "target", timeFormat: "24h", ...(exists ? {} : target) }),
+	).rejects.toThrow("another window")
+	expect(context.globalState.update).not.toHaveBeenCalled()
+	expect(context.secrets.store).not.toHaveBeenCalled()
+	expect(save).not.toHaveBeenCalled()
+	expect(await context.secrets.get("zoo_active_provider")).toBe(before)
+	expect(proxy.getGlobalState("timeFormat")).toBeUndefined()
+})
+
+it.each([false, true])(
+	"keeps companion-only writes independent when the current name is repeated: %s",
+	async (repeatName) => {
+		const { api, proxy, context } = await setup(
+			{ apiProvider: providerIdentifiers.openai, openAiApiKey: "original-key" },
+			"work",
+		)
+		const other = new ContextProxy(context)
+		await other.initialize()
+		await other.setValue("openAiApiKey", "rotated-key")
+		const before = await context.secrets.get("zoo_active_provider")
+		const write = api.setConfiguration({
+			timeFormat: "24h",
+			...(repeatName ? { currentApiConfigName: "work" } : {}),
+		})
+		if (repeatName) await expect(write).rejects.toThrow("another window")
+		else await expect(write).resolves.toBeUndefined()
+		expect(proxy.getGlobalState("timeFormat")).toBe("24h")
+		expect(context.globalState.update).toHaveBeenCalledWith("timeFormat", "24h")
+		expect(await context.secrets.get("zoo_active_provider")).toBe(before)
+	},
+)
+
 it("preserves a schema-hidden target during recovery", async () => {
 	const { api, proxy, context } = await setup(
 		{ apiProvider: providerIdentifiers.openai, openAiApiKey: "work-key" },
@@ -241,7 +289,7 @@ it.each(["invalid", "unreadable"] as const)(
 		vi.mocked(context.secrets.store).mockClear()
 		vi.mocked(context.globalState.update).mockClear()
 		await expect(api.setConfiguration({ currentApiConfigName: "empty", timeFormat: "24h" })).rejects.toThrow(
-			"could not be loaded",
+			kind === "unreadable" ? "another window" : "could not be loaded",
 		)
 		expect(context.secrets.store).not.toHaveBeenCalled()
 		expect(context.globalState.update).not.toHaveBeenCalled()
@@ -383,4 +431,212 @@ it("keeps legacy credentials through a name-only update followed by a partial pa
 		}
 	}
 	expect(await manager.getProfile({ name: "default" })).toMatchObject(original)
+})
+
+function holdMutation(
+	proxy: ContextProxy,
+	finish: (commit: (values: ProviderSettings, name?: string) => Promise<void>) => Promise<void>,
+) {
+	let release = () => {}
+	let entered = () => {}
+	const gate = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	const started = new Promise<void>((resolve) => {
+		entered = resolve
+	})
+	const done = proxy.withProviderSettingsMutation(async (commit) => {
+		entered()
+		await gate
+		await finish(commit)
+	})
+	return { started, release, done }
+}
+
+it.each(
+	(["local", "shared"] as const).flatMap((fence) =>
+		[
+			{ change: "save", recreate: false },
+			{ change: "delete", recreate: false },
+			{ change: "delete", recreate: true },
+		].map((scenario) => ({ ...scenario, fence })),
+	),
+)(
+	"resolves a named target after the $fence fence: peer=$change, recreate=$recreate",
+	async ({ change, recreate, fence }) => {
+		const work = {
+			apiProvider: providerIdentifiers.openai,
+			openAiBaseUrl: "https://work.example/v1",
+			openAiApiKey: "work-key",
+		}
+		const target = {
+			apiProvider: providerIdentifiers.openai,
+			openAiBaseUrl: "https://target.example/v1",
+			openAiApiKey: "old-target-key",
+		}
+		const { api, proxy, manager, context } = await setup(work, "work")
+		await manager.saveConfig("target", target)
+		const owner = fence === "local" ? proxy : new ContextProxy(context)
+		if (owner !== proxy) await owner.initialize()
+		const holding = holdMutation(owner, async () => {
+			if (change === "save") await manager.saveConfig("target", { ...target, openAiApiKey: "new-target-key" })
+			else await manager.deleteConfig("target")
+		})
+		await holding.started
+		const mutation = vi.spyOn(proxy, "withProviderSettingsMutation")
+		const resolving = vi.spyOn(manager, "hasConfig")
+		const attempt = api
+			.setConfiguration({
+				currentApiConfigName: "target",
+				...(recreate ? { apiProvider: providerIdentifiers.openai, openAiApiKey: "explicit-new-key" } : {}),
+				openAiBaseUrl: "https://edited.example/v1",
+				timeFormat: "24h",
+			})
+			.then(
+				() => undefined,
+				(error: unknown) => error,
+			)
+		try {
+			await vi.waitFor(() => expect(mutation).toHaveBeenCalledOnce())
+			expect(resolving).not.toHaveBeenCalled()
+			holding.release()
+			await holding.done
+			const error = await attempt
+			if (change === "save" || recreate) {
+				const expectedKey = recreate ? "explicit-new-key" : "new-target-key"
+				expect(error).toBeUndefined()
+				expect(proxy.getProviderSettings()).toMatchObject({
+					openAiApiKey: expectedKey,
+					openAiBaseUrl: "https://edited.example/v1",
+				})
+				expect((await manager.getProfile({ name: "target" })).openAiApiKey).toBe(expectedKey)
+				expect(proxy.getGlobalState("timeFormat")).toBe("24h")
+			} else {
+				expect(error).toBeInstanceOf(Error)
+				expect(proxy.getProviderSettings()).toMatchObject(work)
+				expect(proxy.getGlobalState("currentApiConfigName")).toBe("work")
+				expect(proxy.getGlobalState("timeFormat")).toBeUndefined()
+				expect(await manager.hasConfig("target")).toBe(false)
+			}
+			expect((await manager.getProfile({ name: "work" })).openAiApiKey).toBe("work-key")
+		} finally {
+			holding.release()
+			await Promise.allSettled([holding.done, attempt])
+		}
+	},
+)
+
+it.each([true, false])("resolves a waiting API patch after local activation, explicit name=%s", async (named) => {
+	const work = {
+		apiProvider: providerIdentifiers.openai,
+		openAiBaseUrl: "https://work.example/v1",
+		openAiApiKey: "work-key",
+	}
+	const target = {
+		apiProvider: providerIdentifiers.openai,
+		openAiBaseUrl: "https://target.example/v1",
+		openAiApiKey: "target-key",
+	}
+	const { api, proxy, manager } = await setup(work, "work")
+	await manager.saveConfig("target", target)
+	const holding = holdMutation(proxy, async (commit) => {
+		await manager.activateProfile({ name: "target" })
+		await commit(target, "target")
+	})
+	await holding.started
+	const mutation = vi.spyOn(proxy, "withProviderSettingsMutation")
+	const attempt = api
+		.setConfiguration({ ...(named ? { currentApiConfigName: "work" } : {}), openAiApiKey: "request-key" })
+		.then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+	try {
+		await vi.waitFor(() => expect(mutation).toHaveBeenCalledOnce())
+		holding.release()
+		await holding.done
+		expect(await attempt).toBeUndefined()
+		const name = named ? "work" : "target"
+		const untouchedName = named ? "target" : "work"
+		expect(proxy.getGlobalState("currentApiConfigName")).toBe(name)
+		expect(proxy.getProviderSettings()).toMatchObject({
+			openAiBaseUrl: named ? work.openAiBaseUrl : target.openAiBaseUrl,
+			openAiApiKey: "request-key",
+		})
+		expect((await manager.getProfile({ name })).openAiApiKey).toBe("request-key")
+		expect((await manager.getProfile({ name: untouchedName })).openAiApiKey).toBe(
+			named ? target.openAiApiKey : work.openAiApiKey,
+		)
+	} finally {
+		holding.release()
+		await Promise.allSettled([holding.done, attempt])
+	}
+})
+
+it("does not relabel a newly activated profile during a queued companion-only request", async () => {
+	const work = {
+		apiProvider: providerIdentifiers.openai,
+		openAiBaseUrl: "https://work.example/v1",
+		openAiApiKey: "work-key",
+	}
+	const target = {
+		apiProvider: providerIdentifiers.openai,
+		openAiBaseUrl: "https://target.example/v1",
+		openAiApiKey: "target-key",
+	}
+	const { api, proxy, manager } = await setup(work, "work")
+	await manager.saveConfig("target", target)
+	const holding = holdMutation(proxy, async (commit) => {
+		await manager.activateProfile({ name: "target" })
+		await commit(target, "target")
+	})
+	await holding.started
+	const attempt = api.setConfiguration({ currentApiConfigName: "work", timeFormat: "24h" }).then(
+		() => undefined,
+		(error: unknown) => error,
+	)
+	try {
+		holding.release()
+		await holding.done
+		const error = await attempt
+		if (error === undefined) {
+			expect(proxy.getGlobalState("currentApiConfigName")).toBe("work")
+			expect(proxy.getProviderSettings()).toMatchObject(work)
+		} else {
+			expect(error).toBeInstanceOf(Error)
+			expect(String(error)).toContain("another window")
+			expect(proxy.getGlobalState("currentApiConfigName")).toBe("target")
+			expect(proxy.getProviderSettings()).toMatchObject(target)
+		}
+		expect((await manager.getProfile({ name: "work" })).openAiApiKey).toBe("work-key")
+		expect((await manager.getProfile({ name: "target" })).openAiApiKey).toBe("target-key")
+	} finally {
+		holding.release()
+		await Promise.allSettled([holding.done, attempt])
+	}
+})
+
+it.each([true, false])("keeps other provider fields during a same-profile provider change, named=%s", async (named) => {
+	const original = {
+		apiProvider: providerIdentifiers.openai,
+		openAiBaseUrl: "https://original.example/v1",
+		openAiApiKey: "retained-openai-key",
+	}
+	const { api, proxy, manager } = await setup(original, "work")
+	await api.setConfiguration({
+		...(named ? { currentApiConfigName: "work" } : {}),
+		apiProvider: providerIdentifiers.openrouter,
+		openRouterApiKey: "new-openrouter-key",
+	})
+	const expected = {
+		...original,
+		apiProvider: providerIdentifiers.openrouter,
+		openRouterApiKey: "new-openrouter-key",
+	}
+	expect(proxy.getProviderSettings()).toMatchObject(expected)
+	const saved = await manager.getProfile({ name: "work" })
+	expect(saved).toMatchObject({ apiProvider: providerIdentifiers.openrouter, openRouterApiKey: "new-openrouter-key" })
+	// Saved profiles keep their existing provider-specific normalization.
+	expect(saved).not.toHaveProperty("openAiApiKey")
+	expect(saved).not.toHaveProperty("openAiBaseUrl")
 })

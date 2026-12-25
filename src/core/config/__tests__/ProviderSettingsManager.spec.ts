@@ -106,19 +106,6 @@ describe("ProviderSettingsManager", () => {
 		expect(saved.apiConfigs.Pass.zooSessionToken).toBe(managed ? undefined : "legacy-token")
 	})
 
-	it("creates the default Gateway profile when the name is available", async () => {
-		const id = await providerSettingsManager.saveConfig(
-			"Zoo Gateway",
-			{ apiProvider: providerIdentifiers.zooGateway },
-			{ ifAbsent: true },
-		)
-		expect(id).toBeTruthy()
-		expect(mockSecrets.store).toHaveBeenCalledTimes(1)
-		expect(JSON.parse(String(mockSecrets.store.mock.calls[0][1]))).toMatchObject({
-			apiConfigs: { "Zoo Gateway": { id, apiProvider: providerIdentifiers.zooGateway } },
-		})
-	})
-
 	it("clears Zoo tokens from all matching entries when imported profiles share an ID", async () => {
 		mockSecrets.get.mockResolvedValue(
 			JSON.stringify({
@@ -138,26 +125,6 @@ describe("ProviderSettingsManager", () => {
 		const saved = JSON.parse(String(mockSecrets.store.mock.calls[0][1]))
 		expect(saved.apiConfigs.Pass).not.toHaveProperty("zooSessionToken")
 		expect(saved.apiConfigs.Gateway).not.toHaveProperty("zooSessionToken")
-	})
-
-	it("preserves a Pass profile that claims the Gateway seed name before the write", async () => {
-		mockSecrets.get.mockResolvedValue(
-			JSON.stringify({
-				currentApiConfigName: "Zoo Gateway",
-				apiConfigs: { "Zoo Gateway": { id: "pass-id", apiProvider: providerIdentifiers.zooPass } },
-			}),
-		)
-
-		await expect(
-			providerSettingsManager.saveConfig(
-				"Zoo Gateway",
-				{ apiProvider: providerIdentifiers.zooGateway },
-				{
-					ifAbsent: true,
-				},
-			),
-		).resolves.toBe("pass-id")
-		expect(mockSecrets.store).not.toHaveBeenCalled()
 	})
 
 	it("clears the Zoo token from the latest saved profile without changing selection or model", async () => {

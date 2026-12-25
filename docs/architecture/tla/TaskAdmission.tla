@@ -1,0 +1,145 @@
+---------------------------- MODULE TaskAdmission ----------------------------
+EXTENDS Naturals, Sequences, FiniteSets
+(* Source: ClineProvider.createTask and confirmed resetState. Sink: task registration.
+   Proposed admission is scoped to the shared ContextProxy through awaited installation. *)
+(* Expected: a reset that finishes cannot be followed by an earlier start with cleared credentials.
+   Two overlapping starts leave at most one top-level task per view. Review #6472873769, PR #3112. *)
+(* Consolidate the existing history owner at the shared-context scope. Keep admission before parent locks.
+   Publication includes child delegation and parent return. Peer windows, streams and I/O progress remain gaps. *)
+(* Invariants: OneTopLevel, ResetStopsEarlierSnapshot, NoAdmissionParentCycle and NoAdmissionReentry.
+   A failed transition releases admission.
+   Storage and policy outcomes are oracles. A reset can wait for an earlier admitted store. *)
+(* Name/settings read coherence is a gap. Real owner tests switch profiles during custom-mode I/O.
+   Invalid-mode rejection is covered by the existing valid/invalid owner cases. *)
+(* Earlier admission-only base: 353 states. Both bypass faults failed at 176 and 260 states.
+   Real owner tests replay both races; a successful-reset probe also constructs an old task on unfixed code. *)
+(* Expected: parent-before-admission and owner reentry faults fail before more runtime edits.
+   Earlier single-view base: 365 states. Four faults failed at 188, 272, 28 and 29 states. *)
+(* The base describes the contract. The earlier partial draft mapped to the parent-before-admission fault.
+   Real owner primitives replay that cycle. Public entry tests now cover success, rollback, stale return and a following start. *)
+(* Shared-context expectation: a per-view owner fails when another view resets during a pending launch.
+   Reset clears all views sharing this context. Other windows remain outside these actors. *)
+(* Earlier shared-context base: 996 states. Five faults failed at 304, 406, 52, 53 and 278 states. *)
+(* Review ratchet: model reentry as a second acquire while holding admission.
+   Add a stale return after an intervening root. Base: 1477 states; all six faults fail. *)
+(* The lock case checks only admission and one parent owner. It does not prove general deadlock freedom.
+   Scheduler permits, two-parent interactions, disposal and history deletion remain separate model gaps. *)
+(* Claude round12 M1: gap 1. Task abort during delegation flush is outside these actors.
+   The public cancellation test checks rejection before removal and child construction. *)
+(* CR6474334020: cancel restoration across roots is covered by owner validation at admission.
+   Added shared-view cleanup after reset. Base: 1477 states; all seven faults fail. No new state variable. *)
+(* CR6504161466: add same-history-ID origins at request and admission. Actor a is old instance1, b is fresh instance2.
+   Reuse captured, launched and resetBoundary in a disjoint scenario. No runtime or model generation counter is added. *)
+(* Expected: missing caller origin and binding the origin at admission accept an old approval for a new instance.
+   The source regression checks rejection before history access. Persisted reducers do not store runtime identity. *)
+(* Claude round13 T1: gap 1. Sibling UI posts are outside the registry model.
+   The reset source test requires the peer post and rejects a foreign-context post. *)
+(* CR6504161466 result: base1492 passes; all9 faults fail, including the2 origin faults.
+   Ratchet: added1, covered0, gap2 (pending-action error handling and persisted runtime identity). *)
+CONSTANT Fault
+Jobs == {"a", "b", "reset"}
+Entities == Jobs \cup {"child"}
+Starts == {"a", "b"}
+Views == {"sidebar", "editor"}
+VARIABLES waiting, phase, captured, launched, registry, resetBoundary, scenario, locks, viewOf, returnJob
+vars == <<waiting, phase, captured, launched, registry, resetBoundary, scenario, locks, viewOf, returnJob>>
+Active == {j \in Jobs : phase[j] \notin {"waiting", "done", "failed"}}
+AdmissionInit == /\ waiting \in {<<"a", "b", "reset">>, <<"b", "a", "reset">>,
+                        <<"a", "reset", "b">>, <<"b", "reset", "a">>,
+                        <<"reset", "a", "b">>, <<"reset", "b", "a">>}
+        /\ returnJob \in BOOLEAN
+        /\ viewOf \in {[j \in Entities |-> "sidebar"],
+                        [j \in Entities |-> IF j = "a" THEN "editor" ELSE "sidebar"]}
+        /\ phase = [j \in Jobs |-> "waiting"]
+        /\ captured = [j \in Starts |-> [boundary |-> 1, eligible |-> TRUE]] /\ launched = [j \in Starts |-> 0]
+        /\ registry = (IF returnJob THEN {"child"} ELSE {})
+        /\ resetBoundary = 1
+Admit(j) == /\ waiting # <<>> /\ j = Head(waiting)
+            /\ (Active = {} \/ (Fault = "bypassStart" /\ j \in Starts)
+                             \/ (Fault = "bypassReset" /\ j = "reset")
+                             \/ (Fault = "splitOwner" /\ (\A k \in Active : viewOf[k] # viewOf[j])))
+            /\ waiting' = Tail(waiting)
+            /\ phase' = [phase EXCEPT ![j] = IF j = "reset" THEN "reset-store" ELSE "snapshot"]
+            /\ UNCHANGED <<captured, launched, registry, resetBoundary>>
+Eligible(j) == j # "b" \/ ~returnJob \/ "child" \in registry
+Snapshot(j) == /\ j \in Starts /\ phase[j] = "snapshot"
+               /\ (Eligible(j) \/ Fault = "staleReturn")
+               /\ captured' = [captured EXCEPT ![j] = [boundary |-> resetBoundary, eligible |-> Eligible(j)]]
+               /\ phase' = [phase EXCEPT ![j] = "evict"]
+               /\ UNCHANGED <<waiting, launched, registry, resetBoundary>>
+Evict(j) == /\ j \in Starts /\ phase[j] = "evict" /\ registry' = {k \in registry : viewOf[k] # viewOf[j]}
+            /\ phase' = [phase EXCEPT ![j] = "policy"]
+            /\ UNCHANGED <<waiting, captured, launched, resetBoundary>>
+Install(j) == /\ j \in Starts /\ phase[j] = "policy" /\ registry' = registry \cup {j}
+              /\ launched' = [launched EXCEPT ![j] = resetBoundary]
+              /\ phase' = [phase EXCEPT ![j] = "installed"]
+              /\ UNCHANGED <<waiting, captured, resetBoundary>>
+Finish(j) == /\ j \in Starts /\ phase[j] = "installed"
+             /\ phase' = [phase EXCEPT ![j] = "done"]
+             /\ UNCHANGED <<waiting, captured, launched, registry, resetBoundary>>
+ResetStore == /\ phase["reset"] = "reset-store" /\ resetBoundary' = resetBoundary + 1
+              /\ phase' = [phase EXCEPT !["reset"] = "reset-cleanup"]
+              /\ UNCHANGED <<waiting, captured, launched, registry>>
+ResetFinish == /\ phase["reset"] = "reset-cleanup" /\ registry' = IF Fault = "perViewCleanup" THEN {k \in registry : viewOf[k] # viewOf["reset"]} ELSE {}
+               /\ phase' = [phase EXCEPT !["reset"] = "done"]
+               /\ UNCHANGED <<waiting, captured, launched, resetBoundary>>
+Fail(j) == /\ j \in Active /\ phase' = [phase EXCEPT ![j] = "failed"]
+           /\ UNCHANGED <<waiting, captured, launched, registry, resetBoundary>>
+AdmissionNext == (\E j \in Jobs : Admit(j) \/ Snapshot(j) \/ Evict(j) \/ Install(j) \/ Finish(j) \/ Fail(j))
+        \/ ResetStore \/ ResetFinish
+OneTopLevel == \A v \in Views : Cardinality({j \in registry : viewOf[j] = v}) <= 1
+ResetStopsEarlierSnapshot == \A j \in Starts : launched[j] = 0 \/ captured[j].boundary = launched[j]
+NoStaleReturn == \A j \in Starts : launched[j] = 0 \/ captured[j].eligible
+ResetClearsSharedViews == phase["reset"] = "done" => \A j \in (registry \cap Starts) : launched[j] = resetBoundary
+EmptyLocks == [admission |-> "", parent |-> ""]
+RequestOrigin(j) == IF j = "a" THEN 1 ELSE 2
+IdentityInit == /\ waiting = <<>> /\ registry = {} /\ resetBoundary = 1
+                /\ returnJob = FALSE /\ viewOf = [j \in Entities |-> "sidebar"]
+                /\ captured = [j \in Starts |-> [boundary |-> RequestOrigin(j), eligible |-> TRUE]]
+                /\ launched = [j \in Starts |-> 0]
+                /\ phase = [j \in Jobs |-> IF j = "reset" THEN "replace" ELSE "waiting"]
+OriginSubmit(j) == /\ j \in Starts /\ phase[j] = "waiting" /\ RequestOrigin(j) <= resetBoundary
+                   /\ captured' = [captured EXCEPT ![j] = [boundary |-> IF Fault = "missingOrigin" THEN resetBoundary ELSE RequestOrigin(j), eligible |-> TRUE]]
+                   /\ phase' = [phase EXCEPT ![j] = "queued"]
+                   /\ UNCHANGED <<launched, resetBoundary>>
+ReplaceInstance == /\ phase["reset"] = "replace" /\ resetBoundary' = 2
+                   /\ phase' = [phase EXCEPT !["reset"] = "done"]
+                   /\ UNCHANGED <<captured, launched>>
+OriginPublish(j) == /\ j \in Starts /\ phase[j] = "queued"
+                    /\ (captured[j].boundary = resetBoundary \/ Fault = "lateOrigin")
+                    /\ launched' = [launched EXCEPT ![j] = resetBoundary]
+                    /\ phase' = [phase EXCEPT ![j] = "done"]
+                    /\ UNCHANGED <<captured, resetBoundary>>
+OriginReject(j) == /\ j \in Starts /\ phase[j] = "queued"
+                   /\ captured[j].boundary # resetBoundary /\ Fault # "lateOrigin"
+                   /\ phase' = [phase EXCEPT ![j] = "failed"]
+                   /\ UNCHANGED <<captured, launched, resetBoundary>>
+IdentityNext == ReplaceInstance \/ (\E j \in Starts : OriginSubmit(j) \/ OriginPublish(j) \/ OriginReject(j))
+NoStaleApproval == scenario # "identity" \/ (\A j \in Starts : launched[j] = 0 \/ launched[j] = RequestOrigin(j))
+Init == /\ scenario \in {"admission", "lock-order", "identity"} /\ locks = EmptyLocks
+        /\ IF scenario = "admission" THEN AdmissionInit
+            ELSE IF scenario = "identity" THEN IdentityInit
+            ELSE /\ waiting = <<>> /\ registry = {} /\ resetBoundary = 1
+                 /\ returnJob = FALSE /\ viewOf = [j \in Entities |-> "sidebar"]
+                 /\ captured = [j \in Starts |-> [boundary |-> 1, eligible |-> TRUE]] /\ launched = [j \in Starts |-> 0]
+                 /\ phase = [j \in Jobs |-> IF j = "reset" THEN "done"
+                           ELSE IF j = "b" /\ Fault = "parentBeforeAdmission" THEN "parent" ELSE "admission"]
+TakeAdmission(j) == /\ phase[j] = "admission" /\ locks.admission = ""
+                    /\ locks' = [locks EXCEPT !.admission = j]
+                    /\ phase' = [phase EXCEPT ![j] = IF locks.parent = j THEN "critical" ELSE "parent"]
+TakeParent(j) == /\ phase[j] = "parent" /\ locks.parent = ""
+                 /\ locks' = [locks EXCEPT !.parent = j]
+                 /\ phase' = [phase EXCEPT ![j] = IF locks.admission = j THEN "critical" ELSE "admission"]
+Reenter(j) == /\ Fault = "ownerReentry" /\ phase[j] = "critical"
+              /\ phase' = [phase EXCEPT ![j] = "admission"] /\ UNCHANGED locks
+FinishPublication(j) == /\ Fault # "ownerReentry" /\ phase[j] = "critical" /\ locks.admission = j /\ locks.parent = j
+                        /\ locks' = EmptyLocks /\ phase' = [phase EXCEPT ![j] = "done"]
+LockNext == \E j \in Starts : TakeAdmission(j) \/ TakeParent(j) \/ Reenter(j) \/ FinishPublication(j)
+Next == IF scenario = "admission" THEN AdmissionNext /\ UNCHANGED <<scenario, locks, viewOf, returnJob>>
+        ELSE IF scenario = "identity" THEN IdentityNext /\ UNCHANGED <<scenario, locks, waiting, registry, viewOf, returnJob>>
+        ELSE LockNext /\ UNCHANGED <<scenario, waiting, captured, launched, registry, resetBoundary, viewOf, returnJob>>
+NoAdmissionParentCycle == ~(locks.admission # "" /\ locks.parent # "" /\ locks.admission # locks.parent
+                 /\ phase[locks.admission] = "parent" /\ phase[locks.parent] = "admission")
+NoAdmissionReentry == \A j \in Starts : ~(phase[j] = "admission" /\ locks.admission = j)
+Spec == Init /\ [][Next]_vars
+=============================================================================
