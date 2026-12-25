@@ -4072,6 +4072,32 @@ describe("ClineProvider", () => {
 		} else expect(saved).toContain("original-key")
 	})
 
+	test("returns an upsert failure while its error notification remains open", async () => {
+		vi.spyOn(provider.contextProxy, "withProviderSettingsMutation").mockRejectedValueOnce(
+			new ProviderSettingsConflictError(),
+		)
+		let close = () => {}
+		const notification = new Promise<undefined>((resolve) => {
+			close = () => resolve(undefined)
+		})
+		vi.mocked(vscode.window.showErrorMessage).mockReturnValueOnce(notification)
+		let returned = false
+		const saving = provider
+			.upsertProviderProfile("blocked", { apiProvider: providerIdentifiers.openai })
+			.then((result) => {
+				returned = true
+				return result
+			})
+		try {
+			await vi.waitFor(() => expect(returned).toBe(true), { timeout: 500 })
+			await expect(saving).resolves.toBeUndefined()
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(new ProviderSettingsConflictError().message)
+		} finally {
+			close()
+			await saving
+		}
+	})
+
 	test.each(["openrouter", "requesty"] as const)("checks freshness before %s sign-in side effects", async (kind) => {
 		const conflict = new ProviderSettingsConflictError()
 		vi.spyOn(provider.contextProxy, "checkProviderSettingsFreshness").mockRejectedValueOnce(conflict)

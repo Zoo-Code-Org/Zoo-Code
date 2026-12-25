@@ -2174,7 +2174,7 @@ export class ClineProvider
 				`Error create new api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
 			)
 
-			await vscode.window.showErrorMessage(
+			void vscode.window.showErrorMessage(
 				isProviderSettingsAccessError(error) ? error.message : t("common:errors.create_api_config"),
 			)
 			return undefined
