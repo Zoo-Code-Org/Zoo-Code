@@ -485,6 +485,32 @@ describe("FileChangesPanel", () => {
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+fresh row")
 			expect(requestsOfType("readFileContent")).toHaveLength(2)
 		})
+		it("refreshes a later edit without rereading an unchanged neighboring file", () => {
+			const first = createEditWithOriginal({ originalContent: "start\n" })
+			const second = { ...createEditWithOriginal({ diff: "second" }), ts: TS + 1 }
+			const other = { ...createEditWithOriginal({ path: "other.ts", originalContent: "other\n" }), ts: TS + 2 }
+			const { rerender } = renderPanel([first, second, other], "task-A")
+			fireEvent.click(screen.getByText("2 file(s) changed in this conversation").closest("button")!)
+			for (const toggle of screen.getAllByTestId("accordian-toggle")) fireEvent.click(toggle)
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "before\n" } })
+			respond({ type: "fileContent", fileContent: { path: "other.ts", content: "neighbor\n" } })
+			const changed = { ...createEditWithOriginal({ diff: "revised" }), ts: TS + 1 }
+			rerender(
+				<TranslationProvider>
+					<FileChangesPanel clineMessages={[first, changed, other]} taskId="task-A" />
+				</TranslationProvider>,
+			)
+			expect(requestsOfType("readFileContent").map(({ text }) => text)).toEqual([
+				"src/foo.ts",
+				"other.ts",
+				"src/foo.ts",
+			])
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "after\n" } })
+			const rows = screen.getAllByTestId("accordian-code").map((row) => row.textContent)
+			expect(rows).toContain(createTwoFilesPatch("src/foo.ts", "src/foo.ts", "start\n", "after\n"))
+			expect(rows).toContain(createTwoFilesPatch("other.ts", "other.ts", "other\n", "neighbor\n"))
+		})
+
 		it("refreshes only a changed file and reads it again after reopening", () => {
 			const originalContent = "original row\n"
 			const message = createEditWithOriginal({ originalContent })
