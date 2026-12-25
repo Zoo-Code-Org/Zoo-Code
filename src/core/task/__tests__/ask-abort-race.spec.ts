@@ -98,6 +98,40 @@ describe("Task.ask shadow writes", () => {
 		expect(task.runState.ask).toEqual({ tag: "none" })
 	})
 
+	it("does not apply an older approval timeout to the current ask", async () => {
+		vi.useFakeTimers()
+		const task = buildTask(async () => ({}))
+		const approveOlder = vi.fn(() => ({ askResponse: "yesButtonClicked" as const }))
+		try {
+			vi.mocked(checkAutoApproval)
+				.mockResolvedValueOnce({ decision: "timeout", timeout: 10, fn: approveOlder })
+				.mockResolvedValueOnce({ decision: "ask" })
+			const older = task.ask("tool", "Older approval")
+			void older.catch(() => undefined)
+			await vi.advanceTimersByTimeAsync(0)
+			expect(task.runState.ask).toEqual({ tag: "approval", askTs: 1 })
+
+			const newer = task.ask("tool", "Newer approval")
+			void newer.catch(() => undefined)
+			await vi.advanceTimersByTimeAsync(0)
+			expect(task.runState.ask).toEqual({ tag: "approval", askTs: 2 })
+			await vi.advanceTimersByTimeAsync(10)
+
+			expect(approveOlder).not.toHaveBeenCalled()
+			expect(task["askResponse"]).toBeUndefined()
+			expect(task.runState.ask).toEqual({ tag: "approval", askTs: 2 })
+			task.handleWebviewAskResponse("noButtonClicked")
+			await vi.advanceTimersByTimeAsync(100)
+			await expect(older).rejects.toThrow("superseded")
+			await expect(newer).resolves.toMatchObject({ response: "noButtonClicked" })
+			expect(task.runState.ask).toEqual({ tag: "none" })
+		} finally {
+			task.requestAbort(false)
+			await vi.advanceTimersByTimeAsync(100)
+			vi.useRealTimers()
+		}
+	})
+
 	it("keeps partial asks out of the kernel", async () => {
 		const task = buildTask(async () => ({}))
 		const start = vi.spyOn(task, "markAskStarted")
