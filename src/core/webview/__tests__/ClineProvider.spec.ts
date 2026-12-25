@@ -9913,6 +9913,79 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				},
 			)
 
+			it.each([
+				{ operation: "delegate", timing: "queued-default" },
+				{ operation: "delegate", timing: "queued-explicit" },
+				{ operation: "delegate", timing: "late-explicit" },
+				{ operation: "return", timing: "queued-default" },
+				{ operation: "return", timing: "queued-explicit" },
+				{ operation: "return", timing: "late-explicit" },
+			] as const)(
+				"rejects an old $operation approval before history access ($timing)",
+				async ({ operation, timing }) => {
+					const { task } = await setupIncumbent()
+					await provider.taskHistoryStore.initialized
+					let release = () => {}
+					let entered = () => {}
+					const blocked = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					if (timing !== "late-explicit")
+						vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+							entered()
+							await blocked
+							return []
+						})
+					const replacing = provider.createTask("same history replacement", undefined, undefined, {
+						taskId: task.taskId,
+						startTask: false,
+					})
+					if (timing === "late-explicit") await replacing
+					else await started
+					const read =
+						operation === "delegate"
+							? vi
+									.spyOn(provider.taskHistoryStore, "invalidate")
+									.mockRejectedValue(new Error("Stale origin reached history"))
+							: vi
+									.spyOn(provider, "getTaskWithId")
+									.mockRejectedValue(new Error("Stale origin reached history"))
+					const origin = timing === "queued-default" ? {} : { originTask: task }
+					const acting = (
+						operation === "delegate"
+							? provider.delegateParentAndOpenChild({
+									parentTaskId: task.taskId,
+									message: "old approval",
+									initialTodos: [],
+									mode: "code",
+									...origin,
+								})
+							: provider.reopenParentFromDelegation({
+									parentTaskId: "parent",
+									childTaskId: task.taskId,
+									completionResultSummary: "old result",
+									...origin,
+								})
+					).catch((error: unknown) => error)
+					try {
+						release()
+						const replacement = await replacing
+						expect(replacement).not.toBe(task)
+						expect(replacement.taskId).toBe(task.taskId)
+						expect(await acting).toMatchObject({ message: expect.stringContaining("no longer current") })
+						expect(read).not.toHaveBeenCalled()
+						expect(provider.getCurrentTask()).toBe(replacement)
+					} finally {
+						release()
+						await Promise.allSettled([replacing, acting])
+						read.mockRestore()
+					}
+				},
+			)
+
 			it.each(["unchanged", "replacement", "same-id"] as const)(
 				"checks cancellation ownership inside admission (%s)",
 				async (outcome) => {
@@ -10143,6 +10216,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						vi.spyOn(store, "atomicReadAndUpdate").mockRejectedValueOnce(new Error("parent store failed"))
 					const delegation = provider.delegateParentAndOpenChild({
 						parentTaskId: parent.taskId,
+						originTask: parent,
 						message: "child",
 						initialTodos: [],
 						mode: "code",
@@ -10182,6 +10256,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						const returning = provider.reopenParentFromDelegation({
 							parentTaskId: parent.taskId,
 							childTaskId: child.taskId,
+							originTask: child,
 							completionResultSummary: "done",
 						})
 						let following: Promise<Task> | undefined

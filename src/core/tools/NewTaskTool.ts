@@ -123,8 +123,9 @@ export class NewTaskTool extends BaseTool<"new_task"> {
 			}
 
 			// Delegate parent and open child as sole active task
-			const child = await (provider as any).delegateParentAndOpenChild({
+			const child = await provider.delegateParentAndOpenChild({
 				parentTaskId: task.taskId,
+				originTask: task,
 				message: unescapedMessage,
 				initialTodos: todoItems,
 				mode,

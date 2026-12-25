@@ -3,6 +3,7 @@ import * as vscode from "vscode"
 import { RooCodeEventName, type HistoryItem, type PendingTaskAction } from "@roo-code/types"
 
 import { Task } from "../task/Task"
+import { AskIgnoredError } from "../task/AskIgnoredError"
 import { formatResponse } from "../prompts/responses"
 import { Package } from "../../shared/package"
 import type { ToolUse } from "../../shared/tools"
@@ -36,6 +37,7 @@ interface DelegationProvider {
 		toolUsage: Task["toolUsage"],
 	): void
 	reopenParentFromDelegation(params: {
+		originTask?: Task
 		parentTaskId: string
 		childTaskId: string
 		completionResultSummary: string
@@ -183,6 +185,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 							// Fall through to normal completion ask flow
 						}
 					} catch (err) {
+						if (err instanceof AskIgnoredError) return
 						// If we can't get the history, log error and skip delegation
 						provider.log(
 							`[AttemptCompletionTool] Failed to get history for task ${historyLookupTaskId}: ${(err as Error)?.message ?? String(err)}. ` +
@@ -298,6 +301,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		const didReopen = await provider.reopenParentFromDelegation({
 			parentTaskId: task.parentTaskId!,
 			childTaskId: task.taskId,
+			originTask: task,
 			completionResultSummary: result,
 			...(pendingActionId && { pendingActionId }),
 		})

@@ -28,10 +28,14 @@ EXTENDS Naturals, Sequences, FiniteSets
    The public cancellation test checks rejection before removal and child construction. *)
 (* CR6474334020: cancel restoration across roots is covered by owner validation at admission.
    Added shared-view cleanup after reset. Base: 1477 states; all seven faults fail. No new state variable. *)
-(* Same-ID Task incarnations are a gap. The real cancellation test checks exact instance identity.
-   No additional runtime or model generation counter is added. *)
+(* CR6504161466: add same-history-ID origins at request and admission. Actor a is old instance1, b is fresh instance2.
+   Reuse captured, launched and resetBoundary in a disjoint scenario. No runtime or model generation counter is added. *)
+(* Expected: missing caller origin and binding the origin at admission accept an old approval for a new instance.
+   The source regression checks rejection before history access. Persisted reducers do not store runtime identity. *)
 (* Claude round13 T1: gap 1. Sibling UI posts are outside the registry model.
    The reset source test requires the peer post and rejects a foreign-context post. *)
+(* CR6504161466 result: base1492 passes; all9 faults fail, including the2 origin faults.
+   Ratchet: added1, covered0, gap2 (pending-action error handling and persisted runtime identity). *)
 CONSTANT Fault
 Jobs == {"a", "b", "reset"}
 Entities == Jobs \cup {"child"}
@@ -88,8 +92,33 @@ ResetStopsEarlierSnapshot == \A j \in Starts : launched[j] = 0 \/ captured[j].bo
 NoStaleReturn == \A j \in Starts : launched[j] = 0 \/ captured[j].eligible
 ResetClearsSharedViews == phase["reset"] = "done" => \A j \in (registry \cap Starts) : launched[j] = resetBoundary
 EmptyLocks == [admission |-> "", parent |-> ""]
-Init == /\ scenario \in {"admission", "lock-order"} /\ locks = EmptyLocks
+RequestOrigin(j) == IF j = "a" THEN 1 ELSE 2
+IdentityInit == /\ waiting = <<>> /\ registry = {} /\ resetBoundary = 1
+                /\ returnJob = FALSE /\ viewOf = [j \in Entities |-> "sidebar"]
+                /\ captured = [j \in Starts |-> [boundary |-> RequestOrigin(j), eligible |-> TRUE]]
+                /\ launched = [j \in Starts |-> 0]
+                /\ phase = [j \in Jobs |-> IF j = "reset" THEN "replace" ELSE "waiting"]
+OriginSubmit(j) == /\ j \in Starts /\ phase[j] = "waiting" /\ RequestOrigin(j) <= resetBoundary
+                   /\ captured' = [captured EXCEPT ![j] = [boundary |-> IF Fault = "missingOrigin" THEN resetBoundary ELSE RequestOrigin(j), eligible |-> TRUE]]
+                   /\ phase' = [phase EXCEPT ![j] = "queued"]
+                   /\ UNCHANGED <<launched, resetBoundary>>
+ReplaceInstance == /\ phase["reset"] = "replace" /\ resetBoundary' = 2
+                   /\ phase' = [phase EXCEPT !["reset"] = "done"]
+                   /\ UNCHANGED <<captured, launched>>
+OriginPublish(j) == /\ j \in Starts /\ phase[j] = "queued"
+                    /\ (captured[j].boundary = resetBoundary \/ Fault = "lateOrigin")
+                    /\ launched' = [launched EXCEPT ![j] = resetBoundary]
+                    /\ phase' = [phase EXCEPT ![j] = "done"]
+                    /\ UNCHANGED <<captured, resetBoundary>>
+OriginReject(j) == /\ j \in Starts /\ phase[j] = "queued"
+                   /\ captured[j].boundary # resetBoundary /\ Fault # "lateOrigin"
+                   /\ phase' = [phase EXCEPT ![j] = "failed"]
+                   /\ UNCHANGED <<captured, launched, resetBoundary>>
+IdentityNext == ReplaceInstance \/ (\E j \in Starts : OriginSubmit(j) \/ OriginPublish(j) \/ OriginReject(j))
+NoStaleApproval == scenario # "identity" \/ (\A j \in Starts : launched[j] = 0 \/ launched[j] = RequestOrigin(j))
+Init == /\ scenario \in {"admission", "lock-order", "identity"} /\ locks = EmptyLocks
         /\ IF scenario = "admission" THEN AdmissionInit
+            ELSE IF scenario = "identity" THEN IdentityInit
             ELSE /\ waiting = <<>> /\ registry = {} /\ resetBoundary = 1
                  /\ returnJob = FALSE /\ viewOf = [j \in Entities |-> "sidebar"]
                  /\ captured = [j \in Starts |-> [boundary |-> 1, eligible |-> TRUE]] /\ launched = [j \in Starts |-> 0]
@@ -107,6 +136,7 @@ FinishPublication(j) == /\ Fault # "ownerReentry" /\ phase[j] = "critical" /\ lo
                         /\ locks' = EmptyLocks /\ phase' = [phase EXCEPT ![j] = "done"]
 LockNext == \E j \in Starts : TakeAdmission(j) \/ TakeParent(j) \/ Reenter(j) \/ FinishPublication(j)
 Next == IF scenario = "admission" THEN AdmissionNext /\ UNCHANGED <<scenario, locks, viewOf, returnJob>>
+        ELSE IF scenario = "identity" THEN IdentityNext /\ UNCHANGED <<scenario, locks, waiting, registry, viewOf, returnJob>>
         ELSE LockNext /\ UNCHANGED <<scenario, waiting, captured, launched, registry, resetBoundary, viewOf, returnJob>>
 NoAdmissionParentCycle == ~(locks.admission # "" /\ locks.parent # "" /\ locks.admission # locks.parent
                  /\ phase[locks.admission] = "parent" /\ phase[locks.parent] = "admission")

@@ -244,3 +244,7 @@ They pass with the lookup deadline and recovery wait. Late lookup completion lea
 Focused owner tests cover lookup success, rejection, late results, timer cleanup and pending-store exclusion.
 The model assumes fair deadline and lock-acquisition actions. It does not prove time bounds or operating-system fairness.
 The real-file tests check the configured deadline and retry relationship. Other storage waits remain outside this guarantee.
+
+Task-originated delegation and completion carry the approving Task object. Shared admission checks the same live instance before reading or changing task history. A history ID or durable action ID does not identify a runtime incarnation. Callers without an explicit origin bind the current Task when they submit the request. A same-ID origin mismatch rejects as a superseded ask, rather than returning false and clearing a replacement's action. No persisted generation or extra queue is added.
+
+This uses the distinction between an operation's runtime reference and its durable name. The same distinction is described in the [Akka actor reference documentation](https://doc.akka.io/libraries/akka-core/current/general/addressing.html?language=java): a replacement at the same address has a different reference. Zoo Code uses its existing Task objects for this check.

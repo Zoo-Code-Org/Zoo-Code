@@ -1,6 +1,7 @@
 import type { PendingTaskAction } from "@roo-code/types"
 
 import { Task } from "../Task"
+import { AskIgnoredError } from "../AskIgnoredError"
 
 type PendingActionAccess = {
 	resumePendingTaskAction(action: PendingTaskAction): Promise<void>
@@ -40,6 +41,35 @@ const finishAction: PendingTaskAction = {
 }
 
 describe("Task pending action replay", () => {
+	it("binds startSubtask to its exact Task instance", async () => {
+		const provider = { delegateParentAndOpenChild: vi.fn().mockResolvedValue({ taskId: "child-1" }) }
+		const task = createTask(provider)
+		await task.startSubtask("child", [], "ask")
+		expect(provider.delegateParentAndOpenChild).toHaveBeenCalledWith({
+			parentTaskId: task.taskId,
+			originTask: task,
+			message: "child",
+			initialTodos: [],
+			mode: "ask",
+		})
+	})
+
+	it.each([createAction, finishAction])(
+		"does not clear a replacement action after a superseded $kind approval",
+		async (action) => {
+			const error = new AskIgnoredError("origin no longer current")
+			const provider = {
+				delegateParentAndOpenChild: vi.fn().mockRejectedValue(error),
+				reopenParentFromDelegation: vi.fn().mockRejectedValue(error),
+				clearPendingTaskAction: vi.fn(),
+			}
+			const task = createTask(provider)
+			task.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked" })
+			await expect(getPendingActionAccess(task).resumePendingTaskAction(action)).rejects.toBe(error)
+			expect(provider.clearPendingTaskAction).not.toHaveBeenCalled()
+		},
+	)
+
 	it("executes an approved create-subtask action", async () => {
 		const provider = { delegateParentAndOpenChild: vi.fn().mockResolvedValue({ taskId: "child-1" }) }
 		const task = createTask(provider)
@@ -48,6 +78,7 @@ describe("Task pending action replay", () => {
 		await getPendingActionAccess(task).resumePendingTaskAction(createAction)
 
 		expect(provider.delegateParentAndOpenChild).toHaveBeenCalledWith({
+			originTask: task,
 			parentTaskId: "task-1",
 			message: "Child task",
 			initialTodos: [],
@@ -64,6 +95,7 @@ describe("Task pending action replay", () => {
 		await getPendingActionAccess(task).resumePendingTaskAction(finishAction)
 
 		expect(provider.reopenParentFromDelegation).toHaveBeenCalledWith({
+			originTask: task,
 			parentTaskId: "parent-1",
 			childTaskId: "task-1",
 			completionResultSummary: "Done",
@@ -125,6 +157,7 @@ describe("Task pending action replay", () => {
 		expect(provider.taskHistoryStore.get).toHaveBeenCalledWith("task-1")
 		expect(provider.delegateParentAndOpenChild).toHaveBeenCalledTimes(1)
 		expect(provider.delegateParentAndOpenChild).toHaveBeenCalledWith({
+			originTask: task,
 			parentTaskId: "task-1",
 			message: newerAction.message,
 			initialTodos: newerAction.todos,

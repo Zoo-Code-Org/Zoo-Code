@@ -155,6 +155,7 @@ import {
 	workspaceCommandListsEnabled,
 } from "../auto-approval/commandScope"
 import { PendingActionSettlementError, Task } from "../task/Task"
+import { AskIgnoredError } from "../task/AskIgnoredError"
 
 import { queueTelemetryConsentUpdate } from "../config/telemetryConsentQueue"
 import { webviewMessageHandler } from "./webviewMessageHandler"
@@ -4849,27 +4850,26 @@ export class ClineProvider
 	 */
 	public async delegateParentAndOpenChild(params: {
 		parentTaskId: string
+		originTask?: Task
 		message: string
 		initialTodos: TodoItem[]
 		mode: string
 		pendingActionId?: string
 	}): Promise<Task> {
+		const originTask = params.originTask ?? this.getCurrentTask()
 		return ClineProvider.prototype.enqueueTaskTransition.call<ClineProvider, [() => Promise<Task>], Promise<Task>>(
 			this,
 			() =>
 				runDelegationTransition(ClineProvider.delegationTransitionLocks, params.parentTaskId, () =>
-					ClineProvider.prototype.delegateParentAndOpenChildUnlocked.call(this, params),
+					ClineProvider.prototype.delegateParentAndOpenChildUnlocked.call(this, params, originTask),
 				),
 		)
 	}
 
-	private async delegateParentAndOpenChildUnlocked(params: {
-		parentTaskId: string
-		message: string
-		initialTodos: TodoItem[]
-		mode: string
-		pendingActionId?: string
-	}): Promise<Task> {
+	private async delegateParentAndOpenChildUnlocked(
+		params: Parameters<ClineProvider["delegateParentAndOpenChild"]>[0],
+		originTask: Task | undefined,
+	): Promise<Task> {
 		const { parentTaskId, message, initialTodos, mode, pendingActionId } = params
 
 		// Metadata-driven delegation is always enabled
@@ -4879,6 +4879,7 @@ export class ClineProvider
 		if (!parent) {
 			throw new Error("[delegateParentAndOpenChild] No current task")
 		}
+		if (parent !== originTask) throw new AskIgnoredError("Delegating task is no longer current")
 		if (parent.taskId !== parentTaskId) {
 			throw new Error(
 				`[delegateParentAndOpenChild] Parent mismatch: expected ${parentTaskId}, current ${parent.taskId}`,
@@ -5178,23 +5179,30 @@ export class ClineProvider
 	 */
 	public async reopenParentFromDelegation(params: {
 		parentTaskId: string
+		originTask?: Task
 		childTaskId: string
 		completionResultSummary: string
 		pendingActionId?: string
 	}): Promise<boolean> {
+		const originTask = params.originTask ?? this.getCurrentTask()
 		return ClineProvider.prototype.enqueueTaskTransition.call<
 			ClineProvider,
 			[() => Promise<boolean>],
 			Promise<boolean>
-		>(this, () => ClineProvider.prototype.reopenParentFromDelegationUnlocked.call(this, params))
+		>(this, () => ClineProvider.prototype.reopenParentFromDelegationUnlocked.call(this, params, originTask))
 	}
 
 	private reopenParentFromDelegationUnlocked(
 		params: Parameters<ClineProvider["reopenParentFromDelegation"]>[0],
+		originTask: Task | undefined,
 	): Promise<boolean> {
 		const { parentTaskId, childTaskId, completionResultSummary, pendingActionId } = params
 		return this.runDelegationTransition(parentTaskId, async () => {
 			const currentChild = this.getCurrentTask()
+			// A false result retires the action in callers. A replacement can own that same action.
+			if (currentChild?.taskId === childTaskId && currentChild !== originTask) {
+				throw new AskIgnoredError("Completing task is no longer current")
+			}
 			if (!currentChild || currentChild.taskId !== childTaskId || currentChild.abort || currentChild.abandoned) {
 				this.log(`[reopenParentFromDelegation] Aborting: child ${childTaskId} is no longer current`)
 				return false

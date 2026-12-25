@@ -651,7 +651,7 @@
 	},
 	"core/task/Task.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 17
+			"count": 16
 		}
 	},
 	"core/task/__tests__/Task.dispose.test.ts": {
@@ -740,11 +740,6 @@
 		}
 	},
 	"core/tools/GenerateImageTool.ts": {
-		"@typescript-eslint/no-explicit-any": {
-			"count": 1
-		}
-	},
-	"core/tools/NewTaskTool.ts": {
 		"@typescript-eslint/no-explicit-any": {
 			"count": 1
 		}
