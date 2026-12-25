@@ -31,7 +31,13 @@ interface ScanContext {
  * @param limit - Maximum number of files to return
  * @returns Tuple of [file paths array, whether the limit was reached]
  */
-export async function listFiles(dirPath: string, recursive: boolean, limit: number): Promise<[string[], boolean]> {
+export async function listFiles(
+	dirPath: string,
+	recursive: boolean,
+	limit: number,
+	followSymlinks = true,
+	{ ignoreRipgrepConfig = false }: { ignoreRipgrepConfig?: boolean } = {},
+): Promise<[string[], boolean]> {
 	// Early return for limit of 0 - no need to scan anything
 	if (limit === 0) {
 		return [[], false]
@@ -53,27 +59,38 @@ export async function listFiles(dirPath: string, recursive: boolean, limit: numb
 
 	if (!recursive) {
 		// For non-recursive, use the existing approach
-		const files = await listFilesWithRipgrep(rgPath, dirPath, false, limit)
+		const files = await listFilesWithRipgrep(rgPath, dirPath, false, limit, followSymlinks, ignoreRipgrepConfig)
 		const ignoreInstance = await createIgnoreInstance(dirPath)
 		// Calculate remaining limit for directories
 		const remainingLimit = Math.max(0, limit - files.length)
-		const directories = await listFilteredDirectories(dirPath, false, ignoreInstance, remainingLimit)
-		return formatAndCombineResults(files, directories, limit)
+		const directories = await listFilteredDirectories(
+			dirPath,
+			false,
+			ignoreInstance,
+			remainingLimit,
+			!followSymlinks,
+		)
+		const [results, limitReached] = formatAndCombineResults(files, directories, limit)
+		if (limitReached && !followSymlinks) {
+			const firstLevel = await getFirstLevelDirectories(dirPath, ignoreInstance, true)
+			return ensureFirstLevelDirectoriesIncluded(results, firstLevel, limit)
+		}
+		return [results, limitReached]
 	}
 
 	// For recursive mode, use the original approach but ensure first-level directories are included
-	const files = await listFilesWithRipgrep(rgPath, dirPath, true, limit)
+	const files = await listFilesWithRipgrep(rgPath, dirPath, true, limit, followSymlinks, ignoreRipgrepConfig)
 	const ignoreInstance = await createIgnoreInstance(dirPath)
 	// Calculate remaining limit for directories
 	const remainingLimit = Math.max(0, limit - files.length)
-	const directories = await listFilteredDirectories(dirPath, true, ignoreInstance, remainingLimit)
+	const directories = await listFilteredDirectories(dirPath, true, ignoreInstance, remainingLimit, !followSymlinks)
 
 	// Combine and check if we hit the limits
 	const [results, limitReached] = formatAndCombineResults(files, directories, limit)
 
 	// If we hit the limit, ensure all first-level directories are included
 	if (limitReached) {
-		const firstLevelDirs = await getFirstLevelDirectories(dirPath, ignoreInstance)
+		const firstLevelDirs = await getFirstLevelDirectories(dirPath, ignoreInstance, !followSymlinks)
 		return ensureFirstLevelDirectoriesIncluded(results, firstLevelDirs, limit)
 	}
 
@@ -83,15 +100,31 @@ export async function listFiles(dirPath: string, recursive: boolean, limit: numb
 /**
  * Get only the first-level directories in a path
  */
-async function getFirstLevelDirectories(dirPath: string, ignoreInstance: ReturnType<typeof ignore>): Promise<string[]> {
+async function getFirstLevelDirectories(
+	dirPath: string,
+	ignoreInstance: ReturnType<typeof ignore>,
+	includeSymlinkNames = false,
+): Promise<string[]> {
 	const absolutePath = path.resolve(dirPath)
 	const directories: string[] = []
+	const links: string[] = []
 
 	try {
 		const entries = await fs.promises.readdir(absolutePath, { withFileTypes: true })
 
 		for (const entry of entries) {
-			if (entry.isDirectory() && !entry.isSymbolicLink()) {
+			if (includeSymlinkNames && entry.isSymbolicLink()) {
+				const fullLinkPath = path.join(absolutePath, entry.name)
+				const context: ScanContext = {
+					isTargetDir: false,
+					insideExplicitHiddenTarget: false,
+					basePath: dirPath,
+					ignoreInstance,
+				}
+				if (shouldIncludeDirectory(entry.name, fullLinkPath, context)) {
+					links.push(fullLinkPath)
+				}
+			} else if (entry.isDirectory() && !entry.isSymbolicLink()) {
 				const fullDirPath = path.join(absolutePath, entry.name)
 				const context: ScanContext = {
 					isTargetDir: false,
@@ -109,7 +142,7 @@ async function getFirstLevelDirectories(dirPath: string, ignoreInstance: ReturnT
 		console.warn(`Could not read directory ${absolutePath}: ${err}`)
 	}
 
-	return directories
+	return [...links.sort(), ...directories.sort()]
 }
 
 /**
@@ -120,46 +153,10 @@ function ensureFirstLevelDirectoriesIncluded(
 	firstLevelDirs: string[],
 	limit: number,
 ): [string[], boolean] {
-	// Create a set of existing paths for quick lookup
-	const existingPaths = new Set(results)
-
-	// Find missing first-level directories
-	const missingDirs = firstLevelDirs.filter((dir) => !existingPaths.has(dir))
-
-	if (missingDirs.length === 0) {
-		// All first-level directories are already included
-		return [results, true]
-	}
-
-	// We need to make room for the missing directories
-	// Remove items from the end (which are likely deeper in the tree)
-	const itemsToRemove = Math.min(missingDirs.length, results.length)
-	const adjustedResults = results.slice(0, results.length - itemsToRemove)
-
-	// Add the missing directories at the beginning (after any existing first-level dirs)
-	// First, separate existing results into first-level and others
-	const resultPaths = adjustedResults.map((r) => path.resolve(r))
-	const basePath = path.resolve(firstLevelDirs[0]).split(path.sep).slice(0, -1).join(path.sep)
-
-	const firstLevelResults: string[] = []
-	const otherResults: string[] = []
-
-	for (let i = 0; i < adjustedResults.length; i++) {
-		const resolvedPath = resultPaths[i]
-		const relativePath = path.relative(basePath, resolvedPath)
-		const depth = relativePath.split(path.sep).length
-
-		if (depth === 1) {
-			firstLevelResults.push(adjustedResults[i])
-		} else {
-			otherResults.push(adjustedResults[i])
-		}
-	}
-
-	// Combine: existing first-level dirs + missing first-level dirs + other results
-	const finalResults = [...firstLevelResults, ...missingDirs, ...otherResults].slice(0, limit)
-
-	return [finalResults, true]
+	// Keep first-level names before deeper results when a capped file scan used all slots.
+	const firstLevelSet = new Set(firstLevelDirs)
+	const remainingResults = results.filter((result) => !firstLevelSet.has(result))
+	return [[...firstLevelDirs, ...remainingResults].slice(0, limit), true]
 }
 
 /**
@@ -207,9 +204,11 @@ async function listFilesWithRipgrep(
 	dirPath: string,
 	recursive: boolean,
 	limit: number,
+	followSymlinks: boolean,
+	ignoreRipgrepConfig: boolean,
 ): Promise<string[]> {
 	const absolutePath = path.resolve(dirPath)
-	const rgArgs = buildRipgrepArgs(".", recursive, dirPath)
+	const rgArgs = buildRipgrepArgs(".", recursive, dirPath, followSymlinks, ignoreRipgrepConfig)
 
 	const relativePaths = await execRipgrep(rgPath, rgArgs, limit, absolutePath)
 
@@ -222,9 +221,20 @@ async function listFilesWithRipgrep(
 /**
  * Build appropriate ripgrep arguments based on whether we're doing a recursive search
  */
-function buildRipgrepArgs(searchPath: string, recursive: boolean, targetDirPath: string): string[] {
+function buildRipgrepArgs(
+	searchPath: string,
+	recursive: boolean,
+	targetDirPath: string,
+	followSymlinks: boolean,
+	ignoreRipgrepConfig: boolean,
+): string[] {
 	// Base arguments to list files
-	const args = ["--files", "--hidden", "--follow"]
+	const args = [
+		...(ignoreRipgrepConfig ? ["--no-config"] : []),
+		followSymlinks ? "--follow" : "--no-follow",
+		"--files",
+		"--hidden",
+	]
 
 	if (recursive) {
 		return [...args, ...buildRecursiveArgs(targetDirPath), searchPath]
@@ -369,8 +379,9 @@ async function findGitignoreFiles(startPath: string): Promise<string[]> {
 		const gitignorePath = path.join(currentPath, ".gitignore")
 
 		try {
-			await fs.promises.access(gitignorePath)
-			gitignoreFiles.push(gitignorePath)
+			if ((await fs.promises.lstat(gitignorePath)).isFile()) {
+				gitignoreFiles.push(gitignorePath)
+			}
 		} catch {
 			// .gitignore doesn't exist at this level, continue
 		}
@@ -395,6 +406,7 @@ async function listFilteredDirectories(
 	recursive: boolean,
 	ignoreInstance: ReturnType<typeof ignore>,
 	limit?: number,
+	includeSymlinkNames = false,
 ): Promise<string[]> {
 	const absolutePath = path.resolve(dirPath)
 	const directories: string[] = []
@@ -423,15 +435,35 @@ async function listFilteredDirectories(
 		try {
 			// List all entries in the current directory
 			const entries = await fs.promises.readdir(currentPath, { withFileTypes: true })
+			const nestedIgnore = ignore()
+			if (includeSymlinkNames && currentPath !== absolutePath) {
+				const nestedIgnorePath = path.join(currentPath, ".gitignore")
+				try {
+					if ((await fs.promises.lstat(nestedIgnorePath)).isFile()) {
+						nestedIgnore.add(await fs.promises.readFile(nestedIgnorePath, "utf8"))
+					}
+				} catch {
+					// An absent or unreadable nested .gitignore adds no rules.
+				}
+			}
 
-			// Filter for directories only, excluding symbolic links to prevent circular traversal
+			// A listing can show a link's name without traversing its target.
 			for (const entry of entries) {
 				// Check limit before processing each directory
 				if (dirCount >= effectiveLimit) {
 					return true
 				}
 
-				if (entry.isDirectory() && !entry.isSymbolicLink()) {
+				if (entry.isSymbolicLink() && includeSymlinkNames) {
+					const fullLinkPath = path.join(currentPath, entry.name)
+					if (
+						!nestedIgnore.ignores(entry.name) &&
+						shouldIncludeDirectory(entry.name, fullLinkPath, { ...context, isTargetDir: false })
+					) {
+						directories.push(fullLinkPath)
+						dirCount++
+					}
+				} else if (entry.isDirectory() && !entry.isSymbolicLink()) {
 					const dirName = entry.name
 					const fullDirPath = path.join(currentPath, dirName)
 

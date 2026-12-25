@@ -454,10 +454,20 @@ export const ChatRowContent = ({
 		wordBreak: "break-word",
 	}
 
-	const tool = useMemo(
-		() => (message.ask === "tool" ? safeJsonParse<ClineSayTool>(message.text) : null),
-		[message.ask, message.text],
-	)
+	const tool = useMemo(() => {
+		if (message.ask !== "tool" && message.say !== "tool") return null
+		const parsed = safeJsonParse<ClineSayTool>(message.text)
+		if (message.ask === "tool") return parsed
+		if (
+			message.say === "tool" &&
+			(parsed?.tool === "listFilesTopLevel" ||
+				parsed?.tool === "listFilesRecursive" ||
+				parsed?.tool === "searchFiles")
+		) {
+			return parsed
+		}
+		return null
+	}, [message.ask, message.say, message.text])
 
 	// Unified diff content (provided by backend when relevant)
 	const unifiedDiff = useMemo(() => {
@@ -1492,39 +1502,6 @@ export const ChatRowContent = ({
 					if (!sayTool) return null
 
 					switch (sayTool.tool) {
-						case "searchFiles":
-							return (
-								<>
-									<div className="mb-2.5 flex items-center gap-2.5 break-words">
-										<span className="codicon codicon-search" />
-										<span className="font-bold">
-											<Trans
-												t={t}
-												i18nKey={
-													sayTool.isOutsideWorkspace
-														? "chat:directoryOperations.didSearchOutsideWorkspace"
-														: "chat:directoryOperations.didSearch"
-												}
-												components={{
-													code: <code className="font-medium">{sayTool.regex}</code>,
-												}}
-												values={{ regex: sayTool.regex }}
-											/>
-										</span>
-									</div>
-									<div className="pl-6">
-										<CodeAccordion
-											path={
-												sayTool.path! + (sayTool.filePattern ? `/(${sayTool.filePattern})` : "")
-											}
-											code={sayTool.content}
-											language="shellsession"
-											isExpanded={isExpanded}
-											onToggleExpand={handleToggleExpand}
-										/>
-									</div>
-								</>
-							)
 						case "runSlashCommand": {
 							const slashCommandInfo = sayTool
 							return (

@@ -33,6 +33,10 @@ vi.mock("@src/components/common/CodeBlock", () => ({
 	default: () => null,
 }))
 
+vi.mock("../../common/CodeAccordion", () => ({
+	default: ({ code }: { code?: string }) => <div>{code}</div>,
+}))
+
 type ChatRowMessage = React.ComponentProps<typeof ChatRowContent>["message"]
 
 const renderChatRow = (message: ChatRowMessage, isExpanded = false) =>
@@ -51,6 +55,44 @@ const renderChatRow = (message: ChatRowMessage, isExpanded = false) =>
 	)
 
 describe("ChatRow - skill and codebase search", () => {
+	it("does not parse plain chat text as tool JSON", () => {
+		const parseError = vi.spyOn(console, "error").mockImplementation(() => {})
+		try {
+			renderChatRow({ type: "say", say: "text", ts: Date.now(), text: "hello", partial: false })
+			expect(parseError).not.toHaveBeenCalled()
+		} finally {
+			parseError.mockRestore()
+		}
+	})
+
+	it("shows an approved listing result to the user", () => {
+		const message: ChatRowMessage = {
+			type: "say",
+			say: "tool",
+			ts: Date.now(),
+			text: JSON.stringify({ tool: "listFilesRecursive", path: "/workspace", content: "notes.txt" }),
+			partial: false,
+		}
+
+		renderChatRow(message)
+
+		expect(screen.getByText("notes.txt")).toBeInTheDocument()
+	})
+
+	it("shows the request label while a listing path is incomplete", () => {
+		const message: ChatRowMessage = {
+			type: "ask",
+			ask: "tool",
+			ts: Date.now(),
+			text: JSON.stringify({ tool: "listFilesRecursive", path: "src" }),
+			partial: true,
+		}
+
+		renderChatRow(message)
+
+		expect(screen.getByText("chat:directoryOperations.wantsToViewRecursive")).toBeInTheDocument()
+	})
+
 	it("renders the translated arguments label for a skill with args", () => {
 		const message: ChatRowMessage = {
 			type: "ask",

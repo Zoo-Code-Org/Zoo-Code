@@ -180,16 +180,16 @@ export async function regexSearchFiles(
 		throw new Error("Could not find ripgrep binary")
 	}
 
-	// The search tool checks the requested root. Do not follow links encountered below it.
-	const args = ["--no-follow", "--json", "-e", regex]
+	// The tool checks the requested root. Do not follow child links or load user ripgrep config.
+	const args = ["--no-config", "--no-follow", "--json", `--regexp=${regex}`]
 
 	// Only add --glob if a specific file pattern is provided
 	// Using --glob "*" overrides .gitignore behavior, so we omit it when no pattern is specified
 	if (filePattern) {
-		args.push("--glob", filePattern)
+		args.push(`--glob=${filePattern}`)
 	}
 
-	args.push("--context", "1", "--no-messages", directoryPath)
+	args.push("--context", "1", "--no-messages", "--", directoryPath)
 
 	let output: string
 	try {
@@ -252,9 +252,12 @@ export async function regexSearchFiles(
 	// console.log(results)
 
 	// Filter results using RooIgnoreController if provided
-	const filteredResults = rooIgnoreController
-		? results.filter((result) => rooIgnoreController.validateAccess(result.file))
-		: results
+	const filteredResults = results.flatMap((result) => {
+		if (rooIgnoreController && !rooIgnoreController.validateAccess(result.file)) {
+			return []
+		}
+		return [result]
+	})
 
 	return formatResults(filteredResults, cwd)
 }

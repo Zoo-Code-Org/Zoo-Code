@@ -37,12 +37,44 @@ function renderSearch(message: ChatRowMessage) {
 }
 
 describe("ChatRow search results", () => {
-	it.each([false, true])("shows the result after a blank approval preview (outside: %s)", (isOutsideWorkspace) => {
+	it.each([
+		["listFilesTopLevel", "wantsToViewTopLevel", "didViewTopLevel"],
+		["listFilesRecursive", "wantsToViewRecursive", "didViewRecursive"],
+		["searchFiles", "wantsToSearch", "didSearch"],
+	])("keeps a denied legacy %s approval pending in restored history", (tool, pending, completed) => {
+		const message: ChatRowMessage = {
+			type: "ask",
+			ask: "tool",
+			isAnswered: true,
+			ts: 1,
+			text: JSON.stringify({ tool, path: "src", regex: "needle", content: "" }),
+		}
+		renderSearch(message)
+		expect(screen.getByText(`chat:directoryOperations.${pending}`)).toBeInTheDocument()
+		expect(screen.queryByText(`chat:directoryOperations.${completed}`)).not.toBeInTheDocument()
+	})
+
+	it.each([
+		["listFilesTopLevel", "didViewTopLevel", "wantsToViewTopLevel"],
+		["listFilesRecursive", "didViewRecursive", "wantsToViewRecursive"],
+		["searchFiles", "didSearch", "wantsToSearch"],
+	])("shows a completed label on a merged %s result", (tool, completed, pending) => {
+		const message: ChatRowMessage = {
+			type: "say",
+			say: "tool",
+			ts: 1,
+			text: JSON.stringify({ tool, path: "src", regex: "needle", content: "src/a.ts: needle" }),
+		}
+		renderSearch(message)
+		expect(screen.getByText(`chat:directoryOperations.${completed}`)).toBeInTheDocument()
+		expect(screen.queryByText(`chat:directoryOperations.${pending}`)).not.toBeInTheDocument()
+	})
+
+	it.each([false, true])("shows the pending label and then the result (outside: %s)", (isOutsideWorkspace) => {
 		const preview = JSON.stringify({
 			tool: "searchFiles",
 			path: "src",
 			regex: "needle",
-			content: "",
 			isOutsideWorkspace,
 		})
 		const result = JSON.stringify({
@@ -58,6 +90,13 @@ describe("ChatRow search results", () => {
 
 		const approval = renderSearch(ask)
 		expect(screen.queryByText("src/a.ts: needle")).not.toBeInTheDocument()
+		expect(
+			screen.getByText(
+				isOutsideWorkspace
+					? "chat:directoryOperations.wantsToSearchOutsideWorkspace"
+					: "chat:directoryOperations.wantsToSearch",
+			),
+		).toBeInTheDocument()
 		approval.unmount()
 		renderSearch(say)
 		expect(screen.getByText("src/a.ts: needle")).toBeInTheDocument()

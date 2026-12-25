@@ -4,6 +4,7 @@ import path from "path"
 import { workspace } from "vscode"
 
 import { regexSearchFiles } from "../../../services/ripgrep"
+import type { ToolUse } from "../../../shared/tools"
 import { makeUri } from "../../../test-utils/vscode"
 import type { RooIgnoreController } from "../../ignore/RooIgnoreController"
 import { checkAutoApproval } from "../../auto-approval"
@@ -94,6 +95,7 @@ describe("SearchFilesTool workspace approval", () => {
 		cb.askApproval.mockImplementation(() => new Promise<boolean>((resolve) => (approve = resolve)))
 		const pending = tool.execute({ path: "missing", regex: "needle" }, task, cb)
 		await vi.waitFor(() => expect(cb.askApproval).toHaveBeenCalledOnce())
+		expect(JSON.parse(cb.askApproval.mock.calls[0][1] ?? "{}").content).toBeUndefined()
 		expect(regexSearchFiles).not.toHaveBeenCalled()
 		approve(false)
 		await pending
@@ -101,6 +103,19 @@ describe("SearchFilesTool workspace approval", () => {
 		expect(regexSearchFiles).not.toHaveBeenCalled()
 		expect(task.say).not.toHaveBeenCalled()
 		expect(cb.pushToolResult).not.toHaveBeenCalled()
+	})
+
+	it("sends a pending preview without result content", async () => {
+		task.ask = vi.fn<Task["ask"]>().mockResolvedValue({ response: "noButtonClicked" })
+		const block = {
+			type: "tool_use",
+			name: "search_files",
+			params: { path: "src", regex: "needle" },
+			partial: true,
+		} satisfies ToolUse<"search_files">
+		await tool.handlePartial(task, block)
+		const message = JSON.parse(vi.mocked(task.ask).mock.calls[0][1] ?? "{}")
+		expect(message.content).toBeUndefined()
 	})
 
 	it("waits for the first ignore-policy load before scanning", async () => {

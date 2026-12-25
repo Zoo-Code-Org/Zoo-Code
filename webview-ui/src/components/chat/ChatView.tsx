@@ -18,6 +18,7 @@ import { useDebounceEffect } from "@src/utils/useDebounceEffect"
 import { appendImages } from "@src/utils/imageUtils"
 import { getCostBreakdownIfNeeded } from "@src/utils/costFormatting"
 import { batchNearby } from "@src/utils/batchNearby"
+import { mergeReadToolResults } from "@src/utils/mergeReadToolResults"
 import { isBoundary, isIgnorableBetweenTargets } from "@src/utils/chatBatchingPredicates"
 
 import type {
@@ -1217,7 +1218,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	}, [isStreaming, lastMessage, wasStreaming, messages.length])
 
 	const groupedMessages = useMemo(() => {
-		const filtered: ClineMessage[] = visibleMessages
+		const filtered: ClineMessage[] = mergeReadToolResults(visibleMessages)
 
 		// Helper to check if a message is a read_file ask that should be batched
 		const isReadFileAsk = (msg: ClineMessage): boolean => {
@@ -1225,19 +1226,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			try {
 				const tool = JSON.parse(msg.text || "{}")
 				return tool.tool === "readFile" && !tool.batchFiles // Don't re-batch already batched
-			} catch {
-				return false
-			}
-		}
-
-		// Helper to check if a message is a list_files ask that should be batched
-		const isListFilesAsk = (msg: ClineMessage): boolean => {
-			if (msg.type !== "ask" || msg.ask !== "tool") return false
-			try {
-				const tool = JSON.parse(msg.text || "{}")
-				return (
-					(tool.tool === "listFilesTopLevel" || tool.tool === "listFilesRecursive") && !tool.batchDirs // Don't re-batch already batched
-				)
 			} catch {
 				return false
 			}
@@ -1292,34 +1280,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			}
 		}
 
-		// Synthesize a batch of consecutive list_files asks into a single message
-		const synthesizeListFilesBatch = (batch: ClineMessage[]): ClineMessage => {
-			const batchDirs = batch.map((batchMsg) => {
-				try {
-					const tool = JSON.parse(batchMsg.text || "{}")
-					return {
-						path: tool.path || "",
-						recursive: tool.tool === "listFilesRecursive",
-						isOutsideWorkspace: tool.isOutsideWorkspace || false,
-						key: tool.path || "",
-					}
-				} catch {
-					return { path: "", recursive: false, key: "" }
-				}
-			})
-
-			let firstTool
-			try {
-				firstTool = JSON.parse(batch[0].text || "{}")
-			} catch {
-				return batch[0]
-			}
-			return {
-				...batch[0],
-				text: JSON.stringify({ ...firstTool, batchDirs }),
-			}
-		}
-
 		// Synthesize a batch of consecutive file-edit asks into a single message
 		const synthesizeEditFileBatch = (batch: ClineMessage[]): ClineMessage => {
 			const batchDiffs = batch.map((batchMsg) => {
@@ -1358,13 +1318,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			isBoundary,
 			synthesize: synthesizeReadFileBatch,
 		})
-		const listFilesBatched = batchNearby(readFileBatched, {
-			isTarget: isListFilesAsk,
-			isIgnorableBetweenTargets,
-			isBoundary,
-			synthesize: synthesizeListFilesBatch,
-		})
-		const result = batchNearby(listFilesBatched, {
+		const result = batchNearby(readFileBatched, {
 			isTarget: isEditFileAsk,
 			isIgnorableBetweenTargets,
 			isBoundary,

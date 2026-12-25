@@ -1171,7 +1171,7 @@
 	},
 	"services/glob/__tests__/list-files.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 22
+			"count": 21
 		}
 	},
 	"services/marketplace/MarketplaceManager.ts": {

@@ -134,6 +134,57 @@ describe("list-files gitignore integration", () => {
 		expect(directoriesInResult).toContain(path.join(tempDir, "src", "utils") + "/")
 	})
 
+	it("applies nested .gitignore to link names without following them", async () => {
+		const nested = path.join(tempDir, "sub")
+		await fs.promises.mkdir(nested)
+		await fs.promises.writeFile(path.join(nested, ".gitignore"), "hidden-link\n")
+		await fs.promises.writeFile(path.join(tempDir, "target.txt"), "target")
+		await fs.promises.symlink(path.join(tempDir, "target.txt"), path.join(nested, "hidden-link"))
+		await fs.promises.symlink(path.join(tempDir, "target.txt"), path.join(nested, "visible-link"))
+		// The process double provides only the stream and exit events used by this listing.
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess() as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+
+		const [files] = await listFiles(tempDir, true, 100, false)
+
+		expect(files).toContain(path.join(nested, "visible-link"))
+		expect(files).not.toContain(path.join(nested, "hidden-link"))
+	})
+
+	it.each([".", "sub"])("does not load ignore rules through a linked .gitignore in %s", async (relativeDir) => {
+		const listedDir = path.join(tempDir, relativeDir)
+		await fs.promises.mkdir(listedDir, { recursive: true })
+		const ignoreFile = path.join(tempDir, "ignore-rules")
+		await fs.promises.writeFile(ignoreFile, "hidden-link\n")
+		await fs.promises.symlink(ignoreFile, path.join(listedDir, ".gitignore"))
+		await fs.promises.writeFile(path.join(tempDir, "target.txt"), "target")
+		await fs.promises.symlink(path.join(tempDir, "target.txt"), path.join(listedDir, "hidden-link"))
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess() as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+
+		const [files] = await listFiles(tempDir, true, 100, false)
+
+		expect(files).toContain(path.join(listedDir, "hidden-link"))
+	})
+
+	it("keeps VCS ignores when a linked requested root has a hidden physical ancestor", async () => {
+		const verified = path.join(tempDir, ".dotfiles", "project")
+		const requested = path.join(tempDir, "workspace")
+		await fs.promises.mkdir(verified, { recursive: true })
+		await fs.promises.symlink(verified, requested, "junction")
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess() as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+
+		await listFiles(requested, true, 100, false)
+
+		const [, args] = vi.mocked(childProcess.spawn).mock.calls[0]
+		expect(args).not.toContain("--no-ignore")
+		expect(args).not.toContain("--no-ignore-vcs")
+	})
+
 	it("should respect .gitignore in non-recursive mode too", async () => {
 		// Setup test directory structure
 		await fs.promises.mkdir(path.join(tempDir, "src"))

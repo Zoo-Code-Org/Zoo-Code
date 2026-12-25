@@ -1,5 +1,4 @@
 import path from "path"
-
 import type { ApprovalFileTarget } from "../../../shared/tools"
 import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
 

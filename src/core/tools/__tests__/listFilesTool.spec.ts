@@ -11,12 +11,13 @@ vi.mock("../../../services/glob/list-files", () => ({
 	listFiles: vi.fn(),
 }))
 
-vi.mock("../../../utils/pathUtils", () => ({
-	isPathOutsideWorkspace: vi.fn(),
-}))
-
 vi.mock("../../../utils/path", () => ({
 	getReadablePath: vi.fn(),
+}))
+
+vi.mock("../readRootPolicy", () => ({
+	isOutsideLocalWorkspace: vi.fn(() => false),
+	approvedReadRoot: vi.fn().mockResolvedValue(undefined),
 }))
 
 // Mock formatResponse inline
@@ -27,9 +28,9 @@ vi.mock("../../prompts/responses", () => ({
 }))
 
 import { listFiles } from "../../../services/glob/list-files"
-import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
 import { getReadablePath } from "../../../utils/path"
 import { formatResponse } from "../../prompts/responses"
+import { approvedReadRoot, isOutsideLocalWorkspace } from "../readRootPolicy"
 
 /**
  * Test suite for the ListFilesTool.
@@ -58,7 +59,7 @@ describe("ListFilesTool", () => {
 			didToolFailInCurrentTurn: false,
 			sayAndCreateMissingParamError: vi.fn().mockResolvedValue("Missing parameter error"),
 			cwd: TEST_WORKSPACE,
-			rooIgnoreController: undefined,
+			rooIgnoreController: { waitForInitialLoad: vi.fn().mockResolvedValue(undefined) },
 			rooProtectedController: undefined,
 			providerRef: {
 				deref: vi.fn().mockReturnValue({
@@ -66,6 +67,7 @@ describe("ListFilesTool", () => {
 				}),
 			},
 			ask: vi.fn().mockResolvedValue(undefined),
+			say: vi.fn().mockResolvedValue(undefined),
 		} as unknown as Task
 
 		mockCallbacks = {
@@ -77,7 +79,7 @@ describe("ListFilesTool", () => {
 
 		// Default mock implementations
 		vi.mocked(listFiles).mockResolvedValue([[], false])
-		vi.mocked(isPathOutsideWorkspace).mockReturnValue(false)
+		vi.mocked(isOutsideLocalWorkspace).mockReturnValue(false)
 		vi.mocked(getReadablePath).mockReturnValue("src")
 		vi.mocked(formatResponse.formatFilesList).mockReturnValue("formatted file list")
 	})
@@ -137,12 +139,14 @@ describe("ListFilesTool", () => {
 		await tool.execute(params, mockTask, mockCallbacks)
 
 		const expectedPath = path.resolve(mockTask.cwd, "src")
-		expect(listFiles).toHaveBeenCalledWith(expectedPath, false, 200)
+		expect(listFiles).toHaveBeenCalledWith(expectedPath, false, 200, false, {
+			ignoreRipgrepConfig: true,
+		})
 		expect(formatResponse.formatFilesList).toHaveBeenCalledWith(
 			expectedPath,
 			["file1.ts", "file2.ts"],
 			false,
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
 		)
@@ -157,7 +161,9 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "src"), true, 200)
+		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "src"), true, 200, false, {
+			ignoreRipgrepConfig: true,
+		})
 		expect(mockCallbacks.askApproval).toHaveBeenCalledWith("tool", expect.stringContaining("listFilesRecursive"))
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith("formatted recursive list")
 	})
@@ -168,7 +174,9 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "src"), false, 200)
+		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "src"), false, 200, false, {
+			ignoreRipgrepConfig: true,
+		})
 	})
 
 	it("should reset consecutive mistake count on success", async () => {
@@ -191,7 +199,7 @@ describe("ListFilesTool", () => {
 			path.resolve(mockTask.cwd, "src"),
 			["file1.ts"],
 			true,
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
 		)
@@ -209,7 +217,7 @@ describe("ListFilesTool", () => {
 			expect.anything(),
 			expect.anything(),
 			expect.anything(),
-			undefined,
+			mockTask.rooIgnoreController,
 			true,
 			undefined,
 		)
@@ -225,7 +233,7 @@ describe("ListFilesTool", () => {
 			expect.anything(),
 			expect.anything(),
 			expect.anything(),
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
 		)
@@ -243,7 +251,7 @@ describe("ListFilesTool", () => {
 			expect.anything(),
 			expect.anything(),
 			expect.anything(),
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
 		)
@@ -258,9 +266,46 @@ describe("ListFilesTool", () => {
 		await tool.execute(params, mockTask, mockCallbacks)
 
 		expect(mockCallbacks.askApproval).toHaveBeenCalled()
-		expect(mockCallbacks.askApproval).toHaveBeenCalled()
+		expect(listFiles).not.toHaveBeenCalled()
+		expect(approvedReadRoot).not.toHaveBeenCalled()
 		expect(mockCallbacks.pushToolResult).not.toHaveBeenCalled()
 		expect(mockCallbacks.handleError).not.toHaveBeenCalled()
+	})
+
+	it("does not inspect the target while approval is pending", async () => {
+		let approve: (value: boolean) => void = () => {}
+		vi.mocked(mockCallbacks.askApproval).mockImplementation(
+			() => new Promise<boolean>((resolve) => (approve = resolve)),
+		)
+		const pending = tool.execute({ path: "src" }, mockTask, mockCallbacks)
+		await vi.waitFor(() => expect(mockCallbacks.askApproval).toHaveBeenCalledOnce())
+		expect(approvedReadRoot).not.toHaveBeenCalled()
+		expect(listFiles).not.toHaveBeenCalled()
+		approve(false)
+		await pending
+		expect(approvedReadRoot).not.toHaveBeenCalled()
+	})
+
+	it("waits for the ignore policy before listing", async () => {
+		let finishLoad: () => void = () => {}
+		const load = new Promise<void>((resolve) => (finishLoad = resolve))
+		// The double supplies the policy readiness method used by this tool.
+		mockTask.rooIgnoreController = {
+			waitForInitialLoad: vi.fn(() => load),
+		} as unknown as Task["rooIgnoreController"]
+		const pending = tool.execute({ path: "src" }, mockTask, mockCallbacks)
+		await vi.waitFor(() => expect(mockTask.rooIgnoreController?.waitForInitialLoad).toHaveBeenCalledOnce())
+		expect(listFiles).not.toHaveBeenCalled()
+		finishLoad()
+		await pending
+		expect(listFiles).toHaveBeenCalledOnce()
+	})
+
+	it("fails closed when the ignore policy is unavailable", async () => {
+		mockTask.rooIgnoreController = undefined
+		await tool.execute({ path: "src" }, mockTask, mockCallbacks)
+		expect(listFiles).not.toHaveBeenCalled()
+		expect(mockCallbacks.handleError).toHaveBeenCalledOnce()
 	})
 
 	it("should push result when user approves", async () => {
@@ -280,11 +325,13 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "relative/path"), false, 200)
+		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "relative/path"), false, 200, false, {
+			ignoreRipgrepConfig: true,
+		})
 	})
 
 	it("should pass rooIgnoreController and rooProtectedController to formatFilesList", async () => {
-		const mockIgnoreController = { someMethod: vi.fn() }
+		const mockIgnoreController = { waitForInitialLoad: vi.fn().mockResolvedValue(undefined) }
 		const mockProtectedController = { someMethod: vi.fn() }
 		mockTask.rooIgnoreController = mockIgnoreController as any
 		mockTask.rooProtectedController = mockProtectedController as any
@@ -303,7 +350,7 @@ describe("ListFilesTool", () => {
 	})
 
 	it("should set isOutsideWorkspace to true when path is outside", async () => {
-		vi.mocked(isPathOutsideWorkspace).mockReturnValue(true)
+		vi.mocked(isOutsideLocalWorkspace).mockReturnValue(true)
 		const params = { path: "../outside", recursive: false }
 
 		await tool.execute(params, mockTask, mockCallbacks)
@@ -315,7 +362,7 @@ describe("ListFilesTool", () => {
 	})
 
 	it("should set isOutsideWorkspace to false when path is inside", async () => {
-		vi.mocked(isPathOutsideWorkspace).mockReturnValue(false)
+		vi.mocked(isOutsideLocalWorkspace).mockReturnValue(false)
 		const params = { path: "src", recursive: false }
 
 		await tool.execute(params, mockTask, mockCallbacks)
@@ -351,8 +398,8 @@ describe("ListFilesTool", () => {
 			tool: "listFilesTopLevel",
 			path: "src",
 			isOutsideWorkspace: false,
-			content: "content",
 		})
+		expect(mockTask.say).toHaveBeenCalledWith("tool", JSON.stringify({ ...message, content: "content" }))
 	})
 
 	it("should construct correct shared message props for recursive listing", async () => {
@@ -368,8 +415,8 @@ describe("ListFilesTool", () => {
 			tool: "listFilesRecursive",
 			path: "src",
 			isOutsideWorkspace: false,
-			content: "recursive content",
 		})
+		expect(mockTask.say).toHaveBeenCalledWith("tool", JSON.stringify({ ...message, content: "recursive content" }))
 	})
 
 	// ===== Error handling tests =====
@@ -415,7 +462,6 @@ describe("ListFilesTool", () => {
 
 	it("should handle partial message with path and recursive=false", async () => {
 		vi.mocked(getReadablePath).mockReturnValue("src")
-		vi.mocked(isPathOutsideWorkspace).mockReturnValue(false)
 		// handlePartial reads recursive from block.params as string (from AI streaming)
 		const block = createBlock({ path: "src", recursive: "false" as any }, true)
 
@@ -506,8 +552,8 @@ describe("ListFilesTool", () => {
 		expect(getReadablePath).toHaveBeenCalledWith(TEST_WORKSPACE, "nested/dir")
 	})
 
-	it("should check isPathOutsideWorkspace in handlePartial", async () => {
-		vi.mocked(isPathOutsideWorkspace).mockReturnValue(true)
+	it("uses the shared workspace classifier in handlePartial", async () => {
+		vi.mocked(isOutsideLocalWorkspace).mockReturnValue(true)
 		const block = createBlock({ path: "../outside" }, true)
 
 		await tool.handlePartial(mockTask, block)
@@ -517,14 +563,14 @@ describe("ListFilesTool", () => {
 		expect(message.isOutsideWorkspace).toBe(true)
 	})
 
-	it("should include empty content in partial message", async () => {
+	it("does not mark a partial request as a completed result", async () => {
 		const block = createBlock({ path: "src" }, true)
 
 		await tool.handlePartial(mockTask, block)
 
 		const callArgs = vi.mocked(mockTask.ask).mock.calls[0]
 		const message = JSON.parse(callArgs[1] as string)
-		expect(message.content).toBe("")
+		expect(message.content).toBeUndefined()
 	})
 
 	// ===== Edge case tests =====
@@ -540,7 +586,7 @@ describe("ListFilesTool", () => {
 			path.resolve(mockTask.cwd, "empty-dir"),
 			[],
 			false,
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
 		)
@@ -559,7 +605,7 @@ describe("ListFilesTool", () => {
 			path.resolve(mockTask.cwd, "huge-dir"),
 			manyFiles,
 			true,
-			undefined,
+			mockTask.rooIgnoreController,
 			false,
 			undefined,
 		)
@@ -571,7 +617,9 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "/"), false, 200)
+		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "/"), false, 200, false, {
+			ignoreRipgrepConfig: true,
+		})
 	})
 
 	it("should handle dot path (current directory)", async () => {
@@ -579,7 +627,9 @@ describe("ListFilesTool", () => {
 
 		await tool.execute(params, mockTask, mockCallbacks)
 
-		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "."), false, 200)
+		expect(listFiles).toHaveBeenCalledWith(path.resolve(mockTask.cwd, "."), false, 200, false, {
+			ignoreRipgrepConfig: true,
+		})
 	})
 
 	// ===== Singleton instance test =====

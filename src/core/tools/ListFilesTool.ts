@@ -6,10 +6,10 @@ import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { listFiles } from "../../services/glob/list-files"
 import { getReadablePath } from "../../utils/path"
-import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import type { ToolUse } from "../../shared/tools"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
+import { approvedReadRoot, isOutsideLocalWorkspace } from "./readRootPolicy"
 
 interface ListFilesParams {
 	path: string
@@ -34,34 +34,39 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 
 			task.consecutiveMistakeCount = 0
 
-			const absolutePath = path.resolve(task.cwd, relDirPath)
-			const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+			const requestedPath = path.resolve(task.cwd, relDirPath)
+			const isOutsideWorkspace = isOutsideLocalWorkspace(requestedPath)
+			const message: ClineSayTool = {
+				tool: !recursive ? "listFilesTopLevel" : "listFilesRecursive",
+				path: isOutsideWorkspace ? requestedPath.toPosix() : getReadablePath(task.cwd, relDirPath),
+				isOutsideWorkspace,
+			}
 
-			const [files, didHitLimit] = await listFiles(absolutePath, recursive || false, 200)
+			if (!(await askApproval("tool", JSON.stringify(message)))) {
+				return
+			}
+
+			await approvedReadRoot(task, requestedPath, !isOutsideWorkspace)
+			const ignoreController = task.rooIgnoreController
+			if (!ignoreController) {
+				throw new Error("The .rooignore policy is not available.")
+			}
+			await ignoreController.waitForInitialLoad()
+			const [files, didHitLimit] = await listFiles(requestedPath, recursive || false, 200, false, {
+				ignoreRipgrepConfig: true,
+			})
 			const { showRooIgnoredFiles = false } = (await task.providerRef.deref()?.getState()) ?? {}
 
 			const result = formatResponse.formatFilesList(
-				absolutePath,
+				requestedPath,
 				files,
 				didHitLimit,
-				task.rooIgnoreController,
+				ignoreController,
 				showRooIgnoredFiles,
 				task.rooProtectedController,
 			)
 
-			const sharedMessageProps: ClineSayTool = {
-				tool: !recursive ? "listFilesTopLevel" : "listFilesRecursive",
-				path: getReadablePath(task.cwd, relDirPath),
-				isOutsideWorkspace,
-			}
-
-			const completeMessage = JSON.stringify({ ...sharedMessageProps, content: result } satisfies ClineSayTool)
-			const didApprove = await askApproval("tool", completeMessage)
-
-			if (!didApprove) {
-				return
-			}
-
+			await task.say("tool", JSON.stringify({ ...message, content: result } satisfies ClineSayTool))
 			pushToolResult(result)
 		} catch (error) {
 			await handleError("listing files", error)
@@ -74,7 +79,7 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 		const recursive = recursiveRaw?.toLowerCase() === "true"
 
 		const absolutePath = relDirPath ? path.resolve(task.cwd, relDirPath) : task.cwd
-		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+		const isOutsideWorkspace = isOutsideLocalWorkspace(absolutePath)
 
 		const sharedMessageProps: ClineSayTool = {
 			tool: !recursive ? "listFilesTopLevel" : "listFilesRecursive",
@@ -82,7 +87,7 @@ export class ListFilesTool extends BaseTool<"list_files"> {
 			isOutsideWorkspace,
 		}
 
-		const partialMessage = JSON.stringify({ ...sharedMessageProps, content: "" } satisfies ClineSayTool)
+		const partialMessage = JSON.stringify(sharedMessageProps)
 		await task.ask("tool", partialMessage, block.partial).catch(() => {})
 	}
 }

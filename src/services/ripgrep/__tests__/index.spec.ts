@@ -9,6 +9,8 @@ import { vi, describe, it, expect, beforeEach } from "vitest"
 import { truncateLine, getBinPath, regexSearchFiles } from "../index"
 import { fileExistsAtPath } from "../../../utils/fs"
 
+vi.mock("child_process", () => ({ spawn: vi.fn() }))
+
 vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: vi.fn(),
 }))
@@ -159,9 +161,11 @@ describe("regexSearchFiles traversal", () => {
 		Object.assign(proc, { stdout: Readable.from([]), stderr: Readable.from([]), kill: vi.fn() })
 		// The double supplies the child-process streams and events used by execRipgrep.
 		const spawn = vi.mocked(childProcess.spawn)
+		spawn.mockClear()
 		spawn.mockReturnValue(proc as unknown as childProcess.ChildProcess)
 		await regexSearchFiles(appRoot, "/fake/project", "needle")
 		expect(spawn).toHaveBeenCalledOnce()
+		expect(spawn.mock.calls[0][1]).toContain("--no-config")
 		expect(spawn.mock.calls[0][1]).toContain("--no-follow")
 	})
 })
