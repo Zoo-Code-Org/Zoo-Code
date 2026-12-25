@@ -21,6 +21,8 @@ vitest.mock("../../task-persistence/commandOutputArtifacts", () => ({
 }))
 const filesystemMocks = vitest.hoisted(() => ({
 	access: vitest.fn(),
+	link: vitest.fn().mockResolvedValue(undefined),
+	unlink: vitest.fn().mockResolvedValue(undefined),
 	stat: vitest.fn(),
 }))
 
@@ -68,6 +70,7 @@ describe("executeCommand", () => {
 			},
 			say: vitest.fn().mockResolvedValue(undefined),
 			terminalProcesses: new Map(),
+			supersedePendingAsk: vitest.fn(),
 		}
 
 		// Create mock process that resolves immediately
@@ -121,7 +124,7 @@ describe("executeCommand", () => {
 				preview: "preview",
 				totalBytes: 20_000,
 				truncated: true,
-				artifactPath: path.join("/storage/tasks/test-task/command-output", "cmd-123.txt"),
+				artifactPath: path.join("/storage/tasks/test-task/command-output", "cmd-123.partial"),
 			})
 			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((output) => output)
 			let finishRegistration!: (id: string) => void
@@ -147,6 +150,10 @@ describe("executeCommand", () => {
 			})
 			await vitest.waitFor(() => expect(registerCommandOutput).toHaveBeenCalled())
 			expect(returned).toBe(false)
+			expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({
+				type: "commandExecutionStatus",
+				text: JSON.stringify({ executionId: "123", status: "output", output: "final line" }),
+			})
 			finishRegistration("output-7")
 			const [, result] = await execution
 			expect(result).toContain("Artifact ID: output-7")
@@ -160,14 +167,10 @@ describe("executeCommand", () => {
 					preview: "preview",
 					totalBytes: 20_000,
 					truncated: true,
-					artifactPath: path.join("/storage/tasks/test-task/command-output", "cmd-123.txt"),
+					artifactPath: path.join("/storage/tasks/test-task/command-output", "cmd-123.partial"),
 				})
 				vitest.mocked(registerCommandOutput).mockRejectedValueOnce(new Error("registration unavailable"))
-				if (!legacyPublished)
-					vitest.mocked(fs.access).mockImplementation(async (file) => {
-						if (String(file).endsWith("cmd-123.txt"))
-							throw Object.assign(new Error("missing"), { code: "ENOENT" })
-					})
+				if (!legacyPublished) vitest.mocked(fs.link).mockRejectedValueOnce(new Error("publication failed"))
 				mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
 					void callbacks.onCompleted("preview", mockProcess)
 					callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
@@ -181,7 +184,7 @@ describe("executeCommand", () => {
 				})
 				expect(registerCommandOutput).toHaveBeenCalledWith(
 					path.join("/storage/tasks/test-task/command-output"),
-					{ file: path.join("/storage/tasks/test-task/command-output", "cmd-123.txt"), move: true },
+					{ file: path.join("/storage/tasks/test-task/command-output", "cmd-123.partial"), move: true },
 				)
 				if (legacyPublished) {
 					expect(result).toContain("Artifact ID: cmd-123.txt")
@@ -535,6 +538,32 @@ describe("executeCommand", () => {
 			await executionB
 
 			expect(mockTask.terminalProcesses.size).toBe(0)
+		})
+
+		it.each([true, false])("returns a live preview before completion (storage: %s)", async (storage) => {
+			vitest.useFakeTimers()
+			if (storage) mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			const pending = Object.assign(new Promise<void>(() => {}), { continue: vitest.fn(), abort: vitest.fn() })
+			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize")
+			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((output) => output)
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				callbacks.onLine("ready\n", mockProcess)
+				return pending
+			})
+			const execution = executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "preview",
+				command: "echo ready",
+				terminalShellIntegrationDisabled: false,
+				agentTimeout: 1000,
+			})
+			await vitest.advanceTimersByTimeAsync(1000)
+			expect(pending.continue).toHaveBeenCalledOnce()
+			await vitest.advanceTimersByTimeAsync(100)
+			const [, output] = await execution
+			expect(output).toContain("Here's the output so far:\nready")
+			expect(finalize).not.toHaveBeenCalled()
+			expect(registerCommandOutput).not.toHaveBeenCalled()
 		})
 
 		it("posts timeout status when command execution exceeds the user limit", async () => {

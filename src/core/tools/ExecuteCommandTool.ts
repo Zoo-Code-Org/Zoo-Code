@@ -500,6 +500,7 @@ export async function executeCommandInTerminal(
 			taskId: task.taskId,
 			command,
 			storageDir,
+			stageOutput: true,
 			previewSize: terminalOutputPreviewSize,
 		})
 	}
@@ -589,6 +590,12 @@ export async function executeCommandInTerminal(
 			clearTimeout(pendingCommandOutputEmitTimer)
 			pendingCommandOutputEmitTimer = undefined
 
+			result = Terminal.compressTerminalOutput(output ?? "")
+			if (result !== latestCompressedOutput) {
+				latestCompressedOutput = result
+				postCommandExecutionStatus(provider, { executionId, status: "output", output: result })
+			}
+
 			try {
 				// Finalize interceptor and get persisted result.
 				// We await finalize() to ensure the artifact file is fully flushed
@@ -605,8 +612,6 @@ export async function executeCommandInTerminal(
 						interceptor.write(output.slice(interceptedChars))
 					}
 					persistedResult = await interceptor.finalize()
-					// Use the readable legacy name until the short name is published.
-					// An interruption leaves one recoverable file whichever side of rename wins.
 					if (persistedResult.artifactPath) {
 						const file = persistedResult.artifactPath
 						const directory = path.dirname(file)
@@ -616,7 +621,13 @@ export async function executeCommandInTerminal(
 						} catch (error) {
 							console.warn("[ExecuteCommandTool] Could not assign a short output ID:", error)
 							try {
-								await fs.access(file, fsConstants.R_OK)
+								const legacy = path.join(directory, `cmd-${executionId}.txt`)
+								// Publish without overwriting a previous execution with the same ID.
+								await fs.link(file, legacy)
+								persistedResult.artifactPath = legacy
+								await fs.unlink(file).catch((cleanupError) => {
+									console.warn("[ExecuteCommandTool] Could not remove staged output:", cleanupError)
+								})
 							} catch {
 								persistedResult.artifactPath = null
 							}
@@ -627,9 +638,6 @@ export async function executeCommandInTerminal(
 				console.error("[ExecuteCommandTool] interceptor.finalize() failed:", error)
 			}
 
-			// Continue using compressed output for UI display
-			result = Terminal.compressTerminalOutput(output ?? "")
-			latestCompressedOutput = result
 			completed = true
 
 			// Unblock the main code path: persistedResult, result, and completed are
@@ -779,11 +787,12 @@ export async function executeCommandInTerminal(
 			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}`,
 		]
 	} else {
+		const preview = interceptor?.getPreview() || latestCompressedOutput
 		return [
 			false,
 			[
 				`Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
-				result.length > 0 ? `Here's the output so far:\n${result}\n` : "\n",
+				preview.length > 0 ? `Here's the output so far:\n${preview}\n` : "\n",
 				"You will be updated on the terminal status and new output in the future.",
 			].join("\n"),
 		]

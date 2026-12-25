@@ -17,6 +17,8 @@ export interface OutputInterceptorOptions {
 	command: string
 	/** Directory path where command output artifacts will be stored */
 	storageDir?: string
+	/** Keep live captures out of the saved-output namespace until the caller publishes them. */
+	stageOutput?: boolean
 	/** Size category for the preview buffer (small/medium/large) */
 	previewSize: TerminalOutputPreviewSize
 }
@@ -97,7 +99,9 @@ export class OutputInterceptor {
 		this.previewBytes = TERMINAL_PREVIEW_BYTES[options.previewSize]
 		this.headBudget = Math.floor(this.previewBytes / 2)
 		this.tailBudget = this.previewBytes - this.headBudget
-		this.artifactPath = options.storageDir ? path.join(options.storageDir, `cmd-${options.executionId}.txt`) : null
+		this.artifactPath = options.storageDir
+			? path.join(options.storageDir, `cmd-${options.executionId}.${options.stageOutput ? "partial" : "txt"}`)
+			: null
 	}
 
 	/**

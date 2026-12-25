@@ -80,6 +80,7 @@ describe("task command output references", () => {
 	it("lists legacy and short references together and ignores unrelated files", async () => {
 		await fs.writeFile(path.join(directory, "cmd-456.txt"), "second")
 		await fs.writeFile(path.join(directory, "cmd-123.txt"), "first")
+		await fs.writeFile(path.join(directory, "cmd-999.partial"), "in flight")
 		await fs.writeFile(path.join(directory, "output-10.txt"), "tenth")
 		await fs.writeFile(path.join(directory, "output-2.txt"), "second short output")
 		await fs.writeFile(path.join(directory, "notes.txt"), "unrelated")
