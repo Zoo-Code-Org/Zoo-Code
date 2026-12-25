@@ -9,9 +9,15 @@ import {
 	ProviderSettingsUnavailableError,
 	isProviderSettingsAccessError,
 } from "../ContextProxy"
-import { ACTIVE_PROVIDER_SECRET_KEY, getActiveProviderSecretKey } from "../activeProviderSettings"
+import { ProviderSettingsManager } from "../ProviderSettingsManager"
+import { LOCK_STALE_MS } from "../../../utils/fileLock"
+import {
+	ACTIVE_PROVIDER_SECRET_KEY,
+	LEGACY_PROVIDER_PROFILES_SECRET_KEY,
+	getActiveProviderSecretKey,
+} from "../activeProviderSettings"
 
-import { ProviderRevisionReadError, getProviderRevisionPath } from "../providerSettingsLock"
+import { ProviderRevisionReadError, getProviderRevisionPath, withProviderSettingsLock } from "../providerSettingsLock"
 import { getErrorCode } from "../../../utils/errorCode"
 
 vi.unmock("../activeProviderSettings")
@@ -104,6 +110,141 @@ it("holds the real mutation lock while the callback outlives normal lock retries
 		await fs.rm(root, { recursive: true, force: true })
 	}
 }, 15_000)
+
+it.each(["peer-write", "lock-timeout"] as const)(
+	"retains supporting data without overwriting active state after %s",
+	async (kind) => {
+		const { root, context, secrets, first, second } = await sharedRevisionStore()
+		const manager = new ProviderSettingsManager(context)
+		let release = () => {}
+		let entered = () => {}
+		const blocked = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		const started = new Promise<void>((resolve) => {
+			entered = resolve
+		})
+		const writing = first
+			.withProviderSettingsMutation(async (commit) => {
+				await manager.saveConfig("supporting", {
+					apiProvider: providerIdentifiers.openai,
+					openAiApiKey: "supporting-key",
+				})
+				entered()
+				await blocked
+				await commit({ apiProvider: providerIdentifiers.openai, openAiApiKey: "supporting-key" }, "supporting")
+			})
+			.catch((error: unknown) => error)
+		let holder: Promise<void> | undefined
+		let unlock = () => {}
+		try {
+			await started
+			if (kind === "peer-write") await second.setValue("apiModelId", "peer-model")
+			else {
+				const held = new Promise<void>((resolve) => {
+					unlock = resolve
+				})
+				let locked = () => {}
+				const acquired = new Promise<void>((resolve) => {
+					locked = resolve
+				})
+				holder = withProviderSettingsLock(context, async () => {
+					locked()
+					await held
+				})
+				await acquired
+			}
+			release()
+			const error = await writing
+			if (kind === "peer-write") expect(error).toBeInstanceOf(ProviderSettingsConflictError)
+			else expect(getErrorCode(error)).toBe("ELOCKED")
+			expect(secrets.get(LEGACY_PROVIDER_PROFILES_SECRET_KEY)).toContain("supporting-key")
+			unlock()
+			await holder
+			const reloaded = new ContextProxy(context)
+			await reloaded.initialize()
+			expect(reloaded.getProviderSettings().openAiApiKey).toBe("original-key")
+			if (kind === "peer-write") expect(reloaded.getProviderSettings().apiModelId).toBe("peer-model")
+		} finally {
+			release()
+			unlock()
+			await Promise.allSettled([writing, holder])
+			await fs.rm(root, { recursive: true, force: true })
+		}
+	},
+	15_000,
+)
+
+it("makes named cleanup wait for a pending supporting store", async () => {
+	const { root, context, secrets, first } = await sharedRevisionStore()
+	const manager = new ProviderSettingsManager(context)
+	const peerManager = new ProviderSettingsManager(context)
+	await peerManager.listConfig()
+	const events: string[] = []
+	let release = () => {}
+	let entered = () => {}
+	const blocked = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	const started = new Promise<void>((resolve) => {
+		entered = resolve
+	})
+	vi.mocked(context.secrets.store).mockImplementation(async (key, value) => {
+		if (key === LEGACY_PROVIDER_PROFILES_SECRET_KEY) {
+			entered()
+			await blocked
+			events.push("write")
+		}
+		secrets.set(key, value)
+	})
+	vi.mocked(context.secrets.delete).mockImplementation(async (key) => {
+		if (key === LEGACY_PROVIDER_PROFILES_SECRET_KEY) events.push("delete")
+		secrets.delete(key)
+	})
+	const writing = first.withProviderSettingsMutation(async () => {
+		await manager.saveConfig("pending", { apiProvider: providerIdentifiers.openai })
+	})
+	let clearing: Promise<void> | undefined
+	try {
+		await started
+		clearing = peerManager.resetAllConfigs()
+		// Let a removed operation fence reach the delete before releasing the store.
+		await new Promise((resolve) => setTimeout(resolve, 100))
+		expect(events).toEqual([])
+		release()
+		await Promise.all([writing, clearing])
+		expect(events).toEqual(["write", "delete"])
+	} finally {
+		release()
+		await Promise.allSettled([writing, clearing])
+		await fs.rm(root, { recursive: true, force: true })
+	}
+})
+
+it.each(["active", "supporting", "named"] as const)(
+	"waits beyond ordinary retries for a crashed %s reset lock",
+	async (kind) => {
+		const { root, context, first } = await sharedRevisionStore()
+		const manager = new ProviderSettingsManager(context)
+		await manager.saveConfig("saved", { apiProvider: providerIdentifiers.openai, openAiApiKey: "saved-key" })
+		const lock = path.join(root, kind === "active" ? "zoo-active-provider.lock" : "zoo-provider-operations.lock")
+		try {
+			await fs.mkdir(lock)
+			const stamp = new Date(Date.now() - LOCK_STALE_MS + 4_000)
+			await fs.utimes(lock, stamp, stamp)
+			if (kind === "named") {
+				await manager.resetAllConfigs()
+				expect(context.secrets.delete).toHaveBeenCalledWith(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
+			} else {
+				await first.resetAllState()
+				expect(first.getProviderSettings()).toEqual({})
+			}
+		} finally {
+			await fs.rm(root, { recursive: true, force: true })
+		}
+	},
+	15_000,
+)
 
 it("blocks ordinary saves when a reserved active record and saved profiles are absent", async () => {
 	const { root, context, secrets, first } = await sharedRevisionStore()
