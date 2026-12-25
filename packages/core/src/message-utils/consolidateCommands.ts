@@ -57,12 +57,25 @@ export function consolidateCommands(messages: ClineMessage[]): ClineMessage[] {
 		message: ClineMessage
 		chunks: string[]
 		previous?: { type: "ask" | "say"; text: string }
+		pendingSnapshot?: ClineMessage
 		hasText: boolean
 	}
 	const commands = new Map<string, Command>()
 	let latestCommand: Command | undefined
 	let mcp: { index: number; message: ClineMessage; responses: string[] } | undefined
+	const appendOutput = (command: Command, message: ClineMessage) => {
+		const text = message.text || ""
+		if (!command.previous) command.chunks.push("\n" + COMMAND_OUTPUT_STRING)
+		const duplicate = command.previous && command.previous.type !== message.type && command.previous.text === text
+		if (text && !duplicate) {
+			if (command.hasText) command.chunks.push("\n")
+			command.chunks.push(text)
+			command.hasText = true
+		}
+		command.previous = { type: message.type, text }
+	}
 	const finishCommand = (command: Command) => {
+		if (command.pendingSnapshot) appendOutput(command, command.pendingSnapshot)
 		const { index, message, chunks } = command
 		const text = reuseText(commandTextCache, message, chunks, () => {
 			// Keep untouched output strings shared/lazy until a visible row needs them.
@@ -104,16 +117,15 @@ export function consolidateCommands(messages: ClineMessage[]): ClineMessage[] {
 			const command =
 				message.commandExecutionId === undefined ? latestCommand : commands.get(message.commandExecutionId)
 			if (!command) continue // Preserve legacy orphan-output filtering.
-			const text = message.text || ""
-			if (!command.previous) command.chunks.push("\n" + COMMAND_OUTPUT_STRING)
-			const duplicate =
-				command.previous && command.previous.type !== message.type && command.previous.text === text
-			if (text && !duplicate) {
-				if (command.hasText) command.chunks.push("\n")
-				command.chunks.push(text)
-				command.hasText = true
+			// Tagged terminal updates are cumulative. Only the latest unfinished snapshot is visible.
+			if (message.type === "say" && message.commandExecutionId !== undefined) {
+				command.pendingSnapshot = message.partial ? message : undefined
+				if (message.partial) continue
+			} else if (command.pendingSnapshot) {
+				appendOutput(command, command.pendingSnapshot)
+				command.pendingSnapshot = undefined
 			}
-			command.previous = { type: message.type, text }
+			appendOutput(command, message)
 		} else if (message.say === "mcp_server_response") {
 			mcp?.responses.push(message.text || "")
 		} else result.push(message)

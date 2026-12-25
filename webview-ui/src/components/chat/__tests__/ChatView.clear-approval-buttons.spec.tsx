@@ -243,6 +243,25 @@ describe("ChatView approval button behavior", () => {
 	const stopButton = () => screen.queryByRole("button", { name: "chat:stop.title" })
 	const request = { type: "say", say: "api_req_started", ts: 2, text: '{"cost":0.01}' } as const
 
+	it("targets the resumed instance before it produces new messages", () => {
+		renderChatView()
+		const snapshot = (currentTaskInstanceId: string, clineMessagesSeq: number) => {
+			const state = { currentTaskId: "same-task", currentTaskInstanceId, clineMessagesSeq, clineMessages: [] }
+			act(() => {
+				window.dispatchEvent(new MessageEvent("message", { data: { type: "state", state } }))
+			})
+		}
+		snapshot("original", 5)
+		snapshot("resumed", 6)
+		snapshot("original", 5)
+		fireEvent.click(screen.getByRole("button", { name: "chat:stop.title" }))
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "cancelTask",
+			taskId: "same-task",
+			taskInstanceId: "resumed",
+		})
+	})
+
 	it("stops the displayed task after a delayed settings push from another task", async () => {
 		renderChatView()
 		await act(async () => hydrateState([], "task-b", "run-b"))

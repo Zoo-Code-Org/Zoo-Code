@@ -29,17 +29,18 @@ describe("consolidateCommands", () => {
 			text,
 			partial,
 		})
-		const rows = consolidateCommands([
+		const history = [
 			a,
 			b,
-			output(3, "2", "working", true),
+			output(3, "2", "one", true),
 			output(4, "1", "A done", false),
-			output(5, "2", "more", true),
-			output(6, "2", "B done", false),
-		])
-		expect(rows).toEqual([
+			output(5, "2", "one\ntwo", true),
+		]
+		expect(consolidateCommands(history)[1]?.text).toBe("B\nOutput:one\ntwo")
+		history.push(output(6, "2", "one\ntwo\nthree", false), output(7, "2", "separate", false))
+		expect(consolidateCommands(history)).toEqual([
 			{ ...a, text: "A\nOutput:A done" },
-			{ ...b, text: "B\nOutput:working\nmore\nB done" },
+			{ ...b, text: "B\nOutput:one\ntwo\nthree\nseparate" },
 		])
 	})
 
