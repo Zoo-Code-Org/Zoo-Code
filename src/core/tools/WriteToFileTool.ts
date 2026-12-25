@@ -94,6 +94,14 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 			if (!isPreventFocusDisruptionEnabled && everyLineHasLineNumbers(newContent)) {
 				newContent = stripLineNumbers(newContent)
 			}
+			if (
+				fileExists &&
+				originalContent.includes("\r\n") &&
+				!originalContent.replace(/\r\n/g, "").includes("\n") &&
+				!newContent.includes("\r\n")
+			) {
+				newContent = newContent.replace(/\r?\n/g, "\r\n")
+			}
 
 			// The chat diff is safe to show before approval. Opening the editor diff
 			// can create the destination or save a dirty file-backed document.

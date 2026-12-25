@@ -11,6 +11,7 @@ import { unescapeHtmlEntities } from "../../../utils/text-normalization"
 import { everyLineHasLineNumbers, stripLineNumbers } from "../../../integrations/misc/extract-text"
 import { ToolUse, ToolResponse, AskApproval, HandleError, PushToolResult } from "../../../shared/tools"
 import { writeToFileTool } from "../WriteToFileTool"
+import { formatResponse } from "../../prompts/responses"
 
 vi.mock("path", async () => {
 	const originalPath = await vi.importActual("path")
@@ -48,7 +49,8 @@ vi.mock("../../../utils/pathUtils", () => ({
 	isPathOutsideWorkspace: vi.fn().mockReturnValue(false),
 }))
 
-vi.mock("../../../utils/path", () => ({
+vi.mock("../../../utils/path", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../../utils/path")>()),
 	getReadablePath: vi.fn().mockReturnValue("test/path.txt"),
 }))
 
@@ -430,6 +432,7 @@ describe("writeToFileTool", () => {
 			mockCline.providerRef.deref().getState.mockResolvedValue({
 				experiments: { preventFocusDisruption: true },
 			})
+			// The path and dirty-text members are the ones read by this guard.
 			;(vscode.workspace.textDocuments as vscode.TextDocument[]).push({
 				uri: { scheme: "file", fsPath: absoluteFilePath },
 				isDirty: true,
@@ -438,8 +441,49 @@ describe("writeToFileTool", () => {
 
 			await executeWriteFileTool({}, { fileExists: true })
 
-			expect(mockHandleError).toHaveBeenCalledWith("writing file", expect.any(Error))
+			expect(mockHandleError).toHaveBeenCalledWith(
+				"writing file",
+				new Error("Document changed while awaiting approval"),
+			)
 			expect(mockCline.diffViewProvider.saveDirectly).not.toHaveBeenCalled()
+		})
+
+		it.each([false, true])("checks the dirty editor snapshot after approval (changed: %s)", async (changed) => {
+			let editorText = "unsaved edit"
+			// The path and dirty-text members are the ones read by this guard.
+			;(vscode.workspace.textDocuments as vscode.TextDocument[]).push({
+				uri: { scheme: "file", fsPath: absoluteFilePath },
+				isDirty: true,
+				getText: () => editorText,
+			} as vscode.TextDocument)
+			mockAskApproval.mockImplementation(async () => {
+				if (changed) editorText = "later user edit"
+				return true
+			})
+
+			await executeWriteFileTool({}, { fileExists: true })
+
+			if (changed) {
+				expect(mockHandleError).toHaveBeenCalledWith(
+					"writing file",
+					new Error("Document changed while awaiting approval"),
+				)
+				expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
+			} else {
+				expect(mockHandleError).not.toHaveBeenCalled()
+				expect(mockCline.diffViewProvider.saveChanges).toHaveBeenCalledOnce()
+			}
+		})
+
+		it("shows a CRLF preview with the target file's line endings", async () => {
+			vi.mocked(fs.readFile).mockResolvedValue("old\r\ncontent\r\n")
+			await executeWriteFileTool({ content: "new\ncontent\n" }, { fileExists: true })
+			expect(formatResponse.createPrettyPatch).toHaveBeenCalledWith(
+				testFilePath,
+				"old\r\ncontent\r\n",
+				"new\r\ncontent\r\n",
+			)
+			expect(mockCline.diffViewProvider.update).toHaveBeenCalledWith("new\r\ncontent\r\n", true)
 		})
 	})
 
