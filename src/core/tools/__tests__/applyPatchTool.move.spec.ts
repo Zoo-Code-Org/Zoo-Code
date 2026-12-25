@@ -233,6 +233,15 @@ describe("ApplyPatchTool.execute", () => {
 		expect(fs.writeFile).not.toHaveBeenCalled()
 		expect(fs.unlink).not.toHaveBeenCalled()
 	})
+	it("delivers both successful writes in patch order as one tool result", async () => {
+		mockedFileExistsAtPath.mockResolvedValueOnce(false)
+		const { result, editor } = executeMove(addHunk, moveHunk)
+		editor.pushToolWriteResult.mockResolvedValueOnce("created").mockResolvedValueOnce("moved")
+		await result
+		expect(mockPushToolResult).toHaveBeenCalledExactlyOnceWith("created\nmoved")
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
 	it("includes earlier changes when rules begin ignoring a later source", async () => {
 		mockedFileExistsAtPath.mockResolvedValueOnce(false)
 		mockAskApproval.mockImplementationOnce(async () => {
@@ -245,7 +254,8 @@ describe("ApplyPatchTool.execute", () => {
 		expect(mockAskApproval).toHaveBeenCalledOnce()
 		expect(mockTask.say).toHaveBeenCalledWith("rooignore_error", "source.txt")
 		expect(mockTask.say).toHaveBeenCalledWith("error", 'Earlier changes already applied: ["created.txt"]')
-		expect(mockPushToolResult).toHaveBeenLastCalledWith(
+		expect(mockPushToolResult).toHaveBeenCalledTimes(1)
+		expect(mockPushToolResult).toHaveBeenCalledWith(
 			expect.stringContaining('Earlier changes already applied: ["created.txt"]'),
 		)
 		expect(fs.writeFile).not.toHaveBeenCalled()
@@ -260,7 +270,8 @@ describe("ApplyPatchTool.execute", () => {
 		const { result, editor } = executeMove(addHunk, moveHunk, deleteHunk)
 		await result
 		expect(editor.saveChanges).toHaveBeenCalledOnce()
-		expect(JSON.parse(String(mockPushToolResult.mock.calls[1][0])).error).toContain(
+		expect(mockPushToolResult).toHaveBeenCalledTimes(1)
+		expect(JSON.parse(String(mockPushToolResult.mock.calls[0][0])).error).toContain(
 			'Earlier changes already applied: ["created.txt"]',
 		)
 		expect(fs.unlink).not.toHaveBeenCalled()
@@ -279,6 +290,23 @@ describe("ApplyPatchTool.execute", () => {
 		expect(mockPushToolResult).toHaveBeenCalledWith("move result")
 		expect(editor.open).not.toHaveBeenCalled()
 		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("includes earlier committed edits in the only terminal error when source removal fails", async () => {
+		mockedFileExistsAtPath.mockResolvedValueOnce(false)
+		vi.mocked(fs.unlink).mockRejectedValueOnce(new Error("source still in use"))
+		const { result } = executeMove(addHunk, moveHunk, deleteHunk)
+		await result
+		expect(mockPushToolResult).not.toHaveBeenCalled()
+		expect(mockHandleError).toHaveBeenCalledExactlyOnceWith(
+			"apply patch",
+			expect.objectContaining({
+				message:
+					"Wrote 'other-root/target.txt' but could not delete the source 'source.txt'. The move is incomplete." +
+					'\nEarlier changes already applied: ["created.txt"]',
+			}),
+		)
+		expect(fs.unlink).toHaveBeenCalledOnce()
 	})
 
 	it("reports an incomplete move and leaves later patch entries alone", async () => {

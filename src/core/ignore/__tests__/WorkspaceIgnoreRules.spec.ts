@@ -268,6 +268,28 @@ describe("task workspace ignore policy", () => {
 		expect(task.validateAccess("public.txt")).toBe(false)
 	})
 
+	it("checks the supplied backing name before following a link out of a linked task root", async () => {
+		const alias = path.join(second, "workspace")
+		const type = process.platform === "win32" ? "junction" : "dir"
+		await symlink(first, alias, type)
+		const external = path.join(path.dirname(first), "external-target")
+		await mkdir(external, { recursive: true })
+		await writeFile(path.join(external, "readme"), "outside")
+		await writeFile(path.join(first, ".rooignore"), "hidden/\n")
+		await symlink(external, path.join(first, "hidden"), type)
+		await symlink(external, path.join(first, "visible"), type)
+		host.roots = [alias]
+		const task = new RooIgnoreController(alias, "workspace")
+		try {
+			await task.initialize()
+			expect(task.validateAccess(path.join(first, "visible", "readme"))).toBe(true)
+			expect(task.validateAccess(path.join(first, "hidden", "readme"))).toBe(false)
+			expect(task.validateAccess(path.join(alias, "hidden", "readme"))).toBe(false)
+		} finally {
+			task.dispose()
+		}
+	})
+
 	it("keeps last good rules when a reload fails and denies known aliases while a root is unresolvable", async () => {
 		await writeFile(path.join(second, ".rooignore"), "private.txt\n")
 		await writeFile(path.join(second, "private.txt"), "private")

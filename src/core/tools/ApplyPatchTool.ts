@@ -18,7 +18,7 @@ import { fileExistsAtPath } from "../../utils/fs"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
 import { sanitizeUnifiedDiff, computeDiffStats } from "../diff/stats"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
-import type { ToolUse } from "../../shared/tools"
+import type { ToolResponse, ToolUse } from "../../shared/tools"
 import { parsePatch, ParseError, processAllHunks } from "./apply-patch"
 import type { ApplyPatchFileChange } from "./apply-patch"
 
@@ -61,6 +61,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 	async execute(params: ApplyPatchParams, task: Task, callbacks: ToolCallbacks): Promise<void> {
 		const { patch } = params
 		const { handleError, pushToolResult } = callbacks
+		const committed: string[] = []
 
 		try {
 			// Validate required parameters
@@ -126,7 +127,10 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					return
 			}
 
-			const committed: string[] = []
+			// The native tool protocol retains only one result per call. Stage text
+			// until we know whether the patch completed or stopped partway through.
+			const results: ToolResponse[] = []
+			const collect: ToolCallbacks = { ...callbacks, pushToolResult: (value) => results.push(value) }
 			// Process each file change
 			for (const change of changes) {
 				const relPath = change.path
@@ -144,11 +148,11 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 				if (change.type === "add") {
 					// Create new file
-					if (await this.handleAddFile(change, absolutePath, relPath, task, callbacks, isWriteProtected))
+					if (await this.handleAddFile(change, absolutePath, relPath, task, collect, isWriteProtected))
 						committed.push(relPath)
 				} else if (change.type === "delete") {
 					// Delete file
-					if (await this.handleDeleteFile(absolutePath, relPath, task, callbacks, isWriteProtected))
+					if (await this.handleDeleteFile(absolutePath, relPath, task, collect, isWriteProtected))
 						committed.push(relPath)
 				} else if (change.type === "update") {
 					// Update file
@@ -157,18 +161,33 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 						absolutePath,
 						relPath,
 						task,
-						callbacks,
+						collect,
 						isWriteProtected,
 						committed,
 					)
-					if (applied === false) return
+					if (applied === false) {
+						// The refusal already includes the list of committed paths.
+						pushToolResult(results.at(-1) ?? this.describeAppliedChanges(committed))
+						return
+					}
 					if (applied) committed.push(change.movePath ? relPath + " -> " + change.movePath : relPath)
 				}
 			}
 
+			if (results.length) {
+				if (results.every((item) => typeof item === "string")) pushToolResult(results.join("\n"))
+				else
+					pushToolResult(
+						results.flatMap((item) =>
+							typeof item === "string" ? [{ type: "text" as const, text: item }] : item,
+						),
+					)
+			}
 			task.consecutiveMistakeCount = 0
 		} catch (error) {
-			await handleError("apply patch", error as Error)
+			const prior = this.describeAppliedChanges(committed)
+			const failure = error instanceof Error ? error : new Error(String(error))
+			await handleError("apply patch", prior ? new Error(failure.message + prior, { cause: failure }) : failure)
 			await task.diffViewProvider.reset()
 		}
 	}

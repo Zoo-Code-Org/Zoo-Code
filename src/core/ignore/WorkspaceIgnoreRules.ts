@@ -169,16 +169,23 @@ export class WorkspaceIgnoreRules {
 			const knownDirectory = canonical ?? state.canonicalRoot
 			const lexicalMatch = containsNamedPath(root, lexical, knownDirectory)
 			const canonicalMatch = knownDirectory !== undefined && isResolvedPathInRoot(knownDirectory, target)
-			if (!lexicalMatch && !canonicalMatch) continue
+			const backingMatch =
+				knownDirectory !== undefined &&
+				knownDirectory !== root &&
+				containsNamedPath(knownDirectory, lexical, knownDirectory)
+			if (!lexicalMatch && !backingMatch && !canonicalMatch) continue
 
 			this.refreshRules(root, state, canonical)
 			if (canonical === undefined || canonical !== state.canonicalRoot || state.rules === undefined) return false
 			if (state.rules === null) continue
 
 			const lexicalRelative = lexicalMatch ? path.relative(root, lexical) : ""
+			// A task opened through a link can also be addressed by its backing
+			// directory. Check the spelling under that root before following a final link.
+			const backingRelative = backingMatch ? path.relative(canonical, lexical) : ""
 			const canonicalRelative = canonicalMatch ? path.relative(canonical, target) : ""
 			if (
-				[lexicalRelative, canonicalRelative].some(
+				[lexicalRelative, backingRelative, canonicalRelative].some(
 					(relative) => relative && state.rules?.ignores(relative.toPosix()),
 				)
 			) {
