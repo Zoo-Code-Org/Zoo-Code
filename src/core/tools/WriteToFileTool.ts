@@ -132,10 +132,12 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 			const currentDocument = vscode.workspace.textDocuments.find(
 				(doc) => doc.uri.scheme === "file" && arePathsEqual(doc.uri.fsPath, absolutePath),
 			)
-			if (currentDocument?.isDirty) {
-				if (isPreventFocusDisruptionEnabled || currentDocument.getText() !== originalContent) {
-					throw new Error("Document changed while awaiting approval")
-				}
+			if (
+				(isPreventFocusDisruptionEnabled && currentDocument?.isDirty) ||
+				(!isPreventFocusDisruptionEnabled &&
+					(currentDocument?.isDirty ? currentDocument.getText() : diskContent) !== originalContent)
+			) {
+				throw new Error("Document changed while awaiting approval")
 			}
 
 			task.diffViewProvider.editType = fileExists ? "modify" : "create"

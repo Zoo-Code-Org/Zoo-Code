@@ -475,6 +475,31 @@ describe("writeToFileTool", () => {
 			}
 		})
 
+		it.each(["discarded", "closed"])("rejects an editor baseline %s during approval", async (state) => {
+			// The path and dirty-text members are the ones read by this guard.
+			const document = {
+				uri: { scheme: "file", fsPath: absoluteFilePath },
+				isDirty: true,
+				getText: () => "unsaved edit",
+			}
+			const documents = vscode.workspace.textDocuments as vscode.TextDocument[]
+			documents.push(document as vscode.TextDocument)
+			mockAskApproval.mockImplementation(async () => {
+				if (state === "closed") documents.length = 0
+				else document.isDirty = false
+				return true
+			})
+
+			await executeWriteFileTool({}, { fileExists: true })
+
+			expect(mockHandleError).toHaveBeenCalledWith(
+				"writing file",
+				new Error("Document changed while awaiting approval"),
+			)
+			expect(mockCline.diffViewProvider.open).not.toHaveBeenCalled()
+			expect(mockCline.diffViewProvider.saveChanges).not.toHaveBeenCalled()
+		})
+
 		it.each([false, true])("rejects a document made dirty during approval (direct: %s)", async (direct) => {
 			mockCline.providerRef
 				.deref()

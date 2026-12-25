@@ -4,9 +4,9 @@
 \* Failure: a partial call or denial writes, a stale preview overwrites edits, or direct save writes past a dirty buffer.
 \* Invariants: NoEarlyWrite, NoStaleWrite and NoDirtyDirectWrite. The source version is an oracle.
 \* Expectation before the run: each fault config violates its named invariant; the safe config passes.
-\* Result: safe config passes (28 states); each fault config violates its named invariant.
+\* Result: safe config passes (36 states); each fault config violates its named invariant.
 \* Cost: four TLC runs under five seconds each; parametrized snapshot cases in writeToFileTool.spec.ts under two seconds.
-\* Review ratchet: 1 covered (#3019 stale approval finding), 0 added, 1 gap (no atomic sink check).
+\* Review ratchet: 1 covered (stale approval), 1 added (#3019 comment 5052208109 discard), 1 gap (no atomic sink check).
 \* Gap: VS Code does not supply an atomic compare-and-swap across a text document and disk.
 
 EXTENDS Naturals
@@ -45,6 +45,14 @@ Change == /\ phase \in {"preview", "approved"}
           /\ dirty' = TRUE
           /\ UNCHANGED <<phase, mode, approvedVersion, approved, wroteAt, wroteDirty>>
 
+\* Discarding an unsaved preview restores the disk baseline, even if the disk bytes have not changed.
+Discard == /\ phase \in {"preview", "approved"}
+           /\ version = 0
+           /\ dirty = TRUE
+           /\ version' = 1
+           /\ dirty' = FALSE
+           /\ UNCHANGED <<phase, mode, approvedVersion, approved, wroteAt, wroteDirty>>
+
 Commit == /\ phase = "approved"
           /\ IF (~GuardSnapshot \/ version = approvedVersion)
                   /\ (~BlockDirtyDirect \/ mode # "direct" \/ ~dirty)
@@ -62,7 +70,7 @@ EarlyWrite == /\ AllowEarlyWrite
               /\ wroteDirty' = dirty
               /\ UNCHANGED <<mode, version, approvedVersion, approved, dirty>>
 
-Next == Preview \/ Approve \/ Deny \/ Change \/ Commit \/ EarlyWrite
+Next == Preview \/ Approve \/ Deny \/ Change \/ Discard \/ Commit \/ EarlyWrite
 Spec == Init /\ [][Next]_vars
 
 TypeOK == /\ phase \in {"idle", "preview", "approved", "saved", "refused"}
