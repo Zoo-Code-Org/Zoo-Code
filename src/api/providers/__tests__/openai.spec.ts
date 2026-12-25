@@ -2193,6 +2193,43 @@ describe("OpenAiHandler - strict tool schemas", () => {
 		mockCreate.mockClear()
 	})
 
+	it("preserves provider cache measurements and leaves missing counters unavailable", () => {
+		const accountingHandler = new OpenAiHandler(
+			makeApiHandlerOptions({ openAiApiKey: "test", openAiModelId: "gpt-4" }),
+		)
+		const inclusive = accountingHandler["processUsageMetrics"]({
+			prompt_tokens: 100,
+			prompt_tokens_details: { cached_tokens: 60, cache_write_tokens: 10 },
+		})
+		expect(inclusive.inputAccounting).toEqual({
+			version: 1,
+			semantics: "inclusive",
+			input: 100,
+			reads: 60,
+			writes: 10,
+		})
+		const exclusive = accountingHandler["processUsageMetrics"]({
+			prompt_tokens: 30,
+			cache_read_input_tokens: 60,
+			cache_creation_input_tokens: 10,
+		})
+		expect(exclusive.inputAccounting).toEqual({
+			version: 1,
+			semantics: "unknown",
+			input: 30,
+			reads: 60,
+			writes: 10,
+		})
+		expect(accountingHandler["processUsageMetrics"]({ prompt_tokens: 100 }).inputAccounting).toBeUndefined()
+		expect(
+			accountingHandler["processUsageMetrics"]({
+				prompt_tokens: 0,
+				cache_read_input_tokens: 0,
+				cache_creation_input_tokens: 0,
+			}).inputAccounting,
+		).toEqual({ version: 1, semantics: "unknown", input: 0, reads: 0, writes: 0 })
+	})
+
 	it("sends strict: true with normalized schemas by default", async () => {
 		const handler = new OpenAiHandler(baseOptions())
 		const stream = handler.createMessage(systemPrompt, messages, { taskId: "test-task", tools })

@@ -1,3 +1,4 @@
+import { comparePerformance, renderPerformance } from "./performance.ts"
 import type { CodingRunOutcome } from "./coding-outcomes.ts"
 import type { CodingRunMetrics, CostPerSuccessfulTask, PARTIAL_DATA_POLICY } from "./coding-metrics.ts"
 import { costPerSuccessfulTask } from "./coding-metrics.ts"
@@ -40,6 +41,7 @@ export interface SideFixtureStats {
 
 export interface ComparisonReport {
 	reportVersion: 1
+	performance?: ReturnType<typeof comparePerformance>
 	runRecords: (CodingRunRecord & { side: "baseline" | "candidate" })[]
 	generatedAt: string
 	suiteId: string
@@ -102,6 +104,7 @@ export function buildComparisonReport(inputs: ComparisonInputs): ComparisonRepor
 		})
 	}
 	return {
+		performance: comparePerformance(baselineMetrics, candidateMetrics, compatibility.compatible),
 		reportVersion: 1,
 		runRecords: [
 			...inputs.baseline.runs.map((run) => ({ ...run, side: "baseline" as const })),
@@ -219,6 +222,13 @@ export function renderMarkdownReport(report: ComparisonReport): string {
 		`- Price table: identifier and date are recorded per run in the JSON report; cache reads and writes priced separately.`,
 	)
 	lines.push("")
+	lines.push(
+		renderPerformance(
+			report.runs.filter((run) => run.side === "baseline"),
+			report.runs.filter((run) => run.side === "candidate"),
+			report.compatibility.compatible,
+		),
+	)
 	lines.push("## Unavailable telemetry")
 	lines.push("")
 	lines.push(

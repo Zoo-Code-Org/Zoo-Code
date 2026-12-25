@@ -570,6 +570,98 @@ describe("Cline", () => {
 		})
 	})
 
+	describe("performance input accounting", () => {
+		it.each([
+			{ outputTokens: 0, background: false },
+			{ outputTokens: 1, background: false },
+			{ outputTokens: 0, background: true },
+			{ outputTokens: 1, background: true },
+		])(
+			"persists zero input with $outputTokens output (background=$background)",
+			async ({ outputTokens, background }) => {
+				const task = await createTaskWithManualRetries()
+				const inputAccounting = { version: 1, semantics: "inclusive", input: 0, reads: 0, writes: 0 } as const
+				vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
+				vi.spyOn(task, "attemptApiRequest")
+					.mockImplementationOnce(async function* () {
+						if (background) {
+							yield { type: "text", text: "response" }
+							task.didRejectTool = true
+							yield { type: "text", text: "buffered" }
+						}
+						yield { type: "usage", inputTokens: 0, outputTokens: 0, inputAccounting }
+						yield { type: "usage", inputTokens: 0, outputTokens }
+						if (!background) yield { type: "text", text: "response" }
+					})
+					.mockImplementation(() => {
+						throw new Error("stop after accounting")
+					})
+				await task.recursivelyMakeClineRequests([{ type: "text", text: "go" }])
+				await vi.waitFor(() => {
+					const request = task.clineMessages.find((message) => message.say === "api_req_started")
+					expect(JSON.parse(request?.text ?? "{}")).toMatchObject({ inputAccounting })
+				})
+			},
+		)
+	})
+
+	it("preserves cancellation metadata when late usage reports zero accounting", async () => {
+		const task = await createTaskWithManualRetries()
+		let aborted = false
+		vi.spyOn(task, "abort", "get").mockImplementation(() => aborted)
+		const inputAccounting = { version: 1, semantics: "inclusive", input: 0, reads: 0, writes: 0 } as const
+		vi.spyOn(task, "attemptApiRequest")
+			.mockImplementationOnce(async function* () {
+				yield { type: "text", text: "partial" }
+				yield { type: "usage", inputTokens: 0, outputTokens: 0 }
+				aborted = true
+				yield { type: "usage", inputTokens: 0, outputTokens: 0, inputAccounting }
+			})
+			.mockImplementation(() => {
+				throw new Error("stop")
+			})
+		await task.recursivelyMakeClineRequests([{ type: "text", text: "go" }])
+		await vi.waitFor(() =>
+			expect(
+				JSON.parse(task.clineMessages.find((message) => message.say === "api_req_started")?.text ?? "{}"),
+			).toMatchObject({ inputAccounting, cancelReason: "user_cancelled" }),
+		)
+	})
+
+	it("preserves a saved streaming failure when late zero usage omits its message", async () => {
+		const task = await createTaskWithManualRetries()
+		const inputAccounting = { version: 1, semantics: "inclusive", input: 0, reads: 0, writes: 0 } as const
+		vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
+		vi.spyOn(task, "attemptApiRequest")
+			.mockImplementationOnce(async function* () {
+				yield { type: "text", text: "partial" }
+				yield { type: "usage", inputTokens: 0, outputTokens: 0 }
+				const row = task.clineMessages.find((message) => message.say === "api_req_started")
+				if (!row) throw new Error("request row missing")
+				// Model the row saved by abortStream before a detached usage update.
+				row.text = JSON.stringify({
+					...JSON.parse(row.text ?? "{}"),
+					cancelReason: "streaming_failed",
+					streamingFailedMessage: "saved provider failure",
+				})
+				task.didRejectTool = true
+				yield { type: "usage", inputTokens: 0, outputTokens: 0, inputAccounting }
+			})
+			.mockImplementation(() => {
+				throw new Error("stop")
+			})
+		await task.recursivelyMakeClineRequests([{ type: "text", text: "go" }])
+		await vi.waitFor(() =>
+			expect(
+				JSON.parse(task.clineMessages.find((message) => message.say === "api_req_started")?.text ?? "{}"),
+			).toMatchObject({
+				inputAccounting,
+				cancelReason: "streaming_failed",
+				streamingFailedMessage: "saved provider failure",
+			}),
+		)
+	})
+
 	describe("cache-write TTL split in telemetry", () => {
 		it("bills a 1h cache write at the 1h rate when usage is captured after a cancelled stream", async () => {
 			// glm P1: the telemetry cost recompute inside captureUsageData must receive
@@ -3985,6 +4077,61 @@ describe("Cline", () => {
 				} finally {
 					await request.return(undefined)
 				}
+			},
+		)
+
+		it.each(["manual", "recovery", "automatic"] as const)(
+			"emits unique task-scoped starts from the %s condensation path",
+			async (trigger) => {
+				const { task } = await armRefreshRequest([])
+				vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+				vi.spyOn(task, "processQueuedMessages").mockImplementation(() => {})
+				vi.spyOn(task, "getTokenUsage").mockReturnValue({
+					totalCost: 0,
+					totalTokensIn: 0,
+					totalTokensOut: 0,
+					contextTokens: 1,
+				})
+				const listener = vi.fn<(taskId: string, attemptId: string, trigger: "manual" | "automatic") => void>()
+				task.on(RooCodeEventName.TaskCondensationStarted, listener)
+				for (let index = 0; index < 2; index++) {
+					const result = {
+						messages: task.apiConversationHistory,
+						summary: "summary",
+						cost: 0,
+						prevContextTokens: 1,
+					}
+					if (trigger === "manual") {
+						vi.mocked(summarizeConversation).mockImplementationOnce(async (options) => {
+							options.onCondensationStarted?.()
+							return result
+						})
+						await task.condenseContext()
+					} else {
+						vi.mocked(manageContext).mockImplementationOnce(async (options) => {
+							options.onCondensationStarted?.()
+							return result
+						})
+						if (trigger === "recovery")
+							await getTaskTestAccess(task).handleContextWindowExceededError(stubModelInfo)
+						else {
+							const request = task.attemptApiRequest()
+							try {
+								await request.next()
+							} finally {
+								await request.return(undefined)
+							}
+						}
+					}
+				}
+				expect(listener).toHaveBeenCalledTimes(2)
+				const ids = listener.mock.calls.map(([id, attempt, kind]) => {
+					expect(id).toBe(task.taskId)
+					expect(kind).toBe(trigger === "manual" ? "manual" : "automatic")
+					expect(attempt).toMatch(/^[0-9a-f-]{36}$/)
+					return attempt
+				})
+				expect(new Set(ids).size).toBe(2)
 			},
 		)
 

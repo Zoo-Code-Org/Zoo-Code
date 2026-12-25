@@ -66,6 +66,7 @@ export default defineConfig(({ mode }) => {
 		plugins,
 		resolve: {
 			tsconfigPaths: true,
+			...(process.env.VITE_EVAL_PROFILE === "1" ? { alias: { "react-dom/client": "react-dom/profiling" } } : {}),
 		},
 		build: {
 			outDir,

@@ -1,3 +1,4 @@
+import { inputTokenAccounting } from "../transform/input-token-accounting"
 import { Anthropic } from "@anthropic-ai/sdk"
 import { Stream as AnthropicStream } from "@anthropic-ai/sdk/streaming"
 import { CacheControlEphemeral } from "@anthropic-ai/sdk/resources"
@@ -308,6 +309,12 @@ export class AnthropicHandler extends BaseProvider implements SingleCompletionHa
 					yield {
 						type: "usage",
 						inputTokens: input_tokens,
+						inputAccounting: inputTokenAccounting(
+							"exclusive",
+							chunk.message.usage.input_tokens,
+							cache_read_input_tokens,
+							cache_creation_input_tokens,
+						),
 						outputTokens: output_tokens,
 						cacheWriteTokens: cache_creation_input_tokens || undefined,
 						cacheWrite1hTokens: startCacheWrite1hTokens || undefined,

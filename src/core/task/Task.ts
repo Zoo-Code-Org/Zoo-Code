@@ -2850,6 +2850,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			error,
 			condenseId,
 		} = await summarizeConversation({
+			onCondensationStarted: () =>
+				this.emit(RooCodeEventName.TaskCondensationStarted, this.taskId, crypto.randomUUID(), "manual"),
 			messages: this.apiConversationHistory,
 			apiHandler: this.api,
 			systemPrompt,
@@ -4208,6 +4210,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				let cacheWrite12hTokens = 0
 				let cacheReadTokens = 0
 				let inputTokens = 0
+				let inputAccounting: ClineApiReqInfo["inputAccounting"]
 				let outputTokens = 0
 				let totalCost: number | undefined
 
@@ -4258,12 +4261,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.clineMessages[lastApiReqIndex].text = JSON.stringify({
 						...existingData,
 						tokensIn: costResult.totalInputTokens,
+						inputAccounting,
 						tokensOut: costResult.totalOutputTokens,
 						cacheWrites: cacheWriteTokens,
 						cacheReads: cacheReadTokens,
 						cost: totalCost ?? costResult.totalCost,
-						cancelReason,
-						streamingFailedMessage,
+						cancelReason: cancelReason ?? existingData.cancelReason,
+						streamingFailedMessage: streamingFailedMessage ?? existingData.streamingFailedMessage,
 					} satisfies ClineApiReqInfo)
 				}
 
@@ -4379,6 +4383,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							}
 							case "usage":
 								inputTokens += chunk.inputTokens
+								inputAccounting = chunk.inputAccounting ?? inputAccounting
 								outputTokens += chunk.outputTokens
 								cacheWriteTokens += chunk.cacheWriteTokens ?? 0
 								cacheWrite1hTokens += chunk.cacheWrite1hTokens ?? 0
@@ -4661,6 +4666,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							_status: "completed" | "cancelled" = "completed",
 						) => {
 							if (
+								inputAccounting !== undefined ||
 								tokens.input > 0 ||
 								tokens.output > 0 ||
 								tokens.cacheWrite > 0 ||
@@ -4757,6 +4763,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 								if (chunk && chunk.type === "usage") {
 									usageFound = true
+									inputAccounting = chunk.inputAccounting ?? inputAccounting
 									bgInputTokens += chunk.inputTokens
 									bgOutputTokens += chunk.outputTokens
 									bgCacheWriteTokens += chunk.cacheWriteTokens ?? 0
@@ -4770,6 +4777,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							// Only stream consumption controls history readiness. Usage reporting stays independent.
 							const reportUsage = async () => {
 								if (
+									inputAccounting === undefined &&
 									!usageFound &&
 									bgInputTokens <= 0 &&
 									bgOutputTokens <= 0 &&
@@ -5741,6 +5749,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 			// Force aggressive truncation by keeping only 75% of the conversation history
 			const truncateResult = await manageContext({
+				onCondensationStarted: () =>
+					this.emit(RooCodeEventName.TaskCondensationStarted, this.taskId, crypto.randomUUID(), "automatic"),
 				messages: this.apiConversationHistory,
 				totalTokens: contextTokens || 0,
 				maxTokens,
@@ -6018,6 +6028,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				if (this.abort || this.abandoned) return
 
 				const truncateResult = await manageContext({
+					onCondensationStarted: () =>
+						this.emit(
+							RooCodeEventName.TaskCondensationStarted,
+							this.taskId,
+							crypto.randomUUID(),
+							"automatic",
+						),
 					messages: this.apiConversationHistory,
 					totalTokens: contextTokens,
 					maxTokens,

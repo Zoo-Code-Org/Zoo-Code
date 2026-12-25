@@ -1,4 +1,5 @@
 import fs from "fs/promises"
+import { safeWriteJson } from "./safeJson"
 import path from "path"
 import * as vscode from "vscode"
 import { providerIdentifiers, RooCodeEventName, type ClineMessage, type RooCodeTestAPI } from "@roo-code/types"
@@ -99,14 +100,83 @@ async function runScene(runDirectory: string, aimockUrl: string): Promise<void> 
 		}
 	}
 	const stage = async (name: string, action: () => Promise<void>) => {
-		await action()
-		await fs.writeFile(path.join(runDirectory, `${name}.ready`), JSON.stringify({ largeTaskId, smallTaskId }))
-		await poll(() => exists(`${name}.continue`), `${name} measurement`)
+		const performanceMode = process.env.ZOO_PERFORMANCE_REPLAY === "1"
+		if (performanceMode) await poll(() => exists(`${name}.start`), `${name} start`)
+		const start = process.cpuUsage()
+		let peakRssBytes = process.memoryUsage.rss()
+		let samples = 1
+		const sampler =
+			performanceMode && process.env.ZOO_PERFORMANCE_SAMPLING !== "0"
+				? setInterval(() => {
+						peakRssBytes = Math.max(peakRssBytes, process.memoryUsage.rss())
+						samples++
+					}, 50)
+				: undefined
+		try {
+			await action()
+			await safeWriteJson(path.join(runDirectory, `${name}.ready`), { largeTaskId, smallTaskId })
+			await poll(() => exists(`${name}.continue`), `${name} measurement`)
+			if (performanceMode) {
+				const cpu = process.cpuUsage(start)
+				await safeWriteJson(path.join(runDirectory, `${name}.host.json`), {
+					scope: "extension-host-process",
+					pid: process.pid,
+					cpuUserMs: cpu.user / 1000,
+					cpuSystemMs: cpu.system / 1000,
+					peakRssBytes: Math.max(peakRssBytes, process.memoryUsage.rss()),
+					samples,
+					sampleIntervalMs: 50,
+				})
+			}
+		} finally {
+			clearInterval(sampler)
+		}
 	}
 	if (api.getCurrentTaskStack().length) throw new Error("Measurement must begin without an active task")
 	await stage("empty", async () => {})
 	await stage("loaded", () => resume(largeTaskId))
+	if (process.env.ZOO_PERFORMANCE_REPLAY === "1")
+		await stage("condensed", async () => {
+			let condensed = false
+			const listener = (event: { taskId: string; message: ClineMessage }) => {
+				if (
+					event.taskId === largeTaskId &&
+					event.message.say === "condense_context" &&
+					event.message.partial !== true
+				) {
+					const result = event.message.contextCondense
+					condensed = !!result && result.summary.length > 0 && result.summary.length < 4000
+				}
+			}
+			api.on(RooCodeEventName.Message, listener)
+			try {
+				await fs.writeFile(path.join(runDirectory, "condense.armed"), "ready")
+				await poll(async () => {
+					if (!condensed) return false
+					const history = JSON.parse(
+						await fs.readFile(
+							path.join(storage, "tasks", largeTaskId, "api_conversation_history.json"),
+							"utf8",
+						),
+					) as { isSummary?: boolean; condenseParent?: string }[]
+					return (
+						history.some((message) => message.isSummary) &&
+						history.some((message) => !!message.condenseParent)
+					)
+				}, "successful context contraction")
+			} finally {
+				api.off(RooCodeEventName.Message, listener)
+			}
+		})
 	await stage("switched", () => resume(smallTaskId))
+	if (process.env.ZOO_PERFORMANCE_REPLAY === "1")
+		await stage("streamed", async () => {
+			const taskId = await api.startNewTask({
+				text: "PERFORMANCE_STREAM",
+				configuration: { mode: "ask", autoApprovalEnabled: true },
+			})
+			await poll(() => api.hasTaskUiMessageText(taskId, "PERF_STREAM_COMPLETED"), "stream completion")
+		})
 	await fs.writeFile(path.join(runDirectory, "done"), "done")
 	await poll(() => exists("close"), "benchmark shutdown")
 }

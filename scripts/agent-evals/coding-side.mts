@@ -12,6 +12,7 @@
 // product of the approved commit. Dirty files, untracked files, ignored
 // dependencies, stale build output, and symlinks in the caller's tree can
 // never reach it.
+import { buildPerformanceCollector } from "./performance-host-build.ts"
 import { execFile } from "node:child_process"
 import fs from "node:fs/promises"
 import os from "node:os"
@@ -292,6 +293,9 @@ await executeSideGeneration({
 				runRepetition: async ({ fixtureName, repIndex }) => {
 					console.log(`coding-evals: running ${fixtureName} repetition ${repIndex}`)
 					const artifactsDir = path.join(out, "artifacts", `${fixtureName}-rep${repIndex}`)
+					const performanceCollector = await buildPerformanceCollector(
+						path.join(artifactsDir, "performance-host.cjs"),
+					)
 					await fs.mkdir(artifactsDir, { recursive: true })
 					return runCodingFixtureOnce({
 						fixtureName,
@@ -301,6 +305,7 @@ await executeSideGeneration({
 							root: evaluatedWorktree,
 							artifactsDir,
 							downloadVSCode,
+							performanceCollector,
 						}),
 						gradingRuntime,
 						scratchDir: artifactsDir,
