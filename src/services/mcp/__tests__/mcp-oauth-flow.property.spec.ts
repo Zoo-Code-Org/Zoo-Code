@@ -313,7 +313,7 @@ function startFlow(hub: FlowHub, tool = false): FlowHandle {
 		client: { request: vi.fn(), close: vi.fn().mockResolvedValue(undefined) },
 		transport: { close: vi.fn().mockResolvedValue(undefined) },
 	}
-	const authProvider = { close: vi.fn().mockResolvedValue(undefined) }
+	const authProvider = { hasMetadata: true, close: vi.fn().mockResolvedValue(undefined) }
 	hub.connections = [connection]
 	const cancellationToken = {
 		isCancellationRequested: false,
@@ -453,6 +453,7 @@ describe("MCP OAuth flow property tests", () => {
 		const storage = createTestSecretStorage(phase === "backoff" ? saved : undefined)
 		hub["secretStorage"] = storage
 		const auth = {
+			hasMetadata: true,
 			openBrowser: vi.fn().mockResolvedValue(undefined),
 			waitForAuthCode: vi.fn().mockResolvedValue("code"),
 			exchangeCodeForTokens: vi.fn().mockResolvedValue(undefined),

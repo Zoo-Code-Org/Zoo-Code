@@ -900,8 +900,25 @@ export class McpHub {
 				}
 
 				transport = new StreamableHTTPClientTransport(new URL(configInjected.url), {
+					// The provider returns saved tokens even when metadata is temporarily unavailable.
+					// Its discoveryState blocks the SDK from starting a second discovery path.
 					authProvider,
-					requestInit: { headers: configInjected.headers },
+					fetch: (input, init) => {
+						const requestUrl = new URL(input instanceof Request ? input.url : String(input))
+						const headers = new Headers(input instanceof Request ? input.headers : undefined)
+						new Headers(init?.headers).forEach((value, key) => headers.set(key, value))
+						if (requestUrl.origin === new URL(configInjected.url).origin) {
+							new Headers(configInjected.headers).forEach((value, key) => {
+								if (
+									headers.has(key) &&
+									["accept", "content-type", "mcp-protocol-version", "mcp-session-id"].includes(key)
+								)
+									return
+								headers.set(key, value)
+							})
+						}
+						return fetch(input, { ...init, headers })
+					},
 				})
 
 				// Set up Streamable HTTP specific error handling
@@ -1277,6 +1294,11 @@ export class McpHub {
 			await delay(Math.min(OAUTH_TOKEN_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1), OAUTH_TOKEN_RETRY_MAX_DELAY_MS))
 			const connected = await this.reconnectOAuthConnection(connection, config, flow)
 			flow.finish(connected ? "connected" : "failed")
+			return
+		}
+		if (!authProvider.hasMetadata) {
+			await authProvider.close()
+			await this._failOAuthFlow(connection, flow, new Error("OAuth authorization server metadata is unavailable"))
 			return
 		}
 		await vscode.window.withProgress(

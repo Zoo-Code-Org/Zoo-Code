@@ -1,7 +1,15 @@
 import * as http from "http"
 
 import * as vscode from "vscode"
-import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
+import {
+	UnauthorizedError,
+	type OAuthClientProvider,
+	type OAuthDiscoveryState,
+} from "@modelcontextprotocol/sdk/client/auth.js"
+import type {
+	AuthorizationServerMetadata,
+	OAuthProtectedResourceMetadata,
+} from "@modelcontextprotocol/sdk/shared/auth.js"
 import type {
 	OAuthClientInformation,
 	OAuthClientInformationFull,
@@ -98,6 +106,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 	 * The next waitForAuthCode() call reports it once instead of starting another listener.
 	 */
 	private _unreportedAuthCodeFailure: Promise<string> | null = null
+	private _resourceMetadata?: OAuthProtectedResourceMetadata
 	/** Stops a detached listener. A replacement listener waits for it because it may reuse the port. */
 	private _listenerCleanup: Promise<void> | null = null
 
@@ -141,6 +150,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 	): Promise<McpOAuthClientProvider> {
 		let authServerMeta: Record<string, any> | null = null
 		let resourceIndicator: string | null = null
+		let resourceMetadata: OAuthProtectedResourceMetadata | undefined
 
 		if (!options?.skipDiscovery) {
 			// Fetch auth server metadata once.  Reused for:
@@ -149,6 +159,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			//  - RFC 8707 resource indicator (injected into authorization URL)
 			const discovery = await fetchOAuthAuthServerMetadata(serverUrl)
 			authServerMeta = discovery?.authServerMeta ?? null
+			resourceMetadata = discovery?.resourceMetadata
 			resourceIndicator = resolveResourceIndicator(options?.resource, discovery?.resourceIndicator)
 
 			// Cache the result so subsequent connections can skip the probe.
@@ -206,6 +217,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			options?.redirectUri,
 			options?.clientId,
 		)
+		provider._resourceMetadata = resourceMetadata
 		if (storedResourceIndicator) {
 			provider._effectiveResourceIndicator = storedResourceIndicator
 		}
@@ -233,6 +245,18 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 	/** Whether this provider was created with OAuth metadata (discovery succeeded). */
 	get hasMetadata(): boolean {
 		return this._authServerMeta !== null
+	}
+
+	/** Give the SDK the same issuer and metadata that passed local validation. */
+	discoveryState(): OAuthDiscoveryState {
+		// Keep the SDK from starting another discovery or registration path.
+		if (!this._authServerMeta) throw new UnauthorizedError("OAuth authorization server metadata is unavailable")
+		return {
+			authorizationServerUrl: this._authServerMeta.issuer,
+			// Discovery validates the issuer; each endpoint is checked before use.
+			authorizationServerMetadata: this._authServerMeta as AuthorizationServerMetadata,
+			resourceMetadata: this._resourceMetadata,
+		}
 	}
 
 	get redirectUrl(): string {
@@ -337,13 +361,13 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 	 * upstream issue links).
 	 */
 	async registerClientIfNeeded(): Promise<void> {
-		if (this._clientInfo) return // already registered
+		if (this._clientInfo || !this._authServerMeta) return
 
 		// Check if we have a cached client_id from previous registration
 		const cachedData = await this._secretStorage.getOAuthData(this._serverUrl, this._configuredClientId)
 		// Reuse the cached registration only for the issuer that created it. Otherwise
 		// the stored client_secret would go to an authorization server the MCP server chose.
-		if (cachedData?.client_info && cachedData.issuer === this._authServerMeta?.issuer) {
+		if (cachedData?.client_info && cachedData.issuer === this._authServerMeta.issuer) {
 			// The SDK can start an authorization for a cached client without going
 			// through DCR, so start the listener here too. redirectUrl then carries
 			// the active port instead of 0, and redirectToAuthorization() keeps the
@@ -360,7 +384,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 			return
 		}
 
-		if (!this._authServerMeta?.registration_endpoint) return // DCR not supported
+		if (!this._authServerMeta.registration_endpoint) return // DCR not supported
 
 		assertSafeTokenEndpoint(this._authServerMeta.registration_endpoint as string)
 
@@ -520,30 +544,15 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 				authorizationUrl.searchParams.set("resource", this._effectiveResourceIndicator)
 			}
 		}
-		let correctedUrl = authorizationUrl
-		if (this._authServerMeta?.authorization_endpoint) {
-			try {
-				const fixed = new URL(this._authServerMeta.authorization_endpoint as string)
-				// Validate the authorization_endpoint origin matches the issuer to prevent
-				// a compromised metadata document from redirecting users to a phishing page.
-				const expectedOrigin = this._authServerMeta.issuer
-					? new URL(this._authServerMeta.issuer as string).origin
-					: new URL(this._serverUrl).origin
-				if (fixed.origin !== expectedOrigin) {
-					// Fall through and use the SDK-supplied URL unchanged
-					throw new Error(
-						`authorization_endpoint origin mismatch: expected ${expectedOrigin}, got ${fixed.origin}`,
-					)
-				}
-				// Copy all query params generated by the SDK
-				authorizationUrl.searchParams.forEach((value, key) => {
-					fixed.searchParams.set(key, value)
-				})
-				correctedUrl = fixed
-			} catch {
-				// Fall through and use the original URL if correction fails
-			}
+		if (!this._authServerMeta?.authorization_endpoint) {
+			throw new Error("OAuth authorization endpoint is unavailable")
 		}
+		const correctedUrl = new URL(this._authServerMeta.authorization_endpoint as string)
+		if (!isSafeOAuthUrl(correctedUrl)) throw new Error("OAuth authorization endpoint is unsafe")
+		// Keep the SDK-generated state and PKCE parameters.
+		authorizationUrl.searchParams.forEach((value, key) => {
+			correctedUrl.searchParams.set(key, value)
+		})
 
 		if (this._scopeConfigured) {
 			if (this._scopes.length > 0) {
@@ -569,6 +578,9 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 		const url = this._pendingAuthorizationUrl
 		if (!url) {
 			throw new Error("No pending authorization URL — redirectToAuthorization() was not called")
+		}
+		if (!this._authServerMeta) {
+			throw new Error("OAuth authorization server metadata is unavailable")
 		}
 		// The server controls the metadata, so open only a web address.
 		if (url.protocol !== "https:" && url.protocol !== "http:") {
