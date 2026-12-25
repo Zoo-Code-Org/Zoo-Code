@@ -26,8 +26,8 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const [panelExpanded, setPanelExpanded] = useState(false)
 	const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
 	const [finalContentByPath, setFinalContentByPath] = useState<Record<string, string | null>>({})
-	const revision = useRef(Symbol())
-	const pendingPathsRef = useRef(new Map<string, symbol>())
+	// Match each disk response to the exact expansion that requested it.
+	const pendingPathsRef = useRef(new Map<string, string>())
 	// The extension omits `originalContent` from the messages it posts; it is requested when a row is expanded.
 	const [originalContentByKey, setOriginalContentByKey] = useState<Record<string, string | null>>({})
 	// In-flight requests, keyed by task and message. Deliberately not reset with the caches below: a request cannot
@@ -39,6 +39,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const expandedTaskIdRef = useRef(taskId)
 
 	useEffect(() => {
+		pendingPathsRef.current.clear()
 		setExpandedPaths(new Set())
 		setFinalContentByPath({})
 	}, [taskId])
@@ -62,32 +63,54 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		return map
 	}, [fileChanges])
 
-	// Only invalidate a loaded preview for a file whose recorded edits changed.
-	const previousFiles = useRef(byPath)
+	// Keep a loaded preview across unrelated chat messages. Read again when the
+	// file changes, the task changes, or the user opens the row again.
+	const previousFiles = useRef(new Map<string, FileChangeEntry[]>())
 	useEffect(() => {
-		revision.current = Symbol()
 		const previous = previousFiles.current
-		previousFiles.current = byPath
-		setFinalContentByPath((cached) => {
-			const next = { ...cached }
-			for (const [path, old] of previous) {
+		const active = new Map<string, FileChangeEntry[]>()
+		const unchanged = new Set<string>()
+		if (expandedTaskIdRef.current === taskId) {
+			for (const path of expandedPaths) {
 				const entries = byPath.get(path)
-				if (
-					!entries ||
-					entries.length !== old.length ||
-					entries.some(
-						(entry, i) =>
-							originalKey(entry) !== originalKey(old[i]) ||
-							entry.diff !== old[i].diff ||
-							entry.originalContent !== old[i].originalContent,
-					)
-				) {
-					delete next[path.startsWith("./") ? path.slice(2) : path]
-				}
+				if (!entries?.[0]?.hasOriginalContent) continue
+				const key = path.startsWith("./") ? path.slice(2) : path
+				active.set(key, entries)
 			}
-			return next
-		})
-	}, [byPath, taskId])
+		}
+		previousFiles.current = active
+		const discarded: string[] = []
+		for (const [key, old] of previous) {
+			const entries = active.get(key)
+			if (
+				entries &&
+				old.length === entries.length &&
+				entries.every(
+					(entry, i) =>
+						originalKey(entry) === originalKey(old[i]) &&
+						entry.diff === old[i].diff &&
+						entry.originalContent === old[i].originalContent,
+				)
+			) {
+				unchanged.add(key)
+				continue
+			}
+			pendingPathsRef.current.delete(key)
+			discarded.push(key)
+		}
+		if (discarded.length)
+			setFinalContentByPath((cached) => {
+				const next = { ...cached }
+				for (const key of discarded) delete next[key]
+				return next
+			})
+		for (const key of active.keys()) {
+			if (unchanged.has(key)) continue
+			const requestId = crypto.randomUUID()
+			pendingPathsRef.current.set(key, requestId)
+			vscode.postMessage({ type: "readFileContent", text: key, requestId })
+		}
+	}, [byPath, expandedPaths, taskId])
 
 	// Aggregate total lines added/removed across all files for the panel header
 	const totalStats = useMemo(() => {
@@ -103,16 +126,6 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const togglePath = useCallback(
 		(path: string) => {
 			expandedTaskIdRef.current = taskId
-			const lookupPath = path.startsWith("./") ? path.slice(2) : path
-			if (
-				!expandedPaths.has(path) &&
-				byPath.get(path)?.[0]?.hasOriginalContent &&
-				finalContentByPath[lookupPath] == null &&
-				!pendingPathsRef.current.has(lookupPath)
-			) {
-				pendingPathsRef.current.set(lookupPath, revision.current)
-				vscode.postMessage({ type: "readFileContent", text: lookupPath })
-			}
 			setExpandedPaths((prev) => {
 				const next = new Set(prev)
 				if (next.has(path)) next.delete(path)
@@ -120,7 +133,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				return next
 			})
 		},
-		[byPath, expandedPaths, finalContentByPath, taskId],
+		[taskId],
 	)
 
 	// Request an omitted original for an expanded row.
@@ -154,22 +167,8 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			const message: ExtensionMessage = event.data
 			if (message.type === "fileContent" && message.fileContent?.path != null) {
 				const fc = message.fileContent
-				const requested = pendingPathsRef.current.get(fc.path)
+				if (!message.requestId || pendingPathsRef.current.get(fc.path) !== message.requestId) return
 				pendingPathsRef.current.delete(fc.path)
-				if (!requested) return
-				if (requested !== revision.current) {
-					// The wire reply has only a path. Drain the old read before starting its replacement.
-					const current = [...expandedPaths].some(
-						(path) =>
-							(path.startsWith("./") ? path.slice(2) : path) === fc.path &&
-							byPath.get(path)?.[0]?.hasOriginalContent,
-					)
-					if (expandedTaskIdRef.current === taskId && current) {
-						pendingPathsRef.current.set(fc.path, revision.current)
-						vscode.postMessage({ type: "readFileContent", text: fc.path })
-					}
-					return
-				}
 				setFinalContentByPath((prev) => ({ ...prev, [fc.path]: fc.content ?? null }))
 			} else if (message.type === "originalContent" && message.originalContentInfo) {
 				const { taskId: responseTaskId, content, ...id } = message.originalContentInfo
@@ -182,7 +181,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		}
 		window.addEventListener("message", handler)
 		return () => window.removeEventListener("message", handler)
-	}, [taskId, byPath, expandedPaths])
+	}, [taskId])
 
 	if (fileChanges.length === 0) return null
 
@@ -232,8 +231,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 							entries[0].originalContent ?? originalContentByKey[originalKey(entries[0])] ?? undefined
 						const lookupPath = path.startsWith("./") ? path.slice(2) : path
 						const finalContent = finalContentByPath[lookupPath]
-						const hasMergedDiff =
-							originalContent !== undefined && finalContent != null && finalContent !== ""
+						const hasMergedDiff = originalContent !== undefined && finalContent != null
 						const displayDiff = hasMergedDiff
 							? createTwoFilesPatch(path, path, originalContent, finalContent)
 							: entries.map((e) => e.diff).join("\n\n")

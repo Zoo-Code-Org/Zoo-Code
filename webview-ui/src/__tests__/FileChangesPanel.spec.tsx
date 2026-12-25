@@ -1,4 +1,5 @@
 import React from "react"
+import { createTwoFilesPatch } from "diff"
 import { act } from "@testing-library/react"
 import { fireEvent, render, screen } from "@/utils/test-utils"
 import type { ClineMessage } from "@roo-code/types"
@@ -225,6 +226,13 @@ describe("FileChangesPanel", () => {
 		}
 
 		function respond(message: Record<string, unknown>) {
+			if (message.type === "fileContent" && !Object.hasOwn(message, "requestId")) {
+				const reply = message.fileContent as { path: string }
+				const request = requestsOfType("readFileContent")
+					.filter((request) => request.text === reply.path)
+					.at(-1)
+				message = { ...message, requestId: request?.requestId }
+			}
 			act(() => {
 				window.dispatchEvent(new MessageEvent("message", { data: message }))
 			})
@@ -241,7 +249,9 @@ describe("FileChangesPanel", () => {
 
 			fireEvent.click(screen.getByTestId("accordian-toggle"))
 
-			expect(requestsOfType("readFileContent")).toEqual([{ type: "readFileContent", text: "src/foo.ts" }])
+			expect(requestsOfType("readFileContent")).toEqual([
+				{ type: "readFileContent", text: "src/foo.ts", requestId: expect.any(String) },
+			])
 			expect(requestsOfType("readOriginalContent")).toEqual([
 				{ type: "readOriginalContent", messageTs: TS, messageId: undefined, taskId: undefined },
 			])
@@ -361,8 +371,13 @@ describe("FileChangesPanel", () => {
 			fireEvent.click(screen.getByTestId("accordian-toggle"))
 
 			expect(requestsOfType("readOriginalContent").filter((m) => m.taskId === "task-A")).toHaveLength(1)
-
-			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "new line\n" } })
+			const reads = requestsOfType("readFileContent")
+			expect(reads).toHaveLength(2)
+			respond({
+				type: "fileContent",
+				requestId: reads[0].requestId,
+				fileContent: { path: "src/foo.ts", content: "old response\n" },
+			})
 			respond({
 				type: "originalContent",
 				originalContentInfo: { ts: TS, taskId: "task-A", content: "old line\n" },
@@ -430,29 +445,77 @@ describe("FileChangesPanel", () => {
 			expect(requestsOfType("readFileContent")).toHaveLength(1)
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-old line")
 			expect(requestsOfType("readOriginalContent")).toHaveLength(1)
-			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-old line")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+new line")
 		})
 
-		it.each(["task-A", "task-B"])("replaces a stale read for an expanded path in %s", (nextTask) => {
-			const messages = [createEditWithOriginal({ originalContent: "original row\n" })]
-			const { rerender } = renderPanel(messages, "task-A")
+		it.each(["task-A", "task-B"])("starts a new read in %s even if an old request has no reply", (nextTask) => {
+			const first = createEditWithOriginal({ originalContent: "original row\n" })
+			const { rerender } = renderPanel([first], "task-A")
 			expandRow()
+			const old = requestsOfType("readFileContent")[0].requestId
+			const changed = createEditWithOriginal({
+				originalContent: "original row\n",
+				diff: "changed recorded patch",
+			})
 			rerender(
 				<TranslationProvider>
-					<FileChangesPanel clineMessages={[...messages]} taskId={nextTask} />
+					<FileChangesPanel clineMessages={[changed]} taskId={nextTask} />
 				</TranslationProvider>,
 			)
 			if (nextTask !== "task-A") fireEvent.click(screen.getByTestId("accordian-toggle"))
-			expect(requestsOfType("readFileContent")).toHaveLength(1)
-			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "stale row\n" } })
-			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
 			expect(requestsOfType("readFileContent")).toHaveLength(2)
-			fireEvent.click(screen.getByTestId("accordian-toggle"))
-			fireEvent.click(screen.getByTestId("accordian-toggle"))
-			expect(requestsOfType("readFileContent")).toHaveLength(2)
-			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "fresh row\n" } })
+			const current = requestsOfType("readFileContent")[1].requestId
+			expect(current).not.toBe(old)
+			respond({
+				type: "fileContent",
+				requestId: old,
+				fileContent: { path: "src/foo.ts", content: "stale row\n" },
+			})
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("changed recorded patch")
+			respond({
+				type: "fileContent",
+				requestId: current,
+				fileContent: { path: "src/foo.ts", content: "fresh row\n" },
+			})
+			respond({
+				type: "fileContent",
+				requestId: old,
+				fileContent: { path: "src/foo.ts", content: "stale row\n" },
+			})
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+fresh row")
-			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("stale row")
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+		})
+		it("refreshes only a changed file and reads it again after reopening", () => {
+			const originalContent = "original row\n"
+			const message = createEditWithOriginal({ originalContent })
+			const { rerender } = renderPanel([message], "task-A")
+			expandRow()
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "loaded row\n" } })
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+loaded row")
+			const edit = createEditWithOriginal({ originalContent, diff: "changed recorded patch" })
+			rerender(
+				<TranslationProvider>
+					<FileChangesPanel clineMessages={[edit]} taskId="task-A" />
+				</TranslationProvider>,
+			)
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("changed recorded patch")
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "latest row\n" } })
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+latest row")
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			expect(requestsOfType("readFileContent")).toHaveLength(3)
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "reopened row\n" } })
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+reopened row")
+		})
+		it("shows the full deletion for a successful empty file read", () => {
+			renderPanel([createEditWithOriginal({ originalContent: "deleted row\n" })], "task-A")
+			expandRow()
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "" } })
+			expect(screen.getByTestId("accordian-code").textContent).toBe(
+				createTwoFilesPatch("src/foo.ts", "src/foo.ts", "deleted row\n", ""),
+			)
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
 		})
 		it.each([null, undefined])("falls back to the recorded diff for unavailable content %s", (content) => {
 			renderPanel([createEditWithOriginal({ originalContent: "original row\n" })], "task-A")

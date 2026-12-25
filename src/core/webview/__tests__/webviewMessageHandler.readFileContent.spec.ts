@@ -102,6 +102,7 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 	it("allows reading a file within the workspace using a relative path", async () => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",
+			requestId: "preview-1",
 			text: "src/index.ts",
 		})
 
@@ -109,6 +110,7 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(
 			expect.objectContaining({
 				type: "fileContent",
+				requestId: "preview-1",
 				fileContent: expect.objectContaining({
 					path: "src/index.ts",
 					content: "file content here",
