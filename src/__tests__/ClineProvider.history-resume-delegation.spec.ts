@@ -164,7 +164,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 		const provider = makeProviderStub({
 			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentHistoryItem }),
-			getCurrentTask: vi.fn(() => ({ taskId: "child-1" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "child-1" }),
 			removeClineFromStack,
 			taskHistoryStore,
 			log: vi.fn(),
@@ -215,7 +215,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 		const provider = makeProviderStub({
 			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentHistoryItem }),
-			getCurrentTask: vi.fn(() => ({ taskId: "child-1" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "child-1" }),
 			removeClineFromStack: vi.fn(),
 			createTaskWithHistoryItem,
 			taskHistoryStore,
@@ -278,7 +278,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 			getTaskWithId,
 			emit: providerEmit,
-			getCurrentTask: vi.fn(() => ({ taskId: "child-1" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "child-1" }),
 			removeClineFromStack,
 			createTaskWithHistoryItem,
 			taskHistoryStore,
@@ -363,7 +363,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			contextProxy: { globalStorageUri: { fsPath: "/storage" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: vi.fn(),
-			getCurrentTask: vi.fn(() => ({ taskId: "c1" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "c1" }),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem: vi.fn().mockResolvedValue({
 				taskId: "p1",
@@ -454,7 +454,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			contextProxy: { globalStorageUri: { fsPath: "/storage" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: vi.fn(),
-			getCurrentTask: vi.fn(() => ({ taskId: "child-merge" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "child-merge" }),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem: vi.fn().mockResolvedValue({
 				overwriteClineMessages,
@@ -524,7 +524,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 		const provider = makeProviderStub({
 			contextProxy: { globalStorageUri: { fsPath: "/storage" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
-			getCurrentTask: vi.fn(() => ({ taskId: "child-read-failure" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "child-read-failure" }),
 			taskHistoryStore,
 			log,
 		})
@@ -564,7 +564,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 		const provider = makeProviderStub({
 			contextProxy: { globalStorageUri: { fsPath: "/storage" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
-			getCurrentTask: vi.fn(() => ({ taskId: "child-api-read-failure" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "child-api-read-failure" }),
 			taskHistoryStore,
 			log,
 		})
@@ -601,7 +601,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			contextProxy: { globalStorageUri: { fsPath: "/storage" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: vi.fn(),
-			getCurrentTask: vi.fn(() => ({ taskId: "c-tool" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "c-tool" }),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem: vi.fn().mockResolvedValue({
 				taskId: "p-tool",
@@ -696,7 +696,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			contextProxy: { globalStorageUri: { fsPath: "/storage" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: vi.fn(),
-			getCurrentTask: vi.fn(() => ({ taskId: "c-no-tool" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "c-no-tool" }),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem: vi.fn().mockResolvedValue({
 				taskId: "p-no-tool",
@@ -937,16 +937,20 @@ describe("History resume delegation - parent metadata transitions", () => {
 		}
 		const taskHistoryStore = makeTaskHistoryStoreStub({ id: "child-resume-failure", status: "active" }, parentItem)
 		let scheduled: Promise<void> | undefined
+		let currentTask: typeof parentInstance | undefined = { ...parentInstance, taskId: "child-resume-failure" }
 		const provider = makeProviderStub({
 			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: emitSpy,
 			log,
-			getCurrentTask: vi
-				.fn(() => parentInstance)
-				.mockReturnValueOnce({ ...parentInstance, taskId: "child-resume-failure" }),
-			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
-			createTaskWithHistoryItem: vi.fn().mockResolvedValue(parentInstance),
+			getCurrentTask: vi.fn(() => currentTask),
+			removeClineFromStack: vi.fn(async () => {
+				currentTask = undefined
+			}),
+			createTaskWithHistoryItem: vi.fn(async () => {
+				currentTask = parentInstance
+				return parentInstance
+			}),
 			taskScheduler: {
 				schedule: vi.fn((_task, run) => {
 					scheduled = run()
@@ -1006,15 +1010,19 @@ describe("History resume delegation - parent metadata transitions", () => {
 			parentItem,
 		)
 		const emit = vi.fn()
+		let currentTask: typeof parentInstance | undefined = { ...parentInstance, taskId: "child-scheduler-rejection" }
 		const provider = makeProviderStub({
 			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit,
-			getCurrentTask: vi
-				.fn(() => parentInstance)
-				.mockReturnValueOnce({ ...parentInstance, taskId: "child-scheduler-rejection" }),
-			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
-			createTaskWithHistoryItem: vi.fn().mockResolvedValue(parentInstance),
+			getCurrentTask: vi.fn(() => currentTask),
+			removeClineFromStack: vi.fn(async () => {
+				currentTask = undefined
+			}),
+			createTaskWithHistoryItem: vi.fn(async () => {
+				currentTask = parentInstance
+				return parentInstance
+			}),
 			taskScheduler: {
 				schedule: vi.fn().mockRejectedValue(scheduleError),
 			},
@@ -1075,7 +1083,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: emitSpy,
-			getCurrentTask: vi.fn(() => ({ taskId: "c4" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "c4" }),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem: vi.fn().mockResolvedValue({
 				resumeAfterDelegation: vi.fn().mockResolvedValue(undefined),
@@ -1127,7 +1135,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: vi.fn(),
-			getCurrentTask: vi.fn(() => ({ taskId: "different-open-task" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "different-open-task" }),
 			removeClineFromStack,
 			createTaskWithHistoryItem,
 			taskHistoryStore,
@@ -1474,7 +1482,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: vi.fn(),
-			getCurrentTask: vi.fn(() => ({ taskId: "child-rpd04" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "child-rpd04" }),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem,
 			taskHistoryStore,
@@ -1521,7 +1529,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: vi.fn(),
 			log: vi.fn(),
-			getCurrentTask: vi.fn(() => ({ taskId: "child-rpd05" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "child-rpd05" }),
 			removeClineFromStack,
 			createTaskWithHistoryItem,
 			taskHistoryStore,
@@ -1561,7 +1569,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: vi.fn(),
-			getCurrentTask: vi.fn(() => ({ taskId: "c5" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "c5" }),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem: vi.fn().mockResolvedValue({
 				resumeAfterDelegation: vi.fn().mockResolvedValue(undefined),
@@ -1793,7 +1801,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: vi.fn(),
 			isViewLaunched: true,
-			getCurrentTask: vi.fn(() => ({ taskId: "c-webview" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "c-webview" }),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem: vi.fn().mockResolvedValue({
 				resumeAfterDelegation: vi.fn().mockResolvedValue(undefined),
@@ -1853,7 +1861,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 			emit: vi.fn(),
 			isViewLaunched: false,
-			getCurrentTask: vi.fn(() => ({ taskId: "c-noview" })),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "c-noview" }),
 			removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem: vi.fn().mockResolvedValue({
 				resumeAfterDelegation: vi.fn().mockResolvedValue(undefined),
@@ -1914,7 +1922,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 				contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
 				getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
 				emit: vi.fn(),
-				getCurrentTask: vi.fn(() => ({ taskId: "c-handoff" })),
+				getCurrentTask: vi.fn().mockReturnValue({ taskId: "c-handoff" }),
 				removeClineFromStack: vi.fn().mockResolvedValue(undefined),
 				createTaskWithHistoryItem: vi.fn().mockResolvedValue({
 					resumeAfterDelegation: vi.fn().mockResolvedValue(undefined),
@@ -2043,7 +2051,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 
 			// Step 3: the resumed subtask finishes its work and calls attempt_completion.
 			const { attemptCompletionTool } = await import("../core/tools/AttemptCompletionTool")
-			const resumedChildTask = {
+			const resumedChildTask = Object.assign(currentTask!, {
 				taskId: "child-566",
 				parentTask: undefined, // live parent reference is gone after resume; only parentTaskId survives
 				parentTaskId: "parent-566",
@@ -2060,7 +2068,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 				emitFinalTokenUsageUpdate: vi.fn(),
 				flushTelemetryInstallment: vi.fn(),
 				waitForCurrentAssistantMessagePersistence: vi.fn().mockResolvedValue(true),
-			} as unknown as import("../core/task/Task").Task
+			}) as unknown as import("../core/task/Task").Task
 
 			const block: ToolUse<"attempt_completion"> = {
 				type: "tool_use",

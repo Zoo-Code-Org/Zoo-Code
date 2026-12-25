@@ -3538,6 +3538,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			if (action.kind === "create_subtask") {
 				await provider.delegateParentAndOpenChild({
 					parentTaskId: this.taskId,
+					originTask: this,
 					message: action.message,
 					initialTodos: action.todos,
 					mode: action.mode,
@@ -3549,6 +3550,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			const didReopen = await provider.reopenParentFromDelegation({
 				parentTaskId: action.parentTaskId,
 				childTaskId: this.taskId,
+				originTask: this,
 				completionResultSummary: action.result,
 				pendingActionId: action.actionId,
 			})
@@ -3906,8 +3908,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			throw new Error("Provider not available")
 		}
 
-		const child = await (provider as any).delegateParentAndOpenChild({
+		const child = await provider.delegateParentAndOpenChild({
 			parentTaskId: this.taskId,
+			originTask: this,
 			message,
 			initialTodos,
 			mode,

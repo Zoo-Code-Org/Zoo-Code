@@ -29,6 +29,7 @@ describe("Task.startSubtask() metadata-driven delegation", () => {
 		const child = await Task.prototype.startSubtask.call(parent, "Do something", [], "code")
 
 		expect(provider.delegateParentAndOpenChild).toHaveBeenCalledWith({
+			originTask: parent,
 			parentTaskId: "parent-1",
 			message: "Do something",
 			initialTodos: [],

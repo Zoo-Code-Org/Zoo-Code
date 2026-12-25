@@ -645,6 +645,7 @@ describe("newTaskTool delegation flow", () => {
 		})
 		// Assert: provider method called with correct params
 		expect(providerSpy.delegateParentAndOpenChild).toHaveBeenCalledWith({
+			originTask: localCline,
 			parentTaskId: "mock-parent-task-id",
 			message: "Do something",
 			initialTodos: [],
