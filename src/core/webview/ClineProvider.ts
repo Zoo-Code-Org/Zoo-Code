@@ -3142,12 +3142,16 @@ export class ClineProvider
 	 *   (cloud auth, org settings, profiles, etc.) without interfering with task message streaming.
 	 */
 	async postStateToWebviewWithoutClineMessages(): Promise<void> {
-		// A settings-only state cannot bootstrap a renderer. A pending launch or
-		// heartbeat retry reads the current settings in its full snapshot.
-		if (this._disposed || this.awaitingTranscriptHydration) return
+		if (this._disposed) return
+		// The launch snapshot may already be in flight. Its follow-up reads
+		// current settings along with any pending transcript edits.
+		if (this.awaitingTranscriptHydration) {
+			this.deferredTranscriptPost = true
+			return
+		}
 		const epoch = this.transcriptRendererEpoch
 		const state = await this.getStateToPostToWebview({ includeTaskHistory: false })
-		if (this._disposed || epoch !== this.transcriptRendererEpoch || this.awaitingTranscriptHydration) return
+		if (this._disposed || epoch !== this.transcriptRendererEpoch) return
 		const { clineMessages: _omitMessages, taskHistory: _omitHistory, ...rest } = state
 		await this.postMessageToWebview({ type: "state", state: rest })
 	}

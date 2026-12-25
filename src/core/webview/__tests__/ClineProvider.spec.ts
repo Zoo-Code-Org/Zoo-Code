@@ -3819,6 +3819,30 @@ describe("ClineProvider", () => {
 		}
 	})
 
+	test("delivers settings changed while the launch snapshot is in flight", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const state = await provider.getStateToPostToWebview()
+		vi.spyOn(provider, "getStateToPostToWebview")
+			.mockResolvedValueOnce({ ...state, soundEnabled: false })
+			.mockResolvedValueOnce({ ...state, soundEnabled: true })
+		let release!: (success: boolean) => void
+		const pending = new Promise<boolean>((resolve) => {
+			release = resolve
+		})
+		mockPostMessage.mockClear().mockReturnValueOnce(pending).mockResolvedValue(true)
+		const launch = provider.hydrateWebviewTranscript(provider.beginWebviewTranscriptSession(true))
+		try {
+			await vi.waitFor(() => expect(mockPostMessage).toHaveBeenCalledTimes(1))
+			expect(mockPostMessage.mock.calls[0][0]).toMatchObject({ state: { soundEnabled: false } })
+			await provider.postStateToWebviewWithoutClineMessages()
+			expect(mockPostMessage).toHaveBeenCalledTimes(1)
+		} finally {
+			release(true)
+			await launch
+		}
+		expect(mockPostMessage.mock.calls[1][0]).toMatchObject({ type: "state", state: { soundEnabled: true } })
+	})
+
 	test("transcript recovery does not suppress a pending settings refresh", async () => {
 		const task = new Task(defaultTaskOptions)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)

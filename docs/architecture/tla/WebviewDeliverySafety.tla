@@ -1,9 +1,10 @@
 \* Source: hydrateWebviewTranscript and postClineMessagesSync. Sink: the retry flag.
 \* A failed launch must not unlock deltas. A deferred ask must reach the renderer.
-\* A successful sync covers a deferred settings-only post in the same session.
+\* A transcript sync omits settings. A settings change still needs the deferred state post.
 \* One launch and one deferred update. Renderer identity and transport are inputs.
 \* PR #2749 review 6452906388: added recovery during the pending post.
 \* TLC passed eight states. All three fault controls broke the expected invariant.
+\* Review coverage: one new recovery case, two existing launch guards, one IO gap.
 \* Tests exercise renderer replacement. TLC checks the delivery rules.
 ---- MODULE WebviewDeliverySafety ----
 CONSTANT FinishHydration(_), CatchUp(_), AcceptRecovery(_, _)

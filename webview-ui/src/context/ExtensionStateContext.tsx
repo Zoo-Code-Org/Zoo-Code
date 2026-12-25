@@ -46,6 +46,7 @@ import {
 } from "@src/utils/diagnostics"
 
 export interface ExtensionStateContextType extends ExtensionState {
+	clineMessagesSyncNeeded?: boolean
 	historyPreviewCollapsed?: boolean // Add the new state property
 	didHydrateState: boolean
 	showWelcome: boolean
