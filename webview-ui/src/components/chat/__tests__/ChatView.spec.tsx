@@ -940,7 +940,11 @@ describe("ChatView - Focus Grabbing Tests", () => {
 		await dispatchExtensionMessage({ type: "state", state: makeExtensionState({ clineMessages: [] }) })
 		await dispatchExtensionMessage({ type: "invoke", invoke: "sendMessage", text: "first" })
 		expect(getByRole("textbox")).toHaveAttribute("data-sending-disabled", "true")
-		await dispatchExtensionMessage({ type: "invoke", invoke: "newChat", success })
+		await dispatchExtensionMessage(
+			success
+				? { type: "state", state: { clineMessages: [], currentTaskId: "task", currentTaskInstanceId: "run" } }
+				: { type: "invoke", invoke: "newChat" },
+		)
 		expect(getByRole("textbox")).toHaveAttribute("data-sending-disabled", String(success === true))
 		await dispatchExtensionMessage({ type: "invoke", invoke: "sendMessage", text: "second" })
 		expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: expected, text: "second" }))

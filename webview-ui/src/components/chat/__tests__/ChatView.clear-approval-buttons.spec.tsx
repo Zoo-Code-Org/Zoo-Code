@@ -112,7 +112,7 @@ const START_NEW_TASK_BUTTON_LABEL = "chat:startNewTask.title"
 const SEE_NEW_CHANGES_BUTTON_LABEL = "chat:seeNewChanges.title"
 const RESTORE_CHANGES_BUTTON_LABEL = "chat:restoreChanges.title"
 
-const hydrateState = (clineMessages: ClineMessage[], currentTaskId?: string) => {
+const hydrateState = (clineMessages: ClineMessage[], currentTaskId?: string, currentTaskInstanceId?: string) => {
 	window.dispatchEvent(
 		new MessageEvent("message", {
 			data: {
@@ -120,6 +120,7 @@ const hydrateState = (clineMessages: ClineMessage[], currentTaskId?: string) => 
 				state: {
 					version: "1.0.0",
 					currentTaskId,
+					currentTaskInstanceId,
 					clineMessages,
 					taskHistory: [],
 					shouldShowAnnouncement: false,
@@ -243,10 +244,19 @@ describe("ChatView approval button behavior", () => {
 	it("shows Stop from the first task snapshot and hides it when the task closes", async () => {
 		renderChatView()
 		expect(stopButton()).toBeNull()
-		await act(async () => hydrateState([], "task-1"))
+		invoke("sendMessage", "start")
+		expect(stopButton()).toBeDisabled()
+		fireEvent.click(stopButton()!)
+		invoke("secondaryButtonClick")
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cancelTask" }))
+		await act(async () => hydrateState([], "task-1", "run-1"))
 		expect(stopButton()).toBeInTheDocument()
 		fireEvent.click(stopButton()!)
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "cancelTask" })
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "cancelTask",
+			taskId: "task-1",
+			taskInstanceId: "run-1",
+		})
 		await act(async () => hydrateState([]))
 		expect(stopButton()).toBeNull()
 	})
@@ -453,7 +463,7 @@ describe("ChatView approval button behavior", () => {
 	})
 
 	function invoke(
-		invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick",
+		invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick" | "sendMessage",
 		text?: string,
 		images?: string[],
 	) {
@@ -489,13 +499,6 @@ describe("ChatView approval button behavior", () => {
 		},
 	)
 
-	function notifyTaskCreated() {
-		act(() => {
-			const data = { type: "invoke", invoke: "newChat", success: true }
-			window.dispatchEvent(new MessageEvent("message", { data }))
-		})
-	}
-
 	it("keeps the next draft and its image when task creation completes", () => {
 		renderChatView()
 		const composer = screen.getByRole("textbox")
@@ -504,7 +507,7 @@ describe("ChatView approval button behavior", () => {
 		expect(composer).toHaveValue("")
 		const image = "data:image/png;base64,c2VsZWN0ZWQ="
 		invoke("setChatBoxMessage", "next draft", [image])
-		notifyTaskCreated()
+		act(() => hydrateState([], "task-1", "run-1"))
 		expect(composer).toHaveValue("next draft")
 		fireEvent.keyDown(composer, { key: "Enter" })
 		expect(vscode.postMessage).toHaveBeenCalledWith(
@@ -512,11 +515,11 @@ describe("ChatView approval button behavior", () => {
 		)
 	})
 
-	it("keeps an unanswered command visible after a late task creation notice", async () => {
+	it("keeps an unanswered command visible when the task creation snapshot includes that command", async () => {
 		renderChatView()
 		await act(async () => hydrateState(commandAsk(), "task-1"))
 		expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
-		notifyTaskCreated()
+		await act(async () => hydrateState(commandAsk(), "task-1", "run-1"))
 		expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
 		expect(screen.getByText(DENY_BUTTON_LABEL)).toBeEnabled()
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
@@ -588,14 +591,22 @@ describe("ChatView approval button behavior", () => {
 	it("cancels streaming when the extension invokes the secondary action", async () => {
 		renderChatView()
 		await act(async () =>
-			hydrateState([
-				{ type: "say", say: "task", ts: 1, text: "Initial task" },
-				{ type: "say", say: "text", ts: 2, text: "still writing", partial: true },
-			]),
+			hydrateState(
+				[
+					{ type: "say", say: "task", ts: 1, text: "Initial task" },
+					{ type: "say", say: "text", ts: 2, text: "still writing", partial: true },
+				],
+				"task-1",
+				"run-1",
+			),
 		)
 		await screen.findByRole("button", { name: "chat:stop.title" })
 		invoke("secondaryButtonClick")
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "cancelTask" })
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "cancelTask",
+			taskId: "task-1",
+			taskInstanceId: "run-1",
+		})
 	})
 
 	it("starts a new task when the extension rejects a resume prompt", async () => {

@@ -744,8 +744,6 @@ export const webviewMessageHandler = async (
 					},
 					message.taskConfiguration,
 				)
-				// The task can be scheduled before its first message reaches the webview.
-				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat", success: true })
 			} catch (error) {
 				// For all errors, reset the UI and show error
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
@@ -753,7 +751,10 @@ export const webviewMessageHandler = async (
 				vscode.window.showErrorMessage(
 					`Failed to create task: ${error instanceof Error ? error.message : String(error)}`,
 				)
+				break
 			}
+			// Publish the Stop target even if the scheduler has not started the task.
+			await provider.postStateToWebviewWithoutTaskHistory()
 			break
 		case "customInstructions":
 			await provider.updateCustomInstructions(message.text)
@@ -2284,9 +2285,13 @@ export const webviewMessageHandler = async (
 
 			break
 		}
-		case "cancelTask":
-			await provider.cancelTask()
+		case "cancelTask": {
+			const task = provider.getCurrentTask()
+			if (task && message.taskId === task.taskId && message.taskInstanceId === task.instanceId) {
+				await provider.cancelTask()
+			}
 			break
+		}
 		case "cancelAutoApproval":
 			// Cancel any pending auto-approval timeout for the current task
 			provider.getCurrentTask()?.cancelAutoApprovalTimeout()

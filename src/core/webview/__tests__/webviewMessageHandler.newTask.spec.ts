@@ -53,6 +53,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		getCurrentTask: ReturnType<typeof vi.fn>
 		getState: ReturnType<typeof vi.fn>
 		postStateToWebview: ReturnType<typeof vi.fn>
+		postStateToWebviewWithoutTaskHistory: ReturnType<typeof vi.fn>
 		log: ReturnType<typeof vi.fn>
 		contextProxy: { globalStorageUri: { fsPath: string } }
 	}
@@ -82,6 +83,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			getCurrentTask: vi.fn(() => currentTask),
 			getState: vi.fn().mockResolvedValue({ maxImageFileSize: 5, maxTotalImageSize: 20 }),
 			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+			postStateToWebviewWithoutTaskHistory: vi.fn().mockResolvedValue(undefined),
 			log: vi.fn(),
 			contextProxy: { globalStorageUri: { fsPath: "/tmp/storage" } },
 		}
@@ -145,7 +147,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		await webviewMessageHandler(providerAsClineProvider, message)
 
 		expect(provider.createTask).toHaveBeenCalledWith(text, [], undefined, expect.anything(), undefined)
-		expect(provider.postMessageToWebview).toHaveBeenCalledWith({ type: "invoke", invoke: "newChat", success: true })
+		expect(provider.postStateToWebviewWithoutTaskHistory).toHaveBeenCalledOnce()
 	})
 
 	it("authorizes nothing in an edited message", async () => {

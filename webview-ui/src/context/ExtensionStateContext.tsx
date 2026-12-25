@@ -227,8 +227,10 @@ export const mergeExtensionState = (prevState: ExtensionState, newState: Partial
 			rest.mcpToolStatus = prevState.mcpToolStatus
 		}
 		rest.currentTaskId = prevState.currentTaskId
+		rest.currentTaskInstanceId = prevState.currentTaskInstanceId
 	} else {
 		rest.currentTaskId = newState.currentTaskId
+		rest.currentTaskInstanceId = newState.currentTaskInstanceId
 	}
 
 	// Note that we completely replace the previous apiConfiguration and customSupportPrompts objects

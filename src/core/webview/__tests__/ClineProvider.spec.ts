@@ -4915,7 +4915,11 @@ describe("ClineProvider", () => {
 
 	test("getStateToPostToWebview reads the MCP tool status after its last await", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
-		const task = Object.assign(new Task(defaultTaskOptions), { mcpToolStatus: { value: null as unknown } })
+		const task = Object.assign(new Task(defaultTaskOptions), {
+			taskId: "task",
+			instanceId: "run",
+			mcpToolStatus: { value: null as unknown },
+		})
 		await provider.addClineToStack(task)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
 		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
@@ -4936,7 +4940,11 @@ describe("ClineProvider", () => {
 		task.mcpToolStatus.value = status
 		releaseAuth(false)
 
-		expect((await posted).mcpToolStatus).toEqual(status)
+		expect(await posted).toMatchObject({
+			currentTaskId: "task",
+			currentTaskInstanceId: "run",
+			mcpToolStatus: status,
+		})
 	})
 
 	test("getStateToPostToWebview defaults allowed read files to an empty list", async () => {

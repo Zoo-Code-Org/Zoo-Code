@@ -106,6 +106,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const {
 		clineMessages: messages,
 		currentTaskId,
+		currentTaskInstanceId,
 		currentTaskItem,
 		currentTaskTodos,
 		taskHistory,
@@ -728,9 +729,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	// Handle stop button click from textarea
 	const handleStopTask = useCallback(() => {
-		vscode.postMessage({ type: "cancelTask" })
-		setDidClickCancel(true)
-	}, [setDidClickCancel])
+		if (currentTaskId && currentTaskInstanceId) {
+			vscode.postMessage({ type: "cancelTask", taskId: currentTaskId, taskInstanceId: currentTaskInstanceId })
+			setDidClickCancel(true)
+		}
+	}, [currentTaskId, currentTaskInstanceId])
 
 	// Handle enqueue button click from textarea
 	const handleEnqueueCurrentMessage = useCallback(() => {
@@ -790,8 +793,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		const trimmedInput = text?.trim()
 
 		if (isStreaming) {
-			vscode.postMessage({ type: "cancelTask" })
-			setDidClickCancel(true)
+			handleStopTask()
 			return
 		}
 
@@ -856,7 +858,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						case "newChat":
 							// A task action may already have set the controls before this notice arrived.
 							if (!lastAction) {
-								setIsExecuting(message.success === true || messagesRef.current.length > 0)
+								setIsExecuting(messagesRef.current.length > 0)
 							}
 							break
 						case "sendMessage":
@@ -1822,7 +1824,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				setMode={setMode}
 				modeShortcutText={modeShortcutText}
 				isStreaming={isStreaming}
-				onStop={handleStopTask}
+				onStop={currentTaskId && currentTaskInstanceId ? handleStopTask : undefined}
 				onEnqueueMessage={handleEnqueueCurrentMessage}
 			/>
 
