@@ -1,3 +1,4 @@
+import { v7 as uuidv7 } from "uuid"
 import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import { randomUUID } from "node:crypto"
 import * as path from "path"
@@ -161,17 +162,25 @@ async function broadcastTelemetryState(origin?: ClineProvider): Promise<void> {
 }
 
 // Webview messages run concurrently. A draft can arrive before the first image scan finishes.
-const pendingTaskCreations = new WeakMap<ClineProvider, Promise<Task>>()
+const pendingTaskCreations = new WeakMap<ClineProvider, { creation: Promise<Task>; taskId: string }>()
 // Posting can fail silently or reach a view that has not mounted ChatView yet.
 const MAX_RETURNED_DRAFTS = 32
-const returnedDrafts = new WeakMap<ClineProvider, Map<string, ReturnedDraft>>()
+type PendingDraft = { draft: ReturnedDraft; startupId?: string; awaitingReturn: boolean }
+const returnedDrafts = new WeakMap<ClineProvider, Map<string, PendingDraft>>()
+
+function matchesComposer({ draft, startupId }: PendingDraft, currentId?: string) {
+	return draft.taskId === currentId || (startupId !== undefined && startupId === currentId)
+}
 
 export function pruneReturnedDrafts(provider: ClineProvider, deletedIds: readonly string[] = []) {
 	const pending = returnedDrafts.get(provider)
 	if (!pending) return
 	const currentId = provider.getCurrentTask()?.taskId
-	for (const [id, draft] of pending) {
-		if (draft.taskId !== currentId || (draft.taskId && deletedIds.includes(draft.taskId))) pending.delete(id)
+	for (const [id, entry] of pending) {
+		const { taskId } = entry.draft
+		if ((taskId && deletedIds.includes(taskId)) || (!entry.awaitingReturn && !matchesComposer(entry, currentId))) {
+			pending.delete(id)
+		}
 	}
 }
 
@@ -745,17 +754,13 @@ export const webviewMessageHandler = async (
 			break
 		case "newTask": {
 			const segments = segmentsOf(message)
+			// Registration can succeed even if preparation rejects before createTask returns.
+			const taskId = message.taskId ?? uuidv7()
 			const creation = resolveIncomingImages({ text: message.text, images: message.images, segments }).then(
 				({ text, images }) =>
-					provider.createTask(
-						text,
-						images,
-						undefined,
-						{ taskId: message.taskId, segments },
-						message.taskConfiguration,
-					),
+					provider.createTask(text, images, undefined, { taskId, segments }, message.taskConfiguration),
 			)
-			pendingTaskCreations.set(provider, creation)
+			pendingTaskCreations.set(provider, { creation, taskId })
 			try {
 				await creation
 			} catch (error) {
@@ -767,7 +772,7 @@ export const webviewMessageHandler = async (
 				)
 				break
 			} finally {
-				if (pendingTaskCreations.get(provider) === creation) {
+				if (pendingTaskCreations.get(provider)?.creation === creation) {
 					pendingTaskCreations.delete(provider)
 				}
 			}
@@ -4338,14 +4343,16 @@ export const webviewMessageHandler = async (
 
 		case "requestReturnedDrafts": {
 			pruneReturnedDrafts(provider)
-			for (const returnedDraft of returnedDrafts.get(provider)?.values() ?? []) {
-				await provider.postMessageToWebview({ type: "returnedDraft", returnedDraft })
+			for (const entry of returnedDrafts.get(provider)?.values() ?? []) {
+				if (!matchesComposer(entry, provider.getCurrentTask()?.taskId)) continue
+				entry.awaitingReturn = false
+				await provider.postMessageToWebview({ type: "returnedDraft", returnedDraft: entry.draft })
 			}
 			break
 		}
 		case "acceptReturnedDraft": {
 			const pending = returnedDrafts.get(provider)
-			if (message.requestId && pending?.get(message.requestId)?.taskId === message.taskId) {
+			if (message.requestId && pending?.get(message.requestId)?.draft.taskId === message.taskId) {
 				pending?.delete(message.requestId)
 				await provider.postMessageToWebview({ type: "returnedDraftAccepted", requestId: message.requestId })
 			}
@@ -4360,11 +4367,15 @@ export const webviewMessageHandler = async (
 				images: message.images ?? [],
 				segments,
 			}
+			const startup = pendingTaskCreations.get(provider)
+			let startupId = startup?.taskId
+			let resolvingForTarget = false
 			try {
-				const creation = pendingTaskCreations.get(provider)
-				const task = creation ? await creation : provider.getCurrentTask()
+				const task = startup ? await startup.creation : provider.getCurrentTask()
+				startupId = undefined
 				draft.taskId ??= task?.taskId
 				if (task && task.taskId === draft.taskId && task === provider.getCurrentTask()) {
+					resolvingForTarget = true
 					const { text, images } = await resolveIncomingImages(draft)
 					// The user can switch tasks while the draft's images are being resolved.
 					if (
@@ -4377,15 +4388,21 @@ export const webviewMessageHandler = async (
 			} catch (error) {
 				provider.log(`[queueMessage] Could not queue the draft: ${error}`)
 			}
-			if (draft.taskId !== provider.getCurrentTask()?.taskId) break
-			const pending = returnedDrafts.get(provider) ?? new Map<string, ReturnedDraft>()
+			const entry = { draft, startupId, awaitingReturn: false }
+			if (!matchesComposer(entry, provider.getCurrentTask()?.taskId)) {
+				// Only retain a submission that matched the active task before the scan.
+				if (!resolvingForTarget) break
+				entry.awaitingReturn = true
+			}
+			const pending = returnedDrafts.get(provider) ?? new Map<string, PendingDraft>()
 			returnedDrafts.set(provider, pending)
-			pending.set(draft.requestId, draft)
+			pending.set(draft.requestId, entry)
 			if (pending.size > MAX_RETURNED_DRAFTS) {
 				const oldest = pending.keys().next()
 				if (!oldest.done) pending.delete(oldest.value)
 			}
-			await provider.postMessageToWebview({ type: "returnedDraft", returnedDraft: draft })
+			if (!entry.awaitingReturn)
+				await provider.postMessageToWebview({ type: "returnedDraft", returnedDraft: draft })
 			break
 		}
 		case "removeQueuedMessage": {

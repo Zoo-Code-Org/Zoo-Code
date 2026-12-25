@@ -282,10 +282,31 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			expect(provider.postMessageToWebview).toHaveBeenCalledWith(restoreDraft)
 		})
 
-		it("drops the draft if the user switches tasks during the image scan", async () => {
+		it.each([true, false])("recovers a failed startup only while registered task is active: %s", async (active) => {
+			provider.getCurrentTask.mockReturnValue(undefined)
+			provider.createTask.mockImplementationOnce((_text, _images, _parent, options: { taskId: string }) => {
+				provider.getCurrentTask.mockReturnValue({ taskId: active ? options.taskId : "other" })
+				throw new Error("preparation failed")
+			})
+			const submission = { ...draft, taskId: undefined }
+			const starting = webviewMessageHandler(providerAsClineProvider, { type: "newTask", text: "first" })
+			await Promise.all([
+				starting,
+				webviewMessageHandler(providerAsClineProvider, { type: "queueMessage", ...submission }),
+			])
+			const returned = { type: "returnedDraft", returnedDraft: submission }
+			if (active) expect(provider.postMessageToWebview).toHaveBeenCalledWith(returned)
+			else expect(provider.postMessageToWebview).not.toHaveBeenCalledWith(returned)
+			provider.postMessageToWebview.mockClear()
+			await replay()
+			if (active) expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(returned)
+			else expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+		})
+
+		it("returns a draft interrupted during image resolution only when the original task reopens", async () => {
 			const otherQueue = { addMessage: vi.fn() }
 			resolveImageMentions.mockImplementationOnce(async () => {
-				provider.getCurrentTask.mockReturnValue({ messageQueueService: otherQueue })
+				provider.getCurrentTask.mockReturnValue({ taskId: "other", messageQueueService: otherQueue })
 				return { text: "", images: ["data:resolved"] }
 			})
 
@@ -293,7 +314,11 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 
 			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
 			expect(otherQueue.addMessage).not.toHaveBeenCalled()
+			await replay()
 			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+			provider.getCurrentTask.mockReturnValue(currentTask)
+			await replay()
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(restoreDraft)
 		})
 
 		it.each([
