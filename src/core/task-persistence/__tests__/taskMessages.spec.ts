@@ -88,6 +88,49 @@ describe("taskMessages.saveTaskMessages", () => {
 		expect(persisted).toEqual(messages)
 	})
 
+	it("merges a pending approval and its feedback without dropping a concurrent entry", async () => {
+		const proposal: ClineMessage = { type: "ask", ask: "tool", ts: 1, messageId: "ask", text: "proposal" }
+		const feedback: ClineMessage = { type: "say", say: "user_feedback", ts: 3, messageId: "reply", text: "note" }
+		const other: ClineMessage = { type: "say", say: "text", ts: 2, messageId: "extra", text: "parallel" }
+		hoisted.safeWriteJsonMock.mockImplementationOnce(async (_path, data, options) =>
+			options.merge([proposal, other], data),
+		)
+		const answered = { ...proposal, isAnswered: true }
+		const saved = await saveTaskMessages({
+			messages: [answered, feedback],
+			taskId: "approval",
+			globalStoragePath: tmpBaseDir,
+			merge: true,
+			approvalTarget: proposal,
+		})
+		expect(saved).toEqual([answered, other, feedback])
+	})
+
+	it.each([
+		{ change: "removed", disk: [] },
+		{ change: "replaced", disk: [{ messageId: "other" }] },
+		{ change: "edited", disk: [{ text: "new proposal" }] },
+		{ change: "answered", disk: [{ isAnswered: true }] },
+		{ change: "ambiguous", disk: [{}, {}] },
+	])("rejects a $change proposal at the locked merge", async ({ disk }) => {
+		const proposal: ClineMessage = { type: "ask", ask: "tool", ts: 1, messageId: "ask", text: "proposal" }
+		hoisted.safeWriteJsonMock.mockImplementationOnce(async (_path, data, options) =>
+			options.merge(
+				disk.map((fields) => ({ ...proposal, ...fields })),
+				data,
+			),
+		)
+		await expect(
+			saveTaskMessages({
+				messages: [{ ...proposal, isAnswered: true }],
+				taskId: "approval",
+				globalStoragePath: tmpBaseDir,
+				merge: true,
+				approvalTarget: proposal,
+			}),
+		).rejects.toThrow("no longer pending")
+	})
+
 	it("passes the history merge callback only when requested", async () => {
 		const messages: ClineMessage[] = [{ ts: 2, type: "say", say: "text", text: "incoming" }]
 		hoisted.safeWriteJsonMock.mockImplementationOnce(async (_path, data, options) =>

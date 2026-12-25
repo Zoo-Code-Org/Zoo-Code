@@ -532,6 +532,7 @@ describe("ChatView approval button behavior", () => {
 				expect(screen.queryByRole("button", { name: "chat:approve.title" })).not.toBeInTheDocument()
 				expect(screen.queryByRole("button", { name: DENY_BUTTON_LABEL })).not.toBeInTheDocument()
 			})
+			expect(screen.getByTestId("dropdown-trigger")).toBeDisabled()
 			fireEvent.input(screen.getByRole("textbox"), { target: { value: "Continue with tests" } })
 			if (action === "enqueue button") {
 				fireEvent.click(await screen.findByRole("button", { name: "chat:enqueueMessage" }))

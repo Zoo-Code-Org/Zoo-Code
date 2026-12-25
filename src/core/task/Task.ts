@@ -1907,6 +1907,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		merge = true,
 		requireMetadataPersistence = false,
 		approvedTodoAsk?: ClineMessage,
+		queuedFeedback?: ClineMessage,
 	): Promise<boolean> {
 		try {
 			const messages = snapshotHistory(this.clineMessages)
@@ -1914,12 +1915,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				const index = this.clineMessages.lastIndexOf(approvedTodoAsk)
 				if (index === -1) return false
 				messages[index].isAnswered = true
+				if (queuedFeedback) messages.push(queuedFeedback)
 			}
 			await saveTaskMessages({
 				messages,
 				taskId: this.taskId,
 				globalStoragePath: this.globalStoragePath,
 				merge,
+				approvalTarget: approvedTodoAsk && { ...approvedTodoAsk },
 			})
 		} catch (error) {
 			console.error("Failed to save Roo messages:", error)
@@ -1998,6 +2001,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		/** Origin of each part of `text`. */
 		segments?: MentionSegment[]
 		queuedMessageId?: string
+		feedbackPersisted?: boolean
 		/**
 		 * Present when the ask was resolved by an automatic (policy) denial
 		 * rather than a user click. Consumers must not treat this as a user
@@ -2560,7 +2564,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						throw new AskIgnoredError("superseded")
 					}
 					const todos = todoItemSchema.array().parse(todoProposal.todos)
-					if (!(await this.saveClineMessages(true, false, message))) {
+					// A queued instruction and its approval must survive restart together.
+					const feedback: ClineMessage | undefined = queuedMessageId
+						? {
+								messageId: crypto.randomUUID(),
+								ts: Math.max(Date.now(), askTs + 1),
+								type: "say",
+								say: "user_feedback",
+								text: result.text ?? "",
+								images: result.images,
+							}
+						: undefined
+					if (!(await this.saveClineMessages(true, false, message, feedback))) {
 						throw new Error("Could not save the approved to-do list. Retry the update.")
 					}
 					const currentMessage = this.findMessageByTimestamp(askTs)
@@ -2573,9 +2588,22 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					}
 					message.isAnswered = true
 					this.todoList = todos
+					if (queuedMessageId && feedback) {
+						this.clineMessages.push(feedback)
+						this.messageQueueService.removeMessage(queuedMessageId)
+						// A messageUpdated post only patches a known row. Publish the newly
+						// committed feedback through the full transcript as well.
+						void this.providerRef
+							.deref()
+							?.postStateToWebviewThrottled()
+							.catch((error: unknown) => {
+								console.error("[Task#ask] Could not publish queued feedback:", error)
+							})
+					}
 					void this.updateClineMessage(message).catch((error: unknown) => {
 						console.error("[Task#ask] Could not publish approved to-do list:", error)
 					})
+					if (feedback) return { ...result, queuedMessageId: undefined, feedbackPersisted: true }
 				} catch (error) {
 					if (queuedMessageId) this.messageQueueService.releaseMessage(queuedMessageId)
 					throw error

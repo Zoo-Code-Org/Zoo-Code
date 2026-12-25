@@ -1720,6 +1720,34 @@ describe("Task persistence", () => {
 			},
 		)
 
+		it("commits queued instructions and their checklist in one write before consuming the queue", async () => {
+			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
+			task.messageQueueService.addMessage("Keep this instruction")
+			const write = createDeferred<void>()
+			mockSaveTaskMessages.mockResolvedValueOnce(undefined).mockReturnValueOnce(write.promise)
+			const text = JSON.stringify({ tool: "updateTodoList", todos: [] })
+			const pending = task.ask("tool", text, false)
+			try {
+				await vi.waitFor(() => expect(mockSaveTaskMessages).toHaveBeenCalledTimes(2))
+				expect(task.messageQueueService.messages).toHaveLength(1)
+				expect(task.clineMessages).toHaveLength(1)
+				expect(mockSaveTaskMessages.mock.calls[1][0].messages).toEqual([
+					expect.objectContaining({ ask: "tool", text, isAnswered: true }),
+					expect.objectContaining({ say: "user_feedback", text: "Keep this instruction" }),
+				])
+			} finally {
+				write.resolve()
+			}
+			await expect(pending).resolves.toMatchObject({
+				text: "Keep this instruction",
+				feedbackPersisted: true,
+				queuedMessageId: undefined,
+			})
+			expect(task.messageQueueService.messages).toHaveLength(0)
+			expect(task.clineMessages).toEqual(mockSaveTaskMessages.mock.calls[1][0].messages)
+			expect(mockSaveTaskMessages).toHaveBeenCalledTimes(2)
+		})
+
 		it("releases queued user feedback when a checklist commit fails", async () => {
 			const task = new Task({ provider: mockProvider, apiConfiguration: mockApiConfig, startTask: false })
 			task.messageQueueService.addMessage("Keep this instruction")
