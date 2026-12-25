@@ -120,7 +120,13 @@ export interface ApiStreamToolCallEndChunk {
  */
 export interface ApiStreamToolCallPartialChunk {
 	type: "tool_call_partial"
-	index: number
+	/**
+	 * Output slot of the call inside one response, when the provider sends
+	 * one. Absent when the provider sends no slot: the parser then keys
+	 * the call by its id and name, so two index-less calls never alias
+	 * onto slot 0 (LIFE-GAP-008). Providers must not invent slot 0.
+	 */
+	index?: number
 	id?: string
 	name?: string
 	arguments?: string

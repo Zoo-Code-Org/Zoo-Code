@@ -1513,7 +1513,11 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 				this.streamedToolCallIds.add(callId)
 				yield {
 					type: "tool_call_partial",
-					index: event.index ?? 0,
+					...(typeof event.index === "number"
+						? { index: event.index }
+						: typeof event.output_index === "number"
+							? { index: event.output_index }
+							: {}),
 					id: callId,
 					name,
 					arguments: args,

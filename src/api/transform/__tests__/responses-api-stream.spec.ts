@@ -243,7 +243,16 @@ describe("processResponsesApiStream", () => {
 
 			const chunks = await collectChunks(processResponsesApiStream(stream, noopUsage))
 
+			// The nameless delta buffers in the parser. It emits no event
+			// until a name arrives, so no partial block starts from it.
+			// The done event supplies the full call (LIFE-GAP-008).
 			expect(chunks).toEqual([
+				{
+					type: "tool_call_partial",
+					index: 0,
+					id: "call_123",
+					arguments: '{"path":',
+				},
 				{
 					type: "tool_call",
 					id: "call_123",

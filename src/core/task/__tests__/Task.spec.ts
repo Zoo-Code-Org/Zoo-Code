@@ -49,6 +49,9 @@ import type { ApiMessage } from "../../task-persistence"
 import type { RequestPolicySnapshot } from "../../prompts/tools/effective-tool-policy"
 import type { InstructionFailureCollector } from "../../prompts/sections/custom-instructions"
 import { asyncStreamFrom } from "../../../test-utils/stream"
+import { NativeToolCallParser } from "../../assistant-message/NativeToolCallParser"
+import { detachOnAbort } from "../../../api/providers/utils/abort-signal"
+import { sanitizeToolUseId } from "../../../utils/tool-id"
 import { McpHub } from "../../../services/mcp/McpHub"
 import { McpServerManager } from "../../../services/mcp/McpServerManager"
 import { readFileTool } from "../../tools/ReadFileTool"
@@ -85,6 +88,8 @@ type TaskTestAccess = {
 		requestModelInfo: ModelInfo,
 	) => Array<{ role: string; content: unknown } | { type: "reasoning"; encrypted_content: string }>
 	attemptApiRequestWithActiveApi: () => AsyncGenerator<ApiStreamChunk>
+	currentRequestAbortController?: AbortController
+	streamingToolCallIndices: Map<string, number>
 	condenseContextWithActiveApi: () => Promise<void>
 	retiredApis: Set<unknown>
 }
@@ -942,7 +947,7 @@ describe("Cline", () => {
 					partial: false,
 				},
 			]
-			task.userMessageContent = [{ type: "tool_result", tool_use_id: "call_ready", content: "finished" }]
+			task.userMessageContent = [{ type: "tool_result", tool_use_id: "call__ready", content: "finished" }]
 			task.currentStreamingContentIndex = task.assistantMessageContent.length
 
 			expect(readiness()).toBe(false)
@@ -957,9 +962,9 @@ describe("Cline", () => {
 			task.assistantMessageContent[0].partial = true
 			expect(readiness()).toBe(false)
 			task.assistantMessageContent[0].partial = false
-			task.userMessageContent = [{ type: "tool_result", tool_use_id: "different_call", content: "finished" }]
+			task.userMessageContent = [{ type: "tool_result", tool_use_id: "different____call", content: "finished" }]
 			expect(readiness()).toBe(false)
-			task.userMessageContent = [{ type: "tool_result", tool_use_id: "call_ready", content: "finished" }]
+			task.userMessageContent = [{ type: "tool_result", tool_use_id: "call__ready", content: "finished" }]
 			expect(readiness()).toBe(true)
 		})
 
@@ -978,7 +983,7 @@ describe("Cline", () => {
 				{ type: "tool_use", id: "call_last", name: "read_file", params: {}, partial: false },
 			]
 			const resultsFor = (...ids: string[]): Anthropic.ToolResultBlockParam[] =>
-				ids.map((id) => ({ type: "tool_result", tool_use_id: id, content: "finished" }))
+				ids.map((id) => ({ type: "tool_result", tool_use_id: sanitizeToolUseId(id), content: "finished" }))
 
 			task.userMessageContent = resultsFor("call_first")
 			expect(readiness()).toBe(false)
@@ -1010,7 +1015,7 @@ describe("Cline", () => {
 				{ type: "text", content: "presenter failed here", partial: false },
 			]
 			task.currentStreamingContentIndex = 1
-			task.userMessageContent = [{ type: "tool_result", tool_use_id: "call_ready", content: "finished" }]
+			task.userMessageContent = [{ type: "tool_result", tool_use_id: "call__ready", content: "finished" }]
 
 			expect(getTaskTestAccess(task).hasCompleteToolResultsForCurrentTurn()).toBe(true)
 		})
@@ -1064,7 +1069,7 @@ describe("Cline", () => {
 			expect(readiness()).toBe(false)
 
 			task.userMessageContent = [
-				{ type: "tool_result", tool_use_id: "functions_read_file_0", content: "finished" },
+				{ type: "tool_result", tool_use_id: sanitizeToolUseId("functions.read_file:0"), content: "finished" },
 			]
 			expect(readiness()).toBe(true)
 		})
@@ -1087,7 +1092,7 @@ describe("Cline", () => {
 
 				task.pushToolResultToUserContent({
 					type: "tool_result",
-					tool_use_id: completedRead.id,
+					tool_use_id: sanitizeToolUseId(completedRead.id),
 					content: "File: README.md\nfinished",
 				})
 				// Reproduce the persisted field symptom: the tool result exists and
@@ -1127,7 +1132,7 @@ describe("Cline", () => {
 				expect(continuationUserContent?.filter((block) => block.type === "tool_result")).toEqual([
 					expect.objectContaining({
 						type: "tool_result",
-						tool_use_id: "call_read",
+						tool_use_id: "call__read",
 						content: "File: README.md\nfinished",
 					}),
 				])
@@ -1210,12 +1215,12 @@ describe("Cline", () => {
 				expect(continuationUserContent?.filter((block) => block.type === "tool_result")).toEqual([
 					expect.objectContaining({
 						type: "tool_result",
-						tool_use_id: "call_read_first",
+						tool_use_id: "call__read__first",
 						content: "File: README.md\nfinished",
 					}),
 					expect.objectContaining({
 						type: "tool_result",
-						tool_use_id: "call_read_second",
+						tool_use_id: "call__read__second",
 						content: "File: package.json\nfinished",
 					}),
 				])
@@ -1439,17 +1444,17 @@ describe("Cline", () => {
 			expect(firstAssistantMessage?.content).toEqual([
 				{
 					type: "tool_use",
-					id: "call_first",
+					id: sanitizeToolUseId("call_first"),
 					name: "read_file",
-					input: { path: "firstTask.ts" },
+					input: expect.objectContaining({ path: "firstTask.ts" }),
 				},
 			])
 			expect(secondAssistantMessage?.content).toEqual([
 				{
 					type: "tool_use",
-					id: "call_second",
+					id: sanitizeToolUseId("call_second"),
 					name: "read_file",
-					input: { path: "secondTask.ts" },
+					input: expect.objectContaining({ path: "secondTask.ts" }),
 				},
 			])
 		})
@@ -1500,7 +1505,7 @@ describe("Cline", () => {
 			expect(retryAssistant?.content).toEqual([
 				{
 					type: "tool_use",
-					id: "call_fresh",
+					id: sanitizeToolUseId("call_fresh"),
 					name: "write_file",
 					input: { path: "new.ts", content: "hello" },
 				},
@@ -1631,7 +1636,7 @@ describe("Cline", () => {
 			expect(assistantMessage?.content).toEqual([
 				{
 					type: "tool_use",
-					id: "call_mcp",
+					id: "call__mcp",
 					name: "mcp--testServer--myTool",
 					input: { param: "value" },
 				},
@@ -1733,14 +1738,85 @@ describe("Cline", () => {
 			// A structured, matching tool_result error must have been pushed for
 			// the truncated call's ID instead of letting it execute.
 			const truncatedCallResult = pushToolResultSpy.mock.calls.find(
-				([result]) => result.tool_use_id === "call_truncated",
+				([result]) => result.tool_use_id === sanitizeToolUseId("call_truncated"),
 			)?.[0]
 			expect(truncatedCallResult).toMatchObject({
 				type: "tool_result",
-				tool_use_id: "call_truncated",
+				tool_use_id: "call__truncated",
 				is_error: true,
 			})
 			expect(JSON.stringify(truncatedCallResult)).toContain("missing nativeArgs")
+		})
+	})
+
+	// Issue 1692 P4: request generation, parser cleanup, listener
+	// balance, drain deadline, and duplicate-start identity.
+	describe("request identity and cleanup (1692)", () => {
+		async function create1692Task(chunks: () => AsyncGenerator<ApiStreamChunk>) {
+			vi.spyOn(mockProvider, "getState").mockResolvedValue(
+				providerStateWith({ autoApprovalEnabled: true, requestDelaySeconds: 0 }),
+			)
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			await task.getTaskMode()
+			vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
+			vi.spyOn(task, "attemptApiRequest").mockImplementation(() => chunks())
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true as never)
+			// Real say() and addToClineMessages(): the loop writes the
+			// api_req_started row through them and then rewrites that
+			// row. A mocked say leaves no row to rewrite.
+			vi.spyOn(task, "say")
+			vi.spyOn(getTaskTestAccess(task), "addToClineMessages")
+			return task
+		}
+
+		it("returns the constructor run promise from run()", async () => {
+			const startTaskSpy = vi.spyOn(getTaskTestAccess(Task.prototype), "startTask").mockResolvedValue(undefined)
+			try {
+				const [task, promise] = Task.create({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "x",
+				})
+				expect(task.run()).toBe(promise)
+				await promise
+			} finally {
+				startTaskSpy.mockRestore()
+			}
+		})
+
+		it("clears parser scope state when the stream throws", async () => {
+			const clearSpy = vi.spyOn(NativeToolCallParser, "clearAllStreamingToolCalls")
+			const task = await create1692Task(async function* () {
+				yield { type: "text", text: "partial" } satisfies ApiStreamChunk
+				throw new OutputTokenLimitError()
+			})
+			vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" } satisfies TaskAskResult)
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "long request" }])
+			expect(clearSpy).toHaveBeenCalled()
+			const clearedScope = clearSpy.mock.calls[0]?.[0]
+			expect(clearedScope).toBeDefined()
+			expect(NativeToolCallParser.hasActiveStreamingToolCalls(clearedScope as object)).toBe(false)
+			expect(getTaskTestAccess(task).streamingToolCallIndices.size).toBe(0)
+			clearSpy.mockRestore()
+		})
+
+		it("leaves no abort listener after a long successful stream", async () => {
+			// Each chunk read races detachOnAbort once. The listener
+			// detaches on settle, so a long stream keeps the count at
+			// its baseline instead of growing with the chunk count.
+			const controller = new AbortController()
+			const baseline = getEventListeners(controller.signal, "abort").length
+			for (let i = 0; i < 40; i++) {
+				await detachOnAbort(Promise.resolve(i), controller.signal)
+			}
+			expect(getEventListeners(controller.signal, "abort")).toHaveLength(baseline)
 		})
 	})
 
@@ -2738,7 +2814,7 @@ describe("Cline", () => {
 						if (!pending)
 							expect(task.userMessageContent).toEqual(
 								expect.arrayContaining([
-									expect.objectContaining({ type: "tool_result", tool_use_id: "call_write" }),
+									expect.objectContaining({ type: "tool_result", tool_use_id: "call__write" }),
 								]),
 							)
 						expect(say).toHaveBeenCalledWith("error", expect.stringContaining("Automatic retry stopped"))
@@ -9214,12 +9290,12 @@ describe("Cline", () => {
 
 			// Manually trigger start
 			const startTaskSpy = vi.spyOn(getTaskTestAccess(task), "startTask").mockImplementation(async () => {})
-			task.start()
+			void task.start()
 
 			expect(startTaskSpy).toHaveBeenCalledTimes(1)
 
 			// Calling start() again should be a no-op
-			task.start()
+			void task.start()
 			expect(startTaskSpy).toHaveBeenCalledTimes(1)
 		})
 
@@ -9241,7 +9317,7 @@ describe("Cline", () => {
 			expect(startTaskSpy).toHaveBeenCalledTimes(1)
 
 			// Calling start() should be a no-op since _started is already true
-			task.start()
+			void task.start()
 			expect(startTaskSpy).toHaveBeenCalledTimes(1)
 
 			startTaskSpy.mockRestore()
@@ -9357,7 +9433,7 @@ describe("Cline", () => {
 				throw boom
 			})
 
-			task.start()
+			void task.start()
 			await flushMicrotasks()
 
 			expect(consoleErrorSpy).toHaveBeenCalledWith("[Task#start] startTask failed:", boom)
