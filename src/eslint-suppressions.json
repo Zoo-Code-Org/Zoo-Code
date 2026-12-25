@@ -1221,7 +1221,7 @@
 	},
 	"services/mcp/utils/__tests__/oauth.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 9
+			"count": 8
 		}
 	},
 	"services/mcp/utils/callbackServer.ts": {
