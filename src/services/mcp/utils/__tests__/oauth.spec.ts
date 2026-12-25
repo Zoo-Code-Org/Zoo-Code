@@ -369,16 +369,55 @@ describe("fetchOAuthAuthServerMetadata", () => {
 		)
 	})
 
-	it("returns null when the discovery endpoint returns a non-OK response", async () => {
-		;(discoverOAuthProtectedResourceMetadata as any).mockResolvedValue({
+	it("falls back to the path-appended OpenID configuration for a Keycloak realm issuer", async () => {
+		const issuer = "https://sso.example.com/realms/demo"
+		vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValueOnce({
+			resource: "https://example.com/mcp",
+			authorization_servers: [issuer],
+		})
+		const meta = { issuer, token_endpoint: `${issuer}/protocol/openid-connect/token` }
+		mockFetch.mockImplementation(async (url: string) =>
+			url === `${issuer}/.well-known/openid-configuration`
+				? Response.json(meta)
+				: new Response(null, { status: 404 }),
+		)
+
+		const result = await fetchOAuthAuthServerMetadata("https://example.com/mcp")
+
+		expect(result).toEqual({ authServerMeta: meta, resourceIndicator: "https://example.com/mcp" })
+		expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+			"https://sso.example.com/.well-known/oauth-authorization-server/realms/demo",
+			"https://sso.example.com/.well-known/openid-configuration/realms/demo",
+			"https://sso.example.com/realms/demo/.well-known/openid-configuration",
+		])
+	})
+
+	it("rejects an OpenID configuration for another issuer", async () => {
+		vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValueOnce({
+			resource: "https://example.com/mcp",
+			authorization_servers: ["https://auth.example.com"],
+		})
+		mockFetch
+			.mockResolvedValueOnce(new Response(null, { status: 404 }))
+			.mockResolvedValueOnce(Response.json({ issuer: "https://other.example.com" }))
+
+		await expect(fetchOAuthAuthServerMetadata("https://example.com/mcp")).resolves.toBeNull()
+	})
+
+	it("returns null when every discovery endpoint returns a non-OK response", async () => {
+		vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValueOnce({
 			resource: "https://example.com/",
 			authorization_servers: ["https://auth.example.com"],
 		})
-
-		mockFetch.mockResolvedValueOnce({ ok: false, status: 404 })
+		mockFetch.mockImplementation(async () => new Response(null, { status: 404 }))
 
 		const result = await fetchOAuthAuthServerMetadata("https://example.com/mcp")
+
 		expect(result).toBeNull()
+		expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+			"https://auth.example.com/.well-known/oauth-authorization-server",
+			"https://auth.example.com/.well-known/openid-configuration",
+		])
 	})
 
 	it("returns null when fetch throws", async () => {

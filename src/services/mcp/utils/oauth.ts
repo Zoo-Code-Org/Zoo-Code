@@ -52,6 +52,10 @@ export function isSafeOAuthUrl(url: URL): boolean {
  *     Correct:   https://example.com/.well-known/oauth-authorization-server/auth/public
  *     SDK wrong: https://example.com/auth/public/.well-known/oauth-authorization-server
  *
+ *     When that URL returns an error status, tries the OpenID Connect Discovery
+ *     URLs. Keycloak, for example, serves only the path-appended form:
+ *     https://example.com/realms/demo/.well-known/openid-configuration
+ *
  * Returns an {@link OAuthDiscoveryResult} on success, or `null` if any step fails.
  */
 const DISCOVERY_TIMEOUT_MS = 5_000
@@ -80,15 +84,8 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 			console.warn("[MCP OAuth] Discovery rejected an unsafe issuer URL")
 			return null
 		}
-		const base = `${parsed.protocol}//${parsed.host}`
-		const issuePath = parsed.pathname.replace(/\/$/, "") || ""
-		const discoveryUrl = `${base}/.well-known/oauth-authorization-server${issuePath}`
-
-		const response = await fetch(discoveryUrl, {
-			headers: { Accept: "application/json" },
-			signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-		})
-		if (!response.ok) return null
+		const response = await fetchFirstOk(authServerMetadataUrls(parsed))
+		if (!response) return null
 		const authServerMeta = (await response.json()) as Record<string, unknown>
 		if (
 			typeof authServerMeta.issuer !== "string" ||
@@ -101,6 +98,34 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 	} catch {
 		return null
 	}
+}
+
+/**
+ * Lists the metadata URLs of an issuer in the order of the MCP authorization
+ * specification: RFC 8414, then OpenID Connect Discovery with the well-known
+ * segment inserted before the issuer path, then appended after it.
+ */
+function authServerMetadataUrls(issuer: URL): string[] {
+	const base = `${issuer.protocol}//${issuer.host}`
+	const issuerPath = issuer.pathname.replace(/\/$/, "")
+	const urls = [
+		`${base}/.well-known/oauth-authorization-server${issuerPath}`,
+		`${base}/.well-known/openid-configuration${issuerPath}`,
+	]
+	if (issuerPath) urls.push(`${base}${issuerPath}/.well-known/openid-configuration`)
+	return urls
+}
+
+/** Fetches the URLs in order and returns the first response with an OK status. */
+async function fetchFirstOk(urls: string[]): Promise<Response | undefined> {
+	for (const url of urls) {
+		const response = await fetch(url, {
+			headers: { Accept: "application/json" },
+			signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+		})
+		if (response.ok) return response
+	}
+	return undefined
 }
 
 async function discoverProtectedResourceMetadata(serverUrl: string): Promise<OAuthProtectedResourceMetadata> {
