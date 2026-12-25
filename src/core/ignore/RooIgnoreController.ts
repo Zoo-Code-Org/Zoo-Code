@@ -194,24 +194,26 @@ export class RooIgnoreController {
 		]
 
 		if (fileReadingCommands.includes(baseCommand)) {
-			const rules = this.workspaceRules
-				? this.workspaceRules.getTaskCommandRules()
-				: (this.getDirectoryRules() ?? null)
-			if (rules === null) return undefined // The rule file is absent or empty.
+			const rules = this.getDirectoryRules()
+			if (!this.workspaceRules && !rules) return undefined
 
 			// Check each argument that could be a file path
 			for (let i = 1; i < parts.length; i++) {
 				const arg = parts[i]
 				// Skip command flags/options (both Unix and PowerShell style)
-				if (arg.startsWith("-") || arg.startsWith("/")) {
+				if (arg.startsWith("-") || (!this.workspaceRules && arg.startsWith("/"))) {
 					continue
 				}
 				// Ignore PowerShell parameter names
-				if (arg.includes(":")) {
+				if (arg.includes(":") && !(this.workspaceRules && path.isAbsolute(arg))) {
 					continue
 				}
 				// Validate file access
-				if (rules === undefined || !this.validateDirectoryAccess(arg, rules)) {
+				if (
+					this.workspaceRules
+						? !this.workspaceRules.validateAccess(arg)
+						: !rules || !this.validateDirectoryAccess(arg, rules)
+				) {
 					return arg
 				}
 			}

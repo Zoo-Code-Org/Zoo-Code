@@ -476,6 +476,20 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			;(manager as any)._configManager = mockConfigManager
 		})
 
+		it("retires ignore subscriptions on service replacement and shutdown", async () => {
+			await manager["_recreateServices"]()
+			const first = manager["_indexIgnoreController"]!
+			const releaseFirst = vi.spyOn(first, "dispose")
+			await manager["_recreateServices"]()
+			expect(releaseFirst).toHaveBeenCalledOnce()
+			const second = manager["_indexIgnoreController"]!
+			expect(second).not.toBe(first)
+			const releaseSecond = vi.spyOn(second, "dispose")
+			manager.dispose()
+			expect(releaseSecond).toHaveBeenCalledOnce()
+			expect(releaseFirst).toHaveBeenCalledOnce()
+		})
+
 		it("should create indexing services without a startup embedder validation request", async () => {
 			mockServiceFactoryInstance.validateEmbedder.mockResolvedValue({
 				valid: false,

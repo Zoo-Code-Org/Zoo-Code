@@ -7,6 +7,7 @@ import path from "node:path"
 import { fileExistsAtPath } from "../../../utils/fs"
 import { isPathInsideExactWorkspace, isPathOutsideWorkspace } from "../../../utils/pathUtils"
 import type { Task } from "../../task/Task"
+import { AskIgnoredError } from "../../task/AskIgnoredError"
 import { ApplyPatchTool } from "../ApplyPatchTool"
 import type { ToolCallbacks } from "../BaseTool"
 
@@ -233,6 +234,70 @@ describe("ApplyPatchTool.execute", () => {
 		expect(fs.writeFile).not.toHaveBeenCalled()
 		expect(fs.unlink).not.toHaveBeenCalled()
 	})
+	it("does not wrap a superseded approval after an earlier write", async () => {
+		mockedFileExistsAtPath.mockResolvedValueOnce(false)
+		const superseded = new AskIgnoredError("superseded")
+		mockAskApproval.mockResolvedValueOnce(true).mockRejectedValueOnce(superseded)
+		const { result } = executeMove(addHunk, moveHunk)
+		await result
+		expect(mockHandleError.mock.calls[0][1]).toBe(superseded)
+		expect(mockPushToolResult).not.toHaveBeenCalled()
+		expect(fs.writeFile).not.toHaveBeenCalled()
+	})
+
+	it("stops before writing when approval changes source ignore rules", async () => {
+		mockAskApproval.mockImplementationOnce(async () => {
+			vi.mocked(mockTask.rooIgnoreController!.validateAccess).mockImplementation((file) => file !== "source.txt")
+			return true
+		})
+		const { result, editor } = executeMove(moveHunk, deleteHunk)
+		await result
+		expect(mockTask.say).toHaveBeenCalledWith("rooignore_error", "source.txt")
+		expect(mockPushToolResult).toHaveBeenCalledTimes(1)
+		expect(editor.reset).toHaveBeenCalledOnce()
+		expect(editor.saveDirectly).not.toHaveBeenCalled()
+		expect(fs.writeFile).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
+	})
+
+	it("reports an edit even if tracking fails immediately after saving", async () => {
+		mockedFileExistsAtPath.mockResolvedValueOnce(false)
+		const { result, editor, files } = executeMove(addHunk, moveHunk)
+		files.trackFileContext.mockRejectedValueOnce(new Error("tracking failed"))
+		await result
+		expect(editor.saveChanges).toHaveBeenCalledOnce()
+		expect(mockTask.didEditFile).toBe(true)
+		expect(mockPushToolResult).not.toHaveBeenCalled()
+		expect(mockHandleError).toHaveBeenCalledWith(
+			"apply patch",
+			expect.objectContaining({ message: 'tracking failed\nEarlier changes already applied: ["created.txt"]' }),
+		)
+		expect(fs.writeFile).not.toHaveBeenCalled()
+	})
+
+	it("preserves approval feedback and committed files when the next move is declined", async () => {
+		mockedFileExistsAtPath.mockResolvedValueOnce(false)
+		mockAskApproval.mockResolvedValueOnce(true).mockImplementationOnce(async (...args) => {
+			const deliver = args[5]
+			if (typeof deliver !== "function") throw new Error("missing denial handler")
+			deliver([
+				{ type: "text", text: "declined with feedback" },
+				{ type: "image", source: "fixture" },
+			])
+			return false
+		})
+		const { result } = executeMove(addHunk, moveHunk, deleteHunk)
+		await result
+		expect(mockPushToolResult).toHaveBeenCalledExactlyOnceWith([
+			{ type: "text", text: "declined with feedback" },
+			{ type: "image", source: "fixture" },
+			{ type: "text", text: 'Earlier changes already applied: ["created.txt"]' },
+		])
+		expect(mockHandleError).not.toHaveBeenCalled()
+		expect(fs.writeFile).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
+	})
+
 	it("delivers both successful writes in patch order as one tool result", async () => {
 		mockedFileExistsAtPath.mockResolvedValueOnce(false)
 		const { result, editor } = executeMove(addHunk, moveHunk)
@@ -303,7 +368,7 @@ describe("ApplyPatchTool.execute", () => {
 			expect.objectContaining({
 				message:
 					"Wrote 'other-root/target.txt' but could not delete the source 'source.txt'. The move is incomplete." +
-					'\nEarlier changes already applied: ["created.txt"]',
+					'\nEarlier changes already applied: ["created.txt","other-root/target.txt"]',
 			}),
 		)
 		expect(fs.unlink).toHaveBeenCalledOnce()
@@ -325,7 +390,7 @@ describe("ApplyPatchTool.execute", () => {
 			"apply patch",
 			expect.objectContaining({
 				message:
-					"Wrote 'other-root/target.txt' but could not delete the source 'source.txt'. The move is incomplete.",
+					"Wrote 'other-root/target.txt' but could not delete the source 'source.txt'. The move is incomplete.\nEarlier changes already applied: [\"other-root/target.txt\"]",
 			}),
 		)
 		expect(editor.pushToolWriteResult).not.toHaveBeenCalled()

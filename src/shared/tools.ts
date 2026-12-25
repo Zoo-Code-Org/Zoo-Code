@@ -56,6 +56,8 @@ export type AskApproval = (
 	progressStatus?: ToolProgressStatus,
 	forceApproval?: boolean,
 	autoApprovalContext?: AutoApprovalContext,
+	/** Multi-entry tools must keep the denial and earlier updates in one result. */
+	onDenied?: PushToolResult,
 ) => Promise<boolean>
 
 export type HandleError = (action: string, error: Error) => Promise<void>

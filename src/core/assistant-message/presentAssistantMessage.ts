@@ -247,6 +247,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				progressStatus?: ToolProgressStatus,
 				isProtected?: boolean,
 				autoApprovalContext?: AutoApprovalContext,
+				onDenied: typeof pushToolResult = pushToolResult,
 			) => {
 				const { response, text, images, autoDenyDetail } = await cline.ask(
 					type,
@@ -267,9 +268,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						// the guard setting, so the payload must stay a retryable error
 						// instead of carrying policy-denial advice.
 						if (autoDenyDetail.kind === "guard_unavailable") {
-							pushToolResult(formatResponse.toolError(buildAutoDenyReason(autoDenyDetail)))
+							onDenied(formatResponse.toolError(buildAutoDenyReason(autoDenyDetail)))
 						} else {
-							pushToolResult(
+							onDenied(
 								formatResponse.toolAutoDenied({
 									reason: buildAutoDenyReason(autoDenyDetail),
 									offendingCommand: autoDenyDetail.command,
@@ -282,9 +283,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 
 					if (text) {
 						await cline.say("user_feedback", text, images)
-						pushToolResult(formatResponse.toolResult(formatResponse.toolDeniedWithFeedback(text), images))
+						onDenied(formatResponse.toolResult(formatResponse.toolDeniedWithFeedback(text), images))
 					} else {
-						pushToolResult(formatResponse.toolDenied())
+						onDenied(formatResponse.toolDenied())
 					}
 					markToolRejected(cline, toolCallId ?? "")
 					return false
@@ -667,6 +668,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				progressStatus?: ToolProgressStatus,
 				isProtected?: boolean,
 				autoApprovalContext?: AutoApprovalContext,
+				onDenied: typeof pushToolResult = pushToolResult,
 			) => {
 				const { response, text, images, queuedMessageId, autoDenyDetail } = await cline.ask(
 					type,
@@ -689,9 +691,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						// the guard setting, so the payload must stay a retryable error
 						// instead of carrying policy-denial advice.
 						if (autoDenyDetail.kind === "guard_unavailable") {
-							pushToolResult(formatResponse.toolError(buildAutoDenyReason(autoDenyDetail)))
+							onDenied(formatResponse.toolError(buildAutoDenyReason(autoDenyDetail)))
 						} else {
-							pushToolResult(
+							onDenied(
 								formatResponse.toolAutoDenied({
 									reason: buildAutoDenyReason(autoDenyDetail),
 									offendingCommand: autoDenyDetail.command,
@@ -712,9 +714,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						await cline.say("user_feedback", text ?? "", images)
 					}
 					if (text || images?.length) {
-						pushToolResult(formatResponse.toolResult(formatResponse.toolDeniedWithFeedback(text), images))
+						onDenied(formatResponse.toolResult(formatResponse.toolDeniedWithFeedback(text), images))
 					} else {
-						pushToolResult(formatResponse.toolDenied())
+						onDenied(formatResponse.toolDenied())
 					}
 					markToolRejected(cline, toolCallId)
 					return false

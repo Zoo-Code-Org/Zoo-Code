@@ -32,7 +32,8 @@ export class FileWatcher implements IFileWatcher {
 	private readonly filePreparation: FilePreparation
 	private ignoreInstance?: Ignore
 	private fileWatcher?: vscode.FileSystemWatcher
-	private ignoreController: RooIgnoreController
+	private readonly ignoreController: RooIgnoreController
+	private readonly ownsIgnoreController: boolean
 	private accumulatedEvents: Map<string, { uri: vscode.Uri; type: "create" | "change" | "delete" }> = new Map()
 	private batchProcessDebounceTimer?: NodeJS.Timeout
 	private readonly BATCH_DEBOUNCE_DELAY_MS = 500
@@ -90,7 +91,8 @@ export class FileWatcher implements IFileWatcher {
 		ignoreController?: RooIgnoreController,
 		batchSegmentThreshold?: number,
 	) {
-		this.ignoreController = ignoreController || new RooIgnoreController(workspacePath)
+		this.ownsIgnoreController = !ignoreController
+		this.ignoreController = ignoreController ?? new RooIgnoreController(workspacePath)
 		if (ignoreInstance) {
 			this.ignoreInstance = ignoreInstance
 		}
@@ -144,6 +146,7 @@ export class FileWatcher implements IFileWatcher {
 	 * Disposes the file watcher
 	 */
 	dispose(): void {
+		if (this.ownsIgnoreController) this.ignoreController.dispose()
 		this.fileWatcher?.dispose()
 		if (this.batchProcessDebounceTimer) {
 			clearTimeout(this.batchProcessDebounceTimer)

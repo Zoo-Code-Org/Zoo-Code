@@ -28,6 +28,7 @@ vi.mock("../../../core/ignore/RooIgnoreController", () => ({
 	RooIgnoreController: vi.fn().mockImplementation(function () {
 		return {
 			validateAccess: vi.fn().mockReturnValue(true),
+			dispose: vi.fn(),
 		}
 	}),
 }))
@@ -184,6 +185,24 @@ describe("FileWatcher", () => {
 		fileWatcher?.dispose()
 		await vi.runOnlyPendingTimersAsync()
 		vi.useRealTimers()
+	})
+
+	it("releases owned ignore rules but leaves borrowed rules with the manager", () => {
+		const owned = fileWatcher["ignoreController"]
+		const dispose = vi.spyOn(owned, "dispose")
+		const borrower = new FileWatcher(
+			"/mock/workspace",
+			mockContext,
+			mockCacheManager,
+			mockEmbedder,
+			mockVectorStore,
+			mockIgnoreInstance,
+			owned,
+		)
+		borrower.dispose()
+		expect(dispose).not.toHaveBeenCalled()
+		fileWatcher.dispose()
+		expect(dispose).toHaveBeenCalledOnce()
 	})
 
 	it("reuses constructor-created preparation for public processFile without writing points or cache", async () => {

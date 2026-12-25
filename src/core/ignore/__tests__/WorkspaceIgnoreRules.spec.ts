@@ -68,6 +68,10 @@ describe("task workspace ignore policy", () => {
 			expect(task.validateAccess(privateFile)).toBe(false)
 			await Promise.all([task.initialize(), directory.initialize()])
 			expect(task.validateAccess(privateFile)).toBe(false)
+			expect(task.validateCommand("cat " + privateFile)).toBe(privateFile)
+			expect(task.validateCommand("cat " + path.join(second, "public.txt"))).toBeUndefined()
+			expect(task.validateCommand("cat ../second/private.txt")).toBe("../second/private.txt")
+			expect(task.validateCommand("cat ../second/public.txt")).toBeUndefined()
 			expect(task.validateAccess("private.txt")).toBe(true)
 			expect(task.validateAccess(path.join(second, "public.txt"))).toBe(true)
 			expect(directory.validateAccess(privateFile)).toBe(true)
@@ -79,20 +83,17 @@ describe("task workspace ignore policy", () => {
 		expect(task.validateAccess(privateFile)).toBe(false)
 	})
 
-	it("keeps terminal checks at the task directory policy", async () => {
+	it("applies workspace rules to relative arguments without widening directory controllers", async () => {
 		await writeFile(path.join(first, ".rooignore"), "local-private.txt\n")
 		await writeFile(path.join(second, ".rooignore"), "secondary-private.txt\n")
 		const task = new RooIgnoreController(first, "workspace")
 		const directory = new RooIgnoreController(first)
 		try {
 			await Promise.all([task.initialize(), directory.initialize()])
-			const commands = [
-				"cat local-private.txt",
-				"cat public.txt; cat local-private.txt",
-				"cat ../second/secondary-private.txt",
-			]
+			const commands = ["cat local-private.txt", "cat public.txt; cat local-private.txt"]
 			for (const command of commands)
 				expect(task.validateCommand(command)).toBe(directory.validateCommand(command))
+			expect(task.validateCommand("cat ../second/secondary-private.txt")).toBe("../second/secondary-private.txt")
 			expect(task.validateCommand(commands[1])).toBe("local-private.txt")
 			expect(task.validateAccess(path.join(second, "secondary-private.txt"))).toBe(false)
 		} finally {
