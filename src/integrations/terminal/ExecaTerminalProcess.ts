@@ -172,16 +172,20 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		// is no longer a safe root for a new process query in that case.
 		if (subprocess.exitCode != null || subprocess.signalCode != null) return
 
-		const snapshot = getChildProcesses(shellPid)
-		// Signal the owned handle immediately. Never wait on CIM or ps to stop the shell.
-		try {
-			subprocess.kill("SIGKILL")
-		} catch (error) {
-			if (getErrorCode(error) !== "ESRCH") {
-				console.warn("[ExecaTerminalProcess#abort] Failed to kill subprocess:", error)
+		const signalShell = () => {
+			try {
+				subprocess.kill("SIGKILL")
+			} catch (error) {
+				if (getErrorCode(error) !== "ESRCH") {
+					console.warn("[ExecaTerminalProcess#abort] Failed to kill subprocess:", error)
+				}
 			}
 		}
-
+		// Unix reparents descendants on shell exit. Keep the shell alive until
+		// the bounded ps lookup settles. Windows retains the creating PID.
+		const snapshot = getChildProcesses(shellPid)
+		const windows = process.platform === "win32"
+		if (windows) signalShell()
 		try {
 			const children = await snapshot
 			for (const { pid } of children.reverse()) {
@@ -196,6 +200,8 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			}
 		} catch (error) {
 			console.warn(`[ExecaTerminalProcess#abort] Failed to get process tree for PID ${shellPid}:`, error)
+		} finally {
+			if (!windows) signalShell()
 		}
 	}
 

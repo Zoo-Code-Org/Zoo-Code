@@ -367,6 +367,11 @@ describe("ExecaTerminalProcess", () => {
 				try {
 					terminalProcess.abort()
 					await running
+					if (!lookupFails) {
+						expect(kill.mock.invocationCallOrder[0]).toBeLessThan(
+							streamControl.kill.mock.invocationCallOrder[0],
+						)
+					}
 					expect(execa).toHaveBeenCalledWith(expect.not.objectContaining({ detached: true }))
 					expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
 					expect(kill.mock.calls).toEqual(lookupFails ? [] : [[child, "SIGKILL"]])
