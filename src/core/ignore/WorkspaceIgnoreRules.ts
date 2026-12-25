@@ -5,7 +5,7 @@ import * as vscode from "vscode"
 import delay from "delay"
 import { getErrorCode } from "../../utils/errorCode"
 import { t } from "../../i18n"
-import { isResolvedPathInRoot, tryResolveWorkspaceTarget } from "../../utils/pathUtils"
+import { containsNamedPath, isResolvedPathInRoot, tryResolveWorkspaceTarget } from "../../utils/pathUtils"
 
 const INITIAL_RETRY_DELAYS_MS = [100, 250, 500]
 const FAILED_ROOT_RETRY_INTERVAL_MS = 1500
@@ -140,23 +140,6 @@ export class WorkspaceIgnoreRules {
 		)
 	}
 
-	private containsNamedPath(root: string, lexical: string, directory: string | undefined): boolean {
-		if (isResolvedPathInRoot(root, lexical)) return true
-		if (process.platform !== "win32" || !isResolvedPathInRoot(root.toLowerCase(), lexical.toLowerCase())) {
-			return false
-		}
-
-		// Casing selects a candidate only. Resolve the spelling of the root prefix, not
-		// the full path: a link below it still needs the named root's ignore rules.
-		const prefix = lexical.slice(0, path.resolve(root).length)
-		const resolvedPrefix = tryResolveWorkspaceTarget(prefix)
-		return (
-			directory === undefined ||
-			resolvedPrefix === undefined ||
-			(isResolvedPathInRoot(directory, resolvedPrefix) && isResolvedPathInRoot(resolvedPrefix, directory))
-		)
-	}
-
 	private refreshRules(root: string, state: RootRules, canonical: string | undefined): void {
 		if (canonical && state.load?.directory && state.load.directory !== canonical) {
 			void this.loadRooIgnore(root)
@@ -184,7 +167,7 @@ export class WorkspaceIgnoreRules {
 		for (const [root, state] of this.roots) {
 			const canonical = tryResolveWorkspaceTarget(root)
 			const knownDirectory = canonical ?? state.canonicalRoot
-			const lexicalMatch = this.containsNamedPath(root, lexical, knownDirectory)
+			const lexicalMatch = containsNamedPath(root, lexical, knownDirectory)
 			const canonicalMatch = knownDirectory !== undefined && isResolvedPathInRoot(knownDirectory, target)
 			if (!lexicalMatch && !canonicalMatch) continue
 

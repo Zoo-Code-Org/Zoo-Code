@@ -135,8 +135,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 				// Check access permissions
 				const accessAllowed = task.rooIgnoreController?.validateAccess(relPath)
 				if (!accessAllowed) {
-					await task.say("rooignore_error", relPath)
-					pushToolResult(formatResponse.rooIgnoreError(relPath))
+					await this.reportIgnoredPath(relPath, task, callbacks, committed)
 					return
 				}
 
@@ -349,6 +348,15 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		return true
 	}
 
+	private async reportIgnoredPath(file: string, task: Task, callbacks: ToolCallbacks, committed: readonly string[]) {
+		const prior = this.describeAppliedChanges(committed)
+		await task.say("rooignore_error", file)
+		if (prior) await task.say("error", prior.trim())
+		callbacks.pushToolResult(formatResponse.rooIgnoreError(file) + prior)
+	}
+	private describeAppliedChanges(committed: readonly string[]) {
+		return committed.length ? "\nEarlier changes already applied: " + JSON.stringify(committed) : ""
+	}
 	private async validateMoveDestination(
 		source: string,
 		movePath: string,
@@ -356,11 +364,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		callbacks: ToolCallbacks,
 		committed: readonly string[] = [],
 	): Promise<boolean> {
-		const prior = committed.length ? "\nEarlier changes already applied: " + JSON.stringify(committed) : ""
 		if (!task.rooIgnoreController?.validateAccess(movePath)) {
-			await task.say("rooignore_error", movePath)
-			if (prior) await task.say("error", prior.trim())
-			callbacks.pushToolResult(formatResponse.rooIgnoreError(movePath) + prior)
+			await this.reportIgnoredPath(movePath, task, callbacks, committed)
 			return false
 		}
 
@@ -389,7 +394,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		task.consecutiveMistakeCount++
 		task.recordToolError("apply_patch")
-		const errorMessage = `Cannot move file to ${reason}: ${movePath}${prior}`
+		const errorMessage = `Cannot move file to ${reason}: ${movePath}${this.describeAppliedChanges(committed)}`
 		await task.say("error", errorMessage)
 		callbacks.pushToolResult(formatResponse.toolError(errorMessage))
 		return false

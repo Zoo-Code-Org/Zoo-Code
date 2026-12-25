@@ -40,17 +40,30 @@ export function isPathInsideExactWorkspace(filePath: string): boolean {
 	)
 }
 
+/** Match the supplied root prefix before following any links below it. */
+export function containsNamedPath(root: string, lexical: string, directory: string | undefined): boolean {
+	if (isResolvedPathInRoot(root, lexical)) return true
+	if (process.platform !== "win32" || !isResolvedPathInRoot(root.toLowerCase(), lexical.toLowerCase())) {
+		return false
+	}
+
+	// Casing selects a candidate only. Resolve the spelling of the root prefix, not
+	// the full path: a link below it still needs the named root's access rules.
+	const prefix = lexical.slice(0, path.resolve(root).length)
+	const resolvedPrefix = tryResolveWorkspaceTarget(prefix)
+	return (
+		directory === undefined ||
+		resolvedPrefix === undefined ||
+		(isResolvedPathInRoot(directory, resolvedPrefix) && isResolvedPathInRoot(resolvedPrefix, directory))
+	)
+}
+
 /** Determine whether an outside path can use a file grant. */
 export function canUseExternalFileGrant(filePath: string): boolean {
 	const absolutePath = resolveForContainment(filePath)
 	const namedRoots = workspaceRootsForContainment().filter((root) => isNamedPathInRoot(root, absolutePath))
-	for (const root of namedRoots.filter(isProjectRoot)) {
-		if (isPathInRoot(root, absolutePath)) return false
-		// A case-sensitive sibling is a different directory. Only grant a direct path
-		// when the filesystem distinguishes the requested prefix from the open root.
-		const configured = tryResolveWorkspaceTarget(root)
-		const prefix = tryResolveWorkspaceTarget(absolutePath.slice(0, root.length))
-		if (!configured || !prefix || resolveForContainment(configured) === resolveForContainment(prefix)) return false
+	for (const root of namedRoots) {
+		if (isProjectRoot(root) && containsNamedPath(root, absolutePath, tryResolveWorkspaceTarget(root))) return false
 	}
 	if (namedRoots.length === 0) return true
 

@@ -1,7 +1,12 @@
 import path from "path"
 import * as vscode from "vscode"
 import ignore, { Ignore } from "ignore"
-import { isResolvedPathInRoot, resolveWorkspaceTarget, tryResolveWorkspaceTarget } from "../../utils/pathUtils"
+import {
+	containsNamedPath,
+	isResolvedPathInRoot,
+	resolveWorkspaceTarget,
+	tryResolveWorkspaceTarget,
+} from "../../utils/pathUtils"
 
 export const SHIELD_SYMBOL = "\u{1F6E1}"
 
@@ -42,19 +47,25 @@ export class RooProtectedController {
 	isWriteProtected(filePath: string): boolean {
 		try {
 			const absolutePath = path.resolve(this.cwd, filePath)
+			const canonical = resolveWorkspaceTarget(absolutePath)
 			const workspaceRoots = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? []
 			const roots = new Set([this.cwd, ...workspaceRoots].map((root) => path.resolve(root)))
 			const matches = (root: string, target: string) => {
-				if (!isResolvedPathInRoot(root, target)) return false
 				const relative = path.relative(root, target)
 				if (!relative) return false
 				return this.ignoreInstance.ignores(relative.toPosix())
 			}
-			if ([...roots].some((root) => matches(root, absolutePath))) return true
-			const canonical = resolveWorkspaceTarget(absolutePath)
+			for (const root of roots) {
+				if (
+					containsNamedPath(root, absolutePath, tryResolveWorkspaceTarget(root)) &&
+					matches(root, absolutePath)
+				)
+					return true
+			}
 			return [...roots].some((root) => {
 				const realRoot = tryResolveWorkspaceTarget(root)
-				if (realRoot !== undefined) return matches(realRoot, canonical)
+				if (realRoot !== undefined)
+					return isResolvedPathInRoot(realRoot, canonical) && matches(realRoot, canonical)
 				return isResolvedPathInRoot(root, absolutePath)
 			})
 		} catch (error) {

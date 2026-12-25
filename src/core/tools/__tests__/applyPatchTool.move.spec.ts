@@ -1,4 +1,4 @@
-// npx vitest run core/tools/__tests__/applyPatchTool.execute.spec.ts
+// npx vitest run core/tools/__tests__/applyPatchTool.move.spec.ts
 
 import type { MockedFunction } from "vitest"
 import fs from "fs/promises"
@@ -62,6 +62,7 @@ describe("ApplyPatchTool.execute", () => {
 			consecutiveMistakeCount: 0,
 			recordToolUsage: vi.fn(),
 			recordToolError: vi.fn(),
+			// Task exposes concrete controllers. These doubles implement only validateAccess and isWriteProtected.
 			rooIgnoreController: {
 				validateAccess: vi.fn().mockReturnValue(true),
 			} as unknown as Task["rooIgnoreController"],
@@ -229,6 +230,24 @@ describe("ApplyPatchTool.execute", () => {
 		await result
 		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("same file as the source"))
 		expect(editor.saveDirectly).not.toHaveBeenCalled()
+		expect(fs.writeFile).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
+	})
+	it("includes earlier changes when rules begin ignoring a later source", async () => {
+		mockedFileExistsAtPath.mockResolvedValueOnce(false)
+		mockAskApproval.mockImplementationOnce(async () => {
+			vi.mocked(mockTask.rooIgnoreController!.validateAccess).mockImplementation((file) => file !== "source.txt")
+			return true
+		})
+		const { result, editor } = executeMove(addHunk, moveHunk, deleteHunk)
+		await result
+		expect(editor.saveChanges).toHaveBeenCalledOnce()
+		expect(mockAskApproval).toHaveBeenCalledOnce()
+		expect(mockTask.say).toHaveBeenCalledWith("rooignore_error", "source.txt")
+		expect(mockTask.say).toHaveBeenCalledWith("error", 'Earlier changes already applied: ["created.txt"]')
+		expect(mockPushToolResult).toHaveBeenLastCalledWith(
+			expect.stringContaining('Earlier changes already applied: ["created.txt"]'),
+		)
 		expect(fs.writeFile).not.toHaveBeenCalled()
 		expect(fs.unlink).not.toHaveBeenCalled()
 	})

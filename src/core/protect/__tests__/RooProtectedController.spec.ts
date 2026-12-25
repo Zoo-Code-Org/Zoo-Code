@@ -41,7 +41,12 @@ describe("RooProtectedController", () => {
 			try {
 				expect(controller.isWriteProtected(path.join(sibling, "AGENTS.md"))).toBe(false)
 				expect(controller.isWriteProtected(path.join(root, "AGENTS.md"))).toBe(true)
-				real.mockImplementation((file) => String(file).replace(sibling, root))
+				// Only the named directory is the same root. The protected link resolves elsewhere.
+				real.mockImplementation((file) => {
+					if (String(file) === sibling) return root
+					if (String(file) === path.join(sibling, "AGENTS.md")) return path.join(root, "ordinary.txt")
+					return String(file)
+				})
 				expect(controller.isWriteProtected(path.join(sibling, "AGENTS.md"))).toBe(true)
 			} finally {
 				real.mockRestore()
