@@ -208,6 +208,7 @@ vi.mock("vscode", () => ({
 			update: vi.fn(),
 		}),
 		getWorkspaceFolder: vi.fn(),
+		onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
 		onDidChangeConfiguration: vi.fn().mockImplementation(() => {
 			return {
 				dispose: vi.fn(),
