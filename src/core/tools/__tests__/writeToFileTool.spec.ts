@@ -136,7 +136,7 @@ describe("writeToFileTool", () => {
 			return content
 		})
 
-		mockCline.cwd = "/"
+		mockCline.cwd = process.platform === "win32" ? "C:\\" : "/"
 		mockCline.consecutiveMistakeCount = 0
 		mockCline.didEditFile = false
 		mockCline.diffStrategy = undefined
