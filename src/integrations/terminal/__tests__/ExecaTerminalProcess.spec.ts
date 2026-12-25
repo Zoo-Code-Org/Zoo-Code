@@ -355,6 +355,29 @@ describe("ExecaTerminalProcess", () => {
 			},
 		)
 
+		it("keeps the Unix parent available while ps is collecting descendants", async () => {
+			Object.defineProperty(process, "platform", { value: "linux" })
+			let finishLookup!: (children: Array<{ pid: number; parentPid: number }>) => void
+			vi.mocked(getChildProcesses).mockReturnValueOnce(
+				new Promise((resolve) => {
+					finishLookup = resolve
+				}),
+			)
+			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
+			const running = terminalProcess.run("long command")
+			try {
+				terminalProcess.abort()
+				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
+				expect(streamControl.kill).not.toHaveBeenCalled()
+				expect(kill).not.toHaveBeenCalled()
+			} finally {
+				finishLookup([{ pid: mockPid + 1, parentPid: mockPid }])
+				await running
+				kill.mockRestore()
+			}
+			expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+		})
+
 		it.each([false, true])(
 			"preserves Execa cleanup and signals only known Unix children (lookup fails: %s)",
 			async (lookupFails) => {
