@@ -46,6 +46,29 @@ const gpt62NativeModelInfo = {
 } as const satisfies ModelInfo
 
 export const openAiNativeModels = {
+	// https://developers.openai.com/api/docs/models/gpt-6.2-cyber
+	// GPT-6.2 Cyber is OpenAI's cyber model for authorized security research.
+	// Requests require a Daybreak Red organization approval and must carry
+	// access_programs.cyber = "daybreak_red"; the native handler adds that
+	// field for this model. Text-only input and output, no priority tier.
+	"gpt-6.2-cyber": {
+		...gpt62NativeModelInfo,
+		supportsImages: false,
+		inputPrice: 40,
+		outputPrice: 200,
+		cacheWritesPrice: 50,
+		cacheWritesPrice12h: 100,
+		cacheReadsPrice: 2,
+		longContextPricing: {
+			thresholdTokens: 272_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 1.5,
+			cacheWritesPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+		},
+		description:
+			"GPT-6.2 Cyber: OpenAI's reasoning model for authorized security research (Daybreak Red access required)",
+	},
 	// https://developers.openai.com/api/docs/models/gpt-6.3-astra
 	"gpt-6.3-astra": {
 		...gpt62NativeModelInfo,
