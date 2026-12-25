@@ -206,6 +206,11 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			const starting = webviewMessageHandler(providerAsClineProvider, { type: "newTask", text: "first" })
 			await vi.waitFor(() => expect(resolveImageMentions).toHaveBeenCalledOnce())
 			const queued = enqueue()
+			await new Promise<void>((resolve) => setImmediate(resolve))
+			expect(provider.createTask).not.toHaveBeenCalled()
+			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+
 			finishScan()
 			await Promise.all([starting, queued])
 			await replay()
