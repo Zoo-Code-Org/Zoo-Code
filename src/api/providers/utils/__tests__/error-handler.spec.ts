@@ -302,6 +302,20 @@ describe("handleProviderError", () => {
 			throw error
 		}
 
+		it("leaves logging of stream failures to the task", async () => {
+			const error = new TypeError("terminated", { cause: { code: "ECONNRESET" } })
+			error.stack = "private request details"
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				const stream = describeOpenAIStreamErrors(brokenStream(error), providerName)
+				await stream.next()
+				await expect(stream.next()).rejects.toMatchObject({ cause: error })
+				expect(log).not.toHaveBeenCalled()
+			} finally {
+				log.mockRestore()
+			}
+		})
+
 		it("adds the transport cause to a terminated stream without hiding earlier chunks", async () => {
 			const error = new TypeError("terminated", { cause: { code: "ECONNRESET" } })
 			const stream = describeOpenAIStreamErrors(brokenStream(error), providerName)

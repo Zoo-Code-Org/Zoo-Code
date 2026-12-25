@@ -105,6 +105,15 @@ export function handleProviderError(
 		messageTransformer?: (msg: string) => string
 	},
 ): Error {
+	return wrapProviderError(error, providerName, options, true)
+}
+
+function wrapProviderError(
+	error: unknown,
+	providerName: string,
+	options: Parameters<typeof handleProviderError>[2],
+	logError: boolean,
+): Error {
 	const messagePrefix = options?.messagePrefix || "completion"
 
 	if (error instanceof Error) {
@@ -116,14 +125,16 @@ export function handleProviderError(
 
 		const transformedMessage = options?.messageTransformer?.(displayMessage)
 
-		// A transformer can redact credentials. Never log the original stack or cause in that case.
-		console.error(`[${providerName}] API error:`, {
-			message: transformedMessage ?? msg,
-			name: error.name,
-			...(!options?.messageTransformer ? { stack: error.stack } : {}),
-			status: anyErr.status,
-			statusCode: anyErr.statusCode,
-		})
+		if (logError) {
+			// A transformer can redact credentials. Never log the original stack or cause in that case.
+			console.error(`[${providerName}] API error:`, {
+				message: transformedMessage ?? msg,
+				name: error.name,
+				...(!options?.messageTransformer ? { stack: error.stack } : {}),
+				status: anyErr.status,
+				statusCode: anyErr.statusCode,
+			})
+		}
 
 		let wrapped: Error
 
@@ -201,7 +212,8 @@ export async function* describeOpenAIStreamErrors<T>(
 		yield* stream
 	} catch (error) {
 		if (error instanceof Error && error.message === "terminated" && getTransportCauseDetails(error.cause).length) {
-			throw handleOpenAIError(error, providerName)
+			// Task owns stream diagnostics and can suppress them after cancellation.
+			throw wrapProviderError(error, providerName, undefined, false)
 		}
 		throw error
 	}
