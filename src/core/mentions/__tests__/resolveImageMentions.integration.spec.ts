@@ -34,6 +34,16 @@ it("attaches bytes from a permitted image through a linked workspace directory",
 	expect(result.images[0]).toContain("data:image/png;base64,")
 })
 
+it("attaches an image when the working directory is a link to the workspace", async () => {
+	const linkedWorkspace = path.join(temp, "linked-workspace")
+	await fs.symlink(workspace, linkedWorkspace, "junction")
+
+	const result = await resolveImageMentions({ text: "See @/assets/photo.png", cwd: linkedWorkspace })
+
+	expect(result.images).toHaveLength(1)
+	expect(result.images[0]).toContain("data:image/png;base64,")
+})
+
 it("rejects an image link outside the workspace", async () => {
 	const result = await resolveImageMentions({ text: "See @/escape/photo.png", cwd: workspace })
 
