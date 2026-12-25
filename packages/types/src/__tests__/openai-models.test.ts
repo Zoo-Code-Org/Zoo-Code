@@ -68,6 +68,35 @@ describe("OpenAI native models", () => {
 		}
 	})
 
+	it("publishes GPT-6.2 Cyber with Daybreak pricing, text-only input, and no priority tier", () => {
+		// https://developers.openai.com/api/docs/models/gpt-6.2-cyber
+		const model = openAiNativeModels["gpt-6.2-cyber"]
+		expect(model).toMatchObject({
+			maxTokens: 128_000,
+			contextWindow: 1_050_000,
+			supportsImages: false,
+			supportsPromptCache: true,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+			requiredReasoningEffort: true,
+			inputPrice: 40,
+			outputPrice: 200,
+			cacheWritesPrice: 50,
+			cacheWritesPrice12h: 100,
+			cacheReadsPrice: 2,
+			longContextPricing: {
+				thresholdTokens: 272_000,
+				inputPriceMultiplier: 2,
+				outputPriceMultiplier: 1.5,
+				cacheReadsPriceMultiplier: 2,
+				cacheWritesPriceMultiplier: 2,
+			},
+		})
+		// GPT-6.2 Cyber is a Daybreak Red program model; it has no standard
+		// priority service tier and is not part of the ChatGPT Codex catalog.
+		expect("tiers" in model).toBe(false)
+		expect("gpt-6.2-cyber" in openAiCodexModels).toBe(false)
+	})
+
 	it("describes GPT-6.1 Terra pricing and optional native reasoning without changing defaults", () => {
 		expect(openAiNativeDefaultModelId).toBe("gpt-5.6-sol")
 		expect(openAiCodexDefaultModelId).toBe("gpt-5.6-sol")
