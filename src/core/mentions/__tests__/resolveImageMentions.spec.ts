@@ -187,6 +187,30 @@ describe("resolveImageMentions", () => {
 		expect(mockValidateImage).toHaveBeenNthCalledWith(3, 1, true, 10, 20, buffer.length / (1024 * 1024))
 	})
 
+	it("passes the remaining message byte budget to each image read", async () => {
+		const firstDataUrl = "data:image/png;base64,YQ=="
+		const secondDataUrl = "data:image/png;base64,Yg=="
+		mockReadImageAsDataUrl
+			.mockResolvedValueOnce({ dataUrl: firstDataUrl, buffer: Buffer.alloc(4 * 1024 * 1024) })
+			.mockResolvedValueOnce({ dataUrl: secondDataUrl, buffer: Buffer.from("b") })
+
+		const result = await resolveImageMentions({
+			text: "See @/first.png and @/second.png",
+			images: [],
+			cwd: "/workspace",
+			maxImageFileSize: 5,
+			maxTotalImageSize: 6,
+		})
+
+		expect(result.images).toEqual([firstDataUrl, secondDataUrl])
+		expect(mockReadImageAsDataUrl).toHaveBeenNthCalledWith(
+			2,
+			path.resolve("/workspace/second.png"),
+			expect.any(Object),
+			2 * 1024 * 1024,
+		)
+	})
+
 	it("should not count unsupported image mentions toward the image count limit", async () => {
 		const existingImages = Array.from(
 			{ length: 19 },
