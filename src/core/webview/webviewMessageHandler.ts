@@ -44,6 +44,7 @@ import { isInvalidDisplayValue } from "../config/displaySettings"
 import { importRooTaskHistory } from "../task-persistence/importRooTaskHistory"
 
 import type { ClineProvider } from "./ClineProvider"
+import type { Task } from "../task/Task"
 import { getBedrockCatalog } from "../../api/providers/fetchers/bedrock"
 import { findOriginalContent } from "./stripOriginalContent"
 import { handleCheckpointRestoreOperation } from "./checkpointRestoreHandler"
@@ -156,6 +157,9 @@ async function broadcastTelemetryState(origin?: ClineProvider): Promise<void> {
 	const { ClineProvider } = await import("./ClineProvider")
 	await ClineProvider.broadcastTelemetryState(origin)
 }
+
+// Webview messages run concurrently. A draft can arrive before the first image scan finishes.
+const pendingTaskCreations = new WeakMap<ClineProvider, Promise<Task>>()
 
 export const webviewMessageHandler = async (
 	provider: ClineProvider,
@@ -725,26 +729,21 @@ export const webviewMessageHandler = async (
 			// Confirm renderer liveness and advance the watchdog recovery health window.
 			provider.updateWebviewHeartbeat()
 			break
-		case "newTask":
-			// Initializing new instance of Cline will make sure that any
-			// agentically running promises in old instance don't affect our new
-			// task. This essentially creates a fresh slate for the new task.
+		case "newTask": {
+			const segments = segmentsOf(message)
+			const creation = resolveIncomingImages({ text: message.text, images: message.images, segments }).then(
+				({ text, images }) =>
+					provider.createTask(
+						text,
+						images,
+						undefined,
+						{ taskId: message.taskId, segments },
+						message.taskConfiguration,
+					),
+			)
+			pendingTaskCreations.set(provider, creation)
 			try {
-				const resolved = await resolveIncomingImages({
-					text: message.text,
-					images: message.images,
-					segments: segmentsOf(message),
-				})
-				await provider.createTask(
-					resolved.text,
-					resolved.images,
-					undefined,
-					{
-						taskId: message.taskId,
-						segments: segmentsOf(message),
-					},
-					message.taskConfiguration,
-				)
+				await creation
 			} catch (error) {
 				// For all errors, reset the UI and show error
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
@@ -753,10 +752,15 @@ export const webviewMessageHandler = async (
 					`Failed to create task: ${error instanceof Error ? error.message : String(error)}`,
 				)
 				break
+			} finally {
+				if (pendingTaskCreations.get(provider) === creation) {
+					pendingTaskCreations.delete(provider)
+				}
 			}
 			// Publish the Stop target even if the scheduler has not started the task.
 			await provider.postStateToWebviewWithoutTaskHistory()
 			break
+		}
 		case "customInstructions":
 			await provider.updateCustomInstructions(message.text)
 			break
@@ -4320,8 +4324,25 @@ export const webviewMessageHandler = async (
 
 		case "queueMessage": {
 			const segments = segmentsOf(message)
-			const resolved = await resolveIncomingImages({ text: message.text, images: message.images, segments })
-			provider.getCurrentTask()?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
+			const draft = { text: message.text, images: message.images, segments }
+			try {
+				const creation = pendingTaskCreations.get(provider)
+				const task = creation ? await creation : provider.getCurrentTask()
+				if (task && task === provider.getCurrentTask()) {
+					const { text, images } = await resolveIncomingImages(draft)
+					// The user can switch tasks while the draft's images are being resolved.
+					if (
+						task === provider.getCurrentTask() &&
+						task.messageQueueService.addMessage(text, images, segments)
+					) {
+						break
+					}
+				}
+			} catch (error) {
+				provider.log(`[queueMessage] Could not queue the draft: ${error}`)
+			}
+			// The chat box was cleared on send. Return the original input if the queue did not accept it.
+			await provider.postMessageToWebview({ type: "invoke", invoke: "setChatBoxMessage", ...draft })
 			break
 		}
 		case "removeQueuedMessage": {

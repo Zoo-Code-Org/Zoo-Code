@@ -72,7 +72,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		currentTask = {
 			handleWebviewAskResponse: vi.fn(),
 			messageQueueService: {
-				addMessage: vi.fn(),
+				addMessage: vi.fn(() => ({ id: "q1" })),
 				beginEdit: vi.fn(() => 7),
 				commitEdit: vi.fn(() => true),
 			},
@@ -148,6 +148,79 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 
 		expect(provider.createTask).toHaveBeenCalledWith(text, [], undefined, expect.anything(), undefined)
 		expect(provider.postStateToWebviewWithoutTaskHistory).toHaveBeenCalledOnce()
+	})
+
+	describe("queueMessage delivery", () => {
+		const draft = { text, segments, images: ["data:attached"] }
+		const enqueue = () => webviewMessageHandler(providerAsClineProvider, { type: "queueMessage", ...draft })
+		const restoreDraft = { type: "invoke", invoke: "setChatBoxMessage", ...draft }
+
+		it("queues the draft once when the first message is still resolving images", async () => {
+			provider.getCurrentTask.mockReturnValue(undefined)
+			provider.createTask.mockImplementation(() => {
+				provider.getCurrentTask.mockReturnValue(currentTask)
+				return currentTask
+			})
+			let finishScan!: () => void
+			const scan = new Promise<void>((resolve) => (finishScan = resolve))
+			resolveImageMentions.mockImplementationOnce(async () => {
+				await scan
+				return { text: "", images: [] }
+			})
+
+			const starting = webviewMessageHandler(providerAsClineProvider, { type: "newTask", text: "first" })
+			await vi.waitFor(() => expect(resolveImageMentions).toHaveBeenCalledOnce())
+			const queued = enqueue()
+			finishScan()
+			await Promise.all([starting, queued])
+
+			expect(currentTask.messageQueueService.addMessage).toHaveBeenCalledExactlyOnceWith(
+				text,
+				draft.images,
+				segments,
+			)
+			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+		})
+
+		it("returns the draft to the input if creation fails with a previous task still open", async () => {
+			provider.createTask.mockRejectedValueOnce(new Error("creation failed"))
+			const starting = webviewMessageHandler(providerAsClineProvider, { type: "newTask", text: "first" })
+			await Promise.all([starting, enqueue()])
+
+			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(provider.postMessageToWebview).toHaveBeenCalledWith({ type: "invoke", invoke: "newChat" })
+			expect(provider.postMessageToWebview).toHaveBeenCalledWith(restoreDraft)
+		})
+
+		it("returns the draft if the user switches tasks during the image scan", async () => {
+			const otherQueue = { addMessage: vi.fn() }
+			resolveImageMentions.mockImplementationOnce(async () => {
+				provider.getCurrentTask.mockReturnValue({ messageQueueService: otherQueue })
+				return { text: "", images: ["data:resolved"] }
+			})
+
+			await enqueue()
+
+			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(otherQueue.addMessage).not.toHaveBeenCalled()
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(restoreDraft)
+		})
+
+		it.each([
+			{ reason: "no task is active", setup: () => provider.getCurrentTask.mockReturnValue(undefined) },
+			{
+				reason: "the image scan fails",
+				setup: () => resolveImageMentions.mockRejectedValueOnce(new Error("disk")),
+			},
+			{
+				reason: "the queue declines the draft",
+				setup: () => currentTask.messageQueueService.addMessage.mockReturnValueOnce(undefined),
+			},
+		])("returns the original draft when $reason", async ({ setup }) => {
+			setup()
+			await enqueue()
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(restoreDraft)
+		})
 	})
 
 	it("authorizes nothing in an edited message", async () => {
