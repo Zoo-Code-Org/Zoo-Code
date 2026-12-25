@@ -267,7 +267,7 @@ describe("ChatView approval button behavior", () => {
 		{ ask: "command", button: RUN_BUTTON_LABEL, response: "yesButtonClicked" },
 		{ ask: "command", button: DENY_BUTTON_LABEL, response: "noButtonClicked" },
 		{ ask: "followup" },
-		{ ask: "completion_result" },
+		{ ask: "completion_result", button: START_NEW_TASK_BUTTON_LABEL },
 	])("preserves $ask controls after background output (case %#)", async ({ ask, button, response }) => {
 		renderChatView()
 		const [task, prompt] = askMessages(ask)
@@ -277,16 +277,28 @@ describe("ChatView approval button behavior", () => {
 		const output = { type: "say", say: "command_output", ts: 4, text: "done", partial: false } as const
 		await act(async () => hydrateState([...history, output], "task-1"))
 		expect(stopButton()).toBeNull()
-		if (button) {
-			const control = screen.getByText(button)
+		if (ask === "followup") {
+			const composer = screen.getByRole("textbox")
+			expect(composer).toBeEnabled()
+			fireEvent.input(composer, { target: { value: "my answer" } })
+			fireEvent.keyDown(composer, { key: "Enter" })
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "askResponse", askResponse: "messageResponse", text: "my answer" }),
+			)
+		} else {
+			const control = screen.getByText(button!)
 			expect(control).toBeEnabled()
 			fireEvent.click(control)
-			expect(vscode.postMessage).toHaveBeenCalledWith(
-				expect.objectContaining({ type: "askResponse", askResponse: response }),
-			)
-			expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "queueMessage" }))
-			expect(stopButton()).toBeInTheDocument()
+			if (ask === "completion_result") {
+				expect(vscode.postMessage).toHaveBeenCalledWith({ type: "clearTask" })
+			} else {
+				expect(vscode.postMessage).toHaveBeenCalledWith(
+					expect.objectContaining({ type: "askResponse", askResponse: response }),
+				)
+				expect(stopButton()).toBeInTheDocument()
+			}
 		}
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "queueMessage" }))
 	})
 
 	it.each(["completion_result", "api_req_finished"])("keeps Stop through a usage update until %s", async (say) => {

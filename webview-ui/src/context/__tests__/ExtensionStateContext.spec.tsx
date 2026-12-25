@@ -427,9 +427,10 @@ describe("ExtensionStateContext", () => {
 		expect(
 			mergeExtensionState(initial, { ...resumed, clineMessages: [], clineMessagesSeq: 4 }).currentTaskInstanceId,
 		).toBe("previous")
-		expect(
-			mergeExtensionState(initial, { ...resumed, clineMessages: [], clineMessagesSeq: 6 }).currentTaskInstanceId,
-		).toBe("resumed")
+		const fresh = mergeExtensionState(initial, { ...resumed, clineMessages: [], clineMessagesSeq: 6 })
+		expect(fresh.currentTaskInstanceId).toBe("resumed")
+		const delayedSettings = { currentTaskId: "task", currentTaskInstanceId: "previous" }
+		expect(mergeExtensionState(fresh, delayedSettings).currentTaskInstanceId).toBe("resumed")
 		expect(
 			mergeExtensionState(initial, { clineMessages: [], clineMessagesSeq: 6 }).currentTaskInstanceId,
 		).toBeUndefined()

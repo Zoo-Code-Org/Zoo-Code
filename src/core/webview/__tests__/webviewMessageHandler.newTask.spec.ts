@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
 import { webviewMessageHandler } from "../webviewMessageHandler"
+import { MessageQueueService } from "../../message-queue/MessageQueueService"
 import type { ClineProvider } from "../ClineProvider"
 import type { MentionSegment } from "@roo-code/types"
 import type { WebviewMessage } from "../../../shared/WebviewMessage"
@@ -188,6 +189,16 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			await enqueue()
 			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
 			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(restoreDraft)
+		})
+
+		it("queues a text submission once without returning the accepted draft", async () => {
+			const queue = new MessageQueueService()
+			provider.getCurrentTask.mockReturnValue({ ...currentTask, messageQueueService: queue })
+			await webviewMessageHandler(providerAsClineProvider, { type: "queueMessage", text: "follow-up" })
+			await replay()
+
+			expect(queue.messages).toEqual([expect.objectContaining({ text: "follow-up" })])
+			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
 		})
 
 		it("queues the draft once when the first message is still resolving images", async () => {
