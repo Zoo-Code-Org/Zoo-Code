@@ -3007,7 +3007,13 @@ export class ClineProvider
 	 */
 	async postStateToWebviewWithoutClineMessages(): Promise<void> {
 		const state = await this.getStateToPostToWebview({ includeTaskHistory: false })
-		const { clineMessages: _omitMessages, taskHistory: _omitHistory, ...rest } = state
+		// Keep the task ID for task-scoped settings, but only message snapshots can set the Stop target.
+		const {
+			clineMessages: _omitMessages,
+			taskHistory: _omitHistory,
+			currentTaskInstanceId: _omitInstance,
+			...rest
+		} = state
 		await this.postMessageToWebview({ type: "state", state: rest })
 	}
 

@@ -6020,6 +6020,25 @@ describe("Cline", () => {
 			vi.useRealTimers()
 		})
 
+		it("does not finalize another execution's partial command output", async () => {
+			const { task } = createStreamingTask()
+			const output = (commandExecutionId: string, text: string, partial: boolean) =>
+				task.say("command_output", text, undefined, partial, undefined, undefined, {
+					commandExecutionId,
+					isNonInteractive: true,
+				})
+			await output("b", "working", true)
+			await output("a", "finished", false)
+			expect(task.clineMessages).toMatchObject([
+				{ commandExecutionId: "b", text: "working", partial: true },
+				{ commandExecutionId: "a", text: "finished" },
+			])
+			await output("b", "more", true)
+			await output("b", "done", false)
+			expect(task.clineMessages).toHaveLength(3)
+			expect(task.clineMessages.at(-1)).toMatchObject({ commandExecutionId: "b", text: "done", partial: false })
+		})
+
 		it("coalesces a burst of partial updates and delivers the latest text last", async () => {
 			const { task, messageUpdates } = createStreamingTask()
 

@@ -3811,6 +3811,21 @@ describe("ClineProvider", () => {
 		expect(postMessageSpy.mock.calls[0]?.[0].state).not.toHaveProperty("taskHistory")
 	})
 
+	test("settings-only posts omit the cancellation instance but retain the task scope", async () => {
+		const state = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+		vi.spyOn(provider, "getStateToPostToWebview").mockResolvedValueOnce({
+			...state,
+			currentTaskId: "task-a",
+			currentTaskInstanceId: "run-a",
+		})
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		await provider.postStateToWebviewWithoutClineMessages()
+		const snapshot = post.mock.calls[0][0].state
+		expect(snapshot?.currentTaskId).toBe("task-a")
+		expect(snapshot).not.toHaveProperty("currentTaskInstanceId")
+		expect(snapshot).not.toHaveProperty("clineMessages")
+	})
+
 	test("getStateToPostToWebview computes task history once after its base state resolves", async () => {
 		const historyItem = {
 			id: "history-task",

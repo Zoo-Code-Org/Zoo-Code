@@ -300,8 +300,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// Background commands can finish after a new prompt or task completion.
 		// Only the Proceed/Kill prompt ends when the final output arrives.
 		if (action?.ask === "command_output") {
+			// Older prompts use the preceding command approval timestamp as the execution ID.
+			const executionId =
+				action.commandExecutionId ?? messages.findLast((m) => m.ask === "command")?.ts.toString()
 			return messages.findLast(
-				(message) => message === action || (message.say === "command_output" && !message.partial),
+				(message) =>
+					message === action ||
+					(message.say === "command_output" &&
+						!message.partial &&
+						(message.commandExecutionId === executionId ||
+							(!action.commandExecutionId && !message.commandExecutionId))),
 			)
 		}
 		return action

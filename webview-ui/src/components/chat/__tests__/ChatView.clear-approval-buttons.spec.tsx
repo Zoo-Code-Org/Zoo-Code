@@ -243,6 +243,21 @@ describe("ChatView approval button behavior", () => {
 	const stopButton = () => screen.queryByRole("button", { name: "chat:stop.title" })
 	const request = { type: "say", say: "api_req_started", ts: 2, text: '{"cost":0.01}' } as const
 
+	it("stops the displayed task after a delayed settings push from another task", async () => {
+		renderChatView()
+		await act(async () => hydrateState([], "task-b", "run-b"))
+		const state = { currentTaskId: "task-a", currentTaskInstanceId: "run-a" }
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "state", state } }))
+		})
+		fireEvent.click(screen.getByRole("button", { name: "chat:stop.title" }))
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "cancelTask",
+			taskId: "task-b",
+			taskInstanceId: "run-b",
+		})
+	})
+
 	it("shows Stop from the first task snapshot and hides it when the task closes", async () => {
 		renderChatView()
 		expect(stopButton()).toBeNull()
@@ -331,6 +346,31 @@ describe("ChatView approval button behavior", () => {
 
 			await act(async () => hydrateState([...history, retry, { type: "say", say, ts: 5 }], "task-1"))
 			expect(screen.queryByText("chat:retry.title")).toBeNull()
+			expect(stopButton()).toBeInTheDocument()
+		},
+	)
+
+	it.each(["explicit", "approval timestamp"])(
+		"keeps command B's controls when A finishes (%s ID)",
+		async (source) => {
+			renderChatView()
+			const [task, approval] = commandAsk()
+			const prompt = {
+				...askMessages("command_output")[1],
+				ts: 3,
+				commandExecutionId: source === "explicit" ? "b" : undefined,
+			}
+			const history = [task, approval, prompt]
+			await act(async () => hydrateState(history, "task-1"))
+			const done = { type: "say", say: "command_output", ts: 4, text: "done", commandExecutionId: "a" } as const
+			await act(async () => hydrateState([...history, done], "task-1"))
+			expect(screen.getByText("chat:proceedWhileRunning.title")).toBeEnabled()
+			expect(screen.getByText("chat:killCommand.title")).toBeEnabled()
+			expect(stopButton()).toBeNull()
+			const final = { ...done, ts: 5, commandExecutionId: prompt.commandExecutionId ?? String(approval.ts) }
+			await act(async () => hydrateState([...history, done, final], "task-1"))
+			expect(screen.queryByText("chat:proceedWhileRunning.title")).toBeNull()
+			expect(screen.queryByText("chat:killCommand.title")).toBeNull()
 			expect(stopButton()).toBeInTheDocument()
 		},
 	)

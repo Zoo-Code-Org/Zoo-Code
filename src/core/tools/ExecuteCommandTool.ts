@@ -524,6 +524,7 @@ export async function executeCommandInTerminal(
 			.then(async () => {
 				await task.say("command_output", text, undefined, partial, undefined, undefined, {
 					isNonInteractive: true,
+					commandExecutionId: executionId,
 				})
 			})
 			.catch((error) => {
