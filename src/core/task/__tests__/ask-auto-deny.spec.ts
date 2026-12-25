@@ -800,6 +800,8 @@ describe("Task.ask queue path cannot bypass blanket deny", () => {
 		const task = buildTask(provider, TASK_CWD)
 		const queue = await attachQueue(task)
 		attachTurnHarness(task)
+		// This test checks queue landing, not mention expansion.
+		task["userInputContent"] = vi.fn(async (text: string) => [{ type: "text" as const, text }])
 		// A real next turn follows an already saved task turn. The first API
 		// turn keeps queued feedback separate so editing it cannot erase the task.
 		task.apiConversationHistory = [{ role: "user", content: [{ type: "text", text: "original task" }] }]

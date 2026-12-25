@@ -8,6 +8,8 @@
 \* The added user removal action checks conservation. Gaps: save liveness, rewind time, ask status, payload.
 \* Review 2026-12-25: Claude 81b62562: 0 covered, 0 added, 2 gaps.
 \* Saved-turn identity and superseded ask callbacks need Task tests; this model abstracts both.
+\* Review 2026-12-25: Claude 49f4e709: 0 covered, 0 added, 2 gaps.
+\* Post-wait release and failed-save counts need Task tests; Save is an oracle here.
 \* Cost: both checks take under 2 seconds. Limitations: one message, no restart or concurrent process.
 
 EXTENDS Naturals

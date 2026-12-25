@@ -8683,6 +8683,42 @@ describe("Cline", () => {
 			expect(task.messageQueueService.hasUnclaimed()).toBe(true)
 		})
 
+		it("does not resave or count an empty user turn after queued feedback fails to save", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			task.apiConversationHistory = [{ role: "user", content: [{ type: "text", text: "initial task" }], ts: 1 }]
+			Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+			vi.spyOn(getTaskTestAccess(task), "saveApiConversationHistory").mockResolvedValue(false)
+			const addToHistory = vi.spyOn(getTaskTestAccess(task), "addToApiConversationHistory")
+			vi.spyOn(task, "userInputContent").mockResolvedValue([{ type: "text", text: "expanded feedback" }])
+			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined as never)
+			vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+				throw new Error("stop after history")
+			})
+			vi.spyOn(task, "say").mockImplementation(async (type) => {
+				if (type === "api_req_started") {
+					task.clineMessages.push({ ts: Date.now(), type: "say", say: "api_req_started", text: "{}" })
+				}
+				return undefined as never
+			})
+			const countBefore = task.messageCounts.user
+			task.messageQueueService.addMessage("queued feedback")
+
+			await task.recursivelyMakeClineRequests([], false)
+
+			expect(addToHistory).toHaveBeenCalledOnce()
+			expect(task.apiConversationHistory).toEqual([
+				{ role: "user", content: [{ type: "text", text: "initial task" }], ts: 1 },
+			])
+			expect(task.messageCounts.user).toBe(countBefore)
+			expect(task.messageQueueService.hasUnclaimed()).toBe(true)
+		})
+
 		it("places the queued feedback row before its API turn for rewind", async () => {
 			const task = new Task({
 				provider: mockProvider,

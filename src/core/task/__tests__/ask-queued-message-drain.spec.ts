@@ -495,6 +495,24 @@ describe("Task.ask queued message drain", () => {
 		expect(task.messageQueueService.claimNextMessage()?.text).toBe("For the next turn")
 	})
 
+	it.each(["abort", "supersede"] as const)("releases a durable answer after %s", async (event) => {
+		const task = await createTask()
+		const access = getQueueTaskTestAccess(task)
+		task.messageQueueService.addMessage("Persist me later")
+		const answer = task["handleQueuedAskResponse"].bind(task)
+		task["handleQueuedAskResponse"] = (message, resolution) => {
+			const id = answer(message, resolution)
+			if (event === "abort") setAbortLatch(task, true)
+			else access.lastMessageTs = Date.now() + 1
+			return id
+		}
+
+		const ask = task.ask("tool", JSON.stringify({ tool: "finishTask" }), false)
+		await expect(ask).rejects.toThrow(event === "abort" ? "aborted" : "superseded")
+		expect(task.messageQueueService.messages).toHaveLength(1)
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("Persist me later")
+	})
+
 	it("releases durable queued feedback when its ask is aborted", async () => {
 		const task = await createTask()
 		let finishAddingAsk!: () => void
