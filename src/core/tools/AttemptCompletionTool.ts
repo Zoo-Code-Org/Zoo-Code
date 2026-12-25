@@ -18,7 +18,7 @@ interface AttemptCompletionParams {
 }
 
 export interface AttemptCompletionCallbacks extends ToolCallbacks {
-	askFinishSubTaskApproval: () => Promise<boolean>
+	askFinishSubTaskApproval: (completionAskTs?: number) => Promise<boolean>
 	toolDescription: () => string
 }
 
@@ -88,6 +88,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 
 			task.consecutiveMistakeCount = 0
 
+			const assistantMessageId = task.currentAssistantMessageId
 			await task.say("completion_result", result, undefined, false)
 
 			// Whether this attempt_completion call is a stale replay of an already-completed
@@ -130,6 +131,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 									const pendingAction: PendingTaskAction = {
 										kind: "finish_subtask",
 										actionId: pendingActionId,
+										...(assistantMessageId && { assistantMessageId }),
 										approvalText: JSON.stringify({ tool: "finishTask" }),
 										parentTaskId: task.parentTaskId,
 										result,
@@ -208,7 +210,11 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 				task.flushTelemetryInstallment("attempt_completion")
 			}
 
-			const { response, text, images, queuedMessageId, segments } = await task.ask("completion_result", "", false)
+			const { response, text, images, queuedMessageId, segments, askTs } = await task.ask(
+				"completion_result",
+				"",
+				false,
+			)
 
 			if (response === "yesButtonClicked") {
 				// A skipped handoff (a transient gate miss or a failed reopen) used to
@@ -228,6 +234,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 							undefined,
 							askFinishSubTaskApproval,
 							pushToolResult,
+							askTs,
 						)
 
 						if (delegation !== "continue") {
@@ -237,15 +244,25 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 						// Fall through to the plain acknowledgment below.
 					}
 				}
-				// A stale history replay reruns this handler on a fresh Task instance for a
-				// subtask that already completed (and already emitted TaskCompleted) the first
-				// time through -- re-acknowledging it from history must not emit it again.
-				if (!isStaleHistoryReplay) {
-					try {
-						await this.emitPublicTaskCompleted(task)
-					} catch (error) {
-						await handleError("persisting task completion", error as Error)
+				// A completed history record suppresses duplicate public events. The
+				// freshly accepted turn still needs its own save for the shadow state.
+				if (isStaleHistoryReplay) {
+					if (askTs !== undefined) {
+						void task.recordReplayCompletionAfterSave(askTs).catch((error) => {
+							console.warn("[AttemptCompletionTool] Failed to record replay completion", error)
+						})
 					}
+					return
+				}
+
+				try {
+					if (!(await task.waitForCurrentAssistantMessagePersistence())) return
+					if (askTs !== undefined && !task.abort && !task.abandoned) {
+						task.markCompletionAccepted(askTs)
+					}
+					this.emitPublicTaskCompleted(task)
+				} catch (error) {
+					await handleError("persisting task completion", error as Error)
 				}
 				return
 			}
@@ -282,10 +299,11 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		result: string,
 		provider: DelegationProvider,
 		pendingActionId: string | undefined,
-		askFinishSubTaskApproval: () => Promise<boolean>,
+		askFinishSubTaskApproval: (completionAskTs?: number) => Promise<boolean>,
 		pushToolResult: (result: string) => void,
+		completionAskTs?: number,
 	): Promise<"delegated" | "denied" | "continue" | undefined> {
-		const didApprove = await askFinishSubTaskApproval()
+		const didApprove = await askFinishSubTaskApproval(completionAskTs)
 
 		if (!didApprove) {
 			pushToolResult(formatResponse.toolDenied())
@@ -356,10 +374,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 	 * back to its parent) and the matching assistant turn is restart-visible -- unlike the
 	 * PostHog telemetry flush, which reports on every model-initiated attempt_completion call.
 	 */
-	private async emitPublicTaskCompleted(task: Task): Promise<void> {
-		const persistenceReady = await task.waitForCurrentAssistantMessagePersistence()
-		if (!persistenceReady) return
-
+	private emitPublicTaskCompleted(task: Task): void {
 		// Force final token usage update before emitting TaskCompleted.
 		// This ensures the latest stats are captured regardless of throttle timer.
 		task.emitFinalTokenUsageUpdate()

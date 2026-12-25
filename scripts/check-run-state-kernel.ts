@@ -151,6 +151,10 @@ const rows: Rows = {
 	turnStarted: {
 		effect: (f) => {
 			f.toolRejected = f.toolUsed = f.toolFailed = f.streamReadComplete = false
+			if (f.phase === "completed" && !f.streamLive) {
+				f.phase = "running"
+				f.lastCompletionAskTs = null
+			}
 		},
 	},
 	firstChunkAwaitStarted: { effect: (f) => void (f.waitingForFirstChunk = true) },
@@ -181,13 +185,21 @@ const rows: Rows = {
 		},
 	},
 	askStarted: {
-		guard: { running: (f) => f.phase === "running", "not aborted": (f) => !f.abort },
+		guard: {
+			initialized: (f) => f.phase !== "uninitialized",
+			"not aborted": (f) => !f.abort,
+		},
 		effect: (f, e) => {
+			if (f.phase === "completed") f.lastCompletionAskTs = null
+			f.phase = "running"
 			f.askTag = e.ask.tag
 			f.askTs = e.ask.askTs
 			f.toolCallId = (e.ask.tag === "approval" && e.ask.toolCallId) || null
 			f.approvalId = (e.ask.tag === "approval" && e.ask.approvalId) || null
-			f.lastCompletionAskTs = e.ask.tag === "completion" ? e.ask.askTs : null
+			if (e.ask.tag === "completion") f.lastCompletionAskTs = e.ask.askTs
+			else if (e.ask.tag !== "approval" || e.handoffCompletionAskTs !== f.lastCompletionAskTs) {
+				f.lastCompletionAskTs = null
+			}
 		},
 	},
 	askSettled: {
@@ -200,6 +212,7 @@ const rows: Rows = {
 			running: (f) => f.phase === "running",
 			"not aborted": (f) => !f.abort,
 			"latest completion ask": (f, e) => e.askTs === f.lastCompletionAskTs,
+			"no pending approval": (f) => f.askTag !== "approval",
 		},
 		effect: (f) => {
 			f.phase = "completed"
@@ -251,6 +264,20 @@ function kernelEventTags(): string[] {
 
 const rejectionWitnesses = new Set(["late-completion-accept-rejected-after-new-ask"])
 const semanticWitnesses = {
+	"handoff-retry-keeps-completion-identity": ({ prev, next, event }: WitnessContext) =>
+		event.tag === "askStarted" &&
+		event.handoffCompletionAskTs !== undefined &&
+		next.run.ask.tag === "approval" &&
+		next.run.lastCompletionAskTs === prev.run.lastCompletionAskTs,
+	"next-turn-reopens-completed-task": ({ prev, next, event }: WitnessContext) =>
+		event.tag === "turnStarted" && prev.run.phase === "completed" && next.run.phase === "running",
+	"ask-after-completion-and-stream-end": ({ prev, next, event }: WitnessContext) =>
+		event.tag === "askStarted" &&
+		prev.run.phase === "completed" &&
+		prev.run.stream.tag === "none" &&
+		prev.run.generation > 0 &&
+		next.run.phase === "running" &&
+		next.run.ask.tag === "approval",
 	"abort-during-pending-approval-in-live-stream": ({ prev, next, event }: WitnessContext) =>
 		event.tag === "abortRequested" &&
 		prev.run.stream.tag === "live" &&
@@ -337,6 +364,10 @@ function replacedAsksIn(trace: TraceStep[]): Set<number> {
 function eventsFor({ run, askCount }: ModelState, trace: TraceStep[]): ModelEvent[] {
 	const replaced = replacedAsksIn(trace)
 	const events: ModelEvent[] = [{ name: "initialized()", source: "init", event: { tag: "initialized" } }]
+	// This turn event can change the lifecycle shape, so BFS must follow it.
+	if (run.phase === "completed" && run.stream.tag === "none") {
+		events.push(turnEvent("turnStarted"))
+	}
 	const streamStartRejects = run.phase !== "running" || run.stream.tag !== "none"
 	if (run.generation < MAX_GENERATION || streamStartRejects) {
 		events.push({ name: "streamStarted()", source: "stream", event: { tag: "streamStarted" } })
@@ -345,12 +376,23 @@ function eventsFor({ run, askCount }: ModelState, trace: TraceStep[]): ModelEven
 		{ name: "streamCleanupFinished()", source: "stream", event: { tag: "streamCleanupFinished" } },
 		{ name: "streamEnded()", source: "stream", event: { tag: "streamEnded" } },
 	)
-	const askStartRejects = run.phase !== "running" || run.latches.abort
+	const askStartRejects = run.phase === "uninitialized" || run.latches.abort
 	if (askCount < MAX_ASK_TS || askStartRejects) {
 		for (const [kind, build] of Object.entries(askBuilders)) {
 			const ask = build(Math.min(askCount + 1, MAX_ASK_TS))
 			events.push({ name: `askStarted(${kind}, ${ask.askTs})`, source: "ask", event: { tag: "askStarted", ask } })
 		}
+	}
+	if (askCount < MAX_ASK_TS && run.ask.tag === "none" && run.lastCompletionAskTs !== undefined) {
+		events.push({
+			name: "askStarted(handoff retry)",
+			source: "ask",
+			event: {
+				tag: "askStarted",
+				ask: { tag: "approval", askTs: askCount + 1 },
+				handoffCompletionAskTs: run.lastCompletionAskTs,
+			},
+		})
 	}
 	for (let askTs = 1; askTs <= MAX_ASK_TS; askTs++) {
 		const supersededByNewerAsk = run.ask.tag !== "none" && run.ask.askTs > askTs && replaced.has(askTs)
@@ -394,7 +436,7 @@ function stateViolations({ run, askCount }: ModelState): string[] {
 	return violations
 }
 
-function transitionViolations(before: RunState, after: RunState): string[] {
+function transitionViolations(before: RunState, after: RunState, event: RunEvent): string[] {
 	const violations: string[] = []
 	for (const latch of ["abort", "abandoned", "disposed"] as const) {
 		if (before.latches[latch] && !after.latches[latch]) violations.push(`latch ${latch} returned to false`)
@@ -403,7 +445,11 @@ function transitionViolations(before: RunState, after: RunState): string[] {
 		violations.push("abort reason changed after the first write")
 	}
 	if (after.generation < before.generation) violations.push("generation decreased")
-	if (phaseOrder[after.phase] < phaseOrder[before.phase]) violations.push("phase moved backwards")
+	const reopened =
+		before.phase === "completed" &&
+		after.phase === "running" &&
+		((event.tag === "turnStarted" && before.stream.tag === "none") || event.tag === "askStarted")
+	if (phaseOrder[after.phase] < phaseOrder[before.phase] && !reopened) violations.push("phase moved backwards")
 	const askChanged = canonical(after.ask) !== canonical(before.ask)
 	if (after.latches.abort && after.ask.tag !== "none" && askChanged) violations.push("an ask started after abort")
 	if (before.phase === "completed" && before.stream.tag === "none" && after.stream.tag === "live") {
@@ -461,7 +507,7 @@ function apply(options: Options, state: ModelState, { event }: ModelEvent): Appl
 	if (!accepted && canonical(actual) !== canonical(state.run)) problems.push(`${event.tag} rejection changed state`)
 	if (!accepted) return { next: state, accepted, problems }
 
-	problems.push(...transitionViolations(state.run, actual))
+	problems.push(...transitionViolations(state.run, actual, event))
 	const next: ModelState = { ...state, run: actual }
 	if (event.tag === "askStarted") {
 		next.askCount = event.ask.askTs
@@ -699,6 +745,46 @@ interface UnsafeKernel {
 const differsFor = (tag: EventTag) =>
 	new RegExp(`${tag} (result differs from the table|(accepted|rejected) against the table)`)
 const unsafeKernels: Record<string, UnsafeKernel> = {
+	"handoff-approval-drops-completion-identity": {
+		step: (state, event) => {
+			const result = nextRunState(state, event)
+			return event.tag === "askStarted" && event.handoffCompletionAskTs !== undefined && "ok" in result
+				? { ok: { ...result.ok, lastCompletionAskTs: undefined } }
+				: result
+		},
+		caughtBy: differsFor("askStarted"),
+		useTable: true,
+	},
+	"ask-does-not-reopen-completion": {
+		step: (state, event) =>
+			event.tag === "askStarted" && state.phase === "completed"
+				? { rejected: state }
+				: nextRunState(state, event),
+		caughtBy: differsFor("askStarted"),
+		useTable: true,
+	},
+	"turn-does-not-reopen-completion": {
+		step: (state, event) => {
+			const result = nextRunState(state, event)
+			return event.tag === "turnStarted" && state.phase === "completed" && "ok" in result
+				? { ok: { ...result.ok, phase: "completed", lastCompletionAskTs: state.lastCompletionAskTs } }
+				: result
+		},
+		caughtBy: differsFor("turnStarted"),
+		useTable: true,
+	},
+	"accept-during-pending-handoff-approval": {
+		step: (state, event) =>
+			event.tag === "completionAccepted" &&
+			state.phase === "running" &&
+			!state.latches.abort &&
+			state.ask.tag === "approval" &&
+			state.lastCompletionAskTs === event.askTs
+				? { ok: { ...state, phase: "completed", ask: { tag: "none" } } }
+				: nextRunState(state, event),
+		caughtBy: differsFor("completionAccepted"),
+		useTable: true,
+	},
 	"second-stream-replaces-live-stream": {
 		step: (state, event) =>
 			event.tag === "streamStarted" && state.phase === "running" && state.stream.tag === "live"

@@ -94,6 +94,8 @@ describe("attemptCompletionTool", () => {
 			}
 
 			mockTask.todoList = undefined
+			mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 42 })
+			mockTask.markCompletionAccepted = vi.fn()
 
 			const callbacks: AttemptCompletionCallbacks = {
 				askApproval: mockAskApproval,
@@ -104,6 +106,8 @@ describe("attemptCompletionTool", () => {
 				toolDescription: mockToolDescription,
 			}
 			await attemptCompletionTool.handle(mockTask as Task, block, callbacks)
+
+			expect(mockTask.markCompletionAccepted).toHaveBeenCalledExactlyOnceWith(42)
 
 			// Should not call pushToolResult with an error for empty todo list
 			expect(mockTask.consecutiveMistakeCount).toBe(0)
@@ -529,6 +533,7 @@ describe("attemptCompletionTool", () => {
 					parentTaskId: "parent-1",
 					providerRef: { deref: () => mockProvider },
 					emitFinalTokenUsageUpdate,
+					currentAssistantMessageId: "completion-turn",
 					waitForCurrentAssistantMessagePersistence: vi.fn(() => persistenceReady),
 				})
 				mockAskFinishSubTaskApproval.mockResolvedValue(true)
@@ -553,6 +558,7 @@ describe("attemptCompletionTool", () => {
 				expect(mockProvider.setPendingTaskAction).toHaveBeenCalledWith("child-1", {
 					kind: "finish_subtask",
 					actionId: "call-attempt-completion",
+					assistantMessageId: "completion-turn",
 					approvalText: JSON.stringify({ tool: "finishTask" }),
 					parentTaskId: "parent-1",
 					result: "9",
@@ -983,7 +989,10 @@ describe("attemptCompletionTool", () => {
 				)
 			})
 
-			it("does not emit TaskCompleted when persistence is cancelled", async () => {
+			it.each([
+				{ condition: "persistence fails", persistenceReady: false, aborted: false },
+				{ condition: "cancellation occurs during the persistence wait", persistenceReady: true, aborted: true },
+			])("does not record shadow completion when $condition", async ({ persistenceReady, aborted }) => {
 				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
 					name: "attempt_completion",
@@ -991,10 +1000,15 @@ describe("attemptCompletionTool", () => {
 					nativeArgs: { result: "2" },
 					partial: false,
 				}
-				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", text: "", images: [] })
-				mockTask.waitForCurrentAssistantMessagePersistence = vi.fn().mockResolvedValue(false)
+				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 42 })
+				let resolvePersistence!: (ready: boolean) => void
+				const persistence = new Promise<boolean>((resolve) => {
+					resolvePersistence = resolve
+				})
+				mockTask.waitForCurrentAssistantMessagePersistence = vi.fn(() => persistence)
+				mockTask.markCompletionAccepted = vi.fn()
 
-				await attemptCompletionTool.handle(mockTask as Task, block, {
+				const handling = attemptCompletionTool.handle(mockTask as Task, block, {
 					askApproval: mockAskApproval,
 					handleError: mockHandleError,
 					pushToolResult: mockPushToolResult,
@@ -1003,13 +1017,22 @@ describe("attemptCompletionTool", () => {
 					toolDescription: mockToolDescription,
 				})
 
+				await vi.waitFor(() => expect(mockTask.waitForCurrentAssistantMessagePersistence).toHaveBeenCalled())
+				expect(mockTask.markCompletionAccepted).not.toHaveBeenCalled()
+				expect(mockTask.emit).not.toHaveBeenCalled()
+				Object.assign(mockTask, { abort: aborted })
+				resolvePersistence(persistenceReady)
+				await handling
+
 				expect(mockHandleError).not.toHaveBeenCalled()
-				expect(mockTask.emit).not.toHaveBeenCalledWith(
-					RooCodeEventName.TaskCompleted,
-					expect.anything(),
-					expect.anything(),
-					expect.anything(),
-				)
+				expect(mockTask.markCompletionAccepted).not.toHaveBeenCalled()
+				if (!persistenceReady)
+					expect(mockTask.emit).not.toHaveBeenCalledWith(
+						RooCodeEventName.TaskCompleted,
+						expect.anything(),
+						expect.anything(),
+						expect.anything(),
+					)
 			})
 
 			it("reports accepted-completion persistence failures with persistence context", async () => {
@@ -1286,8 +1309,12 @@ describe("attemptCompletionTool", () => {
 					parentTaskId: "parent-1",
 					providerRef: { deref: () => mockProvider },
 				})
-				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", text: "", images: [] })
-				mockAskFinishSubTaskApproval.mockResolvedValue(true)
+				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 42 })
+				mockTask.markCompletionAccepted = vi.fn()
+				mockAskFinishSubTaskApproval.mockImplementation(async () => {
+					expect(mockTask.markCompletionAccepted).not.toHaveBeenCalled()
+					return true
+				})
 
 				const callbacks: AttemptCompletionCallbacks = {
 					askApproval: mockAskApproval,
@@ -1303,6 +1330,7 @@ describe("attemptCompletionTool", () => {
 				// The first handoff fails once (transient), the tool falls through to the
 				// completion ask, and the user's yes must re-attempt the delegation instead
 				// of acknowledging a subtask its parent still awaits (issue #2677).
+				expect(mockAskFinishSubTaskApproval).toHaveBeenNthCalledWith(2, 42)
 				expect(mockProvider.reopenParentFromDelegation).toHaveBeenCalledTimes(2)
 				expect(mockProvider.reopenParentFromDelegation).toHaveBeenNthCalledWith(1, {
 					parentTaskId: "parent-1",
@@ -1510,7 +1538,7 @@ describe("attemptCompletionTool telemetry invariants", () => {
 		expect(task.flushTelemetryInstallment).not.toHaveBeenCalled()
 	})
 
-	it("does not emit the public TaskCompleted event when replaying an already-completed subtask from history", async () => {
+	it("returns from a replay acknowledgment while observing the turn save", async () => {
 		const block: ToolUse<"attempt_completion"> = {
 			type: "tool_use",
 			name: "attempt_completion",
@@ -1527,10 +1555,15 @@ describe("attemptCompletionTool telemetry invariants", () => {
 			reopenParentFromDelegation: vi.fn(),
 		}
 
+		let finishObservation!: () => void
+		const observation = new Promise<void>((resolve) => {
+			finishObservation = resolve
+		})
 		const task = makeTask({
 			taskId: "child-1",
 			parentTaskId: "parent-1",
-			ask: vi.fn().mockResolvedValue({ response: "yesButtonClicked", text: "", images: [] }),
+			ask: vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 42 }),
+			recordReplayCompletionAfterSave: vi.fn(() => observation),
 		})
 		Object.assign(task, { providerRef: { deref: () => mockProvider } })
 
@@ -1543,6 +1576,9 @@ describe("attemptCompletionTool telemetry invariants", () => {
 			toolDescription: vi.fn(),
 		} as AttemptCompletionCallbacks)
 
+		expect(task.waitForCurrentAssistantMessagePersistence).not.toHaveBeenCalled()
+		expect(task.recordReplayCompletionAfterSave).toHaveBeenCalledExactlyOnceWith(42)
+		finishObservation()
 		expect(task.emit).not.toHaveBeenCalledWith(
 			RooCodeEventName.TaskCompleted,
 			expect.anything(),

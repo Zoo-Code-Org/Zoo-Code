@@ -20,10 +20,13 @@ StreamEndResetsGen == 0
 AskStartIgnoresAbort == phase = "running"
 SettleAny(k) == TRUE
 AcceptIgnoresTs(k) == phase = "running" /\ ~abort
+AcceptIgnoresApproval(k) == phase = "running" /\ ~abort /\ lastComp = tsOf[k]
 AcceptKeepsAsk == ask
 ReasonOverwrites == TRUE
 AbandonAnyTime == TRUE
 DisposeKeepsAbort == abort
+
+KeepCompletedPhase == "completed"
 
 \* Source: Task.requestAbort and Task.requestAbandon. Sink: Task.abandoned.
 \* Failure: a cancelled task is treated as abandoned before the latch is set.

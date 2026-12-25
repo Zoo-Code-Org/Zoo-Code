@@ -175,10 +175,12 @@ const messagesAreStale = (incoming: Partial<ExtensionState>, currentSequence: nu
 	currentSequence !== undefined &&
 	incoming.clineMessagesSeq <= currentSequence
 
+const messageRowKey = (message: ClineMessage): string | number => message.messageId ?? message.ts
+
 function internMessages(messages: ClineMessage[], previousMessages: ClineMessage[], cache: StringCache): void {
-	const previousByTimestamp = new Map(previousMessages.map((item) => [item.ts, item]))
+	const previousByKey = new Map(previousMessages.map((item) => [messageRowKey(item), item]))
 	for (const message of messages) {
-		const previous = previousByTimestamp.get(message.ts)
+		const previous = previousByKey.get(messageRowKey(message))
 		if (
 			previous &&
 			Object.keys(message).length === Object.keys(previous).length &&
@@ -513,7 +515,11 @@ export const ExtensionStateContextProvider: React.FC<{
 				}
 				case "messageUpdated": {
 					const clineMessage = message.clineMessage!
-					const messageIndex = findLastIndex(messagesRef.current, (item) => item.ts === clineMessage.ts)
+					const matchesRow =
+						clineMessage.messageId === undefined
+							? (item: ClineMessage) => item.ts === clineMessage.ts
+							: (item: ClineMessage) => item.messageId === clineMessage.messageId
+					const messageIndex = findLastIndex(messagesRef.current, matchesRow)
 					if (messageIndex === -1) {
 						recordDiagnosticsUnknownMessageUpdate()
 					}
@@ -525,7 +531,7 @@ export const ExtensionStateContextProvider: React.FC<{
 					}
 					setState((prevState) => {
 						// worth noting it will never be possible for a more up-to-date message to be sent here or in normal messages post since the presentAssistantContent function uses lock
-						const lastIndex = findLastIndex(prevState.clineMessages, (msg) => msg.ts === clineMessage.ts)
+						const lastIndex = findLastIndex(prevState.clineMessages, matchesRow)
 						if (lastIndex !== -1) {
 							const newClineMessages = [...prevState.clineMessages]
 							newClineMessages[lastIndex] = clineMessage
@@ -536,7 +542,7 @@ export const ExtensionStateContextProvider: React.FC<{
 						// (layers 1+2), this should not happen under normal conditions. If it
 						// does, it signals a state synchronization issue worth investigating.
 						console.warn(
-							`[messageUpdated] Received update for unknown message ts=${clineMessage.ts}, dropping. ` +
+							`[messageUpdated] Received update for unknown message ${messageRowKey(clineMessage)}, dropping. ` +
 								`Frontend has ${prevState.clineMessages.length} messages.`,
 						)
 						return prevState

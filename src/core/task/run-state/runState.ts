@@ -49,7 +49,7 @@ export type RunEvent =
 	| { tag: "streamStarted" }
 	| { tag: "streamCleanupFinished" }
 	| { tag: "streamEnded" }
-	| { tag: "askStarted"; ask: Exclude<Ask, { tag: "none" }> }
+	| { tag: "askStarted"; ask: Exclude<Ask, { tag: "none" }>; handoffCompletionAskTs?: number }
 	| { tag: "askSettled"; askTs: number }
 	| { tag: "completionAccepted"; askTs: number }
 	| { tag: "reasonSet"; reason: AbortReason }
@@ -84,8 +84,16 @@ export function nextRunState(state: RunState, event: RunEvent): Transition {
 			}
 			return { ok: { ...state, phase: "running" } }
 
-		case "turnStarted":
-			return { ok: { ...state, turn: { ...initialTurn, waitingForFirstChunk: state.turn.waitingForFirstChunk } } }
+		case "turnStarted": {
+			const reopen = state.phase === "completed" && state.stream.tag === "none"
+			return {
+				ok: {
+					...state,
+					...(reopen && { phase: "running", lastCompletionAskTs: undefined }),
+					turn: { ...initialTurn, waitingForFirstChunk: state.turn.waitingForFirstChunk },
+				},
+			}
+		}
 
 		case "firstChunkAwaitStarted":
 			return { ok: { ...state, turn: { ...state.turn, waitingForFirstChunk: true } } }
@@ -133,14 +141,22 @@ export function nextRunState(state: RunState, event: RunEvent): Transition {
 			return { ok: { ...state, stream: { tag: "none" } } }
 
 		case "askStarted":
-			if (state.phase !== "running" || state.latches.abort) {
+			if (state.phase === "uninitialized" || state.latches.abort) {
 				return { rejected: state }
 			}
 			return {
 				ok: {
 					...state,
+					phase: "running",
 					ask: event.ask,
-					lastCompletionAskTs: event.ask.tag === "completion" ? event.ask.askTs : undefined,
+					lastCompletionAskTs:
+						event.ask.tag === "completion"
+							? event.ask.askTs
+							: state.phase === "running" &&
+								  event.ask.tag === "approval" &&
+								  event.handoffCompletionAskTs === state.lastCompletionAskTs
+								? state.lastCompletionAskTs
+								: undefined,
 				},
 			}
 
@@ -151,7 +167,12 @@ export function nextRunState(state: RunState, event: RunEvent): Transition {
 			return { ok: { ...state, ask: { tag: "none" } } }
 
 		case "completionAccepted":
-			if (state.phase !== "running" || state.latches.abort || state.lastCompletionAskTs !== event.askTs) {
+			if (
+				state.phase !== "running" ||
+				state.latches.abort ||
+				state.ask.tag === "approval" ||
+				state.lastCompletionAskTs !== event.askTs
+			) {
 				return { rejected: state }
 			}
 			return { ok: { ...state, phase: "completed", ask: { tag: "none" } } }

@@ -1,6 +1,7 @@
 import type { PendingTaskAction } from "@roo-code/types"
 
 import { Task } from "../Task"
+import { initialRunState } from "../run-state/runState"
 
 type PendingActionAccess = {
 	resumePendingTaskAction(action: PendingTaskAction): Promise<void>
@@ -34,6 +35,7 @@ const createAction: PendingTaskAction = {
 const finishAction: PendingTaskAction = {
 	kind: "finish_subtask",
 	actionId: "finish-action",
+	assistantMessageId: "completion-turn",
 	approvalText: JSON.stringify({ tool: "finishTask" }),
 	parentTaskId: "parent-1",
 	result: "Done",
@@ -77,10 +79,18 @@ describe("Task pending action replay", () => {
 			clearPendingTaskAction: vi.fn().mockResolvedValue(true),
 		}
 		const task = createTask(provider)
+		task.runState = { ...initialRunState, phase: "running", lastCompletionAskTs: 42 }
+		task["apiConversationHistory"] = [
+			{
+				role: "assistant",
+				messageId: finishAction.assistantMessageId,
+				content: [{ type: "tool_use", id: finishAction.actionId, name: "attempt_completion", input: {} }],
+			},
+		]
 		task.ask = vi
 			.fn()
 			.mockResolvedValueOnce({ response: "yesButtonClicked" })
-			.mockResolvedValueOnce({ response: "yesButtonClicked" })
+			.mockResolvedValueOnce({ response: "yesButtonClicked", askTs: 42 })
 		const initiateTaskLoop = (task as unknown as { initiateTaskLoop: ReturnType<typeof vi.fn> }).initiateTaskLoop
 
 		await getPendingActionAccess(task).resumePendingTaskAction(finishAction)
@@ -88,6 +98,7 @@ describe("Task pending action replay", () => {
 		expect(provider.clearPendingTaskAction).toHaveBeenCalledWith("task-1", "finish-action")
 		expect(task.ask).toHaveBeenNthCalledWith(2, "completion_result", "", false)
 		expect(initiateTaskLoop).not.toHaveBeenCalled()
+		expect(task.runState.phase).toBe("completed")
 	})
 
 	it("adopts and resumes a newer persisted action at the stale-action recursion boundary", async () => {
