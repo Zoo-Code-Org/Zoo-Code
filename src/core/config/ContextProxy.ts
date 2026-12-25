@@ -101,6 +101,17 @@ export class ProviderSettingsUnavailableError extends Error {
 	}
 }
 
+/** These errors contain safe instructions for restoring access to provider settings. */
+export function isProviderSettingsAccessError(
+	error: unknown,
+): error is ProviderSettingsUnavailableError | ProviderSettingsConflictError | ProviderRevisionReadError {
+	return (
+		error instanceof ProviderSettingsUnavailableError ||
+		error instanceof ProviderSettingsConflictError ||
+		error instanceof ProviderRevisionReadError
+	)
+}
+
 /** How long the read-back of a failed secret may take: the write error must reach the caller even if it never settles. */
 const SECRET_READBACK_TIMEOUT_MS = 5_000
 
@@ -861,6 +872,15 @@ export class ContextProxy {
 		)
 	}
 
+	/** Preflight only. The mutation must still check freshness under its own fences. */
+	public checkProviderSettingsFreshness(): Promise<void> {
+		return this.providerSettingsLock.runExclusive(() =>
+			withProviderSettingsLock(this.originalContext, async () => {
+				await this.assertProviderSettingsFresh()
+			}),
+		)
+	}
+
 	private async assertProviderSettingsFresh() {
 		const reservation = await readProviderRevision(this.originalContext)
 		if (
@@ -1027,7 +1047,7 @@ export class ContextProxy {
 
 	private async resetState() {
 		// Commit the tombstone before deleting recovery data. If storage rejects,
-		// the previous complete configuration and its recovery copies remain.
+		// prior record bytes and recovery copies remain, but the advanced revision can require explicit recovery.
 		const revision = randomUUID()
 		const record = JSON.stringify({ version: 1, revision, values: {} })
 		this.activeProviderNamespace = await this.reserveAndStoreProviderRecord(revision, record, true)

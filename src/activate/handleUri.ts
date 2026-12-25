@@ -3,9 +3,19 @@ import * as vscode from "vscode"
 import { toRequestyServiceUrl } from "../shared/utils/requesty"
 
 import { getRouterUnavailableSignInMessage } from "../core/config/routerRemoval"
+import { isProviderSettingsAccessError } from "../core/config/ContextProxy"
 import { ClineProvider } from "../core/webview/ClineProvider"
 import { handleAuthCallback as handleZooCodeAuthCallback, setZooCodeUserInfo } from "../services/zoo-code-auth"
 import { t } from "../i18n"
+
+async function handleProviderCallback(callback: () => Promise<void>): Promise<void> {
+	try {
+		await callback()
+	} catch (error) {
+		if (!isProviderSettingsAccessError(error)) throw error
+		await vscode.window.showErrorMessage(error.message)
+	}
+}
 
 // Sync routing sequentially because provider instances share the same profile store.
 async function propagateZooGatewayCallback(): Promise<void> {
@@ -28,7 +38,7 @@ export const handleUri = async (uri: vscode.Uri) => {
 			if (!visibleProvider) return
 			const code = query.get("code")
 			if (code) {
-				await visibleProvider.handleOpenRouterCallback(code)
+				await handleProviderCallback(() => visibleProvider.handleOpenRouterCallback(code))
 			}
 			break
 		}
@@ -60,7 +70,7 @@ export const handleUri = async (uri: vscode.Uri) => {
 					approve,
 				)
 				if (choice === approve) {
-					await visibleProvider.handleRequestyCallback(code, baseUrl)
+					await handleProviderCallback(() => visibleProvider.handleRequestyCallback(code, baseUrl))
 				}
 			}
 			break

@@ -25,7 +25,7 @@ Each active write binds its namespace before reserving a revision or writing the
 The JSON writer merges new client bindings under its lock. It rejects changes to an existing binding.
 A mutation takes the local mutex and the host file lock. It checks the revision before supporting writes.
 It reserves a new revision before the encrypted store. It publishes the local snapshot after acknowledgement.
-A failed acknowledgement leaves the reservation. Other writers must reload or use explicit recovery.
+A failed acknowledgement leaves the reservation. Other writers must reload before an explicit selection or recovery write.
 Reset commits an empty snapshot before recovery cleanup.
 
 The protocol assumes cooperative locks and the supported local filesystem replacement protocol.
@@ -79,3 +79,10 @@ A lease alone cannot stop a paused writer after lock loss. Treat this as a platf
 Snapshot: 14 finite-domain production cases pass. TLC passes in 18 states.
 The early-publication fault fails in 5 states. This bounded result checks the model only.
 Stack-wide validation and review are in progress. Do not release these drafts.
+
+### Caller handling after a freshness conflict
+
+A stale window must reload before selecting or changing a provider profile. OAuth callbacks and settings import check freshness before side effects; their later mutations still check under the write fences. This preflight does not reserve a transaction across network, named-profile, mode and active stores.
+Automatic mode restoration keeps the current provider and reports the reload instruction when the revision conflicts. The mode itself stays saved and the operation succeeds. Model updates do not try to restore a profile when their supporting-write callback was never admitted.
+
+Reset cleanup is not one transaction with the empty active commit. A fresh peer can explicitly select a saved profile after that commit. A profile saved before named-profile cleanup completes can be deleted by that cleanup. The reset does not revoke credentials already loaded by other windows. This limit is separate from stale startup seeding, which must not restore old credentials automatically.

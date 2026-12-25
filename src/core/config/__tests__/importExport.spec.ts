@@ -19,7 +19,7 @@ import {
 	withCommandListLock,
 } from "../importExport"
 import { ProviderSettingsManager } from "../ProviderSettingsManager"
-import { ContextProxy } from "../ContextProxy"
+import { ContextProxy, ProviderSettingsConflictError } from "../ContextProxy"
 import { CustomModesManager } from "../CustomModesManager"
 import { Package } from "../../../shared/package"
 import { flushMacrotasks } from "../../../test-utils/timers"
@@ -153,6 +153,7 @@ describe("importExport", () => {
 		} as unknown as ReturnType<typeof vi.mocked<ProviderSettingsManager>>
 
 		mockContextProxy = {
+			checkProviderSettingsFreshness: vi.fn().mockResolvedValue(undefined),
 			setValues: vi.fn(),
 			setValue: vi.fn(),
 			export: vi.fn().mockImplementation(() => {
@@ -232,6 +233,20 @@ describe("importExport", () => {
 			mockContextProxy.setValues.mockResolvedValue(undefined)
 			mockContextProxy.setValue.mockResolvedValue(undefined)
 			mockContextProxy.setProviderSettings.mockResolvedValue(undefined)
+		})
+
+		it("rejects stale imports before any supporting write", async () => {
+			const conflict = new ProviderSettingsConflictError()
+			mockContextProxy.checkProviderSettingsFreshness.mockRejectedValueOnce(conflict)
+			const result = await importSettingsFromPath("/test/settings.json", {
+				providerSettingsManager: mockProviderSettingsManager,
+				contextProxy: mockContextProxy,
+				customModesManager: mockCustomModesManager,
+			})
+			expect(result).toMatchObject({ success: false, error: conflict.message })
+			expect(mockProviderSettingsManager.import).not.toHaveBeenCalled()
+			expect(mockContextProxy.setValues).not.toHaveBeenCalled()
+			expect(mockCustomModesManager.updateCustomMode).not.toHaveBeenCalled()
 		})
 
 		it.each([

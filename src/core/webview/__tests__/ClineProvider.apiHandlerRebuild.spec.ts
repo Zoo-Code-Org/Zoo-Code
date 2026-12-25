@@ -12,9 +12,15 @@ import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 
 import { TelemetryService } from "@roo-code/telemetry"
-import { getModelId, RooCodeEventName } from "@roo-code/types"
+import { getModelId, RooCodeEventName, type WebviewMessage } from "@roo-code/types"
 
-import { ContextProxy } from "../../config/ContextProxy"
+import {
+	ContextProxy,
+	ProviderSettingsConflictError,
+	ProviderSettingsUnavailableError,
+} from "../../config/ContextProxy"
+import { ProviderRevisionReadError } from "../../config/providerSettingsLock"
+import { ACTIVE_PROVIDER_SECRET_KEY, LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../../config/activeProviderSettings"
 import type { Mode } from "../../../shared/modes"
 import { Task, TaskOptions } from "../../task/Task"
 import { ClineProvider } from "../ClineProvider"
@@ -652,7 +658,9 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect(save).not.toHaveBeenCalled()
 				expect(await manager.getProfile({ name: "default" })).toEqual(before)
 				expect(await mockContext.secrets.get("zoo_active_provider")).toBe("raw-recovery")
-				expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.create_api_config")
+				expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+					new ProviderSettingsUnavailableError().message,
+				)
 			}
 		},
 	)
@@ -877,7 +885,65 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		})
 	})
 
+	test.each([
+		"saveApiConfiguration",
+		"renameApiConfiguration",
+		"loadApiConfiguration",
+		"loadApiConfigurationById",
+		"deleteApiConfiguration",
+	] as const)("shows the reload instruction for stale %s requests", async (type) => {
+		const conflict = new ProviderSettingsConflictError()
+		vi.spyOn(provider.contextProxy, "withProviderSettingsMutation").mockRejectedValue(conflict)
+		vi.mocked(provider.providerSettingsManager.listConfig).mockResolvedValue([
+			{ name: "test-config", id: "test-id", apiProvider: providerIdentifiers.openrouter },
+			{ name: "other", id: "other-id", apiProvider: providerIdentifiers.openai },
+		])
+		confirmProfileDeletion()
+		const request: WebviewMessage = {
+			type,
+			text: "test-config",
+			values: { oldName: "test-config", newName: "renamed" },
+			apiConfiguration: { apiProvider: providerIdentifiers.openrouter },
+		}
+		await webviewMessageHandler(provider, request)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(conflict.message)
+	})
+
+	test("keeps named profiles when the initial reset record store fails", async () => {
+		const profiles = JSON.stringify({
+			apiConfigs: { keep: { id: "keep", apiProvider: providerIdentifiers.openai, openAiApiKey: "keep-key" } },
+		})
+		await mockContext.secrets.store(LEGACY_PROVIDER_PROFILES_SECRET_KEY, profiles)
+		const cleanup = vi.fn(async () => {
+			await mockContext.secrets.delete(LEGACY_PROVIDER_PROFILES_SECRET_KEY)
+		})
+		Object.assign(provider.providerSettingsManager, { resetAllConfigs: cleanup })
+		const original = vi.mocked(mockContext.secrets.store).getMockImplementation()
+		vi.mocked(mockContext.secrets.store).mockImplementation(async (key, value) => {
+			if (key.startsWith(ACTIVE_PROVIDER_SECRET_KEY)) throw new Error("active store failed")
+			await original?.(key, value)
+		})
+		vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(t("common:answers.yes") as never)
+		await expect(provider.resetState()).rejects.toThrow("active store failed")
+		expect(cleanup).not.toHaveBeenCalled()
+		expect(await mockContext.secrets.get(LEGACY_PROVIDER_PROFILES_SECRET_KEY)).toBe(profiles)
+	})
+
 	describe("updateProfileModel", () => {
+		test.each([new ProviderSettingsConflictError(), new ProviderRevisionReadError("unreadable")])(
+			"does not restore a model when the write was never admitted: %s",
+			async (error) => {
+				const mutation = vi
+					.spyOn(provider.contextProxy, "withProviderSettingsMutation")
+					.mockRejectedValue(error)
+				await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+					openRouterModelId: "anthropic/claude",
+				})
+				expect(mutation).toHaveBeenCalledOnce()
+				expect(provider.providerSettingsManager.saveConfig).not.toHaveBeenCalled()
+				expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(error.message)
+			},
+		)
 		const storedProfile = {
 			name: "test-config",
 			id: "test-id",
