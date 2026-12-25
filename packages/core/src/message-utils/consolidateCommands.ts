@@ -52,18 +52,17 @@ function reuseText(
  */
 export function consolidateCommands(messages: ClineMessage[]): ClineMessage[] {
 	const result: ClineMessage[] = []
-	let command:
-		| {
-				index: number
-				message: ClineMessage
-				chunks: string[]
-				previous?: { type: "ask" | "say"; text: string }
-				hasText: boolean
-		  }
-		| undefined
+	type Command = {
+		index: number
+		message: ClineMessage
+		chunks: string[]
+		previous?: { type: "ask" | "say"; text: string }
+		hasText: boolean
+	}
+	const commands = new Map<string, Command>()
+	let latestCommand: Command | undefined
 	let mcp: { index: number; message: ClineMessage; responses: string[] } | undefined
-	const finishCommand = () => {
-		if (!command) return
+	const finishCommand = (command: Command) => {
 		const { index, message, chunks } = command
 		const text = reuseText(commandTextCache, message, chunks, () => {
 			// Keep untouched output strings shared/lazy until a visible row needs them.
@@ -90,14 +89,20 @@ export function consolidateCommands(messages: ClineMessage[]): ClineMessage[] {
 	for (const message of messages) {
 		if (!message) continue
 		if (message.type === "ask" && message.ask === "command") {
-			finishCommand()
-			command = { index: result.length, message, chunks: [message.text || ""], hasText: false }
+			// Background executions can emit output after a later command starts.
+			const id = message.commandExecutionId ?? String(message.ts)
+			const previous = commands.get(id)
+			if (previous) finishCommand(previous)
+			latestCommand = { index: result.length, message, chunks: [message.text || ""], hasText: false }
+			commands.set(id, latestCommand)
 			result.push(message)
 		} else if (message.type === "ask" && message.ask === "use_mcp_server") {
 			finishMcp()
 			mcp = { index: result.length, message, responses: [] }
 			result.push(message)
 		} else if (message.ask === "command_output" || message.say === "command_output") {
+			const command =
+				message.commandExecutionId === undefined ? latestCommand : commands.get(message.commandExecutionId)
 			if (!command) continue // Preserve legacy orphan-output filtering.
 			const text = message.text || ""
 			if (!command.previous) command.chunks.push("\n" + COMMAND_OUTPUT_STRING)
@@ -113,7 +118,7 @@ export function consolidateCommands(messages: ClineMessage[]): ClineMessage[] {
 			mcp?.responses.push(message.text || "")
 		} else result.push(message)
 	}
-	finishCommand()
+	for (const command of commands.values()) finishCommand(command)
 	finishMcp()
 	return result
 }

@@ -3811,6 +3811,25 @@ describe("ClineProvider", () => {
 		expect(postMessageSpy.mock.calls[0]?.[0].state).not.toHaveProperty("taskHistory")
 	})
 
+	test("publishes a newer Stop target when the same task restarts without new messages", async () => {
+		const instance = (instanceId: string) =>
+			Object.assign(new Task(defaultTaskOptions), {
+				taskId: "same-task",
+				instanceId,
+				clineMessages: [],
+			})
+		const current = vi.spyOn(provider, "getCurrentTask").mockReturnValue(instance("original"))
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		await provider.postStateToWebview()
+		current.mockReturnValue(instance("restarted"))
+		await provider.postStateToWebviewWithoutTaskHistory()
+
+		expect(post.mock.calls.map(([message]) => message.state)).toMatchObject([
+			{ currentTaskId: "same-task", currentTaskInstanceId: "original", clineMessages: [], clineMessagesSeq: 1 },
+			{ currentTaskId: "same-task", currentTaskInstanceId: "restarted", clineMessages: [], clineMessagesSeq: 2 },
+		])
+	})
+
 	test("settings-only posts omit the cancellation instance but retain the task scope", async () => {
 		const state = await provider.getStateToPostToWebview({ includeTaskHistory: false })
 		vi.spyOn(provider, "getStateToPostToWebview").mockResolvedValueOnce({
