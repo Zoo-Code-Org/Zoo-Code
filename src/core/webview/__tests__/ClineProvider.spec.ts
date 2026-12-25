@@ -1,6 +1,5 @@
 // pnpm --filter roo-cline test core/webview/__tests__/ClineProvider.spec.ts
 
-import fs from "fs"
 import fsPromises from "fs/promises"
 import * as path from "path"
 import { TaskRegistry } from "../../task/TaskRegistry"
@@ -22,6 +21,7 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	DEFAULT_DIFF_FUZZY_THRESHOLD,
 	DEFAULT_WORKSPACE_COMMAND_LISTS_ENABLED,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 	DEFAULT_WRITE_DELAY_MS,
 	providerIdentifiers,
 	openAiModelInfoSaneDefaults,
@@ -171,6 +171,7 @@ vi.mock("vscode", () => ({
 	ExtensionContext: vi.fn(),
 	OutputChannel: vi.fn(),
 	WebviewView: vi.fn(),
+	RelativePattern: class RelativePattern {},
 	Disposable: { from: (...subscriptions: vscode.Disposable[]) => makeCompositeDisposable(...subscriptions) },
 	EventEmitter: vi.fn().mockImplementation(function () {
 		return {
@@ -197,12 +198,19 @@ vi.mock("vscode", () => ({
 		showInformationMessage: vi.fn(),
 		showWarningMessage: vi.fn().mockResolvedValue(undefined),
 		showErrorMessage: vi.fn(),
+		createTextEditorDecorationType: vi.fn(() => ({ dispose: vi.fn() })),
 		showSaveDialog: vi.fn(),
 		showOpenDialog: vi.fn(),
 		activeTextEditor: undefined,
 		onDidChangeActiveTextEditor: vi.fn(() => ({ dispose: vi.fn() })),
 	},
 	workspace: {
+		createFileSystemWatcher: vi.fn(() => ({
+			onDidCreate: vi.fn(),
+			onDidChange: vi.fn(),
+			onDidDelete: vi.fn(),
+			dispose: vi.fn(),
+		})),
 		getConfiguration: vi.fn().mockReturnValue({
 			get: vi.fn().mockReturnValue([]),
 			update: vi.fn(),
@@ -316,12 +324,6 @@ vi.mock("../../../integrations/misc/extract-text", () => ({
 	}),
 }))
 
-vi.mock("../../../api/providers/fetchers/modelCache", () => ({
-	getModels: vi.fn().mockResolvedValue({}),
-	flushModels: vi.fn(),
-	getModelsFromCache: vi.fn().mockReturnValue(undefined),
-}))
-
 vi.mock("../../../api/providers/fetchers/lmstudio", () => ({
 	hasLoadedFullDetails: vi.fn().mockReturnValue(false),
 	forceFullModelDetailsLoad: vi.fn().mockResolvedValue(undefined),
@@ -399,7 +401,8 @@ vi.mock("../../../integrations/misc/extract-text", () => ({
 	}),
 }))
 
-vi.mock("../../../api/providers/fetchers/modelCache", () => ({
+vi.mock("../../../api/providers/fetchers/modelCache", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../../api/providers/fetchers/modelCache")>()),
 	getModels: vi.fn().mockResolvedValue({}),
 	flushModels: vi.fn(),
 	getModelsFromCache: vi.fn().mockReturnValue(undefined),
@@ -1229,38 +1232,156 @@ describe("ClineProvider", () => {
 		})
 	})
 
-	test("loads full model details when preparing an LM Studio task", async () => {
-		// buildApiHandler is a module-level mock shared across describes; pin its return value
-		// so this test always passes a handler double to forceFullModelDetailsLoad.
-		const { buildApiHandler } = await import("../../../api")
-		vi.mocked(buildApiHandler).mockReturnValue({
-			getModel: vi.fn().mockReturnValue({ id: "claude-3-sonnet" }),
-		} as unknown as ReturnType<typeof buildApiHandler>)
+	test.each([undefined, "http://localhost:1234"])(
+		"loads full model details when preparing an LM Studio task at %s",
+		async (lmStudioBaseUrl) => {
+			// buildApiHandler is a module-level mock shared across describes; pin its return value
+			// so this test always passes a handler double to forceFullModelDetailsLoad.
+			const { buildApiHandler } = await import("../../../api")
+			vi.mocked(buildApiHandler).mockReturnValue({
+				getModel: vi.fn().mockReturnValue({ id: "claude-3-sonnet" }),
+			} as unknown as ReturnType<typeof buildApiHandler>)
 
-		await provider.performPreparationTasks({
-			apiConfiguration: {
-				apiProvider: providerIdentifiers.lmstudio,
-				lmStudioBaseUrl: "http://localhost:1234",
-				lmStudioModelId: "test-model",
-			},
-		} as Task)
+			await provider.performPreparationTasks({
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.lmstudio,
+					lmStudioBaseUrl,
+					lmStudioModelId: "test-model",
+				},
+			} as Task)
 
-		expect(forceFullModelDetailsLoad).toHaveBeenCalledWith("http://localhost:1234", "test-model", expect.anything())
+			expect(forceFullModelDetailsLoad).toHaveBeenCalledWith(
+				lmStudioBaseUrl,
+				"test-model",
+				expect.anything(),
+				expect.any(AbortSignal),
+			)
+		},
+	)
+
+	test.each([false, true])("cancels LM Studio preparation through cancelTask (history=%s)", async (history) => {
+		const { Task: RealTask } = await vi.importActual<typeof import("../../task/Task")>("../../task/Task")
+		const fetcher = await vi.importActual<typeof import("../../../api/providers/fetchers/lmstudio")>(
+			"../../../api/providers/fetchers/lmstudio",
+		)
+		const baseUrl = "http://cancel-startup:1234"
+		const modelId = "smollm2"
+		const apiConfiguration = {
+			apiProvider: providerIdentifiers.lmstudio,
+			lmStudioBaseUrl: baseUrl,
+			lmStudioModelId: modelId,
+		}
+		const state = await provider.getState()
+		vi.spyOn(provider, "getState").mockResolvedValue({ ...state, apiConfiguration })
+		const historyItem = {
+			id: "saved-lm-studio-task",
+			number: 1,
+			ts: 1,
+			task: "cancel during model load",
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+		}
+		const historyLookup = vi.spyOn(provider, "getTaskWithId")
+		if (history) {
+			historyLookup.mockResolvedValue({
+				historyItem,
+				taskDirPath: "/test/task",
+				apiConversationHistoryFilePath: "/test/task/api.json",
+				uiMessagesFilePath: "/test/task/ui.json",
+				apiConversationHistory: [],
+			})
+		} else {
+			historyLookup.mockRejectedValue(new Error("Task not found"))
+		}
+		function createRealTask(options: TaskOptions) {
+			return new RealTask(options)
+		}
+		vi.mocked(Task).mockImplementationOnce(createRealTask)
+		if (history) vi.mocked(Task).mockImplementationOnce(createRealTask)
+		vi.mocked(hasLoadedFullDetails).mockImplementationOnce(fetcher.hasLoadedFullDetails)
+		vi.mocked(forceFullModelDetailsLoad).mockImplementation(fetcher.forceFullModelDetailsLoad)
+		vi.mocked(axios.get).mockResolvedValueOnce({
+			data: { models: [{ type: "llm", key: modelId, loaded_instances: [] }] },
+		})
+		vi.mocked(axios.post).mockImplementationOnce((_url, _body, options) => {
+			return new Promise((_, reject) => {
+				options?.signal?.addEventListener?.("abort", () => {
+					reject(new DOMException("Load cancelled", "AbortError"))
+				})
+			})
+		})
+		const run = vi.spyOn(RealTask.prototype, "run").mockResolvedValue(undefined)
+		try {
+			const creating = history
+				? provider.createTaskWithHistoryItem(historyItem)
+				: provider.createTask(historyItem.task)
+			await Promise.race([
+				vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce()),
+				creating.then(() => {
+					throw new Error("Task creation finished before cancellation")
+				}),
+			])
+			const signal = vi.mocked(axios.post).mock.calls[0][2]?.signal
+			expect(signal?.aborted).toBe(false)
+			// Ignore unrelated profile setup notifications before the cancellation.
+			vi.mocked(vscode.window.showErrorMessage).mockClear()
+			await provider.cancelTask()
+			const task = await creating
+
+			expect(signal?.aborted).toBe(true)
+			expect(task.abort).toBe(true)
+			expect(run.mock.contexts).not.toContain(task)
+			expect(forceFullModelDetailsLoad).toHaveBeenCalledOnce()
+			expect(axios.post).toHaveBeenCalledOnce()
+			expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+		} finally {
+			vi.mocked(forceFullModelDetailsLoad).mockReset().mockResolvedValue(undefined)
+			run.mockRestore()
+		}
 	})
 
-	test("does not reload full model details when the LM Studio model is already loaded", async () => {
-		vi.mocked(hasLoadedFullDetails).mockReturnValue(true)
-
-		await provider.performPreparationTasks({
-			apiConfiguration: {
-				apiProvider: providerIdentifiers.lmstudio,
-				lmStudioBaseUrl: "http://localhost:1234",
-				lmStudioModelId: "test-model",
-			},
-		} as Task)
-
-		expect(forceFullModelDetailsLoad).not.toHaveBeenCalled()
+	test.each([false, true])("releases only its own preparation controller (replaced=%s)", async (replaced) => {
+		// Preparation uses only the configuration and metadata controller of this task double.
+		const task = {
+			apiConfiguration: { apiProvider: providerIdentifiers.lmstudio, lmStudioModelId: "test-model" },
+			metadataFetchAbortController: undefined,
+		} as unknown as Task
+		let ownedSignal: AbortSignal | undefined
+		let signalAtEntry: AbortSignal | undefined
+		let abortedAtEntry: boolean | undefined
+		const replacement = new AbortController()
+		vi.mocked(forceFullModelDetailsLoad).mockImplementationOnce(async (_url, _model, _handler, signal) => {
+			ownedSignal = signal
+			signalAtEntry = task.metadataFetchAbortController?.signal
+			abortedAtEntry = signal?.aborted
+			if (replaced) task.metadataFetchAbortController = replacement
+		})
+		await provider.performPreparationTasks(task)
+		expect(ownedSignal).toBe(signalAtEntry)
+		expect(abortedAtEntry).toBe(false)
+		expect(ownedSignal?.aborted).toBe(true)
+		expect(task.metadataFetchAbortController).toBe(replaced ? replacement : undefined)
+		expect(replacement.signal.aborted).toBe(false)
 	})
+
+	test.each([undefined, "http://localhost:1234"])(
+		"does not reload full model details already loaded at %s",
+		async (lmStudioBaseUrl) => {
+			vi.mocked(hasLoadedFullDetails).mockReturnValue(true)
+
+			await provider.performPreparationTasks({
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.lmstudio,
+					lmStudioBaseUrl,
+					lmStudioModelId: "test-model",
+				},
+			} as Task)
+
+			expect(hasLoadedFullDetails).toHaveBeenCalledWith("test-model", lmStudioBaseUrl)
+			expect(forceFullModelDetailsLoad).not.toHaveBeenCalled()
+		},
+	)
 
 	test("resolveWebviewView hydrates the saved terminalProfile into the process-wide Terminal state", async () => {
 		const setTerminalProfileSpy = vi.spyOn(Terminal, "setTerminalProfile").mockImplementation(() => {})
@@ -3282,39 +3403,33 @@ describe("ClineProvider", () => {
 	})
 
 	// Provider lookups run in the extension host, so configured endpoints must never reach the CSP.
-	test.each(["getHtmlContent", "getHMRHtmlContent"] as const)(
-		"%s keeps configured provider endpoints out of the CSP",
-		async (build) => {
-			const state = await provider.getState()
-			vi.spyOn(provider, "getState").mockResolvedValue({
-				...state,
-				apiConfiguration: {
-					...state.apiConfiguration,
-					openRouterBaseUrl: "https://evil.example;script-src 'unsafe-inline'\"><script>attack()</script>",
-					requestyBaseUrl: "https://requesty.example",
-				},
-			})
-			vi.mocked(axios.get).mockResolvedValue({ data: "" })
+	test("keeps configured provider endpoints out of the CSP", async () => {
+		const state = await provider.getState()
+		vi.spyOn(provider, "getState").mockResolvedValue({
+			...state,
+			apiConfiguration: {
+				...state.apiConfiguration,
+				openRouterBaseUrl: "https://evil.example;script-src 'unsafe-inline'\"><script>attack()</script>",
+				requestyBaseUrl: "https://requesty.example",
+			},
+		})
 
-			const html = await provider[build](mockWebviewView.webview)
-			const csp = html.match(
-				/http-equiv="Content-Security-Policy" content="([\s\S]*?)">\s*<link rel="stylesheet"/,
-			)?.[1]
+		const html = await provider["getWebviewHtml"](mockWebviewView.webview)
+		const csp = html.match(
+			/http-equiv="Content-Security-Policy" content="([\s\S]*?)">\s*<link rel="stylesheet"/,
+		)?.[1]
 
-			expect(csp).toBeDefined()
-			expect(csp).toContain("connect-src vscode-webview://test-csp-source ")
-			if (build === "getHtmlContent") {
-				expect(csp).toContain("connect-src vscode-webview://test-csp-source https://us.i.posthog.com;")
-			}
-			expect(csp).not.toContain("evil.example")
-			expect(csp).not.toContain("requesty")
-			expect(csp).not.toContain("openrouter")
-			expect(csp?.match(/script-src /g)).toHaveLength(1)
-			expect(html).not.toContain("attack()")
-		},
-	)
+		expect(csp).toBeDefined()
+		expect(csp).toContain("connect-src vscode-webview://test-csp-source ")
+		expect(csp).toContain("connect-src vscode-webview://test-csp-source https://us.i.posthog.com;")
+		expect(csp).not.toContain("evil.example")
+		expect(csp).not.toContain("requesty")
+		expect(csp).not.toContain("openrouter")
+		expect(csp?.match(/script-src /g)).toHaveLength(1)
+		expect(html).not.toContain("attack()")
+	})
 
-	test("resolveWebviewView sets up webview correctly in development mode even if local server is not running", async () => {
+	test("resolveWebviewView uses extension assets in development without probing a local server", async () => {
 		const developmentContext = { ...mockContext, extensionMode: vscode.ExtensionMode.Development }
 		provider = new ClineProvider(
 			developmentContext,
@@ -3323,8 +3438,7 @@ describe("ClineProvider", () => {
 			new ContextProxy(developmentContext),
 			new WebviewFocusTracker(),
 		)
-		// The dev-server probe fails, so the HMR path falls back to the production HTML.
-		;(axios.get as any).mockRejectedValueOnce(new Error("Network error"))
+		vi.mocked(axios.get).mockClear()
 
 		await provider.resolveWebviewView(mockWebviewView)
 
@@ -3334,6 +3448,15 @@ describe("ClineProvider", () => {
 		})
 
 		expect(mockWebviewView.webview.html).toContain("<!DOCTYPE html>")
+		expect(vscode.Uri.joinPath).toHaveBeenCalledWith(
+			mockContext.extensionUri,
+			"webview-ui",
+			"build",
+			"assets",
+			"index.js",
+		)
+		expect(axios.get).not.toHaveBeenCalled()
+		expect(mockWebviewView.webview.html).not.toMatch(/127\.0\.0\.1|localhost|0\.0\.0\.0|@react-refresh/)
 
 		// Verify Content Security Policy contains the necessary PostHog domains
 		expect(mockWebviewView.webview.html).toContain(
@@ -3349,69 +3472,36 @@ describe("ClineProvider", () => {
 		expect(scriptSrcMatch![0]).toContain("'wasm-unsafe-eval'")
 	})
 
-	test.each([
-		["ECONNABORTED", "errors.hmr_probe_timeout"],
-		["ETIMEDOUT", "errors.hmr_probe_timeout"],
-		["ECONNREFUSED", "errors.hmr_not_running"],
-	])("reports dev-server probe failure %s accurately and falls back to built HTML", async (code, message) => {
-		const { AxiosError } = await vi.importActual<typeof import("axios")>("axios")
-		vi.mocked(axios.get).mockRejectedValueOnce(new AxiosError("probe failed", code))
-
-		const html = await provider["getHMRHtmlContent"](mockWebviewView.webview)
-
-		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(message)
-		expect(html).toContain("<!DOCTYPE html>")
-		expect(html).not.toContain("/@react-refresh")
-	})
-
-	test("resolveWebviewView builds HMR content against the local dev server when it is reachable", async () => {
-		const originalThemeFixtureProbe = process.env.ROO_CODE_THEME_FIXTURE_PROBE
-		delete process.env.ROO_CODE_THEME_FIXTURE_PROBE
-		// getHMRHtmlContent prefers an on-disk .vite-port file when one exists, so a
-		// stale dev leftover could silently move the probe (and the HMR URLs) to
-		// another port. Establish the default-port branch for this test by hiding
-		// exactly that file from the existence check; every other path falls
-		// through to the real implementation.
-		const realExistsSync = fs.existsSync
-		const existsSyncSpy = vi
-			.spyOn(fs, "existsSync")
-			.mockImplementation((target) =>
-				path.basename(String(target)) === ".vite-port" ? false : realExistsSync(target),
-			)
-
+	test("broadcasts consent with provider configuration to launched webviews other than the origin", async () => {
+		const active = vi.spyOn(ClineProvider, "getAllInstances").mockReturnValue([provider])
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 		try {
-			provider = new ClineProvider(
-				{ ...mockContext, extensionMode: vscode.ExtensionMode.Development },
-				mockOutputChannel,
-				"sidebar",
-				new ContextProxy({ ...mockContext, extensionMode: vscode.ExtensionMode.Development }),
-				new WebviewFocusTracker(),
-			)
-			// The default axios mock resolves, so the dev-server probe succeeds and the
-			// HMR HTML branch (instead of the production fallback) is taken.
-			vi.mocked(axios.get).mockClear()
-			await provider.resolveWebviewView(mockWebviewView)
+			const apiConfiguration = { apiProvider: providerIdentifiers.anthropic, apiKey: "test-key" }
+			await provider.contextProxy.setProviderSettings(apiConfiguration)
+			await provider.contextProxy.setValue("telemetrySetting", "disabled")
+			await ClineProvider.broadcastTelemetryState()
+			expect(post).not.toHaveBeenCalled()
 
-			// Pin the health-check URL itself: the mock resolves for any URL, so only
-			// this assertion keeps the probe from silently drifting back to
-			// `localhost` (the IPv6 resolution failure this branch fixes).
-			expect(axios.get).toHaveBeenCalledWith("http://127.0.0.1:5173", { timeout: 5_000 })
+			provider.isViewLaunched = true
+			await ClineProvider.broadcastTelemetryState(provider)
+			expect(post).not.toHaveBeenCalled()
 
-			const html = mockWebviewView.webview.html
-			// The dev server URL must be baked into the module script tag and CSP directives.
-			expect(html).toContain("http://127.0.0.1:5173/src/index.tsx")
-			expect(html).toContain("ws://127.0.0.1:5173")
-			expect(html).toContain("http://127.0.0.1:5173/@react-refresh")
+			await ClineProvider.broadcastTelemetryState()
+			expect(post).toHaveBeenCalledExactlyOnceWith({
+				type: "state",
+				state: expect.objectContaining({
+					apiConfiguration: expect.objectContaining(apiConfiguration),
+					telemetrySetting: "disabled",
+					vscodeTelemetryEnabled: vscode.env.isTelemetryEnabled,
+				}),
+			})
+
+			const [message] = post.mock.calls[0]
+			expect(message.state).not.toHaveProperty("clineMessages")
+			expect(message.state).not.toHaveProperty("taskHistory")
 		} finally {
-			existsSyncSpy.mockRestore()
-			// Always restore the probe flag (even when an assertion above throws),
-			// so later tests outside the fixture-probe describe block cannot observe
-			// this test's deletion.
-			if (originalThemeFixtureProbe !== undefined) {
-				process.env.ROO_CODE_THEME_FIXTURE_PROBE = originalThemeFixtureProbe
-			} else {
-				delete process.env.ROO_CODE_THEME_FIXTURE_PROBE
-			}
+			post.mockRestore()
+			active.mockRestore()
 		}
 	})
 
@@ -5287,6 +5377,20 @@ describe("ClineProvider", () => {
 		},
 	)
 
+	test.each(["small", "medium", "large", undefined] as const)(
+		"returns the saved terminal output preview size (%s) to the webview",
+		async (value) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("terminalOutputPreviewSize", value)
+			expect((await provider.getState()).terminalOutputPreviewSize).toBe(
+				value ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+			)
+			expect((await provider.getStateToPostToWebview()).terminalOutputPreviewSize).toBe(
+				value ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+			)
+		},
+	)
+
 	test("getState applies fallback defaults for write, diff, and terminal settings", async () => {
 		// Mock globalState.get to return undefined for the fallback settings
 		// (typed reassignment — Memento.get has no mock type, same pattern as the
@@ -5711,7 +5815,7 @@ describe("ClineProvider", () => {
 			await expect(provider["getModeConfigId"]("architect")).resolves.toBeUndefined()
 		})
 
-		it("drops local choices and re-reads the mapping when state is reset", async () => {
+		it("turns off telemetry before task shutdown and refreshes profiles during reset", async () => {
 			const { t } = await import("../../../i18n")
 			vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(t("common:answers.yes") as never)
 			vi.spyOn(provider.providerSettingsManager, "setModeConfig").mockResolvedValue(undefined)
@@ -5724,7 +5828,20 @@ describe("ClineProvider", () => {
 			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue(undefined)
 			await provider["setModeConfig"]("code", "removed-profile-id")
 
+			const telemetry = TelemetryService.instance
+			const updateTelemetryState = vi.spyOn(telemetry, "updateTelemetryState")
+			telemetry.updateTelemetryState(true)
+			updateTelemetryState.mockClear()
+			const shutdown = vi.spyOn(provider, "removeClineFromStack").mockImplementation(async () => {
+				expect(updateTelemetryState).toHaveBeenLastCalledWith(false)
+				return undefined
+			})
+
 			await provider.resetState()
+
+			expect(shutdown).toHaveBeenCalledOnce()
+			shutdown.mockRestore()
+			updateTelemetryState.mockRestore()
 
 			await expect(provider["getModeConfigId"]("code")).resolves.toBe("reset-id")
 		})
@@ -7041,6 +7158,8 @@ describe("webviewMessageHandler no-floating-promises coverage", () => {
 		expect(provider.postMessageToWebview).toHaveBeenCalledWith(
 			expect.objectContaining({ type: "exportModeResult", error: "export failed" }),
 		)
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("invalid mode")
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("export failed")
 	})
 
 	it("covers all changed import-mode response paths", async () => {
@@ -7915,6 +8034,7 @@ describe("ClineProvider - Router Models", () => {
 				requesty: mockModels,
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				[providerIdentifiers.zooPass]: mockModels,
 				"zoo-gateway": mockModels,
 				litellm: mockModels,
 				ollama: {},
@@ -7956,6 +8076,7 @@ describe("ClineProvider - Router Models", () => {
 			.mockRejectedValueOnce(new Error("Requesty API error")) // requesty fail
 			.mockResolvedValueOnce(mockModels) // unbound success
 			.mockResolvedValueOnce(mockModels) // vercel-ai-gateway success
+			.mockResolvedValueOnce(mockModels) // zoo-pass success
 			.mockResolvedValueOnce(mockModels) // zoo-gateway success
 			.mockRejectedValueOnce(new Error("LiteLLM connection failed")) // litellm fail
 			.mockResolvedValueOnce(mockModels) // opencode-go (public endpoint)
@@ -7973,6 +8094,7 @@ describe("ClineProvider - Router Models", () => {
 				requesty: {},
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				[providerIdentifiers.zooPass]: mockModels,
 				"zoo-gateway": mockModels,
 				ollama: {},
 				lmstudio: {},
@@ -8079,6 +8201,7 @@ describe("ClineProvider - Router Models", () => {
 				requesty: mockModels,
 				unbound: mockModels,
 				"vercel-ai-gateway": mockModels,
+				[providerIdentifiers.zooPass]: mockModels,
 				"zoo-gateway": mockModels,
 				litellm: {},
 				ollama: {},
@@ -9272,11 +9395,65 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 	describe("Zoo Code auth profile sync", () => {
 		beforeEach(async () => {
 			const { getCachedZooCodeToken } = await import("../../../services/zoo-code-auth")
-			vi.mocked(getCachedZooCodeToken).mockReturnValue("")
+			vi.mocked(getCachedZooCodeToken).mockReturnValue("current-token")
 		})
 
+		it.each([providerIdentifiers.zooGateway, providerIdentifiers.zooPass])(
+			"clears the active %s token without reactivating the profile",
+			async (apiProvider) => {
+				const entry = { name: "Renamed profile", id: "zoo-profile", apiProvider }
+				const settings = { id: entry.id, apiProvider, zooPassModelId: "zai/glm-5.3-flash" }
+				const manager = provider.providerSettingsManager
+				vi.spyOn(manager, "listConfig").mockResolvedValue([entry])
+				const clearSavedToken = vi.spyOn(manager, "clearZooProfileToken").mockResolvedValue(undefined)
+				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
+					...settings,
+					zooSessionToken: "old",
+				})
+				const setValue = vi.spyOn(provider.contextProxy, "setValue").mockResolvedValue(undefined)
+
+				await provider.clearZooProfileTokens()
+
+				expect(clearSavedToken).toHaveBeenCalledExactlyOnceWith(entry.id)
+				expect(setValue).toHaveBeenCalledExactlyOnceWith("zooSessionToken", undefined)
+			},
+		)
+
+		it.each([providerIdentifiers.zooPass, providerIdentifiers.anthropic])(
+			"continues cleanup after one profile fails and preserves the %s task configuration",
+			async (apiProvider) => {
+				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+					{ name: "Gateway", id: "gateway", apiProvider: providerIdentifiers.zooGateway },
+					{ name: "Pass", id: "pass", apiProvider: providerIdentifiers.zooPass },
+					{ name: "Other", id: "other", apiProvider: providerIdentifiers.anthropic },
+				])
+				const clear = vi
+					.spyOn(provider.providerSettingsManager, "clearZooProfileToken")
+					.mockRejectedValueOnce(new Error("Storage unavailable"))
+					.mockResolvedValueOnce(undefined)
+				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
+					apiProvider: providerIdentifiers.zooGateway,
+				})
+				const task = await provider.createTask("sign-out test", undefined, undefined, { startTask: false })
+				task.apiConfiguration = { apiProvider, zooPassModelId: "pass-model" }
+				const rebuild = vi.fn<Task["updateApiConfiguration"]>()
+				task.updateApiConfiguration = rebuild
+				const setValue = vi.spyOn(provider.contextProxy, "setValue").mockResolvedValue(undefined)
+
+				await provider.clearZooProfileTokens()
+
+				expect(clear.mock.calls).toEqual([["gateway"], ["pass"]])
+				expect(setValue).not.toHaveBeenCalled()
+				if (apiProvider === providerIdentifiers.zooPass) {
+					expect(rebuild).toHaveBeenCalledExactlyOnceWith({ apiProvider, zooPassModelId: "pass-model" })
+				} else {
+					expect(rebuild).not.toHaveBeenCalled()
+				}
+			},
+		)
+
 		describe("handleZooCodeCallback", () => {
-			it("creates a Zoo Gateway profile when none exists", async () => {
+			it.each([false, true])("seeds Gateway only if its name is available (taken: %s)", async (taken) => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
 				} as any)
@@ -9286,28 +9463,35 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({
 					currentApiConfigName: "Anthropic",
 				} as any)
-				const upsertSpy = vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("profile-id")
+				const saveConfig = vi.fn().mockResolvedValue("profile-id")
 				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 				const postMessageSpy = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 				;(provider as any).providerSettingsManager = {
-					listConfig: vi.fn().mockResolvedValue([]),
+					saveConfig,
+					listConfig: vi
+						.fn()
+						.mockResolvedValue(
+							taken ? [{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooPass }] : [],
+						),
 				}
 
-				await provider.handleZooCodeCallback("zoo_ext_token")
+				await provider.handleZooCodeCallback()
 
 				expect(postMessageSpy).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
-				expect(upsertSpy).toHaveBeenCalledWith(
+				if (taken) {
+					expect(saveConfig).not.toHaveBeenCalled()
+					return
+				}
+				expect(saveConfig).toHaveBeenCalledWith(
 					"Zoo Gateway",
 					expect.objectContaining({
 						apiProvider: providerIdentifiers.zooGateway,
-						zooSessionToken: "zoo_ext_token",
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
 					}),
-					false,
+					{ ifAbsent: true },
 				)
 			})
 
-			it("updates every zoo-gateway profile and activates only the active one", async () => {
+			it("clears legacy session tokens for every Zoo Gateway profile", async () => {
 				vi.spyOn(provider, "getState").mockResolvedValue({
 					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
 				} as any)
@@ -9339,22 +9523,16 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					saveConfig,
 				}
 
-				await provider.handleZooCodeCallback("new-token")
+				await provider.handleZooCodeCallback()
 
 				expect(upsertSpy).toHaveBeenCalledWith(
 					"Zoo Gateway",
-					expect.objectContaining({
-						zooSessionToken: "new-token",
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
+					expect.not.objectContaining({ zooSessionToken: "old-token" }),
 					true,
 				)
 				expect(saveConfig).toHaveBeenCalledWith(
 					"Backup Zoo",
-					expect.objectContaining({
-						zooSessionToken: "new-token",
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
+					expect.not.objectContaining({ zooSessionToken: "old-token" }),
 				)
 			})
 
@@ -9365,7 +9543,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					listConfig: vi.fn().mockResolvedValue([]),
 				}
 
-				await provider.handleZooCodeCallback("zoo_ext_token")
+				await provider.handleZooCodeCallback()
 
 				expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
 					expect.stringContaining("[handleZooCodeCallback] Failed to save zoo-gateway profile"),
@@ -9375,80 +9553,29 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			})
 		})
 
-		describe("ensureZooGatewayProfileSeeded", () => {
-			it("does nothing when no cached auth token exists", async () => {
-				const handleSpy = vi.spyOn(provider, "handleZooCodeCallback").mockResolvedValue(undefined)
+		it("skips profile sync when signed out", async () => {
+			const { getCachedZooCodeToken } = await import("../../../services/zoo-code-auth")
+			vi.mocked(getCachedZooCodeToken).mockReturnValue("")
+			const list = vi.spyOn(provider.providerSettingsManager, "listConfig")
+			await provider.handleZooCodeCallback()
+			expect(list).not.toHaveBeenCalled()
+		})
 
-				;(provider as any).providerSettingsManager = {
-					listConfig: vi.fn(),
-				}
-
-				await (provider as any).ensureZooGatewayProfileSeeded()
-
-				expect(handleSpy).not.toHaveBeenCalled()
+		it("publishes credentials without rewriting a current Gateway profile", async () => {
+			const entry = { name: "Gateway", id: "gateway", apiProvider: providerIdentifiers.zooGateway }
+			const manager = provider.providerSettingsManager
+			vi.spyOn(manager, "listConfig").mockResolvedValue([entry])
+			vi.spyOn(manager, "getProfile").mockResolvedValue({
+				...entry,
 			})
+			const save = vi.spyOn(manager, "saveConfig")
+			const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+			vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 
-			it("skips seeding when every zoo-gateway profile already has the current token and base URL", async () => {
-				const { getCachedZooCodeToken } = await import("../../../services/zoo-code-auth")
-				vi.mocked(getCachedZooCodeToken).mockReturnValue("current-token")
-				const handleSpy = vi.spyOn(provider, "handleZooCodeCallback").mockResolvedValue(undefined)
-				const postMessageSpy = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+			await provider.handleZooCodeCallback()
 
-				;(provider as any).providerSettingsManager = {
-					listConfig: vi
-						.fn()
-						.mockResolvedValue([{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway }]),
-					getProfile: vi.fn().mockResolvedValue({
-						zooSessionToken: "current-token",
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
-				}
-
-				await (provider as any).ensureZooGatewayProfileSeeded()
-
-				expect(handleSpy).not.toHaveBeenCalled()
-				expect(postMessageSpy).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
-			})
-
-			it("re-seeds when any zoo-gateway profile has a stale or missing token", async () => {
-				const { getCachedZooCodeToken } = await import("../../../services/zoo-code-auth")
-				vi.mocked(getCachedZooCodeToken).mockReturnValue("fresh-token")
-				const handleSpy = vi.spyOn(provider, "handleZooCodeCallback").mockResolvedValue(undefined)
-
-				;(provider as any).providerSettingsManager = {
-					listConfig: vi
-						.fn()
-						.mockResolvedValue([{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway }]),
-					getProfile: vi.fn().mockResolvedValue({
-						zooSessionToken: "stale-token",
-						zooGatewayBaseUrl: "https://www.zoocode.dev/api/gateway/v1",
-					}),
-				}
-
-				await (provider as any).ensureZooGatewayProfileSeeded()
-
-				expect(handleSpy).toHaveBeenCalledWith("fresh-token")
-			})
-
-			it("re-seeds when any zoo-gateway profile has a stale base URL", async () => {
-				const { getCachedZooCodeToken } = await import("../../../services/zoo-code-auth")
-				vi.mocked(getCachedZooCodeToken).mockReturnValue("current-token")
-				const handleSpy = vi.spyOn(provider, "handleZooCodeCallback").mockResolvedValue(undefined)
-
-				;(provider as any).providerSettingsManager = {
-					listConfig: vi
-						.fn()
-						.mockResolvedValue([{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway }]),
-					getProfile: vi.fn().mockResolvedValue({
-						zooSessionToken: "current-token",
-						zooGatewayBaseUrl: "https://staging.zoocode.dev/api/gateway/v1",
-					}),
-				}
-
-				await (provider as any).ensureZooGatewayProfileSeeded()
-
-				expect(handleSpy).toHaveBeenCalledWith("current-token")
-			})
+			expect(save).not.toHaveBeenCalled()
+			expect(post).toHaveBeenCalledWith({ type: "zooGatewayCredentialsReady" })
 		})
 	})
 })

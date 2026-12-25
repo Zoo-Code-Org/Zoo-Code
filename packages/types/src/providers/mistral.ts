@@ -14,12 +14,40 @@ export type MistralModelId = keyof typeof mistralModels
 
 // Mistral bills cached prompt tokens at 10% of the standard input price
 // (https://docs.mistral.ai/studio-api/conversations/advanced/prompt-caching),
-// so every entry below carries `cacheReadsPrice` at one tenth of its own
-// `inputPrice`. Reporting cache reads without this price would bill them at $0
-// instead of 0.1x.
+// so every legacy entry below carries `cacheReadsPrice` at one tenth of its
+// own `inputPrice`. The Mistral 5 preview entries instead carry the cached
+// rate published with their pricing
+// (https://mistral.ai/news/mistral-5). Reporting cache reads without this
+// price would bill them at $0 instead of the vendor rate.
 export const mistralDefaultModelId: MistralModelId = "codestral-latest"
 
 export const mistralModels = {
+	"mistral-5-flash": {
+		maxTokens: 262_144, // 256K max output documented for the Mistral 5 preview
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: false,
+		supportsMaxTokens: true,
+		inputPrice: 0.21,
+		outputPrice: 0.6,
+		// Published preview cached-input price ($0.025/M), not the legacy 10% rate.
+		cacheReadsPrice: 0.025,
+		description:
+			"Mistral 5 Flash is an open-weight 422B (24B active) MoE preview built for agentic and coding workloads, with a 1M context window and multimodal input.",
+	},
+	"mistral-5-nano": {
+		maxTokens: 262_144, // 256K max output documented for the Mistral 5 preview
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: false,
+		supportsMaxTokens: true,
+		inputPrice: 0.105,
+		outputPrice: 0.3,
+		// Published preview cached-input price ($0.0125/M), not the legacy 10% rate.
+		cacheReadsPrice: 0.0125,
+		description:
+			"Mistral 5 Nano is an open-weight 95B (7B active) MoE preview for high-volume, latency- and cost-sensitive reasoning and agentic tasks, with a 1M context window and multimodal input.",
+	},
 	"magistral-medium-latest": {
 		maxTokens: 8192,
 		contextWindow: 128_000,

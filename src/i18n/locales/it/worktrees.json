@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "Bozza aperta. Controlla i modelli, poi usa Salva con nome per salvare {{path}}.",
+	"includeDraftFailed": "Impossibile aprire la bozza di inclusione del worktree: {{error}}"
 }

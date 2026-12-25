@@ -252,7 +252,10 @@ export const getModels = async (options: GetModelsOptions, handler: ApiHandler):
 				memoryCache.set(cacheKey, fetched)
 
 				await writeModels(cacheKey, fetched).catch((err) =>
-					console.error(`[MODEL_CACHE] Error writing ${cacheKey} models to file cache:`, err),
+					console.error(
+						`[MODEL_CACHE] Error writing ${cacheKeyToFilename(cacheKey)} models to file cache:`,
+						err,
+					),
 				)
 			}
 		} else {
@@ -413,9 +416,14 @@ function joinFlight(cacheKey: string, record: FlightRecord, callerSignal?: Abort
  * in-flight request tracking to avoid race conditions.
  *
  * @param options - Provider options for fetching models
+ * @param requireFresh - Reject if the refresh cannot publish fresh models
  * @returns Fresh models from API, or existing cache if refresh yields worse data
  */
-export const refreshModels = async (options: GetModelsOptions, handler: ApiHandler): Promise<ModelRecord> => {
+export const refreshModels = async (
+	options: GetModelsOptions,
+	handler: ApiHandler,
+	requireFresh = false,
+): Promise<ModelRecord> => {
 	const { provider } = options
 	const cacheKey = getCacheKey(options, handler)
 
@@ -441,6 +449,7 @@ export const refreshModels = async (options: GetModelsOptions, handler: ApiHandl
 
 		// Force fresh API fetch - skip getModelsFromCache() check
 		const models = await sharedFetch
+		if (requireFresh) throwIfAborted(options.signal)
 		const modelCount = Object.keys(models).length
 
 		// Get existing cached data for comparison
@@ -453,6 +462,7 @@ export const refreshModels = async (options: GetModelsOptions, handler: ApiHandl
 				hasExistingCache: existingCount > 0,
 				existingCacheSize: existingCount,
 			})
+			if (requireFresh) throw new Error("Model refresh returned an empty catalog")
 			return existingCount > 0 ? existingCache! : {}
 		}
 
@@ -462,16 +472,17 @@ export const refreshModels = async (options: GetModelsOptions, handler: ApiHandl
 			memoryCache.set(cacheKey, models)
 
 			await writeModels(cacheKey, models).catch((err) =>
-				console.error(`[refreshModels] Error writing ${cacheKey} models to disk:`, err),
+				console.error(`[refreshModels] Error writing ${cacheKeyToFilename(cacheKey)} models to disk:`, err),
 			)
 		}
 
 		return models
 	} catch (error) {
+		if (requireFresh) throw error
 		// Log the error for debugging, then return existing cache if available (graceful degradation).
 		// For auth-scoped providers (zoo-gateway) we MUST NOT return cached models from a prior
 		// session, since they could belong to a different user -- return empty instead.
-		console.error(`[refreshModels] Failed to refresh ${cacheKey} models:`, error)
+		console.error(`[refreshModels] Failed to refresh ${cacheKeyToFilename(cacheKey)} models:`, error)
 		if (shouldSkipCache) {
 			return {}
 		}
@@ -520,18 +531,29 @@ export async function initializeModelCacheRefresh(buildHandler: (provider: Route
  *
  * @param options - The options for fetching models, including provider, apiKey, and baseUrl
  * @param refresh - If true, immediately fetch fresh data from API
+ * @param fresh - Wait for pre-existing discovery before starting the refresh after a server mutation
  */
 export const flushModels = async (
 	options: GetModelsOptions,
 	handler: ApiHandler,
 	refresh: boolean = false,
+	fresh: boolean = false,
 ): Promise<void> => {
 	if (refresh) {
+		if (fresh) {
+			const cacheKey = getCacheKey(options, handler)
+			// Drain requests that started before the server mutation before fetching its result.
+			const existing = inFlightRefresh.get(cacheKey)
+			if (existing) {
+				await joinFlight(cacheKey, existing, options.signal).catch(() => {})
+				throwIfAborted(options.signal)
+			}
+		}
 		// Don't delete memory cache - let refreshModels atomically replace it
 		// This prevents a race condition where getModels() might be called
 		// before refresh completes, avoiding a gap in cache availability
 		// Await the refresh to ensure the cache is updated before returning
-		await refreshModels(options, handler)
+		await refreshModels(options, handler, fresh)
 	} else {
 		// Only delete memory cache when not refreshing. Use the compound cache key so that
 		// URL-scoped providers (litellm, poe, etc.) actually evict the per-server entry rather
@@ -585,7 +607,7 @@ export function getModelsFromCache(options: GetModelsOptions, handler: ApiHandle
 			const validation = modelRecordSchema.safeParse(models)
 			if (!validation.success) {
 				console.error(
-					`[MODEL_CACHE] Invalid disk cache data structure for ${cacheKey}:`,
+					`[MODEL_CACHE] Invalid disk cache data structure for ${cacheKeyToFilename(cacheKey)}:`,
 					validation.error.format(),
 				)
 				return undefined
@@ -597,7 +619,7 @@ export function getModelsFromCache(options: GetModelsOptions, handler: ApiHandle
 			return validation.data
 		}
 	} catch (error) {
-		console.error(`[MODEL_CACHE] Error loading ${cacheKey} models from disk:`, error)
+		console.error(`[MODEL_CACHE] Error loading ${cacheKeyToFilename(cacheKey)} models from disk:`, error)
 	}
 
 	return undefined

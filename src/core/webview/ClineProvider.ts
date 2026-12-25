@@ -66,6 +66,7 @@ import {
 	DEFAULT_DESTRUCTIVE_COMMAND_GUARD_ENABLED,
 	DEFAULT_ALWAYS_DENY_UNAPPROVED_COMMANDS,
 	DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_FILES_AFTER_USER_EDITED,
 	DEFAULT_AUTO_CLOSE_ZOO_OPENED_NEW_FILES,
@@ -127,6 +128,7 @@ import { setTtsEnabled, setTtsSpeed } from "../../utils/tts"
 import { getWorkspaceGitInfo } from "../../utils/git"
 import { getWorkspacePath } from "../../utils/path"
 import { OrganizationAllowListViolationError } from "../../utils/errors"
+import { isValidTaskStorageId } from "../../utils/taskStoragePath"
 
 import { getPanel, setPanel } from "../../activate/registerCommands"
 
@@ -147,6 +149,7 @@ import {
 } from "../auto-approval/commandScope"
 import { PendingActionSettlementError, Task } from "../task/Task"
 
+import { queueTelemetryConsentUpdate } from "../config/telemetryConsentQueue"
 import { webviewMessageHandler } from "./webviewMessageHandler"
 import type { WebviewFocusTracker } from "./WebviewFocusTracker"
 import type { ClineMessage, MentionSegment, TodoItem } from "@roo-code/types"
@@ -275,6 +278,7 @@ export class ClineProvider
 	private view?: vscode.WebviewView | vscode.WebviewPanel
 	private taskRegistry = new TaskRegistry()
 	private taskScheduler = new TaskScheduler()
+	private lmStudioPreparation = new WeakMap<Task, AbortController>()
 	private static readonly delegationTransitionLocks = new Map<string, Promise<void>>()
 	private cancelledDelegationChildIds = new Set<string>()
 	private _workspaceTracker?: WorkspaceTracker // workSpaceTracker read-only for access outside this class
@@ -432,7 +436,7 @@ export class ClineProvider
 
 	public isViewLaunched = false
 	public settingsImportedAt?: number
-	public readonly latestAnnouncementId = "dec-2026-v3.102.0-models-terminal-mcp-gating" // v3.102.0 new models, inline terminal shell, and MCP task-tool gating
+	public readonly latestAnnouncementId = "dec-2026-v3.104.0-models-removals-security" // v3.104.0 new models, breaking removals, security and reliability fixes
 	public readonly providerSettingsManager: ProviderSettingsManager
 	public readonly customModesManager: CustomModesManager
 
@@ -515,7 +519,7 @@ export class ClineProvider
 		this._workspaceTracker = new WorkspaceTracker(this)
 
 		this.providerSettingsManager = new ProviderSettingsManager(this.context, (modeConfigIds) => {
-			// Manual and automatic imports replace this provider's previous mode choices.
+			// Imports replace this provider's previous mode choices.
 			this.localModeConfigIds.clear()
 			this.initialModeConfigIds = Promise.resolve(modeConfigIds)
 		})
@@ -716,14 +720,14 @@ export class ClineProvider
 	// The instance is pushed to the top of the stack (LIFO order).
 	// When the task is completed, the top instance is removed, reactivating the
 	// previous task.
-	async addClineToStack(task: Task) {
+	async addClineToStack(task: Task, skipPreparation = false) {
 		// Add this cline instance into the stack that represents the order of
 		// all the called tasks.
 		this.taskRegistry.push(task)
 		task.emit(RooCodeEventName.TaskFocused)
 
 		// Perform special setup provider specific tasks.
-		await this.performPreparationTasks(task)
+		if (!skipPreparation) await this.performPreparationTasks(task)
 
 		// Ensure getState() resolves correctly.
 		const state = await this.getState()
@@ -738,12 +742,29 @@ export class ClineProvider
 		// size; we do it now since we're starting a task with that model selected.
 		if (cline.apiConfiguration && cline.apiConfiguration.apiProvider === providerIdentifiers.lmstudio) {
 			try {
-				if (!hasLoadedFullDetails(cline.apiConfiguration.lmStudioModelId!)) {
-					await forceFullModelDetailsLoad(
-						cline.apiConfiguration.lmStudioBaseUrl ?? "http://localhost:1234",
+				if (
+					!hasLoadedFullDetails(
 						cline.apiConfiguration.lmStudioModelId!,
-						buildApiHandler({ ...cline.apiConfiguration, apiProvider: providerIdentifiers.lmstudio }),
+						cline.apiConfiguration.lmStudioBaseUrl,
 					)
+				) {
+					const controller = new AbortController()
+					cline.metadataFetchAbortController = controller
+					this.lmStudioPreparation.set(cline, controller)
+					try {
+						await forceFullModelDetailsLoad(
+							cline.apiConfiguration.lmStudioBaseUrl,
+							cline.apiConfiguration.lmStudioModelId,
+							buildApiHandler({ ...cline.apiConfiguration, apiProvider: providerIdentifiers.lmstudio }),
+							controller.signal,
+						)
+					} finally {
+						if (cline.metadataFetchAbortController === controller) {
+							cline.metadataFetchAbortController = undefined
+						}
+						if (this.lmStudioPreparation.get(cline) === controller) this.lmStudioPreparation.delete(cline)
+						controller.abort()
+					}
 				}
 			} catch (error) {
 				this.log(`Failed to load full model details for LM Studio: ${error}`)
@@ -1102,6 +1123,14 @@ export class ClineProvider
 		return Array.from(this.activeInstances)
 	}
 
+	public static async broadcastTelemetryState(origin?: ClineProvider): Promise<void> {
+		await Promise.all(
+			this.getAllInstances()
+				.filter((provider) => provider !== origin && provider.viewLaunched)
+				.map((provider) => provider.postStateToWebviewWithoutClineMessages()),
+		)
+	}
+
 	public static async getInstance(): Promise<ClineProvider | undefined> {
 		let visibleProvider = ClineProvider.getVisibleInstance()
 
@@ -1438,66 +1467,14 @@ export class ClineProvider
 		// Ensure zoo-gateway profile is seeded for users who signed in before this feature existed.
 		// Without this, users with a valid cached token but no zoo-gateway profile would need to
 		// re-authenticate to use Zoo Gateway. Fire-and-forget to avoid blocking webview init.
-		void this.ensureZooGatewayProfileSeeded().catch((err) => {
-			this.log(`[ensureZooGatewayProfileSeeded] Error: ${err instanceof Error ? err.message : String(err)}`)
+		void this.handleZooCodeCallback().catch((error) => {
+			this.log(`[handleZooCodeCallback] ${error}`)
 		})
-	}
-
-	/**
-	 * Seeds the zoo-gateway provider profile for users who have a cached auth token
-	 * but no profile (e.g., users who signed in before Zoo Gateway was added), or
-	 * who have an empty/imported profile without a token.
-	 * Called once per webview init; handleZooCodeCallback is idempotent so repeated calls are safe.
-	 */
-	private async ensureZooGatewayProfileSeeded(): Promise<void> {
-		const { getCachedZooCodeToken, getZooCodeBaseUrl } = await import("../../services/zoo-code-auth")
-		const token = getCachedZooCodeToken()
-		if (!token) return
-		const expectedGatewayBaseUrl = `${getZooCodeBaseUrl()}/api/gateway/v1`
-
-		// Check ALL zoo-gateway profiles — only skip seeding if every profile has the current token.
-		// Using .find() would miss stale tokens in duplicate/renamed profiles since handleZooCodeCallback
-		// uses .filter() and updates all of them — the early-return guard must match.
-		const allProfiles = await this.providerSettingsManager.listConfig()
-		const zooGatewayProfiles = allProfiles.filter((p) => p.apiProvider === providerIdentifiers.zooGateway)
-
-		if (zooGatewayProfiles.length === 0) {
-			this.log("[ensureZooGatewayProfileSeeded] No zoo-gateway profile found, creating one")
-		} else {
-			let allUpToDate = true
-
-			for (const entry of zooGatewayProfiles) {
-				try {
-					const fullProfile = await this.providerSettingsManager.getProfile({ name: entry.name })
-					if (
-						fullProfile.zooSessionToken !== token ||
-						fullProfile.zooGatewayBaseUrl !== expectedGatewayBaseUrl
-					) {
-						allUpToDate = false
-						this.log("[ensureZooGatewayProfileSeeded] Existing zoo-gateway profile is stale, updating")
-						break
-					}
-				} catch {
-					allUpToDate = false
-					this.log("[ensureZooGatewayProfileSeeded] Failed to read existing profile, will re-seed")
-					break
-				}
-			}
-
-			if (allUpToDate) {
-				const { postZooGatewayCredentialsReady } = await import("../../services/zoo-gateway-credentials-sync")
-				postZooGatewayCredentialsReady((message) => this.postMessageToWebview(message))
-				return
-			}
-		}
-
-		// User has token but either no profile, some profiles without token, or stale tokens — seed all
-		await this.handleZooCodeCallback(token)
 	}
 
 	public createTaskWithHistoryItem(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean },
+		options?: { startTask?: boolean; skipPreparation?: boolean },
 	): Promise<Task> {
 		// History navigation can arrive concurrently (for example, two rapid
 		// showTaskWithId messages). Serialize the full eviction/installation
@@ -1545,14 +1522,8 @@ export class ClineProvider
 
 	private async createTaskWithHistoryItemUnlocked(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean },
+		options?: { startTask?: boolean; skipPreparation?: boolean },
 	): Promise<Task> {
-		const isCliRuntime = process.env.ROO_CLI_RUNTIME === "1"
-		// CLI injects runtime provider settings from command flags/env at startup.
-		// Restoring provider profiles from task history can overwrite those
-		// runtime settings with stale/incomplete persisted profiles.
-		const skipProfileRestoreFromHistory = isCliRuntime
-
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
@@ -1582,7 +1553,7 @@ export class ClineProvider
 			// since the task's specific provider profile will override it anyway.
 			const lockApiConfigAcrossModes = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 
-			if (!historyItem.apiConfigName && !lockApiConfigAcrossModes && !skipProfileRestoreFromHistory) {
+			if (!historyItem.apiConfigName && !lockApiConfigAcrossModes) {
 				const savedConfigId = await this.getModeConfigId(historyItem.mode)
 				const listApiConfig = await this.providerSettingsManager.listConfig()
 
@@ -1595,10 +1566,7 @@ export class ClineProvider
 
 					if (profile?.name) {
 						try {
-							// Check if the profile has actual API configuration (not just an id).
-							// In CLI mode, the ProviderSettingsManager may return empty default profiles
-							// that only contain 'id' and 'name' fields. Activating such a profile would
-							// overwrite the CLI's working API configuration with empty settings.
+							// An empty default profile holds only id and name. Activating it would replace the working settings.
 							const fullProfile = await this.providerSettingsManager.getProfile({ name: profile.name })
 							const hasActualSettings = !!fullProfile.apiProvider
 
@@ -1627,7 +1595,7 @@ export class ClineProvider
 		// If the history item has a saved API config name (provider profile), restore it.
 		// This overrides any mode-based config restoration above, because the task's
 		// specific provider profile takes precedence over mode defaults.
-		if (historyItem.apiConfigName && !skipProfileRestoreFromHistory) {
+		if (historyItem.apiConfigName) {
 			const listApiConfig = await this.providerSettingsManager.listConfig()
 			// Keep global state/UI in sync with latest profiles for parity with mode restoration above.
 			await this.updateGlobalState("listApiConfigMeta", listApiConfig)
@@ -1659,10 +1627,6 @@ export class ClineProvider
 					`Provider profile '${historyItem.apiConfigName}' from history no longer exists. Using current configuration.`,
 				)
 			}
-		} else if (historyItem.apiConfigName && skipProfileRestoreFromHistory) {
-			this.log(
-				`Skipping restore of provider profile '${historyItem.apiConfigName}' for task ${historyItem.id} in CLI runtime.`,
-			)
 		}
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
@@ -1717,8 +1681,8 @@ export class ClineProvider
 
 			task.emit(RooCodeEventName.TaskFocused)
 
-			// Perform preparation tasks and set up event listeners
-			await this.performPreparationTasks(task)
+			if (!options?.skipPreparation) await this.performPreparationTasks(task)
+			if (task.abort || task.abandoned) return task
 
 			this.log(
 				`[createTaskWithHistoryItem] rehydrated task ${task.taskId}.${task.instanceId} in-place (flicker-free)`,
@@ -1730,7 +1694,8 @@ export class ClineProvider
 				)
 			}
 		} else {
-			await this.addClineToStack(task)
+			await this.addClineToStack(task, options?.skipPreparation)
+			if (task.abort || task.abandoned) return task
 
 			this.log(
 				`[createTaskWithHistoryItem] ${task.parentTask ? "child" : "parent"} task ${task.taskId}.${task.instanceId} instantiated`,
@@ -1901,117 +1866,17 @@ export class ClineProvider
 		)
 	}
 
-	private async getHMRHtmlContent(webview: vscode.Webview): Promise<string> {
-		let localPort = "5173"
-
-		try {
-			const fs = require("fs")
-			const path = require("path")
-			const portFilePath = path.resolve(__dirname, "../../.vite-port")
-
-			if (fs.existsSync(portFilePath)) {
-				localPort = fs.readFileSync(portFilePath, "utf8").trim()
-				console.log(`[ClineProvider:Vite] Using Vite server port from ${portFilePath}: ${localPort}`)
-			} else {
-				console.log(
-					`[ClineProvider:Vite] Port file not found at ${portFilePath}, using default port: ${localPort}`,
-				)
-			}
-		} catch (err) {
-			console.error("[ClineProvider:Vite] Failed to read Vite port file:", err)
-		}
-
-		const localServerUrl = `127.0.0.1:${localPort}`
-
-		// Check if local dev server is running.
-		try {
-			await axios.get(`http://${localServerUrl}`, { timeout: 5_000 })
-		} catch (error) {
-			const timedOut = axios.isAxiosError(error) && (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT")
-			void vscode.window.showErrorMessage(
-				t(timedOut ? "common:errors.hmr_probe_timeout" : "common:errors.hmr_not_running"),
-			)
-			return this.getHtmlContent(webview)
-		}
-
-		const nonce = getNonce()
-
-		const stylesUri = getUri(webview, this.contextProxy.extensionUri, [
-			"webview-ui",
-			"build",
-			"assets",
-			"index.css",
-		])
-
-		const codiconsUri = getUri(webview, this.contextProxy.extensionUri, ["assets", "codicons", "codicon.css"])
-		const materialIconsUri = getUri(webview, this.contextProxy.extensionUri, [
-			"assets",
-			"vscode-material-icons",
-			"icons",
-		])
-		const imagesUri = getUri(webview, this.contextProxy.extensionUri, ["assets", "images"])
-		const audioUri = getUri(webview, this.contextProxy.extensionUri, ["webview-ui", "audio"])
-
-		const file = "src/index.tsx"
-		const scriptUri = `http://${localServerUrl}/${file}`
-
-		const reactRefresh = /*html*/ `
-			<script nonce="${nonce}" type="module">
-				import RefreshRuntime from "http://127.0.0.1:${localPort}/@react-refresh"
-				RefreshRuntime.injectIntoGlobalHook(window)
-				window.$RefreshReg$ = () => {}
-				window.$RefreshSig$ = () => (type) => type
-				window.__vite_plugin_react_preamble_installed__ = true
-			</script>
-		`
-
-		const csp = [
-			"default-src 'none'",
-			`font-src ${webview.cspSource} data:`,
-			`style-src ${webview.cspSource} 'unsafe-inline' https://* http://${localServerUrl} http://0.0.0.0:${localPort}`,
-			`img-src ${webview.cspSource} https://storage.googleapis.com https://img.clerk.com https://avatars.githubusercontent.com https://lh3.googleusercontent.com data:`,
-			`media-src ${webview.cspSource}`,
-			`script-src 'unsafe-eval' ${webview.cspSource} https://*.posthog.com http://${localServerUrl} http://0.0.0.0:${localPort} 'nonce-${nonce}'`,
-			`connect-src ${webview.cspSource} https://* https://*.posthog.com ws://${localServerUrl} ws://0.0.0.0:${localPort} http://${localServerUrl} http://0.0.0.0:${localPort}`,
-		]
-
-		return /*html*/ `
-			<!DOCTYPE html>
-			<html lang="en">
-				<head>
-					<meta charset="utf-8">
-					<meta name="viewport" content="width=device-width,initial-scale=1,shrink-to-fit=no">
-					<meta http-equiv="Content-Security-Policy" content="${csp.join("; ")}">
-					<link rel="stylesheet" type="text/css" href="${stylesUri}">
-					<link href="${codiconsUri}" rel="stylesheet" />
-					<script nonce="${nonce}">
-						window.IMAGES_BASE_URI = "${imagesUri}"
-						window.AUDIO_BASE_URI = "${audioUri}"
-						window.MATERIAL_ICONS_BASE_URI = "${materialIconsUri}"
-					</script>
-					<title>Zoo Code</title>
-				</head>
-				<body>
-					<div id="root"></div>
-					${reactRefresh}
-					<script type="module" src="${scriptUri}"></script>
-				</body>
-			</html>
-		`
-	}
-
 	/**
-	 * Defines and returns the HTML that should be rendered within the webview panel.
+	 * Builds the webview HTML for initial load and recovery using extension-owned assets.
 	 *
 	 * @remarks This is also the place where references to the React webview build files
 	 * are created and inserted into the webview HTML.
 	 *
 	 * @param webview A reference to the extension webview
-	 * @param extensionUri The URI of the directory containing the extension
 	 * @returns A template string literal containing the HTML that should be
 	 * rendered within the webview panel
 	 */
-	private async getHtmlContent(webview: vscode.Webview): Promise<string> {
+	private async getWebviewHtml(webview: vscode.Webview): Promise<string> {
 		// Get the local path to main script run in the webview,
 		// then convert it to a uri we can use in the webview.
 
@@ -2686,78 +2551,77 @@ export class ClineProvider
 
 	// Zoo Code Auth
 
-	async handleZooCodeCallback(token: string) {
-		// Auth mutation (token storage, subscription check, success toast) was already
-		// performed by handleAuthCallback() in handleUri.ts before this method was called.
-		// Save the zoo-gateway provider profile with the session token so that
-		// ZooGatewayHandler can authenticate without any manual user input.
-		//
-		// activate: true ONLY if Zoo Gateway is already the active profile — this pushes
-		// the new token to the in-memory handler so the current task picks it up immediately.
-		// Otherwise activate: false — do NOT switch providers mid-conversation. The user
-		// must explicitly select Zoo Gateway in settings if they want to use it.
+	async clearZooProfileTokens(): Promise<void> {
+		await this.enqueueProviderProfileMutation(
+			async () => {
+				const isZooProvider = (provider: ProviderSettings["apiProvider"]) =>
+					provider === providerIdentifiers.zooGateway || provider === providerIdentifiers.zooPass
+				const profiles = await this.providerSettingsManager.listConfig()
+
+				for (const entry of profiles) {
+					if (!isZooProvider(entry.apiProvider)) continue
+
+					try {
+						await this.providerSettingsManager.clearZooProfileToken(entry.id)
+					} catch (error) {
+						this.log(`[zooCodeSignOut] Failed to clear profile token for "${entry.name}": ${error}`)
+					}
+				}
+
+				const { zooSessionToken, ...settings } = this.contextProxy.getProviderSettings()
+				if (isZooProvider(settings.apiProvider)) {
+					if (zooSessionToken) await this.contextProxy.setValue("zooSessionToken", undefined)
+				}
+				const task = this.getCurrentTask()
+				if (task && isZooProvider(task.apiConfiguration.apiProvider)) {
+					const { zooSessionToken: _token, ...taskSettings } = task.apiConfiguration
+					task.updateApiConfiguration(taskSettings)
+				}
+			},
+			{ runToCompletion: true },
+		)
+	}
+
+	async handleZooCodeCallback() {
+		const { getCachedZooCodeToken } = await import("../../services/zoo-code-auth")
+		if (!getCachedZooCodeToken()) return
+
 		try {
-			const { apiConfiguration } = await this.getState()
-			const currentSettings = this.contextProxy.getProviderSettings()
-			const currentApiConfigName = this.contextProxy.getValues().currentApiConfigName
+			const gatewayName = "Zoo Gateway"
+			const profiles = await this.providerSettingsManager.listConfig()
+			const gatewayProfiles = profiles.filter((profile) => profile.apiProvider === providerIdentifiers.zooGateway)
 
-			// Derive the gateway base URL from ZOO_CODE_BASE_URL so that non-prod environments
-			// (staging, local dev) route completions to the correct backend instead of always
-			// hard-coding production. An already-set value in the profile is NOT preserved here —
-			// it must always align with the auth server the user just authenticated against.
-			const { getZooCodeBaseUrl } = await import("../../services/zoo-code-auth")
-			const derivedGatewayBaseUrl = `${getZooCodeBaseUrl()}/api/gateway/v1`
+			if (!gatewayProfiles.length && !profiles.some((profile) => profile.name === gatewayName)) {
+				const { apiConfiguration } = await this.getState()
+				await this.providerSettingsManager.saveConfig(
+					gatewayName,
+					{
+						apiProvider: providerIdentifiers.zooGateway,
+						zooGatewayModelId: apiConfiguration.zooGatewayModelId,
+					},
+					{ ifAbsent: true },
+				)
+				await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
+			}
 
-			// Check if Zoo Gateway is the currently active profile by apiProvider identity,
-			// not by profile name (profile names are user-renameable).
-			const isZooGatewayActive = currentSettings.apiProvider === providerIdentifiers.zooGateway
+			for (const entry of gatewayProfiles) {
+				const { zooSessionToken, ...settings } = await this.providerSettingsManager.getProfile({
+					name: entry.name,
+				})
+				if (!zooSessionToken) continue
 
-			// Always scan ALL profiles and update every zoo-gateway profile with the new token.
-			// This ensures renamed profiles, duplicate profiles, and inactive profiles all stay
-			// in sync. The model lookup in requestRouterModels uses .find() which returns the
-			// first zoo-gateway profile it finds — if that profile has a stale token, requests fail.
-			const allProfiles = await this.providerSettingsManager.listConfig()
-			const zooProfiles = allProfiles.filter((p) => p.apiProvider === providerIdentifiers.zooGateway)
-
-			if (zooProfiles.length === 0) {
-				// No existing zoo-gateway profile — create the canonical default.
-				const newConfiguration: ProviderSettings = {
-					apiProvider: providerIdentifiers.zooGateway,
-					zooSessionToken: token,
-					zooGatewayModelId: apiConfiguration.zooGatewayModelId,
-					zooGatewayBaseUrl: derivedGatewayBaseUrl,
-				}
-				// Activate only if zoo-gateway was the active provider (shouldn't happen if
-				// no profiles exist, but defensive).
-				await this.upsertProviderProfile("Zoo Gateway", newConfiguration, isZooGatewayActive)
-			} else {
-				// Update every existing zoo-gateway profile with the new token and the
-				// derived base URL so that environment-specific routing stays consistent.
-				for (const entry of zooProfiles) {
-					const isActiveProfile = isZooGatewayActive && entry.name === currentApiConfigName
-					const existing = await this.providerSettingsManager.getProfile({ name: entry.name })
-					const updated: ProviderSettings = {
-						...existing,
-						zooSessionToken: token,
-						zooGatewayBaseUrl: derivedGatewayBaseUrl,
-					}
-					if (isActiveProfile) {
-						// Use upsertProviderProfile with activate: true so the in-memory handler
-						// picks up the new token immediately for the current task.
-						await this.upsertProviderProfile(entry.name, updated, true)
-					} else {
-						// Non-active profiles just need the token saved to disk.
-						await this.providerSettingsManager.saveConfig(entry.name, updated)
-					}
-				}
+				const active =
+					this.contextProxy.getProviderSettings().apiProvider === providerIdentifiers.zooGateway &&
+					this.contextProxy.getValues().currentApiConfigName === entry.name
+				if (active) await this.upsertProviderProfile(entry.name, settings, true)
+				else await this.providerSettingsManager.saveConfig(entry.name, settings)
 			}
 		} catch (error) {
 			this.log(
-				`[handleZooCodeCallback] Failed to save zoo-gateway profile: ${
-					error instanceof Error ? error.message : String(error)
-				}`,
+				`[handleZooCodeCallback] Failed to save zoo-gateway profile: ${error instanceof Error ? error.message : String(error)}`,
 			)
 		}
+
 		await this.postStateToWebview()
 		const { postZooGatewayCredentialsReady } = await import("../../services/zoo-gateway-credentials-sync")
 		postZooGatewayCredentialsReady((message) => this.postMessageToWebview(message))
@@ -2790,6 +2654,10 @@ export class ClineProvider
 	// Task history
 
 	private getTaskHistoryItem(id: string): HistoryItem | undefined {
+		if (!isValidTaskStorageId(id)) {
+			return undefined
+		}
+
 		const historyItem = this.taskHistoryStore.get(id)
 
 		// Once initialization and migration succeed, the file-backed store is authoritative.
@@ -2980,6 +2848,10 @@ export class ClineProvider
 	// this function deletes a task from task history, and deletes its checkpoints and delete the task folder
 	// If the task has subtasks (childIds), they will also be deleted recursively
 	async deleteTaskWithId(id: string, cascadeSubtasks: boolean = true) {
+		if (!isValidTaskStorageId(id)) {
+			throw new Error("Invalid task ID")
+		}
+
 		try {
 			await this.getTaskWithId(id)
 
@@ -2993,6 +2865,9 @@ export class ClineProvider
 						const { historyItem: item } = await this.getTaskWithId(taskId)
 						if (item.childIds && item.childIds.length > 0) {
 							for (const childId of item.childIds) {
+								if (!isValidTaskStorageId(childId)) {
+									continue
+								}
 								allIdsToDelete.push(childId)
 								await collectChildIds(childId)
 							}
@@ -3222,6 +3097,7 @@ export class ClineProvider
 			terminalShellIntegrationTimeout,
 			terminalShellIntegrationDisabled,
 			collapseCommandOutputByDefault,
+			terminalOutputPreviewSize,
 			terminalCommandDelay,
 			terminalPowershellCounter,
 			terminalZshClearEolMark,
@@ -3248,7 +3124,6 @@ export class ClineProvider
 			maxOpenTabsContext,
 			maxWorkspaceFiles,
 			disabledTools,
-			telemetrySetting,
 			showRooIgnoredFiles,
 			enableSubfolderRules,
 			language,
@@ -3317,7 +3192,6 @@ export class ClineProvider
 		// The webview uses this value as its PostHog distinct ID, so it must be the
 		// salted hash: the raw machine ID never crosses the webview boundary (issue #830).
 		const machineId = hashDistinctId(vscode.env.machineId)
-		const vscodeTelemetryEnabled = vscode.env.isTelemetryEnabled
 		const cwd = this.cwd
 		const currentTask = this.getCurrentTask()
 		let currentTaskMode: string | undefined
@@ -3360,6 +3234,7 @@ export class ClineProvider
 			// Keep the default unauthenticated state if the optional Zoo Code auth service is unavailable.
 		}
 
+		const telemetrySetting = this.contextProxy.getValue("telemetrySetting") ?? "unset"
 		return {
 			version: this.context.extension?.packageJSON?.version ?? "",
 			apiConfiguration: currentTaskApiConfiguration ?? apiConfiguration,
@@ -3413,6 +3288,7 @@ export class ClineProvider
 			terminalShellIntegrationDisabled: terminalShellIntegrationDisabled ?? true,
 			collapseCommandOutputByDefault:
 				collapseCommandOutputByDefault ?? DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+			terminalOutputPreviewSize: terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 			terminalCommandDelay: terminalCommandDelay ?? 0,
 			terminalPowershellCounter: terminalPowershellCounter ?? false,
 			terminalZshClearEolMark: terminalZshClearEolMark ?? true,
@@ -3444,7 +3320,7 @@ export class ClineProvider
 			telemetrySetting,
 			telemetryKey,
 			machineId,
-			vscodeTelemetryEnabled,
+			vscodeTelemetryEnabled: vscode.env.isTelemetryEnabled,
 			showRooIgnoredFiles: showRooIgnoredFiles ?? false,
 			enableSubfolderRules: enableSubfolderRules ?? false,
 			language: language ?? formatLanguage(vscode.env.language),
@@ -3724,6 +3600,7 @@ export class ClineProvider
 			terminalShellIntegrationDisabled: stateValues.terminalShellIntegrationDisabled ?? true,
 			collapseCommandOutputByDefault:
 				stateValues.collapseCommandOutputByDefault ?? DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
+			terminalOutputPreviewSize: stateValues.terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 			terminalCommandDelay: stateValues.terminalCommandDelay ?? 0,
 			terminalPowershellCounter: stateValues.terminalPowershellCounter ?? false,
 			terminalZshClearEolMark: stateValues.terminalZshClearEolMark ?? true,
@@ -3920,7 +3797,13 @@ export class ClineProvider
 			}
 		}
 
-		await this.contextProxy.resetAllState()
+		await queueTelemetryConsentUpdate(async () => {
+			if (TelemetryService.hasInstance()) {
+				TelemetryService.instance.updateTelemetryState(false)
+			}
+			await this.contextProxy.resetAllState()
+			await ClineProvider.broadcastTelemetryState()
+		})
 		await this.providerSettingsManager.resetAllConfigs()
 		// Cached choices point at profiles that no longer exist; re-read the reset mapping.
 		this.localModeConfigIds.clear()
@@ -4385,14 +4268,6 @@ export class ClineProvider
 			})
 	}
 
-	/** Builds the webview HTML using the same path as resolveWebviewView (HMR in development). */
-	private async getWebviewHtml(webview: vscode.Webview): Promise<string> {
-		return this.contextProxy.extensionMode === vscode.ExtensionMode.Development &&
-			process.env.ROO_CODE_THEME_FIXTURE_PROBE !== "1"
-			? await this.getHMRHtmlContent(webview)
-			: await this.getHtmlContent(webview)
-	}
-
 	public getRecentTasks(): string[] {
 		if (this.recentTasksCache) {
 			return this.recentTasksCache
@@ -4454,6 +4329,10 @@ export class ClineProvider
 		} = {},
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
+		if (options.taskId !== undefined && !isValidTaskStorageId(options.taskId)) {
+			throw new Error("Invalid task ID")
+		}
+
 		if (configuration) {
 			await this.setValues(configuration)
 
@@ -4544,7 +4423,7 @@ export class ClineProvider
 		})
 
 		await this.addClineToStack(task)
-		if (options.startTask !== false) {
+		if (options.startTask !== false && !task.abort && !task.abandoned) {
 			scheduleTask(this.taskScheduler, task, "createTask")
 		}
 
@@ -4567,6 +4446,7 @@ export class ClineProvider
 	}
 
 	private async cancelTaskInternal(task: Task): Promise<void> {
+		const wasPreparingModel = this.lmStudioPreparation.has(task)
 		let historyItem: HistoryItem | undefined
 		try {
 			const history = await this.getTaskWithId(task.taskId)
@@ -4711,7 +4591,12 @@ export class ClineProvider
 		}
 
 		// Clears task again, so we need to abortTask manually above.
-		await this.createTaskWithHistoryItem({ ...historyItem, rootTask, parentTask })
+		const restoreItem = { ...historyItem, rootTask, parentTask }
+		if (wasPreparingModel) {
+			await this.createTaskWithHistoryItem(restoreItem, { skipPreparation: true })
+		} else {
+			await this.createTaskWithHistoryItem(restoreItem)
+		}
 	}
 
 	// Clear the current task without treating it as a subtask.
