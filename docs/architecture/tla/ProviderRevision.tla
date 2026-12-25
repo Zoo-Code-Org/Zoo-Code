@@ -39,6 +39,8 @@
 (* Caller ratchet result: base1740 passes; all5 faults fail. No new stored variable.
    Real mode and startup regressions distinguish fresh admission from stale rejection.
    Error presentation and OAuth/import preflight remain source-test boundaries, not a network transaction model. *)
+(* Claude follow-up: gap1 for notification dismissal outside the storage protocol.
+   The caller regression keeps the notification pending and requires failed upserts to return. *)
 CONSTANTS UseFileEpoch, HoldResetLock, CheckCleanupEpoch, HandleAutomaticConflict, FenceStartupSeed
 Windows == {"a", "b"}
 VARIABLES epoch, secret, visible, accepted, loaded, phase, owner, kind,
