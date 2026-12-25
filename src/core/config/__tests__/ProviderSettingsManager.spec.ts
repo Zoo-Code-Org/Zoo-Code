@@ -10,10 +10,11 @@ import {
 } from "@roo-code/types"
 
 import { clearAllMocks } from "../../../test-utils/reset"
+import { flushMacrotasks } from "../../../test-utils/timers"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 
 import { hasManagedZooCodeSession } from "../../../services/zoo-code-auth"
-import { ProviderSettingsManager, ProviderProfiles } from "../ProviderSettingsManager"
+import { ProviderSettingsManager, ProviderProfiles, providerProfilesSchema } from "../ProviderSettingsManager"
 
 // `export()` builds an API handler per profile to read model capabilities. Mock
 // buildApiHandler with the real @roo-code/types model definitions so the token-field
@@ -1121,6 +1122,64 @@ describe("ProviderSettingsManager", () => {
 		})
 	})
 
+	it.each(["name", "id"] as const)(
+		"activates the acknowledged saved snapshot by %s during a queued save",
+		async (lookup) => {
+			const stored = new Map<string, string>()
+			const selectedKeys: Array<string | undefined> = []
+			let release = () => {}
+			let entered = () => {}
+			let holdActivation = false
+			const blocked = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			const writing = new Promise<void>((resolve) => {
+				entered = resolve
+			})
+			mockSecrets.get.mockImplementation(async (key: string) => stored.get(key))
+			mockSecrets.store.mockImplementation(async (key: string, value: string) => {
+				if (holdActivation) {
+					holdActivation = false
+					entered()
+					await blocked
+				}
+				stored.set(key, value)
+				const profiles = providerProfilesSchema.parse(JSON.parse(value))
+				if (profiles.currentApiConfigName === "test") selectedKeys.push(profiles.apiConfigs.test.openAiApiKey)
+			})
+			const original = { apiProvider: providerIdentifiers.openai, openAiApiKey: "old-key" }
+			const id = await providerSettingsManager.saveConfig("test", original)
+			selectedKeys.length = 0
+			holdActivation = true
+			let activated = false
+			const activating = providerSettingsManager
+				.activateProfile(lookup === "name" ? { name: "test" } : { id })
+				.then((profile) => {
+					activated = true
+					return profile
+				})
+			const saving = providerSettingsManager.saveConfig("test", { ...original, openAiApiKey: "new-key" })
+			try {
+				await writing
+				await flushMacrotasks()
+				expect(activated).toBe(false)
+				expect(mockSecrets.store).toHaveBeenCalledTimes(2)
+				expect(selectedKeys).toEqual([])
+			} finally {
+				release()
+				await Promise.allSettled([
+					activating,
+					saving,
+					...mockSecrets.store.mock.results.map((result) => result.value),
+				])
+			}
+			const [active] = await Promise.all([activating, saving])
+			expect(active.name).toBe("test")
+			expect(selectedKeys[0]).toBe(active.openAiApiKey)
+			expect((await providerSettingsManager.getProfile({ name: "test" })).openAiApiKey).toBe("new-key")
+		},
+	)
+
 	describe("LoadConfig", () => {
 		it("should load config and update current config name", async () => {
 			const existingConfig: ProviderProfiles = {
@@ -1232,10 +1291,9 @@ describe("ProviderSettingsManager", () => {
 			expect(storedConfig.apiConfigs.valid).toBeDefined()
 			expect(storedConfig.apiConfigs.valid.apiProvider).toBe("anthropic")
 
-			// The config with the unknown provider should have its apiProvider reset to undefined
-			// but still be present (not filtered out entirely)
+			// Keep the raw provider identifier for recovery after a sanitized read.
 			expect(storedConfig.apiConfigs.unknownProvider).toBeDefined()
-			expect(storedConfig.apiConfigs.unknownProvider.apiProvider).toBeUndefined()
+			expect(storedConfig.apiConfigs.unknownProvider.apiProvider).toBe("invalid-removed-provider")
 			expect(storedConfig.apiConfigs.unknownProvider.id).toBe("removed-id")
 		})
 
@@ -1328,13 +1386,13 @@ describe("ProviderSettingsManager", () => {
 
 			// Invalid provider config should be sanitized - kept but apiProvider reset to undefined
 			expect(storedConfig.apiConfigs.invalidProvider).toBeDefined()
-			expect(storedConfig.apiConfigs.invalidProvider.apiProvider).toBeUndefined()
+			expect(storedConfig.apiConfigs.invalidProvider.apiProvider).toBe("x.ai")
 			expect(storedConfig.apiConfigs.invalidProvider.id).toBe("x.ai")
 
 			// Non-object config should be completely removed
-			expect(storedConfig.apiConfigs.anotherInvalid).toBeUndefined()
+			expect(storedConfig.apiConfigs.anotherInvalid).toBe("not an object")
 
-			expect(Object.keys(storedConfig.apiConfigs)).toEqual(["valid", "invalidProvider"])
+			expect(Object.keys(storedConfig.apiConfigs)).toEqual(["valid", "invalidProvider", "anotherInvalid"])
 			expect(storedConfig.currentApiConfigName).toBe("valid")
 		})
 	})
