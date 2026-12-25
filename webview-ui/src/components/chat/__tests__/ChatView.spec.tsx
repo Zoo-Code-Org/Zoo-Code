@@ -272,7 +272,7 @@ interface ChatTextAreaProps {
 
 const mockInputRef = React.createRef<HTMLInputElement>()
 const mockFocus = vi.fn()
-const captureOnSend = vi.fn<(send: () => void) => void>()
+const captureTextAreaProps = vi.fn<(props: ChatTextAreaProps) => void>()
 
 vi.mock("../ChatTextArea", () => {
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -282,7 +282,7 @@ vi.mock("../ChatTextArea", () => {
 		props: ChatTextAreaProps,
 		ref: React.ForwardedRef<{ focus: () => void }>,
 	) {
-		captureOnSend(props.onSend)
+		captureTextAreaProps(props)
 		// Use useImperativeHandle to expose the mock focus method
 		mockReact.useImperativeHandle(ref, () => ({
 			focus: mockFocus,
@@ -782,11 +782,11 @@ describe("ChatView - Virtualization Configuration", () => {
 	it("keeps the send callback stable while using the latest draft", async () => {
 		renderChatView()
 		const input = screen.getByRole("textbox")
-		const send = captureOnSend.mock.lastCall?.[0]
+		const send = captureTextAreaProps.mock.lastCall?.[0].onSend
 
 		fireEvent.change(input, { target: { value: "latest draft" } })
 		expect(send).toBeDefined()
-		expect(captureOnSend.mock.lastCall?.[0]).toBe(send)
+		expect(captureTextAreaProps.mock.lastCall?.[0].onSend).toBe(send)
 		fireEvent.keyDown(input, { key: "Enter" })
 
 		expect(vscode.postMessage).toHaveBeenCalledWith(
@@ -1230,6 +1230,11 @@ describe("ChatView - Message Queueing Tests", () => {
 		vi.clearAllMocks()
 		// Reset the mock to clear any initial calls
 		vscodePostMessageMock.cleanup()
+	})
+
+	it("allows sending on the first render of an empty chat", () => {
+		renderChatView()
+		expect(captureTextAreaProps.mock.calls[0][0].sendingDisabled).toBe(false)
 	})
 
 	it("shows sending is disabled when task is active", async () => {

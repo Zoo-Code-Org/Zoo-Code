@@ -186,7 +186,8 @@ describe("ChatView approval button behavior", () => {
 	describe("queued message segments", () => {
 		const streaming = (): ClineMessage[] => [
 			{ type: "say", say: "task", ts: 1, text: "Initial task" },
-			{ type: "say", say: "text", ts: 2, text: "working", partial: true },
+			{ type: "say", say: "text", ts: 2, text: "Starting work", partial: false },
+			{ type: "say", say: "text", ts: 3, text: "working", partial: true },
 		]
 		const fills = [
 			{
@@ -287,7 +288,7 @@ describe("ChatView approval button behavior", () => {
 		}
 	})
 
-	it("keeps Stop through a usage update until the task completes", async () => {
+	it.each(["completion_result", "api_req_finished"])("keeps Stop through a usage update until %s", async (say) => {
 		renderChatView()
 		const task = { type: "say", say: "text", ts: 1, text: "Initial task" } as const
 		await act(async () => hydrateState([task], "task-1"))
@@ -296,27 +297,45 @@ describe("ChatView approval button behavior", () => {
 		expect(stopButton()).toBeInTheDocument()
 		await act(async () => hydrateState([task, request], "task-1"))
 		expect(stopButton()).toBeInTheDocument()
-		await act(async () => hydrateState([task, request, { type: "say", say: "completion_result", ts: 3 }], "task-1"))
+		await act(async () => hydrateState([task, request, { type: "say", say, ts: 3, text: request.text }], "task-1"))
 		expect(stopButton()).toBeNull()
 	})
 
-	it("keeps Stop visible after a model error until the user must decide whether to retry", async () => {
+	it.each(["api_req_retried", "api_req_retry_delayed", "api_req_rate_limit_wait"])(
+		"shows Stop after a model error, replaces it with Retry, then restores Stop on %s",
+		async (say) => {
+			renderChatView()
+			const [task] = commandAsk()
+			const error = { type: "say", say: "error", ts: 3, text: "MODEL_NO_ASSISTANT_MESSAGES" } as const
+			const history = [task, request, error]
+			await act(async () => hydrateState(history, "task-1"))
+			expect(stopButton()).toBeInTheDocument()
+
+			const retry = { type: "ask", ask: "api_req_failed", ts: 4 } as const
+			await act(async () => hydrateState([...history, retry], "task-1"))
+			expect(stopButton()).toBeNull()
+			expect(screen.getByText("chat:retry.title")).toBeEnabled()
+
+			await act(async () => hydrateState([...history, retry, { type: "say", say, ts: 5 }], "task-1"))
+			expect(screen.queryByText("chat:retry.title")).toBeNull()
+			expect(stopButton()).toBeInTheDocument()
+		},
+	)
+
+	it("keeps command controls through a checkpoint and partial output until the command finishes", async () => {
 		renderChatView()
-		const [task] = commandAsk()
-		const error = { type: "say", say: "error", ts: 3, text: "MODEL_NO_ASSISTANT_MESSAGES" } as const
-		const history = [task, request, error]
+		const history = [...askMessages("command_output"), { type: "say", say: "checkpoint_saved", ts: 3 } as const]
+		const output = { type: "say", say: "command_output", ts: 4, text: "working", partial: true } as const
 		await act(async () => hydrateState(history, "task-1"))
-		expect(stopButton()).toBeInTheDocument()
-
-		const retry = { type: "ask", ask: "api_req_failed", ts: 4 } as const
-		await act(async () => hydrateState([...history, retry], "task-1"))
+		expect(screen.getByText("chat:proceedWhileRunning.title")).toBeEnabled()
+		await act(async () => hydrateState([...history, output], "task-1"))
+		expect(screen.getByText("chat:proceedWhileRunning.title")).toBeEnabled()
+		expect(screen.getByText("chat:killCommand.title")).toBeEnabled()
 		expect(stopButton()).toBeNull()
-		expect(screen.getByText("chat:retry.title")).toBeEnabled()
 
-		await act(async () =>
-			hydrateState([...history, retry, { type: "say", say: "api_req_retried", ts: 5 }], "task-1"),
-		)
-		expect(screen.queryByText("chat:retry.title")).toBeNull()
+		await act(async () => hydrateState([...history, { ...output, text: "done", partial: false }], "task-1"))
+		expect(screen.queryByText("chat:proceedWhileRunning.title")).toBeNull()
+		expect(screen.queryByText("chat:killCommand.title")).toBeNull()
 		expect(stopButton()).toBeInTheDocument()
 	})
 
@@ -349,6 +368,17 @@ describe("ChatView approval button behavior", () => {
 		await act(async () => hydrateState([task, { ...prompt, isAnswered: true }, checkpoint]))
 		expect(screen.queryByText(RUN_BUTTON_LABEL)).toBeNull()
 		expect(stopButton()).toBeInTheDocument()
+	})
+
+	it("accepts a pending command with an empty draft after a checkpoint arrives", async () => {
+		const ref = React.createRef<ChatViewRef>()
+		renderWithExtensionState(<ChatView ref={ref} {...defaultProps} />)
+		await act(async () => hydrateState([...commandAsk(), { type: "say", say: "checkpoint_saved", ts: 3 }]))
+
+		act(() => ref.current!.acceptInput())
+
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse: "yesButtonClicked" })
+		expect(screen.queryByText(RUN_BUTTON_LABEL)).toBeNull()
 	})
 
 	const approvalCases = [
