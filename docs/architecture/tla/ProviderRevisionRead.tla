@@ -7,6 +7,8 @@ Failure: an empty recovery scan hides a revision that a peer has committed.
 Expected: a second read observes the peer commit before returning absent.
 TLC: 5 states; skip-read fault fails at 5 states. Review #3095: added one read-race contract.
 The committed metadata is valid. Schema parsing and OS errors are separate oracles.
+Cost: one finite read model and a real-file race replay; no new model finding.
+Review ratchet #3095: covered 0, added 1, gap 0.
 ***************************************************************************)
 CONSTANT Fault
 VARIABLES exists, phase, result

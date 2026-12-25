@@ -212,6 +212,18 @@ describe("ZooGatewayHandler", () => {
 			})
 		})
 
+		it("does not forward profile headers to the managed service", () => {
+			mockGetCachedZooCodeToken.mockReturnValue("current-managed-token")
+			new ZooGatewayHandler({
+				...mockOptions,
+				openAiHeaders: { Authorization: "Bearer old-custom-auth", "X-Custom-Key": "old-key" },
+			})
+			const headers = vitest.mocked(OpenAI).mock.calls.at(-1)?.[0]?.defaultHeaders
+			expect(headers).not.toHaveProperty("Authorization")
+			expect(headers).not.toHaveProperty("X-Custom-Key")
+			expect(headers).toHaveProperty("X-Zoo-Editor", "vscode")
+		})
+
 		it("defaults the gateway base URL from getZooCodeBaseUrl", () => {
 			new ZooGatewayHandler(mockOptions)
 
@@ -389,6 +401,7 @@ describe("ZooGatewayHandler", () => {
 					headers: {
 						"X-Zoo-Task-ID": "task-123",
 						"X-Zoo-Mode": "code",
+						Authorization: "Bearer zoo_ext_test_token",
 					},
 				}),
 			)
@@ -542,7 +555,7 @@ describe("ZooGatewayHandler", () => {
 					temperature: ZOO_GATEWAY_DEFAULT_TEMPERATURE,
 					max_completion_tokens: 64000,
 				}),
-				{},
+				{ headers: { Authorization: "Bearer zoo_ext_test_token" } },
 			)
 		})
 
@@ -574,7 +587,7 @@ describe("ZooGatewayHandler", () => {
 
 			await handler.completePrompt("Test")
 
-			expect(mockCreate.mock.calls[0][1]).toEqual({})
+			expect(mockCreate.mock.calls[0][1]).not.toHaveProperty("signal")
 		})
 
 		it.each([
@@ -919,7 +932,7 @@ describe("ZooGatewayHandler", () => {
 			expect(openExternal).toHaveBeenCalledTimes(1)
 		})
 
-		it("preserves the Zoo session when a custom authorization header gets a 401", async () => {
+		it("ignores a profile authorization override and handles the managed session 401", async () => {
 			const handler = new ZooGatewayHandler({
 				...mockOptions,
 				openAiHeaders: { authorization: "Bearer custom-token" },
@@ -927,8 +940,11 @@ describe("ZooGatewayHandler", () => {
 			mockCreate.mockRejectedValueOnce(makeApiError(401))
 
 			await expect(drainCreateMessage(handler)).rejects.toThrow()
-			expect(clearZooCodeToken).not.toHaveBeenCalled()
-			expect(showErrorMessage).not.toHaveBeenCalled()
+			expect(clearZooCodeToken).toHaveBeenCalledExactlyOnceWith(
+				mockOptions.zooSessionToken,
+				mockOptions.zooSessionToken,
+			)
+			expect(showErrorMessage).toHaveBeenCalled()
 		})
 
 		it("uses the replacement session for a non-streaming request and clears only that credential", async () => {

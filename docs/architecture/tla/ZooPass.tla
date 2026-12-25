@@ -1,7 +1,7 @@
 ----------------------------- MODULE ZooPass -----------------------------
 \* Sources are provider selection and model settings. ZooGatewayHandler sends requests.
 \* Review 6427711239 adds a separate fault for selecting the other provider model.
-\* Startup and sign-in skip a profile write when routing and credentials already match.
+\* Sign-in leaves existing profile connection fields unchanged; the auth service owns routing.
 \* Expect a shared route or model setting to fail provider isolation.
 \* Model requests must use the selected provider's endpoint and model setting.
 \* Review ratchet for PR 3130: 4 covered, 16 added, 2 gaps.
@@ -120,7 +120,7 @@ Decision(check, input) ==
                              ELSE <<"other", "pass">>
       [] check = "notice"     -> IF input # "credits" /\ ~(fault /\ input = "stream-subscription")
                                 THEN "zoo-pass" ELSE "credits"
-      [] check = "routing"    -> IF input = "current" /\ ~fault THEN "keep" ELSE "write"
+      [] check = "routing"    -> IF fault THEN "write" ELSE "keep"
       [] check = "fallback"   -> IF input = "available" \/ fault THEN "configured" ELSE "default"
       [] check = "pill"       -> IF input = "pass" /\ ~fault THEN "volt" ELSE "neutral"
 
@@ -151,7 +151,7 @@ ProviderIsolation ==
           /\ (request[2] = "both") => request[3][1] = "gateway"
           /\ request[3][IF request[2] = "both" THEN 3 ELSE 2] = "pass"
       [] request[1] = "notice" -> (request[2] # "credits") = (request[3] = "zoo-pass")
-      [] request[1] = "routing" -> (request[2] = "current") = (request[3] = "keep")
+      [] request[1] = "routing" -> request[3] = "keep"
       [] request[1] = "fallback" -> (request[2] = "available") = (request[3] = "configured")
       [] request[1] = "pill" -> (request[2] = "pass") = (request[3] = "volt")
 

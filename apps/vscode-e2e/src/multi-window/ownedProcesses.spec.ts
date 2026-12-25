@@ -5,7 +5,7 @@ import { once } from "node:events"
 import { trackOwnedProcess, stopOwnedProcesses } from "./ownedProcesses"
 
 void test("stops every owned process even when drivers do not handle shutdown", { timeout: 30_000 }, async () => {
-	for (const count of [1, 2, 3]) {
+	for (const count of [1, 2, 3, 4]) {
 		const children = Array.from({ length: count }, () => {
 			const child = spawn(
 				process.execPath,

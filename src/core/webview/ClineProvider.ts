@@ -2444,13 +2444,15 @@ export class ClineProvider
 
 					if (!skipCurrentTaskRebuild) {
 						// See `upsertProviderProfile` for a description of what this is doing.
-						await Promise.all([
+						const results = await Promise.allSettled([
 							this.contextProxy.setValue(
 								"listApiConfigMeta",
 								await this.providerSettingsManager.listConfig(),
 							),
 							commit(providerSettings, name),
 						])
+						const failed = results.find((result) => result.status === "rejected")
+						if (failed?.status === "rejected") throw failed.reason
 					}
 
 					const { mode } = await this.getState()
@@ -2622,19 +2624,6 @@ export class ClineProvider
 					{ ifAbsent: true },
 				)
 				await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
-			}
-
-			for (const entry of gatewayProfiles) {
-				const { zooSessionToken, ...settings } = await this.providerSettingsManager.getProfile({
-					name: entry.name,
-				})
-				if (!zooSessionToken) continue
-
-				const active =
-					this.contextProxy.getProviderSettings().apiProvider === providerIdentifiers.zooGateway &&
-					this.contextProxy.getValues().currentApiConfigName === entry.name
-				if (active) await this.upsertProviderProfile(entry.name, settings, true)
-				else await this.providerSettingsManager.saveConfig(entry.name, settings)
 			}
 		} catch (error) {
 			this.log(

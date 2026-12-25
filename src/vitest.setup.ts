@@ -29,6 +29,15 @@ vi.mock("./core/config/providerSettingsLock", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("./core/config/providerSettingsLock")>()
 	const { Mutex } = await import("async-mutex")
 	const locks = new Map<string, InstanceType<typeof Mutex>>()
+	const runLocked = <T>(context: import("vscode").ExtensionContext, operation: () => Promise<T>, scope: string) => {
+		const key = (context.globalStorageUri?.fsPath ?? context.globalStoragePath) + scope
+		let lock = locks.get(key)
+		if (!lock) {
+			lock = new Mutex()
+			locks.set(key, lock)
+		}
+		return lock.runExclusive(operation)
+	}
 	const revisions = providerRevisions
 	return {
 		ProviderRevisionReadError: actual.ProviderRevisionReadError,
@@ -45,17 +54,9 @@ vi.mock("./core/config/providerSettingsLock", async (importOriginal) => {
 				namespace,
 			})
 		},
-		withProviderSettingsLock: async <T>(
-			context: import("vscode").ExtensionContext,
-			operation: () => Promise<T>,
-		) => {
-			const key = context.globalStorageUri?.fsPath ?? context.globalStoragePath
-			let lock = locks.get(key)
-			if (!lock) {
-				lock = new Mutex()
-				locks.set(key, lock)
-			}
-			return lock.runExclusive(operation)
-		},
+		withProviderSettingsLock: <T>(context: import("vscode").ExtensionContext, operation: () => Promise<T>) =>
+			runLocked(context, operation, "active"),
+		withProviderOperationLock: <T>(context: import("vscode").ExtensionContext, operation: () => Promise<T>) =>
+			runLocked(context, operation, "support"),
 	}
 })

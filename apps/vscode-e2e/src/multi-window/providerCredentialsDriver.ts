@@ -39,7 +39,7 @@ export async function activate(context: vscode.ExtensionContext) {
 	const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
 	if (!folder) return
 	const role = path.basename(folder)
-	if (!["a", "b", "c"].includes(role)) return
+	if (!["a", "b", "c", "d"].includes(role)) return
 	const results = path.join(path.dirname(folder), "results")
 	const roleResults = path.join(results, role)
 	const ready = (name: string) => path.join(results, name)
@@ -139,9 +139,20 @@ export async function activate(context: vscode.ExtensionContext) {
 			await refreshGlobalSecrets(api)
 			assert.equal(api.getActiveProfile(), "window-b-profile")
 			await probe("b", "after-a-refresh")
-		} else {
+		} else if (role === "c") {
 			assert.equal(api.getActiveProfile(), "window-b-profile")
 			await probe("b", "fresh-host")
+			const proxy = getContextProxy(api)
+			const reset = proxy["resetAllState"]
+			assert.equal(typeof reset, "function")
+			if (typeof reset === "function") await Reflect.apply(reset, proxy, [])
+			assert.equal(api.getConfiguration().openAiApiKey, undefined)
+			assert.equal(api.getActiveProfile(), undefined)
+		} else {
+			assert.equal(api.getConfiguration().apiProvider, undefined)
+			assert.equal(api.getConfiguration().openAiApiKey, undefined)
+			assert.equal(api.getConfiguration().openAiBaseUrl, undefined)
+			assert.equal(api.getActiveProfile(), undefined)
 		}
 		await writePhaseResult(roleResults, {
 			version: 1,

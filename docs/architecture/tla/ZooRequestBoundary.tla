@@ -3,7 +3,7 @@
 \* Expect silent model substitution, foreign catalog credentials and duplicate turns
 \* when their guards are absent.
 \* The catalog rule applies to legacy profile tokens. The managed session is shared.
-\* The rotation rule applies to a custom Gateway origin.
+\* The rotation rule rejects an old handler after the managed environment changes.
 \* Sources: requested model, catalog membership, profile owner, session, saved turn.
 \* Sinks: createMessage, fetchModels, getRequestAuth, and history append.
 \* Review ratchet: 4 added, 0 covered, 0 gaps for these findings.
@@ -23,8 +23,8 @@ Discover(owner, target) ==
                   IF owner = target \/ (fault = "scope" /\ target = "gateway") THEN owner ELSE "none">>
 
 Send(destination, rotated) ==
-    evidence' = <<"credential", destination = "custom" /\ rotated,
-                  IF destination = "custom" /\ rotated /\ fault # "rotation" THEN "stop" ELSE "send">>
+    evidence' = <<"credential", destination = "previous-environment" /\ rotated,
+                  IF destination = "previous-environment" /\ rotated /\ fault # "rotation" THEN "stop" ELSE "send">>
 
 Save ==
     /\ evidence[1] = "idle"
@@ -36,7 +36,7 @@ Retry ==
 
 Next == (\E requested \in {"configured", "default"}, listed \in BOOLEAN : Dispatch(requested, listed))
         \/ (\E owner, target \in {"gateway", "pass"} : Discover(owner, target))
-        \/ (\E destination \in {"default", "custom"}, rotated \in BOOLEAN : Send(destination, rotated))
+        \/ (\E destination \in {"default", "previous-environment"}, rotated \in BOOLEAN : Send(destination, rotated))
         \/ Save \/ Retry
 
 Policy == evidence[1] = "model" => evidence[3] = evidence[2]

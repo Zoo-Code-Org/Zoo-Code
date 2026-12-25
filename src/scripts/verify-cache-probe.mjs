@@ -1,6 +1,32 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
-import { stashCommit } from "./cache-probe.mjs"
+import childProcess from "node:child_process"
+import { syncBuiltinESMExports } from "node:module"
+import process from "node:process"
+import { mock, test } from "node:test"
+import { stashCommit, turboGraph } from "./cache-probe.mjs"
+
+test("Turbo graph accepts output above 1 MiB and rejects child failures", () => {
+	const spawn = childProcess.spawnSync
+	for (const exitCode of [0, 1]) {
+		const script = `process.stdout.write(JSON.stringify({tasks: [], padding: "x".repeat(2 * 1024 * 1024)}), () => process.exit(${exitCode}))`
+		const mocked = mock.method(childProcess, "spawnSync", (_command, _args, options) =>
+			spawn(process.execPath, ["-e", script], { ...options, timeout: 10_000 }),
+		)
+		syncBuiltinESMExports()
+		try {
+			if (exitCode === 0) {
+				const graph = turboGraph(process.cwd(), [])
+				assert.deepEqual(graph.tasks, [])
+				assert.equal(graph.padding.length, 2 * 1024 * 1024)
+			} else {
+				assert.throws(() => turboGraph(process.cwd(), []))
+			}
+		} finally {
+			mocked.mock.restore()
+			syncBuiltinESMExports()
+		}
+	}
+})
 
 test("stash commit probe rejects git failures and keeps the clean-tree fallback", () => {
 	const cleanTree = () => ({ status: 0, stdout: "" })
