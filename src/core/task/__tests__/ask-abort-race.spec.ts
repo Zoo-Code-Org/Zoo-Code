@@ -120,9 +120,12 @@ describe("Task.ask shadow writes", () => {
 			expect(approveOlder).not.toHaveBeenCalled()
 			expect(task["askResponse"]).toBeUndefined()
 			expect(task.runState.ask).toEqual({ tag: "approval", askTs: 2 })
-			task.handleWebviewAskResponse("noButtonClicked")
 			await vi.advanceTimersByTimeAsync(100)
 			await expect(older).rejects.toThrow("superseded")
+			expect(task.runState.ask).toEqual({ tag: "approval", askTs: 2 })
+
+			task.handleWebviewAskResponse("noButtonClicked")
+			await vi.advanceTimersByTimeAsync(100)
 			await expect(newer).resolves.toMatchObject({ response: "noButtonClicked" })
 			expect(task.runState.ask).toEqual({ tag: "none" })
 		} finally {
