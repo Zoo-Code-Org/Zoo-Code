@@ -39,7 +39,11 @@ import type { MentionSegment } from "@roo-code/types"
 import { experimentDefault } from "../../../shared/experiments"
 import { setTtsEnabled } from "../../../utils/tts"
 import { makeUri, makeWorkspaceConfiguration } from "../../../test-utils/vscode"
-import { ContextProxy, ProviderSettingsConflictError, ProviderSettingsResetCleanupError } from "../../config/ContextProxy"
+import {
+	ContextProxy,
+	ProviderSettingsConflictError,
+	ProviderSettingsResetCleanupError,
+} from "../../config/ContextProxy"
 import { ProviderRevisionReadError } from "../../config/providerSettingsLock"
 import { LEGACY_PROVIDER_PROFILES_SECRET_KEY } from "../../config/activeProviderSettings"
 import { ProviderSettingsManager } from "../../config/ProviderSettingsManager"
