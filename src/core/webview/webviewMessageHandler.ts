@@ -1,4 +1,5 @@
 import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
+import { randomUUID } from "node:crypto"
 import * as path from "path"
 import * as os from "os"
 import * as fs from "fs/promises"
@@ -14,6 +15,7 @@ import {
 	type ProviderSettings,
 	type Command as SlashCommand,
 	type WebviewMessage,
+	type ReturnedDraft,
 	TelemetryEventName,
 	RooCodeSettings,
 	ExperimentId,
@@ -160,6 +162,8 @@ async function broadcastTelemetryState(origin?: ClineProvider): Promise<void> {
 
 // Webview messages run concurrently. A draft can arrive before the first image scan finishes.
 const pendingTaskCreations = new WeakMap<ClineProvider, Promise<Task>>()
+// Posting can fail silently or reach a view that has not mounted ChatView yet.
+const returnedDrafts = new WeakMap<ClineProvider, Map<string, ReturnedDraft>>()
 
 export const webviewMessageHandler = async (
 	provider: ClineProvider,
@@ -4322,13 +4326,33 @@ export const webviewMessageHandler = async (
 		 * Chat Message Queue
 		 */
 
+		case "requestReturnedDrafts": {
+			for (const returnedDraft of returnedDrafts.get(provider)?.values() ?? []) {
+				await provider.postMessageToWebview({ type: "returnedDraft", returnedDraft })
+			}
+			break
+		}
+		case "acceptReturnedDraft": {
+			const pending = returnedDrafts.get(provider)
+			if (message.requestId && pending?.get(message.requestId)?.taskId === message.taskId) {
+				pending?.delete(message.requestId)
+			}
+			break
+		}
 		case "queueMessage": {
 			const segments = segmentsOf(message)
-			const draft = { text: message.text, images: message.images, segments }
+			const draft: ReturnedDraft = {
+				requestId: message.requestId ?? randomUUID(),
+				taskId: message.taskId,
+				text: message.text ?? "",
+				images: message.images ?? [],
+				segments,
+			}
 			try {
 				const creation = pendingTaskCreations.get(provider)
 				const task = creation ? await creation : provider.getCurrentTask()
-				if (task && task === provider.getCurrentTask()) {
+				draft.taskId ??= task?.taskId
+				if (task && task.taskId === draft.taskId && task === provider.getCurrentTask()) {
 					const { text, images } = await resolveIncomingImages(draft)
 					// The user can switch tasks while the draft's images are being resolved.
 					if (
@@ -4341,8 +4365,10 @@ export const webviewMessageHandler = async (
 			} catch (error) {
 				provider.log(`[queueMessage] Could not queue the draft: ${error}`)
 			}
-			// The chat box was cleared on send. Return the original input if the queue did not accept it.
-			await provider.postMessageToWebview({ type: "invoke", invoke: "setChatBoxMessage", ...draft })
+			const pending = returnedDrafts.get(provider) ?? new Map<string, ReturnedDraft>()
+			returnedDrafts.set(provider, pending)
+			pending.set(draft.requestId, draft)
+			await provider.postMessageToWebview({ type: "returnedDraft", returnedDraft: draft })
 			break
 		}
 		case "removeQueuedMessage": {

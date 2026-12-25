@@ -25,6 +25,7 @@ import type {
 	ClineSayTool,
 	ClineMessage,
 	ExtensionMessage,
+	ReturnedDraft,
 	AudioType,
 	SuggestionItem,
 	MentionSegment,
@@ -91,6 +92,10 @@ const CHAT_VIEWPORT_BUFFER = {
 } as const
 
 const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0
+
+function acceptReturnedDraft({ requestId, taskId }: ReturnedDraft) {
+	vscode.postMessage({ type: "acceptReturnedDraft", requestId, taskId })
+}
 
 const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewProps> = (
 	{ isHidden, showAnnouncement, hideAnnouncement },
@@ -199,6 +204,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		finishWait: finishManualCondenseWait,
 	} = useManualCondenseWait(currentTaskId)
 	const [selectedImages, setSelectedImages] = useState<string[]>([])
+	const [returnedDrafts, setReturnedDrafts] = useState<ReturnedDraft[]>([])
+	const acceptedDrafts = useRef(new Set<string>())
 
 	// A pending ask can outlive the last message, for example when a checkpoint is saved.
 	const [clineAsk, setClineAsk] = useState<ClineAsk | undefined>(undefined)
@@ -577,12 +584,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			images: string[] | undefined,
 			segments: MentionSegment[] = segmentsFor(text),
 		) => {
-			vscode.postMessage({ ...message, text, images: images ?? [], segments })
+			const target =
+				message.type === "queueMessage" ? { taskId: currentTaskId, requestId: crypto.randomUUID() } : {}
+			vscode.postMessage({ ...message, ...target, text, images: images ?? [], segments })
 			segmentsRef.current = null
 			setInputValue("")
 			setSelectedImages([])
 		},
-		[segmentsFor],
+		[segmentsFor, currentTaskId],
 	)
 
 	/**
@@ -727,6 +736,22 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setInputValue(value)
 	}, [])
 
+	// Restore one whole submission into an empty composer. Acknowledge only after
+	// React commits its text and the original image array together.
+	useLayoutEffect(() => {
+		const draft = returnedDrafts.find((item) => item.taskId === currentTaskId)
+		if (!draft) return
+
+		if (selectedImages === draft.images && inputValue === draft.text) {
+			acceptedDrafts.current.add(draft.requestId)
+			acceptReturnedDraft(draft)
+			setReturnedDrafts((pending) => pending.filter((item) => item.requestId !== draft.requestId))
+		} else if (inputValue === "" && selectedImages.length === 0) {
+			setInputValueWithSegments(draft.text, normalizeSegments(draft.text, draft.segments))
+			setSelectedImages(draft.images)
+		}
+	}, [returnedDrafts, currentTaskId, inputValue, selectedImages, setInputValueWithSegments])
+
 	// Handle stop button click from textarea
 	const handleStopTask = useCallback(() => {
 		if (currentTaskId && currentTaskInstanceId) {
@@ -835,6 +860,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "action":
 					switch (message.action!) {
 						case "didBecomeVisible":
+							vscode.postMessage({ type: "requestReturnedDrafts" })
 							if (document.hasFocus() && !isHidden && !sendingDisabled && !hasPendingAsk) {
 								textAreaRef.current?.focus()
 							}
@@ -844,6 +870,19 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							break
 					}
 					break
+				case "returnedDraft": {
+					const draft = message.returnedDraft
+					// Leave oversized submissions on the host without blocking later drafts.
+					if (!draft || draft.images.length > MAX_IMAGES_PER_MESSAGE) break
+					if (acceptedDrafts.current.has(draft.requestId)) {
+						acceptReturnedDraft(draft)
+					} else {
+						setReturnedDrafts((pending) =>
+							pending.some((item) => item.requestId === draft.requestId) ? pending : [...pending, draft],
+						)
+					}
+					break
+				}
 				case "selectedImages":
 					// Only handle selectedImages if it's not for editing context
 					// When context is "edit", ChatRow will handle the images
@@ -923,6 +962,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	)
 
 	useEvent("message", handleMessage)
+
+	useEffect(() => {
+		vscode.postMessage({ type: "requestReturnedDrafts" })
+	}, [])
 
 	const visibleMessages = useMemo(() => {
 		// Pre-compute checkpoint hashes that have associated user messages for O(1) lookup

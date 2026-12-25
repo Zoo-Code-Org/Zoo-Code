@@ -1347,6 +1347,7 @@ describe("ChatView - Message Queueing Tests", () => {
 		await waitFor(() => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "queueMessage",
+				requestId: expect.any(String),
 				text: "follow-up question during spinner",
 				images: [],
 				segments: [{ text: "follow-up question during spinner", source: "user" }],
@@ -1479,6 +1480,7 @@ describe("ChatView - Message Queueing Tests", () => {
 		await waitFor(() => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "queueMessage",
+				requestId: expect.any(String),
 				text: "message during queue drain",
 				images: [],
 				segments: [{ text: "message during queue drain", source: "user" }],
@@ -1543,6 +1545,7 @@ describe("ChatView - Message Queueing Tests", () => {
 		await waitFor(() => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "queueMessage",
+				requestId: expect.any(String),
 				text: "message during command execution",
 				images: [],
 				segments: [{ text: "message during command execution", source: "user" }],

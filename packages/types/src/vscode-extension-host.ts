@@ -52,6 +52,15 @@ export interface ProviderInfoResultMap {
 	} | null
 }
 
+/** Original input retained until the composer accepts a refused queue submission. */
+export interface ReturnedDraft {
+	requestId: string
+	taskId?: string
+	text: string
+	images: string[]
+	segments: MentionSegment[]
+}
+
 /**
  * ExtensionMessage
  * Extension -> Webview | CLI
@@ -63,6 +72,7 @@ export interface ExtensionMessage {
 		| "taskHistoryUpdated"
 		| "taskHistoryItemUpdated"
 		| "selectedImages"
+		| "returnedDraft"
 		| "theme"
 		| "workspaceUpdated"
 		| "invoke"
@@ -171,6 +181,7 @@ export interface ExtensionMessage {
 	 */
 	state?: Partial<ExtensionState>
 	images?: string[]
+	returnedDraft?: ReturnedDraft
 	filePaths?: string[]
 	openedTabs?: Array<{
 		label: string
@@ -727,6 +738,8 @@ export interface WebviewMessage {
 		| "insertTextIntoTextarea"
 		| "imageGenerationSettings"
 		| "queueMessage"
+		| "requestReturnedDrafts"
+		| "acceptReturnedDraft"
 		| "removeQueuedMessage"
 		| "editQueuedMessage"
 		| "dismissUpsell"

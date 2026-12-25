@@ -1,6 +1,7 @@
 // pnpm --filter @roo-code/vscode-webview test src/components/chat/__tests__/ChatView.clear-approval-buttons.spec.tsx
 
 import React from "react"
+import type { ReturnedDraft } from "@roo-code/types"
 import { renderWithExtensionState, waitFor, act, fireEvent, screen } from "@/utils/test-utils"
 
 import { vscode } from "@src/utils/vscode"
@@ -501,6 +502,92 @@ describe("ChatView approval button behavior", () => {
 			window.dispatchEvent(new MessageEvent("message", { data: { type: "invoke", invoke, text, images } }))
 		})
 	}
+
+	describe("refused queue submissions", () => {
+		const image = "data:image/png;base64," + btoa("returned")
+		const draft: ReturnedDraft = {
+			requestId: "submission-1",
+			taskId: "task-1",
+			text: "",
+			images: [image],
+			segments: [],
+		}
+		const deliver = (returnedDraft: ReturnedDraft) =>
+			act(() => {
+				window.dispatchEvent(new MessageEvent("message", { data: { type: "returnedDraft", returnedDraft } }))
+			})
+		const send = () => fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+		const queued = () =>
+			vi
+				.mocked(vscode.postMessage)
+				.mock.calls.map(([m]) => m)
+				.filter((m) => m.type === "queueMessage")
+
+		it("keeps an image-only submission separate from a full composer and ignores replays", () => {
+			renderChatView()
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "requestReturnedDrafts" })
+			act(() => hydrateState([], "task-1"))
+			const images = Array.from(
+				{ length: MAX_IMAGES_PER_MESSAGE },
+				(_, i) => "data:image/png;base64," + btoa(String(i)),
+			)
+			invoke("setChatBoxMessage", "current", images)
+			deliver(draft)
+			deliver(draft)
+			expect(vscode.postMessage).not.toHaveBeenCalledWith(
+				expect.objectContaining({ type: "acceptReturnedDraft" }),
+			)
+			send()
+			expect(queued()[0]).toMatchObject({ taskId: "task-1", text: "current", images })
+			expect(vscode.postMessage).toHaveBeenCalledWith({
+				type: "acceptReturnedDraft",
+				taskId: draft.taskId,
+				requestId: draft.requestId,
+			})
+			send()
+			expect(queued()[1]).toMatchObject({ taskId: "task-1", text: "", images: [image] })
+			expect(queued()[1]?.requestId).not.toBe(queued()[0]?.requestId)
+			deliver(draft)
+			send()
+			expect(queued()).toHaveLength(2)
+		})
+
+		it("does not truncate or acknowledge an oversized return before restoring a valid draft", () => {
+			renderChatView()
+			act(() => hydrateState([], "task-1"))
+			deliver({ ...draft, requestId: "oversized", images: Array<string>(MAX_IMAGES_PER_MESSAGE + 1).fill(image) })
+			deliver(draft)
+			send()
+			expect(queued()).toMatchObject([{ text: "", images: [image] }])
+			expect(vscode.postMessage).not.toHaveBeenCalledWith(
+				expect.objectContaining({ type: "acceptReturnedDraft", requestId: "oversized" }),
+			)
+		})
+
+		it("waits for the original task and restores each draft with its own mention sources", () => {
+			renderChatView()
+			act(() => hydrateState([], "other"))
+			const segments = [
+				{ text: "ctx @/secret ", source: "generated" },
+				{ text: "user", source: "user" },
+			] as const
+			const text = "ctx @/secret user"
+			deliver({ ...draft, text, segments: [...segments] })
+			deliver({ ...draft, requestId: "submission-2" })
+			expect(screen.getByRole("textbox")).toHaveValue("")
+			expect(vscode.postMessage).not.toHaveBeenCalledWith(
+				expect.objectContaining({ type: "acceptReturnedDraft" }),
+			)
+			act(() => hydrateState([], "task-1"))
+			expect(screen.getByRole("textbox")).toHaveValue(text)
+			send()
+			send()
+			expect(queued()).toMatchObject([
+				{ text, segments, images: [image] },
+				{ text: "", images: [image] },
+			])
+		})
+	})
 
 	it.each([false, true])(
 		"sends inserted images in order with an existing selection: %s",

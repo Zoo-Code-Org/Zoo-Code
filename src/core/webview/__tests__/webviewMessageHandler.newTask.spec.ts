@@ -59,6 +59,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	}
 	let providerAsClineProvider: ClineProvider
 	let currentTask: {
+		taskId: string
 		handleWebviewAskResponse: ReturnType<typeof vi.fn>
 		messageQueueService: {
 			addMessage: ReturnType<typeof vi.fn>
@@ -70,6 +71,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		currentTask = {
+			taskId: "task-1",
 			handleWebviewAskResponse: vi.fn(),
 			messageQueueService: {
 				addMessage: vi.fn(() => ({ id: "q1" })),
@@ -151,9 +153,42 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	})
 
 	describe("queueMessage delivery", () => {
-		const draft = { text, segments, images: ["data:attached"] }
+		const draft = { requestId: "submission-1", taskId: "task-1", text, segments, images: ["data:attached"] }
 		const enqueue = () => webviewMessageHandler(providerAsClineProvider, { type: "queueMessage", ...draft })
-		const restoreDraft = { type: "invoke", invoke: "setChatBoxMessage", ...draft }
+		const restoreDraft = { type: "returnedDraft", returnedDraft: draft }
+		const replay = () => webviewMessageHandler(providerAsClineProvider, { type: "requestReturnedDrafts" })
+
+		it("retains each refused submission until the matching chat accepts it", async () => {
+			provider.getCurrentTask.mockReturnValue(undefined)
+			const imageOnly = { ...draft, requestId: "submission-2", text: "", segments: [] }
+			await enqueue()
+			await webviewMessageHandler(providerAsClineProvider, { type: "queueMessage", ...imageOnly })
+			provider.postMessageToWebview.mockClear()
+
+			const accept = { type: "acceptReturnedDraft", requestId: draft.requestId, taskId: draft.taskId } as const
+			await webviewMessageHandler(providerAsClineProvider, { ...accept, taskId: "other" })
+			await replay()
+			expect(provider.postMessageToWebview).toHaveBeenNthCalledWith(1, restoreDraft)
+			expect(provider.postMessageToWebview).toHaveBeenNthCalledWith(2, {
+				type: "returnedDraft",
+				returnedDraft: imageOnly,
+			})
+
+			provider.postMessageToWebview.mockClear()
+			await webviewMessageHandler(providerAsClineProvider, accept)
+			await replay()
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+				type: "returnedDraft",
+				returnedDraft: imageOnly,
+			})
+		})
+
+		it("does not queue a submission addressed to a different task", async () => {
+			currentTask.taskId = "other"
+			await enqueue()
+			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(restoreDraft)
+		})
 
 		it("queues the draft once when the first message is still resolving images", async () => {
 			provider.getCurrentTask.mockReturnValue(undefined)
@@ -173,6 +208,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			const queued = enqueue()
 			finishScan()
 			await Promise.all([starting, queued])
+			await replay()
 
 			expect(currentTask.messageQueueService.addMessage).toHaveBeenCalledExactlyOnceWith(
 				text,
