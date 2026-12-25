@@ -7,6 +7,7 @@ import {
 	DEEP_SEEK_DEFAULT_TEMPERATURE,
 	OPENAI_AZURE_AI_INFERENCE_PATH,
 	type ModelRecord,
+	type ModelInfo,
 	DeepSeekModelId,
 } from "@roo-code/types"
 
@@ -114,7 +115,12 @@ export class DeepSeekHandler extends OpenAiHandler {
 
 	override getModel() {
 		const id = this.options.apiModelId ?? deepSeekDefaultModelId
-		const info = deepSeekModels[id as keyof typeof deepSeekModels] || deepSeekModels[deepSeekDefaultModelId]
+		const knownInfo: ModelInfo | undefined = deepSeekModels[id as keyof typeof deepSeekModels]
+		const fallbackInfo = deepSeekModels[deepSeekDefaultModelId]
+		// Unknown IDs must not inherit image support from the fallback model.
+		// DeepSeek rejects image_url parts for text-only models with a 400.
+		// The model fetcher already defaults unknown models to supportsImages false.
+		const info: ModelInfo = knownInfo ?? { ...fallbackInfo, supportsImages: false }
 		const params = getModelParams({
 			format: "openai",
 			modelId: id,
@@ -153,7 +159,38 @@ export class DeepSeekHandler extends OpenAiHandler {
 		// during tool call sequences. Without this, environment_details text after tool_results would
 		// create user messages that cause DeepSeek to drop all previous reasoning_content.
 		// See: https://api-docs.deepseek.com/guides/thinking_mode
-		const convertedMessages = convertToR1Format([{ role: "user", content: systemPrompt }, ...messages], {
+		// Text-only models must not receive image_url parts. DeepSeek rejects them with a 400.
+		// Strip images at the handler sink so direct createMessage callers stay safe.
+		// The Task door already strips images. This guard covers every other caller.
+		// Marker strings match the Task-door transform in image-cleaning.ts and the
+		// tool-result marker in r1-format.ts. Keep all three in sync.
+		const handlerMessages =
+			modelInfo.supportsImages === true
+				? messages
+				: messages.map((message) => {
+						if (!Array.isArray(message.content)) {
+							return message
+						}
+						const strippedContent = message.content
+							.map((part) => {
+								if (part.type === "image") {
+									return { type: "text" as const, text: "[Referenced image in conversation]" }
+								}
+								if (part.type === "tool_result" && Array.isArray(part.content)) {
+									return {
+										...part,
+										content: part.content.map((inner) =>
+											inner.type === "image"
+												? { type: "text" as const, text: "(image)" }
+												: inner,
+										),
+									}
+								}
+								return part
+							})
+						return { ...message, content: strippedContent }
+					})
+		const convertedMessages = convertToR1Format([{ role: "user", content: systemPrompt }, ...handlerMessages], {
 			mergeToolResultText: isThinkingModel,
 		})
 
