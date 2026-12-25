@@ -477,7 +477,7 @@ describe("OpenAiHandler", () => {
 					{
 						message: {
 							role: "assistant",
-							content: null,
+							content: "Analysis before the question.",
 							tool_calls: [
 								{
 									id: "call_1",
@@ -515,6 +515,14 @@ describe("OpenAiHandler", () => {
 				name: "test_tool",
 				arguments: '{"arg":"value"}',
 			})
+
+			// Issue 688: text must yield before tool calls. The presenter walks blocks in yield order.
+			// A tool-first yield blocks on the followup ask and delays the text until after the user reply.
+			const textIndex = chunks.findIndex((chunk) => chunk.type === "text")
+			const toolIndex = chunks.findIndex((chunk) => chunk.type === "tool_call")
+			expect(textIndex).toBeGreaterThan(-1)
+			expect(toolIndex).toBeGreaterThan(textIndex)
+			expect(chunks[textIndex]).toMatchObject({ type: "text", text: "Analysis before the question." })
 		})
 
 		it("should handle streaming responses", async () => {
@@ -2007,7 +2015,7 @@ describe("OpenAiHandler", () => {
 					{
 						message: {
 							role: "assistant",
-							content: null,
+							content: "O3 analysis before the tool call.",
 							tool_calls: [
 								{
 									id: "call_1",
@@ -2040,6 +2048,13 @@ describe("OpenAiHandler", () => {
 				name: "test_tool",
 				arguments: "{}",
 			})
+
+			// Issue 688: same yield-order rule on the O3 route.
+			const textIndex = chunks.findIndex((chunk) => chunk.type === "text")
+			const toolIndex = chunks.findIndex((chunk) => chunk.type === "tool_call")
+			expect(textIndex).toBeGreaterThan(-1)
+			expect(toolIndex).toBeGreaterThan(textIndex)
+			expect(chunks[textIndex]).toMatchObject({ type: "text", text: "O3 analysis before the tool call." })
 		})
 
 		it("should use default temperature of 0 when not specified for O3 models", async () => {
