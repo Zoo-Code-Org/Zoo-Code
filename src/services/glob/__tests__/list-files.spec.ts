@@ -176,7 +176,7 @@ describe("list-files symlink support", () => {
 		])
 		// The ignore-file probe only needs the isFile member of Stats.
 		vi.mocked(fs.promises.lstat).mockImplementation(async (filePath) => {
-			if (String(filePath) === "/test/dir/.gitignore") {
+			if (String(filePath) === path.resolve("/test/dir/.gitignore")) {
 				return { isFile: () => true } as unknown as fs.Stats
 			}
 			throw new Error("Not found")
@@ -187,6 +187,90 @@ describe("list-files symlink support", () => {
 
 		expect(files).toEqual([path.resolve("/test/dir/a.txt"), path.resolve("/test/dir/b.txt")])
 		expect(files).not.toContain(path.resolve("/test/dir/linked.txt"))
+	})
+
+	it("hides a root-ignored link when the listing is below its cap", async () => {
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess(["plain.txt\n"]) as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+		vi.mocked(fs.promises.readdir).mockResolvedValue([
+			{ name: "linked.txt", isDirectory: () => false, isSymbolicLink: () => true } as unknown as fs.Dirent<
+				Buffer<ArrayBuffer>
+			>,
+		])
+		vi.mocked(fs.promises.lstat).mockImplementation(async (filePath) => {
+			if (String(filePath) === path.resolve("/test/dir/.gitignore")) {
+				return { isFile: () => true } as unknown as fs.Stats
+			}
+			throw new Error("Not found")
+		})
+		vi.mocked(fs.promises.readFile).mockResolvedValue("linked.txt")
+
+		const [files, didHitLimit] = await listFiles("/test/dir", false, 10, false)
+
+		expect(files).toEqual([path.resolve("/test/dir/plain.txt")])
+		expect(didHitLimit).toBe(false)
+	})
+
+	it("does not mark a nonrecursive listing as capped below the limit", async () => {
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess(["plain.txt\n"]) as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+
+		const [files, didHitLimit] = await listFiles("/test/dir", false, 10, false)
+
+		expect(files).toEqual([path.resolve("/test/dir/plain.txt")])
+		expect(didHitLimit).toBe(false)
+	})
+
+	it.each([false, true])("deduplicates a top-level link already in a capped %s listing", async (recursive) => {
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess(["linked.txt\nplain.txt\n"]) as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+		vi.mocked(fs.promises.readdir).mockResolvedValue([
+			{ name: "linked.txt", isDirectory: () => false, isSymbolicLink: () => true } as unknown as fs.Dirent<
+				Buffer<ArrayBuffer>
+			>,
+		])
+
+		const [files, didHitLimit] = await listFiles("/test/dir", recursive, 2, false)
+
+		expect(didHitLimit).toBe(true)
+		expect(files).toEqual([path.resolve("/test/dir/linked.txt"), path.resolve("/test/dir/plain.txt")])
+	})
+
+	it.each([false, true])("keeps a link and a directory before files at a %s listing cap", async (recursive) => {
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess(["a.txt\nb.txt\n"]) as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+		vi.mocked(fs.promises.readdir).mockResolvedValue([
+			{ name: "folder", isDirectory: () => true, isSymbolicLink: () => false } as unknown as fs.Dirent<
+				Buffer<ArrayBuffer>
+			>,
+			{ name: "linked.txt", isDirectory: () => false, isSymbolicLink: () => true } as unknown as fs.Dirent<
+				Buffer<ArrayBuffer>
+			>,
+		])
+
+		const [files, didHitLimit] = await listFiles("/test/dir", recursive, 2, false)
+
+		expect(didHitLimit).toBe(true)
+		expect(files).toEqual([path.resolve("/test/dir/linked.txt"), `${path.resolve("/test/dir/folder")}/`])
+	})
+
+	it("does not add link names to a capped listing that follows links", async () => {
+		vi.mocked(childProcess.spawn).mockReturnValue(
+			createMockRipgrepProcess(["a.txt\nb.txt\n"]) as unknown as ReturnType<typeof childProcess.spawn>,
+		)
+		vi.mocked(fs.promises.readdir).mockResolvedValue([
+			{ name: "linked.txt", isDirectory: () => false, isSymbolicLink: () => true } as unknown as fs.Dirent<
+				Buffer<ArrayBuffer>
+			>,
+		])
+
+		const [files] = await listFiles("/test/dir", true, 2)
+
+		expect(files).toEqual([path.resolve("/test/dir/a.txt"), path.resolve("/test/dir/b.txt")])
 	})
 
 	it("preserves link traversal for existing non-tool callers", async () => {
