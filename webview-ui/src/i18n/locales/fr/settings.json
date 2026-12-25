@@ -706,6 +706,9 @@
 			"description": "Contrôle le niveau de détail des réponses du modèle. Une faible verbosité produit des réponses concises, tandis qu'une verbosité élevée fournit des explications approfondies."
 		},
 		"setReasoningLevel": "Activer l'effort de raisonnement",
+		"zooPass": {
+			"signInDescription": "Connectez-vous pour utiliser Zoo Pass avec votre compte"
+		},
 		"zooGateway": {
 			"account": "Compte Zoo Code",
 			"signInButton": "Se connecter à Zoo Code",
@@ -997,7 +1000,7 @@
 		"showLess": "Moins"
 	},
 	"modelPicker": {
-		"automaticFetch": "L'extension récupère automatiquement la liste la plus récente des modèles disponibles sur <serviceLink>{{serviceName}}</serviceLink>. Si vous ne savez pas quel modèle choisir, Zoo Code fonctionne mieux avec <defaultModelLink>{{defaultModelId}}</defaultModelLink>. Vous pouvez également rechercher \"free\" pour les options gratuites actuellement disponibles.",
+		"automaticFetch": "L'extension récupère automatiquement la liste la plus récente des modèles disponibles sur <serviceLink>{{serviceName}}</serviceLink>.",
 		"label": "Modèle",
 		"searchPlaceholder": "Rechercher",
 		"noMatchFound": "Aucune correspondance trouvée",
@@ -1007,7 +1010,7 @@
 	"footer": {
 		"telemetry": {
 			"label": "Autoriser les rapports d'erreurs et d'utilisation",
-			"description": "Aidez à améliorer Zoo Code en envoyant des données d'utilisation et des rapports d'erreurs, associés à un identifiant lié à l'installation plutôt qu'à votre nom ou votre compte. Cette télémétrie ne collecte pas votre code ni vos prompts. Consultez notre <privacyLink>politique de confidentialité</privacyLink> pour plus de détails."
+			"description": "Aidez à améliorer Zoo Code en envoyant des données d'utilisation et des rapports d'erreurs, associés à un identifiant lié à l'installation plutôt qu'à votre nom ou votre compte. Cette télémétrie ne collecte pas votre code ni vos prompts. La télémétrie reste désactivée tant que vous ne l'avez pas autorisée. Consultez notre <privacyLink>politique de confidentialité</privacyLink> pour plus de détails."
 		},
 		"settings": {
 			"import": "Importer",
@@ -1040,6 +1043,7 @@
 		"modelNotAllowed": "Le modèle '{{model}}' n'est pas autorisé pour le fournisseur '{{provider}}' par votre organisation",
 		"profileInvalid": "Ce profil contient un fournisseur ou un modèle qui n'est pas autorisé par votre organisation",
 		"qwenCodeOauthPath": "Tu dois fournir un chemin valide pour les identifiants OAuth",
+		"zooPassSignIn": "Connectez-vous à Zoo Code pour utiliser Zoo Pass.",
 		"zooGatewaySignIn": "Connectez-vous à Zoo Code pour utiliser Zoo Gateway.",
 		"bedrockErgoArnInference": "Pour Amazon Ergo 1.0, activez « {{globalOption}} » ou utilisez un ARN dans une région des États-Unis avec « {{crossRegionOption}} ».",
 		"bedrockErgoInference": "Pour Amazon Ergo 1.0, activez « {{globalOption}} », ou choisissez une région des États-Unis avec « {{crossRegionOption}} »."

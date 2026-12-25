@@ -716,6 +716,9 @@
 			"authenticated": "Authenticated",
 			"authenticatedAs": "Authenticated as {{name}}"
 		},
+		"zooPass": {
+			"signInDescription": "Sign in to use Zoo Pass with your account"
+		},
 		"customModel": {
 			"capabilities": "Configure the capabilities and pricing for your custom OpenAI-compatible model. Be careful when specifying the model capabilities, as they can affect how Zoo Code performs.",
 			"maxTokens": {
@@ -1067,7 +1070,7 @@
 		"showLess": "Less"
 	},
 	"modelPicker": {
-		"automaticFetch": "The extension automatically fetches the latest list of models available on <serviceLink>{{serviceName}}</serviceLink>. If you're unsure which model to choose, Zoo Code works best with <defaultModelLink>{{defaultModelId}}</defaultModelLink>. You can also try searching \"free\" for no-cost options currently available.",
+		"automaticFetch": "The extension automatically fetches the latest list of models available on <serviceLink>{{serviceName}}</serviceLink>.",
 		"label": "Model",
 		"searchPlaceholder": "Search",
 		"noMatchFound": "No match found",
@@ -1077,7 +1080,7 @@
 	"footer": {
 		"telemetry": {
 			"label": "Allow error and usage reporting",
-			"description": "Help improve Zoo Code by sending usage data and error reports, linked to a per-install identifier rather than your name or account. This telemetry does not collect your code or prompts. See our <privacyLink>privacy policy</privacyLink> for more details."
+			"description": "Help improve Zoo Code by sending usage data and error reports, linked to a per-install identifier rather than your name or account. This telemetry does not collect your code or prompts. Telemetry stays off until you allow it. See our <privacyLink>privacy policy</privacyLink> for more details."
 		},
 		"settings": {
 			"import": "Import",
@@ -1110,6 +1113,7 @@
 		"modelNotAllowed": "Model '{{model}}' is not allowed for provider '{{provider}}' by your organization",
 		"profileInvalid": "This profile contains a provider or model that is not allowed by your organization",
 		"qwenCodeOauthPath": "You must provide a valid OAuth credentials path.",
+		"zooPassSignIn": "Sign in to Zoo Code to use Zoo Pass.",
 		"zooGatewaySignIn": "Sign in to Zoo Code to use Zoo Gateway.",
 		"bedrockErgoArnInference": "Amazon Ergo 1.0 requires \"{{globalOption}}\", or an ARN in a US region with \"{{crossRegionOption}}\".",
 		"bedrockErgoInference": "Amazon Ergo 1.0 requires \"{{globalOption}}\", or a US region with \"{{crossRegionOption}}\"."

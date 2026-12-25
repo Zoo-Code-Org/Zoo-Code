@@ -87,6 +87,21 @@ export const vertexModels = {
 		outputPrice: 15,
 		cacheReadsPrice: 0.15,
 	},
+	// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-helium
+	"gemini-helium": {
+		maxTokens: 65_536,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		// Only implicit caching is supported.
+		supportsReasoningEffort: ["minimal", "low", "medium", "high", "xhigh"],
+		reasoningEffort: "high",
+		supportsReasoningBudget: false,
+		supportsTemperature: false,
+		inputPrice: 1.5,
+		outputPrice: 7.5,
+		cacheReadsPrice: 0.075,
+	},
 	// https://cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-4-argon
 	// Available in the global, us, and eu locations.
 	"gemini-4-argon": {
@@ -637,6 +652,36 @@ export const vertexModels = {
 		supportsTemperature: false,
 		description:
 			"Claude Haiku 5.5 is the fastest, most efficient Claude 5.5 model, built for high-volume, latency-sensitive coding and agent work.",
+	},
+	"claude-fable-5-2": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		inputPrice: 8.0,
+		outputPrice: 40.0,
+		cacheWritesPrice: 10,
+		cacheReadsPrice: 0.2,
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Fable 5.2 is built for demanding reasoning and long-horizon agentic work, with always-on adaptive thinking.",
+	},
+	"claude-mythos-5-2": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		inputPrice: 8.0,
+		outputPrice: 40.0,
+		cacheWritesPrice: 10,
+		cacheReadsPrice: 0.2,
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Mythos 5.2 is the same model as Claude Fable 5.2 without the cyber and biology safeguards, for verified organizations doing cybersecurity and life sciences work.",
 	},
 	"claude-fable-5-1": {
 		maxTokens: 128_000,

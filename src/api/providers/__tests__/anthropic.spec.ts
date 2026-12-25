@@ -607,6 +607,34 @@ describe("AnthropicHandler", () => {
 			expect(requestOptions?.headers?.["anthropic-beta"]).toContain("prompt-caching-2024-07-31")
 		})
 
+		it.each([true, false, undefined])("maps Sonnet 5.6 reasoning selection %s", async (enableReasoningEffort) => {
+			const sonnetHandler = new AnthropicHandler({
+				apiKey: "test-api-key",
+				apiModelId: "claude-sonnet-5-6",
+				enableReasoningEffort,
+			})
+
+			const stream = sonnetHandler.createMessage(systemPrompt, [
+				{
+					role: "user",
+					content: [{ type: "text" as const, text: "Hello" }],
+				},
+			])
+
+			await collectStream(stream)
+
+			const requestBody = mockCreate.mock.calls[mockCreate.mock.calls.length - 1]?.[0]
+			const requestOptions = mockCreate.mock.calls[mockCreate.mock.calls.length - 1]?.[1]
+			expect(requestBody?.thinking).toEqual(
+				// Sonnet 5.6 always thinks: the toggle only controls whether the
+				// thinking text is displayed.
+				enableReasoningEffort ? { type: "adaptive", display: "summarized" } : { type: "adaptive" },
+			)
+			expect(requestBody?.temperature).toBeUndefined()
+			expect(requestBody?.max_tokens).toBe(128_000)
+			expect(requestOptions?.headers?.["anthropic-beta"]).toContain("prompt-caching-2024-07-31")
+		})
+
 		it("should use adaptive thinking for Claude Opus 5 when reasoning is enabled", async () => {
 			const opusHandler = new AnthropicHandler({
 				apiKey: "test-api-key",
@@ -636,6 +664,30 @@ describe("AnthropicHandler", () => {
 			const opusHandler = new AnthropicHandler({
 				apiKey: "test-api-key",
 				apiModelId: "claude-opus-5-5",
+				enableReasoningEffort: true,
+			})
+
+			const stream = opusHandler.createMessage(systemPrompt, [
+				{
+					role: "user",
+					content: [{ type: "text" as const, text: "Hello" }],
+				},
+			])
+
+			await collectStream(stream)
+
+			const requestBody = mockCreate.mock.calls[mockCreate.mock.calls.length - 1]?.[0]
+			const requestOptions = mockCreate.mock.calls[mockCreate.mock.calls.length - 1]?.[1]
+			expect(requestBody?.thinking).toEqual({ type: "adaptive", display: "summarized" })
+			expect(requestBody?.temperature).toBeUndefined()
+			expect(requestBody?.max_tokens).toBe(128_000)
+			expect(requestOptions?.headers?.["anthropic-beta"]).toContain("prompt-caching-2024-07-31")
+		})
+
+		it("should use adaptive thinking for Claude Opus 5.6 when reasoning is enabled", async () => {
+			const opusHandler = new AnthropicHandler({
+				apiKey: "test-api-key",
+				apiModelId: "claude-opus-5-6",
 				enableReasoningEffort: true,
 			})
 
@@ -1584,13 +1636,13 @@ describe("AnthropicHandler", () => {
 			expect(model.reasoningBudget).toBeUndefined()
 		})
 
-		it("should handle Claude Fable 5.2 model correctly", () => {
+		it.each(["claude-fable-5-2", "claude-mythos-5-2"])("returns limits and pricing for %s", (apiModelId) => {
 			const handler = new AnthropicHandler({
 				apiKey: "test-api-key",
-				apiModelId: "claude-fable-5-2",
+				apiModelId,
 			})
 			const model = handler.getModel()
-			expect(model.id).toBe("claude-fable-5-2")
+			expect(model.id).toBe(apiModelId)
 			expect(model.info.maxTokens).toBe(128000)
 			expect(model.info.contextWindow).toBe(1000000)
 			expect(model.maxTokens).toBe(8192)
@@ -1645,6 +1697,28 @@ describe("AnthropicHandler", () => {
 			expect(model.reasoningBudget).toBeUndefined()
 		})
 
+		it("should handle Claude Sonnet 5.6 model correctly", () => {
+			const handler = new AnthropicHandler({
+				apiKey: "test-api-key",
+				apiModelId: "claude-sonnet-5-6",
+			})
+			const model = handler.getModel()
+			expect(model.id).toBe("claude-sonnet-5-6")
+			expect(model.info.maxTokens).toBe(128000)
+			expect(model.info.contextWindow).toBe(1000000)
+			expect(model.info.inputPrice).toBe(2.0)
+			expect(model.info.outputPrice).toBe(10.0)
+			expect(model.info.cacheWritesPrice).toBe(2.5)
+			expect(model.info.cacheWritesPrice1h).toBe(4.0)
+			expect(model.info.cacheReadsPrice).toBe(0.1)
+			expect(model.maxTokens).toBe(128000)
+			expect(model.info.supportsReasoningBinary).toBe(true)
+			expect(model.info.supportsReasoningBudget).toBeUndefined()
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsTemperature).toBe(false)
+			expect(model.reasoningBudget).toBeUndefined()
+		})
+
 		it("should handle Claude Opus 5 model correctly", () => {
 			const handler = new AnthropicHandler({
 				apiKey: "test-api-key",
@@ -1674,6 +1748,28 @@ describe("AnthropicHandler", () => {
 			expect(model.info.inputPrice).toBe(4.0)
 			expect(model.info.outputPrice).toBe(20.0)
 			expect(model.info.cacheWritesPrice).toBe(5.0)
+			expect(model.info.cacheReadsPrice).toBe(0.2)
+			expect(model.maxTokens).toBe(128000)
+			expect(model.info.supportsReasoningBinary).toBe(true)
+			expect(model.info.supportsReasoningBudget).toBeUndefined()
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsTemperature).toBe(false)
+			expect(model.reasoningBudget).toBeUndefined()
+		})
+
+		it("should handle Claude Opus 5.6 model correctly", () => {
+			const handler = new AnthropicHandler({
+				apiKey: "test-api-key",
+				apiModelId: "claude-opus-5-6",
+			})
+			const model = handler.getModel()
+			expect(model.id).toBe("claude-opus-5-6")
+			expect(model.info.maxTokens).toBe(128000)
+			expect(model.info.contextWindow).toBe(1000000)
+			expect(model.info.inputPrice).toBe(4.0)
+			expect(model.info.outputPrice).toBe(20.0)
+			expect(model.info.cacheWritesPrice).toBe(5.0)
+			expect(model.info.cacheWritesPrice1h).toBe(8.0)
 			expect(model.info.cacheReadsPrice).toBe(0.2)
 			expect(model.maxTokens).toBe(128000)
 			expect(model.info.supportsReasoningBinary).toBe(true)
@@ -2070,7 +2166,7 @@ describe("AnthropicHandler", () => {
 			)
 		})
 
-		describe.each(["claude-fable-5-1", "claude-fable-5-2"])("%s tool choice", (apiModelId) => {
+		describe.each(["claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2"])("%s tool choice", (apiModelId) => {
 			it.each([
 				["required with default parallel calls", "required" as const, undefined, false],
 				[
@@ -2428,15 +2524,19 @@ describe("AnthropicHandler", () => {
 		const lastRequestBody = () => mockCreate.mock.calls[mockCreate.mock.calls.length - 1]?.[0]
 		const lastRequestOptions = () => mockCreate.mock.calls[mockCreate.mock.calls.length - 1]?.[1]
 
-		it.each([true, false, undefined])(
-			"sends valid thinking params for Claude Fable 5.2 with enableReasoningEffort=%s",
-			async (enableReasoningEffort) => {
-				const fableHandler = new AnthropicHandler({
+		it.each(
+			["claude-fable-5-2", "claude-mythos-5-2"].flatMap((apiModelId) =>
+				[true, false, undefined].map((enableReasoningEffort) => ({ apiModelId, enableReasoningEffort })),
+			),
+		)(
+			"sends valid thinking params for $apiModelId with enableReasoningEffort=$enableReasoningEffort",
+			async ({ apiModelId, enableReasoningEffort }) => {
+				const modelHandler = new AnthropicHandler({
 					apiKey: "test-api-key",
-					apiModelId: "claude-fable-5-2",
+					apiModelId,
 					enableReasoningEffort,
 				})
-				const stream = fableHandler.createMessage(systemPrompt, [
+				const stream = modelHandler.createMessage(systemPrompt, [
 					{ role: "user", content: [{ type: "text" as const, text: "Hello" }] },
 				])
 				await collectStream(stream)

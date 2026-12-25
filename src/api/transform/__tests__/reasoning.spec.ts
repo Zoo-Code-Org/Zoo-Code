@@ -556,16 +556,18 @@ describe("reasoning.ts", () => {
 			expect(result).toEqual({ type: "enabled", budget_tokens: 1000 })
 		})
 
-		// Fable 5.2 enforces the thinking prefix check with a 400 error, so every
+		// Fable 5.2 and Mythos 5.2 enforce the thinking prefix check with a 400 error, so every
 		// selection maps to adaptive thinking with the documented drop_block
 		// stopgap. The reasoning toggle only controls thinking text display.
 		it.each(
-			[true, false, undefined].flatMap((enabled) =>
-				[undefined, 1024, 32768].map((budget) => ({ enabled, budget })),
+			["claude-fable-5-2", "claude-mythos-5-2"].flatMap((modelId) =>
+				[true, false, undefined].flatMap((enabled) =>
+					[undefined, 1024, 32768].map((budget) => ({ modelId, enabled, budget })),
+				),
 			),
-		)("maps Claude Fable 5.2 enabled=$enabled budget=$budget", ({ enabled, budget }) => {
+		)("maps $modelId enabled=$enabled budget=$budget", ({ modelId, enabled, budget }) => {
 			const result = getAnthropicProviderReasoning({
-				modelId: "claude-fable-5-2",
+				modelId,
 				model: { ...baseModel, supportsReasoningBinary: true, supportsReasoningBudget: true },
 				reasoningBudget: budget,
 				settings: { enableReasoningEffort: enabled },
@@ -591,6 +593,26 @@ describe("reasoning.ts", () => {
 					settings: { enableReasoningEffort: true },
 				}),
 			).toEqual({ type: "adaptive", display: "summarized" })
+		})
+
+		// Claude Sonnet 5.6 always thinks and rejects both manual budget_tokens and
+		// the between_tools / disabled toggles, so every selection maps to adaptive
+		// thinking and the reasoning toggle only controls thinking text display.
+		it.each(
+			["claude-sonnet-5-6", "anthropic/claude-sonnet-5-6"].flatMap((modelId) =>
+				[true, false, undefined].flatMap((enabled) =>
+					[undefined, 1024, 32768].map((budget) => ({ modelId, enabled, budget })),
+				),
+			),
+		)("maps $modelId enabled=$enabled budget=$budget", ({ modelId, enabled, budget }) => {
+			const result = getAnthropicProviderReasoning({
+				modelId,
+				model: { ...baseModel, supportsReasoningBinary: true, supportsReasoningBudget: true },
+				reasoningBudget: budget,
+				settings: { enableReasoningEffort: enabled },
+			})
+
+			expect(result).toEqual(enabled ? { type: "adaptive", display: "summarized" } : { type: "adaptive" })
 		})
 	})
 
@@ -785,6 +807,7 @@ describe("reasoning.ts", () => {
 				{ id: "gemini-4-carbon", defaultLevel: "medium", levels: ["low", "medium", "high"] },
 				{ id: "gemini-4-hydrogen", defaultLevel: "high", levels: ["low", "medium", "high", "xhigh"] },
 				{ id: "gemini-4-neon", defaultLevel: "high", levels: ["low", "medium", "high", "xhigh"] },
+				{ id: "gemini-helium", defaultLevel: "high", levels: ["minimal", "low", "medium", "high", "xhigh"] },
 			]
 			it.each(cases)("preserves each supported choice for $id", ({ id, levels, defaultLevel }) => {
 				const model = catalog[id]

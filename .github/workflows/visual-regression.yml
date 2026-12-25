@@ -20,6 +20,7 @@ permissions:
 
 jobs:
     webview-visual:
+        if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
         runs-on: ubuntu-latest
         timeout-minutes: 15
         container:
@@ -84,6 +85,7 @@ jobs:
               run: xvfb-run -a pnpm --filter @roo-code/vscode-e2e themes:check
 
     extension-host-visual:
+        if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
         runs-on: ubuntu-latest
         # Includes dependency setup, builds, repeated visuals, and production watchdog waits.
         timeout-minutes: 35
@@ -114,6 +116,8 @@ jobs:
                   path: apps/vscode-e2e/.vscode-test/
                   key: vscode-electron-visual-${{ runner.os }}-${{ steps.vscode-version.outputs.version }}-v1
             - name: Run Extension Host visual tests
+              env:
+                  VISUAL_PR_FAST: ${{ github.event_name == 'pull_request' && '1' || '' }}
               run: xvfb-run -a pnpm --filter @roo-code/vscode-e2e test:visual:electron
             - name: Upload Extension Host visual artifacts
               if: failure()

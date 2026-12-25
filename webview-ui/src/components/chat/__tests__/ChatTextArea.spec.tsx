@@ -90,6 +90,39 @@ describe("ChatTextArea", () => {
 		})
 	})
 
+	it.each([providerIdentifiers.zooPass, providerIdentifiers.zooGateway])(
+		"tints the profile pill only for a Zoo Pass profile (%s)",
+		(apiProvider) => {
+			vi.mocked(useExtensionState).mockReturnValue({
+				...useExtensionState(),
+				apiConfiguration: { apiProvider },
+				currentApiConfigName: "Test profile",
+			})
+			render(<ChatTextArea {...defaultProps} />)
+
+			const trigger = screen.getByRole("button", { name: "Test profile" })
+			const isZooPass = apiProvider === providerIdentifiers.zooPass
+			expect(trigger.classList.contains("bg-vscode-focusBorder/12")).toBe(isZooPass)
+			expect(trigger.classList.contains("border-vscode-focusBorder/45")).toBe(isZooPass)
+			expect(trigger.classList.contains("opacity-100")).toBe(isZooPass)
+		},
+	)
+
+	it("keeps a disabled Zoo Pass profile pill dimmed while tinted", () => {
+		vi.mocked(useExtensionState).mockReturnValue({
+			...useExtensionState(),
+			apiConfiguration: { apiProvider: providerIdentifiers.zooPass },
+			currentApiConfigName: "Test profile",
+		})
+		render(<ChatTextArea {...defaultProps} selectApiConfigDisabled />)
+
+		const trigger = screen.getByRole("button", { name: "Test profile" })
+		expect(trigger.classList.contains("opacity-50")).toBe(true)
+		expect(trigger.classList.contains("opacity-100")).toBe(false)
+		expect(trigger.classList.contains("bg-vscode-focusBorder/12")).toBe(true)
+		expect(trigger.classList.contains("border-vscode-focusBorder/45")).toBe(true)
+	})
+
 	it("keeps the textarea key handler stable while using the latest send callback", () => {
 		const first = vi.fn()
 		const latest = vi.fn()

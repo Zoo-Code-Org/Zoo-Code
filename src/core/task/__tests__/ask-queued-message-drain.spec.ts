@@ -9,6 +9,59 @@ type QueueTaskTestAccess = {
 	lastMessageTs?: number
 }
 
+// Narrow test: this file exercises one `Task.ask` behavior through an
+// `Object.create(Task.prototype)` double, so the heavy dependency subtrees
+// that only the full constructor path touches are stubbed out to cut their
+// import cost. Factories keep the real modules from executing.
+vi.mock("../../../api", () => ({
+	buildApiHandler: vi.fn(() => ({
+		getModel: () => ({ info: {}, id: "test-model" }),
+	})),
+}))
+vi.mock("../../../api/providers/zoo-gateway", () => ({
+	isZooPassSubscriptionError: vi.fn(() => false),
+	ZOO_GATEWAY_SERVICE: {},
+	toGatewayStreamError: vi.fn((raw: unknown) => new Error(String(raw))),
+	classifyGatewayApiError: vi.fn(),
+	ZooGatewayHandler: vi.fn(),
+}))
+vi.mock("../../prompts/system", () => ({
+	getPromptComponent: vi.fn(),
+	SYSTEM_PROMPT: vi.fn(async () => ""),
+}))
+vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
+	CodeIndexManagerRegistry: {
+		getOrCreate: vi.fn(),
+	},
+}))
+vi.mock("../../../integrations/terminal/TerminalRegistry", () => ({
+	TerminalRegistry: {
+		releaseTerminalsForTask: vi.fn(),
+	},
+}))
+vi.mock("../../../integrations/misc/extract-text", () => ({
+	getSupportedBinaryFormats: vi.fn(() => [] as string[]),
+	extractTextFromFileWithMetadata: vi.fn(),
+	extractTextFromFile: vi.fn(),
+	extractTextFromBuffer: vi.fn(),
+	addLineNumbers: vi.fn(),
+	everyLineHasLineNumbers: vi.fn(),
+	stripLineNumbers: vi.fn(),
+	truncateOutput: vi.fn(),
+	applyRunLengthEncoding: vi.fn(),
+	processCarriageReturns: vi.fn(),
+	processBackspaces: vi.fn(),
+}))
+vi.mock("../../../services/mcp/McpServerManager", () => ({
+	McpServerManager: {
+		getInstance: vi.fn(async () => undefined),
+	},
+}))
+vi.mock("../../mentions/processUserContentMentions", () => ({
+	wrapUserMessage: vi.fn((segments: unknown) => segments),
+	expandUserMentions: vi.fn(async () => undefined),
+}))
+
 const getQueueTaskTestAccess = (task: Task) => task as unknown as QueueTaskTestAccess
 
 // Keep this test focused: if a queued message arrives while Task.ask() is blocked,
@@ -402,7 +455,29 @@ describe("Task.ask queued message drain", () => {
 		}
 	})
 
-	it("releases durable queued feedback when its ask is superseded", async () => {
+	it.each(["finishTask", "readFile"] as const)(
+		"releases queued feedback when a %s ask is superseded",
+		async (tool) => {
+			const task = await createTask()
+			let finishAddingAsk!: () => void
+			const addingAsk = new Promise<void>((resolve) => {
+				finishAddingAsk = resolve
+			})
+			const access = getQueueTaskTestAccess(task)
+			access.addToClineMessages = vi.fn(() => addingAsk)
+			task.messageQueueService.addMessage("Still durable")
+			const ask = task.ask("tool", JSON.stringify({ tool }), false)
+			await vi.waitFor(() => expect(access.addToClineMessages).toHaveBeenCalled())
+			access.lastMessageTs = Date.now() + 1
+			finishAddingAsk()
+
+			await expect(ask).rejects.toThrow("superseded")
+			expect(task.messageQueueService.messages).toHaveLength(1)
+			expect(task.messageQueueService.claimNextMessage()?.text).toBe("Still durable")
+		},
+	)
+
+	it("keeps queued feedback when the user answers a non-durable ask first", async () => {
 		const task = await createTask()
 		let finishAddingAsk!: () => void
 		const addingAsk = new Promise<void>((resolve) => {
@@ -410,15 +485,14 @@ describe("Task.ask queued message drain", () => {
 		})
 		const access = getQueueTaskTestAccess(task)
 		access.addToClineMessages = vi.fn(() => addingAsk)
-		task.messageQueueService.addMessage("Still durable")
-		const ask = task.ask("tool", JSON.stringify({ tool: "finishTask" }), false)
+		task.messageQueueService.addMessage("For the next turn")
+		const ask = task.ask("tool", JSON.stringify({ tool: "readFile" }), false)
 		await vi.waitFor(() => expect(access.addToClineMessages).toHaveBeenCalled())
-		access.lastMessageTs = Date.now() + 1
+		task.approveAsk()
 		finishAddingAsk()
 
-		await expect(ask).rejects.toThrow("superseded")
-		expect(task.messageQueueService.messages).toHaveLength(1)
-		expect(task.messageQueueService.claimNextMessage()?.text).toBe("Still durable")
+		await expect(ask).resolves.toMatchObject({ response: "yesButtonClicked", text: undefined })
+		expect(task.messageQueueService.claimNextMessage()?.text).toBe("For the next turn")
 	})
 
 	it("releases durable queued feedback when its ask is aborted", async () => {
