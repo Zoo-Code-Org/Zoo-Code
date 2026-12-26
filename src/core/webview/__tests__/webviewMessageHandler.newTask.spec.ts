@@ -282,10 +282,14 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			expect(provider.postMessageToWebview).toHaveBeenCalledWith(restoreDraft)
 		})
 
-		it.each([true, false])("recovers a failed startup only while registered task is active: %s", async (active) => {
+		it.each(["active", "other", "unregistered"])("recovers a failed startup: %s", async (state) => {
+			let registeredId: string | undefined
 			provider.getCurrentTask.mockReturnValue(undefined)
 			provider.createTask.mockImplementationOnce((_text, _images, _parent, options: { taskId: string }) => {
-				provider.getCurrentTask.mockReturnValue({ taskId: active ? options.taskId : "other" })
+				if (state !== "unregistered") {
+					registeredId = options.taskId
+					provider.getCurrentTask.mockReturnValue({ taskId: state === "active" ? registeredId : "other" })
+				}
 				throw new Error("preparation failed")
 			})
 			const submission = { ...draft, taskId: undefined }
@@ -294,13 +298,17 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 				starting,
 				webviewMessageHandler(providerAsClineProvider, { type: "queueMessage", ...submission }),
 			])
-			const returned = { type: "returnedDraft", returnedDraft: submission }
-			if (active) expect(provider.postMessageToWebview).toHaveBeenCalledWith(returned)
-			else expect(provider.postMessageToWebview).not.toHaveBeenCalledWith(returned)
+			if (state !== "unregistered") expect(registeredId).toBeTruthy()
+			const returned = { type: "returnedDraft", returnedDraft: { ...submission, taskId: registeredId } }
+			if (state === "other") {
+				expect(provider.postMessageToWebview).not.toHaveBeenCalledWith(
+					expect.objectContaining({ type: "returnedDraft" }),
+				)
+			} else expect(provider.postMessageToWebview).toHaveBeenCalledWith(returned)
 			provider.postMessageToWebview.mockClear()
 			await replay()
-			if (active) expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(returned)
-			else expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+			if (state === "other") expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+			else expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(returned)
 		})
 
 		it("returns a draft interrupted during image resolution only when the original task reopens", async () => {

@@ -4386,6 +4386,9 @@ export const webviewMessageHandler = async (
 					}
 				}
 			} catch (error) {
+				if (startupId !== undefined && startupId === provider.getCurrentTask()?.taskId) {
+					draft.taskId ??= startupId
+				}
 				provider.log(`[queueMessage] Could not queue the draft: ${error}`)
 			}
 			const entry = { draft, startupId, awaitingReturn: false }
