@@ -108,21 +108,6 @@ describe("DirectoryScanner", () => {
 	})
 
 	describe("scanDirectory", () => {
-		it("releases the per-scan rule controller if filtering fails", async () => {
-			const { RooIgnoreController } = await import("../../../../core/ignore/RooIgnoreController")
-			const dispose = vi.spyOn(RooIgnoreController.prototype, "dispose")
-			const filter = vi.spyOn(RooIgnoreController.prototype, "filterPaths").mockImplementationOnce(() => {
-				throw new Error("filter failed")
-			})
-			try {
-				await expect(scanner.scanDirectory("/test")).rejects.toThrow("filter failed")
-				expect(dispose).toHaveBeenCalledOnce()
-			} finally {
-				filter.mockRestore()
-				dispose.mockRestore()
-			}
-		})
-
 		it("skips files rejected by the shared reader before parsing or indexing", async () => {
 			const { listFiles } = await import("../../../glob/list-files")
 			vi.mocked(listFiles).mockResolvedValue([["test/file1.js"], false])

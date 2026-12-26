@@ -11,7 +11,6 @@ import {
 import type { DcgDecision } from "../../services/destructive-command-guard/runner"
 import { realpath } from "fs/promises"
 import path from "path"
-import { canUseExternalFileGrant } from "../../utils/pathUtils"
 
 import type { ApprovalFileTarget } from "../../shared/tools"
 import { ClineAskResponse } from "../../shared/WebviewMessage"
@@ -133,20 +132,10 @@ function validFileTargets(
 function areAllFilesMatched(
 	tool: ClineSayTool,
 	targets: readonly ApprovalFileTarget[] | undefined,
-	cwd: string | undefined,
 	matchFun: (filePath: string) => boolean,
 ): boolean {
-	const nativePath = process.platform === "win32" ? path.win32 : path.posix
-	const matches = (filePath: string, isOutsideWorkspace?: boolean) => {
-		if (!matchFun(filePath)) return false
-		if (!isOutsideWorkspace) return true
-		if (!cwd && !nativePath.isAbsolute(filePath)) return false
-		// The tool accesses the supplied name. A file grant must not follow a
-		// workspace alias whose destination may change.
-		return canUseExternalFileGrant(nativePath.resolve(cwd ?? "", filePath))
-	}
 	if (targets) {
-		return targets.every((target) => matches(target.absolutePath, target.isOutsideWorkspace))
+		return targets.every((target) => matchFun(target.absolutePath))
 	}
 
 	const { paths, hasUnnamedFiles } = namedFiles(tool)
@@ -161,7 +150,7 @@ function areAllFilesMatched(
 		return false
 	}
 
-	return paths.every((filePath) => matches(filePath, tool.isOutsideWorkspace))
+	return paths.every((filePath) => matchFun(filePath))
 }
 
 async function resolveCanonicalWorkspaceRoot(cwd: string | undefined): Promise<string | undefined> {
@@ -207,13 +196,12 @@ async function isReadAllowedByPatterns(
 
 	// Task-local root only, and only for native targets: a display path can name
 	// a different file than the one read, so it never gains the canonical root's
-	// reach. The matcher uses the requested name. Native resolution can reject
-	// a redirected path but cannot grant access by matching its destination.
+	// reach. Never resolve individual file aliases here, since those can point
+	// outside the workspace.
 	const canonicalCwd = targets ? await resolveCanonicalWorkspaceRoot(cwd) : undefined
 	return areAllFilesMatched(
 		tool,
 		targets,
-		cwd,
 		(filePath) =>
 			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedReadFiles }) ||
 			isFileMatchedByPatterns({ filePath, cwd, canonicalCwd, patterns: state.allowedWriteFiles }),
@@ -240,10 +228,9 @@ async function isWriteAllowedByPatterns(
 		? targets.every(
 				(target) =>
 					matches(target.absolutePath) &&
-					(!target.isOutsideWorkspace || canUseExternalFileGrant(target.absolutePath)) &&
 					(target.requestedAbsolutePath === undefined || matches(target.requestedAbsolutePath)),
 			)
-		: areAllFilesMatched(tool, undefined, cwd, matches)
+		: areAllFilesMatched(tool, undefined, matches)
 }
 
 /**

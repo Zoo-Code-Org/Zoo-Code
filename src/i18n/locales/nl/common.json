@@ -11,8 +11,6 @@
 		"requesty_deep_link_detail": "Dit vervangt de actieve provider. Toekomstige verzoeken kunnen je gespreks- en werkruimte-inhoud verzenden naar:\n{{url}}\n\nGa alleen verder als je deze referenties hebt aangevraagd en deze bestemming vertrouwt."
 	},
 	"errors": {
-		"rooignore_unavailable": "Zoo Code kon .rooignore in ‘{{root}}’ niet lezen. Bestandstoegang blijft geblokkeerd totdat de regels kunnen worden geladen.",
-		"rooignore_stale": "Zoo Code kon .rooignore in ‘{{root}}’ niet opnieuw laden. De laatst succesvol geladen regels blijven van toepassing.",
 		"invalid_data_uri": "Ongeldig data-URI-formaat",
 		"error_copying_image": "Fout bij kopiëren van afbeelding: {{errorMessage}}",
 		"error_saving_image": "Fout bij opslaan van afbeelding: {{errorMessage}}",

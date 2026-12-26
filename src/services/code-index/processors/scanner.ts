@@ -82,15 +82,13 @@ export class DirectoryScanner implements IDirectoryScanner {
 		// Filter out directories (marked with trailing '/')
 		const filePaths = allPaths.filter((p) => !p.endsWith("/"))
 
-		// A scan needs the watchers only while reading and filtering the file list.
+		// Initialize RooIgnoreController if not provided
 		const ignoreController = new RooIgnoreController(directoryPath)
-		let allowedPaths: string[]
-		try {
-			await ignoreController.initialize()
-			allowedPaths = ignoreController.filterPaths(filePaths)
-		} finally {
-			ignoreController.dispose()
-		}
+
+		await ignoreController.initialize()
+
+		// Filter paths using .rooignore
+		const allowedPaths = ignoreController.filterPaths(filePaths)
 
 		// Filter by supported extensions, ignore patterns, and excluded directories
 		const supportedPaths = allowedPaths.filter((filePath) => {

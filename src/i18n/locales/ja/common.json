@@ -11,8 +11,6 @@
 		"requesty_deep_link_detail": "これによりアクティブなプロバイダーが置き換えられます。以降のリクエストで会話やワークスペースの内容が次の場所に送信される可能性があります：\n{{url}}\n\nこれらの資格情報を自分で要求した場合、およびこの送信先を信頼できる場合のみ続行してください。"
 	},
 	"errors": {
-		"rooignore_unavailable": "Zoo Code は「{{root}}」の .rooignore を読み取れませんでした。ルールを読み込めるまで、ファイルへのアクセスはブロックされます。",
-		"rooignore_stale": "Zoo Code は「{{root}}」の .rooignore を再読み込みできませんでした。最後に正常に読み込まれたルールが引き続き適用されます。",
 		"invalid_data_uri": "データURIフォーマットが無効です",
 		"error_copying_image": "画像のコピー中にエラーが発生しました：{{errorMessage}}",
 		"error_saving_image": "画像の保存中にエラーが発生しました：{{errorMessage}}",

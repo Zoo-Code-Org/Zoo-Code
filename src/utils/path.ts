@@ -70,6 +70,13 @@ export function arePathsEqual(path1?: string, path2?: string): boolean {
 	return path1 === path2
 }
 
+/** List the open folders only when the task directory alone would omit workspace context. */
+export function getWorkspaceRootsForPrompt(cwd: string, folders: typeof vscode.workspace.workspaceFolders): string[] {
+	const roots = folders?.map(({ uri }) => uri.fsPath) ?? []
+	if (roots.length === 1 && !path.relative(cwd, roots[0])) return []
+	return process.platform === "win32" ? roots.map((root) => root.toPosix()) : roots
+}
+
 function normalizePath(p: string): string {
 	// normalize resolve ./.. segments, removes duplicate slashes, and standardizes path separators
 	let normalized = path.normalize(p)

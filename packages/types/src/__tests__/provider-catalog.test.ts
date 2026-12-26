@@ -46,4 +46,28 @@ describe("provider catalog contracts", () => {
 			cacheReadsPrice: 0.075,
 		})
 	})
+
+	it.each(["international_coding", "china_coding", "china_api"] as const)(
+		"does not offer the legal FlashX variant on %s",
+		(line) => expect(getZAiModels(line)["glm-5.3-flashx-legal"]).toBeUndefined(),
+	)
+
+	it("offers the legal FlashX variant on the international API with its rates and capabilities", () => {
+		expect(getZAiModels("international_api")["glm-5.3-flashx-legal"]).toMatchObject({
+			maxTokens: 131_072,
+			contextWindow: 1_000_000,
+			supportsImages: true,
+			supportsPromptCache: true,
+			supportsMaxTokens: true,
+			supportsReasoningEffort: ["low", "high", "max"],
+			requiredReasoningEffort: true,
+			reasoningEffort: "max",
+			preserveReasoning: true,
+			defaultTemperature: 1,
+			inputPrice: 0.37,
+			outputPrice: 1.25,
+			cacheWritesPrice: 0,
+			cacheReadsPrice: 0.075,
+		})
+	})
 })

@@ -1,9 +1,5 @@
 import path from "path"
-import fs from "fs"
-import * as vscode from "vscode"
 import { RooProtectedController } from "../RooProtectedController"
-
-vi.mock("vscode", () => ({ workspace: {} }))
 
 describe("RooProtectedController", () => {
 	const TEST_CWD = "/test/workspace"
@@ -14,85 +10,6 @@ describe("RooProtectedController", () => {
 	})
 
 	describe("isWriteProtected", () => {
-		it("applies the protected patterns at the root of each open workspace folder", () => {
-			const root = path.resolve("/test/secondary")
-			Object.defineProperty(vscode.workspace, "workspaceFolders", {
-				configurable: true,
-				value: [{ uri: { fsPath: root } }],
-			})
-			try {
-				expect(controller.isWriteProtected(path.join(root, ".vscode", "settings.json"))).toBe(true)
-				expect(controller.isWriteProtected(path.join(root, "AGENTS.md"))).toBe(true)
-				expect(controller.isWriteProtected(path.join(root, "ordinary.txt"))).toBe(false)
-				expect(controller.isWriteProtected(path.join(root + "-copy", "AGENTS.md"))).toBe(false)
-			} finally {
-				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
-			}
-		})
-
-		it.runIf(process.platform === "win32")("distinguishes protected files in separate case-sensitive roots", () => {
-			const root = path.resolve("/test/Secondary")
-			const sibling = path.resolve("/test/secondary")
-			const real = vi.spyOn(fs.realpathSync, "native").mockImplementation((file) => String(file))
-			Object.defineProperty(vscode.workspace, "workspaceFolders", {
-				configurable: true,
-				value: [{ uri: { fsPath: root } }],
-			})
-			try {
-				expect(controller.isWriteProtected(path.join(sibling, "AGENTS.md"))).toBe(false)
-				expect(controller.isWriteProtected(path.join(root, "AGENTS.md"))).toBe(true)
-				// Only the named directory is the same root. The protected link resolves elsewhere.
-				real.mockImplementation((file) => {
-					if (String(file) === sibling) return root
-					if (String(file) === path.join(sibling, "AGENTS.md")) return path.join(root, "ordinary.txt")
-					return String(file)
-				})
-				expect(controller.isWriteProtected(path.join(sibling, "AGENTS.md"))).toBe(true)
-			} finally {
-				real.mockRestore()
-				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
-			}
-		})
-		it("limits a failed root resolution to named paths inside that root", () => {
-			const root = path.resolve("/test/unavailable")
-			const ordinary = path.resolve(TEST_CWD, "ordinary.txt")
-			const unavailablePath = path.join(root, "ordinary.txt")
-			const resolvePath = fs.realpathSync.native
-			const error = Object.assign(new Error("denied"), { code: "EACCES" })
-			const realpath = vi.spyOn(fs.realpathSync, "native").mockImplementation((file, options) => {
-				if (file === root) throw error
-				if (file === unavailablePath) return unavailablePath
-				return resolvePath(file, options)
-			})
-			Object.defineProperty(vscode.workspace, "workspaceFolders", {
-				configurable: true,
-				value: [{ uri: { fsPath: root } }],
-			})
-			try {
-				expect(controller.isWriteProtected(ordinary)).toBe(false)
-				expect(controller.isWriteProtected(unavailablePath)).toBe(true)
-			} finally {
-				realpath.mockRestore()
-				Reflect.deleteProperty(vscode.workspace, "workspaceFolders")
-			}
-		})
-
-		it("requires approval when the actual write target cannot be resolved", () => {
-			const target = path.resolve(TEST_CWD, "ordinary.txt")
-			expect(controller.isWriteProtected(target)).toBe(false)
-			const realpath = vi.spyOn(fs.realpathSync, "native").mockImplementationOnce(() => {
-				throw Object.assign(new Error("denied"), { code: "EACCES" })
-			})
-			const log = vi.spyOn(console, "error").mockImplementation(() => {})
-			try {
-				expect(controller.isWriteProtected(target)).toBe(true)
-				expect(realpath).toHaveBeenCalledWith(target)
-			} finally {
-				realpath.mockRestore()
-				log.mockRestore()
-			}
-		})
-
 		it("should protect .rooignore file", () => {
 			expect(controller.isWriteProtected(".rooignore")).toBe(true)
 		})

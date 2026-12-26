@@ -41,7 +41,6 @@ export class DiffViewProvider {
 	private relPath?: string
 	private newContent?: string
 	private activeDiffEditor?: vscode.TextEditor
-	private previewOwner?: symbol
 	private fadedOverlayController?: DecorationController
 	private activeLineController?: DecorationController
 	private streamedLines: string[] = []
@@ -91,8 +90,7 @@ export class DiffViewProvider {
 		this.taskRef = new WeakRef(task)
 	}
 
-	async open(relPath: string, owner?: symbol): Promise<void> {
-		this.previewOwner = owner
+	async open(relPath: string): Promise<void> {
 		this.relPath = relPath
 		const fileExists = this.editType === "modify"
 		const absolutePath = path.resolve(this.cwd, relPath)
@@ -461,11 +459,10 @@ export class DiffViewProvider {
 	 * @param task Task instance to get protocol info
 	 * @param cwd Current working directory for path resolution
 	 * @param isNewFile Whether this is a new file or an existing file being modified
-	 * @param resultPath The destination when it differs from the path in the editor.
 	 * @returns Formatted message (JSON)
 	 */
-	async pushToolWriteResult(task: Task, cwd: string, isNewFile: boolean, resultPath = this.relPath): Promise<string> {
-		if (!resultPath) {
+	async pushToolWriteResult(task: Task, cwd: string, isNewFile: boolean): Promise<string> {
+		if (!this.relPath) {
 			throw new Error("No file path available in DiffViewProvider")
 		}
 
@@ -474,7 +471,7 @@ export class DiffViewProvider {
 			// Create say object for UI feedback
 			const say: ClineSayTool = {
 				tool: isNewFile ? "newFileCreated" : "editedExistingFile",
-				path: getReadablePath(cwd, resultPath),
+				path: getReadablePath(cwd, this.relPath),
 				diff: this.userEdits,
 			}
 
@@ -500,7 +497,7 @@ export class DiffViewProvider {
 			user_edits?: string
 			problems?: string
 		} = {
-			path: resultPath,
+			path: this.relPath,
 			operation: isNewFile ? "created" : "modified",
 			notice: notices.join(" "),
 		}
@@ -516,8 +513,7 @@ export class DiffViewProvider {
 		return JSON.stringify(result)
 	}
 
-	async revertChanges(owner?: symbol): Promise<void> {
-		if (owner && owner !== this.previewOwner) return
+	async revertChanges(): Promise<void> {
 		if (!this.relPath || !this.activeDiffEditor) {
 			return
 		}
@@ -532,22 +528,19 @@ export class DiffViewProvider {
 		this.cancelDeferredScroll()
 
 		if (!fileExists) {
-			const createdDirs = this.createdDirs.slice().reverse()
 			if (updatedDocument.isDirty) {
 				await updatedDocument.save()
 			}
 
-			if (owner && owner !== this.previewOwner) return
 			await this.closeAllDiffViews()
 			// The file was newly created for this edit; close its transiently
 			// opened tab before deleting it from disk.
 			await this.closeFileTab(absolutePath)
-			if (owner && owner !== this.previewOwner) return
 			await fs.unlink(absolutePath)
 
 			// Remove only the directories we created, in reverse order.
-			for (const dir of createdDirs) {
-				await fs.rmdir(dir)
+			for (let i = this.createdDirs.length - 1; i >= 0; i--) {
+				await fs.rmdir(this.createdDirs[i])
 			}
 		} else {
 			// Revert document.
@@ -564,9 +557,7 @@ export class DiffViewProvider {
 			// this won't show in local history unless of course the user made
 			// changes and saved during the edit.
 			await vscode.workspace.applyEdit(edit)
-			if (owner && owner !== this.previewOwner) return
 			await updatedDocument.save()
-			if (owner && owner !== this.previewOwner) return
 
 			await this.closeAllDiffViews()
 
@@ -587,11 +578,10 @@ export class DiffViewProvider {
 
 		// Restore any preview tabs the diff evicted, reconstructing the user's
 		// prior not-yet-edited tab state.
-		if (owner && owner !== this.previewOwner) return
 		await this.restorePreviewTabs()
 
 		// Edit is done.
-		await this.reset(owner)
+		await this.reset()
 	}
 
 	private async closeAllDiffViews(): Promise<void> {
@@ -1110,9 +1100,7 @@ export class DiffViewProvider {
 		return result
 	}
 
-	async reset(owner?: symbol): Promise<void> {
-		// A superseded approval can settle after a later edit has taken over.
-		if (owner && owner !== this.previewOwner) return
+	async reset(): Promise<void> {
 		// Dispose touch listeners and cancel any pending deferred scroll BEFORE any
 		// async editor manipulation. closeAllDiffViews() awaits tab-close operations,
 		// so leaving listeners/timers live across that await could let a stale handler
@@ -1122,13 +1110,9 @@ export class DiffViewProvider {
 		this.cancelDeferredScroll()
 
 		await this.closeAllDiffViews()
-		if (owner && owner !== this.previewOwner) return
-		this.previewOwner = undefined
 		this.editType = undefined
 		this.isEditing = false
 		this.originalContent = undefined
-		this.userEdits = undefined
-		this.newProblemsMessage = undefined
 		this.createdDirs = []
 		this.documentWasOpen = false
 		this.documentWasPinned = false

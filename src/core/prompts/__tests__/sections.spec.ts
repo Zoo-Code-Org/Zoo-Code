@@ -1,3 +1,4 @@
+import * as vscode from "vscode"
 import { addCustomInstructions } from "../sections/custom-instructions"
 import { getCapabilitiesSection } from "../sections/capabilities"
 import { getRulesSection, getCommandChainOperator } from "../sections/rules"
@@ -261,23 +262,19 @@ describe("getRulesSection", () => {
 		newTaskRequireTodos: false,
 	}
 
-	it.each([false, true])("names every workspace root with command access set to %s", (commandsAvailable) => {
-		const policy = policyFor(commandsAvailable ? ["read", "edit", "command"] : ["read", "edit"])
-		const result = getRulesSection(cwd, settings, policy, [cwd, "/other/project"])
-		expect(result).toContain("/other/project")
-		expect(result).toContain("absolute path")
-		expect(result.includes("respect working directory specified by the response to execute_command")).toBe(
-			commandsAvailable,
-		)
-		expect(result).not.toContain("All file paths must be relative to this directory")
-	})
-
-	it("identifies the open workspace even when the task base is outside it", () => {
-		const result = getRulesSection(cwd, settings, policyFor(["read"]), ["/other/project"])
-		expect(result).toContain("Workspace roots: /other/project")
-		expect(result).toContain("absolute path within another listed root")
-		const sameRoot = getRulesSection(cwd, settings, policyFor(["read"]), [cwd + "/"])
-		expect(sameRoot).toContain("All file paths must be relative to this directory")
+	it.each([true, false])("directs tools to the other root with command access %s", (commands) => {
+		const folders = vi.spyOn(vscode.workspace, "workspaceFolders", "get").mockReturnValue([
+			{ uri: vscode.Uri.file(cwd), name: "base", index: 0 },
+			{ uri: vscode.Uri.file("/other"), name: "other", index: 1 },
+		])
+		try {
+			const rules = getRulesSection(cwd, settings, policyFor(commands ? ["read", "command"] : ["read"]))
+			expect(rules).toContain("use absolute paths subject to tool permissions")
+			expect(rules).not.toContain("All file paths must be relative")
+			expect(rules.includes("commands may change directories")).toBe(commands)
+		} finally {
+			folders.mockRestore()
+		}
 	})
 
 	it("includes standard rules", () => {

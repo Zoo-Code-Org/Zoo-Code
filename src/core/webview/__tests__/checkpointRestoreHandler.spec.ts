@@ -40,7 +40,7 @@ vi.mock("../../../i18n", () => ({
 	),
 }))
 
-function createFixture() {
+function createTaskDouble() {
 	const taskDouble = {
 		taskId: "test-task-123",
 		abort: false,
@@ -61,9 +61,15 @@ function createFixture() {
 		handleWebviewAskResponse: vi.fn<Task["handleWebviewAskResponse"]>(),
 		emit: vi.fn<Task["emit"]>(),
 	}
+	return taskDouble
+}
+
+function createFixture() {
+	const taskDouble = createTaskDouble()
+	const replacement = createTaskDouble()
 	// Supplies restore, abort, history, and pending-edit application APIs without a running request loop.
 	const task = taskDouble as unknown as Task
-	constructTask.mockReturnValue(task)
+	constructTask.mockReturnValue(replacement)
 	const historyItem: HistoryItem = {
 		id: task.taskId,
 		number: 1,
@@ -117,7 +123,7 @@ function createFixture() {
 		operation: "delete",
 	}
 	const failure = new Error("Disk full")
-	return { task, taskDouble, provider, providerDouble, historyItem, store, config, failure }
+	return { task, taskDouble, replacement, provider, providerDouble, historyItem, store, config, failure }
 }
 
 describe("checkpointRestoreHandler", () => {
@@ -261,8 +267,10 @@ describe("checkpointRestoreHandler", () => {
 		await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toThrow("Missing commit")
 		expect(fixture.providerDouble.getTaskWithId).toHaveBeenCalledExactlyOnceWith(fixture.task.taskId)
 		expect(Task).toHaveBeenCalledOnce()
+		expect(fixture.taskDouble.abort).toBe(true)
+		expect(fixture.replacement.abort).toBe(false)
 		expect(fixture.providerDouble.taskScheduler.schedule).toHaveBeenCalledExactlyOnceWith(
-			fixture.task,
+			fixture.replacement,
 			expect.any(Function),
 		)
 		expect(console.error).not.toHaveBeenCalledWith(
@@ -384,12 +392,12 @@ describe("checkpointRestoreHandler", () => {
 		})
 		await vi.advanceTimersByTimeAsync(100)
 		expect(Task).toHaveBeenCalledOnce()
-		expect(fixture.providerDouble.performPreparationTasks).toHaveBeenCalledWith(fixture.task)
-		expect(fixture.taskDouble.overwriteClineMessages).not.toHaveBeenCalled()
-		expect(fixture.taskDouble.overwriteApiConversationHistory).not.toHaveBeenCalled()
-		expect(fixture.taskDouble.handleWebviewAskResponse).not.toHaveBeenCalled()
-		expect(fixture.task.clineMessages).toEqual(messages)
-		expect(fixture.task.apiConversationHistory).toEqual(history)
+		expect(fixture.providerDouble.performPreparationTasks).toHaveBeenCalledWith(fixture.replacement)
+		expect(fixture.replacement.overwriteClineMessages).not.toHaveBeenCalled()
+		expect(fixture.replacement.overwriteApiConversationHistory).not.toHaveBeenCalled()
+		expect(fixture.replacement.handleWebviewAskResponse).not.toHaveBeenCalled()
+		expect(fixture.replacement.clineMessages).toEqual(messages)
+		expect(fixture.replacement.apiConversationHistory).toEqual(history)
 		expect(saveTaskMessages).not.toHaveBeenCalled()
 	})
 
@@ -404,9 +412,15 @@ describe("checkpointRestoreHandler", () => {
 			startTask: false,
 		})
 		await vi.advanceTimersByTimeAsync(100)
-		expect(fixture.taskDouble.overwriteClineMessages).toHaveBeenCalledWith(fixture.task.clineMessages.slice(0, 1))
-		expect(fixture.taskDouble.overwriteApiConversationHistory).toHaveBeenCalledWith([])
-		expect(fixture.taskDouble.handleWebviewAskResponse).toHaveBeenCalledWith("messageResponse", "Accepted edit", [])
+		expect(fixture.replacement.overwriteClineMessages).toHaveBeenCalledWith(
+			fixture.replacement.clineMessages.slice(0, 1),
+		)
+		expect(fixture.replacement.overwriteApiConversationHistory).toHaveBeenCalledWith([])
+		expect(fixture.replacement.handleWebviewAskResponse).toHaveBeenCalledWith(
+			"messageResponse",
+			"Accepted edit",
+			[],
+		)
 		expect(fixture.store.get(`task-${fixture.task.taskId}`)).toBeUndefined()
 	})
 })

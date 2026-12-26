@@ -171,6 +171,7 @@ vi.mock("vscode", () => ({
 	ExtensionContext: vi.fn(),
 	OutputChannel: vi.fn(),
 	WebviewView: vi.fn(),
+	RelativePattern: class RelativePattern {},
 	Disposable: { from: (...subscriptions: vscode.Disposable[]) => makeCompositeDisposable(...subscriptions) },
 	EventEmitter: vi.fn().mockImplementation(function () {
 		return {
@@ -197,18 +198,24 @@ vi.mock("vscode", () => ({
 		showInformationMessage: vi.fn(),
 		showWarningMessage: vi.fn().mockResolvedValue(undefined),
 		showErrorMessage: vi.fn(),
+		createTextEditorDecorationType: vi.fn(() => ({ dispose: vi.fn() })),
 		showSaveDialog: vi.fn(),
 		showOpenDialog: vi.fn(),
 		activeTextEditor: undefined,
 		onDidChangeActiveTextEditor: vi.fn(() => ({ dispose: vi.fn() })),
 	},
 	workspace: {
+		createFileSystemWatcher: vi.fn(() => ({
+			onDidCreate: vi.fn(),
+			onDidChange: vi.fn(),
+			onDidDelete: vi.fn(),
+			dispose: vi.fn(),
+		})),
 		getConfiguration: vi.fn().mockReturnValue({
 			get: vi.fn().mockReturnValue([]),
 			update: vi.fn(),
 		}),
 		getWorkspaceFolder: vi.fn(),
-		onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
 		onDidChangeConfiguration: vi.fn().mockImplementation(() => {
 			return {
 				dispose: vi.fn(),
@@ -317,12 +324,6 @@ vi.mock("../../../integrations/misc/extract-text", () => ({
 	}),
 }))
 
-vi.mock("../../../api/providers/fetchers/modelCache", () => ({
-	getModels: vi.fn().mockResolvedValue({}),
-	flushModels: vi.fn(),
-	getModelsFromCache: vi.fn().mockReturnValue(undefined),
-}))
-
 vi.mock("../../../api/providers/fetchers/lmstudio", () => ({
 	hasLoadedFullDetails: vi.fn().mockReturnValue(false),
 	forceFullModelDetailsLoad: vi.fn().mockResolvedValue(undefined),
@@ -400,7 +401,8 @@ vi.mock("../../../integrations/misc/extract-text", () => ({
 	}),
 }))
 
-vi.mock("../../../api/providers/fetchers/modelCache", () => ({
+vi.mock("../../../api/providers/fetchers/modelCache", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../../api/providers/fetchers/modelCache")>()),
 	getModels: vi.fn().mockResolvedValue({}),
 	flushModels: vi.fn(),
 	getModelsFromCache: vi.fn().mockReturnValue(undefined),
@@ -1230,38 +1232,156 @@ describe("ClineProvider", () => {
 		})
 	})
 
-	test("loads full model details when preparing an LM Studio task", async () => {
-		// buildApiHandler is a module-level mock shared across describes; pin its return value
-		// so this test always passes a handler double to forceFullModelDetailsLoad.
-		const { buildApiHandler } = await import("../../../api")
-		vi.mocked(buildApiHandler).mockReturnValue({
-			getModel: vi.fn().mockReturnValue({ id: "claude-3-sonnet" }),
-		} as unknown as ReturnType<typeof buildApiHandler>)
+	test.each([undefined, "http://localhost:1234"])(
+		"loads full model details when preparing an LM Studio task at %s",
+		async (lmStudioBaseUrl) => {
+			// buildApiHandler is a module-level mock shared across describes; pin its return value
+			// so this test always passes a handler double to forceFullModelDetailsLoad.
+			const { buildApiHandler } = await import("../../../api")
+			vi.mocked(buildApiHandler).mockReturnValue({
+				getModel: vi.fn().mockReturnValue({ id: "claude-3-sonnet" }),
+			} as unknown as ReturnType<typeof buildApiHandler>)
 
-		await provider.performPreparationTasks({
-			apiConfiguration: {
-				apiProvider: providerIdentifiers.lmstudio,
-				lmStudioBaseUrl: "http://localhost:1234",
-				lmStudioModelId: "test-model",
-			},
-		} as Task)
+			await provider.performPreparationTasks({
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.lmstudio,
+					lmStudioBaseUrl,
+					lmStudioModelId: "test-model",
+				},
+			} as Task)
 
-		expect(forceFullModelDetailsLoad).toHaveBeenCalledWith("http://localhost:1234", "test-model", expect.anything())
+			expect(forceFullModelDetailsLoad).toHaveBeenCalledWith(
+				lmStudioBaseUrl,
+				"test-model",
+				expect.anything(),
+				expect.any(AbortSignal),
+			)
+		},
+	)
+
+	test.each([false, true])("cancels LM Studio preparation through cancelTask (history=%s)", async (history) => {
+		const { Task: RealTask } = await vi.importActual<typeof import("../../task/Task")>("../../task/Task")
+		const fetcher = await vi.importActual<typeof import("../../../api/providers/fetchers/lmstudio")>(
+			"../../../api/providers/fetchers/lmstudio",
+		)
+		const baseUrl = "http://cancel-startup:1234"
+		const modelId = "smollm2"
+		const apiConfiguration = {
+			apiProvider: providerIdentifiers.lmstudio,
+			lmStudioBaseUrl: baseUrl,
+			lmStudioModelId: modelId,
+		}
+		const state = await provider.getState()
+		vi.spyOn(provider, "getState").mockResolvedValue({ ...state, apiConfiguration })
+		const historyItem = {
+			id: "saved-lm-studio-task",
+			number: 1,
+			ts: 1,
+			task: "cancel during model load",
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+		}
+		const historyLookup = vi.spyOn(provider, "getTaskWithId")
+		if (history) {
+			historyLookup.mockResolvedValue({
+				historyItem,
+				taskDirPath: "/test/task",
+				apiConversationHistoryFilePath: "/test/task/api.json",
+				uiMessagesFilePath: "/test/task/ui.json",
+				apiConversationHistory: [],
+			})
+		} else {
+			historyLookup.mockRejectedValue(new Error("Task not found"))
+		}
+		function createRealTask(options: TaskOptions) {
+			return new RealTask(options)
+		}
+		vi.mocked(Task).mockImplementationOnce(createRealTask)
+		if (history) vi.mocked(Task).mockImplementationOnce(createRealTask)
+		vi.mocked(hasLoadedFullDetails).mockImplementationOnce(fetcher.hasLoadedFullDetails)
+		vi.mocked(forceFullModelDetailsLoad).mockImplementation(fetcher.forceFullModelDetailsLoad)
+		vi.mocked(axios.get).mockResolvedValueOnce({
+			data: { models: [{ type: "llm", key: modelId, loaded_instances: [] }] },
+		})
+		vi.mocked(axios.post).mockImplementationOnce((_url, _body, options) => {
+			return new Promise((_, reject) => {
+				options?.signal?.addEventListener?.("abort", () => {
+					reject(new DOMException("Load cancelled", "AbortError"))
+				})
+			})
+		})
+		const run = vi.spyOn(RealTask.prototype, "run").mockResolvedValue(undefined)
+		try {
+			const creating = history
+				? provider.createTaskWithHistoryItem(historyItem)
+				: provider.createTask(historyItem.task)
+			await Promise.race([
+				vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce()),
+				creating.then(() => {
+					throw new Error("Task creation finished before cancellation")
+				}),
+			])
+			const signal = vi.mocked(axios.post).mock.calls[0][2]?.signal
+			expect(signal?.aborted).toBe(false)
+			// Ignore unrelated profile setup notifications before the cancellation.
+			vi.mocked(vscode.window.showErrorMessage).mockClear()
+			await provider.cancelTask()
+			const task = await creating
+
+			expect(signal?.aborted).toBe(true)
+			expect(task.abort).toBe(true)
+			expect(run.mock.contexts).not.toContain(task)
+			expect(forceFullModelDetailsLoad).toHaveBeenCalledOnce()
+			expect(axios.post).toHaveBeenCalledOnce()
+			expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+		} finally {
+			vi.mocked(forceFullModelDetailsLoad).mockReset().mockResolvedValue(undefined)
+			run.mockRestore()
+		}
 	})
 
-	test("does not reload full model details when the LM Studio model is already loaded", async () => {
-		vi.mocked(hasLoadedFullDetails).mockReturnValue(true)
-
-		await provider.performPreparationTasks({
-			apiConfiguration: {
-				apiProvider: providerIdentifiers.lmstudio,
-				lmStudioBaseUrl: "http://localhost:1234",
-				lmStudioModelId: "test-model",
-			},
-		} as Task)
-
-		expect(forceFullModelDetailsLoad).not.toHaveBeenCalled()
+	test.each([false, true])("releases only its own preparation controller (replaced=%s)", async (replaced) => {
+		// Preparation uses only the configuration and metadata controller of this task double.
+		const task = {
+			apiConfiguration: { apiProvider: providerIdentifiers.lmstudio, lmStudioModelId: "test-model" },
+			metadataFetchAbortController: undefined,
+		} as unknown as Task
+		let ownedSignal: AbortSignal | undefined
+		let signalAtEntry: AbortSignal | undefined
+		let abortedAtEntry: boolean | undefined
+		const replacement = new AbortController()
+		vi.mocked(forceFullModelDetailsLoad).mockImplementationOnce(async (_url, _model, _handler, signal) => {
+			ownedSignal = signal
+			signalAtEntry = task.metadataFetchAbortController?.signal
+			abortedAtEntry = signal?.aborted
+			if (replaced) task.metadataFetchAbortController = replacement
+		})
+		await provider.performPreparationTasks(task)
+		expect(ownedSignal).toBe(signalAtEntry)
+		expect(abortedAtEntry).toBe(false)
+		expect(ownedSignal?.aborted).toBe(true)
+		expect(task.metadataFetchAbortController).toBe(replaced ? replacement : undefined)
+		expect(replacement.signal.aborted).toBe(false)
 	})
+
+	test.each([undefined, "http://localhost:1234"])(
+		"does not reload full model details already loaded at %s",
+		async (lmStudioBaseUrl) => {
+			vi.mocked(hasLoadedFullDetails).mockReturnValue(true)
+
+			await provider.performPreparationTasks({
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.lmstudio,
+					lmStudioBaseUrl,
+					lmStudioModelId: "test-model",
+				},
+			} as Task)
+
+			expect(hasLoadedFullDetails).toHaveBeenCalledWith("test-model", lmStudioBaseUrl)
+			expect(forceFullModelDetailsLoad).not.toHaveBeenCalled()
+		},
+	)
 
 	test("resolveWebviewView hydrates the saved terminalProfile into the process-wide Terminal state", async () => {
 		const setTerminalProfileSpy = vi.spyOn(Terminal, "setTerminalProfile").mockImplementation(() => {})

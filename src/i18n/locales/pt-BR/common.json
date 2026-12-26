@@ -15,8 +15,6 @@
 		"requesty_deep_link_detail": "Isso substituirá o provedor ativo. Solicitações subsequentes podem enviar o conteúdo da sua conversa e do workspace para:\n{{url}}\n\nContinue apenas se você solicitou essas credenciais e confia neste destino."
 	},
 	"errors": {
-		"rooignore_unavailable": "O Zoo Code não conseguiu ler .rooignore em “{{root}}”. O acesso aos arquivos permanece bloqueado até que as regras possam ser carregadas.",
-		"rooignore_stale": "O Zoo Code não conseguiu recarregar .rooignore em “{{root}}”. As últimas regras carregadas com sucesso continuam em vigor.",
 		"invalid_data_uri": "Formato de URI de dados inválido",
 		"error_copying_image": "Erro ao copiar imagem: {{errorMessage}}",
 		"error_saving_image": "Erro ao salvar imagem: {{errorMessage}}",

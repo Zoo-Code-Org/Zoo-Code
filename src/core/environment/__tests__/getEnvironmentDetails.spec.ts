@@ -3,7 +3,6 @@
 import pWaitFor from "p-wait-for"
 import delay from "delay"
 import type { Mock } from "vitest"
-import * as vscode from "vscode"
 
 import { getEnvironmentDetails } from "../getEnvironmentDetails"
 import { getFullModeDetails } from "../getFullModeDetails"
@@ -12,7 +11,8 @@ import { getApiMetrics } from "../../../shared/getApiMetrics"
 import { listFiles } from "../../../services/glob/list-files"
 import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../../integrations/terminal/Terminal"
-import os from "node:os"
+import path from "path"
+import os from "os"
 import { FileContextTracker } from "../../context-tracking/FileContextTracker"
 import { ApiHandler } from "../../../api/index"
 import { ClineProvider } from "../../webview/ClineProvider"
@@ -21,8 +21,9 @@ import { formatResponse } from "../../prompts/responses"
 import { getGitStatus } from "../../../utils/git"
 import { Task } from "../../task/Task"
 
+const workspace = vi.hoisted(() => ({ workspaceFolders: undefined as { uri: { fsPath: string } }[] | undefined }))
 vi.mock("vscode", () => ({
-	workspace: { workspaceFolders: [] },
+	workspace,
 	window: {
 		tabGroups: { all: [], onDidChangeTabs: vi.fn() },
 		visibleTextEditors: [],
@@ -49,7 +50,6 @@ vi.mock("../../../shared/getApiMetrics")
 vi.mock("../../../services/glob/list-files")
 vi.mock("../../../integrations/terminal/TerminalRegistry")
 vi.mock("../../../integrations/terminal/Terminal")
-
 vi.mock("../../../utils/git")
 vi.mock("../../prompts/responses")
 vi.mock("../../tools/validateToolUse")
@@ -72,7 +72,7 @@ describe("getEnvironmentDetails", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: [] })
+		workspace.workspaceFolders = []
 
 		mockState = {
 			terminalOutputLineLimit: 100,
@@ -189,27 +189,23 @@ describe("getEnvironmentDetails", () => {
 	it.each([undefined, [{ uri: { fsPath: mockCwd } }], [{ uri: { fsPath: mockCwd + "/./" } }]])(
 		"omits the workspace list for %j",
 		async (folders) => {
-			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: folders })
+			workspace.workspaceFolders = folders
 
 			expect(await getEnvironmentDetails(mockCline as Task, true)).not.toContain("# Open Workspace Folders")
 		},
 	)
 
 	it("reports a single different workspace root", async () => {
-		const root = process.platform === "win32" ? "/other" : "/other\\archive"
-		Object.defineProperty(vscode.workspace, "workspaceFolders", {
-			configurable: true,
-			value: [{ uri: { fsPath: root } }],
-		})
-		expect(await getEnvironmentDetails(mockCline as Task, false)).toContain("# Open Workspace Folders\n" + root)
+		const root = process.platform === "win32" ? "D:\\other" : mockCwd + "\\"
+		workspace.workspaceFolders = [{ uri: { fsPath: root } }]
+		expect(await getEnvironmentDetails(mockCline as Task, false)).toContain(
+			"# Open Workspace Folders\n" + (process.platform === "win32" ? "D:/other" : root),
+		)
 	})
 
 	it("reports nested and independent roots without scanning their trees", async () => {
 		const roots = [mockCwd, `${mockCwd}/projectA`, "/test/third"]
-		Object.defineProperty(vscode.workspace, "workspaceFolders", {
-			configurable: true,
-			value: roots.map((fsPath) => ({ uri: { fsPath } })),
-		})
+		workspace.workspaceFolders = roots.map((fsPath) => ({ uri: { fsPath } }))
 		const details = await getEnvironmentDetails(mockCline as Task, true)
 		expect(details).toContain(`# Open Workspace Folders\n${roots.join("\n")}`)
 		expect(listFiles).toHaveBeenCalledExactlyOnceWith(mockCwd, true, 50)
@@ -226,7 +222,10 @@ describe("getEnvironmentDetails", () => {
 	})
 
 	it("should handle desktop directory specially", async () => {
-		const result = await getEnvironmentDetails({ ...mockCline, cwd: os.homedir() + "/Desktop" } as Task, true)
+		const result = await getEnvironmentDetails(
+			{ ...mockCline, cwd: path.join(os.homedir(), "Desktop") } as Task,
+			true,
+		)
 		expect(result).toContain("Desktop files not shown automatically")
 		expect(listFiles).not.toHaveBeenCalled()
 	})

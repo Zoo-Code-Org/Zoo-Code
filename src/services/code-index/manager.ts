@@ -20,7 +20,6 @@ export class CodeIndexManager {
 	// Specialized class instances
 	private _configManager: CodeIndexConfigManager | undefined
 	private readonly _stateManager: CodeIndexStateManager
-	private _indexIgnoreController?: RooIgnoreController
 	private _serviceFactory: CodeIndexServiceFactory | undefined
 	private _orchestrator: CodeIndexOrchestrator | undefined
 	private _searchService: CodeIndexSearchService | undefined
@@ -307,8 +306,6 @@ export class CodeIndexManager {
 			this._sembleProvider.dispose()
 			this._sembleProvider = undefined
 		}
-		this._indexIgnoreController?.dispose()
-		this._indexIgnoreController = undefined
 		this._stateManager.dispose()
 	}
 
@@ -366,8 +363,6 @@ export class CodeIndexManager {
 			this._sembleProvider.dispose()
 			this._sembleProvider = undefined
 		}
-		this._indexIgnoreController?.dispose()
-		this._indexIgnoreController = undefined
 		// Clear existing services to ensure clean state
 		this._orchestrator = undefined
 		this._searchService = undefined
@@ -412,9 +407,7 @@ export class CodeIndexManager {
 
 		// Create RooIgnoreController instance
 		const rooIgnoreController = new RooIgnoreController(workspacePath)
-		this._indexIgnoreController = rooIgnoreController
 		await rooIgnoreController.initialize()
-		if (this._indexIgnoreController !== rooIgnoreController) return
 
 		// (Re)Create shared service instances
 		const { embedder, vectorStore, scanner, fileWatcher } = this._serviceFactory.createServices(

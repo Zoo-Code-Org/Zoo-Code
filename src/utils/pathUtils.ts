@@ -1,157 +1,27 @@
 import * as vscode from "vscode"
 import * as path from "path"
-import fs from "fs"
-import { getErrorCode } from "./errorCode"
+import * as fs from "fs"
 
 /**
  * Checks if a file path is outside all workspace folders
  * @param filePath The file path to check
- * @param operation For removal, also check the directory containing the named entry.
  * @returns true if the path is outside all workspace folders, false otherwise
  */
-export function isPathOutsideWorkspace(filePath: string, operation?: "remove-entry"): boolean {
-	const absolutePath = resolveForContainment(filePath)
-	const roots = workspaceRootsForContainment().filter(isProjectRoot)
-	// Tools reopen the supplied path. A directory spelling that differs in case
-	// from every configured root must still go through outside approval.
-	if (!roots.some((root) => isPathInRoot(root, absolutePath))) return true
-
-	// A workspace link can point outside every open folder.
-	const target = tryResolveWorkspaceTarget(absolutePath)
-	if (target === undefined) return true
-	// The final target and the directory containing an entry can belong to
-	// different roots. Unlink acts on the directory entry.
-	const inside = (candidate: string) =>
-		roots.some((root) => {
-			const resolved = tryResolveWorkspaceTarget(root)
-			return resolved !== undefined && isProjectRoot(resolved) && isResolvedPathInRoot(resolved, candidate)
-		})
-	if (!inside(target)) return true
-	if (operation !== "remove-entry") return false
-	const parent = tryResolveWorkspaceTarget(path.dirname(absolutePath))
-	return parent === undefined || !inside(parent)
-}
-
-/** Check the original workspace name boundary for ApplyPatch moves. */
-export function isPathInsideExactWorkspace(filePath: string): boolean {
-	const absolutePath = path.resolve(filePath)
-	return (vscode.workspace.workspaceFolders ?? []).some(
-		({ uri }) => absolutePath === uri.fsPath || absolutePath.startsWith(uri.fsPath + path.sep),
-	)
-}
-
-/** Match the supplied root prefix before following any links below it. */
-export function containsNamedPath(root: string, lexical: string, directory: string | undefined): boolean {
-	if (isResolvedPathInRoot(root, lexical)) return true
-	if (process.platform !== "win32" || !isResolvedPathInRoot(root.toLowerCase(), lexical.toLowerCase())) {
-		return false
-	}
-
-	// Casing selects a candidate only. Resolve the spelling of the root prefix, not
-	// the full path: a link below it still needs the named root's access rules.
-	const prefix = lexical.slice(0, path.resolve(root).length)
-	const resolvedPrefix = tryResolveWorkspaceTarget(prefix)
-	return (
-		directory === undefined ||
-		resolvedPrefix === undefined ||
-		(isResolvedPathInRoot(directory, resolvedPrefix) && isResolvedPathInRoot(resolvedPrefix, directory))
-	)
-}
-
-/** Determine whether an outside path can use a file grant. */
-export function canUseExternalFileGrant(filePath: string): boolean {
-	const absolutePath = resolveForContainment(filePath)
-	const namedRoots = workspaceRootsForContainment().filter((root) => isNamedPathInRoot(root, absolutePath))
-	for (const root of namedRoots) {
-		if (isProjectRoot(root) && containsNamedPath(root, absolutePath, tryResolveWorkspaceTarget(root))) return false
-	}
-	if (namedRoots.length === 0) return true
-
-	// Case-only candidates and whole-volume folders still need a direct path.
-	const target = tryResolveWorkspaceTarget(absolutePath)
-	if (target === undefined) return false
-
-	const resolved = resolveForContainment(target)
-	return (
-		resolved === absolutePath ||
-		(process.platform === "win32" &&
-			resolved.toLowerCase() === absolutePath.toLowerCase() &&
-			isLinkFreePath(absolutePath))
-	)
-}
-
-function isLinkFreePath(filePath: string): boolean {
-	// A junction can redirect to a case-sensitive sibling. Check the named
-	// components without following links before accepting a case-only match.
-	try {
-		for (let current = filePath; current !== path.dirname(current); current = path.dirname(current)) {
-			if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) return false
-		}
+export function isPathOutsideWorkspace(filePath: string): boolean {
+	// If there are no workspace folders, consider everything outside workspace for safety
+	if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0) {
 		return true
-	} catch {
-		return false
 	}
-}
 
-function workspaceRootsForContainment(): string[] {
-	return (vscode.workspace.workspaceFolders ?? []).map((folder) => resolveForContainment(folder.uri.fsPath))
-}
+	// Normalize and resolve the path to handle .. and . components correctly
+	const absolutePath = path.resolve(filePath)
 
-// Opening a whole volume does not grant blanket read or write approval.
-function isProjectRoot(root: string): boolean {
-	return root !== path.parse(root).root
-}
-
-function isNamedPathInRoot(root: string, target: string): boolean {
-	// On Windows case only selects candidates. The native filesystem resolves their actual spelling.
-	return process.platform === "win32"
-		? isPathInRoot(root.toLowerCase(), target.toLowerCase())
-		: isPathInRoot(root, target)
-}
-
-function resolveForContainment(filePath: string): string {
-	const resolved = path.resolve(filePath)
-	// VS Code file URIs can lowercase a drive letter. Directory case can still be significant.
-	return process.platform === "win32" ? resolved.replace(/^[A-Z]:/, (drive) => drive.toLowerCase()) : resolved
-}
-
-function isPathInRoot(root: string, target: string): boolean {
-	return target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
-}
-
-/** Test containment after native resolution, preserving directory case. */
-export function isResolvedPathInRoot(root: string, target: string): boolean {
-	return isPathInRoot(resolveForContainment(root), resolveForContainment(target))
-}
-
-/** Resolve existing symlinks, including the ancestors of a file that has not been created yet. */
-export function resolveWorkspaceTarget(filePath: string): string {
-	let ancestor = filePath
-	for (;;) {
-		try {
-			// Use the same filesystem spelling as fs.promises.realpath, including Windows junctions.
-			return path.resolve(fs.realpathSync.native(ancestor), path.relative(ancestor, filePath))
-		} catch (error) {
-			if (getErrorCode(error) !== "ENOENT") throw error
-			try {
-				if (fs.lstatSync(ancestor).isSymbolicLink()) throw new Error("Workspace path has a dangling link")
-			} catch (statError) {
-				if (getErrorCode(statError) !== "ENOENT") throw statError
-			}
-			const parent = path.dirname(ancestor)
-			if (parent === ancestor) throw error
-			ancestor = parent
-		}
-	}
-}
-
-/** Return undefined when this path cannot be resolved safely. */
-export function tryResolveWorkspaceTarget(filePath: string): string | undefined {
-	try {
-		return resolveWorkspaceTarget(filePath)
-	} catch {
-		return undefined
-	}
+	// Check if the path is within any workspace folder
+	return !vscode.workspace.workspaceFolders.some((folder) => {
+		const folderPath = folder.uri.fsPath
+		// Path is inside a workspace if it equals the workspace path or is a subfolder
+		return absolutePath === folderPath || absolutePath.startsWith(folderPath + path.sep)
+	})
 }
 
 /** Checks an already resolved directory against the existing workspace roots. */
