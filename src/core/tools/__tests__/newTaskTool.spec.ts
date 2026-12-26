@@ -33,33 +33,6 @@ vi.mock("../../prompts/responses", () => ({
 	},
 }))
 
-vi.mock("../updateTodoListTool", () => ({
-	parseMarkdownChecklist: vi.fn((md: string) => {
-		// Simple mock implementation
-		const lines = md.split("\n").filter((line) => line.trim())
-		return lines.map((line, index) => {
-			let status = "pending"
-			let content = line
-
-			if (line.includes("[x]") || line.includes("[X]")) {
-				status = "completed"
-				content = line.replace(/^\[x\]\s*/i, "")
-			} else if (line.includes("[-]") || line.includes("[~]")) {
-				status = "in_progress"
-				content = line.replace(/^\[-\]\s*/, "").replace(/^\[~\]\s*/, "")
-			} else {
-				content = line.replace(/^\[\s*\]\s*/, "")
-			}
-
-			return {
-				id: `todo-${index}`,
-				content,
-				status,
-			}
-		})
-	}),
-}))
-
 // Define a minimal type for the resolved value
 type MockClineInstance = { taskId: string }
 
@@ -107,6 +80,7 @@ const mockCline = {
 
 // Import the class to test AFTER mocks are set up
 import { newTaskTool } from "../NewTaskTool"
+import { NativeToolCallParser } from "../../assistant-message/NativeToolCallParser"
 import { getModeBySlug } from "../../../shared/modes"
 import * as vscode from "vscode"
 
@@ -397,62 +371,60 @@ describe("newTaskTool", () => {
 	})
 
 	describe("VSCode setting: newTaskRequireTodos", () => {
-		it("should NOT require todos when VSCode setting is disabled (default)", async () => {
-			// Ensure VSCode setting is disabled
-			const mockGet = vi.fn().mockReturnValue(false)
-			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-				get: mockGet,
-			} as any)
+		it.each([undefined, null])(
+			"should NOT require todos when VSCode setting is disabled (default) (%j)",
+			async (todos) => {
+				// Ensure VSCode setting is disabled
+				const mockGet = vi.fn().mockReturnValue(false)
+				vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+					get: mockGet,
+				} as any)
 
-			const block: ToolUse<"new_task"> = {
-				type: "tool_use",
-				name: "new_task",
-				params: {
-					mode: "code",
-					message: "Test message",
-					// todos missing - should work when setting is disabled
-				},
-				partial: false,
-			}
+				const block = NativeToolCallParser.parseToolCall({
+					name: "new_task",
+					id: "new-task",
+					arguments: JSON.stringify({ mode: "code", message: "Test message", todos }),
+				})
+				if (!block || block.type !== "tool_use") throw new Error("native JSON arguments did not parse")
 
-			await newTaskTool.handle(mockCline as any, withNativeArgs(block), {
-				askApproval: mockAskApproval,
-				handleError: mockHandleError,
-				pushToolResult: mockPushToolResult,
-				toolCallId: "",
-			})
+				// The task double supplies only the fields and callbacks used by NewTaskTool.
+				await newTaskTool.handle(mockCline as unknown as Parameters<typeof newTaskTool.handle>[0], block, {
+					askApproval: mockAskApproval,
+					handleError: mockHandleError,
+					pushToolResult: mockPushToolResult,
+					toolCallId: "",
+				})
 
-			// Should NOT error when todos is missing and setting is disabled
-			expect(mockSayAndCreateMissingParamError).not.toHaveBeenCalledWith("new_task", "todos")
-			expect(mockCline.consecutiveMistakeCount).toBe(0)
-			expect(mockCline.recordToolError).not.toHaveBeenCalledWith("new_task")
+				// Should NOT error when todos is missing and setting is disabled
+				expect(mockSayAndCreateMissingParamError).not.toHaveBeenCalledWith("new_task", "todos")
+				expect(mockCline.consecutiveMistakeCount).toBe(0)
+				expect(mockCline.recordToolError).not.toHaveBeenCalledWith("new_task")
 
-			// Should create task with empty todos array
-			expect(mockStartSubtask).toHaveBeenCalledWith("Test message", [], "code")
+				// Should create task with empty todos array
+				expect(mockStartSubtask).toHaveBeenCalledWith("Test message", [], "code")
 
-			// Should complete successfully
-			expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("Delegated to child task"))
-		})
+				// Should complete successfully
+				expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("Delegated to child task"))
+			},
+		)
 
-		it("should REQUIRE todos when VSCode setting is enabled", async () => {
+		it.each([undefined, null])("should REQUIRE todos when VSCode setting is enabled (%j)", async (todos) => {
+			mockSayAndCreateMissingParamError.mockResolvedValueOnce("The todos parameter is required.")
 			// Enable VSCode setting
 			const mockGet = vi.fn().mockReturnValue(true)
 			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
 				get: mockGet,
 			} as any)
 
-			const block: ToolUse<"new_task"> = {
-				type: "tool_use",
+			const block = NativeToolCallParser.parseToolCall({
 				name: "new_task",
-				params: {
-					mode: "code",
-					message: "Test message",
-					// todos missing - should error when setting is enabled
-				},
-				partial: false,
-			}
+				id: "new-task",
+				arguments: JSON.stringify({ mode: "code", message: "Test message", todos }),
+			})
+			if (!block || block.type !== "tool_use") throw new Error("native JSON arguments did not parse")
 
-			await newTaskTool.handle(mockCline as any, withNativeArgs(block), {
+			// The task double supplies only the fields and callbacks used by NewTaskTool.
+			await newTaskTool.handle(mockCline as unknown as Parameters<typeof newTaskTool.handle>[0], block, {
 				askApproval: mockAskApproval,
 				handleError: mockHandleError,
 				pushToolResult: mockPushToolResult,
@@ -464,11 +436,9 @@ describe("newTaskTool", () => {
 			expect(mockCline.consecutiveMistakeCount).toBe(1)
 			expect(mockCline.recordToolError).toHaveBeenCalledWith("new_task")
 
-			// Should NOT create task
-			expect(mockStartSubtask).not.toHaveBeenCalled()
-			expect(mockPushToolResult).not.toHaveBeenCalledWith(
-				expect.stringContaining("Successfully created new task"),
-			)
+			expect(mockAskApproval).not.toHaveBeenCalled()
+			expect(mockDelegateParentAndOpenChild).not.toHaveBeenCalled()
+			expect(mockPushToolResult).toHaveBeenCalledWith("The todos parameter is required.")
 		})
 
 		it("should work with todos when VSCode setting is enabled", async () => {
