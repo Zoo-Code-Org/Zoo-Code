@@ -310,6 +310,30 @@ describe("ChatView approval button behavior", () => {
 		)
 	})
 
+	it("blocks a stale approval until the transcript is synchronized", async () => {
+		renderChatView()
+		await act(async () => hydrateState(commandAsk()))
+		const button = await screen.findByText(RUN_BUTTON_LABEL)
+		const receive = (data: object) => {
+			act(() => {
+				window.dispatchEvent(new MessageEvent("message", { data }))
+			})
+		}
+		receive({
+			type: "state",
+			state: { currentTaskId: "next", clineMessagesSeq: 3 },
+			clineMessagesDelta: { taskId: "next", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
+		})
+		expect(button.closest("button")).toBeDisabled()
+		invoke("primaryButtonClick")
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+		receive({
+			type: "clineMessagesSync",
+			state: { currentTaskId: "next", clineMessagesSeq: 4, clineMessages: commandAsk() },
+		})
+		expect(screen.getByText(RUN_BUTTON_LABEL).closest("button")).toBeEnabled()
+	})
+
 	it("appends generated context to the current draft before approving from the extension", async () => {
 		renderChatView()
 		await act(async () => hydrateState(commandAsk()))

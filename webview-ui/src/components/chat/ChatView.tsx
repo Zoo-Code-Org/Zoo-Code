@@ -106,6 +106,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const {
 		clineMessages: messages,
+		clineMessagesSyncNeeded = false,
 		currentTaskId,
 		currentTaskItem,
 		currentTaskTodos,
@@ -198,7 +199,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		startWait: startManualCondenseWait,
 		finishWait: finishManualCondenseWait,
 	} = useManualCondenseWait(currentTaskId)
-	const sendingDisabled = baseSendingDisabled || manualCondenseTaskId !== undefined
+	const sendingDisabled = clineMessagesSyncNeeded || baseSendingDisabled || manualCondenseTaskId !== undefined
 	const [selectedImages, setSelectedImages] = useState<string[]>([])
 
 	// We need to hold on to the ask because useEffect > lastMessage will always
@@ -206,7 +207,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// handleMessage is called, the last message might not be the ask anymore
 	// (it could be a say that followed).
 	const [clineAsk, setClineAsk] = useState<ClineAsk | undefined>(undefined)
-	const [enableButtons, setEnableButtons] = useState<boolean>(false)
+	const [buttonsEnabled, setEnableButtons] = useState<boolean>(false)
+	const enableButtons = buttonsEnabled && !clineMessagesSyncNeeded
 	// Translation keys rather than labels, so an open prompt follows a UI language change.
 	const [primaryButtonKey, setPrimaryButtonKey] = useState<string | undefined>(undefined)
 	const [secondaryButtonKey, setSecondaryButtonKey] = useState<string | undefined>(undefined)
@@ -698,6 +700,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	 */
 	const handleSendMessage = useEventCallback(
 		(text: string, images: string[], segmentsOverride?: MentionSegment[]) => {
+			if (clineMessagesSyncNeeded) return
 			text = text.trim()
 			const segments = segmentsOverride ? trimSegments(segmentsOverride) : segmentsFor(text)
 
@@ -868,6 +871,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// after which buttons are shown and we then send an askResponse to the
 	// extension.
 	const handlePrimaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
+		if (clineMessagesSyncNeeded) return
 		// Mark that user has responded
 		userRespondedRef.current = true
 
@@ -921,6 +925,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	})
 
 	const handleSecondaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
+		if (clineMessagesSyncNeeded) return
 		// Mark that user has responded
 		userRespondedRef.current = true
 
@@ -1488,6 +1493,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const handleSuggestionClickInRow = useCallback(
 		(suggestion: SuggestionItem, event?: React.MouseEvent) => {
+			if (clineMessagesSyncNeeded) return
 			// The model may emit suggestions with missing or blank answers (issue #1226).
 			// Ignore them instead of pushing an undefined value into the input, which
 			// would crash the text area (inputValue.trim on undefined).
@@ -1540,7 +1546,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				segmentsRef.current = preservedSegments
 			}
 		},
-		[handleSendMessage, setInputValue, switchToMode, alwaysAllowModeSwitch, clineAsk, markFollowUpAsAnswered],
+		[
+			clineMessagesSyncNeeded,
+			handleSendMessage,
+			setInputValue,
+			switchToMode,
+			alwaysAllowModeSwitch,
+			clineAsk,
+			markFollowUpAsAnswered,
+		],
 	)
 
 	const handleBatchFileResponse = useCallback((response: { [key: string]: boolean }) => {

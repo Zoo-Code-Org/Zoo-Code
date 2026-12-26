@@ -3,6 +3,7 @@ import * as path from "path"
 import fs from "fs/promises"
 import EventEmitter from "events"
 import crypto from "crypto"
+import { ClineMessageDelivery } from "./ClineMessageDelivery"
 
 import { Anthropic } from "@anthropic-ai/sdk"
 import delay from "delay"
@@ -433,6 +434,13 @@ export class ClineProvider
 	 * Used by the frontend to reject stale state that arrives out-of-order.
 	 */
 	private clineMessagesSeq = 0
+	private transcriptRendererEpoch = 0
+	private lastDeliveredRecoverySeq = -1
+	private awaitingTranscriptHydration = false
+	private retryTranscriptHydration = false
+	private deferredTranscriptPost = false
+	public supportsClineMessagesDelta = false
+	private readonly clineMessageDelivery = new ClineMessageDelivery()
 
 	public isViewLaunched = false
 	public settingsImportedAt?: number
@@ -1382,6 +1390,7 @@ export class ClineProvider
 		// Assigning HTML only after hydration also keeps webview messages from racing
 		// the settings snapshot applied above.
 		this.setWebviewMessageListener(webviewView)
+		this.beginWebviewTranscriptSession()
 		webviewView.webview.html = html
 		this.webviewDisposables.push(this.webviewFocusTracker.init(this, webviewView))
 
@@ -1754,15 +1763,16 @@ export class ClineProvider
 		return task
 	}
 
-	public async postMessageToWebview(message: ExtensionMessage) {
+	public async postMessageToWebview(message: ExtensionMessage, onDelivered?: () => void) {
 		const startedAt = Date.now()
 		const taskId = this.getCurrentTask()?.taskId
+		const stateSequence = message.state?.clineMessagesSeq
 		this.diagnosticsRecorder.record({
 			boundary: "webview-out",
 			phase: "start",
 			type: message.type,
 			action: message.action,
-			stateSequence: message.type === "state" ? message.state?.clineMessagesSeq : undefined,
+			stateSequence,
 			taskId,
 		})
 		if (this._disposed) {
@@ -1779,13 +1789,14 @@ export class ClineProvider
 
 		try {
 			const delivered = await this.view?.webview.postMessage(omitOriginalContentFromExtensionMessage(message))
+			if (delivered) onDelivered?.()
 			this.diagnosticsRecorder.record({
 				boundary: "webview-out",
 				phase: delivered ? "success" : "failure",
 				type: message.type,
 				action: message.action,
 				elapsedMs: Date.now() - startedAt,
-				stateSequence: message.type === "state" ? message.state?.clineMessagesSeq : undefined,
+				stateSequence,
 				taskId,
 			})
 		} catch {
@@ -2949,11 +2960,123 @@ export class ClineProvider
 		await this.postStateToWebview()
 	}
 
+	public beginWebviewTranscriptSession(supportsDelta = false) {
+		this.supportsClineMessagesDelta ||= supportsDelta
+		this.transcriptRendererEpoch++
+		this.lastDeliveredRecoverySeq = -1
+		this.awaitingTranscriptHydration = true
+		this.retryTranscriptHydration = false
+		this.deferredTranscriptPost = false
+		this.clineMessageDelivery.resetTranscript()
+		return this.transcriptRendererEpoch
+	}
+
+	public async hydrateWebviewTranscript(rendererEpoch = this.transcriptRendererEpoch) {
+		if (this._disposed || rendererEpoch !== this.transcriptRendererEpoch || !this.awaitingTranscriptHydration)
+			return
+		this.retryTranscriptHydration = false
+		try {
+			await this.postStateToWebview()
+		} catch (error) {
+			if (this._disposed || rendererEpoch !== this.transcriptRendererEpoch) return
+			this.log(`Webview hydration failed: ${error}`)
+		} finally {
+			if (!this._disposed && rendererEpoch === this.transcriptRendererEpoch) {
+				this.retryTranscriptHydration = this.awaitingTranscriptHydration
+			}
+		}
+	}
+
 	async postStateToWebview() {
-		const clineMessagesSeq = ++this.clineMessagesSeq
-		const state = await this.getStateToPostToWebview()
-		state.clineMessagesSeq = clineMessagesSeq
-		await this.postMessageToWebview({ type: "state", state })
+		const viewEpoch = this.webviewRecoveryEpoch
+		const rendererEpoch = this.transcriptRendererEpoch
+		while (!this._disposed) {
+			const owner = this.getCurrentTask()
+			const clineMessagesSeq = ++this.clineMessagesSeq
+			const generation = owner?.transcriptGeneration
+			const state = await this.getStateToPostToWebview()
+			if (
+				this._disposed ||
+				viewEpoch !== this.webviewRecoveryEpoch ||
+				rendererEpoch !== this.transcriptRendererEpoch
+			)
+				return
+			if (owner !== this.getCurrentTask()) continue
+			if (state.currentTaskId !== owner?.taskId) return
+			// A history-free post can replace the transcript but cannot finish full-state hydration.
+			if (generation !== owner?.transcriptGeneration) continue
+			state.clineMessagesSeq = clineMessagesSeq
+			const message = this.clineMessageDelivery.prepare(state, true, generation, this.supportsClineMessagesDelta)
+			if (message) {
+				if (this.awaitingTranscriptHydration && message.state?.clineMessages !== undefined) {
+					await this.postMessageToWebview(message, () => {
+						if (
+							!this._disposed &&
+							viewEpoch === this.webviewRecoveryEpoch &&
+							rendererEpoch === this.transcriptRendererEpoch &&
+							owner === this.getCurrentTask() &&
+							generation === owner?.transcriptGeneration
+						) {
+							this.awaitingTranscriptHydration = false
+							this.retryTranscriptHydration = false
+						}
+					})
+					if (
+						!this.awaitingTranscriptHydration &&
+						this.deferredTranscriptPost &&
+						rendererEpoch === this.transcriptRendererEpoch &&
+						viewEpoch === this.webviewRecoveryEpoch
+					) {
+						this.deferredTranscriptPost = false
+						let delivered = false
+						try {
+							await this.postStateToWebviewWithoutTaskHistory(() => {
+								delivered = true
+							})
+						} finally {
+							if (
+								!delivered &&
+								!this._disposed &&
+								rendererEpoch === this.transcriptRendererEpoch &&
+								viewEpoch === this.webviewRecoveryEpoch
+							) {
+								this.clineMessageDelivery.resetTranscript()
+								this.awaitingTranscriptHydration = true
+								this.retryTranscriptHydration = true
+							}
+						}
+					}
+				} else {
+					await this.postMessageToWebview(message)
+				}
+			}
+			return
+		}
+	}
+
+	async postClineMessagesSync() {
+		if (this._disposed || this.awaitingTranscriptHydration || !this.supportsClineMessagesDelta) return
+		// Read the current transcript without awaiting unrelated settings or
+		// history. Only a regular state post can advance settings delivery.
+		const owner = this.getCurrentTask()
+		const state = {
+			clineMessagesSeq: ++this.clineMessagesSeq,
+			clineMessages: owner?.clineMessages ?? [],
+			currentTaskId: owner?.taskId,
+			currentTaskItem: owner ? this.taskHistoryStore.get(owner.taskId) : undefined,
+			currentTaskTodos: owner?.todoList ?? [],
+			messageQueue: owner?.messageQueueService?.messages,
+			mcpToolStatus: owner?.mcpToolStatus?.value ?? null,
+		}
+		const message = this.clineMessageDelivery.prepareRecovery(state, owner?.transcriptGeneration)
+		if (message) {
+			const epoch = this.transcriptRendererEpoch
+			await this.postMessageToWebview(message, () => {
+				if (epoch === this.transcriptRendererEpoch && owner === this.getCurrentTask()) {
+					this.lastDeliveredRecoverySeq = Math.max(this.lastDeliveredRecoverySeq, state.clineMessagesSeq)
+				}
+			})
+		}
 	}
 
 	/**
@@ -2964,12 +3087,44 @@ export class ClineProvider
 	 * - The webview maintains taskHistory in-memory and receives updates via
 	 *   `taskHistoryUpdated` / `taskHistoryItemUpdated`.
 	 */
-	async postStateToWebviewWithoutTaskHistory(): Promise<void> {
+	async postStateToWebviewWithoutTaskHistory(onDelivered?: () => void): Promise<void> {
+		if (this._disposed) return
+		if (this.awaitingTranscriptHydration) {
+			// A pending ask can be appended without changing the task generation.
+			this.deferredTranscriptPost = true
+			return
+		}
+		const rendererEpoch = this.transcriptRendererEpoch
+		const viewEpoch = this.webviewRecoveryEpoch
 		const clineMessagesSeq = ++this.clineMessagesSeq
-		const state = await this.getStateToPostToWebview({ includeTaskHistory: false })
+		const owner = this.getCurrentTask()
+		const generation = owner?.transcriptGeneration
+		// Do not count the placeholder history array as a published history snapshot.
+		const { taskHistory: _omit, ...state } = await this.getStateToPostToWebview({ includeTaskHistory: false })
+		if (
+			this._disposed ||
+			rendererEpoch !== this.transcriptRendererEpoch ||
+			viewEpoch !== this.webviewRecoveryEpoch ||
+			this.awaitingTranscriptHydration ||
+			owner !== this.getCurrentTask() ||
+			state.currentTaskId !== owner?.taskId ||
+			generation !== owner?.transcriptGeneration
+		)
+			return
 		state.clineMessagesSeq = clineMessagesSeq
-		const { taskHistory: _omit, ...rest } = state
-		await this.postMessageToWebview({ type: "state", state: rest })
+		const message = this.clineMessageDelivery.prepare(state, false, generation, this.supportsClineMessagesDelta)
+		if (message) {
+			if (
+				onDelivered &&
+				(message.state?.clineMessages !== undefined ||
+					message.clineMessagesDelta ||
+					(message.type === "state" && this.lastDeliveredRecoverySeq >= clineMessagesSeq))
+			) {
+				await this.postMessageToWebview(message, onDelivered)
+			} else {
+				await this.postMessageToWebview(message)
+			}
+		}
 	}
 
 	/**
@@ -3006,7 +3161,16 @@ export class ClineProvider
 	 *   (cloud auth, org settings, profiles, etc.) without interfering with task message streaming.
 	 */
 	async postStateToWebviewWithoutClineMessages(): Promise<void> {
+		if (this._disposed) return
+		// The launch snapshot may already be in flight. Its follow-up reads
+		// current settings along with any pending transcript edits.
+		if (this.awaitingTranscriptHydration) {
+			this.deferredTranscriptPost = true
+			return
+		}
+		const epoch = this.transcriptRendererEpoch
 		const state = await this.getStateToPostToWebview({ includeTaskHistory: false })
+		if (this._disposed || epoch !== this.transcriptRendererEpoch) return
 		const { clineMessages: _omitMessages, taskHistory: _omitHistory, ...rest } = state
 		await this.postMessageToWebview({ type: "state", state: rest })
 	}
@@ -3257,14 +3421,6 @@ export class ClineProvider
 			autoCondenseContext: autoCondenseContext ?? true,
 			autoCondenseContextPercent: autoCondenseContextPercent ?? 100,
 			uriScheme: vscode.env.uriScheme,
-			currentTaskId: currentTask?.taskId,
-			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
-			clineMessages: currentTask?.clineMessages || [],
-			currentTaskTodos: currentTask?.todoList || [],
-			messageQueue: currentTask?.messageQueueService?.messages,
-			taskHistory: includeTaskHistory
-				? this.taskHistoryStore.getAll().filter((item: HistoryItem) => item.ts && item.task)
-				: [],
 			soundEnabled: soundEnabled ?? false,
 			ttsEnabled: ttsEnabled ?? false,
 			ttsSpeed: ttsSpeed ?? 1.0,
@@ -3408,6 +3564,15 @@ export class ClineProvider
 					return undefined
 				}
 			})(),
+			// Read task data after the auth awaits so a late snapshot cannot replay earlier history.
+			currentTaskId: currentTask?.taskId,
+			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
+			clineMessages: currentTask?.clineMessages || [],
+			currentTaskTodos: currentTask?.todoList || [],
+			messageQueue: currentTask?.messageQueueService?.messages,
+			taskHistory: includeTaskHistory
+				? this.taskHistoryStore.getAll().filter((item: HistoryItem) => item.ts && item.task)
+				: [],
 			...zooCodeState,
 			platform: process.platform,
 			arch: process.arch,
@@ -3902,6 +4067,7 @@ export class ClineProvider
 		this.webviewHealthySince = health.healthySince
 		this.lastReceivedWebviewHeartbeatAt = now
 		this.webviewHeartbeatCount++
+		if (this.retryTranscriptHydration) void this.hydrateWebviewTranscript()
 		// A new heartbeat invalidates the old warning action. Allow a fresh warning
 		// if this renderer stalls again, without replenishing its retry budget.
 		this.webviewRecoveryFailureReported = false
@@ -4014,6 +4180,7 @@ export class ClineProvider
 			) {
 				return
 			}
+			this.beginWebviewTranscriptSession()
 			view.webview.html = html
 			this.resetWebviewHeartbeatGrace()
 			const revision = this.webviewHeartbeatRevision

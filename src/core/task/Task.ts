@@ -501,6 +501,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// LLM Messages & Chat Messages
 	apiConversationHistory: ApiMessage[] = []
 	clineMessages: ClineMessage[] = []
+	private clineMessagesGeneration = Symbol()
+
+	get transcriptGeneration(): symbol {
+		return this.clineMessagesGeneration
+	}
 
 	// Ask
 	private askResponse?: ClineAskResponse
@@ -1798,8 +1803,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
-		this.clineMessages = ensureMessageIdentifiers(messages)
+		this.replaceClineMessages(ensureMessageIdentifiers(messages))
 		restoreTodoListForTask(this)
+	}
+
+	private replaceClineMessages(messages: ClineMessage[]) {
+		this.cancelPendingPartialMessageUpdate()
+		this.clineMessages = messages
+		this.clineMessagesGeneration = Symbol()
 	}
 
 	private hydrateApiConversationHistory(messages: ApiMessage[]) {
@@ -1875,7 +1886,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private async updateClineMessage(message: ClineMessage) {
 		const provider = this.providerRef.deref()
-		await provider?.postMessageToWebview({ type: "messageUpdated", clineMessage: message })
+		if (provider?.getCurrentTask() === this) {
+			await provider.postMessageToWebview({
+				type: "messageUpdated",
+				clineMessage: message,
+				clineMessageTaskId: this.taskId,
+			})
+		}
 		this.emit(RooCodeEventName.Message, { action: "updated", message })
 	}
 
@@ -3181,7 +3198,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// `clineMessages` might not be empty, so we need to set it to [] when
 			// we create a new Cline client (otherwise webview would show stale
 			// messages from previous session).
-			this.clineMessages = []
+			this.replaceClineMessages([])
 			this.apiConversationHistory = []
 
 			// The todo list is already set in the constructor if initialTodos were provided

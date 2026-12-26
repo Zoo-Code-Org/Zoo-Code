@@ -159,6 +159,11 @@ const mockClineProvider = {
 	},
 	log: vi.fn(),
 	postStateToWebview: vi.fn(),
+	postClineMessagesSync: vi.fn(),
+	beginWebviewTranscriptSession: vi.fn(),
+	hydrateWebviewTranscript: vi.fn(async function (this: ClineProvider) {
+		await this.postStateToWebview()
+	}),
 	postStateToWebviewWithoutClineMessages: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
 	getCurrentTask: vi.fn(),
@@ -757,6 +762,49 @@ describe("webviewMessageHandler - Copilot authentication", () => {
 			type: "githubCopilotModels",
 			error: "Model access denied",
 		})
+	})
+})
+
+describe("webviewMessageHandler - transcript recovery", () => {
+	it.each([undefined, false, true])("negotiates transcript deltas when launch advertises %s", async (capability) => {
+		const provider = Object.assign({}, mockClineProvider, {
+			customModesManager: { getCustomModes: vi.fn().mockResolvedValue([]) },
+			beginWebviewTranscriptSession: vi.fn<ClineProvider["beginWebviewTranscriptSession"]>().mockReturnValue(17),
+			hydrateWebviewTranscript: vi.fn<ClineProvider["hydrateWebviewTranscript"]>(),
+			postMessageToWebview: vi.fn<ClineProvider["postMessageToWebview"]>(),
+			getMcpHub: vi.fn().mockReturnValue(undefined),
+			providerSettingsManager: { listConfig: vi.fn().mockResolvedValue(undefined) },
+		})
+		await webviewMessageHandler(provider, {
+			type: "webviewDidLaunch",
+			...(capability === undefined ? {} : { supportsClineMessagesDelta: capability }),
+		})
+
+		expect(provider.beginWebviewTranscriptSession).toHaveBeenCalledExactlyOnceWith(capability === true)
+		expect(provider.beginWebviewTranscriptSession).toHaveBeenCalledBefore(provider.hydrateWebviewTranscript)
+		expect(provider.hydrateWebviewTranscript).toHaveBeenCalledExactlyOnceWith(17)
+	})
+
+	it("requests a full snapshot when the webview cannot apply an update", async () => {
+		const post = vi.mocked(mockClineProvider.postClineMessagesSync)
+		post.mockClear()
+		let release!: () => void
+		post.mockReturnValueOnce(
+			new Promise<void>((resolve) => {
+				release = resolve
+			}),
+		)
+		const completed = vi.fn()
+		const request = webviewMessageHandler(mockClineProvider, { type: "requestClineMessagesSync" }).then(completed)
+		try {
+			expect(post).toHaveBeenCalledExactlyOnceWith()
+			await Promise.resolve()
+			expect(completed).not.toHaveBeenCalled()
+		} finally {
+			release()
+			await request
+		}
+		expect(completed).toHaveBeenCalledOnce()
 	})
 })
 
