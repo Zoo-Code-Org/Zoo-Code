@@ -10,8 +10,20 @@ import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistr
 import { Terminal } from "../../../integrations/terminal/Terminal"
 import { ExecaTerminal } from "../../../integrations/terminal/ExecaTerminal"
 import type { RooTerminalCallbacks } from "../../../integrations/terminal/types"
+import { OutputInterceptor } from "../../../integrations/terminal/OutputInterceptor"
+import { registerCommandOutput } from "../../task-persistence/commandOutputArtifacts"
+
+vitest.mock("../../../utils/storage", () => ({
+	getTaskDirectoryPath: vitest.fn().mockResolvedValue("/storage/tasks/test-task"),
+}))
+vitest.mock("../../task-persistence/commandOutputArtifacts", () => ({
+	registerCommandOutput: vitest.fn(),
+}))
 const filesystemMocks = vitest.hoisted(() => ({
 	access: vitest.fn(),
+	copyFile: vitest.fn().mockResolvedValue(undefined),
+	link: vitest.fn().mockResolvedValue(undefined),
+	unlink: vitest.fn().mockResolvedValue(undefined),
 	stat: vitest.fn(),
 }))
 
@@ -59,6 +71,7 @@ describe("executeCommand", () => {
 			},
 			say: vitest.fn().mockResolvedValue(undefined),
 			terminalProcesses: new Map(),
+			supersedePendingAsk: vitest.fn(),
 		}
 
 		// Create mock process that resolves immediately
@@ -88,6 +101,139 @@ describe("executeCommand", () => {
 	})
 
 	describe("Working Directory Behavior", () => {
+		it.each(["prefix\ntrailing", "prefix\n"])("publishes the final line exactly once for %j", async (snapshot) => {
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			const capture = vitest.spyOn(OutputInterceptor.prototype, "write")
+			mockTerminal.runCommand.mockImplementation((_cmd: string, callbacks: RooTerminalCallbacks) => {
+				void callbacks.onLine("prefix\n", mockProcess)
+				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				void callbacks.onCompleted(snapshot, mockProcess)
+				return mockProcess
+			})
+			await executeCommandInTerminal(mockTask, {
+				executionId: "456",
+				toolCallId: "tail",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			})
+			expect(capture.mock.calls.flat().join("")).toBe(snapshot)
+			expect(registerCommandOutput).not.toHaveBeenCalled()
+		})
+		it("advertises the short reference only after output finalization and registration", async () => {
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
+				preview: "preview",
+				totalBytes: 20_000,
+				truncated: true,
+				artifactPath: path.join("/storage/tasks/test-task/command-output", "cmd-123.partial"),
+			})
+			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((output) => output)
+			let finishRegistration!: (id: string) => void
+			vitest.mocked(registerCommandOutput).mockReturnValueOnce(
+				new Promise((resolve) => {
+					finishRegistration = resolve
+				}),
+			)
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				void callbacks.onCompleted("final line", mockProcess)
+				return mockProcess
+			})
+			let returned = false
+			const execution = executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "short-output",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			}).then((value) => {
+				returned = true
+				return value
+			})
+			await vitest.waitFor(() => expect(registerCommandOutput).toHaveBeenCalled())
+			expect(returned).toBe(false)
+			expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({
+				type: "commandExecutionStatus",
+				text: JSON.stringify({ executionId: "123", status: "output", output: "final line" }),
+			})
+			finishRegistration("output-7")
+			const [, result] = await execution
+			expect(result).toContain("Artifact ID: output-7")
+			expect(result).not.toContain("cmd-123.txt")
+		})
+		it.each([true, false])(
+			"handles legacy publication success=%s when short registration fails",
+			async (legacyPublished) => {
+				mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+				vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
+					preview: "preview",
+					totalBytes: 20_000,
+					truncated: true,
+					artifactPath: path.join("/storage/tasks/test-task/command-output", "cmd-123.partial"),
+				})
+				vitest.mocked(registerCommandOutput).mockRejectedValueOnce(new Error("registration unavailable"))
+				vitest
+					.mocked(fs.link)
+					.mockRejectedValueOnce(
+						Object.assign(new Error("unavailable"), { code: legacyPublished ? "ENOTSUP" : "EEXIST" }),
+					)
+				mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+					void callbacks.onCompleted("preview", mockProcess)
+					callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+					return mockProcess
+				})
+				const [, result] = await executeCommandInTerminal(mockTask, {
+					executionId: "123",
+					toolCallId: "fallback-output",
+					command: "echo test",
+					terminalShellIntegrationDisabled: false,
+				})
+				expect(registerCommandOutput).toHaveBeenCalledWith(
+					path.join("/storage/tasks/test-task/command-output"),
+					{ file: path.join("/storage/tasks/test-task/command-output", "cmd-123.partial"), move: true },
+				)
+				expect(fs.unlink).toHaveBeenCalledWith(
+					path.join("/storage/tasks/test-task/command-output", "cmd-123.partial"),
+				)
+				if (legacyPublished) {
+					expect(fs.copyFile).toHaveBeenCalledWith(
+						expect.stringMatching(/\.partial$/),
+						expect.stringMatching(/cmd-123\.txt$/),
+						(await import("node:fs")).constants.COPYFILE_EXCL,
+					)
+					expect(result).toContain("Artifact ID: cmd-123.txt")
+				} else {
+					expect(fs.copyFile).not.toHaveBeenCalled()
+					expect(result).toContain("could not be published as a readable artifact")
+					expect(result).not.toContain("Artifact ID:")
+				}
+				expect(result).not.toContain("Artifact ID: output-")
+			},
+		)
+		it("does not claim a legacy ID after an exclusive copy fails", async () => {
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
+				preview: "preview",
+				totalBytes: 20000,
+				truncated: true,
+				artifactPath: "/storage/cmd-123.partial",
+			})
+			vitest.mocked(registerCommandOutput).mockRejectedValueOnce(new Error("failed"))
+			vitest.mocked(fs.link).mockRejectedValueOnce(Object.assign(new Error("unsupported"), { code: "EPERM" }))
+			vitest.mocked(fs.copyFile).mockRejectedValueOnce(new Error("no space"))
+			mockTerminal.runCommand.mockImplementation((_cmd: string, callbacks: RooTerminalCallbacks) => {
+				void callbacks.onCompleted("preview", mockProcess)
+				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				return mockProcess
+			})
+			const [, output] = await executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "legacy",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			})
+			expect(fs.unlink).toHaveBeenCalledWith("/storage/cmd-123.partial")
+			expect(output).not.toContain("Artifact ID:")
+		})
 		it("should use terminal.getCurrentWorkingDirectory() in the output message for completed commands", async () => {
 			// Setup: Mock terminal to return a different current working directory
 			const initialCwd = "/test/project"
@@ -431,6 +577,71 @@ describe("executeCommand", () => {
 			await executionB
 
 			expect(mockTask.terminalProcesses.size).toBe(0)
+		})
+
+		it.each(["ready\n", ""])(
+			"publishes the missing terminal suffix after timeout with initial output %j",
+			async (prefix) => {
+				vitest.useFakeTimers()
+				mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+				const pending = Object.assign(new Promise<void>(() => {}), {
+					continue: vitest.fn(),
+					abort: vitest.fn(),
+				})
+				let finish!: RooTerminalCallbacks["onCompleted"]
+				const write = vitest.spyOn(OutputInterceptor.prototype, "write")
+				const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
+					preview: "complete",
+					totalBytes: 20000,
+					truncated: true,
+					artifactPath: path.join("/storage/tasks/test-task/command-output", "cmd-123.partial"),
+				})
+				vitest.mocked(registerCommandOutput).mockResolvedValueOnce("output-8")
+				mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+					finish = callbacks.onCompleted
+					if (prefix) void callbacks.onLine(prefix, mockProcess)
+					return pending
+				})
+				const execution = executeCommandInTerminal(mockTask, {
+					executionId: "123",
+					toolCallId: "background",
+					command: "echo test",
+					terminalShellIntegrationDisabled: false,
+					agentTimeout: 1000,
+				})
+				await vitest.advanceTimersByTimeAsync(1100)
+				await execution
+				expect(pending.continue).toHaveBeenCalledOnce()
+				expect(finalize).not.toHaveBeenCalled()
+				await finish(prefix + "last line", mockProcess)
+				expect(write.mock.calls.flat().join("")).toBe(prefix + "last line")
+				expect(registerCommandOutput).toHaveBeenCalledOnce()
+			},
+		)
+		it.each([true, false])("returns a live preview before completion (storage: %s)", async (storage) => {
+			vitest.useFakeTimers()
+			if (storage) mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			const pending = Object.assign(new Promise<void>(() => {}), { continue: vitest.fn(), abort: vitest.fn() })
+			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize")
+			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((output) => output)
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				callbacks.onLine("ready\n", mockProcess)
+				return pending
+			})
+			const execution = executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "preview",
+				command: "echo ready",
+				terminalShellIntegrationDisabled: false,
+				agentTimeout: 1000,
+			})
+			await vitest.advanceTimersByTimeAsync(1000)
+			expect(pending.continue).toHaveBeenCalledOnce()
+			await vitest.advanceTimersByTimeAsync(100)
+			const [, output] = await execution
+			expect(output).toContain("Here's the output so far:\nready")
+			expect(finalize).not.toHaveBeenCalled()
+			expect(registerCommandOutput).not.toHaveBeenCalled()
 		})
 
 		it("posts timeout status when command execution exceeds the user limit", async () => {

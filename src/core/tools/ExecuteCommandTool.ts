@@ -1,5 +1,6 @@
 import { markToolRejected } from "../task/toolExecutionContext"
 import fs from "fs/promises"
+import { getErrorCode } from "../../utils/errorCode"
 import { constants as fsConstants } from "fs"
 import * as path from "path"
 import * as vscode from "vscode"
@@ -8,6 +9,7 @@ import delay from "delay"
 
 import { CommandExecutionStatus, DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE, PersistedCommandOutput } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
+import { registerCommandOutput } from "../task-persistence/commandOutputArtifacts"
 
 import { buildAutoDenyReason, checkAutoApproval } from "../auto-approval"
 import { BLANKET_DENY_AUTO_DENY_KINDS, isBlanketDenyEngaged, Task } from "../task/Task"
@@ -499,11 +501,13 @@ export async function executeCommandInTerminal(
 			taskId: task.taskId,
 			command,
 			storageDir,
+			stageOutput: true,
 			previewSize: terminalOutputPreviewSize,
 		})
 	}
 
 	let accumulatedOutput = ""
+	let interceptedChars = 0
 	// Bound accumulated output buffer size to prevent unbounded memory growth for long-running commands.
 	// The interceptor preserves full output; this buffer is only for UI display (100KB limit).
 	const maxAccumulatedOutputSize = 100_000
@@ -574,6 +578,7 @@ export async function executeCommandInTerminal(
 
 			// Write to interceptor for persisted output
 			interceptor?.write(lines)
+			interceptedChars += lines.length
 
 			// Continue sending compressed output to webview for UI display (unchanged behavior)
 			const compressedOutput = Terminal.compressTerminalOutput(accumulatedOutput)
@@ -586,20 +591,65 @@ export async function executeCommandInTerminal(
 			clearTimeout(pendingCommandOutputEmitTimer)
 			pendingCommandOutputEmitTimer = undefined
 
+			result = Terminal.compressTerminalOutput(output ?? "")
+			if (result !== latestCompressedOutput) {
+				latestCompressedOutput = result
+				postCommandExecutionStatus(provider, { executionId, status: "output", output: result })
+			}
+
 			try {
 				// Finalize interceptor and get persisted result.
 				// We await finalize() to ensure the artifact file is fully flushed
 				// before we advertise the artifact_id to the LLM.
 				if (interceptor) {
+					// Both terminals detach line listeners at the background transition. Append
+					// a missing suffix if the terminal's final snapshot agrees with the captured tail.
+					if (
+						output &&
+						output.length > interceptedChars &&
+						output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length)
+					) {
+						interceptor.write(output.slice(interceptedChars))
+					}
 					persistedResult = await interceptor.finalize()
+					if (persistedResult.artifactPath) {
+						const file = persistedResult.artifactPath
+						const directory = path.dirname(file)
+						try {
+							persistedResult.artifactId = await registerCommandOutput(directory, { file, move: true })
+							persistedResult.artifactPath = path.join(directory, persistedResult.artifactId + ".txt")
+						} catch (error) {
+							console.warn("[ExecuteCommandTool] Could not assign a short output ID:", error)
+							try {
+								const legacy = path.join(directory, `cmd-${executionId}.txt`)
+								// Publish without overwriting a previous execution with the same ID.
+								try {
+									await fs.link(file, legacy)
+								} catch (linkError) {
+									if (
+										!["ENOTSUP", "EOPNOTSUPP", "EPERM", "EXDEV", "ENOSYS"].includes(
+											getErrorCode(linkError) ?? "",
+										)
+									)
+										throw linkError
+									await fs.copyFile(file, legacy, fsConstants.COPYFILE_EXCL)
+								}
+								persistedResult.artifactPath = legacy
+							} catch (publicationError) {
+								console.warn("[ExecuteCommandTool] Legacy output publication failed:", publicationError)
+								persistedResult.artifactPath = null
+							} finally {
+								await fs.unlink(file).catch((cleanupError) => {
+									console.warn("[ExecuteCommandTool] Could not remove staged output:", cleanupError)
+								})
+							}
+						}
+					}
 				}
 			} catch (error) {
 				console.error("[ExecuteCommandTool] interceptor.finalize() failed:", error)
 			}
 
-			// Continue using compressed output for UI display
-			result = Terminal.compressTerminalOutput(output ?? "")
-			latestCompressedOutput = result
 			completed = true
 
 			// Unblock the main code path: persistedResult, result, and completed are
@@ -749,11 +799,12 @@ export async function executeCommandInTerminal(
 			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}`,
 		]
 	} else {
+		const preview = interceptor?.getPreview() || latestCompressedOutput
 		return [
 			false,
 			[
 				`Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
-				result.length > 0 ? `Here's the output so far:\n${result}\n` : "\n",
+				preview.length > 0 ? `Here's the output so far:\n${preview}\n` : "\n",
 				"You will be updated on the terminal status and new output in the future.",
 			].join("\n"),
 		]
@@ -798,17 +849,18 @@ function formatPersistedOutput(
 ): string {
 	const exitStatus = formatExitStatus(exitDetails)
 	const sizeStr = formatBytes(result.totalBytes)
-	const artifactId = result.artifactPath ? path.basename(result.artifactPath) : ""
+	const artifactId = result.artifactId ?? (result.artifactPath ? path.basename(result.artifactPath) : "")
 
 	return [
 		`Command executed in '${workingDir}'. ${exitStatus}`,
 		"",
-		`Output (${sizeStr}) persisted. Artifact ID: ${artifactId}`,
+		artifactId
+			? `Output (${sizeStr}) persisted. Artifact ID: ${artifactId}`
+			: `Output (${sizeStr}) could not be published as a readable artifact.`,
 		"",
 		"Preview:",
 		result.preview,
-		"",
-		"Use read_command_output tool to view full output if needed.",
+		...(artifactId ? ["", "Use read_command_output tool to view full output if needed."] : []),
 	].join("\n")
 }
 
