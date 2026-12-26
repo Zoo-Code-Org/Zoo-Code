@@ -352,9 +352,9 @@ describe("ZAiHandler", () => {
 			expect(model.info.reasoningEffort).toBe("high")
 			expect(model.info.preserveReasoning).toBe(true)
 			expect(model.info.supportsMaxTokens).toBe(true)
-			expect(model.info.inputPrice).toBe(0.68)
-			expect(model.info.outputPrice).toBe(2.28)
-			expect(model.info.cacheReadsPrice).toBe(0.13)
+			expect(model.info.inputPrice).toBe(1.14)
+			expect(model.info.outputPrice).toBe(4)
+			expect(model.info.cacheReadsPrice).toBe(0.286)
 		})
 
 		it("should expose GLM-5.3 for the China Coding Plan", () => {
@@ -368,9 +368,9 @@ describe("ZAiHandler", () => {
 			expect(model.info.supportsReasoningEffort).toEqual(["low", "high", "max"])
 			expect(model.info.requiredReasoningEffort).toBe(true)
 			expect(model.info.reasoningEffort).toBe("max")
-			expect(model.info.inputPrice).toBe(0.68)
-			expect(model.info.outputPrice).toBe(2.28)
-			expect(model.info.cacheReadsPrice).toBe(0.13)
+			expect(model.info.inputPrice).toBe(1.14)
+			expect(model.info.outputPrice).toBe(4)
+			expect(model.info.cacheReadsPrice).toBe(0.286)
 		})
 
 		it("should expose GLM-5.3-Flash for the China Coding Plan", () => {
@@ -384,9 +384,9 @@ describe("ZAiHandler", () => {
 			expect(model.info.supportsImages).toBe(true)
 			expect(model.info.supportsReasoningEffort).toEqual(["low", "high", "max"])
 			expect(model.info.requiredReasoningEffort).toBe(true)
-			expect(model.info.inputPrice).toBe(0.075)
-			expect(model.info.outputPrice).toBe(0.25)
-			expect(model.info.cacheReadsPrice).toBe(0.015)
+			expect(model.info.inputPrice).toBe(0.114)
+			expect(model.info.outputPrice).toBe(0.4)
+			expect(model.info.cacheReadsPrice).toBe(0.033)
 		})
 
 		it("should return GLM-4.7 China model with thinking support", () => {

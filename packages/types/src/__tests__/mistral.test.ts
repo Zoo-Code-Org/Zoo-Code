@@ -6,8 +6,8 @@ const legacyEntries = modelEntries.filter(([id]) => !id.startsWith("mistral-5-")
 const mistral5Entries = modelEntries.filter(([id]) => id.startsWith("mistral-5-"))
 
 describe("mistral registry cache pricing", () => {
-	it("covers all eleven catalog entries", () => {
-		expect(modelEntries).toHaveLength(11)
+	it("covers all twelve catalog entries", () => {
+		expect(modelEntries).toHaveLength(12)
 	})
 
 	it.each(legacyEntries)("%s bills cache reads at 10%% of its input price", (id, info) => {

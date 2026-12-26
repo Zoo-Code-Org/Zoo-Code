@@ -156,17 +156,18 @@ export const internationalZAiModels = {
 			"GLM-4.7 is Zhipu's latest model with built-in thinking capabilities enabled by default. It provides enhanced reasoning for complex tasks while maintaining fast response times.",
 	},
 	"glm-5": {
-		maxTokens: 16_384,
+		maxTokens: 65_536,
 		contextWindow: 202_752,
 		supportsImages: false,
 		supportsPromptCache: true,
 		supportsReasoningEffort: ["disable", "medium"],
 		reasoningEffort: "medium",
 		preserveReasoning: true,
-		inputPrice: 0.6,
-		outputPrice: 2.2,
+		// Pricing confirmed on https://docs.z.ai/guides/overview/pricing.
+		inputPrice: 1,
+		outputPrice: 3.2,
 		cacheWritesPrice: 0,
-		cacheReadsPrice: 0.11,
+		cacheReadsPrice: 0.2,
 		description:
 			"GLM-5 is Zhipu's next-generation model with a 202k context window and built-in thinking capabilities. It delivers state-of-the-art reasoning, coding, and agentic performance.",
 	},
@@ -470,11 +471,13 @@ export const mainlandZAiModels = {
 		supportsReasoningEffort: ["disable", "high", "max"],
 		reasoningEffort: "high",
 		preserveReasoning: true,
-		// TODO: Pricing is from GLM-5.1, should update later.
-		inputPrice: 0.68,
-		outputPrice: 2.28,
+		// Mainland pricing (CNY 8 in / 28 out / 2 cache hit per MTok) confirmed on
+		// https://docs.bigmodel.cn/cn/guide/start/pricing.md, converted at the
+		// same ~7 CNY/USD rate as the GLM-4.7 mainland entry.
+		inputPrice: 1.14,
+		outputPrice: 4,
 		cacheWritesPrice: 0,
-		cacheReadsPrice: 0.13,
+		cacheReadsPrice: 0.286,
 		description:
 			"GLM-5.2 is Zhipu's flagship model with a 1M context window, 128k max output, and dual thinking-effort modes (High/Max). It delivers top-tier long-context reasoning, coding, and agentic performance for extended engineering sessions.",
 	},
@@ -559,31 +562,37 @@ export const mainlandZAiModels = {
 export const mainlandZAiCodingPlanOnlyModels = {
 	"glm-5.3": {
 		...glm53ModelInfo,
-		// GLM-5.3 API pricing is not published yet; use GLM-5.2 pricing provisionally.
-		inputPrice: 0.68,
-		outputPrice: 2.28,
+		// Mainland pricing (CNY 8 in / 28 out / 2 cache hit per MTok) confirmed on
+		// https://docs.bigmodel.cn/cn/guide/start/pricing.md, converted at the
+		// same ~7 CNY/USD rate as the GLM-4.7 mainland entry.
+		inputPrice: 1.14,
+		outputPrice: 4,
 		cacheWritesPrice: 0,
-		cacheReadsPrice: 0.13,
+		cacheReadsPrice: 0.286,
 	},
 	"glm-5.4": {
 		...glm53ModelInfo,
 		// GLM-5.4 accepts image, video, text, and file input.
 		supportsImages: true,
-		// GLM-5.4 is Coding Plan-only and has no published per-token pricing;
-		// use GLM-5.3 (mainland) pricing provisionally.
-		inputPrice: 0.68,
-		outputPrice: 2.28,
+		// Mainland pricing (CNY 8 in / 28 out / 2 cache hit per MTok) confirmed on
+		// https://docs.bigmodel.cn/cn/guide/start/pricing.md, converted at the
+		// same ~7 CNY/USD rate as the GLM-4.7 mainland entry.
+		inputPrice: 1.14,
+		outputPrice: 4,
 		cacheWritesPrice: 0,
-		cacheReadsPrice: 0.13,
+		cacheReadsPrice: 0.286,
 		description:
 			"GLM-5.4 is Zhipu's flagship Loop Transformer coding and agent model with a 1M context window, 128k max output, multimodal input (image/video/text/file), and always-on reasoning with configurable effort (Low/High/Max).",
 	},
 	"glm-5.3-flash": {
 		...glm53FlashModelInfo,
-		inputPrice: 0.075,
-		outputPrice: 0.25,
+		// Mainland pricing (CNY 0.8 in / 2.8 out / 0.23 cache hit per MTok)
+		// confirmed on https://docs.bigmodel.cn/cn/guide/start/pricing.md,
+		// converted at the same ~7 CNY/USD rate as the GLM-4.7 mainland entry.
+		inputPrice: 0.114,
+		outputPrice: 0.4,
 		cacheWritesPrice: 0,
-		cacheReadsPrice: 0.015,
+		cacheReadsPrice: 0.033,
 	},
 } as const satisfies Record<string, ModelInfo>
 

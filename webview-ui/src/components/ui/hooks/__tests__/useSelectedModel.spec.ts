@@ -2351,7 +2351,7 @@ describe("useSelectedModel", () => {
 
 			expect(result.current.id).toBe("glm-5.3")
 			expect(result.current.info).toEqual(getZAiModels("china_coding")["glm-5.3"])
-			expect(result.current.info?.inputPrice).toBe(0.68)
+			expect(result.current.info?.inputPrice).toBe(1.14)
 		})
 
 		it("uses the International API catalog for GLM-5.3", () => {
@@ -2394,7 +2394,7 @@ describe("useSelectedModel", () => {
 			)
 			expect(chinaCoding.result.current.id).toBe("glm-5.4")
 			expect(chinaCoding.result.current.info).toEqual(getZAiModels("china_coding")["glm-5.4"])
-			expect(chinaCoding.result.current.info?.inputPrice).toBe(0.68)
+			expect(chinaCoding.result.current.info?.inputPrice).toBe(1.14)
 		})
 
 		it("displays the configured model ID with sane defaults when it is not in the API line catalog", () => {
