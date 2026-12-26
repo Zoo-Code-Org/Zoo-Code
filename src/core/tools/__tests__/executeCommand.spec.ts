@@ -433,13 +433,41 @@ describe("executeCommand", () => {
 			expect(mockTask.terminalProcesses.size).toBe(0)
 		})
 
+		it("reports an unavailable command exit as an error in the webview", async () => {
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				void callbacks.onCompleted("tail", mockProcess)
+				callbacks.onShellExecutionComplete({ exitCode: undefined }, mockProcess)
+				return mockProcess
+			})
+			await executeCommandInTerminal(mockTask, {
+				executionId: "unknown-exit",
+				toolCallId: "unknown-exit",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			})
+			expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith({
+				type: "commandExecutionStatus",
+				text: JSON.stringify({
+					executionId: "unknown-exit",
+					status: "error",
+					message: "Exit code: <undefined, notify user>",
+				}),
+			})
+			expect(mockProvider.postMessageToWebview).not.toHaveBeenCalledWith(
+				expect.objectContaining({ text: expect.stringContaining('"status":"exited"') }),
+			)
+		})
 		it("posts timeout status when command execution exceeds the user limit", async () => {
 			vitest.useFakeTimers()
 			const pendingProcess = Object.assign(new Promise<void>(() => {}), {
 				continue: vitest.fn(),
 				abort: vitest.fn(),
 			})
-			mockTerminal.runCommand.mockReturnValue(pendingProcess)
+			let late!: RooTerminalCallbacks
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				late = callbacks
+				return pendingProcess
+			})
 
 			const executionPromise = executeCommandInTerminal(mockTask, {
 				executionId: "test-123",
@@ -460,6 +488,12 @@ describe("executeCommand", () => {
 				}),
 			)
 			expect(pendingProcess.abort).toHaveBeenCalled()
+			late.onShellExecutionComplete({ exitCode: undefined }, mockProcess)
+			late.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+			const statuses = mockProvider.postMessageToWebview.mock.calls
+				.filter(([msg]: [{ type: string }]) => msg.type === "commandExecutionStatus")
+				.map(([msg]: [{ text: string }]) => JSON.parse(msg.text).status)
+			expect(statuses).toEqual(["timeout"])
 		})
 
 		it("should handle completed command with exit code 0", async () => {

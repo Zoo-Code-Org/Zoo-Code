@@ -470,6 +470,7 @@ export async function executeCommandInTerminal(
 	let result: string = ""
 	let persistedResult: PersistedCommandOutput | undefined
 	let exitDetails: ExitCodeDetails | undefined
+	let isUserTimedOut = false
 	let shellIntegrationError: ShellIntegrationError | undefined
 
 	const { terminalProvider, isCmdExeFallback } = getTerminalProviderForExecution(terminalShellIntegrationDisabled)
@@ -621,9 +622,13 @@ export async function executeCommandInTerminal(
 			postCommandExecutionStatus(provider, status)
 		},
 		onShellExecutionComplete: (details: ExitCodeDetails) => {
-			const status: CommandExecutionStatus = { executionId, status: "exited", exitCode: details.exitCode }
-			postCommandExecutionStatus(provider, status)
 			exitDetails = details
+			if (isUserTimedOut) return
+			const status: CommandExecutionStatus =
+				details.exitCode === undefined
+					? { executionId, status: "error", message: formatExitStatus(details) }
+					: { executionId, status: "exited", exitCode: details.exitCode }
+			postCommandExecutionStatus(provider, status)
 		},
 	}
 
@@ -655,7 +660,6 @@ export async function executeCommandInTerminal(
 	// even after the agent timeout moves the command to the background.
 	let agentTimeoutId: NodeJS.Timeout | undefined
 	let userTimeoutId: NodeJS.Timeout | undefined
-	let isUserTimedOut = false
 
 	try {
 		const racers: Promise<void>[] = [process]
