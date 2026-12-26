@@ -234,15 +234,43 @@ describe("ApplyPatchTool.execute", () => {
 		expect(fs.writeFile).not.toHaveBeenCalled()
 		expect(fs.unlink).not.toHaveBeenCalled()
 	})
-	it("does not wrap a superseded approval after an earlier write", async () => {
+	it("reports only completed paths when a later approval is superseded", async () => {
 		mockedFileExistsAtPath.mockResolvedValueOnce(false)
-		const superseded = new AskIgnoredError("superseded")
-		mockAskApproval.mockResolvedValueOnce(true).mockRejectedValueOnce(superseded)
-		const { result } = executeMove(addHunk, moveHunk)
+		mockAskApproval.mockResolvedValueOnce(true).mockRejectedValueOnce(new AskIgnoredError("superseded"))
+		const { result } = executeMove(addHunk, moveHunk, deleteHunk)
 		await result
-		expect(mockHandleError.mock.calls[0][1]).toBe(superseded)
+		expect(mockHandleError).not.toHaveBeenCalled()
+		expect(mockPushToolResult).toHaveBeenCalledTimes(1)
+		expect(mockPushToolResult).toHaveBeenCalledWith('Earlier changes already applied: ["created.txt"]')
+		expect(fs.writeFile).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
+	})
+
+	it("keeps supersession silent if the first approval is replaced", async () => {
+		mockAskApproval.mockRejectedValueOnce(new AskIgnoredError())
+		await executeMove(moveHunk).result
+		expect(mockHandleError).not.toHaveBeenCalled()
 		expect(mockPushToolResult).not.toHaveBeenCalled()
 		expect(fs.writeFile).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
+	})
+
+	it("records an incomplete move if the source becomes ignored during the destination write", async () => {
+		vi.mocked(fs.writeFile).mockImplementationOnce(async () => {
+			vi.mocked(mockTask.rooIgnoreController!.validateAccess).mockImplementation((file) => file !== "source.txt")
+		})
+		const { result, task, files, editor } = executeMove(moveHunk, deleteHunk)
+		await result
+		expect(fs.writeFile).toHaveBeenCalledOnce()
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(task.didEditFile).toBe(true)
+		expect(files.trackFileContext).toHaveBeenCalledExactlyOnceWith(destination, "roo_edited")
+		expect(task.say).toHaveBeenCalledWith("rooignore_error", "source.txt")
+		expect(mockPushToolResult).toHaveBeenCalledTimes(1)
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("The move is incomplete."))
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining('["other-root/target.txt"]'))
+		expect(mockHandleError).not.toHaveBeenCalled()
+		expect(editor.reset).toHaveBeenCalledOnce()
 	})
 
 	it("stops before writing when approval changes source ignore rules", async () => {

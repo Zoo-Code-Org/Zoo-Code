@@ -194,8 +194,9 @@ export class RooIgnoreController {
 		]
 
 		if (fileReadingCommands.includes(baseCommand)) {
-			const rules = this.getDirectoryRules()
-			if (!this.workspaceRules && !rules) return undefined
+			if (!this.workspaceRules && !this.getDirectoryRules()) return undefined
+			// Check the task rules as well as the rules for each file argument.
+			const taskReady = !this.workspaceRules || this.workspaceRules.validateAccess(this.cwd)
 
 			// Check each argument that could be a file path
 			for (let i = 1; i < parts.length; i++) {
@@ -209,13 +210,7 @@ export class RooIgnoreController {
 					continue
 				}
 				// Validate file access
-				if (
-					this.workspaceRules
-						? !this.workspaceRules.validateAccess(arg)
-						: !rules || !this.validateDirectoryAccess(arg, rules)
-				) {
-					return arg
-				}
+				if (!taskReady || !this.validateAccess(arg)) return arg
 			}
 		}
 

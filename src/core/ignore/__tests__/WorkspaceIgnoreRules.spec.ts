@@ -104,6 +104,8 @@ describe("task workspace ignore policy", () => {
 
 	it("blocks checked command paths while task rules are missing and retries from command use", async () => {
 		const rulesPath = path.join(first, ".rooignore")
+		const otherFile = path.join(second, "public.txt")
+		await writeFile(otherFile, "public")
 		await writeFile(rulesPath, "private.txt\n")
 		const readFile = fs.readFile
 		let cannotRead = true
@@ -121,11 +123,15 @@ describe("task workspace ignore policy", () => {
 			await task.initialize()
 			expect(task.validateCommand("cat public.txt")).toBe("public.txt")
 			expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce()
+			expect(task.validateAccess(otherFile)).toBe(true)
+			expect(task.validateCommand("cat " + otherFile)).toBe(otherFile)
+			expect(task.validateCommand("cat ../second/public.txt")).toBe("../second/public.txt")
 
 			cannotRead = false
 			clock.mockReturnValue(12_000)
 			expect(task.validateCommand("cat public.txt")).toBe("public.txt")
-			await vi.waitFor(() => expect(task.validateCommand("cat public.txt")).toBeUndefined())
+			await vi.waitFor(() => expect(task.validateCommand("cat " + otherFile)).toBeUndefined())
+			expect(task.validateCommand("cat public.txt")).toBeUndefined()
 			expect(task.validateCommand("cat private.txt")).toBe("private.txt")
 		} finally {
 			task.dispose()

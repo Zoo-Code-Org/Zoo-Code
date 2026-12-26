@@ -476,6 +476,40 @@ describe("CodeIndexManager - handleSettingsChange regression", () => {
 			;(manager as any)._configManager = mockConfigManager
 		})
 
+		it.each(["shutdown", "replacement"])(
+			"does not install services from a pending read after %s",
+			async (action) => {
+				const fs = (await import("fs/promises")).default
+				const { fileExistsAtPath } = await import("../../../utils/fs")
+				const reading = vi.fn()
+				let release!: () => void
+				const gate = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				vi.mocked(fileExistsAtPath).mockResolvedValueOnce(true)
+				vi.mocked(fs.readFile)
+					.mockResolvedValueOnce("")
+					.mockImplementationOnce(async (file) => {
+						reading(file)
+						await gate
+						return "private.txt"
+					})
+				const pending = manager["_recreateServices"]()
+				try {
+					await vi.waitFor(() =>
+						expect(reading).toHaveBeenCalledWith(expect.stringMatching(/[\\/][.]rooignore$/)),
+					)
+					expect(mockServiceFactoryInstance.createServices).not.toHaveBeenCalled()
+					if (action === "shutdown") manager.dispose()
+					else await manager["_recreateServices"]()
+				} finally {
+					release()
+					await pending
+				}
+				expect(mockServiceFactoryInstance.createServices).toHaveBeenCalledTimes(action === "shutdown" ? 0 : 1)
+			},
+		)
+
 		it("retires ignore subscriptions on service replacement and shutdown", async () => {
 			await manager["_recreateServices"]()
 			const first = manager["_indexIgnoreController"]!

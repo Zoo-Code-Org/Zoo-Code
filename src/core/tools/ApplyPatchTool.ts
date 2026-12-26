@@ -131,22 +131,12 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			// The native tool protocol retains only one result per call. Stage text
 			// until we know whether the patch completed or stopped partway through.
 			const results: ToolResponse[] = []
-			let denied = false
+			const stage = (value: ToolResponse) => results.push(value)
 			const collect: ToolCallbacks = {
 				...callbacks,
-				pushToolResult: (value) => results.push(value),
-				askApproval: async (type, message, status, protectedFile, context) => {
-					const accepted = await askApproval(
-						type,
-						message,
-						status,
-						protectedFile,
-						context,
-						collect.pushToolResult,
-					)
-					denied = !accepted
-					return accepted
-				},
+				pushToolResult: stage,
+				askApproval: (type, message, status, protectedFile, context) =>
+					askApproval(type, message, status, protectedFile, context, stage),
 			}
 			const stop = () => {
 				const last = results.at(-1) ?? "Patch stopped."
@@ -209,11 +199,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 						committed,
 					)
 					if (applied === undefined) return stop()
-					if (applied === false) {
-						if (denied) return stop()
-						pushToolResult(results.at(-1) ?? this.describeAppliedChanges(committed))
-						return
-					}
+					if (applied === false)
+						return pushToolResult(results.at(-1) ?? this.describeAppliedChanges(committed))
 				}
 			}
 
@@ -228,11 +215,11 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			}
 			task.consecutiveMistakeCount = 0
 		} catch (error) {
+			const prior = this.describeAppliedChanges(committed)
 			if (error instanceof AskIgnoredError) {
-				await handleError("apply patch", error)
+				if (prior) pushToolResult(prior.trim())
 				return
 			}
-			const prior = this.describeAppliedChanges(committed)
 			const failure = error instanceof Error ? error : new Error(String(error))
 			await handleError("apply patch", prior ? new Error(failure.message + prior, { cause: failure }) : failure)
 			await task.diffViewProvider.reset()
@@ -417,8 +404,14 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		return true
 	}
 
-	private async reportIgnoredPath(file: string, task: Task, callbacks: ToolCallbacks, committed: readonly string[]) {
-		const prior = this.describeAppliedChanges(committed)
+	private async reportIgnoredPath(
+		file: string,
+		task: Task,
+		callbacks: ToolCallbacks,
+		committed: readonly string[],
+		detail = "",
+	) {
+		const prior = detail + this.describeAppliedChanges(committed)
 		await task.say("rooignore_error", file)
 		if (prior) await task.say("error", prior.trim())
 		callbacks.pushToolResult(formatResponse.rooIgnoreError(file) + prior)
@@ -557,7 +550,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			}
 
 			await task.diffViewProvider.reset()
-			return false
+			return
 		}
 
 		// Handle file move if specified
@@ -589,26 +582,36 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			// Once the destination exists, even a failed unlink is a partial edit.
 			committed.push(change.movePath)
 			task.didEditFile = true
-			if (!task.rooIgnoreController?.validateAccess(relPath)) {
-				await this.reportIgnoredPath(relPath, task, callbacks, committed)
-				return false
-			}
+			const canRemove = task.rooIgnoreController?.validateAccess(relPath)
 			try {
-				await fs.unlink(absolutePath)
-				committed[committed.length - 1] = relPath + " -> " + change.movePath
+				if (canRemove) {
+					await fs.unlink(absolutePath)
+					committed[committed.length - 1] = relPath + " -> " + change.movePath
+				}
 			} catch (error) {
+				throw new Error(
+					`Wrote '${change.movePath}' but could not delete the source '${relPath}'. The move is incomplete.`,
+					{ cause: error },
+				)
+			} finally {
+				// The write survives both an ignored source and an unsuccessful unlink.
 				try {
 					await task.fileContextTracker.trackFileContext(change.movePath, "roo_edited" as RecordSource)
 				} catch (trackingError) {
 					console.warn("[ApplyPatchTool] Could not track the written destination:", trackingError)
 				}
-				throw new Error(
-					`Wrote '${change.movePath}' but could not delete the source '${relPath}'. The move is incomplete.`,
-					{ cause: error },
-				)
 			}
-
-			await task.fileContextTracker.trackFileContext(change.movePath, "roo_edited" as RecordSource)
+			if (!canRemove) {
+				await this.reportIgnoredPath(
+					relPath,
+					task,
+					callbacks,
+					committed,
+					`\nWrote '${change.movePath}' but kept the ignored source '${relPath}'. The move is incomplete.`,
+				)
+				await task.diffViewProvider.reset()
+				return false
+			}
 		} else {
 			// Save changes to the same file
 			if (isPreventFocusDisruptionEnabled) {
