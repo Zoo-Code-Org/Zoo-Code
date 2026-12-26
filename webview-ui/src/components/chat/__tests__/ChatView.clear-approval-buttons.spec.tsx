@@ -16,7 +16,6 @@ interface ClineMessage {
 	text?: string
 	partial?: boolean
 	isAnswered?: boolean
-	autoApprovalDecision?: "approve" | "deny"
 	checkpoint?: Record<string, unknown>
 }
 
@@ -506,51 +505,6 @@ describe("ChatView approval button behavior", () => {
 		)
 		expect(askResponseCalls).toHaveLength(0)
 	})
-
-	it.each(["enqueue button", "accept input"])(
-		"queues text via %s while an automatically approved checklist is still saving",
-		async (action) => {
-			const ref = React.createRef<ChatViewRef>()
-			renderWithExtensionState(<ChatView ref={ref} {...defaultProps} />)
-			const initial: ClineMessage = { type: "say", say: "task", ts: 1, text: "Initial task" }
-			const approval: ClineMessage = {
-				type: "ask",
-				ask: "tool",
-				ts: 2,
-				text: JSON.stringify({ tool: "updateTodoList", todos: [] }),
-				isAnswered: false,
-				partial: false,
-			}
-			await act(async () => hydrateState([initial, approval]))
-			expect(await screen.findByRole("button", { name: "chat:approve.title" })).toBeInTheDocument()
-
-			window.postMessage(
-				{ type: "messageUpdated", clineMessage: { ...approval, autoApprovalDecision: "approve" } },
-				"*",
-			)
-			await waitFor(() => {
-				expect(screen.queryByRole("button", { name: "chat:approve.title" })).not.toBeInTheDocument()
-				expect(screen.queryByRole("button", { name: DENY_BUTTON_LABEL })).not.toBeInTheDocument()
-			})
-			expect(screen.getByTestId("dropdown-trigger")).toBeDisabled()
-			fireEvent.input(screen.getByRole("textbox"), { target: { value: "Continue with tests" } })
-			if (action === "enqueue button") {
-				fireEvent.click(await screen.findByRole("button", { name: "chat:enqueueMessage" }))
-			} else {
-				await act(async () => {
-					ref.current!.acceptInput()
-				})
-			}
-
-			expect(vscode.postMessage).toHaveBeenCalledWith(
-				expect.objectContaining({
-					type: "queueMessage",
-					text: "Continue with tests",
-				}),
-			)
-			expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
-		},
-	)
 
 	it("shows Kilo-style completion checkpoint actions inline when a latest-prompt checkpoint is available", async () => {
 		const { queryByText, queryByTestId } = renderChatView()

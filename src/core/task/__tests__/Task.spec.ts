@@ -4174,7 +4174,7 @@ describe("Cline", () => {
 				.mockImplementationOnce(async (_state, _model, collector) => {
 					collector?.push({ sourcePath: "/workspace/rules", code: "EACCES" })
 					if (state === "abort") setAbortLatch(task, true)
-					else task.abandoned = true
+					else task.requestAbort(true)
 					return "rebuilt prompt"
 				})
 			await expect(task.attemptApiRequest().next()).rejects.toThrow(/aborted during request construction/)
@@ -5031,7 +5031,7 @@ describe("Cline", () => {
 				{
 					label: "abandoned",
 					cancel: async (t: Task) => {
-						t.abandoned = true
+						t.requestAbort(true)
 					},
 				},
 			])("does not switch the mode after the task is cancelled ($label)", async ({ cancel }) => {
@@ -6483,7 +6483,6 @@ describe("Cline", () => {
 
 				// Test Case 1: Stream failure should NOT abort task
 				setAbortLatch(task, false)
-				task.abandoned = false
 
 				// Simulate the catch block behavior for stream failure
 				const streamFailureError = new Error("Stream failed mid-execution")
@@ -6899,7 +6898,7 @@ describe("Cline", () => {
 							const request = task.attemptApiRequest(0).next()
 							await building
 							if (flag === "abort") setAbortLatch(task, true)
-							else task[flag] = true
+							else task.requestAbort(true)
 							expect(createMessage).not.toHaveBeenCalled()
 							release()
 							await expect(request).rejects.toThrow("aborted during request construction")
@@ -8186,7 +8185,7 @@ describe("Cline", () => {
 			vi.spyOn(mockProvider, "getState").mockResolvedValue(providerStateWith())
 			vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
 			Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
-			task.abandoned = true
+			task.requestAbort(true)
 			// Only an unstarted prompt build attributes the skip to the entry
 			// checkpoint rather than one of the later cancellation checks.
 			const promptSpy = vi
@@ -9063,6 +9062,55 @@ describe("Cline", () => {
 			const history = historyFor(false)
 
 			expect(history).toEqual([{ role: "assistant", content: "answer" }])
+		})
+
+		// Issue 1259: a user turn replayed from an older persisted history can
+		// carry a non-tool_result block between two tool_results. The API
+		// rejects that ordering, so the sent history must open with the results.
+		it("hoists tool_results ahead of other blocks in a user message that interleaves them", () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const requestModelInfo: ModelInfo = { contextWindow: 1_000, supportsPromptCache: false }
+			const interleaved: ApiMessage = {
+				role: "user",
+				content: [
+					{ type: "tool_result", tool_use_id: "tooluse_A", content: "first" },
+					{
+						type: "image",
+						source: { type: "base64", media_type: "image/png", data: "aGVsbG8=" },
+					} satisfies Anthropic.Messages.ImageBlockParam,
+					{ type: "tool_result", tool_use_id: "tooluse_B", content: "second" },
+					{ type: "text", text: "<environment_details>files</environment_details>" },
+				] satisfies Anthropic.Messages.ContentBlockParam[],
+				ts: 1,
+			}
+
+			const history = getTaskTestAccess(task).buildCleanConversationHistory([interleaved], requestModelInfo)
+
+			// Request-shaping only: the stored message must keep its (broken)
+			// on-disk order; only the sent copy is repaired.
+			expect(
+				Array.isArray(interleaved.content) ? interleaved.content.map((block) => block.type) : [],
+			).toStrictEqual(["tool_result", "image", "tool_result", "text"])
+
+			expect(history).toEqual([
+				{
+					role: "user",
+					content: [
+						{ type: "tool_result", tool_use_id: "tooluse_A", content: "first" },
+						{ type: "tool_result", tool_use_id: "tooluse_B", content: "second" },
+						{
+							type: "image",
+							source: { type: "base64", media_type: "image/png", data: "aGVsbG8=" },
+						},
+						{ type: "text", text: "<environment_details>files</environment_details>" },
+					],
+				},
+			])
 		})
 	})
 
@@ -9962,30 +10010,6 @@ describe("Cline", () => {
 			expect(consoleErrorSpy).toHaveBeenCalledWith("[Task#ask] updateClineMessage failed:", boom)
 		})
 
-		it.each(["command", "use_mcp_server", "api_req_failed", "mistake_limit_reached", "resume_task"] as const)(
-			"does not approve an earlier todo replacement when answering %s",
-			(ask) => {
-				const task = new Task({
-					provider: mockProvider,
-					apiConfiguration: mockApiConfig,
-					task: "test task",
-					startTask: false,
-				})
-				const rejected: Task["clineMessages"][number] = {
-					ts: 1,
-					type: "ask",
-					ask: "tool",
-					partial: false,
-					isAnswered: false,
-					text: JSON.stringify({ tool: "updateTodoList", todos: [] }),
-				}
-				task.clineMessages.push(rejected, { ts: 2, type: "ask", ask })
-				task.lastMessageTs = 2
-				task.handleWebviewAskResponse("yesButtonClicked")
-				expect(rejected.isAnswered).toBe(false)
-			},
-		)
-
 		it("logs (instead of crashing) when updateClineMessage rejects from handleWebviewAskResponse", async () => {
 			// Pins the .catch arm on the fire-and-forget updateClineMessage call
 			// in handleWebviewAskResponse when marking a tool ask as answered.
@@ -10004,7 +10028,7 @@ describe("Cline", () => {
 				startTask: false,
 			})
 
-			// Seed the current unanswered tool ask.
+			// Seed an unanswered tool ask so the lastToolAskIndex branch fires.
 			task.clineMessages.push({
 				ts: Date.now() - 1,
 				type: "ask",
@@ -10013,7 +10037,6 @@ describe("Cline", () => {
 				partial: false,
 			})
 
-			task["lastMessageTs"] = task.clineMessages.at(-1)?.ts
 			task.handleWebviewAskResponse("yesButtonClicked")
 			await flushMicrotasks()
 
@@ -10337,6 +10360,7 @@ describe("Telemetry installments (idle/shutdown flush)", () => {
 			TelemetryService.createInstance([])
 		}
 
+		vi.spyOn(TelemetryService.instance, "isTelemetryEnabled").mockReturnValue(true)
 		captureTaskCompletedSpy = vi.spyOn(TelemetryService.instance, "captureTaskCompleted")
 
 		const storageUri = { fsPath: path.join(os.tmpdir(), "test-storage") }
@@ -10394,6 +10418,7 @@ describe("Telemetry installments (idle/shutdown flush)", () => {
 		}
 		createdTasks.length = 0
 		vi.useRealTimers()
+		vi.mocked(TelemetryService.instance.isTelemetryEnabled).mockRestore()
 		captureTaskCompletedSpy.mockRestore()
 	})
 
@@ -10416,6 +10441,29 @@ describe("Telemetry installments (idle/shutdown flush)", () => {
 			task.flushTelemetryInstallment("idle")
 
 			expect(captureTaskCompletedSpy).not.toHaveBeenCalled()
+		})
+
+		it("excludes activity recorded before consent while keeping the full task totals", () => {
+			const task = createTask()
+			const enabled = vi.mocked(TelemetryService.instance.isTelemetryEnabled)
+			enabled.mockReturnValue(false)
+			task.recordToolUsage("read_file")
+			task.recordToolError("read_file")
+			task["recordMessageCount"]("user")
+
+			enabled.mockReturnValue(true)
+			task.recordToolUsage("read_file")
+			task["recordMessageCount"]("assistant")
+			task.flushTelemetryInstallment("idle")
+
+			expect(task.toolUsage.read_file).toEqual({ attempts: 2, failures: 1 })
+			expect(task.messageCounts).toEqual({ user: 1, assistant: 1 })
+			expect(captureTaskCompletedSpy).toHaveBeenCalledExactlyOnceWith(
+				task.taskId,
+				{ read_file: { attempts: 1, failures: 0 } },
+				{ user: 0, assistant: 1 },
+				"idle",
+			)
 		})
 
 		it("reports the current toolUsage/messageCounts as the delta on the first flush", () => {

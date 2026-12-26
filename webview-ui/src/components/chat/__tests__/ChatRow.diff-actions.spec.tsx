@@ -2,6 +2,12 @@ import React from "react"
 import { fireEvent, renderWithExtensionState, screen } from "@/utils/test-utils"
 import type { ClineMessage } from "@roo-code/types"
 import { ChatRowContent } from "../ChatRow"
+// Narrow test: markdown content is not asserted, so MarkdownBlock's heavy
+// pipeline (react-markdown, katex, shiki, mermaid) is stubbed with a
+// plain-text stand-in. Full rendering tests live in ChatView.spec.tsx.
+vi.mock("../../common/MarkdownBlock", () => ({
+	default: ({ markdown }: { markdown?: string }) => <div data-testid="stub-markdown">{markdown}</div>,
+}))
 
 const mockPostMessage = vi.fn()
 

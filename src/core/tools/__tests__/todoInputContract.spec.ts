@@ -50,6 +50,7 @@ describe("native TODO calls", () => {
 		])
 		expect(callbacks.handleError).not.toHaveBeenCalled()
 		expect(state.consecutiveMistakeCount).toBe(0)
+		expect(state.todoList).toEqual(proposal.todos)
 		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("updated successfully"))
 	})
 
@@ -71,7 +72,7 @@ describe("native TODO calls", () => {
 		expect(state.didToolFailInCurrentTurn).toBe(true)
 	})
 
-	it("reports a persistence failure without claiming a successful update", async () => {
+	it("reports approval failure without claiming a successful update", async () => {
 		const { state, task, callbacks } = fixture()
 		const failure = new Error("approval could not be saved")
 		callbacks.askApproval.mockRejectedValueOnce(failure)

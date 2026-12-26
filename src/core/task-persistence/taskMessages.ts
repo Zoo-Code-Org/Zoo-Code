@@ -80,8 +80,6 @@ export type SaveTaskMessagesOptions = {
 	taskId: string
 	globalStoragePath: string
 	merge?: boolean
-	/** An approval may update only a proposal still present under the history lock. */
-	approvalTarget?: ClineMessage
 }
 
 export async function saveTaskMessages({
@@ -89,7 +87,6 @@ export async function saveTaskMessages({
 	taskId,
 	globalStoragePath,
 	merge = false,
-	approvalTarget,
 }: SaveTaskMessagesOptions): Promise<ClineMessage[]> {
 	ensureMessageIdentifiers(messages)
 	const taskDir = await getTaskDirectoryPath(globalStoragePath, taskId)
@@ -98,24 +95,6 @@ export async function saveTaskMessages({
 	await safeWriteJson(filePath, messages, {
 		...(merge && {
 			merge: (existing, incoming) => {
-				if (approvalTarget) {
-					const matches = Array.isArray(existing)
-						? existing.filter((row) => row?.messageId === approvalTarget.messageId)
-						: []
-					const [proposal] = matches
-					if (
-						!approvalTarget.messageId ||
-						matches.length !== 1 ||
-						proposal.type !== "ask" ||
-						proposal.ask !== "tool" ||
-						proposal.ts !== approvalTarget.ts ||
-						proposal.text !== approvalTarget.text ||
-						proposal.partial === true ||
-						proposal.isAnswered === true
-					) {
-						throw new Error("The checklist proposal is no longer pending on disk.")
-					}
-				}
 				savedMessages = mergeClineMessageSnapshots(existing, incoming) as ClineMessage[]
 				return savedMessages
 			},

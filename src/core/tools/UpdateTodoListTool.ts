@@ -2,6 +2,7 @@ import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import type { ToolUse } from "../../shared/tools"
+import cloneDeep from "clone-deep"
 import { TodoItem } from "@roo-code/types"
 import { parseTodoListPreview, parseTodoListInput } from "./todoChecklist"
 import { getLatestTodo } from "../../shared/todo"
@@ -11,6 +12,8 @@ export { parseMarkdownChecklist } from "./todoChecklist"
 interface UpdateTodoListParams {
 	todos: unknown
 }
+
+let approvedTodoList: TodoItem[] | undefined = undefined
 
 export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 	readonly name = "update_todo_list" as const
@@ -34,13 +37,40 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 				todos: normalizedTodos,
 			})
 
-			if (!(await askApproval("tool", approvalMsg))) {
+			approvedTodoList = cloneDeep(normalizedTodos)
+			const didApprove = await askApproval("tool", approvalMsg)
+			if (!didApprove) {
 				pushToolResult("User declined to update the todoList.")
 				return
 			}
 
+			const isTodoListChanged =
+				approvedTodoList !== undefined && JSON.stringify(normalizedTodos) !== JSON.stringify(approvedTodoList)
+			if (isTodoListChanged) {
+				normalizedTodos = approvedTodoList ?? []
+				// Non-blocking: a failed notification must not abort persisting the edited list.
+				void task
+					.say(
+						"user_edit_todos",
+						JSON.stringify({
+							tool: "updateTodoList",
+							todos: normalizedTodos,
+						}),
+					)
+					.catch((error) => {
+						console.error("[UpdateTodoListTool] Failed to post user_edit_todos:", error)
+					})
+			}
+
+			await setTodoListForTask(task, normalizedTodos)
 			task.consecutiveMistakeCount = 0
-			pushToolResult(formatResponse.toolResult("Todo list updated successfully."))
+
+			if (isTodoListChanged) {
+				const md = todoListToMarkdown(normalizedTodos)
+				pushToolResult(formatResponse.toolResult("User edits todo:\n\n" + md))
+			} else {
+				pushToolResult(formatResponse.toolResult("Todo list updated successfully."))
+			}
 		} catch (error) {
 			await handleError("update todo list", error instanceof Error ? error : new Error(String(error)))
 		}
@@ -66,12 +96,32 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 	}
 }
 
+export async function setTodoListForTask(cline?: Task, todos?: TodoItem[]) {
+	if (cline === undefined) return
+	cline.todoList = Array.isArray(todos) ? todos : []
+}
+
 export function restoreTodoListForTask(cline: Task, todoList?: TodoItem[]) {
 	if (todoList) {
 		cline.todoList = Array.isArray(todoList) ? todoList : []
 		return
 	}
 	cline.todoList = getLatestTodo(cline.clineMessages)
+}
+
+function todoListToMarkdown(todos: TodoItem[]): string {
+	return todos
+		.map((t) => {
+			let box = "[ ]"
+			if (t.status === "completed") box = "[x]"
+			else if (t.status === "in_progress") box = "[-]"
+			return `${box} ${t.content}`
+		})
+		.join("\n")
+}
+
+export function setPendingTodoList(todos: TodoItem[]) {
+	approvedTodoList = todos
 }
 
 export const updateTodoListTool = new UpdateTodoListTool()

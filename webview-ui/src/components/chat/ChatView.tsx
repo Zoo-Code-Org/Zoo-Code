@@ -286,8 +286,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// would have to true again even if messages didn't change.
 	const lastMessage = useMemo(() => messages.at(-1), [messages])
 	const secondLastMessage = useMemo(() => messages.at(-2), [messages])
-	const isAutoApprovedToolPending =
-		lastMessage?.ask === "tool" && lastMessage.autoApprovalDecision === "approve" && !lastMessage.isAnswered
 
 	const volume = typeof soundVolume === "number" ? soundVolume : 0.5
 	const [playNotification] = useSound(`${audioBaseUri}/notification.wav`, { volume, soundEnabled, interrupt: true })
@@ -376,15 +374,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							setSecondaryButtonKey(undefined)
 							break
 						case "tool":
-							// An automatically accepted proposal can still be saving. Queue input while it commits.
-							if (isAutoApprovedToolPending) {
-								setSendingDisabled(true)
-								setClineAsk(undefined)
-								setEnableButtons(false)
-								setPrimaryButtonKey(undefined)
-								setSecondaryButtonKey(undefined)
-								break
-							}
 							setSendingDisabled(isPartial)
 							setClineAsk("tool")
 							setEnableButtons(!isPartial)
@@ -545,7 +534,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 			}
 		}
-	}, [isAutoApprovedToolPending, lastMessage, secondLastMessage])
+	}, [lastMessage, secondLastMessage])
 
 	// Update button text when messages change (e.g., completion_result is added) for subtasks in resume_task state
 	useEffect(() => {
@@ -612,10 +601,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	}, [])
 
 	const isStreaming = useMemo(() => {
-		if (isAutoApprovedToolPending) {
-			return true
-		}
-
 		// Checking clineAsk isn't enough since messages effect may be called
 		// again for a tool for example, set clineAsk to its value, and if the
 		// next message is not an ask then it doesn't reset. This is likely due
@@ -657,7 +642,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		}
 
 		return false
-	}, [modifiedMessages, clineAsk, enableButtons, primaryButtonText, isAutoApprovedToolPending])
+	}, [modifiedMessages, clineAsk, enableButtons, primaryButtonText])
 
 	const markFollowUpAsAnswered = useCallback(() => {
 		const lastFollowUpMessage = messagesRef.current.findLast((msg: ClineMessage) => msg.ask === "followup")
@@ -1704,8 +1689,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		acceptInput: () => {
 			const hasInput = inputValue.trim() || selectedImages.length > 0
 
-			// Queue drafts while running a command or committing an auto-approved tool.
-			if ((clineAskRef.current === "command_output" || isAutoApprovedToolPending) && hasInput) {
+			// Special case: during command_output, queue the message instead of
+			// triggering the primary button action (which would lose the message)
+			if (clineAskRef.current === "command_output" && hasInput) {
 				const text = inputValue.trim()
 				postDraft({ type: "queueMessage" }, text, selectedImages)
 				return

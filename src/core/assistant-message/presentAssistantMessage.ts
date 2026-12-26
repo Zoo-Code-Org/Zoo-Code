@@ -668,7 +668,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				isProtected?: boolean,
 				autoApprovalContext?: AutoApprovalContext,
 			) => {
-				const { response, text, images, queuedMessageId, autoDenyDetail, feedbackPersisted } = await cline.ask(
+				const { response, text, images, queuedMessageId, autoDenyDetail } = await cline.ask(
 					type,
 					partialMessage,
 					false,
@@ -728,7 +728,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					if (!persisted) {
 						throw new Error(`Failed to persist queued approval feedback ${queuedMessageId}`)
 					}
-				} else if (!feedbackPersisted && (text || images?.length)) {
+				} else if (text || images?.length) {
 					await cline.say("user_feedback", text ?? "", images)
 				}
 				if (text || images?.length) {

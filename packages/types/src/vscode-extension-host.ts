@@ -183,6 +183,8 @@ export interface ExtensionMessage {
 	bedrockModels?: BedrockCatalogEntry[]
 	ollamaModels?: ModelRecord
 	lmStudioModels?: ModelRecord
+	lmStudioModelAliases?: ModelRecord
+	lmStudioModelsPreview?: boolean
 	vsCodeLmModels?: {
 		vendor?: string
 		family?: string
@@ -578,6 +580,7 @@ export type EditQueuedMessagePayload = z.infer<typeof editQueuedMessagePayloadSc
 
 export interface WebviewMessage {
 	type:
+		| "updateTodoList"
 		| "deleteMultipleTasksWithIds"
 		| "currentApiConfigName"
 		| "saveApiConfiguration"
