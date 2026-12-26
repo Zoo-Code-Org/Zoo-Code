@@ -117,12 +117,21 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 
 	// Keep a loaded preview across unrelated chat messages. Read again when the
 	// file changes, the task changes, or the user opens the row again.
+	// An editor save or command can change the disk diff without adding a chat edit.
+	const request =
+		panelExpanded && expandedPaths.size
+			? clineMessages?.findLast((message) => message.say === "api_req_started")
+			: undefined
+	const revision = request && originalKey(request)
+	const previousRevision = useRef(revision)
 	const previousFiles = useRef(new Map<string, FileChangeEntry[]>())
 	useEffect(() => {
+		const refresh = previousRevision.current !== revision
+		previousRevision.current = revision
 		const previous = previousFiles.current
 		const active = new Map<string, FileChangeEntry[]>()
 		const unchanged = new Set<string>()
-		if (expandedTaskIdRef.current === taskId) {
+		if (panelExpanded && expandedTaskIdRef.current === taskId) {
 			for (const path of expandedPaths) {
 				const entries = byPath.get(path)
 				if (!entries?.[0]?.hasOriginalContent) continue
@@ -135,6 +144,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		for (const [key, old] of previous) {
 			const entries = active.get(key)
 			if (
+				!refresh &&
 				entries &&
 				old.length === entries.length &&
 				entries.every(
@@ -162,7 +172,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			pendingPathsRef.current.set(key, requestId)
 			vscode.postMessage({ type: "readFileContent", text: key, requestId })
 		}
-	}, [byPath, expandedPaths, taskId])
+	}, [byPath, expandedPaths, taskId, revision, panelExpanded])
 
 	// Aggregate total lines added/removed across all files for the panel header
 	const totalStats = useMemo(() => {

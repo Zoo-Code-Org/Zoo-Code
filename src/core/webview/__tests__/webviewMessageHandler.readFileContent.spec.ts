@@ -122,6 +122,7 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 	it("blocks path traversal with ../", async () => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",
+			requestId: "denied-read",
 			text: "../../../etc/passwd",
 		})
 
@@ -129,6 +130,7 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(
 			expect.objectContaining({
 				type: "fileContent",
+				requestId: "denied-read",
 				fileContent: expect.objectContaining({
 					path: "../../../etc/passwd",
 					content: null,
@@ -141,6 +143,7 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 	it("blocks absolute paths outside the workspace", async () => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",
+			requestId: "denied-read",
 			text: "/etc/shadow",
 		})
 
@@ -148,6 +151,7 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(
 			expect.objectContaining({
 				type: "fileContent",
+				requestId: "denied-read",
 				fileContent: expect.objectContaining({
 					path: "/etc/shadow",
 					content: null,
@@ -160,6 +164,7 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 	it("blocks traversal disguised in the middle of a path", async () => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",
+			requestId: "denied-read",
 			text: "src/../../../../etc/passwd",
 		})
 
@@ -167,6 +172,7 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(
 			expect.objectContaining({
 				type: "fileContent",
+				requestId: "denied-read",
 				fileContent: expect.objectContaining({
 					content: null,
 					error: "Path is outside workspace",
@@ -178,6 +184,7 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 	it("returns error when no path is provided", async () => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",
+			requestId: "denied-read",
 			text: "",
 		})
 
@@ -185,6 +192,7 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(
 			expect.objectContaining({
 				type: "fileContent",
+				requestId: "denied-read",
 				fileContent: expect.objectContaining({
 					content: null,
 					error: "No path provided",
@@ -193,6 +201,30 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		)
 	})
 
+	it.each(["no workspace", "read failure"])("returns a correlated error for %s", async (reason) => {
+		// Exercise the missing-directory fallback with neither a task nor a provider cwd.
+		const provider = Object.create(mockProvider, {
+			cwd: { value: "" },
+			getCurrentTask: { value: () => undefined },
+		}) as ClineProvider
+		if (reason === "read failure") vi.mocked(fs.readFile).mockRejectedValueOnce(new Error("unavailable"))
+		await webviewMessageHandler(reason === "no workspace" ? provider : mockProvider, {
+			type: "readFileContent",
+			text: "a.ts",
+			requestId: "error-read",
+		})
+		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "fileContent",
+				requestId: "error-read",
+				fileContent: expect.objectContaining({
+					path: "a.ts",
+					content: null,
+					error: expect.stringContaining(reason === "no workspace" ? "No workspace path" : "unavailable"),
+				}),
+			}),
+		)
+	})
 	it("allows reading a file using an absolute path within the workspace", async () => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",

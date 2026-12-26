@@ -490,6 +490,43 @@ describe("FileChangesPanel", () => {
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+fresh row")
 			expect(requestsOfType("readFileContent")).toHaveLength(2)
 		})
+		it("refreshes an open preview once per request even without a new tool edit", () => {
+			const edit = createEditWithOriginal({ originalContent: "start\n" })
+			const { rerender } = renderPanel([edit], "task-A")
+			expandRow()
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "before\n" } })
+			const renderRequest = (text: string) =>
+				rerender(
+					<TranslationProvider>
+						<FileChangesPanel
+							taskId="task-A"
+							clineMessages={[edit, { ts: TS + 1, type: "say", say: "api_req_started", text }]}
+						/>
+					</TranslationProvider>,
+				)
+			renderRequest("start")
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "after\n" } })
+			renderRequest("streaming")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+after")
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+		})
+		it("ignores uncorrelated replies and replies to closed rows", () => {
+			renderPanel([createEditWithOriginal({ originalContent: "base\n", diff: "recorded patch" })], "task-A")
+			expandRow()
+			const stale = { type: "fileContent", fileContent: { path: "src/foo.ts", content: "stale\n" } }
+			act(() => {
+				window.dispatchEvent(new MessageEvent("message", { data: stale }))
+			})
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("recorded patch")
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			respond(stale)
+			expect(requestsOfType("readFileContent")).toHaveLength(1)
+			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("recorded patch")
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+		})
 		it("refreshes a later edit without rereading an unchanged neighboring file", () => {
 			const first = createEditWithOriginal({ originalContent: "start\n" })
 			const second = { ...createEditWithOriginal({ diff: "second" }), ts: TS + 1 }
