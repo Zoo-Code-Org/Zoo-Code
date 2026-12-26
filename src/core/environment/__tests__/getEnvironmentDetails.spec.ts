@@ -11,7 +11,8 @@ import { getApiMetrics } from "../../../shared/getApiMetrics"
 import { listFiles } from "../../../services/glob/list-files"
 import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../../integrations/terminal/Terminal"
-import { arePathsEqual } from "../../../utils/path"
+import path from "path"
+import os from "os"
 import { FileContextTracker } from "../../context-tracking/FileContextTracker"
 import { ApiHandler } from "../../../api/index"
 import { ClineProvider } from "../../webview/ClineProvider"
@@ -20,7 +21,9 @@ import { formatResponse } from "../../prompts/responses"
 import { getGitStatus } from "../../../utils/git"
 import { Task } from "../../task/Task"
 
+const workspace = vi.hoisted(() => ({ workspaceFolders: undefined as { uri: { fsPath: string } }[] | undefined }))
 vi.mock("vscode", () => ({
+	workspace,
 	window: {
 		tabGroups: { all: [], onDidChangeTabs: vi.fn() },
 		visibleTextEditors: [],
@@ -47,7 +50,6 @@ vi.mock("../../../shared/getApiMetrics")
 vi.mock("../../../services/glob/list-files")
 vi.mock("../../../integrations/terminal/TerminalRegistry")
 vi.mock("../../../integrations/terminal/Terminal")
-vi.mock("../../../utils/path")
 vi.mock("../../../utils/git")
 vi.mock("../../prompts/responses")
 vi.mock("../../tools/validateToolUse")
@@ -70,6 +72,7 @@ describe("getEnvironmentDetails", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
+		workspace.workspaceFolders = []
 
 		mockState = {
 			terminalOutputLineLimit: 100,
@@ -130,7 +133,6 @@ describe("getEnvironmentDetails", () => {
 		;(isToolAllowedForMode as Mock).mockReturnValue(true)
 		;(listFiles as Mock).mockResolvedValue([["file1.ts", "file2.ts"], false])
 		;(formatResponse.formatFilesList as Mock).mockReturnValue("file1.ts\nfile2.ts")
-		;(arePathsEqual as Mock).mockReturnValue(false)
 		;(Terminal.compressTerminalOutput as Mock).mockImplementation((output: string) => {
 			return output
 		})
@@ -184,6 +186,35 @@ describe("getEnvironmentDetails", () => {
 		)
 	})
 
+	it.each([undefined, [{ uri: { fsPath: mockCwd } }], [{ uri: { fsPath: mockCwd + "/./" } }]])(
+		"omits the workspace list for %j",
+		async (folders) => {
+			workspace.workspaceFolders = folders
+
+			expect(await getEnvironmentDetails(mockCline as Task, true)).not.toContain("# Open Workspace Folders")
+		},
+	)
+
+	it("reports a single different workspace root", async () => {
+		const root = process.platform === "win32" ? "D:\\other" : mockCwd + "\\"
+		workspace.workspaceFolders = [{ uri: { fsPath: root } }]
+		expect(await getEnvironmentDetails(mockCline as Task, false)).toContain(
+			"# Open Workspace Folders\n" + (process.platform === "win32" ? "D:/other" : root),
+		)
+	})
+
+	it("reports nested and independent roots without scanning their trees", async () => {
+		const roots = [mockCwd, `${mockCwd}/projectA`, "/test/third"]
+		workspace.workspaceFolders = roots.map((fsPath) => ({ uri: { fsPath } }))
+		const details = await getEnvironmentDetails(mockCline as Task, true)
+		expect(details).toContain(`# Open Workspace Folders\n${roots.join("\n")}`)
+		expect(listFiles).toHaveBeenCalledExactlyOnceWith(mockCwd, true, 50)
+		expect(await getEnvironmentDetails(mockCline as Task, false)).toContain(
+			`# Open Workspace Folders\n${roots.join("\n")}`,
+		)
+		expect(listFiles).toHaveBeenCalledOnce()
+	})
+
 	it("should not include file details when includeFileDetails is false", async () => {
 		await getEnvironmentDetails(mockCline as Task, false)
 		expect(listFiles).not.toHaveBeenCalled()
@@ -191,8 +222,10 @@ describe("getEnvironmentDetails", () => {
 	})
 
 	it("should handle desktop directory specially", async () => {
-		;(arePathsEqual as Mock).mockReturnValue(true)
-		const result = await getEnvironmentDetails(mockCline as Task, true)
+		const result = await getEnvironmentDetails(
+			{ ...mockCline, cwd: path.join(os.homedir(), "Desktop") } as Task,
+			true,
+		)
 		expect(result).toContain("Desktop files not shown automatically")
 		expect(listFiles).not.toHaveBeenCalled()
 	})

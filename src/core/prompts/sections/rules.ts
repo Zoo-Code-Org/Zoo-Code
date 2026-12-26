@@ -1,5 +1,7 @@
+import * as vscode from "vscode"
 import type { SystemPromptSettings } from "../types"
 
+import { getWorkspaceRootsForPrompt } from "../../../utils/path"
 import { getShell } from "../../../utils/shell"
 
 import type { EffectiveToolPolicy } from "../tools/effective-tool-policy"
@@ -95,11 +97,13 @@ export function getRulesSection(
 
 	rules.push(`The project base directory is: ${cwd.toPosix()}`)
 
-	rules.push(
-		hasExecuteCommand
-			? `All file paths must be relative to this directory. However, commands may change directories in terminals, so respect working directory specified by the response to execute_command.`
-			: "All file paths must be relative to this directory.",
-	)
+	const pathRule = getWorkspaceRootsForPrompt(cwd, vscode.workspace.workspaceFolders).length
+		? "Use paths relative to this directory. For other open workspace folders listed in environment_details, use absolute paths subject to tool permissions."
+		: "All file paths must be relative to this directory."
+	const terminalNote = hasExecuteCommand
+		? " However, commands may change directories in terminals, so respect working directory specified by the response to execute_command."
+		: ""
+	rules.push(pathRule + terminalNote)
 
 	rules.push(
 		`You are stuck operating from '${cwd.toPosix()}', so be sure to pass in the correct 'path' parameter when using tools that require a path.`,

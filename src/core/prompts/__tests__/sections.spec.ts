@@ -1,3 +1,4 @@
+import * as vscode from "vscode"
 import { addCustomInstructions } from "../sections/custom-instructions"
 import { getCapabilitiesSection } from "../sections/capabilities"
 import { getRulesSection, getCommandChainOperator } from "../sections/rules"
@@ -260,6 +261,21 @@ describe("getRulesSection", () => {
 		useAgentRules: true,
 		newTaskRequireTodos: false,
 	}
+
+	it.each([true, false])("directs tools to the other root with command access %s", (commands) => {
+		const folders = vi.spyOn(vscode.workspace, "workspaceFolders", "get").mockReturnValue([
+			{ uri: vscode.Uri.file(cwd), name: "base", index: 0 },
+			{ uri: vscode.Uri.file("/other"), name: "other", index: 1 },
+		])
+		try {
+			const rules = getRulesSection(cwd, settings, policyFor(commands ? ["read", "command"] : ["read"]))
+			expect(rules).toContain("use absolute paths subject to tool permissions")
+			expect(rules).not.toContain("All file paths must be relative")
+			expect(rules.includes("commands may change directories")).toBe(commands)
+		} finally {
+			folders.mockRestore()
+		}
+	})
 
 	it("includes standard rules", () => {
 		const result = getRulesSection(cwd, settings, policyFor(["read", "edit", "command"]))
