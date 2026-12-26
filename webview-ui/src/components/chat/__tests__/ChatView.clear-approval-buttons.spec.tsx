@@ -565,7 +565,7 @@ describe("ChatView approval button behavior", () => {
 	})
 
 	function invoke(
-		invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick" | "sendMessage",
+		invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick" | "sendMessage" | "newChat",
 		text?: string,
 		images?: string[],
 	) {
@@ -593,6 +593,23 @@ describe("ChatView approval button behavior", () => {
 				.mocked(vscode.postMessage)
 				.mock.calls.map(([m]) => m)
 				.filter((m) => m.type === "queueMessage")
+
+		it("restores text and images after startup fails for the registered task", () => {
+			renderChatView()
+			act(() => hydrateState([], draft.taskId))
+			invoke("newChat")
+			const text = "follow-up"
+			deliver({ ...draft, text, segments: [{ text, source: "user" }] })
+
+			expect(screen.getByRole("textbox")).toHaveValue(text)
+			expect(vscode.postMessage).toHaveBeenCalledWith({
+				type: "acceptReturnedDraft",
+				taskId: draft.taskId,
+				requestId: draft.requestId,
+			})
+			send()
+			expect(queued()).toMatchObject([{ taskId: draft.taskId, text, images: [image] }])
+		})
 
 		it("keeps an image-only submission separate from a full composer and ignores replays", () => {
 			renderChatView()
