@@ -23,6 +23,22 @@ describe("task command output references", () => {
 		await fs.rm(directory, { recursive: true, force: true })
 	})
 
+	it.each(["list", "dispose"])("removes dead captures on %s while retaining live captures", async (operation) => {
+		const files = ["cmd-1." + process.pid + ".partial", "cmd-2.23456.partial", "cmd-3.23457.partial", "cmd-4.txt"]
+		for (const file of files) await fs.writeFile(path.join(directory, file), "output")
+		const probe = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+			expect(signal).toBe(0)
+			throw Object.assign(new Error("probe"), { code: pid === 23456 ? "ESRCH" : "EPERM" })
+		})
+		try {
+			if (operation === "list") expect(await listCommandOutputs(directory)).toEqual(["cmd-4.txt"])
+			else await flushArtifactRegistrations(directory)
+			expect(probe).not.toHaveBeenCalledWith(process.pid, 0)
+			expect((await fs.readdir(directory)).sort()).toEqual([files[0], files[2], files[3]].sort())
+		} finally {
+			probe.mockRestore()
+		}
+	})
 	it("does not recreate a removed task directory when the staged file is gone", async () => {
 		const taskDir = path.join(directory, "task")
 		const outputDir = path.join(taskDir, "command-output")

@@ -68,6 +68,7 @@ export function registerCommandOutput(
 /** Disposal drains pending registrations; saved output belongs to the task directory, not the live Task. */
 export async function flushArtifactRegistrations(outputDir: string): Promise<void> {
 	const directory = path.resolve(outputDir)
+	await sweepAbandonedCaptures(directory)
 	while (pending.has(directory)) {
 		const operations = pending.get(directory)
 		if (!operations) break
@@ -77,9 +78,33 @@ export async function flushArtifactRegistrations(outputDir: string): Promise<voi
 	}
 }
 
+// A task can outlive the host writing a capture. Never reap a live host's background output.
+async function removeAbandonedCapture(directory: string, file: string) {
+	const owner = /^cmd-\d+\.([1-9]\d*)\.partial$/.exec(file)
+	if (!owner || Number(owner[1]) === process.pid) return
+	try {
+		process.kill(Number(owner[1]), 0)
+	} catch (error) {
+		if (getErrorCode(error) === "ESRCH")
+			await fs
+				.unlink(path.join(directory, file))
+				.catch((error: unknown) => console.warn("Could not remove abandoned output", error))
+	}
+}
+
+async function sweepAbandonedCaptures(directory: string, files?: string[]) {
+	try {
+		for (const file of files ?? (await fs.readdir(directory)))
+			if (file.endsWith(".partial")) await removeAbandonedCapture(directory, file)
+	} catch (error) {
+		if (getErrorCode(error) !== "ENOENT") console.warn("Could not check interrupted captures", error)
+	}
+}
+
 export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 	try {
 		const files = await fs.readdir(outputDir)
+		await sweepAbandonedCaptures(outputDir, files)
 		const artifacts = await Promise.all(
 			files
 				.filter((file) => shortName.test(file) || legacyName.test(file))

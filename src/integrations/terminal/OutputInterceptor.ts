@@ -100,7 +100,10 @@ export class OutputInterceptor {
 		this.headBudget = Math.floor(this.previewBytes / 2)
 		this.tailBudget = this.previewBytes - this.headBudget
 		this.artifactPath = options.storageDir
-			? path.join(options.storageDir, `cmd-${options.executionId}.${options.stageOutput ? "partial" : "txt"}`)
+			? path.join(
+					options.storageDir,
+					`cmd-${options.executionId}.${options.stageOutput ? process.pid + ".partial" : "txt"}`,
+				)
 			: null
 	}
 

@@ -1,5 +1,6 @@
 import { markToolRejected } from "../task/toolExecutionContext"
 import fs from "fs/promises"
+import { getErrorCode } from "../../utils/errorCode"
 import { constants as fsConstants } from "fs"
 import * as path from "path"
 import * as vscode from "vscode"
@@ -601,10 +602,9 @@ export async function executeCommandInTerminal(
 				// We await finalize() to ensure the artifact file is fully flushed
 				// before we advertise the artifact_id to the LLM.
 				if (interceptor) {
-					// A foreground command can finish without a trailing newline. Only append
+					// Both terminals detach line listeners at the background transition. Append
 					// a missing suffix if the terminal's final snapshot agrees with the captured tail.
 					if (
-						!runInBackground &&
 						output &&
 						output.length > interceptedChars &&
 						output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length)
@@ -623,13 +623,25 @@ export async function executeCommandInTerminal(
 							try {
 								const legacy = path.join(directory, `cmd-${executionId}.txt`)
 								// Publish without overwriting a previous execution with the same ID.
-								await fs.link(file, legacy)
+								try {
+									await fs.link(file, legacy)
+								} catch (linkError) {
+									if (
+										!["ENOTSUP", "EOPNOTSUPP", "EPERM", "EXDEV", "ENOSYS"].includes(
+											getErrorCode(linkError) ?? "",
+										)
+									)
+										throw linkError
+									await fs.copyFile(file, legacy, fsConstants.COPYFILE_EXCL)
+								}
 								persistedResult.artifactPath = legacy
+							} catch (publicationError) {
+								console.warn("[ExecuteCommandTool] Legacy output publication failed:", publicationError)
+								persistedResult.artifactPath = null
+							} finally {
 								await fs.unlink(file).catch((cleanupError) => {
 									console.warn("[ExecuteCommandTool] Could not remove staged output:", cleanupError)
 								})
-							} catch {
-								persistedResult.artifactPath = null
 							}
 						}
 					}
