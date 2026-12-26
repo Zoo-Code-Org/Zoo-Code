@@ -193,7 +193,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			const prior = this.describeAppliedChanges(committed)
 			if (error instanceof AskIgnoredError) {
 				if (prior) pushToolResult(prior.trim())
-				if (task.diffViewProvider.isEditing) await task.diffViewProvider.reset(previewOwner)
+				if (task.diffViewProvider.isEditing) await task.diffViewProvider.revertChanges(previewOwner)
 				return
 			}
 			const failure = error instanceof Error ? error : new Error(String(error))
@@ -202,15 +202,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		}
 	}
 
-	private async handleAddFile({
-		change,
-		absolutePath,
-		relPath,
-		task,
-		callbacks,
-		isWriteProtected,
-		committed,
-	}: PatchEdit): Promise<true | void> {
+	private async handleAddFile(edit: PatchEdit): Promise<true | void> {
+		const { change, absolutePath, relPath, task, callbacks, isWriteProtected, committed } = edit
 		const { askApproval, pushToolResult } = callbacks
 
 		// Check if file already exists
@@ -297,14 +290,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		return true
 	}
 
-	private async handleDeleteFile({
-		absolutePath,
-		relPath,
-		task,
-		callbacks,
-		isWriteProtected,
-		committed,
-	}: PatchEdit): Promise<true | void> {
+	private async handleDeleteFile(edit: PatchEdit): Promise<true | void> {
+		const { absolutePath, relPath, task, callbacks, isWriteProtected, committed } = edit
 		const { askApproval, pushToolResult } = callbacks
 
 		// unlink follows directory links but removes the final entry itself.
@@ -442,15 +429,8 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		return false
 	}
 
-	private async handleUpdateFile({
-		change,
-		absolutePath,
-		relPath,
-		task,
-		callbacks,
-		isWriteProtected,
-		committed,
-	}: PatchEdit): Promise<boolean | void> {
+	private async handleUpdateFile(edit: PatchEdit): Promise<boolean | void> {
+		const { change, absolutePath, relPath, task, callbacks, isWriteProtected, committed } = edit
 		const { askApproval, pushToolResult } = callbacks
 
 		// Check if file exists

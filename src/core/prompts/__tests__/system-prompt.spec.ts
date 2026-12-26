@@ -212,14 +212,14 @@ describe("SYSTEM_PROMPT", () => {
 
 	it("includes independent workspace roots in the generated rules", async () => {
 		const original = vscode.workspace.workspaceFolders
-		const roots = ["/test/path", "/test/other"]
+		const roots = ["/test/path", process.platform === "win32" ? "/test/other" : "/test/other\\archive"]
 		try {
 			Object.defineProperty(vscode.workspace, "workspaceFolders", {
 				configurable: true,
 				value: roots.map((fsPath) => ({ uri: { fsPath } })),
 			})
 			const prompt = await SYSTEM_PROMPT(mockContext, roots[0], false, undefined, undefined, defaultModeSlug)
-			expect(prompt).toContain("Workspace roots: /test/path, /test/other.")
+			expect(prompt).toContain("Workspace roots: " + roots.join(", ") + ".")
 		} finally {
 			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: original })
 		}

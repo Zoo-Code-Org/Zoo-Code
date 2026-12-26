@@ -516,7 +516,8 @@ export class DiffViewProvider {
 		return JSON.stringify(result)
 	}
 
-	async revertChanges(): Promise<void> {
+	async revertChanges(owner?: symbol): Promise<void> {
+		if (owner && owner !== this.previewOwner) return
 		if (!this.relPath || !this.activeDiffEditor) {
 			return
 		}
@@ -531,19 +532,22 @@ export class DiffViewProvider {
 		this.cancelDeferredScroll()
 
 		if (!fileExists) {
+			const createdDirs = this.createdDirs.slice().reverse()
 			if (updatedDocument.isDirty) {
 				await updatedDocument.save()
 			}
 
+			if (owner && owner !== this.previewOwner) return
 			await this.closeAllDiffViews()
 			// The file was newly created for this edit; close its transiently
 			// opened tab before deleting it from disk.
 			await this.closeFileTab(absolutePath)
+			if (owner && owner !== this.previewOwner) return
 			await fs.unlink(absolutePath)
 
 			// Remove only the directories we created, in reverse order.
-			for (let i = this.createdDirs.length - 1; i >= 0; i--) {
-				await fs.rmdir(this.createdDirs[i])
+			for (const dir of createdDirs) {
+				await fs.rmdir(dir)
 			}
 		} else {
 			// Revert document.
@@ -560,7 +564,9 @@ export class DiffViewProvider {
 			// this won't show in local history unless of course the user made
 			// changes and saved during the edit.
 			await vscode.workspace.applyEdit(edit)
+			if (owner && owner !== this.previewOwner) return
 			await updatedDocument.save()
+			if (owner && owner !== this.previewOwner) return
 
 			await this.closeAllDiffViews()
 
@@ -581,10 +587,11 @@ export class DiffViewProvider {
 
 		// Restore any preview tabs the diff evicted, reconstructing the user's
 		// prior not-yet-edited tab state.
+		if (owner && owner !== this.previewOwner) return
 		await this.restorePreviewTabs()
 
 		// Edit is done.
-		await this.reset()
+		await this.reset(owner)
 	}
 
 	private async closeAllDiffViews(): Promise<void> {

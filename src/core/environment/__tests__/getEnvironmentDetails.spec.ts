@@ -12,7 +12,7 @@ import { getApiMetrics } from "../../../shared/getApiMetrics"
 import { listFiles } from "../../../services/glob/list-files"
 import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../../integrations/terminal/Terminal"
-import { arePathsEqual } from "../../../utils/path"
+import os from "node:os"
 import { FileContextTracker } from "../../context-tracking/FileContextTracker"
 import { ApiHandler } from "../../../api/index"
 import { ClineProvider } from "../../webview/ClineProvider"
@@ -49,7 +49,7 @@ vi.mock("../../../shared/getApiMetrics")
 vi.mock("../../../services/glob/list-files")
 vi.mock("../../../integrations/terminal/TerminalRegistry")
 vi.mock("../../../integrations/terminal/Terminal")
-vi.mock("../../../utils/path")
+
 vi.mock("../../../utils/git")
 vi.mock("../../prompts/responses")
 vi.mock("../../tools/validateToolUse")
@@ -133,7 +133,6 @@ describe("getEnvironmentDetails", () => {
 		;(isToolAllowedForMode as Mock).mockReturnValue(true)
 		;(listFiles as Mock).mockResolvedValue([["file1.ts", "file2.ts"], false])
 		;(formatResponse.formatFilesList as Mock).mockReturnValue("file1.ts\nfile2.ts")
-		;(arePathsEqual as Mock).mockReturnValue(false)
 		;(Terminal.compressTerminalOutput as Mock).mockImplementation((output: string) => {
 			return output
 		})
@@ -187,10 +186,22 @@ describe("getEnvironmentDetails", () => {
 		)
 	})
 
-	it.each([undefined, [{ uri: { fsPath: mockCwd } }]])("omits the workspace list for %j", async (folders) => {
-		Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: folders })
-		vi.mocked(arePathsEqual).mockImplementation((a, b) => a === b)
-		expect(await getEnvironmentDetails(mockCline as Task, true)).not.toContain("# Open Workspace Folders")
+	it.each([undefined, [{ uri: { fsPath: mockCwd } }], [{ uri: { fsPath: mockCwd + "/./" } }]])(
+		"omits the workspace list for %j",
+		async (folders) => {
+			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: folders })
+
+			expect(await getEnvironmentDetails(mockCline as Task, true)).not.toContain("# Open Workspace Folders")
+		},
+	)
+
+	it("reports a single different workspace root", async () => {
+		const root = process.platform === "win32" ? "/other" : "/other\\archive"
+		Object.defineProperty(vscode.workspace, "workspaceFolders", {
+			configurable: true,
+			value: [{ uri: { fsPath: root } }],
+		})
+		expect(await getEnvironmentDetails(mockCline as Task, false)).toContain("# Open Workspace Folders\n" + root)
 	})
 
 	it("reports nested and independent roots without scanning their trees", async () => {
@@ -215,8 +226,7 @@ describe("getEnvironmentDetails", () => {
 	})
 
 	it("should handle desktop directory specially", async () => {
-		;(arePathsEqual as Mock).mockReturnValue(true)
-		const result = await getEnvironmentDetails(mockCline as Task, true)
+		const result = await getEnvironmentDetails({ ...mockCline, cwd: os.homedir() + "/Desktop" } as Task, true)
 		expect(result).toContain("Desktop files not shown automatically")
 		expect(listFiles).not.toHaveBeenCalled()
 	})

@@ -221,7 +221,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 
 	const roots = vscode.workspace.workspaceFolders?.map(({ uri }) => uri.fsPath) ?? []
 	if (roots.length > 1 || roots.some((root) => !arePathsEqual(root, cline.cwd))) {
-		details += `\n\n# Open Workspace Folders\n${roots.map((root) => root.toPosix()).join("\n")}`
+		details += `\n\n# Open Workspace Folders\n${roots.map((root) => (process.platform === "win32" ? root.toPosix() : root)).join("\n")}`
 	}
 
 	if (includeFileDetails) {

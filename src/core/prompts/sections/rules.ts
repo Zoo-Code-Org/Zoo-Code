@@ -99,7 +99,7 @@ export function getRulesSection(
 
 	const hasOtherRoots = workspaceRoots.some((root) => !arePathsEqual(root, cwd))
 	const filePathRule = hasOtherRoots
-		? `Workspace roots: ${workspaceRoots.map((root) => root.toPosix()).join(", ")}. Use a path relative to the project base or an absolute path within another listed root.`
+		? `Workspace roots: ${workspaceRoots.map((root) => (process.platform === "win32" ? root.toPosix() : root)).join(", ")}. Use a path relative to the project base or an absolute path within another listed root.`
 		: "All file paths must be relative to this directory."
 	const commandDirectoryNote = hasExecuteCommand
 		? " However, commands may change directories in terminals, so respect working directory specified by the response to execute_command."

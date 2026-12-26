@@ -15,6 +15,8 @@ vi.mock("delay", () => ({
 
 // Mock fs/promises
 vi.mock("fs/promises", () => ({
+	unlink: vi.fn(),
+	rmdir: vi.fn(),
 	readFile: vi.fn().mockResolvedValue("file content"),
 	writeFile: vi.fn().mockResolvedValue(undefined),
 	access: vi.fn().mockResolvedValue(undefined),
@@ -241,7 +243,7 @@ describe("DiffViewProvider", () => {
 		diffViewProvider["previewOwner"] = current
 		diffViewProvider.isEditing = true
 		const editor = diffViewProvider["activeDiffEditor"]
-		await diffViewProvider.reset(Symbol("old"))
+		await diffViewProvider.revertChanges(Symbol("old"))
 		expect(diffViewProvider["activeDiffEditor"]).toBe(editor)
 		expect(diffViewProvider.isEditing).toBe(true)
 		await diffViewProvider.reset(current)
@@ -255,26 +257,45 @@ describe("DiffViewProvider", () => {
 		diffViewProvider["previewOwner"] = first
 		diffViewProvider.isEditing = true
 		let release!: () => void
-		const closing = new Promise<void>((resolve) => {
-			release = resolve
+		const closing = new Promise<boolean>((resolve) => {
+			release = () => resolve(true)
 		})
-		const closeTabs = vi.fn(() => closing)
-		diffViewProvider["closeAllDiffViews"] = closeTabs
+		const closeTabs = vi.mocked(vscode.window.tabGroups.close).mockReturnValueOnce(closing)
+		const groups = vscode.window.tabGroups
+		const original = groups.all
+		const tab = makeTab(makeDiffTabInput(DIFF_VIEW_URI_SCHEME, "/test/first.ts"), "first")
+		Object.defineProperty(groups, "all", { configurable: true, value: [{ tabs: [tab] }] })
+		const replacement = makeTextEditor({ document: makeTextDocument({ uri: makeUri(`${mockCwd}/next.md`) }) })
 		const pending = diffViewProvider.reset(first)
 		try {
 			expect(closeTabs).toHaveBeenCalledOnce()
 			expect(diffViewProvider.isEditing).toBe(true)
-			diffViewProvider["previewOwner"] = next
-			diffViewProvider.originalContent = "replacement"
+			Object.defineProperty(groups, "all", {
+				configurable: true,
+				value: [{ tabs: [makeTab(makeDiffTabInput(DIFF_VIEW_URI_SCHEME, `${mockCwd}/next.md`), "next")] }],
+			})
+			vi.mocked(vscode.window.showTextDocument).mockResolvedValueOnce(replacement)
+			diffViewProvider.editType = "modify"
+			await diffViewProvider.open("next.md", next)
 		} finally {
 			release()
+			Object.defineProperty(groups, "all", { configurable: true, value: original })
 			await pending
 		}
 		expect(diffViewProvider["previewOwner"]).toBe(next)
-		expect(diffViewProvider.originalContent).toBe("replacement")
+		expect(diffViewProvider["activeDiffEditor"]).toBe(replacement)
 		expect(diffViewProvider.isEditing).toBe(true)
 	})
 
+	it("removes the temporary file on superseded creation", async () => {
+		const fs = await import("fs/promises")
+		const owner = Symbol("creation")
+		diffViewProvider.editType = "create"
+		diffViewProvider["previewOwner"] = owner
+		await diffViewProvider.revertChanges(owner)
+		expect(fs.unlink).toHaveBeenCalledWith((await import("path")).resolve(mockCwd, "test.txt"))
+		expect(diffViewProvider["activeDiffEditor"]).toBeUndefined()
+	})
 	it("clears feedback from the last editor save before reporting a direct move", async () => {
 		diffViewProvider.userEdits = "old edits"
 		diffViewProvider.newProblemsMessage = "old problems"
