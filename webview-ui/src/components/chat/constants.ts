@@ -1,1 +1,1 @@
-export const MAX_IMAGES_PER_MESSAGE = 20 // This is the Anthropic limit.
+export { MAX_IMAGES_PER_MESSAGE } from "../../../../src/shared/imageLimits"

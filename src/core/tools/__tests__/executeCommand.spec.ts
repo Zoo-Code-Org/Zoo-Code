@@ -92,6 +92,7 @@ describe("executeCommand", () => {
 			// Setup: Mock terminal to return a different current working directory
 			const initialCwd = "/test/project"
 			const currentCwd = "/test/project/subdirectory"
+			vitest.mocked(Terminal.compressTerminalOutput).mockReturnValueOnce("Command output")
 
 			mockTask.cwd = initialCwd
 			mockTerminal.initialCwd = initialCwd
@@ -122,6 +123,17 @@ describe("executeCommand", () => {
 			expect(mockTerminal.getCurrentWorkingDirectory).toHaveBeenCalled()
 			expect(result).toContain(`within working directory '${currentCwd}'`)
 			expect(result).not.toContain(`within working directory '${initialCwd}'`)
+			await vitest.waitFor(() =>
+				expect(mockTask.say).toHaveBeenCalledWith(
+					"command_output",
+					"Command output",
+					undefined,
+					false,
+					undefined,
+					undefined,
+					{ isNonInteractive: true, commandExecutionId: options.executionId },
+				),
+			)
 		})
 
 		it("should use terminal.getCurrentWorkingDirectory() for VSCode Terminal with shell integration", async () => {

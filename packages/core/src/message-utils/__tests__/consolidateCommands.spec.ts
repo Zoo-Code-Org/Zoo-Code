@@ -5,6 +5,45 @@ import type { ClineMessage } from "@roo-code/types"
 import { consolidateCommands, COMMAND_OUTPUT_STRING } from "../consolidateCommands.js"
 
 describe("consolidateCommands", () => {
+	it("keeps unmatched output off the latest command and accepts legacy output", () => {
+		const command: ClineMessage = { ts: 1, type: "ask", ask: "command", commandExecutionId: "current", text: "run" }
+		const output = { type: "say", say: "command_output" } as const
+		expect(
+			consolidateCommands([
+				command,
+				{ ...output, ts: 2, commandExecutionId: "missing", text: "unrelated" },
+				{ ...output, ts: 3, commandExecutionId: "current", text: "matched" },
+				{ ...output, ts: 4, text: "legacy" },
+			]),
+		).toEqual([{ ...command, text: "run\nOutput:matched\nlegacy" }])
+	})
+
+	it("keeps interleaved output on its command without leaving a partial row", () => {
+		const a: ClineMessage = { ts: 1, type: "ask", ask: "command", text: "A" }
+		const b: ClineMessage = { ...a, ts: 2, text: "B" }
+		const output = (ts: number, commandExecutionId: string, text: string, partial: boolean): ClineMessage => ({
+			ts,
+			type: "say",
+			say: "command_output",
+			commandExecutionId,
+			text,
+			partial,
+		})
+		const history = [
+			a,
+			b,
+			output(3, "2", "one", true),
+			output(4, "1", "A done", false),
+			output(5, "2", "one\ntwo", true),
+		]
+		expect(consolidateCommands(history)[1]?.text).toBe("B\nOutput:one\ntwo")
+		history.push(output(6, "2", "one\ntwo\nthree", false), output(7, "2", "separate", false))
+		expect(consolidateCommands(history)).toEqual([
+			{ ...a, text: "A\nOutput:A done" },
+			{ ...b, text: "B\nOutput:one\ntwo\nthree\nseparate" },
+		])
+	})
+
 	it.each([
 		[
 			[

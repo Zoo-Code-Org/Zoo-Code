@@ -272,7 +272,7 @@ interface ChatTextAreaProps {
 
 const mockInputRef = React.createRef<HTMLInputElement>()
 const mockFocus = vi.fn()
-const captureOnSend = vi.fn<(send: () => void) => void>()
+const captureTextAreaProps = vi.fn<(props: ChatTextAreaProps) => void>()
 
 vi.mock("../ChatTextArea", () => {
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -282,7 +282,7 @@ vi.mock("../ChatTextArea", () => {
 		props: ChatTextAreaProps,
 		ref: React.ForwardedRef<{ focus: () => void }>,
 	) {
-		captureOnSend(props.onSend)
+		captureTextAreaProps(props)
 		// Use useImperativeHandle to expose the mock focus method
 		mockReact.useImperativeHandle(ref, () => ({
 			focus: mockFocus,
@@ -782,11 +782,11 @@ describe("ChatView - Virtualization Configuration", () => {
 	it("keeps the send callback stable while using the latest draft", async () => {
 		renderChatView()
 		const input = screen.getByRole("textbox")
-		const send = captureOnSend.mock.lastCall?.[0]
+		const send = captureTextAreaProps.mock.lastCall?.[0].onSend
 
 		fireEvent.change(input, { target: { value: "latest draft" } })
 		expect(send).toBeDefined()
-		expect(captureOnSend.mock.lastCall?.[0]).toBe(send)
+		expect(captureTextAreaProps.mock.lastCall?.[0].onSend).toBe(send)
 		fireEvent.keyDown(input, { key: "Enter" })
 
 		expect(vscode.postMessage).toHaveBeenCalledWith(
@@ -930,6 +930,24 @@ describe("ChatView - Focus Grabbing Tests", () => {
 		} finally {
 			vi.useRealTimers()
 		}
+	})
+
+	it.each([
+		{ success: undefined, expected: "newTask" },
+		{ success: true, expected: "queueMessage" },
+	])("routes the next send to $expected before task messages arrive", async ({ success, expected }) => {
+		const { getByRole } = renderChatView()
+		await dispatchExtensionMessage({ type: "state", state: makeExtensionState({ clineMessages: [] }) })
+		await dispatchExtensionMessage({ type: "invoke", invoke: "sendMessage", text: "first" })
+		expect(getByRole("textbox")).toHaveAttribute("data-sending-disabled", "true")
+		await dispatchExtensionMessage(
+			success
+				? { type: "state", state: { clineMessages: [], currentTaskId: "task", currentTaskInstanceId: "run" } }
+				: { type: "invoke", invoke: "newChat" },
+		)
+		expect(getByRole("textbox")).toHaveAttribute("data-sending-disabled", String(success === true))
+		await dispatchExtensionMessage({ type: "invoke", invoke: "sendMessage", text: "second" })
+		expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: expected, text: "second" }))
 	})
 
 	it.each([false, true])("only refocuses re-enabled input when this document has focus=%s", async (hasFocus) => {
@@ -1214,6 +1232,11 @@ describe("ChatView - Message Queueing Tests", () => {
 		vscodePostMessageMock.cleanup()
 	})
 
+	it("allows sending on the first render of an empty chat", () => {
+		renderChatView()
+		expect(captureTextAreaProps.mock.calls[0][0].sendingDisabled).toBe(false)
+	})
+
 	it("shows sending is disabled when task is active", async () => {
 		const { getByTestId } = renderChatView()
 
@@ -1307,17 +1330,9 @@ describe("ChatView - Message Queueing Tests", () => {
 			],
 		})
 
-		// Wait for state to be updated
-		await waitFor(() => {
-			expect(getByTestId("chat-textarea")).toBeInTheDocument()
-		})
-
-		// Clear message calls before simulating user input
+		const input = getByTestId("chat-textarea").querySelector("input")!
+		await waitFor(() => expect(input).toHaveAttribute("data-sending-disabled", "true"))
 		vscodePostMessageMock.cleanup()
-
-		// Simulate user typing and sending a message during the spinner
-		const chatTextArea = getByTestId("chat-textarea")
-		const input = chatTextArea.querySelector("input")! as HTMLInputElement
 
 		// Trigger message send by simulating typing and Enter key press
 		await act(async () => {
@@ -1332,6 +1347,7 @@ describe("ChatView - Message Queueing Tests", () => {
 		await waitFor(() => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "queueMessage",
+				requestId: expect.any(String),
 				text: "follow-up question during spinner",
 				images: [],
 				segments: [{ text: "follow-up question during spinner", source: "user" }],
@@ -1464,6 +1480,7 @@ describe("ChatView - Message Queueing Tests", () => {
 		await waitFor(() => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "queueMessage",
+				requestId: expect.any(String),
 				text: "message during queue drain",
 				images: [],
 				segments: [{ text: "message during queue drain", source: "user" }],
@@ -1528,6 +1545,7 @@ describe("ChatView - Message Queueing Tests", () => {
 		await waitFor(() => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "queueMessage",
+				requestId: expect.any(String),
 				text: "message during command execution",
 				images: [],
 				segments: [{ text: "message during command execution", source: "user" }],

@@ -150,7 +150,7 @@ import {
 import { PendingActionSettlementError, Task } from "../task/Task"
 
 import { queueTelemetryConsentUpdate } from "../config/telemetryConsentQueue"
-import { webviewMessageHandler } from "./webviewMessageHandler"
+import { pruneReturnedDrafts, webviewMessageHandler } from "./webviewMessageHandler"
 import type { WebviewFocusTracker } from "./WebviewFocusTracker"
 import type { ClineMessage, MentionSegment, TodoItem } from "@roo-code/types"
 import {
@@ -724,6 +724,7 @@ export class ClineProvider
 		// Add this cline instance into the stack that represents the order of
 		// all the called tasks.
 		this.taskRegistry.push(task)
+		pruneReturnedDrafts(this)
 		task.emit(RooCodeEventName.TaskFocused)
 
 		// Perform special setup provider specific tasks.
@@ -784,6 +785,7 @@ export class ClineProvider
 		let task = this.taskRegistry.current
 		if (task) {
 			task = this.taskRegistry.remove(task.taskId)
+			pruneReturnedDrafts(this)
 		}
 
 		if (task) {
@@ -823,6 +825,8 @@ export class ClineProvider
 		}
 
 		this.taskRegistry.remove(task.taskId)
+
+		pruneReturnedDrafts(this)
 		task.emit(RooCodeEventName.TaskUnfocused)
 
 		removeTaskEventListeners(this.taskEventListeners, task)
@@ -1677,6 +1681,7 @@ export class ClineProvider
 
 				// Replace in-place: preserves stack index and current pointer
 				this.taskRegistry.replace(oldTask.taskId, task)
+				pruneReturnedDrafts(this)
 			}
 
 			task.emit(RooCodeEventName.TaskFocused)
@@ -2896,6 +2901,7 @@ export class ClineProvider
 
 			// Delete all tasks from state in one batch
 			await this.taskHistoryStore.deleteMany(allIdsToDelete)
+			pruneReturnedDrafts(this, allIdsToDelete)
 			this.recentTasksCache = undefined
 
 			// Delete associated shadow repositories or branches and task directories
@@ -2939,6 +2945,7 @@ export class ClineProvider
 	async deleteTaskFromState(id: string) {
 		this.taskTitleService.cancel(id, "deleted")
 		await this.taskHistoryStore.delete(id)
+		pruneReturnedDrafts(this, [id])
 		this.recentTasksCache = undefined
 
 		await this.postStateToWebview()
@@ -3007,7 +3014,13 @@ export class ClineProvider
 	 */
 	async postStateToWebviewWithoutClineMessages(): Promise<void> {
 		const state = await this.getStateToPostToWebview({ includeTaskHistory: false })
-		const { clineMessages: _omitMessages, taskHistory: _omitHistory, ...rest } = state
+		// Keep the task ID for task-scoped settings, but only message snapshots can set the Stop target.
+		const {
+			clineMessages: _omitMessages,
+			taskHistory: _omitHistory,
+			currentTaskInstanceId: _omitInstance,
+			...rest
+		} = state
 		await this.postMessageToWebview({ type: "state", state: rest })
 	}
 
@@ -3258,6 +3271,7 @@ export class ClineProvider
 			autoCondenseContextPercent: autoCondenseContextPercent ?? 100,
 			uriScheme: vscode.env.uriScheme,
 			currentTaskId: currentTask?.taskId,
+			currentTaskInstanceId: currentTask?.instanceId,
 			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
 			clineMessages: currentTask?.clineMessages || [],
 			currentTaskTodos: currentTask?.todoList || [],

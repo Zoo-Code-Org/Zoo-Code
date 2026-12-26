@@ -14,6 +14,7 @@ import { BLANKET_DENY_AUTO_DENY_KINDS, isBlanketDenyEngaged, Task } from "../tas
 import type { ClineProvider } from "../webview/ClineProvider"
 
 import type { DcgDecision } from "../../services/destructive-command-guard"
+import { findLast } from "../../shared/array"
 import { ToolUse, ToolResponse } from "../../shared/tools"
 import { formatResponse } from "../prompts/responses"
 import { unescapeHtmlEntities } from "../../utils/text-normalization"
@@ -253,7 +254,12 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				return
 			}
 
-			const executionId = task.lastMessageTs?.toString() ?? Date.now().toString()
+			// Approval feedback can advance lastMessageTs before askApproval returns.
+			const approval = findLast(
+				task.clineMessages ?? [],
+				(message) => message.ask === "command" && !message.partial && message.text === canonicalCommand,
+			)
+			const executionId = approval?.commandExecutionId ?? String(approval?.ts ?? task.lastMessageTs ?? Date.now())
 			// Re-read after approval so a settings flip while the approval prompt
 			// was pending is honored for terminal behavior and policy.
 			const freshState = await provider?.getState()
@@ -524,6 +530,7 @@ export async function executeCommandInTerminal(
 			.then(async () => {
 				await task.say("command_output", text, undefined, partial, undefined, undefined, {
 					isNonInteractive: true,
+					commandExecutionId: executionId,
 				})
 			})
 			.catch((error) => {

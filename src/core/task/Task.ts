@@ -2915,6 +2915,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		progressStatus?: ToolProgressStatus,
 		options: {
 			isNonInteractive?: boolean
+			commandExecutionId?: string
 		} = {},
 		contextCondense?: ContextCondense,
 		contextTruncation?: ContextTruncation,
@@ -2923,11 +2924,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			throw new Error(`[RooCode#say] task ${this.taskId}.${this.instanceId} aborted`)
 		}
 
+		const { commandExecutionId } = options
 		if (partial !== undefined) {
 			const lastMessage = this.clineMessages.at(-1)
 
 			const isUpdatingPreviousPartial =
-				lastMessage && lastMessage.partial && lastMessage.type === "say" && lastMessage.say === type
+				lastMessage &&
+				lastMessage.partial &&
+				lastMessage.type === "say" &&
+				lastMessage.say === type &&
+				lastMessage.commandExecutionId === commandExecutionId
 
 			if (partial) {
 				if (isUpdatingPreviousPartial) {
@@ -2949,6 +2955,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						ts: sayTs,
 						type: "say",
 						say: type,
+						commandExecutionId,
 						text,
 						images,
 						partial,
@@ -2993,6 +3000,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						ts: sayTs,
 						type: "say",
 						say: type,
+						commandExecutionId,
 						text,
 						images,
 						contextCondense,
@@ -3016,6 +3024,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				ts: sayTs,
 				type: "say",
 				say: type,
+				commandExecutionId,
 				text,
 				images,
 				checkpoint,

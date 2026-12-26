@@ -151,6 +151,7 @@ function getLinkedChildTaskId(
 }
 
 interface ChatRowProps {
+	toolProgress?: React.ReactNode
 	message: ClineMessage
 	lastModifiedMessage?: ClineMessage
 	isExpanded: boolean
@@ -181,6 +182,7 @@ const ChatRow = memo(
 
 		const [chatrow, { height }] = useSize(
 			<div className="px-[15px] py-[10px] pr-[6px]">
+				{props.toolProgress}
 				<ChatRowContent {...props} />
 			</div>,
 		)

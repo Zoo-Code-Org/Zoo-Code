@@ -447,6 +447,11 @@ describe("executeCommandTool", () => {
 		})
 
 		it("posts fallback status when retrying a pre-submission shell integration failure", async () => {
+			mockCline.clineMessages = [
+				{ type: "ask", ask: "command", text: "echo test", ts: 1000, partial: false },
+				{ type: "say", say: "user_feedback", text: "proceed", ts: 1001 },
+			]
+			mockCline.lastMessageTs = 1001
 			const provider = await mockCline.providerRef.deref()
 			const shellError = new executeCommandModule.ShellIntegrationError("startup failed", false)
 			const failedProcess = Object.assign(Promise.reject(shellError), {
@@ -487,6 +492,9 @@ describe("executeCommandTool", () => {
 					type: "commandExecutionStatus",
 					text: expect.stringContaining('"status":"fallback"'),
 				}),
+			)
+			expect(provider.postMessageToWebview).toHaveBeenCalledWith(
+				expect.objectContaining({ text: expect.stringContaining('"executionId":"1000"') }),
 			)
 			expect(TerminalRegistry.getOrCreateTerminal).toHaveBeenCalledTimes(2)
 		})

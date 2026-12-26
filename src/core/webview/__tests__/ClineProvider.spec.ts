@@ -3811,6 +3811,40 @@ describe("ClineProvider", () => {
 		expect(postMessageSpy.mock.calls[0]?.[0].state).not.toHaveProperty("taskHistory")
 	})
 
+	test("publishes a newer Stop target when the same task restarts without new messages", async () => {
+		const instance = (instanceId: string) =>
+			Object.assign(new Task(defaultTaskOptions), {
+				taskId: "same-task",
+				instanceId,
+				clineMessages: [],
+			})
+		const current = vi.spyOn(provider, "getCurrentTask").mockReturnValue(instance("original"))
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		await provider.postStateToWebview()
+		current.mockReturnValue(instance("restarted"))
+		await provider.postStateToWebviewWithoutTaskHistory()
+
+		expect(post.mock.calls.map(([message]) => message.state)).toMatchObject([
+			{ currentTaskId: "same-task", currentTaskInstanceId: "original", clineMessages: [], clineMessagesSeq: 1 },
+			{ currentTaskId: "same-task", currentTaskInstanceId: "restarted", clineMessages: [], clineMessagesSeq: 2 },
+		])
+	})
+
+	test("settings-only posts omit the cancellation instance but retain the task scope", async () => {
+		const state = await provider.getStateToPostToWebview({ includeTaskHistory: false })
+		vi.spyOn(provider, "getStateToPostToWebview").mockResolvedValueOnce({
+			...state,
+			currentTaskId: "task-a",
+			currentTaskInstanceId: "run-a",
+		})
+		const post = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		await provider.postStateToWebviewWithoutClineMessages()
+		const snapshot = post.mock.calls[0][0].state
+		expect(snapshot?.currentTaskId).toBe("task-a")
+		expect(snapshot).not.toHaveProperty("currentTaskInstanceId")
+		expect(snapshot).not.toHaveProperty("clineMessages")
+	})
+
 	test("getStateToPostToWebview computes task history once after its base state resolves", async () => {
 		const historyItem = {
 			id: "history-task",
@@ -5036,7 +5070,11 @@ describe("ClineProvider", () => {
 
 	test("getStateToPostToWebview reads the MCP tool status after its last await", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
-		const task = Object.assign(new Task(defaultTaskOptions), { mcpToolStatus: { value: null as unknown } })
+		const task = Object.assign(new Task(defaultTaskOptions), {
+			taskId: "task",
+			instanceId: "run",
+			mcpToolStatus: { value: null as unknown },
+		})
 		await provider.addClineToStack(task)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
 		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
@@ -5057,7 +5095,11 @@ describe("ClineProvider", () => {
 		task.mcpToolStatus.value = status
 		releaseAuth(false)
 
-		expect((await posted).mcpToolStatus).toEqual(status)
+		expect(await posted).toMatchObject({
+			currentTaskId: "task",
+			currentTaskInstanceId: "run",
+			mcpToolStatus: status,
+		})
 	})
 
 	test("getStateToPostToWebview defaults allowed read files to an empty list", async () => {

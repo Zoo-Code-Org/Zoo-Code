@@ -415,6 +415,27 @@ describe("ExtensionStateContext", () => {
 		}
 	})
 
+	it("changes the Stop target only with a fresh task snapshot", () => {
+		const initial = {
+			...createInitialExtensionState(),
+			currentTaskId: "task",
+			currentTaskInstanceId: "previous",
+			clineMessagesSeq: 5,
+		}
+		const resumed = { currentTaskId: "task", currentTaskInstanceId: "resumed" }
+		expect(mergeExtensionState(initial, resumed).currentTaskInstanceId).toBe("previous")
+		expect(
+			mergeExtensionState(initial, { ...resumed, clineMessages: [], clineMessagesSeq: 4 }).currentTaskInstanceId,
+		).toBe("previous")
+		const fresh = mergeExtensionState(initial, { ...resumed, clineMessages: [], clineMessagesSeq: 6 })
+		expect(fresh.currentTaskInstanceId).toBe("resumed")
+		const delayedSettings = { currentTaskId: "task", currentTaskInstanceId: "previous" }
+		expect(mergeExtensionState(fresh, delayedSettings).currentTaskInstanceId).toBe("resumed")
+		expect(
+			mergeExtensionState(initial, { clineMessages: [], clineMessagesSeq: 6 }).currentTaskInstanceId,
+		).toBeUndefined()
+	})
+
 	it("ignores task identity in pushes without messages", () => {
 		// Settings, telemetry and mode refreshes do not switch tasks; their snapshots can arrive late.
 		const initial = { ...createInitialExtensionState(), currentTaskId: "task-a" }

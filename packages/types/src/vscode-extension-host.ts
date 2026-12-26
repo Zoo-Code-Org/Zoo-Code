@@ -52,6 +52,15 @@ export interface ProviderInfoResultMap {
 	} | null
 }
 
+/** Original input retained until the composer accepts a refused queue submission. */
+export interface ReturnedDraft {
+	requestId: string
+	taskId?: string
+	text: string
+	images: string[]
+	segments: MentionSegment[]
+}
+
 /**
  * ExtensionMessage
  * Extension -> Webview | CLI
@@ -63,6 +72,8 @@ export interface ExtensionMessage {
 		| "taskHistoryUpdated"
 		| "taskHistoryItemUpdated"
 		| "selectedImages"
+		| "returnedDraft"
+		| "returnedDraftAccepted"
 		| "theme"
 		| "workspaceUpdated"
 		| "invoke"
@@ -171,6 +182,7 @@ export interface ExtensionMessage {
 	 */
 	state?: Partial<ExtensionState>
 	images?: string[]
+	returnedDraft?: ReturnedDraft
 	filePaths?: string[]
 	openedTabs?: Array<{
 		label: string
@@ -394,6 +406,7 @@ export type ExtensionState = Pick<
 	version: string
 	clineMessages: ClineMessage[]
 	currentTaskId?: string
+	currentTaskInstanceId?: string
 	currentTaskItem?: HistoryItem
 	currentTaskTodos?: TodoItem[] // Initial todos for the current task
 	apiConfiguration: ProviderSettings
@@ -726,6 +739,8 @@ export interface WebviewMessage {
 		| "insertTextIntoTextarea"
 		| "imageGenerationSettings"
 		| "queueMessage"
+		| "requestReturnedDrafts"
+		| "acceptReturnedDraft"
 		| "removeQueuedMessage"
 		| "editQueuedMessage"
 		| "dismissUpsell"
@@ -776,6 +791,7 @@ export interface WebviewMessage {
 		| "diagnosticsResponse"
 	text?: string
 	taskId?: string
+	taskInstanceId?: string
 	editedMessageContent?: string
 	tab?: "settings" | "history" | "mcp" | "modes" | "chat" | "marketplace" | "cloud"
 	disabled?: boolean
