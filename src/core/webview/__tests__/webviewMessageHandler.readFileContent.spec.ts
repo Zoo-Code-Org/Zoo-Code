@@ -21,16 +21,19 @@ vi.mock("../../../i18n", () => ({
 }))
 
 vi.mock("fs/promises", () => {
+	const realpath = vi.fn((file: string) => Promise.resolve(file))
 	const readFile = vi.fn().mockResolvedValue("file content here")
 	return {
 		default: {
 			rm: vi.fn(),
 			mkdir: vi.fn(),
+			realpath,
 			readFile,
 			writeFile: vi.fn(),
 		},
 		rm: vi.fn(),
 		mkdir: vi.fn(),
+		realpath,
 		readFile,
 		writeFile: vi.fn(),
 	}
@@ -41,6 +44,7 @@ vi.mock("../../../utils/path")
 vi.mock("../../../utils/globalContext")
 
 vi.mock("../../../utils/pathUtils", () => ({
+	isRealPathOutsideWorkspace: vi.fn(async (p: string) => p === "/outside/secret"),
 	isPathOutsideWorkspace: vi.fn((filePath: string) => {
 		const nodePath = require("path")
 		const normalized = nodePath.resolve(filePath)
@@ -119,6 +123,19 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		)
 	})
 
+	it("rechecks the target after an in-workspace file becomes an external symlink", async () => {
+		const req = { type: "readFileContent" as const, text: "src/foo.ts" }
+		await webviewMessageHandler(mockProvider, { ...req, requestId: "first" })
+		expect(fs.readFile).toHaveBeenCalledOnce()
+		vi.mocked(fs.realpath).mockResolvedValueOnce("/outside/secret")
+		await webviewMessageHandler(mockProvider, { ...req, requestId: "second" })
+		expect(fs.readFile).toHaveBeenCalledOnce()
+		expect(mockProvider.postMessageToWebview).toHaveBeenLastCalledWith({
+			type: "fileContent",
+			requestId: "second",
+			fileContent: { path: "src/foo.ts", content: null, error: "Path is outside workspace" },
+		})
+	})
 	it("blocks path traversal with ../", async () => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",

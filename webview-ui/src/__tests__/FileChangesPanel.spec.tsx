@@ -490,6 +490,16 @@ describe("FileChangesPanel", () => {
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+fresh row")
 			expect(requestsOfType("readFileContent")).toHaveLength(2)
 		})
+		it("groups dot-prefixed edits under the same path and shares one preview read", () => {
+			const first = createEditWithOriginal({ path: "./src/foo.ts", originalContent: "base\n" })
+			const second = { ...createEditWithOriginal({ path: "src/foo.ts", diff: "next" }), ts: TS + 1 }
+			renderPanel([first, second], "task-A")
+			expandRow()
+			expect(requestsOfType("readFileContent")).toEqual([expect.objectContaining({ text: "src/foo.ts" })])
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "changed\n" } })
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-base")
+			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+changed")
+		})
 		it("refreshes an open preview once per request even without a new tool edit", () => {
 			const edit = createEditWithOriginal({ originalContent: "start\n" })
 			const { rerender } = renderPanel([edit], "task-A")

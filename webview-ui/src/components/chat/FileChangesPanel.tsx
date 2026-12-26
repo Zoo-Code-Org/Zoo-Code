@@ -107,7 +107,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const byPath = useMemo(() => {
 		const map = new Map<string, FileChangeEntry[]>()
 		for (const entry of fileChanges) {
-			const key = entry.path
+			const key = entry.path.replace(/^(?:\.\/)+/, "")
 			const list = map.get(key) ?? []
 			list.push(entry)
 			map.set(key, list)
@@ -135,8 +135,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			for (const path of expandedPaths) {
 				const entries = byPath.get(path)
 				if (!entries?.[0]?.hasOriginalContent) continue
-				const key = path.startsWith("./") ? path.slice(2) : path
-				active.set(key, entries)
+				active.set(path, entries)
 			}
 		}
 		previousFiles.current = active
@@ -291,8 +290,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 					{Array.from(byPath.entries()).map(([path, entries]) => {
 						const originalContent =
 							entries[0].originalContent ?? originalContentByKey[originalKey(entries[0])] ?? undefined
-						const lookupPath = path.startsWith("./") ? path.slice(2) : path
-						const finalContent = finalContentByPath[lookupPath]
+						const finalContent = finalContentByPath[path]
 						const combinedStats = entries.reduce(
 							(acc, e) => ({
 								added: acc.added + (e.diffStats?.added ?? 0),

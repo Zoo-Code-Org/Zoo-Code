@@ -2150,7 +2150,10 @@ export const webviewMessageHandler = async (
 					})
 					break
 				}
-				const content = await fs.readFile(absPath, "utf-8")
+				// Check the resolved target on every refresh and read that path, not a replaceable link.
+				const resolved = await fs.realpath(absPath)
+				if (await isRealPathOutsideWorkspace(resolved)) throw new Error("Path is outside workspace")
+				const content = await fs.readFile(resolved, "utf-8")
 				await provider.postMessageToWebview({
 					type: "fileContent",
 					requestId: message.requestId,
