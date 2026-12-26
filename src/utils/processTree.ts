@@ -58,7 +58,7 @@ export function descendantsOf(rootPid: number, snapshot: ProcessTreeEntry[]): Pr
 	return result
 }
 
-/** WMIC is absent on affected Windows systems. Handle spawn errors and bound every lookup. */
+/** Two attempts share the five-second cancellation budget. WMIC is absent on affected Windows systems. Handle spawn errors and bound every lookup. */
 export async function getChildProcesses(rootPid: number, platform: NodeJS.Platform = process.platform) {
 	if (!Number.isSafeInteger(rootPid) || rootPid <= 0) throw new Error("Invalid process ID")
 	const windows = platform === "win32"
@@ -78,7 +78,7 @@ export async function getChildProcesses(rootPid: number, platform: NodeJS.Platfo
 		execFile(
 			executable,
 			args,
-			{ encoding: "utf8", windowsHide: true, timeout: 5_000, maxBuffer: 4 * 1024 * 1024 },
+			{ encoding: "utf8", windowsHide: true, timeout: 2_500, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
 			(error, stdout) => {
 				if (error) reject(error)
 				else resolve(stdout)

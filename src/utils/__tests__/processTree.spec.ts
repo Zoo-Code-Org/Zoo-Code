@@ -29,7 +29,12 @@ describe("bounded process snapshots", () => {
 		expect(args).toContain("-NonInteractive")
 		expect(args.at(-1)).toContain("Get-CimInstance")
 		expect(args.join(" ")).not.toContain("wmic")
-		expect(options).toMatchObject({ timeout: 5_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 })
+		expect(options).toMatchObject({
+			timeout: 2_500,
+			killSignal: "SIGKILL",
+			windowsHide: true,
+			maxBuffer: 4 * 1024 * 1024,
+		})
 	})
 
 	it("uses the PID-only ps format on Unix", async () => {

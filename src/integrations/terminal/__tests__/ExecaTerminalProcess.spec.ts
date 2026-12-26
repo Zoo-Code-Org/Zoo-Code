@@ -304,11 +304,14 @@ describe("ExecaTerminalProcess", () => {
 			streamControl.wait = new Promise<void>((resolve) => {
 				finish = resolve
 			})
-			vi.mocked(getChildProcesses).mockRejectedValueOnce(new Error("lookup failed"))
+			vi.mocked(getChildProcesses)
+				.mockRejectedValueOnce(new Error("lookup failed"))
+				.mockRejectedValueOnce(new Error("retry failed"))
 			const running = terminalProcess.run("long command")
 			try {
 				terminalProcess.abort()
 				await terminalProcess["abortPromise"]
+				expect(getChildProcesses).toHaveBeenCalledTimes(2)
 				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
 			} finally {
 				finish()
@@ -368,14 +371,17 @@ describe("ExecaTerminalProcess", () => {
 			try {
 				terminalProcess.abort()
 				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
-				expect(streamControl.kill).not.toHaveBeenCalled()
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGSTOP")
+				expect(streamControl.kill.mock.invocationCallOrder[0]).toBeLessThan(
+					vi.mocked(getChildProcesses).mock.invocationCallOrder[0],
+				)
 				expect(kill).not.toHaveBeenCalled()
 			} finally {
 				finishLookup([{ pid: mockPid + 1, parentPid: mockPid }])
 				await running
 				kill.mockRestore()
 			}
-			expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+			expect(streamControl.kill.mock.calls).toEqual([["SIGSTOP"], ["SIGKILL"]])
 		})
 
 		it.each([false, true])(
@@ -384,21 +390,19 @@ describe("ExecaTerminalProcess", () => {
 				Object.defineProperty(process, "platform", { value: "linux" })
 				const child = mockPid + 1
 				if (lookupFails) vi.mocked(getChildProcesses).mockRejectedValueOnce(new Error("lookup failed"))
-				else vi.mocked(getChildProcesses).mockResolvedValueOnce([{ pid: child, parentPid: mockPid }])
+				vi.mocked(getChildProcesses).mockResolvedValueOnce([{ pid: child, parentPid: mockPid }])
 				const kill = vi.spyOn(process, "kill").mockReturnValue(true)
 				const running = terminalProcess.run("long command")
 				try {
 					terminalProcess.abort()
 					await running
-					if (!lookupFails) {
-						expect(kill.mock.invocationCallOrder[0]).toBeLessThan(
-							streamControl.kill.mock.invocationCallOrder[0],
-						)
-					}
 					expect(execa).toHaveBeenCalledWith(expect.not.objectContaining({ detached: true }))
-					expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
-					expect(kill.mock.calls).toEqual(lookupFails ? [] : [[child, "SIGKILL"]])
-					expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+					expect(getChildProcesses).toHaveBeenCalledTimes(lookupFails ? 2 : 1)
+					expect(kill.mock.calls).toEqual([[child, "SIGKILL"]])
+					expect(streamControl.kill.mock.calls).toEqual([["SIGSTOP"], ["SIGKILL"]])
+					expect(kill.mock.invocationCallOrder[0]).toBeLessThan(
+						streamControl.kill.mock.invocationCallOrder[1],
+					)
 				} finally {
 					kill.mockRestore()
 				}
