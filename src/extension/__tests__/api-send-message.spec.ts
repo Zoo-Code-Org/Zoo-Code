@@ -161,11 +161,19 @@ describe("API - SendMessage Command", () => {
 		expect(mockPostMessageToWebview).toHaveBeenCalledTimes(1)
 	})
 
+	it("accepts 20 images and rejects larger arrays before webview dispatch, including duplicates", async () => {
+		const images = Array.from({ length: 20 }, (_, i) => `image-${i}`)
+		await api.sendMessage("at limit", images)
+		await expect(api.sendMessage("over limit", [...images, "image-0"])).rejects.toThrow(RangeError)
+		expect(mockPostMessageToWebview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ images }))
+	})
+
 	describe("when the webview is not launched", () => {
 		const user = (text: string) => ({ text, source: "user" as const })
 
 		it.each([
 			{ label: "text and images", text: "see @/file.ts", images: ["img"], expected: [user("see @/file.ts")] },
+			{ label: "over the composer limit", text: "", images: Array<string>(21).fill("img"), expected: [] },
 			{ label: "empty text", text: "", images: undefined, expected: [] },
 			{ label: "missing text", text: undefined, images: undefined, expected: [] },
 		])("submits the user text directly with $label", async ({ text, images, expected }) => {

@@ -28,6 +28,7 @@ import {
 } from "@roo-code/types"
 
 import { IpcServer } from "@roo-code/ipc"
+import { MAX_IMAGES_PER_MESSAGE } from "../shared/imageLimits"
 import { userSegments } from "../shared/mentionSegments"
 
 import { Package } from "../shared/package"
@@ -415,6 +416,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 
 			await currentTask.submitUserMessage(text ?? "", images, undefined, undefined, userSegments(text ?? ""))
 			return
+		}
+
+		// The composer must be able to restore the original array if queueing fails.
+		if (images && images.length > MAX_IMAGES_PER_MESSAGE) {
+			throw new RangeError(`Send at most ${MAX_IMAGES_PER_MESSAGE} images per message.`)
 		}
 
 		await this.sidebarProvider.postMessageToWebview({

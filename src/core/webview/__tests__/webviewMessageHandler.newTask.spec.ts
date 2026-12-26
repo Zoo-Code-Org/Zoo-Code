@@ -222,11 +222,28 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			})
 		})
 
-		it("does not queue a submission addressed to a different task", async () => {
-			currentTask.taskId = "other"
-			await enqueue()
+		it.each([false, true])("returns a draft after a switch before scanning (startup: %s)", async (startup) => {
+			const other = { taskId: "other", messageQueueService: { addMessage: vi.fn() } }
+			provider.getCurrentTask.mockReturnValue(other)
+			if (startup) {
+				provider.createTask.mockResolvedValueOnce(currentTask)
+				const starting = webviewMessageHandler(providerAsClineProvider, { type: "newTask", text: "first" })
+				await Promise.all([
+					starting,
+					webviewMessageHandler(providerAsClineProvider, {
+						type: "queueMessage",
+						...draft,
+						taskId: undefined,
+					}),
+				])
+			} else await enqueue()
+			await replay()
+			expect(other.messageQueueService.addMessage).not.toHaveBeenCalled()
 			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
 			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+			provider.getCurrentTask.mockReturnValue(currentTask)
+			await replay()
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith(restoreDraft)
 		})
 
 		it("queues a text submission once without returning the accepted draft", async () => {

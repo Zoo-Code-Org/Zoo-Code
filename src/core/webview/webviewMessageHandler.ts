@@ -4369,13 +4369,11 @@ export const webviewMessageHandler = async (
 			}
 			const startup = pendingTaskCreations.get(provider)
 			let startupId = startup?.taskId
-			let resolvingForTarget = false
 			try {
 				const task = startup ? await startup.creation : provider.getCurrentTask()
 				startupId = undefined
 				draft.taskId ??= task?.taskId
 				if (task && task.taskId === draft.taskId && task === provider.getCurrentTask()) {
-					resolvingForTarget = true
 					const { text, images } = await resolveIncomingImages(draft)
 					// The user can switch tasks while the draft's images are being resolved.
 					if (
@@ -4393,8 +4391,7 @@ export const webviewMessageHandler = async (
 			}
 			const entry = { draft, startupId, awaitingReturn: false }
 			if (!matchesComposer(entry, provider.getCurrentTask()?.taskId)) {
-				// Only retain a submission that matched the active task before the scan.
-				if (!resolvingForTarget) break
+				// The task can change before dispatch, during startup, or during image resolution.
 				entry.awaitingReturn = true
 			}
 			const pending = returnedDrafts.get(provider) ?? new Map<string, PendingDraft>()
