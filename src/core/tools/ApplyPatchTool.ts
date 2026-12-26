@@ -27,6 +27,16 @@ interface ApplyPatchParams {
 	patch: string
 }
 
+interface PatchEdit {
+	change: ApplyPatchFileChange
+	absolutePath: string
+	relPath: string
+	task: Task
+	callbacks: ToolCallbacks & { previewOwner: symbol }
+	isWriteProtected: boolean
+	committed: string[]
+}
+
 export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 	readonly name = "apply_patch" as const
 
@@ -63,6 +73,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		const { patch } = params
 		const { askApproval, handleError, pushToolResult } = callbacks
 		const committed: string[] = []
+		const previewOwner = Symbol("apply_patch")
 
 		try {
 			// Validate required parameters
@@ -120,19 +131,16 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			}
 
 			// Known destination refusals must stop the patch before any file is changed.
-			for (const change of changes) {
-				if (
-					change.movePath &&
-					!(await this.validateMoveDestination(change.path, change.movePath, task, callbacks))
-				)
-					return
+			for (const { path: source, movePath } of changes) {
+				if (movePath && !(await this.validateMoveDestination(source, movePath, task, callbacks))) return
 			}
 
 			// The native tool protocol retains only one result per call. Stage text
 			// until we know whether the patch completed or stopped partway through.
 			const results: ToolResponse[] = []
 			const stage = (value: ToolResponse) => results.push(value)
-			const collect: ToolCallbacks = {
+			const collect: PatchEdit["callbacks"] = {
+				previewOwner,
 				...callbacks,
 				pushToolResult: stage,
 				askApproval: (type, message, status, protectedFile, context) =>
@@ -157,47 +165,14 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 					return
 				}
 
-				// Check if file is write-protected
-				const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath) || false
-
+				const isWriteProtected = task.rooProtectedController?.isWriteProtected(relPath) ?? false
+				const edit = { change, absolutePath, relPath, task, callbacks: collect, isWriteProtected, committed }
 				if (change.type === "add") {
-					// Create new file
-					if (
-						!(await this.handleAddFile(
-							change,
-							absolutePath,
-							relPath,
-							task,
-							collect,
-							isWriteProtected,
-							committed,
-						))
-					)
-						return stop()
+					if (!(await this.handleAddFile(edit))) return stop()
 				} else if (change.type === "delete") {
-					// Delete file
-					if (
-						!(await this.handleDeleteFile(
-							absolutePath,
-							relPath,
-							task,
-							collect,
-							isWriteProtected,
-							committed,
-						))
-					)
-						return stop()
+					if (!(await this.handleDeleteFile(edit))) return stop()
 				} else if (change.type === "update") {
-					// Update file
-					const applied = await this.handleUpdateFile(
-						change,
-						absolutePath,
-						relPath,
-						task,
-						collect,
-						isWriteProtected,
-						committed,
-					)
+					const applied = await this.handleUpdateFile(edit)
 					if (applied === undefined) return stop()
 					if (applied === false)
 						return pushToolResult(results.at(-1) ?? this.describeAppliedChanges(committed))
@@ -218,6 +193,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 			const prior = this.describeAppliedChanges(committed)
 			if (error instanceof AskIgnoredError) {
 				if (prior) pushToolResult(prior.trim())
+				if (task.diffViewProvider.isEditing) await task.diffViewProvider.reset(previewOwner)
 				return
 			}
 			const failure = error instanceof Error ? error : new Error(String(error))
@@ -226,15 +202,15 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		}
 	}
 
-	private async handleAddFile(
-		change: ApplyPatchFileChange,
-		absolutePath: string,
-		relPath: string,
-		task: Task,
-		callbacks: ToolCallbacks,
-		isWriteProtected: boolean,
-		committed: string[],
-	): Promise<true | void> {
+	private async handleAddFile({
+		change,
+		absolutePath,
+		relPath,
+		task,
+		callbacks,
+		isWriteProtected,
+		committed,
+	}: PatchEdit): Promise<true | void> {
 		const { askApproval, pushToolResult } = callbacks
 
 		// Check if file already exists
@@ -286,7 +262,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 
 		// Show diff view if focus disruption prevention is disabled
 		if (!isPreventFocusDisruptionEnabled) {
-			await task.diffViewProvider.open(relPath)
+			await task.diffViewProvider.open(relPath, callbacks.previewOwner)
 			await task.diffViewProvider.update(newContent, true)
 			task.diffViewProvider.scrollToFirstDiff()
 		}
@@ -321,14 +297,14 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		return true
 	}
 
-	private async handleDeleteFile(
-		absolutePath: string,
-		relPath: string,
-		task: Task,
-		callbacks: ToolCallbacks,
-		isWriteProtected: boolean,
-		committed: string[],
-	): Promise<true | void> {
+	private async handleDeleteFile({
+		absolutePath,
+		relPath,
+		task,
+		callbacks,
+		isWriteProtected,
+		committed,
+	}: PatchEdit): Promise<true | void> {
 		const { askApproval, pushToolResult } = callbacks
 
 		// unlink follows directory links but removes the final entry itself.
@@ -466,15 +442,15 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		return false
 	}
 
-	private async handleUpdateFile(
-		change: ApplyPatchFileChange,
-		absolutePath: string,
-		relPath: string,
-		task: Task,
-		callbacks: ToolCallbacks,
-		isWriteProtected: boolean,
-		committed: string[],
-	): Promise<boolean | void> {
+	private async handleUpdateFile({
+		change,
+		absolutePath,
+		relPath,
+		task,
+		callbacks,
+		isWriteProtected,
+		committed,
+	}: PatchEdit): Promise<boolean | void> {
 		const { askApproval, pushToolResult } = callbacks
 
 		// Check if file exists
@@ -537,7 +513,7 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 		// Move approval shows the chat diff without editing the source document.
 		const showEditorPreview = !change.movePath && !isPreventFocusDisruptionEnabled
 		if (showEditorPreview) {
-			await task.diffViewProvider.open(relPath)
+			await task.diffViewProvider.open(relPath, callbacks.previewOwner)
 			await task.diffViewProvider.update(newContent, true)
 			task.diffViewProvider.scrollToFirstDiff()
 		}

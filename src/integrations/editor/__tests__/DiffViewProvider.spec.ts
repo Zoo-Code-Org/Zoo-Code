@@ -236,6 +236,45 @@ describe("DiffViewProvider", () => {
 		})
 	})
 
+	it("leaves a replacement preview active if an older approval finishes late", async () => {
+		const current = Symbol("current")
+		diffViewProvider["previewOwner"] = current
+		diffViewProvider.isEditing = true
+		const editor = diffViewProvider["activeDiffEditor"]
+		await diffViewProvider.reset(Symbol("old"))
+		expect(diffViewProvider["activeDiffEditor"]).toBe(editor)
+		expect(diffViewProvider.isEditing).toBe(true)
+		await diffViewProvider.reset(current)
+		expect(diffViewProvider.isEditing).toBe(false)
+		expect(diffViewProvider["activeDiffEditor"]).toBeUndefined()
+	})
+
+	it("keeps a newer session that starts during asynchronous tab cleanup", async () => {
+		const first = Symbol("first")
+		const next = Symbol("next")
+		diffViewProvider["previewOwner"] = first
+		diffViewProvider.isEditing = true
+		let release!: () => void
+		const closing = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		const closeTabs = vi.fn(() => closing)
+		diffViewProvider["closeAllDiffViews"] = closeTabs
+		const pending = diffViewProvider.reset(first)
+		try {
+			expect(closeTabs).toHaveBeenCalledOnce()
+			expect(diffViewProvider.isEditing).toBe(true)
+			diffViewProvider["previewOwner"] = next
+			diffViewProvider.originalContent = "replacement"
+		} finally {
+			release()
+			await pending
+		}
+		expect(diffViewProvider["previewOwner"]).toBe(next)
+		expect(diffViewProvider.originalContent).toBe("replacement")
+		expect(diffViewProvider.isEditing).toBe(true)
+	})
+
 	it("clears feedback from the last editor save before reporting a direct move", async () => {
 		diffViewProvider.userEdits = "old edits"
 		diffViewProvider.newProblemsMessage = "old problems"

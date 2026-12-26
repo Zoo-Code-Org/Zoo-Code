@@ -509,6 +509,18 @@ describe("Cline", () => {
 		return task
 	}
 
+	it("loads ignore rules for the whole workspace when a task starts", async ({ onTestFinished }) => {
+		const ignore = await import("../../ignore/RooIgnoreController")
+		const original = ignore.RooIgnoreController
+		const controller = vi.spyOn(ignore, "RooIgnoreController").mockImplementation(function (cwd, scope) {
+			return new original(cwd, scope)
+		})
+		onTestFinished(() => controller.mockRestore())
+		const task = await createTaskWithManualRetries()
+		onTestFinished(() => task.dispose())
+		expect(controller).toHaveBeenCalledWith(task.cwd, "workspace")
+	})
+
 	describe("empty-response retries", () => {
 		it("keeps the saved user message before a confirmed empty-response retry", async () => {
 			const task = await createTaskWithManualRetries()

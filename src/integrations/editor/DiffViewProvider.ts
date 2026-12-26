@@ -41,6 +41,7 @@ export class DiffViewProvider {
 	private relPath?: string
 	private newContent?: string
 	private activeDiffEditor?: vscode.TextEditor
+	private previewOwner?: symbol
 	private fadedOverlayController?: DecorationController
 	private activeLineController?: DecorationController
 	private streamedLines: string[] = []
@@ -90,7 +91,8 @@ export class DiffViewProvider {
 		this.taskRef = new WeakRef(task)
 	}
 
-	async open(relPath: string): Promise<void> {
+	async open(relPath: string, owner?: symbol): Promise<void> {
+		this.previewOwner = owner
 		this.relPath = relPath
 		const fileExists = this.editType === "modify"
 		const absolutePath = path.resolve(this.cwd, relPath)
@@ -1101,7 +1103,9 @@ export class DiffViewProvider {
 		return result
 	}
 
-	async reset(): Promise<void> {
+	async reset(owner?: symbol): Promise<void> {
+		// A superseded approval can settle after a later edit has taken over.
+		if (owner && owner !== this.previewOwner) return
 		// Dispose touch listeners and cancel any pending deferred scroll BEFORE any
 		// async editor manipulation. closeAllDiffViews() awaits tab-close operations,
 		// so leaving listeners/timers live across that await could let a stale handler
@@ -1111,6 +1115,8 @@ export class DiffViewProvider {
 		this.cancelDeferredScroll()
 
 		await this.closeAllDiffViews()
+		if (owner && owner !== this.previewOwner) return
+		this.previewOwner = undefined
 		this.editType = undefined
 		this.isEditing = false
 		this.originalContent = undefined

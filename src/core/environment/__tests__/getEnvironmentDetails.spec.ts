@@ -187,6 +187,12 @@ describe("getEnvironmentDetails", () => {
 		)
 	})
 
+	it.each([undefined, [{ uri: { fsPath: mockCwd } }]])("omits the workspace list for %j", async (folders) => {
+		Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: folders })
+		vi.mocked(arePathsEqual).mockImplementation((a, b) => a === b)
+		expect(await getEnvironmentDetails(mockCline as Task, true)).not.toContain("# Open Workspace Folders")
+	})
+
 	it("reports nested and independent roots without scanning their trees", async () => {
 		const roots = [mockCwd, `${mockCwd}/projectA`, "/test/third"]
 		Object.defineProperty(vscode.workspace, "workspaceFolders", {

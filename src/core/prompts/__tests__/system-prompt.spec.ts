@@ -210,6 +210,21 @@ describe("SYSTEM_PROMPT", () => {
 		}
 	})
 
+	it("includes independent workspace roots in the generated rules", async () => {
+		const original = vscode.workspace.workspaceFolders
+		const roots = ["/test/path", "/test/other"]
+		try {
+			Object.defineProperty(vscode.workspace, "workspaceFolders", {
+				configurable: true,
+				value: roots.map((fsPath) => ({ uri: { fsPath } })),
+			})
+			const prompt = await SYSTEM_PROMPT(mockContext, roots[0], false, undefined, undefined, defaultModeSlug)
+			expect(prompt).toContain("Workspace roots: /test/path, /test/other.")
+		} finally {
+			Object.defineProperty(vscode.workspace, "workspaceFolders", { configurable: true, value: original })
+		}
+	})
+
 	it("should maintain consistent system prompt", async () => {
 		const prompt = await SYSTEM_PROMPT(
 			mockContext,

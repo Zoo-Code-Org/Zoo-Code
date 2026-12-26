@@ -89,7 +89,10 @@ describe("ApplyPatchTool.execute", () => {
 	const destination = "other-root/target.txt"
 	const executeMove = (...hunks: string[]) => {
 		const editor = {
-			open: vi.fn(),
+			isEditing: false,
+			open: vi.fn(async (_path: string, _owner: symbol) => {
+				editor.isEditing = true
+			}),
 			update: vi.fn(),
 			scrollToFirstDiff: vi.fn(),
 			revertChanges: vi.fn(),
@@ -234,6 +237,24 @@ describe("ApplyPatchTool.execute", () => {
 		expect(fs.writeFile).not.toHaveBeenCalled()
 		expect(fs.unlink).not.toHaveBeenCalled()
 	})
+	it.each(["create", "update"] as const)("cleans up a superseded %s preview without saving", async (kind) => {
+		const update = moveHunk.replace("*** Move to: " + destination + "\n", "")
+		const creation = kind === "create"
+		mockedFileExistsAtPath.mockResolvedValueOnce(!creation)
+		mockAskApproval.mockRejectedValueOnce(new AskIgnoredError("replaced"))
+		const { result, editor } = executeMove(creation ? addHunk : update, deleteHunk)
+		await result
+		expect(mockAskApproval).toHaveBeenCalledOnce()
+		expect(editor.open).toHaveBeenCalledExactlyOnceWith(creation ? "created.txt" : "source.txt", expect.any(Symbol))
+		expect(editor.update).toHaveBeenCalledOnce()
+		expect(editor.reset).toHaveBeenCalledExactlyOnceWith(editor.open.mock.calls[0][1])
+		expect(editor.saveChanges).not.toHaveBeenCalled()
+		expect(editor.saveDirectly).not.toHaveBeenCalled()
+		expect(fs.unlink).not.toHaveBeenCalled()
+		expect(mockPushToolResult).not.toHaveBeenCalled()
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
 	it("reports only completed paths when a later approval is superseded", async () => {
 		mockedFileExistsAtPath.mockResolvedValueOnce(false)
 		mockAskApproval.mockResolvedValueOnce(true).mockRejectedValueOnce(new AskIgnoredError("superseded"))
@@ -248,7 +269,10 @@ describe("ApplyPatchTool.execute", () => {
 
 	it("keeps supersession silent if the first approval is replaced", async () => {
 		mockAskApproval.mockRejectedValueOnce(new AskIgnoredError())
-		await executeMove(moveHunk).result
+		const { result, editor } = executeMove(moveHunk)
+		await result
+		expect(editor.open).not.toHaveBeenCalled()
+		expect(editor.reset).not.toHaveBeenCalled()
 		expect(mockHandleError).not.toHaveBeenCalled()
 		expect(mockPushToolResult).not.toHaveBeenCalled()
 		expect(fs.writeFile).not.toHaveBeenCalled()
