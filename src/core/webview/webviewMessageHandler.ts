@@ -2135,6 +2135,7 @@ export const webviewMessageHandler = async (
 			if (!relPath) {
 				await provider.postMessageToWebview({
 					type: "fileContent",
+					requestId: message.requestId,
 					fileContent: { path: relPath, content: null, error: "No path provided" },
 				})
 				break
@@ -2144,6 +2145,7 @@ export const webviewMessageHandler = async (
 				if (!cwd) {
 					await provider.postMessageToWebview({
 						type: "fileContent",
+						requestId: message.requestId,
 						fileContent: { path: relPath, content: null, error: "No workspace path available" },
 					})
 					break
@@ -2153,16 +2155,25 @@ export const webviewMessageHandler = async (
 				if (isPathOutsideWorkspace(absPath)) {
 					await provider.postMessageToWebview({
 						type: "fileContent",
+						requestId: message.requestId,
 						fileContent: { path: relPath, content: null, error: "Path is outside workspace" },
 					})
 					break
 				}
-				const content = await fs.readFile(absPath, "utf-8")
-				await provider.postMessageToWebview({ type: "fileContent", fileContent: { path: relPath, content } })
+				// Check the resolved target on every refresh and read that path, not a replaceable link.
+				const resolved = await fs.realpath(absPath)
+				if (await isRealPathOutsideWorkspace(resolved)) throw new Error("Path is outside workspace")
+				const content = await fs.readFile(resolved, "utf-8")
+				await provider.postMessageToWebview({
+					type: "fileContent",
+					requestId: message.requestId,
+					fileContent: { path: relPath, content },
+				})
 			} catch (err) {
 				const errorMsg = err instanceof Error ? err.message : String(err)
 				await provider.postMessageToWebview({
 					type: "fileContent",
+					requestId: message.requestId,
 					fileContent: { path: relPath, content: null, error: errorMsg },
 				})
 			}
