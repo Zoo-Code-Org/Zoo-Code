@@ -61,6 +61,7 @@ import VersionIndicator from "../common/VersionIndicator"
 import HistoryPreview from "../history/HistoryPreview"
 import Announcement from "./Announcement"
 import ChatRow from "./ChatRow"
+import { ProgressIndicator } from "./ProgressIndicator"
 import WarningRow from "./WarningRow"
 import { ChatTextArea } from "./ChatTextArea"
 import TaskHeader from "./TaskHeader"
@@ -1513,6 +1514,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				<ChatRow
 					key={messageOrGroup.ts}
 					message={messageOrGroup}
+					toolProgress={
+						isStreaming &&
+						lastAction?.ask === "tool" &&
+						lastAction.isAnswered &&
+						!lastAction.partial &&
+						messageOrGroup.ts === lastAction.ts ? (
+							<ProgressIndicator />
+						) : null
+					}
 					isExpanded={expandedRows[messageOrGroup.ts] || false}
 					onToggleExpand={toggleRowExpansion} // This was already stabilized
 					lastModifiedMessage={modifiedMessages.at(-1)} // Original direct access
@@ -1554,6 +1564,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			completionResultTs,
 			handleRowHeightChange,
 			isStreaming,
+			lastAction,
 			handleSuggestionClickInRow,
 			handleBatchFileResponse,
 			handleFollowUpUnmount,

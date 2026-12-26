@@ -31,16 +31,21 @@ vi.mock("use-sound", () => ({
 	default: vi.fn().mockImplementation(() => [mockPlayFunction]),
 }))
 
+vi.mock("../ProgressIndicator", () => ({ ProgressIndicator: () => <div data-testid="tool-progress" /> }))
+
 vi.mock("../ChatRow", () => ({
 	default: function MockChatRow({
+		toolProgress,
 		message,
 		completionCheckpoint,
 	}: {
+		toolProgress?: React.ReactNode
 		message: ClineMessage
 		completionCheckpoint?: { ts: number; commitHash: string }
 	}) {
 		return (
 			<div data-testid="chat-row">
+				{toolProgress}
 				{JSON.stringify(message)}
 				{((message.type === "say" && message.say === "completion_result") ||
 					(message.type === "ask" && message.ask === "completion_result" && message.text)) &&
@@ -515,10 +520,17 @@ describe("ChatView approval button behavior", () => {
 		const prompt = { type: "ask", ask, ts: 3, text } as const
 		await act(async () => hydrateState([commandAsk()[0], request, { ...prompt, partial: true }], "task-1"))
 		expectRunning(label)
+		expect(screen.queryByTestId("tool-progress")).toBeNull()
 
-		await act(async () => updateMessage({ ...prompt, partial: false, isAnswered: true }))
+		const answered = { ...prompt, partial: false, isAnswered: true }
+		await act(async () => updateMessage(answered))
 		expectRunning(label)
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+		if (ask === "tool") {
+			expect(screen.getByTestId("tool-progress").parentElement).toHaveTextContent(ask)
+			await act(async () => hydrateState([commandAsk()[0], request, answered, { ...request, ts: 4 }], "task-1"))
+			expect(screen.queryByTestId("tool-progress")).toBeNull()
+		}
 	})
 
 	it.each([RUN_BUTTON_LABEL, DENY_BUTTON_LABEL])(
