@@ -55,7 +55,7 @@ const FileDiffRow = memo(function FileDiffRow({
 		<div className="rounded border border-vscode-panel-border overflow-hidden">
 			{isExpanded && finalContent === null && (
 				<div role="status" className="px-2 text-xs text-vscode-descriptionForeground">
-					{t("chat:fileChangesInConversation.recordedDiff")}
+					<bdi>{path}</bdi> {t("chat:fileChangesInConversation.recordedDiff")}
 				</div>
 			)}
 			<CodeAccordion

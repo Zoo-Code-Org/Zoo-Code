@@ -23,7 +23,12 @@ export const stories: Record<string, Story> = {
 			ask: "tool",
 			ts: index + 1,
 			isAnswered: true,
-			text: JSON.stringify({ tool: "appliedDiff", path: `src/file-${index}.ts`, diff: "+line" }),
+			text: JSON.stringify({
+				tool: "appliedDiff",
+				path: `src/file-${index}.ts`,
+				diff: "+line",
+				originalContent: "old",
+			}),
 		}))
 		return (
 			<AppProviders>

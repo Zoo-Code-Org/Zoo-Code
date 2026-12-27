@@ -126,7 +126,23 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 	it("closes a replaced file without reading from the swapped handle", async () => {
 		const { close, readFile } = previewHandle
 		previewHandle.stat.mockResolvedValueOnce({ ino: 99n, dev: 1n, isFile: () => true })
-		await webviewMessageHandler(mockProvider, { type: "readFileContent", text: "src/file.ts", requestId: "swap" })
+		let release!: () => void
+		const closing = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		close.mockReturnValueOnce(closing)
+		const response = webviewMessageHandler(mockProvider, {
+			type: "readFileContent",
+			text: "src/file.ts",
+			requestId: "swap",
+		})
+		try {
+			await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
+			expect(mockProvider.postMessageToWebview).not.toHaveBeenCalled()
+		} finally {
+			release()
+			await response
+		}
 		expect(close).toHaveBeenCalledOnce()
 		expect(readFile).not.toHaveBeenCalled()
 		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(

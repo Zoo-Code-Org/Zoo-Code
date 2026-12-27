@@ -596,12 +596,15 @@ describe("FileChangesPanel", () => {
 			expect(screen.getByTestId("accordian-code").textContent).toBe(
 				createTwoFilesPatch("src/foo.ts", "src/foo.ts", "deleted row\n", ""),
 			)
+			expect(screen.queryByRole("status")).not.toBeInTheDocument()
 			expect(requestsOfType("readFileContent")).toHaveLength(1)
 		})
 		it.each([null, undefined])("falls back to the recorded diff for unavailable content %s", (content) => {
 			renderPanel([createEditWithOriginal({ originalContent: "original row\n" })], "task-A")
 			expandRow()
+			expect(screen.queryByRole("status")).not.toBeInTheDocument()
 			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content } })
+			expect(screen.getByRole("status")).toHaveTextContent("src/foo.ts")
 			expect(screen.getByRole("status")).toHaveTextContent("recordedDiff")
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
 			expect(requestsOfType("readFileContent")).toHaveLength(1)
