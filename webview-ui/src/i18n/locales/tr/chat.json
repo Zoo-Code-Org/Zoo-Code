@@ -17,7 +17,7 @@
 		"backToParentTask": "Üst görev",
 		"waitingOnSubtask": "Alt görev bekleniyor",
 		"steerRemotely": "Bu görevi uzaktan yönet",
-		"steerRemotelyHint": "Başlattığı alt görevler dahil olmak üzere bu görevin konuşmasını, dosya içeriklerini ve komut çıktılarını Zoo hesabına gönderir. Görevi panelden onaylayabilmen, yanıtlayabilmen ve sürdürebilmen için Zoo bu dökümü 7 gün saklar. Panelden başlattığın görevler de paylaşılır. Çalışma alanı klasörünün adını, düzenleyicini, uzantı sürümünü, modeli ve modlarının adlarını ve açıklamalarını da gönderir.",
+		"steerRemotelyHint": "Başlattığı alt görevler dahil olmak üzere bu görevin konuşmasını, görüntülerini, modelin akıl yürütmesini, dosya içeriklerini ve komut çıktılarını Zoo hesabına gönderir. Görevi panelden onaylayabilmen, yanıtlayabilmen ve sürdürebilmen için Zoo bu dökümü 7 gün saklar. Panelden başlattığın görevler de paylaşılır. Çalışma alanı klasörünün adını, düzenleyicini, uzantı sürümünü, modeli ve modlarının adlarını ve açıklamalarını da gönderir.",
 		"steerRemotelyStart": "Paylaşmaya başla",
 		"steerRemotelyStarting": "Başlatılıyor…",
 		"steerRemotelyNeedsGatewayTitle": "Uzak oturumlar için Zoo Gateway gerekir",

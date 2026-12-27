@@ -92,7 +92,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** The task the last online presence named. */
 	private announcedTaskId: string | undefined
 	private pendingEvents: ZooRemoteEvent[] = []
-	/** Asks answered in this session. The IDE does not store the mark on every kind of ask, so snapshots add it. */
+	/** Asks answered in this window, shared or not. The IDE does not store the mark on every kind of ask, so snapshots add it. */
 	private readonly answeredAsks = new Set<string>()
 	private lastPartialFlushAt = 0
 	private pendingPartials = new Map<string, { taskId: string; action?: string; message: ClineMessage }>()
@@ -149,7 +149,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (task?.taskId !== taskId) return
 		const ask = task.clineMessages.find((message) => message.type === "ask" && message.ts === task.lastMessageTs)
 		if (!ask) return
-		if (this.acceptsTaskContent(taskId)) this.answeredAsks.add(remoteMessageKey(taskId, ask))
+		this.answeredAsks.add(remoteMessageKey(taskId, ask))
 		this.enqueueMessageEvent({
 			taskId,
 			action: "updated",
@@ -188,7 +188,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				allowLoopbackHttp: this.context.extensionMode === vscode.ExtensionMode.Development,
 			})
 
-		// Also while a session is only starting, or a subtask that opens then would never be shared.
+		// Also while nothing is shared or a session is only starting, or an answer or a subtask then would be missed.
+		this.api.on(RooCodeEventName.TaskAskResponded, this.onTaskAskResponded)
 		this.provider.on(RooCodeEventName.TaskDelegated, this.onSubtaskStarted)
 		this.provider.on(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
 		this.provider.on(RooCodeEventName.ModeChanged, this.onModeChanged)
@@ -267,7 +268,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private clearConsent(): void {
 		this.endLifecycle()
 		this.consentedTaskIds.clear()
-		this.answeredAsks.clear()
 		this.consentToken = undefined
 		// Sharing the same task again, maybe under another account, must not send what was queued before.
 		this.dropContentOfUnconsentedTasks()
@@ -322,6 +322,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.disposed = true
 		setZooRemoteControlAvailable(false)
 		this.clearConsent()
+		this.api.off(RooCodeEventName.TaskAskResponded, this.onTaskAskResponded)
 		this.provider.off(RooCodeEventName.TaskDelegated, this.onSubtaskStarted)
 		this.provider.off(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
 		this.provider.off(RooCodeEventName.ModeChanged, this.onModeChanged)
@@ -444,7 +445,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const method = bind ? "on" : "off"
 		this.api[method](RooCodeEventName.Message, this.onMessage)
 		this.api[method](RooCodeEventName.TaskActive, this.onTaskActive)
-		this.api[method](RooCodeEventName.TaskAskResponded, this.onTaskAskResponded)
 		this.api[method](RooCodeEventName.TaskInteractive, this.onTaskInteractive)
 		this.api[method](RooCodeEventName.TaskIdle, this.onTaskIdle)
 		this.api[method](RooCodeEventName.TaskResumable, this.onTaskResumable)
