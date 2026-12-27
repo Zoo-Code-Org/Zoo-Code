@@ -27,6 +27,7 @@ import { formatPathTooltip } from "@src/utils/formatPathTooltip"
 
 import { ToolUseBlock, ToolUseBlockHeader } from "../common/ToolUseBlock"
 import UpdateTodoListToolBlock from "./UpdateTodoListToolBlock"
+import { getLatestTodo } from "@roo/todo"
 import { TodoChangeDisplay } from "./TodoChangeDisplay"
 import CodeAccordion from "../common/CodeAccordion"
 import MarkdownBlock from "../common/MarkdownBlock"
@@ -81,39 +82,6 @@ import { cn } from "@/lib/utils"
 import { PathTooltip } from "../ui/PathTooltip"
 import { OpenMarkdownPreviewButton } from "./OpenMarkdownPreviewButton"
 import { SeeNewChangesButtons } from "./SeeNewChangesButtons"
-
-// Helper function to get previous todos before a specific message
-function getPreviousTodos(messages: ClineMessage[], currentMessageTs: number): any[] {
-	// Find the previous updateTodoList message before the current one
-	const previousUpdateIndex = messages
-		.slice()
-		.reverse()
-		.findIndex((msg) => {
-			if (msg.ts >= currentMessageTs) return false
-			if (msg.type === "ask" && msg.ask === "tool") {
-				try {
-					const tool = JSON.parse(msg.text || "{}")
-					return tool.tool === "updateTodoList"
-				} catch {
-					return false
-				}
-			}
-			return false
-		})
-
-	if (previousUpdateIndex !== -1) {
-		const previousMessage = messages.slice().reverse()[previousUpdateIndex]
-		try {
-			const tool = JSON.parse(previousMessage.text || "{}")
-			return tool.todos || []
-		} catch {
-			return []
-		}
-	}
-
-	// If no previous updateTodoList message, return empty array
-	return []
-}
 
 function isNewTaskMessage(message: ClineMessage): boolean {
 	return message.ask === "tool" && safeJsonParse<ClineSayTool>(message.text)?.tool === "newTask"
@@ -611,9 +579,13 @@ export const ChatRowContent = ({
 				)
 			}
 			case "updateTodoList" as any: {
-				const todos = (tool as any).todos || []
+				const proposal = tool as {
+					proposedTodos?: React.ComponentProps<typeof TodoChangeDisplay>["newTodos"]
+					todos?: React.ComponentProps<typeof TodoChangeDisplay>["newTodos"]
+				}
+				const todos = proposal.proposedTodos ?? proposal.todos ?? []
 				// Get previous todos from the latest todos in the task context
-				const previousTodos = getPreviousTodos(clineMessages, message.ts)
+				const previousTodos = getLatestTodo(clineMessages.filter((row) => row.ts < message.ts))
 
 				return <TodoChangeDisplay previousTodos={previousTodos} newTodos={todos} />
 			}

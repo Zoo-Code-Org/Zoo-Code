@@ -1671,6 +1671,21 @@ describe("Task persistence", () => {
 			expect(mockSaveTaskMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: true }))
 		})
 
+		it("builds metadata from the actual merged history including later rows", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const older = { ts: 1, type: "say", say: "text", text: "old" } as const
+			const newer = { ...older, ts: 2, text: "new" }
+			task.clineMessages = [older]
+			mockSaveTaskMessages.mockResolvedValueOnce([older, newer])
+			await task["saveClineMessages"]()
+			expect(mockTaskMetadata).toHaveBeenCalledWith(expect.objectContaining({ messages: [older, newer] }))
+			expect(task.clineMessages).toEqual([older])
+		})
 		it("uses authoritative replacement for explicit UI history overwrites", async () => {
 			const task = new Task({
 				provider: mockProvider,

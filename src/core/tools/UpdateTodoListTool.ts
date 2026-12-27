@@ -34,8 +34,8 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 
 			const approvalMsg = JSON.stringify({
 				tool: "updateTodoList",
-				todos: normalizedTodos,
-				preview: true,
+				// Earlier readers treat every todos array as accepted, even on a declined ask.
+				proposedTodos: normalizedTodos,
 			})
 
 			if (pendingTodos.has(task)) throw new Error("A checklist approval is already pending for this task.")
@@ -85,8 +85,7 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 		const approvalMsg = JSON.stringify({
 			tool: "updateTodoList",
 			// A stream can end in a parse error without ever replacing this row with an approval.
-			preview: true,
-			todos,
+			proposedTodos: todos,
 		})
 		await task.ask("tool", approvalMsg, block.partial).catch(() => {})
 	}

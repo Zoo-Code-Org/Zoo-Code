@@ -44,13 +44,14 @@ describe("native TODO calls", () => {
 		await updateTodoListTool.handle(task, block, callbacks)
 		expect(callbacks.askApproval).toHaveBeenCalledExactlyOnceWith("tool", expect.any(String))
 		const proposal = JSON.parse(callbacks.askApproval.mock.calls[0]?.[1] ?? "{}")
-		expect(proposal.todos).toEqual([
+		expect(proposal).not.toHaveProperty("todos")
+		expect(proposal.proposedTodos).toEqual([
 			expect.objectContaining({ content: "#17: add https://example.com/link", status: "in_progress" }),
 			expect.objectContaining({ content: "Tests", status: "pending" }),
 		])
 		expect(callbacks.handleError).not.toHaveBeenCalled()
 		expect(state.consecutiveMistakeCount).toBe(0)
-		expect(state.todoList).toEqual(proposal.todos)
+		expect(state.todoList).toEqual(proposal.proposedTodos)
 		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("updated successfully"))
 	})
 
@@ -162,8 +163,7 @@ describe("native TODO calls", () => {
 		expect(partial).toBe(true)
 		expect(JSON.parse(preview ?? "")).toEqual({
 			tool: "updateTodoList",
-			preview: true,
-			todos: [expect.objectContaining({ content: "Completed item", status: "completed" })],
+			proposedTodos: [expect.objectContaining({ content: "Completed item", status: "completed" })],
 		})
 		expect(state.todoList).toBe(previous)
 	})
@@ -248,7 +248,7 @@ describe("native TODO calls", () => {
 		expect(state.todoList).toEqual([])
 		expect(callbacks.askApproval).toHaveBeenCalledExactlyOnceWith(
 			"tool",
-			JSON.stringify({ tool: "updateTodoList", todos: [], preview: true }),
+			JSON.stringify({ tool: "updateTodoList", proposedTodos: [] }),
 		)
 	})
 

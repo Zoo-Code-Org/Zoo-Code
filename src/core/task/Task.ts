@@ -1908,11 +1908,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		requireMetadataPersistence = false,
 		pending?: ClineMessage,
 	): Promise<boolean> {
+		// The storage merge may already contain a newer row than our caller saw.
 		let messages: ClineMessage[]
 		try {
-			messages = snapshotHistory(pending ? [...this.clineMessages, pending] : this.clineMessages)
-			await saveTaskMessages({
-				messages,
+			messages = await saveTaskMessages({
+				messages: snapshotHistory(pending ? [...this.clineMessages, pending] : this.clineMessages),
 				taskId: this.taskId,
 				globalStoragePath: this.globalStoragePath,
 				merge,
