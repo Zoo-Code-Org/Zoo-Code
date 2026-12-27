@@ -181,30 +181,37 @@ describe("executeCommand", () => {
 			expect(result).not.toContain("Artifact ID:")
 			expect(registerCommandOutput).not.toHaveBeenCalled()
 		})
-		it("keeps the closed output readable without a legacy copy if registration fails", async () => {
-			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
-			const file = path.join("/storage", "cmd-123.45.ready")
-			vitest
-				.spyOn(OutputInterceptor.prototype, "finalize")
-				.mockResolvedValue({ preview: "preview", totalBytes: 20000, truncated: true, artifactPath: file })
-			vitest.mocked(registerCommandOutput).mockRejectedValueOnce(new Error("unavailable"))
-			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
-				void callbacks.onCompleted("preview", mockProcess)
-				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
-				return mockProcess
-			})
-			const [, result] = await executeCommandInTerminal(mockTask, {
-				executionId: "123",
-				toolCallId: "fallback",
-				command: "echo test",
-				terminalShellIntegrationDisabled: false,
-			})
-			expect(registerCommandOutput).toHaveBeenCalledWith(path.dirname(file), { file, move: true })
-			expect(fs.unlink).not.toHaveBeenCalledWith(file)
-			expect(fs.copyFile).not.toHaveBeenCalled()
-			expect(fs.rename).toHaveBeenCalledWith(file, file.replace(".ready", ".fallback"))
-			expect(result).toContain("Artifact ID: cmd-123.45.fallback")
-		})
+		it.each([false, true])(
+			"only advertises a published fallback if registration fails (rename failed=%s)",
+			async (failed) => {
+				if (failed) vitest.mocked(fs.rename).mockRejectedValueOnce(new Error("rename failed"))
+				mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+				const file = path.join("/storage", "cmd-123.45.ready")
+				vitest
+					.spyOn(OutputInterceptor.prototype, "finalize")
+					.mockResolvedValue({ preview: "preview", totalBytes: 20000, truncated: true, artifactPath: file })
+				vitest.mocked(registerCommandOutput).mockRejectedValueOnce(new Error("unavailable"))
+				mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+					void callbacks.onCompleted("preview", mockProcess)
+					callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+					return mockProcess
+				})
+				const [, result] = await executeCommandInTerminal(mockTask, {
+					executionId: "123",
+					toolCallId: "fallback",
+					command: "echo test",
+					terminalShellIntegrationDisabled: false,
+				})
+				expect(registerCommandOutput).toHaveBeenCalledWith(path.dirname(file), { file, move: true })
+				expect(fs.unlink).not.toHaveBeenCalledWith(file)
+				expect(fs.copyFile).not.toHaveBeenCalled()
+				expect(fs.rename).toHaveBeenCalledWith(file, file.replace(".ready", ".fallback"))
+				if (failed) {
+					expect(result).not.toContain("Artifact ID:")
+					expect(result).toContain("could not be published")
+				} else expect(result).toContain("Artifact ID: cmd-123.45.fallback")
+			},
+		)
 		it("should use terminal.getCurrentWorkingDirectory() in the output message for completed commands", async () => {
 			// Setup: Mock terminal to return a different current working directory
 			const initialCwd = "/test/project"
@@ -572,7 +579,7 @@ describe("executeCommand", () => {
 				command: "echo test",
 				terminalShellIntegrationDisabled: false,
 			})
-			expect(finalize).toHaveBeenCalledWith()
+			expect(finalize).toHaveBeenCalledWith(false, expect.any(Function))
 			expect(registerCommandOutput).toHaveBeenCalledExactlyOnceWith(path.normalize("/storage"), {
 				file: path.join("/storage", "cmd-123.45.ready"),
 				move: true,

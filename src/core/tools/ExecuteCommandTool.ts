@@ -627,9 +627,9 @@ export async function executeCommandInTerminal(
 					) {
 						interceptor.write(output.slice(interceptedChars))
 					}
-					persistedResult = await interceptor.finalize()
+					persistedResult = await interceptor.finalize(false, ownsCapture)
 					if (persistedResult.artifactPath && !(await ownsCapture())) {
-						await fs.unlink(persistedResult.artifactPath)
+						// The current path may already belong to a replacement. Do not unlink it.
 						persistedResult.artifactPath = null
 						return
 					}
@@ -651,7 +651,8 @@ export async function executeCommandInTerminal(
 									await fs.rename(file, fallback)
 									persistedResult.artifactPath = fallback
 								} catch (renameError) {
-									console.warn("Keeping original capture reference", renameError)
+									persistedResult.artifactPath = null
+									console.warn("Capture could not be published", renameError)
 								}
 							}
 						}

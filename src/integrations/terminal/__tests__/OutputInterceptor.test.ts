@@ -307,7 +307,7 @@ describe("OutputInterceptor", () => {
 		expect(result.preview).toBe(head + "\n[...4 bytes omitted...]\n" + tail + "z")
 	})
 
-	it.each([false, true, "failed"] as const)(
+	it.each([false, true, "failed", "replaced"] as const)(
 		"closes the staged capture before recovery (discard: %s)",
 		async (discard) => {
 			const realFs = await vi.importActual<typeof fs>("fs")
@@ -328,7 +328,23 @@ describe("OutputInterceptor", () => {
 				vi.mocked(fs.createWriteStream).mockImplementationOnce(realFs.createWriteStream)
 				const output = "z".repeat(60000)
 				interceptor.write(output)
-				const result = await interceptor.finalize(discard === true)
+				let confirm!: (owned: boolean) => void
+				const ownership = new Promise<boolean>((resolve) => {
+					confirm = resolve
+				})
+				const check = vi.fn(() => ownership)
+				const capture = interceptor.finalize(discard === true, discard === "replaced" ? check : undefined)
+				if (discard === "replaced") {
+					try {
+						await vi.waitFor(() => expect(check).toHaveBeenCalledOnce())
+						expect((await realFs.promises.readdir(folder)).some((file) => file.endsWith(".ready"))).toBe(
+							false,
+						)
+					} finally {
+						confirm(false)
+					}
+				}
+				const result = await capture
 				if (discard === "failed") {
 					expect(result.artifactPath).toBeNull()
 					expect(result.truncated).toBe(true)
