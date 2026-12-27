@@ -132,12 +132,22 @@ describe("Single-open-task invariant", () => {
 		expect(removeClineFromStack).not.toHaveBeenCalled()
 		expect(addClineToStack).not.toHaveBeenCalled()
 
-		const beforeRun = vi.fn(async () => {
-			expect(addClineToStack).toHaveBeenCalledTimes(1)
-			expect(schedulespy).not.toHaveBeenCalled()
-		})
-		await privateClineProvider.createTask.call(provider, "New task", undefined, undefined, { beforeRun })
+		let release = () => {}
+		const beforeRun = vi.fn(() => new Promise<void>((resolve) => (release = resolve)))
+		const created = vi.fn()
+		const creating = privateClineProvider.createTask
+			.call(provider, "New task", undefined, undefined, { beforeRun })
+			.then(created)
+		await vi.waitFor(() => expect(beforeRun).toHaveBeenCalled())
+		// Lets everything that does not wait for beforeRun finish first.
+		await new Promise((resolve) => setTimeout(resolve, 20))
+		expect(addClineToStack).toHaveBeenCalledTimes(1)
+		expect(schedulespy).not.toHaveBeenCalled()
+		expect(created).not.toHaveBeenCalled()
 
+		release()
+		await creating
+		expect(created).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ taskId: expect.any(String) }))
 		expect(beforeRun).toHaveBeenCalledTimes(1)
 		expect(removeClineFromStack).toHaveBeenCalledTimes(1)
 		expect(addClineToStack).toHaveBeenCalledTimes(1)

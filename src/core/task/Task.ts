@@ -145,7 +145,7 @@ import {
 	checkpointRestore,
 	checkpointDiff,
 } from "../checkpoints"
-import { joinSegments, normalizeSegments, trimSegments } from "../../shared/mentionSegments"
+import { generatedSegments, joinSegments, normalizeSegments, trimSegments } from "../../shared/mentionSegments"
 import { expandUserMentions, wrapUserMessage } from "../mentions/processUserContentMentions"
 import { getMessagesSinceLastSummary, summarizeConversation, getEffectiveApiHistory } from "../condense"
 import { MessageQueueService } from "../message-queue/MessageQueueService"
@@ -1465,19 +1465,27 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	/**
-	 * Sends a waiting remote message along with an approval ask that the user or the approval settings
-	 * decided. It could not decide the ask itself, and otherwise the agent would not see it until the
-	 * next ask that takes a plain message.
+	 * Sends waiting remote messages along with an approval ask that the user or the approval settings
+	 * decided. They could not decide the ask themselves, and otherwise the agent would not see them until
+	 * the next ask that takes a plain message. They were sent first, so they go before the user's feedback.
 	 */
-	private attachRemoteMessageToDecision(): void {
-		const hasFeedback = Boolean(this.askResponseText || this.askResponseImages?.length)
-		if (hasFeedback || this.pendingAutoDenyDetail || this.blanketDeniedCommandThisTurn) return
-		const message = this.messageQueueService.nextUnclaimed()
-		if (!message?.remote) return
-		this.askResponseText = message.text
-		this.askResponseImages = message.images
-		this.askResponseSegments = message.segments
-		this.messageQueueService.removeMessage(message.id)
+	private attachRemoteMessagesToDecision(): void {
+		const { messageQueueService: queue, askResponseText: text = "", askResponseImages: images } = this
+		const hasFeedback = Boolean(text || images?.length)
+		if (!hasFeedback && (this.pendingAutoDenyDetail || this.blanketDeniedCommandThisTurn)) return
+		const parts: Pick<QueuedMessage, "text" | "images" | "segments">[] = []
+		for (let next = queue.nextUnclaimed(); next?.remote; next = queue.nextUnclaimed()) {
+			parts.push(next)
+			queue.removeMessage(next.id)
+		}
+		if (parts.length === 0) return
+		if (hasFeedback) parts.push({ text, images, segments: this.askResponseSegments })
+		this.askResponseSegments = parts.flatMap(({ text, segments }, index) => [
+			...generatedSegments(index > 0 && text ? "\n\n" : ""),
+			...normalizeSegments(text, segments),
+		])
+		this.askResponseText = joinSegments(this.askResponseSegments)
+		this.askResponseImages = parts.flatMap(({ images = [] }) => images)
 	}
 
 	/**
@@ -2521,7 +2529,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				throw new AskIgnoredError("superseded")
 			}
 
-			if (isApprovalAsk) this.attachRemoteMessageToDecision()
+			if (isApprovalAsk) this.attachRemoteMessagesToDecision()
 
 			const result = {
 				response: this.askResponse!,

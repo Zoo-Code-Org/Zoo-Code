@@ -7,55 +7,55 @@
 \* Property Finishes: each switch ends with the new mode on.
 \* The values are "required", "other" and "missing". "missing" is a mode with no profile, or one without a provider.
 \* The first check lets "missing" pass, as isOnProvider does. The check on the loaded profile then keeps the current one.
-\* Modes: None (no guard), Once (check only before the switch), Twice (check again on the loaded profile).
-\* Result: "None" and "Once" fail StaysOnRequired. "Once" fails when an edit lands between the check and the load. "Twice" holds.
+\* RemoteModeProfileMC.tla holds the model-checking settings. Each variant there turns off one or both checks.
+\* Result: "None" and "Once" fail StaysOnRequired. "Once" fails when an edit lands between the check and the load. Both checks hold.
 \* Review: 0 covered, 1 added (PR 2014, CodeRabbit: provider change between the check and the activation), 2 gap.
 \* The gaps are another task that the user opens during the switch, and the profile name that the store keeps after
 \* a refusal. ClineProvider.sticky-mode.spec.ts tests them.
-\* Findings about this file: 1 (the first check refused "missing", which the code lets pass).
+\* Findings about this file: 2 (the first check refused "missing", which the code lets pass; the settings were in this file).
 \* Not modeled: the organization allow-list. The same two checks read it.
-\* Configs: RemoteModeProfile.cfg (Twice) must pass. Must fail: .None and .Once (StaysOnRequired).
+\* Configs: RemoteModeProfile.cfg must pass. Must fail: .None (no check) and .Once (only the first check), on StaysOnRequired.
 \* Cost: each run takes under 5 seconds. Agent time is not measured.
 
-EXTENDS Naturals
-
-CONSTANTS Mode, MaxEdits
-
-VARIABLES owned, first, edits, step, keep, active
-vars == <<owned, first, edits, step, keep, active>>
+VARIABLES owned, first, edited, step, keep, active
+vars == <<owned, first, edited, step, keep, active>>
 
 Providers == {"required", "other", "missing"}
 Usable(p) == p = "required"
 OnProvider(p) == p \in {"required", "missing"}
 
+\* The check before the switch, and the check on the loaded profile. Each one that is true keeps the current profile.
+KeepsBefore(p) == ~OnProvider(p)
+KeepsLoaded(p) == ~Usable(p)
+
 \* The session is on, so the current profile has the required provider. "current" is that profile.
-Init == /\ owned \in Providers /\ first = owned /\ edits = 0 /\ step = "check" /\ keep = FALSE /\ active = "current"
+Init == /\ owned \in Providers /\ first = owned /\ edited = FALSE /\ step = "check" /\ keep = FALSE /\ active = "current"
 
 \* The user saves another provider in the profile that the new mode owns.
-Edit(p) == /\ edits < MaxEdits /\ step # "done" /\ p # owned
-           /\ owned' = p /\ edits' = edits + 1
+Edit(p) == /\ step # "done" /\ p # owned
+           /\ owned' = p /\ edited' = TRUE
            /\ UNCHANGED <<first, step, keep, active>>
 
 Check == /\ step = "check"
-         /\ keep' = (Mode # "None" /\ ~OnProvider(owned))
+         /\ keep' = KeepsBefore(owned)
          /\ step' = "apply"
-         /\ UNCHANGED <<owned, first, edits, active>>
+         /\ UNCHANGED <<owned, first, edited, active>>
 
 \* The switch loads the profile and applies it. A missing profile keeps the current one.
 Apply == /\ step = "apply"
-         /\ active' = IF keep \/ owned = "missing" \/ (Mode = "Twice" /\ ~Usable(owned)) THEN "current" ELSE owned
+         /\ active' = IF keep \/ owned = "missing" \/ KeepsLoaded(owned) THEN "current" ELSE owned
          /\ step' = "done"
-         /\ UNCHANGED <<owned, first, edits, keep>>
+         /\ UNCHANGED <<owned, first, edited, keep>>
 
 Next == (\E p \in Providers : Edit(p)) \/ Check \/ Apply
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Check) /\ WF_vars(Apply)
 
-TypeOK == /\ {owned, first} \subseteq Providers /\ edits \in 0..MaxEdits /\ keep \in BOOLEAN
+TypeOK == /\ {owned, first} \subseteq Providers /\ edited \in BOOLEAN /\ keep \in BOOLEAN
           /\ step \in {"check", "apply", "done"} /\ active \in {"current", "required", "other"}
 
 StaysOnRequired == active # "other"
-UsesMatch == step = "done" /\ edits = 0 /\ first = "required" => active = "required"
+UsesMatch == step = "done" /\ ~edited /\ first = "required" => active = "required"
 Finishes == <>(step = "done")
 
 ====

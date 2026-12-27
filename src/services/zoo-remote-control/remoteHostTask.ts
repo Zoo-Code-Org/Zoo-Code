@@ -12,6 +12,22 @@ function assertMayContinue({ apiConfiguration }: Task) {
 	if (CloudService.hasInstance()) assertProfileAllowed(apiConfiguration, CloudService.instance.getAllowList())
 }
 
+async function submitMessage(task: Task, text: string) {
+	// Stop keeps the task open until its restored copy replaces it, and the queue goes with it.
+	if (task.abort || task.abandoned) throw new Error("The task is stopping")
+	// Marked as typed by the user, so file mentions and slash commands work as in the chat box.
+	const segments = userSegments(text)
+	const ask = findLast(task.clineMessages, ({ ts, ask }) => !!ask && ts === task.lastMessageTs)?.ask
+	// An earlier message that is about to answer the ask would overwrite this one.
+	if (task.hasPendingAsk() && ask && !isButtonOnlyAsk(ask) && !task.messageQueueService.isAnsweringAsk()) {
+		return task.submitUserMessage(text, undefined, undefined, undefined, segments)
+	}
+	// Nothing is waiting for a text answer, so the text would be lost. Queue it
+	// the way the chat box does while the agent is busy. Marked as remote, so
+	// that it does not approve a prompt the sender has not seen.
+	task.messageQueueService.addMessage(text, undefined, segments, { remote: true })
+}
+
 /** How remote commands see a live task: the same answers and messages the chat box gives it. */
 export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
 	return {
@@ -28,20 +44,6 @@ export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
 		approveAsk: (payload) => task.approveAsk(payload),
 		denyAsk: (payload) => task.denyAsk(payload),
 		handleTerminalOperation: (operation) => task.handleTerminalOperation(operation),
-		submitMessage: async (text) => {
-			// Stop keeps the task open until its restored copy replaces it, and the queue goes with it.
-			if (task.abort || task.abandoned) throw new Error("The task is stopping")
-			// Marked as typed by the user, so file mentions and slash commands work as in the chat box.
-			const segments = userSegments(text)
-			const ask = findLast(task.clineMessages, ({ ts, ask }) => !!ask && ts === task.lastMessageTs)?.ask
-			// An earlier message that is about to answer the ask would overwrite this one.
-			if (task.hasPendingAsk() && ask && !isButtonOnlyAsk(ask) && !task.messageQueueService.isAnsweringAsk()) {
-				return task.submitUserMessage(text, undefined, undefined, undefined, segments)
-			}
-			// Nothing is waiting for a text answer, so the text would be lost. Queue it
-			// the way the chat box does while the agent is busy. Marked as remote, so
-			// that it does not approve a prompt the sender has not seen.
-			task.messageQueueService.addMessage(text, undefined, segments, { remote: true })
-		},
+		submitMessage: (text) => submitMessage(task, text),
 	}
 }

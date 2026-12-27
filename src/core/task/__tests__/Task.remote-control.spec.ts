@@ -4,6 +4,7 @@ import type { ClineMessage } from "@roo-code/types"
 
 import { Task } from "../Task"
 import { setAbortLatch } from "../../../test-utils/run-state"
+import { joinSegments, userSegments } from "../../../shared/mentionSegments"
 import { toRemoteHostTask } from "../../../services/zoo-remote-control/remoteHostTask"
 
 /** Private fields the tests set on a task built without its constructor. */
@@ -231,17 +232,56 @@ describe("remote commands on a real task", () => {
 			await expect(asked).resolves.toMatchObject({ response: "yesButtonClicked", text })
 		})
 
-		it("stays queued when the decision already has its own feedback", async () => {
+		it.each([
+			[
+				"a denial with feedback",
+				(task: Task) => task.denyAsk({ text: "use the trash instead" }),
+				"noButtonClicked",
+			],
+			[
+				"a reply from the web",
+				(task: Task) => toRemoteHostTask(task).submitMessage("use the trash instead"),
+				"messageResponse",
+			],
+		] as const)("goes before %s, in the order they were sent", async (_name, decide, response) => {
 			const task = buildTask()
 			await attachQueue(task)
 			await sendWhileBusy(task)
+			const image = "data:image/png;base64,AAAA"
+			task.messageQueueService.addMessage("see @/a.ts", [image], userSegments("see @/a.ts"), { remote: true })
+			task.messageQueueService.addMessage("typed in the IDE")
 			const asked = task.ask("command", "rm -rf data", false)
 			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
 
-			task.denyAsk({ text: "use the trash instead" })
+			await decide(task)
 
-			await expect(asked).resolves.toMatchObject({ text: "use the trash instead" })
+			const answer = await asked
+			expect(answer).toMatchObject({
+				response,
+				text: `${text}\n\nsee @/a.ts\n\nuse the trash instead`,
+				images: [image],
+			})
+			expect(joinSegments(answer.segments ?? [])).toBe(answer.text)
+			expect(answer.segments).toContainEqual({ text: "see @/a.ts", source: "user" })
+			expect(task.messageQueueService.messages).toMatchObject([{ text: "typed in the IDE" }])
+		})
+
+		it("goes along with feedback, but not with an automatic denial, after a command was denied for the whole turn", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			task.recordBlanketCommandDenial()
+			const plain = task.ask("command", "echo 1", false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+			task.approveAsk()
+			expect((await plain).text).toBeUndefined()
 			expect(task.messageQueueService.messages).toMatchObject([{ text }])
+
+			const asked = task.ask("command", "echo 2", false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+			task.denyAsk({ text: "stop" })
+			await expect(asked).resolves.toMatchObject({ text: `${text}\n\nstop` })
+			expect(task.messageQueueService.isEmpty()).toBe(true)
 		})
 
 		it("reaches the agent with a command that the settings approve", async () => {

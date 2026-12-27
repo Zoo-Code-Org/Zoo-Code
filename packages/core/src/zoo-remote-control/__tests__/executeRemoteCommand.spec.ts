@@ -924,13 +924,14 @@ describe("executeRemoteCommand", () => {
 			})
 			expect(ackCommand).toHaveBeenCalledOnce()
 			const ack = ackCommand.mock.calls[0]?.[0]
-			return [open, ack.errorCode ?? ack.status]
+			return [open, ack.errorCode ?? ack.status, ack.message]
 		}
 
-		expect(await run("t1", "t1")).toEqual(["new", "acked"])
-		expect(await run("t1", undefined)).toEqual(["new", "acked"])
-		expect(await run("t1", "opened-by-user")).toEqual(["opened-by-user", "task_mismatch"])
-		expect(await run(undefined, "opened-by-user")).toEqual(["opened-by-user", "task_mismatch"])
+		const refused = ["opened-by-user", "task_mismatch", "Another task was opened"]
+		expect(await run("t1", "t1")).toEqual(["new", "acked", undefined])
+		expect(await run("t1", undefined)).toEqual(["new", "acked", undefined])
+		expect(await run("t1", "opened-by-user")).toEqual(refused)
+		expect(await run(undefined, "opened-by-user")).toEqual(refused)
 	})
 
 	describe.each([
