@@ -72,6 +72,34 @@ describe("native TODO calls", () => {
 		expect(state.didToolFailInCurrentTurn).toBe(true)
 	})
 
+	it.each([false, true])("restores only accepted replacements after reopening (approved=%s)", async (approved) => {
+		const { state, task, callbacks } = fixture()
+		const previous = state.todoList
+		state.clineMessages.push({
+			type: "ask",
+			ask: "tool",
+			ts: 1,
+			text: JSON.stringify({ tool: "updateTodoList", todos: previous }),
+		})
+		callbacks.askApproval.mockImplementationOnce(async (_ask, text) => {
+			state.clineMessages.push({ type: "ask", ask: "tool", ts: 2, text })
+			const pending = fixture().task
+			pending.clineMessages = JSON.parse(JSON.stringify(state.clineMessages))
+			restoreTodoListForTask(pending)
+			expect(pending.todoList).toEqual(previous)
+			return approved
+		})
+		state.say.mockImplementationOnce(async (say, text) => {
+			state.clineMessages.push({ type: "say", say, ts: 3, text })
+		})
+		await updateTodoListTool.execute({ todos: [{ content: "Replacement" }] }, task, callbacks)
+		const resumed = fixture().task
+		resumed.clineMessages = JSON.parse(JSON.stringify(state.clineMessages))
+		restoreTodoListForTask(resumed)
+		expect(resumed.todoList?.map((item) => item.content)).toEqual([approved ? "Replacement" : "Keep working"])
+		expect(resumed.todoList).toEqual(task.todoList)
+		expect(callbacks.handleError).not.toHaveBeenCalled()
+	})
 	it("reports approval failure without claiming a successful update", async () => {
 		const { state, task, callbacks } = fixture()
 		const failure = new Error("approval could not be saved")
@@ -180,7 +208,7 @@ describe("native TODO calls", () => {
 		expect(state.todoList).toEqual([])
 		expect(callbacks.askApproval).toHaveBeenCalledExactlyOnceWith(
 			"tool",
-			JSON.stringify({ tool: "updateTodoList", todos: [] }),
+			JSON.stringify({ tool: "updateTodoList", todos: [], preview: true }),
 		)
 	})
 

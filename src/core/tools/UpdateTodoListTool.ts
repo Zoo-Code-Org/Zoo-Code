@@ -35,6 +35,7 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 			const approvalMsg = JSON.stringify({
 				tool: "updateTodoList",
 				todos: normalizedTodos,
+				preview: true,
 			})
 
 			approvedTodoList = cloneDeep(normalizedTodos)
@@ -46,22 +47,10 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 
 			const isTodoListChanged =
 				approvedTodoList !== undefined && JSON.stringify(normalizedTodos) !== JSON.stringify(approvedTodoList)
-			if (isTodoListChanged) {
-				normalizedTodos = approvedTodoList ?? []
-				// Non-blocking: a failed notification must not abort persisting the edited list.
-				void task
-					.say(
-						"user_edit_todos",
-						JSON.stringify({
-							tool: "updateTodoList",
-							todos: normalizedTodos,
-						}),
-					)
-					.catch((error) => {
-						console.error("[UpdateTodoListTool] Failed to post user_edit_todos:", error)
-					})
-			}
-
+			if (isTodoListChanged) normalizedTodos = approvedTodoList ?? []
+			// A final ask is still only a proposal. Keep a separate accepted record so a
+			// declined or interrupted replacement cannot become active after reopening.
+			await task.say("user_edit_todos", JSON.stringify({ tool: "updateTodoList", todos: normalizedTodos }))
 			await setTodoListForTask(task, normalizedTodos)
 			task.consecutiveMistakeCount = 0
 
