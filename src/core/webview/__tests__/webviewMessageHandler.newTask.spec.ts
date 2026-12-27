@@ -145,6 +145,49 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		})
 	})
 
+	const queueDraft = () =>
+		webviewMessageHandler(providerAsClineProvider, {
+			type: "queueMessage",
+			requestId: "draft-1",
+			taskId: currentTask.taskId,
+			taskInstanceId: currentTask.instanceId,
+			text,
+			images: ["attached"],
+			segments,
+		})
+
+	const expectQueueResult = (success: boolean) =>
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "queueMessageResult",
+			requestId: "draft-1",
+			success,
+		})
+
+	it.each([true, false])("reports whether the queue accepted the draft: %s", async (accepted) => {
+		currentTask.messageQueueService.addMessage.mockReturnValue(accepted ? { id: "queued" } : undefined)
+		await queueDraft()
+		expect(currentTask.messageQueueService.addMessage).toHaveBeenCalledWith(text, ["attached"], segments)
+		expectQueueResult(accepted)
+	})
+
+	it.each([undefined, { taskId: "task-2" }, { instanceId: "run-2" }])(
+		"declines the draft before scanning mentions when the target is stale: %o",
+		async (change) => {
+			provider.getCurrentTask.mockReturnValue(change && { ...currentTask, ...change })
+			await queueDraft()
+			expect(resolveImageMentions).not.toHaveBeenCalled()
+			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expectQueueResult(false)
+		},
+	)
+
+	it("declines the draft when the image scan fails", async () => {
+		resolveImageMentions.mockRejectedValueOnce(new Error("scan failed"))
+		await queueDraft()
+		expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+		expectQueueResult(false)
+	})
+
 	it.each([{ taskId: "task-2" }, { instanceId: "run-2" }])(
 		"rejects a queue request when the run changes during image resolution: %o",
 		async (change) => {
@@ -157,13 +200,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 				})
 				return { text, images: ["image"] }
 			})
-			await webviewMessageHandler(providerAsClineProvider, {
-				type: "queueMessage",
-				taskId: currentTask.taskId,
-				taskInstanceId: currentTask.instanceId,
-				text,
-				segments,
-			})
+			await queueDraft()
+			expectQueueResult(false)
 			expect(resolveImageMentions).toHaveBeenCalled()
 			expect(addMessage).not.toHaveBeenCalled()
 			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()

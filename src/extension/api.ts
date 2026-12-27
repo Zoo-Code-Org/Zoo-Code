@@ -34,6 +34,7 @@ import { Package } from "../shared/package"
 import type { Mode } from "../shared/modes"
 import type { ClineProvider } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
+import { queueIncomingMessage } from "../core/webview/incomingMessage"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
 import { getErrorCode } from "../core/task-persistence/readFileWithMissingRetry"
@@ -150,8 +151,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 						}
 						break
 					case TaskCommandName.SendMessage:
-						this.log(`[API] SendMessage -> ${command.data.text}`)
-						await this.sendMessage(command.data.text, command.data.images)
+						try {
+							await this.sendMessage(command.data.text, command.data.images)
+						} catch {
+							this.log("[API] SendMessage failed")
+						}
 						break
 					case TaskCommandName.GetCommands:
 						try {
@@ -414,6 +418,22 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			}
 
 			await currentTask.submitUserMessage(text ?? "", images, undefined, undefined, userSegments(text ?? ""))
+			return
+		}
+
+		// The task can be registered before ChatView receives its identifiers.
+		// Once initialized, let ChatView distinguish replies to prompts from queued input.
+		if (currentTask && !currentTask.isInitialized) {
+			const trimmed = text?.trim() ?? ""
+			if (!trimmed && !images?.length) return
+			const accepted = await queueIncomingMessage(this.sidebarProvider, {
+				taskId: currentTask.taskId,
+				taskInstanceId: currentTask.instanceId,
+				text: trimmed,
+				images,
+				segments: userSegments(trimmed),
+			})
+			if (!accepted) throw new Error("The task did not accept the queued message.")
 			return
 		}
 

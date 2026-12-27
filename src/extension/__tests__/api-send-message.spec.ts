@@ -111,30 +111,49 @@ describe("API - SendMessage Command", () => {
 		})
 	})
 
-	it("should log SendMessage command when processed via IPC", async () => {
-		// This test verifies the logging behavior when the command comes through IPC
-		// We need to simulate the IPC handler directly since we can't easily test the full IPC flow
-
-		const messageText = "Test message from IPC"
-		const commandData = {
-			text: messageText,
-			images: undefined,
+	describe("with a registered task and a launched webview", () => {
+		function registerTask(isInitialized: boolean) {
+			const task = {
+				taskId: "task-1",
+				instanceId: "run-1",
+				isInitialized,
+				isTaskLoopActive: isInitialized,
+				messageQueueService: { addMessage: vi.fn().mockReturnValue({ id: "queued" }) },
+			}
+			Object.assign(mockProvider, {
+				getCurrentTask: vi.fn(() => task),
+				getState: vi.fn().mockResolvedValue({}),
+			})
+			return task
 		}
 
-		// Simulate the IPC command handler calling sendMessage
-		mockLog(`[API] SendMessage -> ${commandData.text}`)
-		await api.sendMessage(commandData.text, commandData.images)
+		it.each(["  next  ", ""])("queues '%s' and its attachments during task startup", async (text) => {
+			const task = registerTask(false)
+			await api.sendMessage(text, ["image"])
+			expect(task.messageQueueService.addMessage).toHaveBeenCalledWith(
+				text.trim(),
+				["image"],
+				userSegments(text.trim()),
+			)
+			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
+		})
 
-		// Assert that logging occurred
-		expect(mockLog).toHaveBeenCalledWith(`[API] SendMessage -> ${messageText}`)
+		it("rejects a send when the run changes while resolving images", async () => {
+			const task = registerTask(false)
+			const send = api.sendMessage("next")
+			Object.assign(mockProvider, { getCurrentTask: () => ({ ...task, instanceId: "run-2" }) })
+			await expect(send).rejects.toThrow("did not accept")
+			expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
+		})
 
-		// Assert that the message was sent
-		expect(mockPostMessageToWebview).toHaveBeenCalledWith({
-			type: "invoke",
-			invoke: "sendMessage",
-			text: messageText,
-			images: undefined,
-			segments: userSegments(messageText ?? ""),
+		it("leaves routing to ChatView once the task has initialized", async () => {
+			const task = registerTask(true)
+			await api.sendMessage("answer")
+			expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(mockPostMessageToWebview).toHaveBeenCalledWith(
+				expect.objectContaining({ invoke: "sendMessage", text: "answer" }),
+			)
 		})
 	})
 

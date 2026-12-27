@@ -81,6 +81,7 @@ export interface ExtensionMessage {
 		| typeof VsCodeLmModelsMessageType.githubCopilotModels
 		| typeof VsCodeLmModelsMessageType.githubCopilotSignInResult
 		| "settingsSaveResult"
+		| "queueMessageResult"
 		| "vsCodeLmApiAvailable"
 		| "updatePrompt"
 		| "systemPrompt"

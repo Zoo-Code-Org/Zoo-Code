@@ -703,50 +703,75 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		}
 	}, [])
 
-	const handleChatReset = useCallback((disableSending = true) => {
-		// Clear any pending auto-approval timeout
-		if (autoApproveTimeoutRef.current) {
-			clearTimeout(autoApproveTimeoutRef.current)
-			autoApproveTimeoutRef.current = null
-		}
-		// Reset user response flag for new message
-		userRespondedRef.current = false
+	// Only the latest submission of the unchanged composer may clear it.
+	const pendingQueue = useRef<string>()
+	useLayoutEffect(() => {
+		pendingQueue.current = undefined
+	}, [inputValue, selectedImages])
 
-		// Only reset message-specific state, preserving mode.
-		setInputValue("")
-		setSendingDisabled(disableSending)
-		setSelectedImages([])
-		setClineAsk(undefined)
-		setEnableButtons(false)
+	const clearDraft = useCallback(() => {
+		pendingQueue.current = undefined
 		segmentsRef.current = null
-		// Do not reset mode here as it should persist.
-		// setPrimaryButtonKey(undefined)
-		// setSecondaryButtonKey(undefined)
+		inputValueRef.current = ""
+		setInputValue("")
+		setSelectedImages([])
 	}, [])
 
-	/**
-	 * Sends the chat box as one message and clears it. The only place that reads the segments for a send,
-	 * so a send site cannot pass its own source. A caller passes `segments` only for text it generated.
-	 */
+	const handleQueueResult = useCallback(
+		(message: ExtensionMessage) => {
+			if (!message.requestId || message.requestId !== pendingQueue.current) return
+			pendingQueue.current = undefined
+			if (message.success) clearDraft()
+		},
+		[clearDraft],
+	)
+
+	const handleChatReset = useCallback(
+		(disableSending = true, preserveDraft = false) => {
+			// Clear any pending auto-approval timeout
+			if (autoApproveTimeoutRef.current) {
+				clearTimeout(autoApproveTimeoutRef.current)
+				autoApproveTimeoutRef.current = null
+			}
+			// Reset user response flag for new message
+			userRespondedRef.current = false
+
+			if (!preserveDraft && !pendingQueue.current) clearDraft()
+			setSendingDisabled(disableSending)
+			setClineAsk(undefined)
+			setEnableButtons(false)
+		},
+		[clearDraft],
+	)
+
 	const postDraft = useCallback(
 		(
 			message: { type: "queueMessage" } | { type: "askResponse"; askResponse: ClineAskResponse },
 			text: string,
 			images: string[] | undefined,
-			segments: MentionSegment[] = segmentsFor(text),
+			segmentsOverride?: MentionSegment[],
 		) => {
-			const draft = { ...message, text, images: images ?? [], segments }
-			if (message.type === "queueMessage") {
-				if (!currentTaskId || !currentTaskInstanceId) return
-				vscode.postMessage({ ...draft, taskId: currentTaskId, taskInstanceId: currentTaskInstanceId })
-			} else {
+			const draft = { ...message, text, images: images ?? [], segments: segmentsOverride ?? segmentsFor(text) }
+			if (message.type === "askResponse") {
 				vscode.postMessage(draft)
+				clearDraft()
+				return
 			}
-			segmentsRef.current = null
-			setInputValue("")
-			setSelectedImages([])
+
+			if (!currentTaskId || !currentTaskInstanceId) return
+			const target = { taskId: currentTaskId, taskInstanceId: currentTaskInstanceId }
+			// A suggestion or an API message does not own the composer's contents.
+			if (segmentsOverride) {
+				vscode.postMessage({ ...draft, ...target })
+				return
+			}
+
+			if (pendingQueue.current) return
+			const requestId = crypto.randomUUID()
+			vscode.postMessage({ ...draft, ...target, requestId })
+			pendingQueue.current = requestId
 		},
-		[segmentsFor, currentTaskId, currentTaskInstanceId],
+		[clearDraft, currentTaskId, currentTaskInstanceId, segmentsFor],
 	)
 
 	/**
@@ -756,8 +781,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	 */
 	const handleSendMessage = useEventCallback(
 		(text: string, images: string[], segmentsOverride?: MentionSegment[]) => {
+			if (pendingQueue.current && !segmentsOverride) return
 			text = text.trim()
-			const segments = segmentsOverride ? trimSegments(segmentsOverride) : segmentsFor(text)
+			const override = segmentsOverride && trimSegments(segmentsOverride)
 
 			if (text || images.length > 0) {
 				// Intercept when the active provider is retired — show a
@@ -779,8 +805,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					clineAskRef.current === "command_output"
 				) {
 					try {
-						console.log("queueMessage", text, images)
-						postDraft({ type: "queueMessage" }, text, images, segments)
+						postDraft({ type: "queueMessage" }, text, images, override)
 					} catch (error) {
 						console.error(
 							`Failed to queue message: ${error instanceof Error ? error.message : String(error)}`,
@@ -790,6 +815,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					return
 				}
 
+				const segments = override ?? segmentsFor(text)
 				// Mark that user has responded - this prevents any pending auto-approvals.
 				userRespondedRef.current = true
 
@@ -801,7 +827,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						images,
 						segments,
 					})
-					segmentsRef.current = null
 				} else if (clineAskRef.current) {
 					if (clineAskRef.current === "followup") {
 						markFollowUpAsAnswered()
@@ -1035,14 +1060,23 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						)
 					}
 					break
+				case "queueMessageResult":
+					handleQueueResult(message)
+					break
 				case "invoke":
 					switch (message.invoke!) {
 						case "newChat":
 							// Creation can succeed before the first active loop snapshot arrives.
 							if (!message.success) setSubmissionPending(false)
-							handleChatReset(messagesRef.current.length > 0)
+							// A creation result arrives after the original send cleared the composer.
+							handleChatReset(messagesRef.current.length > 0, message.success !== undefined)
 							break
 						case "sendMessage":
+							// A send before registration has no safe queue target yet.
+							if (submissionPending && (!currentTaskId || !currentTaskInstanceId)) {
+								handleSetChatBoxMessage(message.text ?? "", message.images ?? [], message.segments)
+								break
+							}
 							handleSendMessage(
 								message.text ?? "",
 								message.images ?? [],
@@ -1090,10 +1124,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		},
 		[
 			finishManualCondenseWait,
+			currentTaskId,
+			currentTaskInstanceId,
+			submissionPending,
 			isHidden,
 			sendingDisabled,
 			enableButtons,
 			handleChatReset,
+			handleQueueResult,
 			handleSendMessage,
 			handleSetChatBoxMessage,
 			handlePrimaryButtonClick,

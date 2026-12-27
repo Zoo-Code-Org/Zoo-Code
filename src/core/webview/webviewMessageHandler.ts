@@ -110,8 +110,8 @@ import {
 	openGitHubAccountManagement,
 } from "../../api/providers/github-copilot"
 import { openMention } from "../mentions"
-import { generatedSegments, normalizeSegments, userText } from "../../shared/mentionSegments"
-import { resolveImageMentions } from "../mentions/resolveImageMentions"
+import { generatedSegments, normalizeSegments } from "../../shared/mentionSegments"
+import { queueIncomingMessage, resolveIncomingImages } from "./incomingMessage"
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
 import { getWorkspacePath } from "../../utils/path"
 import { isPathOutsideWorkspace, decodeUntrustedPathToStable, isRealPathOutsideWorkspace } from "../../utils/pathUtils"
@@ -252,26 +252,6 @@ export const webviewMessageHandler = async (
 		return commandList
 	}
 
-	/**
-	 * Resolves image file mentions in incoming messages.
-	 * Matches read_file behavior: respects size limits and model capabilities.
-	 */
-	const resolveIncomingImages = async (payload: { text?: string; images?: string[]; segments: MentionSegment[] }) => {
-		const text = payload.text ?? ""
-		const images = payload.images
-		const currentTask = provider.getCurrentTask()
-		const state = await provider.getState()
-		// Scan only user segments, so generated mentions attach no images.
-		const resolved = await resolveImageMentions({
-			text: userText(payload.segments),
-			images,
-			cwd: getCurrentCwd(),
-			rooIgnoreController: currentTask?.rooIgnoreController,
-			maxImageFileSize: state.maxImageFileSize,
-			maxTotalImageSize: state.maxTotalImageSize,
-		})
-		return { text, images: resolved.images }
-	}
 	// Fails closed: segments that are missing or do not match the text are all generated.
 	const segmentsOf = (message: { text?: string; segments?: unknown }) =>
 		normalizeSegments(message.text ?? "", message.segments)
@@ -729,7 +709,7 @@ export const webviewMessageHandler = async (
 			// agentically running promises in old instance don't affect our new
 			// task. This essentially creates a fresh slate for the new task.
 			try {
-				const resolved = await resolveIncomingImages({
+				const resolved = await resolveIncomingImages(provider, {
 					text: message.text,
 					images: message.images,
 					segments: segmentsOf(message),
@@ -748,7 +728,7 @@ export const webviewMessageHandler = async (
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat", success: true })
 			} catch (error) {
 				// For all errors, reset the UI and show error
-				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat", success: false })
 				// Show error to user
 				vscode.window.showErrorMessage(
 					`Failed to create task: ${error instanceof Error ? error.message : String(error)}`,
@@ -762,7 +742,7 @@ export const webviewMessageHandler = async (
 		case "askResponse":
 			{
 				const segments = segmentsOf(message)
-				const resolved = await resolveIncomingImages({
+				const resolved = await resolveIncomingImages(provider, {
 					text: message.text,
 					images: message.images,
 					segments,
@@ -2942,7 +2922,7 @@ export const webviewMessageHandler = async (
 			if (message.messageTs && message.text) {
 				// Stored messages carry no segments, so fail closed: nothing is expanded.
 				const editSegments = generatedSegments(message.text)
-				const resolved = await resolveIncomingImages({
+				const resolved = await resolveIncomingImages(provider, {
 					text: message.text,
 					images: message.images,
 					segments: editSegments,
@@ -4303,11 +4283,18 @@ export const webviewMessageHandler = async (
 		 */
 
 		case "queueMessage": {
-			const segments = segmentsOf(message)
-			const resolved = await resolveIncomingImages({ text: message.text, images: message.images, segments })
-			const task = provider.getCurrentTask()
-			if (task && message.taskId === task.taskId && message.taskInstanceId === task.instanceId) {
-				task.messageQueueService.addMessage(resolved.text, resolved.images, segments)
+			let success = false
+			try {
+				success = await queueIncomingMessage(provider, { ...message, segments: segmentsOf(message) })
+			} catch (error) {
+				provider.log(`[queueMessage] Failed to queue message: ${error}`)
+			}
+			if (message.requestId) {
+				await provider.postMessageToWebview({
+					type: "queueMessageResult",
+					requestId: message.requestId,
+					success,
+				})
 			}
 			break
 		}
@@ -4325,7 +4312,9 @@ export const webviewMessageHandler = async (
 				if (queue && token !== undefined) {
 					let images = edit.data.images
 					try {
-						images = (await resolveIncomingImages({ text, images, segments: segmentsOf(edit.data) })).images
+						images = (
+							await resolveIncomingImages(provider, { text, images, segments: segmentsOf(edit.data) })
+						).images
 					} catch (error) {
 						provider.log(`[editQueuedMessage] Image scan failed: ${error}`)
 					}

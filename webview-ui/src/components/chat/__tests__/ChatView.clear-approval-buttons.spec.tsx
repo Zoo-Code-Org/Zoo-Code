@@ -216,6 +216,86 @@ describe("ChatView approval button behavior", () => {
 			},
 		] as const
 		const queued = () => vi.mocked(vscode.postMessage).mock.calls.find(([m]) => m.type === "queueMessage")?.[0]
+		const reply = (requestId: string | undefined, success: boolean) => {
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: { type: "queueMessageResult", requestId, success },
+					}),
+				)
+			})
+		}
+
+		it.each(["Enter", "Enqueue"])("keeps a rejected %s draft intact until a retry succeeds", async (action) => {
+			renderChatView()
+			await act(async () => hydrateState(streaming(), true))
+			await screen.findByLabelText("chat:stop.title")
+			const input = screen.getByRole("textbox")
+			const text = "context @/image.png"
+			const images = ["data:image/png;base64,YQ=="]
+			invoke("setChatBoxMessage", text, images)
+			const send = () =>
+				action === "Enter"
+					? fireEvent.keyDown(input, { key: "Enter" })
+					: fireEvent.click(screen.getByRole("button", { name: "chat:enqueueMessage" }))
+			send()
+			const first = queued()
+			expect(first).toMatchObject({ requestId: expect.any(String), text, images, taskInstanceId: "instance-a" })
+			expect(input).toHaveValue(text)
+			reply("unrelated", true)
+			send()
+			expect(vi.mocked(vscode.postMessage).mock.calls.filter(([m]) => m.type === "queueMessage")).toHaveLength(1)
+
+			const restarted = streaming()
+			restarted[1]!.text = "restarted"
+			invoke("newChat")
+			expect(input).toHaveValue(text)
+			await act(async () => hydrateState(restarted, true, "a", "instance-b"))
+			await screen.findByText(/restarted/)
+			reply(first?.requestId, false)
+			expect(input).toHaveValue(text)
+			vi.mocked(vscode.postMessage).mockClear()
+			send()
+			const retry = queued()
+			expect(retry).toMatchObject({
+				text,
+				images,
+				segments: [{ text, source: "generated" }],
+				taskInstanceId: "instance-b",
+			})
+			expect(retry?.requestId).not.toEqual(first?.requestId)
+			reply(first?.requestId, true)
+			expect(input).toHaveValue(text)
+			reply(retry?.requestId, true)
+			expect(input).toHaveValue("")
+			expect(screen.queryByRole("button", { name: "chat:enqueueMessage" })).toBeNull()
+		})
+
+		it.each(["text", "images"])("keeps newer %s when an old queue request succeeds", async (edit) => {
+			renderChatView()
+			await act(async () => hydrateState(streaming(), true))
+			await screen.findByLabelText("chat:stop.title")
+			const input = screen.getByRole("textbox")
+			fireEvent.input(input, { target: { value: "draft" } })
+			fireEvent.keyDown(input, { key: "Enter" })
+			const requestId = queued()?.requestId
+			expect(requestId).toBeTruthy()
+			const images = ["data:image/png;base64,YQ=="]
+			if (edit === "text") {
+				fireEvent.input(input, { target: { value: "revised" } })
+			} else {
+				act(() => {
+					window.dispatchEvent(new MessageEvent("message", { data: { type: "selectedImages", images } }))
+				})
+			}
+			reply(requestId, true)
+			vi.mocked(vscode.postMessage).mockClear()
+			fireEvent.keyDown(input, { key: "Enter" })
+			expect(queued()).toMatchObject({
+				text: edit === "text" ? "revised" : "draft",
+				images: edit === "images" ? images : [],
+			})
+		})
 
 		it("queues a draft after command output ends while the task loop is active", async () => {
 			const ref = React.createRef<ChatViewRef>()
@@ -238,6 +318,7 @@ describe("ChatView approval button behavior", () => {
 			await act(async () => ref.current!.acceptInput())
 			expect(queued()).toEqual({
 				type: "queueMessage",
+				requestId: expect.any(String),
 				taskId: "a",
 				taskInstanceId: "instance-a",
 				text,
@@ -294,7 +375,7 @@ describe("ChatView approval button behavior", () => {
 	})
 
 	function invoke(
-		invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick" | "newChat",
+		invoke: "sendMessage" | "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick" | "newChat",
 		text?: string,
 		images?: string[],
 	) {
@@ -329,6 +410,26 @@ describe("ChatView approval button behavior", () => {
 			)
 		},
 	)
+
+	it.each([true, false])("keeps a send received before registration across creation success=%s", (success) => {
+		renderChatView()
+		invoke("setChatBoxMessage", "first")
+		const input = screen.getByRole("textbox")
+		fireEvent.keyDown(input, { key: "Enter" })
+		const images = ["data:image/png;base64,YQ=="]
+		invoke("sendMessage", "next", images)
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "invoke", invoke: "newChat", success } }))
+		})
+		expect(input).toHaveValue("next")
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "queueMessage" }))
+		if (!success) {
+			fireEvent.keyDown(input, { key: "Enter" })
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "newTask", text: "next", images }),
+			)
+		}
+	})
 
 	it("shows disabled Stop until the submitted task has both identifiers", async () => {
 		renderChatView()
