@@ -5829,6 +5829,25 @@ describe("Cline", () => {
 	})
 
 	describe("webview state throttling", () => {
+		it("does not install a checklist on a history replaced while the write is pending", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			let release!: (success: boolean) => void
+			const saving = new Promise<boolean>((resolve) => {
+				release = resolve
+			})
+			const save = vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockReturnValueOnce(saving)
+			const pending = task.say("user_edit_todos", JSON.stringify({ tool: "updateTodoList", todos: [] }))
+			await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
+			await task.overwriteClineMessages([{ type: "say", say: "text", ts: 123, text: "replacement" }], false)
+			release(true)
+			await expect(pending).rejects.toThrow("history changed")
+			expect(task.clineMessages.map((row) => row.text)).toEqual(["replacement"])
+		})
 		it("does not retain a failed checklist commit for a later unrelated save", async () => {
 			const task = new Task({
 				provider: mockProvider,

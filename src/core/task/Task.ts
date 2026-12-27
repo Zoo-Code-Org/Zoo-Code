@@ -1757,8 +1757,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// A saved checklist is replayed on reopen. Don't expose acceptance to
 		// another writer, the API, or the view before its history write succeeds.
 		const checklist = message.type === "say" && message.say === "user_edit_todos"
-		if (checklist && !(await this.saveClineMessages(true, false, message)))
-			throw new Error("Could not save the accepted checklist.")
+		if (checklist) {
+			const history = this.clineMessages
+			if (!(await this.saveClineMessages(true, false, message)))
+				throw new Error("Could not save the accepted checklist.")
+			if (history !== this.clineMessages) throw new Error("The task history changed during checklist approval.")
+		}
 		this.clineMessages.push(message)
 		const provider = this.providerRef.deref()
 		// Unanswered asks must reach the webview before Message listeners can respond against its state.
@@ -1904,9 +1908,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		requireMetadataPersistence = false,
 		pending?: ClineMessage,
 	): Promise<boolean> {
+		let messages: ClineMessage[]
 		try {
+			messages = snapshotHistory(pending ? [...this.clineMessages, pending] : this.clineMessages)
 			await saveTaskMessages({
-				messages: snapshotHistory(pending ? [...this.clineMessages, pending] : this.clineMessages),
+				messages,
 				taskId: this.taskId,
 				globalStoragePath: this.globalStoragePath,
 				merge,
@@ -1926,7 +1932,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				rootTaskId: this.rootTaskId,
 				parentTaskId: this.parentTaskId,
 				taskNumber: this.taskNumber,
-				messages: this.clineMessages,
+				messages,
 				globalStoragePath: this.globalStoragePath,
 				workspace: this.cwd,
 				mode: this._taskMode || defaultModeSlug, // Use the task's own mode, not the current provider mode.

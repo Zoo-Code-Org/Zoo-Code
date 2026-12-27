@@ -49,6 +49,13 @@ describe("TODO input contract", () => {
 		},
 	)
 
+	it("distinguishes repeated entries without changing the original ID", () => {
+		const row = { content: "Test", status: "completed" }
+		const parsed = parseTodoListInput([row, row, row])
+		expect(parsed).toEqual(parseMarkdownChecklist("[x] Test\n[x] Test\n[x] Test"))
+		expect(new Set(parsed.map((item) => item.id)).size).toBe(3)
+		expect(parsed[0]).toEqual(parseTodoListInput([row])[0])
+	})
 	it("keeps distinct completed tasks separate even when the model reuses an ID", () => {
 		const first = { id: "shared", content: "Build", status: "completed" }
 		const second = { ...first, content: "Test" }

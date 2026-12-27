@@ -10,12 +10,15 @@ export const TODO_FORMAT_HELP = `Call the tool with JSON arguments, for example 
 
 const checklistLine = /^(?:[-*+]\s*)?\[\s*([ xX\-~])\s*\]\s+(.+)$/
 
-function todoItem(content: string, status: TodoStatus): TodoItem {
+function todoItem(content: string, status: TodoStatus, occurrences: Map<string, number>): TodoItem {
+	const base = crypto
+		.createHash("md5")
+		.update(content + status)
+		.digest("hex")
+	const ordinal = occurrences.get(base) ?? 0
+	occurrences.set(base, ordinal + 1)
 	return {
-		id: crypto
-			.createHash("md5")
-			.update(content + status)
-			.digest("hex"),
+		id: ordinal === 0 ? base : base + "-" + ordinal,
 		content,
 		status,
 	}
@@ -24,11 +27,12 @@ function todoItem(content: string, status: TodoStatus): TodoItem {
 /** Lenient preview/legacy reader; completed tool calls use parseTodoListInput instead. */
 export function parseMarkdownChecklist(md: unknown): TodoItem[] {
 	if (typeof md !== "string") return []
+	const occurrences = new Map<string, number>()
 	return md.split(/\r?\n/).flatMap((line) => {
 		const match = line.trim().match(checklistLine)
 		if (!match) return []
 		const status = /[xX]/.test(match[1]) ? "completed" : /[-~]/.test(match[1]) ? "in_progress" : "pending"
-		return [todoItem(match[2], status)]
+		return [todoItem(match[2], status, occurrences)]
 	})
 }
 
@@ -86,6 +90,7 @@ export function parseTodoListInput(value: unknown): TodoItem[] {
 		return parseTodoListInput(value.join("\n"))
 	}
 	let contentLength = 0
+	const occurrences = new Map<string, number>()
 	return value.map((item: unknown, index) => {
 		const fail = (detail: string): never => {
 			throw new Error(`Todo item ${index + 1}: ${detail}. ${TODO_FORMAT_HELP}`)
@@ -101,6 +106,6 @@ export function parseTodoListInput(value: unknown): TodoItem[] {
 		const status = todoStatusSchema.safeParse("status" in item ? item.status : "pending")
 		if (!status.success) return fail("status must be pending, in_progress, or completed")
 		// Match the markdown path. Approval compares IDs, so callers cannot supply them.
-		return todoItem(content, status.data)
+		return todoItem(content, status.data, occurrences)
 	})
 }
