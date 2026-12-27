@@ -11,6 +11,7 @@
 		"requesty_deep_link_detail": "Thao tác này sẽ thay thế nhà cung cấp hiện tại. Các yêu cầu tiếp theo có thể gửi nội dung cuộc trò chuyện và không gian làm việc của bạn đến:\n{{url}}\n\nChỉ tiếp tục nếu bạn đã yêu cầu các thông tin xác thực này và tin tưởng đích đến này."
 	},
 	"errors": {
+		"cancel_failed": "Không thể hoàn tất quá trình dừng. Hãy kiểm tra tác vụ hiện tại trước khi thử lại.",
 		"stale_cancel": "Tác vụ đã thay đổi trước khi có thể dừng. Hãy kiểm tra tác vụ hiện tại trước khi chọn Dừng lần nữa.",
 		"invalid_data_uri": "Định dạng URI dữ liệu không hợp lệ",
 		"error_copying_image": "Lỗi khi sao chép hình ảnh: {{errorMessage}}",

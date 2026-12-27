@@ -11,6 +11,7 @@
 		"requesty_deep_link_detail": "這將替換目前啟用的提供者。後續請求可能會將您的對話和工作區內容傳送到：\n{{url}}\n\n僅當您主動要求了這些憑證並且信任此目標時才繼續。"
 	},
 	"errors": {
+		"cancel_failed": "無法完成停止操作。請先確認目前的工作，再試一次。",
 		"stale_cancel": "工作在停止前已變更。請先確認目前的工作，再次選取「停止」。",
 		"invalid_data_uri": "資料 URI 格式無效",
 		"error_copying_image": "複製圖片時發生錯誤：{{errorMessage}}",

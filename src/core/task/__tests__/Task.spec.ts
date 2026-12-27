@@ -10071,7 +10071,10 @@ describe("Cline", () => {
 				partial: false,
 			})
 
-			task.handleWebviewAskResponse("yesButtonClicked")
+			task.handleWebviewAskResponse("yesButtonClicked", "feedback")
+			// Delivery is acknowledged before the asynchronous transcript update finishes.
+			expect(task["askResponse"]).toBe("yesButtonClicked")
+			expect(task["askResponseText"]).toBe("feedback")
 			await flushMicrotasks()
 
 			expect(updateSpy).toHaveBeenCalled()

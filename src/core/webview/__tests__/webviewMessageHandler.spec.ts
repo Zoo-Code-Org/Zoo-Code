@@ -170,14 +170,14 @@ const mockClineProvider = {
 } as unknown as ClineProvider
 
 describe("webviewMessageHandler - cancelTask", () => {
+	beforeEach(() => vi.clearAllMocks())
+
 	it.each([
 		["a", "current", 1],
 		["b", "current", 0],
 		["a", "previous", 0],
 		[undefined, undefined, 0],
 	] as const)("checks the displayed task %s and instance %s", async (taskId, taskInstanceId, calls) => {
-		vi.mocked(mockClineProvider.cancelTask).mockClear()
-		vi.mocked(vscode.window.showWarningMessage).mockClear()
 		vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValueOnce({
 			taskId: "a",
 			instanceId: "current",
@@ -192,6 +192,27 @@ describe("webviewMessageHandler - cancelTask", () => {
 		})
 		if (calls) expect(vscode.window.showWarningMessage).not.toHaveBeenCalled()
 		else expect(vscode.window.showWarningMessage).toHaveBeenCalledWith("common:errors.stale_cancel")
+	})
+
+	it.each([
+		{ stage: "before abort", aborted: false },
+		{ stage: "while saving history after abort", aborted: true },
+	])("reports one failure to the original run if cancellation fails $stage", async ({ aborted }) => {
+		const task = { taskId: "a", instanceId: "current", abort: false }
+		vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValueOnce(task)
+		vi.mocked(mockClineProvider.cancelTask).mockImplementationOnce(async () => {
+			task.abort = aborted
+			throw new Error("History unavailable")
+		})
+		const target = { taskId: task.taskId, taskInstanceId: task.instanceId }
+		await webviewMessageHandler(mockClineProvider, { type: "cancelTask", ...target })
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+			type: "cancelTaskResult",
+			...target,
+			success: false,
+		})
+		expect(vscode.window.showWarningMessage).toHaveBeenCalledExactlyOnceWith("common:errors.cancel_failed")
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("History unavailable"))
 	})
 })
 

@@ -11,6 +11,7 @@
 		"requesty_deep_link_detail": "Esto reemplazará el proveedor activo. Las solicitudes posteriores pueden enviar el contenido de tu conversación y espacio de trabajo a:\n{{url}}\n\nContinúa solo si solicitaste estas credenciales y confías en este destino."
 	},
 	"errors": {
+		"cancel_failed": "No se pudo completar la detención. Compruebe la tarea actual antes de volver a intentarlo.",
 		"stale_cancel": "La tarea cambió antes de que se pudiera detener. Compruebe la tarea actual antes de volver a seleccionar «Detener».",
 		"invalid_data_uri": "Formato de URI de datos no válido",
 		"error_copying_image": "Error copiando la imagen: {{errorMessage}}",

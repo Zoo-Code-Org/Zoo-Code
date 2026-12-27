@@ -2280,9 +2280,18 @@ export const webviewMessageHandler = async (
 		case "cancelTask": {
 			const task = provider.getCurrentTask()
 			const { taskId, taskInstanceId } = message
-			const success = !!task && taskId === task.taskId && taskInstanceId === task.instanceId
-			if (success) {
-				await provider.cancelTask()
+			let success = false
+			if (task && taskId === task.taskId && taskInstanceId === task.instanceId) {
+				try {
+					await provider.cancelTask()
+					success = true
+				} catch (error) {
+					// History persistence can fail after the task has already stopped.
+					provider.log(
+						`[cancelTask] Failed to complete cancellation for ${taskId}.${taskInstanceId}: ${error}`,
+					)
+					void vscode.window.showWarningMessage(t("common:errors.cancel_failed"))
+				}
 			} else {
 				void vscode.window.showWarningMessage(t("common:errors.stale_cancel"))
 			}

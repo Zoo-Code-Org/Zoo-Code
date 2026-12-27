@@ -1,4 +1,9 @@
+import * as vscode from "vscode"
+
 import { Task } from "../Task"
+import type { ClineProvider } from "../../webview/ClineProvider"
+import { API } from "../../../extension/api"
+import { makeClineProviderFactory } from "../../../test-utils/provider"
 import { setAbortLatch } from "../../../test-utils/run-state"
 
 type QueueTaskTestAccess = {
@@ -12,6 +17,7 @@ type QueueTaskTestAccess = {
 // `Object.create(Task.prototype)` double, so the heavy dependency subtrees
 // that only the full constructor path touches are stubbed out to cut their
 // import cost. Factories keep the real modules from executing.
+vi.mock("../../../activate/registerCommands", () => ({ openClineInNewTab: vi.fn() }))
 vi.mock("../../../api", () => ({
 	buildApiHandler: vi.fn(() => ({
 		getModel: () => ({ info: {}, id: "test-model" }),
@@ -93,17 +99,27 @@ describe("Task.ask queued message drain", () => {
 		})
 	}
 
-	it("consumes queued message while blocked on followup ask", async () => {
+	it("answers a pending follow-up through the API before ChatView confirms the initialized run", async () => {
 		const task = await createTask()
-
+		vi.spyOn(task, "isInitialized", "get").mockReturnValue(true)
+		const postMessageToWebview = vi.fn()
+		// The API only needs listener registration, the current task, image settings and webview routing.
+		const provider = {
+			on: vi.fn(),
+			getCurrentTask: () => task,
+			getState: async () => ({}),
+			viewLaunched: true,
+			webviewTask: undefined,
+			postMessageToWebview,
+		} as unknown as ClineProvider
+		const api = new API(vscode.window.createOutputChannel("test"), provider, makeClineProviderFactory())
 		const askPromise = task.ask("followup", "Q?", false)
+		await vi.waitFor(() => expect(getQueueTaskTestAccess(task).addToClineMessages).toHaveBeenCalled())
 
-		// Simulate webview queuing the user's selection text while the ask is pending.
-		;(task as any).messageQueueService.addMessage("picked answer")
-
-		const result = await askPromise
-		expect(result.response).toBe("messageResponse")
-		expect(result.text).toBe("picked answer")
+		await api.sendMessage("picked answer")
+		await expect(askPromise).resolves.toMatchObject({ response: "messageResponse", text: "picked answer" })
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+		expect(postMessageToWebview).not.toHaveBeenCalled()
 	})
 
 	it("forwards the queued message segments to the ask response", async () => {

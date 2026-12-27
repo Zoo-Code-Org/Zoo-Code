@@ -997,11 +997,8 @@ describe("ChatView approval button behavior", () => {
 		expect(screen.getByText(`${key}.title`)).toBeInTheDocument()
 		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
 		fireEvent.click(screen.getByText(`${key}.button`))
-		expect(vscode.postMessage).toHaveBeenCalledWith({
-			type: "askResponse",
-			...target,
-			askResponse: "yesButtonClicked",
-		})
+		const responses = vi.mocked(vscode.postMessage).mock.calls.filter(([message]) => message.type === "askResponse")
+		expect(responses).toEqual([[{ type: "askResponse", ...target, askResponse: "yesButtonClicked" }]])
 		expect(await screen.findByLabelText("chat:stop.title")).toBeEnabled()
 		expect(screen.queryByText(`${key}.button`)).toBeNull()
 	})

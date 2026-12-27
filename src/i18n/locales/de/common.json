@@ -11,6 +11,7 @@
 		"requesty_deep_link_detail": "Dies ersetzt den aktiven Anbieter. Nachfolgende Anfragen können deine Konversations- und Arbeitsbereichsinhalte senden an:\n{{url}}\n\nFahre nur fort, wenn du diese Zugangsdaten angefordert hast und diesem Ziel vertraust."
 	},
 	"errors": {
+		"cancel_failed": "Der Stoppvorgang konnte nicht abgeschlossen werden. Prüfen Sie die aktuelle Aufgabe, bevor Sie es erneut versuchen.",
 		"stale_cancel": "Die Aufgabe hat sich geändert und wurde deshalb nicht gestoppt. Prüfen Sie die aktuelle Aufgabe, bevor Sie erneut „Stoppen“ wählen.",
 		"invalid_data_uri": "Ungültiges Daten-URI-Format",
 		"error_copying_image": "Fehler beim Kopieren des Bildes: {{errorMessage}}",
