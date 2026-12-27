@@ -1754,6 +1754,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private async addToClineMessages(message: ClineMessage) {
 		message.messageId ??= crypto.randomUUID()
+		// A saved checklist is replayed on reopen. Don't expose acceptance to
+		// another writer, the API, or the view before its history write succeeds.
+		const checklist = message.type === "say" && message.say === "user_edit_todos"
+		if (checklist && !(await this.saveClineMessages(true, false, message)))
+			throw new Error("Could not save the accepted checklist.")
 		this.clineMessages.push(message)
 		const provider = this.providerRef.deref()
 		// Unanswered asks must reach the webview before Message listeners can respond against its state.
@@ -1783,13 +1788,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		}
 		this.emit(RooCodeEventName.Message, { action: "created", message })
-		const saved = await this.saveClineMessages()
-		if (!saved && message.type === "say" && message.say === "user_edit_todos") {
-			// Never let a later history save silently commit an update reported as failed.
-			const index = this.clineMessages.indexOf(message)
-			if (index >= 0) this.clineMessages.splice(index, 1)
-			throw new Error("Could not save the accepted checklist.")
-		}
+		if (!checklist) await this.saveClineMessages()
 	}
 
 	/**
@@ -1900,10 +1899,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * MCP initialization uses strict mode to detect metadata failures, retain the
 	 * in-memory selection, and let later normal saves retry persistence.
 	 */
-	private async saveClineMessages(merge = true, requireMetadataPersistence = false): Promise<boolean> {
+	private async saveClineMessages(
+		merge = true,
+		requireMetadataPersistence = false,
+		pending?: ClineMessage,
+	): Promise<boolean> {
 		try {
 			await saveTaskMessages({
-				messages: snapshotHistory(this.clineMessages),
+				messages: snapshotHistory(pending ? [...this.clineMessages, pending] : this.clineMessages),
 				taskId: this.taskId,
 				globalStoragePath: this.globalStoragePath,
 				merge,

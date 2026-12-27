@@ -201,13 +201,21 @@ describe("native TODO calls", () => {
 		const a = fixture(),
 			b = fixture()
 		a.callbacks.askApproval.mockImplementationOnce(async () => {
+			b.callbacks.askApproval.mockImplementationOnce(async () => {
+				setPendingTodoList(b.task, [{ id: "edited", content: "Edited second", status: "pending" }])
+				return true
+			})
 			await updateTodoListTool.execute({ todos: "[ ] Second" }, b.task, b.callbacks)
-			setPendingTodoList(b.task, [])
 			return true
 		})
 		await updateTodoListTool.execute({ todos: "[ ] First" }, a.task, a.callbacks)
 		expect(a.task.todoList?.[0]?.content).toBe("First")
-		expect(b.task.todoList?.[0]?.content).toBe("Second")
+		expect(b.task.todoList?.[0]?.content).toBe("Edited second")
+		expect(b.callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Edited second"))
+		expect(b.state.say).toHaveBeenCalledWith(
+			"user_edit_todos",
+			JSON.stringify({ tool: "updateTodoList", todos: b.task.todoList }),
+		)
 	})
 	it("leaves the previous list active if the acceptance cannot be saved", async () => {
 		const { state, task, callbacks } = fixture()
@@ -237,7 +245,6 @@ describe("native TODO calls", () => {
 			return true
 		})
 		await updateTodoListTool.execute({ todos: "" }, task, callbacks)
-		expect(state.todoList).toEqual([])
 		expect(state.todoList).toEqual([])
 		expect(callbacks.askApproval).toHaveBeenCalledExactlyOnceWith(
 			"tool",

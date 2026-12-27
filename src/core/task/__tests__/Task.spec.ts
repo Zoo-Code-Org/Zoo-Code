@@ -5836,11 +5836,19 @@ describe("Cline", () => {
 				task: "test task",
 				startTask: false,
 			})
-			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(false)
+			const emit = vi.spyOn(task, "emit")
 			const before = task.clineMessages.slice()
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockImplementationOnce(async () => {
+				expect(task.clineMessages).toEqual(before)
+				return false
+			})
 			await expect(
 				task.say("user_edit_todos", JSON.stringify({ tool: "updateTodoList", todos: [] })),
 			).rejects.toThrow("Could not save")
+			expect(emit).not.toHaveBeenCalledWith(
+				RooCodeEventName.Message,
+				expect.objectContaining({ action: "created" }),
+			)
 			expect(task.clineMessages).toEqual(before)
 		})
 		it("schedules a complete new message without forcing an immediate state push", async () => {
