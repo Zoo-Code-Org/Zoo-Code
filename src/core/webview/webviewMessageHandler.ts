@@ -4305,7 +4305,10 @@ export const webviewMessageHandler = async (
 		case "queueMessage": {
 			const segments = segmentsOf(message)
 			const resolved = await resolveIncomingImages({ text: message.text, images: message.images, segments })
-			provider.getCurrentTask()?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
+			const task = provider.getCurrentTask()
+			if (task && message.taskId === task.taskId && message.taskInstanceId === task.instanceId) {
+				task.messageQueueService.addMessage(resolved.text, resolved.images, segments)
+			}
 			break
 		}
 		case "removeQueuedMessage": {

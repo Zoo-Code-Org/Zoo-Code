@@ -88,10 +88,10 @@ async function attachQueue(task: Task) {
 	;(task as any).messageQueueService = new MessageQueueService()
 }
 
-describe("Manual command approval", () => {
-	it.each(["Run", "approveAsk"])("updates and saves the command immediately after %s", (source) => {
+describe.each(["command", "tool"] as const)("Manual %s approval", (ask) => {
+	it.each(["Run", "approveAsk"])("updates and saves the ask immediately after %s", (source) => {
 		const task = buildTask(undefined)
-		task.clineMessages.push({ type: "ask", ask: "command", ts: 1, text: "sleep 30" })
+		task.clineMessages.push({ type: "ask", ask, ts: 1, text: "sleep 30" })
 
 		if (source === "Run") {
 			task.handleWebviewAskResponse("yesButtonClicked")
@@ -103,7 +103,9 @@ describe("Manual command approval", () => {
 		expect(task["updateClineMessage"]).toHaveBeenCalledWith(task.clineMessages[0])
 		expect(task["saveClineMessages"]).toHaveBeenCalledOnce()
 	})
+})
 
+describe("Manual command approval", () => {
 	it("does not approve an earlier command when the user approves a retry", () => {
 		const task = buildTask(undefined)
 		task.clineMessages.push(

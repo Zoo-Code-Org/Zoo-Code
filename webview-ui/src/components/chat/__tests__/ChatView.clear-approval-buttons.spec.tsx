@@ -236,7 +236,14 @@ describe("ChatView approval button behavior", () => {
 			const text = "Run the tests"
 			fireEvent.input(screen.getByRole("textbox"), { target: { value: text } })
 			await act(async () => ref.current!.acceptInput())
-			expect(queued()).toEqual({ type: "queueMessage", text, images: [], segments: [{ text, source: "user" }] })
+			expect(queued()).toEqual({
+				type: "queueMessage",
+				taskId: "a",
+				taskInstanceId: "instance-a",
+				text,
+				images: [],
+				segments: [{ text, source: "user" }],
+			})
 			expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
 		})
 
@@ -334,6 +341,11 @@ describe("ChatView approval button behavior", () => {
 		const messages: ClineMessage[] = [{ type: "say", say: "task", ts: 1, text: "first" }]
 		await act(async () => hydrateState(messages, false, "a", ""))
 		await screen.findByText(/first/)
+		invoke("setChatBoxMessage", "next")
+		expect(screen.queryByRole("button", { name: "chat:enqueueMessage" })).toBeNull()
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+		expect(screen.getByRole("textbox")).toHaveValue("next")
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "queueMessage" }))
 		expect(screen.getByLabelText("chat:stop.title")).toBeDisabled()
 		await act(async () => hydrateState(messages, true))
 		await waitFor(() => expect(screen.getByLabelText("chat:stop.title")).toBeEnabled())

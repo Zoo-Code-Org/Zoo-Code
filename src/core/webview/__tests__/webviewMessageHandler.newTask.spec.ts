@@ -58,6 +58,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	}
 	let providerAsClineProvider: ClineProvider
 	let currentTask: {
+		taskId: string
+		instanceId: string
 		handleWebviewAskResponse: ReturnType<typeof vi.fn>
 		messageQueueService: {
 			addMessage: ReturnType<typeof vi.fn>
@@ -69,6 +71,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		currentTask = {
+			taskId: "task-1",
+			instanceId: "run-1",
 			handleWebviewAskResponse: vi.fn(),
 			messageQueueService: {
 				addMessage: vi.fn(),
@@ -117,6 +121,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		const send = (extra: Record<string, unknown>) =>
 			webviewMessageHandler(providerAsClineProvider, {
 				type,
+				...(type === "queueMessage" && { taskId: currentTask.taskId, taskInstanceId: currentTask.instanceId }),
 				askResponse: "messageResponse",
 				...extra,
 			} as WebviewMessage)
@@ -139,6 +144,31 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			expect(resolveImageMentions).toHaveBeenCalledWith(expect.objectContaining({ text: expected }))
 		})
 	})
+
+	it.each([{ taskId: "task-2" }, { instanceId: "run-2" }])(
+		"rejects a queue request when the run changes during image resolution: %o",
+		async (change) => {
+			const addMessage = vi.fn()
+			resolveImageMentions.mockImplementationOnce(async () => {
+				provider.getCurrentTask.mockReturnValue({
+					...currentTask,
+					...change,
+					messageQueueService: { addMessage },
+				})
+				return { text, images: ["image"] }
+			})
+			await webviewMessageHandler(providerAsClineProvider, {
+				type: "queueMessage",
+				taskId: currentTask.taskId,
+				taskInstanceId: currentTask.instanceId,
+				text,
+				segments,
+			})
+			expect(resolveImageMentions).toHaveBeenCalled()
+			expect(addMessage).not.toHaveBeenCalled()
+			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+		},
+	)
 
 	it("keeps the original text and images when it forwards", async () => {
 		const message: WebviewMessage = { type: "newTask", text, segments }

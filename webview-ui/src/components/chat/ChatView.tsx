@@ -735,12 +735,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			images: string[] | undefined,
 			segments: MentionSegment[] = segmentsFor(text),
 		) => {
-			vscode.postMessage({ ...message, text, images: images ?? [], segments })
+			const draft = { ...message, text, images: images ?? [], segments }
+			if (message.type === "queueMessage") {
+				if (!currentTaskId || !currentTaskInstanceId) return
+				vscode.postMessage({ ...draft, taskId: currentTaskId, taskInstanceId: currentTaskInstanceId })
+			} else {
+				vscode.postMessage(draft)
+			}
 			segmentsRef.current = null
 			setInputValue("")
 			setSelectedImages([])
 		},
-		[segmentsFor],
+		[segmentsFor, currentTaskId, currentTaskInstanceId],
 	)
 
 	/**
@@ -2013,7 +2019,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				modeShortcutText={modeShortcutText}
 				canCancelTask={showStop}
 				onStop={canCancelTask ? handleStopTask : undefined}
-				onEnqueueMessage={handleEnqueueCurrentMessage}
+				onEnqueueMessage={currentTaskId && currentTaskInstanceId ? handleEnqueueCurrentMessage : undefined}
 			/>
 
 			{isProfileDisabled && (
