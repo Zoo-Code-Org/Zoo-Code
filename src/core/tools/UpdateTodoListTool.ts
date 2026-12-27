@@ -90,7 +90,9 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 
 		const approvalMsg = JSON.stringify({
 			tool: "updateTodoList",
-			todos: todos,
+			// A stream can end in a parse error without ever replacing this row with an approval.
+			preview: true,
+			todos,
 		})
 		await task.ask("tool", approvalMsg, block.partial).catch(() => {})
 	}

@@ -13,7 +13,7 @@ export function getLatestTodo(clineMessages: ClineMessage[]) {
 				return null
 			}
 		})
-		.filter((item) => item && item.tool === "updateTodoList" && Array.isArray(item.todos))
+		.filter((item) => item && item.preview !== true && item.tool === "updateTodoList" && Array.isArray(item.todos))
 		.map((item) => item.todos)
 		.pop()
 

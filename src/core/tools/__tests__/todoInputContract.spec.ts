@@ -2,7 +2,7 @@ import type { ClineMessage, TodoItem } from "@roo-code/types"
 import type { Task } from "../../task/Task"
 import type { ToolCallbacks } from "../BaseTool"
 import { NativeToolCallParser } from "../../assistant-message/NativeToolCallParser"
-import { updateTodoListTool } from "../UpdateTodoListTool"
+import { restoreTodoListForTask, updateTodoListTool } from "../UpdateTodoListTool"
 import { newTaskTool } from "../NewTaskTool"
 
 function fixture(taskId = "task") {
@@ -134,14 +134,50 @@ describe("native TODO calls", () => {
 		expect(partial).toBe(true)
 		expect(JSON.parse(preview ?? "")).toEqual({
 			tool: "updateTodoList",
+			preview: true,
 			todos: [expect.objectContaining({ content: "Completed item", status: "completed" })],
 		})
 		expect(state.todoList).toBe(previous)
 	})
 
+	it.each(["[ ] Draft", "[ ] One\n[ "])(
+		"restores only the accepted list after an invalid final call following %j",
+		async (todos) => {
+			const { state, task, callbacks } = fixture()
+			const accepted = state.todoList
+			state.clineMessages.push({
+				ts: 1,
+				type: "ask",
+				ask: "tool",
+				text: JSON.stringify({ tool: "updateTodoList", todos: accepted }),
+			})
+			await updateTodoListTool.handlePartial(task, {
+				type: "tool_use",
+				name: "update_todo_list",
+				params: {},
+				nativeArgs: { todos },
+				partial: true,
+			})
+			const [, text] = state.ask.mock.calls[0] ?? []
+			expect(text).toContain("updateTodoList")
+			state.clineMessages.push({ ts: 2, type: "ask", ask: "tool", text, partial: true })
+			await updateTodoListTool.execute({ todos: "bad input" }, task, callbacks)
+			expect(callbacks.askApproval).not.toHaveBeenCalled()
+			const resumed = fixture().task
+			resumed.clineMessages = JSON.parse(JSON.stringify(state.clineMessages))
+			restoreTodoListForTask(resumed)
+			expect(resumed.todoList).toEqual(accepted)
+		},
+	)
 	it("requires approval before an intentional empty replacement", async () => {
-		const { task, callbacks } = fixture()
+		const { state, task, callbacks } = fixture()
+		const before = state.todoList
+		callbacks.askApproval.mockImplementationOnce(async () => {
+			expect(state.todoList).toBe(before)
+			return true
+		})
 		await updateTodoListTool.execute({ todos: "" }, task, callbacks)
+		expect(state.todoList).toEqual([])
 		expect(callbacks.askApproval).toHaveBeenCalledExactlyOnceWith(
 			"tool",
 			JSON.stringify({ tool: "updateTodoList", todos: [] }),
