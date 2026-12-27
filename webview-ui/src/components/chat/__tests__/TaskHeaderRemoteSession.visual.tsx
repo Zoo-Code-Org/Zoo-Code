@@ -17,7 +17,8 @@ for (const theme of visualThemes) {
 			mount,
 			page,
 		}) => {
-			await page.setViewportSize({ width: 500, height: 340 })
+			// The sharing notice is long, and its buttons must be in the picture.
+			await page.setViewportSize({ width: 500, height: state === "offer" ? 400 : 340 })
 			const component = mountedStory(await mount("task-header-remote-session", { state }))
 			await applyVisualTheme(page, theme)
 			const story = component.getByTestId("task-header-remote-session-story")
