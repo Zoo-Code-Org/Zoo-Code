@@ -80,7 +80,8 @@ export class OutputInterceptor {
 
 	private outputFile?: { stream: fs.WriteStream; completion: Promise<boolean> }
 	private spillFailed = false
-	private readonly artifactPath: string | null
+	private artifactPath: string | null
+	private completedPath?: Promise<string>
 	private totalBytes: number = 0
 	private overflowed = false
 	private finalized = false
@@ -350,7 +351,7 @@ export class OutputInterceptor {
 	 * }
 	 * ```
 	 */
-	async finalize(): Promise<PersistedCommandOutput> {
+	async finalize(discard = false): Promise<PersistedCommandOutput> {
 		// Close write stream if open and wait for it to fully flush.
 		// This ensures the artifact is completely written before we advertise the artifact_id.
 		if (!this.finalized) {
@@ -358,11 +359,28 @@ export class OutputInterceptor {
 			this.outputFile?.stream.end()
 		}
 		const saved = await this.outputFile?.completion
+		let file = saved && !this.spillFailed ? this.artifactPath : null
+		// A closed stream and an interrupted stream must remain distinguishable across host restarts.
+		if (file?.endsWith(".partial")) {
+			if (discard) {
+				await fs.promises.unlink(file).catch((error: unknown) => {
+					if (getErrorCode(error) !== "ENOENT")
+						console.warn("Could not discard cancelled command capture", error)
+				})
+				this.artifactPath = null
+				file = null
+			} else {
+				const complete = file.replace(/\.partial$/, ".ready")
+				this.completedPath ??= fs.promises.rename(file, complete).then(() => complete)
+				file = await this.completedPath
+				this.artifactPath = file
+			}
+		}
 
 		return {
 			preview: this.getPreview(),
 			totalBytes: this.totalBytes,
-			artifactPath: saved && !this.spillFailed ? this.artifactPath : null,
+			artifactPath: file,
 			truncated: this.overflowed,
 		}
 	}

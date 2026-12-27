@@ -1,6 +1,5 @@
 import { markToolRejected } from "../task/toolExecutionContext"
 import fs from "fs/promises"
-import { getErrorCode } from "../../utils/errorCode"
 import { constants as fsConstants } from "fs"
 import * as path from "path"
 import * as vscode from "vscode"
@@ -562,6 +561,7 @@ export async function executeCommandInTerminal(
 	// Track when onCompleted callback finishes to avoid race condition.
 	// The callback is async but Terminal/ExecaTerminal don't await it, so we track completion
 	// explicitly to ensure persistedResult is set before we use it.
+	let completionStarted = false
 	let resolveOnCompleted: (() => void) | undefined
 	const onCompletedPromise = new Promise<void>((resolve) => {
 		resolveOnCompleted = resolve
@@ -569,6 +569,7 @@ export async function executeCommandInTerminal(
 
 	const callbacks: RooTerminalCallbacks = {
 		onLine: async (lines: string) => {
+			if (task.abort) return
 			accumulatedOutput += lines
 
 			// Trim accumulated output to prevent unbounded memory growth
@@ -588,6 +589,7 @@ export async function executeCommandInTerminal(
 			schedulePartialCommandOutputUpdate()
 		},
 		onCompleted: async (output: string | undefined) => {
+			completionStarted = true
 			clearTimeout(pendingCommandOutputEmitTimer)
 			pendingCommandOutputEmitTimer = undefined
 
@@ -602,6 +604,12 @@ export async function executeCommandInTerminal(
 				// We await finalize() to ensure the artifact file is fully flushed
 				// before we advertise the artifact_id to the LLM.
 				if (interceptor) {
+					// dispose() latches abort synchronously, even if a detached terminal cannot be stopped.
+					// Close any existing stream, but do not spill into a replacement task with the same ID.
+					if (task.abort) {
+						await interceptor.finalize(true)
+						return
+					}
 					// Both terminals detach line listeners at the background transition. Append
 					// a missing suffix if the terminal's final snapshot agrees with the captured tail.
 					if (
@@ -612,6 +620,11 @@ export async function executeCommandInTerminal(
 						interceptor.write(output.slice(interceptedChars))
 					}
 					persistedResult = await interceptor.finalize()
+					if (persistedResult.artifactPath && task.abort) {
+						await fs.unlink(persistedResult.artifactPath)
+						persistedResult.artifactPath = null
+						return
+					}
 					if (persistedResult.artifactPath) {
 						const file = persistedResult.artifactPath
 						const directory = path.dirname(file)
@@ -619,43 +632,19 @@ export async function executeCommandInTerminal(
 							persistedResult.artifactId = await registerCommandOutput(directory, { file, move: true })
 							persistedResult.artifactPath = path.join(directory, persistedResult.artifactId + ".txt")
 						} catch (error) {
+							// The closed .ready file is itself a durable fallback. Never copy into
+							// a visible legacy path: interrupted copies must not masquerade as complete.
 							console.warn("[ExecuteCommandTool] Could not assign a short output ID:", error)
-							try {
-								const legacy = path.join(directory, `cmd-${executionId}.txt`)
-								// Publish without overwriting a previous execution with the same ID.
-								try {
-									await fs.link(file, legacy)
-								} catch (linkError) {
-									if (
-										!["ENOTSUP", "EOPNOTSUPP", "EPERM", "EXDEV", "ENOSYS"].includes(
-											getErrorCode(linkError) ?? "",
-										)
-									)
-										throw linkError
-									await fs.copyFile(file, legacy, fsConstants.COPYFILE_EXCL)
-								}
-								persistedResult.artifactPath = legacy
-							} catch (publicationError) {
-								console.warn("[ExecuteCommandTool] Legacy output publication failed:", publicationError)
-								persistedResult.artifactPath = null
-							} finally {
-								await fs.unlink(file).catch((cleanupError) => {
-									console.warn("[ExecuteCommandTool] Could not remove staged output:", cleanupError)
-								})
-							}
 						}
 					}
 				}
 			} catch (error) {
 				console.error("[ExecuteCommandTool] interceptor.finalize() failed:", error)
+			} finally {
+				// A deleted owner can return early. Unblock the tool even when no result is published.
+				completed = true
+				resolveOnCompleted?.()
 			}
-
-			completed = true
-
-			// Unblock the main code path: persistedResult, result, and completed are
-			// all set now. Resolve before draining the UI say chain so that a stalled
-			// or slow webview update cannot prevent the tool result from being returned.
-			resolveOnCompleted?.()
 
 			// Preserve order: wait for queued partial updates, then emit the final
 			// non-partial command_output update. Fire-and-forget from the main path —
@@ -770,10 +759,9 @@ export async function executeCommandInTerminal(
 
 	// Wait for onCompleted callback to finish. onCompleted is async and sets
 	// `completed` and `persistedResult`; we must not read them until it resolves.
-	// Skip when returning a background result: the command is still running and
-	// onCompleted will fire later — awaiting it here would block until real completion,
-	// defeating the purpose of the agent-timeout background transition.
-	if (!runInBackground) {
+	// A live background command must not block the model. If it completed during
+	// the delay, wait for the same artifact registration as a foreground command.
+	if (!runInBackground || completionStarted || exitDetails) {
 		await onCompletedPromise
 	}
 

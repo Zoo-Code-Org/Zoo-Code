@@ -14,6 +14,7 @@ vi.mock("fs", () => ({
 		mkdirSync: vi.fn(),
 		createWriteStream: vi.fn(),
 		promises: {
+			rename: vi.fn(),
 			readdir: vi.fn(),
 			unlink: vi.fn(),
 		},
@@ -22,6 +23,7 @@ vi.mock("fs", () => ({
 	mkdirSync: vi.fn(),
 	createWriteStream: vi.fn(),
 	promises: {
+		rename: vi.fn(),
 		readdir: vi.fn(),
 		unlink: vi.fn(),
 	},
@@ -303,6 +305,39 @@ describe("OutputInterceptor", () => {
 		interceptor.write("z")
 		const result = await interceptor.finalize()
 		expect(result.preview).toBe(head + "\n[...4 bytes omitted...]\n" + tail + "z")
+	})
+
+	it.each([false, true])("closes the staged capture before recovery (discard: %s)", async (discard) => {
+		const realFs = await vi.importActual<typeof fs>("fs")
+		const folder = await realFs.promises.mkdtemp(path.join(os.tmpdir(), "zoo-command-interrupted-"))
+		try {
+			const interceptor = new OutputInterceptor({
+				executionId: "123",
+				taskId: "task",
+				command: "test",
+				storageDir: folder,
+				stageOutput: true,
+				previewSize: "small",
+			})
+			vi.mocked(fs.existsSync).mockReturnValueOnce(true)
+			if (discard) vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
+			else vi.mocked(fs.promises.rename).mockImplementationOnce(realFs.promises.rename)
+			vi.mocked(fs.createWriteStream).mockImplementationOnce(realFs.createWriteStream)
+			const output = "z".repeat(60000)
+			interceptor.write(output)
+			const result = await interceptor.finalize(discard)
+			if (discard) {
+				expect(result.artifactPath).toBeNull()
+				expect(await realFs.promises.readdir(folder)).toEqual([])
+			} else {
+				expect(result.artifactPath).toMatch(/\.ready$/)
+				expect((await interceptor.finalize()).artifactPath).toBe(result.artifactPath)
+				expect(interceptor.getArtifactPath()).toEqual(result.artifactPath)
+				expect(await realFs.promises.readFile(result.artifactPath!, "utf8")).toBe(output)
+			}
+		} finally {
+			await realFs.promises.rm(folder, { recursive: true, force: true })
+		}
 	})
 
 	it("leaves an existing legacy artifact alone when an execution ID repeats", async () => {

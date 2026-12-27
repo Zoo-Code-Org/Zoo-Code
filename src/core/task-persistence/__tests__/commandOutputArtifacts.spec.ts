@@ -24,11 +24,16 @@ describe("task command output references", () => {
 	})
 
 	it.each(["list", "dispose"])("removes dead captures on %s while retaining live captures", async (operation) => {
-		const files = ["cmd-1." + process.pid + ".partial", "cmd-2.23456.partial", "cmd-3.23457.partial", "cmd-4.txt"]
+		const files = [
+			"cmd-1." + process.pid + ".partial",
+			"cmd-2." + (process.pid + 1) + ".partial",
+			"cmd-3." + (process.pid + 2) + ".partial",
+			"cmd-4.txt",
+		]
 		for (const file of files) await fs.writeFile(path.join(directory, file), "output")
 		const probe = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
 			expect(signal).toBe(0)
-			throw Object.assign(new Error("probe"), { code: pid === 23456 ? "ESRCH" : "EPERM" })
+			throw Object.assign(new Error("probe"), { code: pid === process.pid + 1 ? "ESRCH" : "EPERM" })
 		})
 		try {
 			if (operation === "list") expect(await listCommandOutputs(directory)).toEqual(["cmd-4.txt"])
@@ -38,6 +43,17 @@ describe("task command output references", () => {
 		} finally {
 			probe.mockRestore()
 		}
+	})
+
+	it("keeps complete captures available if registration was interrupted before the host restarted", async () => {
+		const completed = "cmd-123." + (process.pid + 1) + ".ready"
+		await fs.writeFile(path.join(directory, completed), "retained")
+		await fs.writeFile(path.join(directory, "cmd-123.partial"), "still writing")
+		await flushArtifactRegistrations(directory)
+		expect(await listCommandOutputs(directory)).toEqual([completed])
+		expect(artifactFileName(completed)).toBe(completed)
+		expect(artifactFileName("cmd-123.partial")).toBeUndefined()
+		expect(await fs.readFile(path.join(directory, completed), "utf8")).toBe("retained")
 	})
 	it("does not recreate a removed task directory when the staged file is gone", async () => {
 		const taskDir = path.join(directory, "task")

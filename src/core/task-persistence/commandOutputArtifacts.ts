@@ -8,9 +8,10 @@ import { getErrorCode } from "../../utils/errorCode"
 const pending = new Map<string, Set<Promise<string>>>()
 const shortName = /^output-([1-9]\d*)\.txt$/
 const legacyName = /^cmd-\d+\.txt$/
+const completeName = /^cmd-\d+\.[1-9]\d*\.ready$/
 
 export function artifactFileName(id: string): string | undefined {
-	if (legacyName.test(id) || shortName.test(id)) return id
+	if (legacyName.test(id) || completeName.test(id) || shortName.test(id)) return id
 	if (/^output-[1-9]\d*$/.test(id)) return `${id}.txt`
 	return undefined
 }
@@ -107,7 +108,7 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 		await sweepAbandonedCaptures(outputDir, files)
 		const artifacts = await Promise.all(
 			files
-				.filter((file) => shortName.test(file) || legacyName.test(file))
+				.filter((file) => shortName.test(file) || legacyName.test(file) || completeName.test(file))
 				.map(async (file) => {
 					try {
 						const stats = await fs.stat(path.join(outputDir, file))

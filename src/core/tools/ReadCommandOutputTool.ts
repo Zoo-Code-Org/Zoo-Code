@@ -54,7 +54,7 @@ interface ReadCommandOutputParams {
  * ## Security
  *
  * The tool validates artifact_id format to prevent path traversal attacks.
- * Only task-local output-N(.txt) and legacy cmd-{digits}.txt files are accessible.
+ * Only task-local output-N(.txt) and finalized cmd captures are accessible.
  *
  * ## Usage Flow
  *
@@ -131,7 +131,7 @@ export class ReadCommandOutputTool extends BaseTool<"read_command_output"> {
 			task.consecutiveMistakeCount++
 			task.recordToolError("read_command_output")
 			task.didToolFailInCurrentTurn = true
-			const errorMsg = `Invalid artifact_id format: "${artifact_id}". Use output-1, a legacy cmd-{timestamp}.txt filename, "latest", or "list".`
+			const errorMsg = `Invalid artifact_id format: "${artifact_id}". Use output-1, the exact cmd filename from list, "latest", or "list".`
 			await task.say("error", errorMsg)
 			pushToolResult(`Error: ${errorMsg}`)
 			return
