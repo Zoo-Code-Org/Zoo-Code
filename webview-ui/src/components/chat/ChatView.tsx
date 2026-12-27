@@ -849,11 +849,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	// Handle enqueue button click from textarea
 	const handleEnqueueCurrentMessage = useCallback(() => {
+		if (clineMessagesSyncNeeded) return
 		const text = inputValue.trim()
 		if (text || selectedImages.length > 0) {
 			postDraft({ type: "queueMessage" }, text, selectedImages)
 		}
-	}, [inputValue, selectedImages, postDraft])
+	}, [inputValue, selectedImages, postDraft, clineMessagesSyncNeeded])
 
 	// Resets the approval button UI to its hidden/disabled state. Shared by the
 	// manual click handlers and by the backend-driven clearApprovalButtons
@@ -1721,6 +1722,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	useImperativeHandle(ref, () => ({
 		acceptInput: () => {
+			if (clineMessagesSyncNeeded) return
 			const hasInput = inputValue.trim() || selectedImages.length > 0
 
 			// Special case: during command_output, queue the message instead of

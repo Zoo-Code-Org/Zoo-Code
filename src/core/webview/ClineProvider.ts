@@ -1745,6 +1745,21 @@ export class ClineProvider
 	}
 
 	private async invokeChat(message: ExtensionMessage) {
+		// The API press targets the current command. Stop it synchronously before
+		// any view round trip can change which command owns the prompt.
+		if (message.invoke === "secondaryButtonClick" && !this._disposed) {
+			const owner = this.getCurrentTask()
+			const prompt = owner?.clineMessages.at(-1)
+			if (
+				owner &&
+				prompt?.type === "ask" &&
+				prompt.ask === "command_output" &&
+				!prompt.isAnswered &&
+				owner.terminalProcesses.size === 1
+			) {
+				return owner.handleTerminalOperation("abort")
+			}
+		}
 		const webview = this.view?.webview
 		if (!webview || this._disposed || this.awaitingTranscriptHydration)
 			throw new Error("Chat is synchronizing. Retry after the transcript reloads.")

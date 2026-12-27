@@ -3843,6 +3843,27 @@ describe("ClineProvider", () => {
 		expect(mockPostMessage.mock.calls[1][0]).toMatchObject({ type: "state", state: { soundEnabled: true } })
 	})
 
+	test("keeps the API stop scoped to a single running command while the view recovers", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const task = new Task(defaultTaskOptions)
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		const abort = vi.fn()
+		Object.assign(task, {
+			terminalProcesses: new Map([["command", {}]]),
+			handleTerminalOperation: abort,
+			clineMessages: [{ ts: 7, type: "ask", ask: "command_output" }],
+		})
+
+		provider.beginWebviewTranscriptSession(true)
+		mockPostMessage.mockClear()
+		const stop = { type: "invoke", invoke: "secondaryButtonClick" } as const
+		await provider.postMessageToWebview(stop)
+		expect(abort).toHaveBeenCalledExactlyOnceWith("abort")
+		task.clineMessages.push({ ts: 8, type: "ask", ask: "tool" })
+		await expect(provider.postMessageToWebview(stop)).rejects.toThrow("Retry")
+		expect(abort).toHaveBeenCalledOnce()
+		expect(mockPostMessage).not.toHaveBeenCalled()
+	})
 	test.each([true, false])(
 		"reports chat delivery during recovery (blocked=%s) and releases its listener",
 		async (blocked) => {
