@@ -508,6 +508,28 @@ export const openAiNativeModels = {
 		],
 		description: "GPT-5.5: A new class of intelligence for coding and professional work",
 	},
+	// https://developers.openai.com/api/docs/models/gpt-5.5-pro
+	"gpt-5.5-pro": {
+		maxTokens: 128000,
+		contextWindow: 1_050_000,
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		// GPT-5.5 Pro does not offer a cached input discount.
+		supportsPromptCache: false,
+		supportsReasoningEffort: ["medium", "high", "xhigh"],
+		reasoningEffort: "high",
+		inputPrice: 30.0,
+		outputPrice: 180.0,
+		longContextPricing: {
+			thresholdTokens: 272_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 1.5,
+			appliesToServiceTiers: ["default"],
+		},
+		supportsTemperature: false,
+		description: "GPT-5.5 Pro: Version of GPT-5.5 that produces smarter and more precise responses",
+	},
 	"gpt-5.4": {
 		maxTokens: 128000,
 		contextWindow: 1_050_000,
@@ -533,6 +555,30 @@ export const openAiNativeModels = {
 			{ name: "priority", contextWindow: 1_050_000, inputPrice: 5.0, outputPrice: 30.0, cacheReadsPrice: 0.5 },
 		],
 		description: "GPT-5.4: Our most capable model for professional work",
+	},
+	// https://developers.openai.com/api/docs/models/gpt-5.4-pro
+	"gpt-5.4-pro": {
+		maxTokens: 128000,
+		contextWindow: 1_050_000,
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		// GPT-5.4 Pro does not offer a cached input discount.
+		supportsPromptCache: false,
+		supportsReasoningEffort: ["medium", "high", "xhigh"],
+		reasoningEffort: "medium",
+		inputPrice: 30.0,
+		outputPrice: 180.0,
+		// Prompts above 272K input tokens bill at 2x input and 1.5x output for
+		// the full request.
+		longContextPricing: {
+			thresholdTokens: 272_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 1.5,
+			appliesToServiceTiers: ["default"],
+		},
+		supportsTemperature: false,
+		description: "GPT-5.4 Pro: Version of GPT-5.4 that produces smarter and more precise responses",
 	},
 	"gpt-5.4-mini": {
 		maxTokens: 128000,
@@ -591,6 +637,23 @@ export const openAiNativeModels = {
 			{ name: "priority", contextWindow: 400000, inputPrice: 3.5, outputPrice: 28.0, cacheReadsPrice: 0.35 },
 		],
 		description: "GPT-5.2: Our flagship model for coding and agentic tasks across industries",
+	},
+	// https://developers.openai.com/api/docs/models/gpt-5.2-pro
+	"gpt-5.2-pro": {
+		maxTokens: 128000,
+		contextWindow: 400_000,
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		// GPT-5.2 Pro does not offer a cached input discount.
+		supportsPromptCache: false,
+		supportsReasoningEffort: ["medium", "high", "xhigh"],
+		reasoningEffort: "medium",
+		inputPrice: 21.0,
+		outputPrice: 168.0,
+		supportsTemperature: false,
+		description:
+			"GPT-5.2 Pro: Previous pro model for professional work that produces smarter and more precise responses",
 	},
 	"gpt-5.2-codex": {
 		maxTokens: 128000,

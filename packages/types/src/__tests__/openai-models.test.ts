@@ -1,5 +1,6 @@
 import { openAiCodexDefaultModelId, openAiCodexModels } from "../providers/openai-codex.js"
 import { openAiNativeDefaultModelId, openAiNativeModels } from "../providers/openai.js"
+import type { ModelInfo } from "../model.js"
 
 describe("OpenAI native models", () => {
 	it.each([
@@ -354,6 +355,59 @@ describe("OpenAI native models", () => {
 			cacheReadsPrice: 0.02,
 			outputPrice: 1.2,
 		})
+	})
+
+	it("describes the Pro models with premium pricing and no cached-input discount", () => {
+		const [gpt55Pro, gpt54Pro, gpt52Pro] = [
+			openAiNativeModels["gpt-5.5-pro"],
+			openAiNativeModels["gpt-5.4-pro"],
+			openAiNativeModels["gpt-5.2-pro"],
+		] as [ModelInfo, ModelInfo, ModelInfo]
+
+		expect(gpt55Pro).toMatchObject({
+			maxTokens: 128000,
+			contextWindow: 1_050_000,
+			supportsImages: true,
+			supportsPromptCache: false,
+			supportsReasoningEffort: ["medium", "high", "xhigh"],
+			reasoningEffort: "high",
+			inputPrice: 30,
+			outputPrice: 180,
+			longContextPricing: {
+				thresholdTokens: 272_000,
+				inputPriceMultiplier: 2,
+				outputPriceMultiplier: 1.5,
+			},
+		})
+		expect(gpt54Pro).toMatchObject({
+			maxTokens: 128000,
+			contextWindow: 1_050_000,
+			supportsImages: true,
+			supportsPromptCache: false,
+			supportsReasoningEffort: ["medium", "high", "xhigh"],
+			reasoningEffort: "medium",
+			inputPrice: 30,
+			outputPrice: 180,
+			longContextPricing: {
+				thresholdTokens: 272_000,
+				inputPriceMultiplier: 2,
+				outputPriceMultiplier: 1.5,
+			},
+		})
+		expect(gpt52Pro).toMatchObject({
+			maxTokens: 128000,
+			contextWindow: 400_000,
+			supportsImages: true,
+			supportsPromptCache: false,
+			supportsReasoningEffort: ["medium", "high", "xhigh"],
+			reasoningEffort: "medium",
+			inputPrice: 21,
+			outputPrice: 168,
+		})
+		expect(gpt52Pro.longContextPricing).toBeUndefined()
+		for (const info of [gpt55Pro, gpt54Pro, gpt52Pro]) {
+			expect(info.tiers).toBeUndefined()
+		}
 	})
 })
 
