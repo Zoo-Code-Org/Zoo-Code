@@ -764,9 +764,7 @@ export const webviewMessageHandler = async (
 				)
 				if (provider.getCurrentTask()) {
 					// A reset would clear the draft and pending question of the task that is open now.
-					await provider
-						.postStateToWebview()
-						.catch((refreshError) => provider.log(`[newTask] state refresh failed: ${refreshError}`))
+					await provider.postStateToWebview().catch((e) => provider.log(`[newTask] refresh failed: ${e}`))
 				} else {
 					await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 				}

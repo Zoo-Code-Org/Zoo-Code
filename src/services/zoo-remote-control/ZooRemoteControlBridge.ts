@@ -27,6 +27,7 @@ import {
 } from "@roo-code/core"
 import { providerIdentifiers, RooCodeEventName, type ClineMessage, type RooCodeAPI } from "@roo-code/types"
 
+import type { Task } from "../../core/task/Task"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
 import type { API } from "../../extension/api"
 import { userSegments } from "../../shared/mentionSegments"
@@ -787,6 +788,20 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 	}
 
+	private async resetChat(task: Task): Promise<void> {
+		// The user can open another task meanwhile; a reset would clear its draft and buttons.
+		const isOpen = () => this.provider.getCurrentTask() === task
+		try {
+			if (!isOpen()) return
+			await this.provider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
+			if (!isOpen()) return
+			await this.provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+		} catch (error) {
+			// The task is open by now, so it must still run.
+			this.log(`[ZooRemoteControl] chat reset failed: ${error}`)
+		}
+	}
+
 	private async executeCommand(command: ZooRemoteCommand, epoch: number): Promise<void> {
 		await executeRemoteCommand({
 			command,
@@ -810,11 +825,15 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					return task ? toRemoteHostTask(task) : undefined
 				},
 				cancelCurrentTask: (beforeStop) => this.api.cancelCurrentTask(beforeStop),
-				resumeTask: (taskId, beforeReplace) =>
-					this.refreshChatOnFailure(
+				resumeTask: async (taskId, beforeReplace) => {
+					await this.refreshChatOnFailure(
 						// Another provider would end the session, with the open task already closed.
 						this.api.resumeTask(taskId, { beforeReplace, onlyProvider: providerIdentifiers.zooGateway }),
-					),
+					)
+					if (this.provider.getCurrentTask()?.taskId !== taskId) {
+						throw new Error("The task was closed in the IDE before it resumed")
+					}
+				},
 				startNewTask: async (text, beforeReplace) => {
 					// Same start as the chat box, so the task keeps the usual mistake and repetition limits.
 					const task = await this.refreshChatOnFailure(
@@ -822,31 +841,15 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 							segments: userSegments(text),
 							beforeReplace,
 							// Once the task runs it can ask something, and a reset would disable the buttons of that ask.
-							beforeRun: async (task) => {
-								// The user can open another task meanwhile; a reset would clear its draft and buttons.
-								const isOpen = () => this.provider.getCurrentTask() === task
-								try {
-									if (!isOpen()) return
-									await this.provider.postMessageToWebview({
-										type: "action",
-										action: "chatButtonClicked",
-									})
-									if (!isOpen()) return
-									await this.provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
-								} catch (error) {
-									// The task is open by now, so it must still run.
-									this.log(`[ZooRemoteControl] chat reset failed: ${error}`)
-								}
-							},
+							beforeRun: (task) => this.resetChat(task),
 						}),
 					)
 					// The user no longer wants it, so it is not shared, and the dashboard learns that it never ran.
 					if (task.abort || task.abandoned) throw new Error("The task was closed in the IDE before it ran")
-					const taskId = task.taskId
 					// The session may have ended while the task started; a late start must not share it again.
 					if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return
 					// The user started this task from the dashboard, so it belongs to the session.
-					this.consentTask(taskId)
+					this.consentTask(task.taskId)
 					void this.flushEvents()
 				},
 				endRemoteSession: () => this.setSessionActive(false),

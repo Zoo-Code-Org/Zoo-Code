@@ -168,6 +168,8 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 
 			// Finalize the existing partial tool ask row so the UI doesn't get stuck in a spinner state.
 			const answer = await task.ask("tool", JSON.stringify(sharedMessageProps), false).catch(() => undefined)
+			// Answered: an error while passing the answer on must not ask again.
+			this.didSendPartialToolAsk = false
 			// The edit has failed whatever the answer is, but what the user wrote with it must still reach the agent.
 			if (!answer?.text) return
 			await task.say("user_feedback", answer.text, answer.images)

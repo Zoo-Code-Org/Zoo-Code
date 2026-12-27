@@ -635,6 +635,23 @@ describe("editFileTool", () => {
 			},
 		)
 
+		it("asks only once when passing on what the user wrote with a failed edit's prompt fails", async () => {
+			mockTask.userMessageContent = []
+			mockTask.userInputContent = vi.fn().mockRejectedValue(new Error("file is gone"))
+			await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+			await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+			mockTask.ask.mockClear()
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "see @/gone.ts" })
+
+			await executeEditFileTool({ old_string: "NonExistent" })
+
+			expect(mockTask.ask).toHaveBeenCalledTimes(1)
+			expect(mockHandleError).toHaveBeenCalledWith(
+				"edit_file",
+				expect.objectContaining({ message: "file is gone" }),
+			)
+		})
+
 		it("finalizes a partial tool preview row on no-op success (no changes needed)", async () => {
 			// Path stabilization requires two consecutive calls with the same path
 			await executeEditFileTool(

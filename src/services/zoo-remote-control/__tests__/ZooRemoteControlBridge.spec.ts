@@ -1924,6 +1924,25 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("reports a resume as failed when the user closed the task before it was ready", async () => {
+		useLiveTask()
+		api.resumeTask.mockImplementationOnce(async () => void provider.getCurrentTask.mockReturnValue(undefined))
+		const bridge = await activateEligibleBridge()
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "r", type: "resume_task", taskId: "task-1" }] },
+		})
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "r",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "The task was closed in the IDE before it resumed",
+		})
+		bridge.dispose()
+	})
+
 	it("does not stop the task when the session ends while the Stop is being prepared", async () => {
 		useLiveTask()
 		let prepared!: () => void

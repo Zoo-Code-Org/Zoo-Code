@@ -1567,6 +1567,7 @@ export class ClineProvider
 		// What allowed the restore, such as a remote session, can end during any wait too.
 		let refusal: unknown
 		let undoMode: (() => void) | undefined
+		let undoProfile: (() => void) | undefined
 		const assertStillWanted = (profile?: ProviderSettings) => {
 			try {
 				assertProvider(profile?.apiProvider)
@@ -1574,10 +1575,25 @@ export class ClineProvider
 				options?.beforeReplace?.()
 			} catch (error) {
 				refusal = error
-				// A task the user opened meanwhile has taken over the restored mode.
-				if (!isSuperseded()) undoMode?.()
+				// A task the user opened meanwhile has taken over the restored mode and profile.
+				if (!isSuperseded()) for (const undo of [undoMode, undoProfile]) undo?.()
 				throw error
 			}
+		}
+		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {
+			const options = { persistModeConfig: false, ...persistence, expectedCurrentTaskId: historyItem.id }
+			const assertInUse = () => {
+				if (this.contextProxy.getValue("currentApiConfigName") !== name) throw new Error("another is in use")
+			}
+			const beforeApply = (profile?: ProviderSettings) => {
+				assertStillWanted(profile)
+				const previous = { name: this.contextProxy.getValue("currentApiConfigName") ?? "default" }
+				undoProfile = () => {
+					const undo = this.activateProviderProfile(previous, { ...options, beforeApply: assertInUse })
+					undo.catch((e) => this.log(`Could not undo the profile: ${e}`))
+				}
+			}
+			return this.activateProviderProfile({ name }, { ...options, beforeApply })
 		}
 		await eviction
 		assertStillWanted()
@@ -1629,14 +1645,7 @@ export class ClineProvider
 							const hasActualSettings = !!fullProfile.apiProvider
 
 							if (hasActualSettings) {
-								await this.activateProviderProfile(
-									{ name: profile.name },
-									{
-										persistModeConfig: false,
-										expectedCurrentTaskId: historyItem.id,
-										beforeApply: assertStillWanted,
-									},
-								)
+								await restoreProfile(profile.name)
 							} else {
 								// The task will continue with the current/default configuration.
 							}
@@ -1668,15 +1677,7 @@ export class ClineProvider
 			if (profile?.name) {
 				try {
 					if (profile.apiProvider) {
-						await this.activateProviderProfile(
-							{ name: profile.name },
-							{
-								persistModeConfig: false,
-								persistTaskHistory: false,
-								expectedCurrentTaskId: historyItem.id,
-								beforeApply: assertStillWanted,
-							},
-						)
+						await restoreProfile(profile.name, { persistTaskHistory: false })
 					}
 				} catch (error) {
 					if (refusal) throw refusal
@@ -2228,15 +2229,16 @@ export class ClineProvider
 							signal,
 						)
 					} catch (error) {
-						const refused =
-							error instanceof OrganizationAllowListViolationError ||
-							error instanceof ModeProfileRefusedError ||
-							error instanceof TaskSupersededError
-						if (!refused) throw error
+						const refusals = [
+							OrganizationAllowListViolationError,
+							ModeProfileRefusedError,
+							TaskSupersededError,
+						]
+						if (!refusals.some((refusal) => error instanceof refusal)) throw error
 						// The profile was edited to one that may not be used after the switch was allowed, or the user opened
 						// another task. The mode is on by now, and like any mode without a usable profile it goes on with
 						// the current one.
-						this.log(`Mode '${newMode}' keeps the current profile, not '${profile.name}': ${error.message}`)
+						this.log(`Mode '${newMode}' keeps the current profile, not '${profile.name}': ${error}`)
 					}
 				} else {
 					// The task will continue with the current/default configuration.
@@ -2438,13 +2440,12 @@ export class ClineProvider
 
 					if (signal.aborted) return
 
-					try {
-						guard?.beforeApply()
-					} catch (error) {
-						refused = true
-						throw error
-					}
+					// Stays set when the guard throws.
+					refused = true
+					guard?.beforeApply()
+					refused = false
 
+					const previous = stored as ProviderSettings
 					try {
 						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal, openTaskId)
 					} catch (persistError) {
@@ -2453,15 +2454,8 @@ export class ClineProvider
 						// storage, context settings, and the task do not disagree about the model.
 						try {
 							// A refused change was saved but never activated, so the saved profile is all there is to undo.
-							if (refused) await this.providerSettingsManager.saveConfig(name, stored as ProviderSettings)
-							else
-								await this.persistProviderProfile(
-									name,
-									stored as ProviderSettings,
-									true,
-									signal,
-									openTaskId,
-								)
+							if (refused) await this.providerSettingsManager.saveConfig(name, previous)
+							else await this.persistProviderProfile(name, previous, true, signal, openTaskId)
 						} catch (restoreError) {
 							partialState = true
 							this.log(

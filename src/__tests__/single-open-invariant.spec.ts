@@ -843,6 +843,73 @@ describe("Single-open-task invariant", () => {
 			).rejects.toThrow(opened ? TaskSupersededError : "session ended")
 			expect(mode).toBe(kept)
 		})
+
+		it.each([
+			{ when: "the session ended", picked: undefined, opened: false, own: "saved", kept: "before" },
+			{ when: "the session ended", picked: undefined, opened: false, own: undefined, kept: "before" },
+			{ when: "the user picked another profile", picked: "other", opened: false, own: "saved", kept: "other" },
+			// The user's new task started with the restored profile, so the IDE stays on it.
+			{ when: "the user opened a task", picked: undefined, opened: true, own: "saved", kept: "saved" },
+		])("leaves the IDE on profile $kept when $when during a resume that set its own ($own)", async (testCase) => {
+			const { picked, opened, own, kept } = testCase
+			const { provider, registry } = makeProvider()
+			const values: Record<string, unknown> = { currentApiConfigName: "before" }
+			const profiles = ["before", "saved", "other"].map((name) => ({
+				id: name,
+				name,
+				apiProvider: providerIdentifiers.zooGateway,
+				zooGatewayModelId: name,
+			}))
+			let sessionOn = true
+			let storedName = "before"
+			let settings: ProviderSettings = {}
+			Object.assign(provider, {
+				evictCurrentTask: vi.fn(async () => void registry.remove("open")),
+				postStateToWebview: vi.fn(),
+				providerProfileMutationQueue: Promise.resolve(),
+				localModeConfigIds: new Map([["code", "saved"]]),
+				contextProxy: {
+					getValue: (key: string) => values[key],
+					setValue: async (key: string, value: unknown) => void (values[key] = value),
+					setProviderSettings: async (value: ProviderSettings) => void (settings = value),
+				},
+				providerSettingsManager: {
+					getProfile: async () => profiles[1],
+					listConfig: async () => profiles,
+					activateProfile: async ({ name }: { name: string }) => {
+						storedName = name
+						return profiles.find((profile) => profile.name === name)
+					},
+				},
+			})
+			const state = { apiConfiguration: {}, experiments: {} } as Awaited<ReturnType<ClineProvider["getState"]>>
+			// The first read belongs to the activation, the second comes right before the task is created.
+			vi.mocked(provider.getState)
+				.mockImplementationOnce(async () => state)
+				.mockImplementationOnce(async () => {
+					expect(values.currentApiConfigName).toBe("saved")
+					if (picked) await provider.activateProviderProfile({ name: picked }, { persistModeConfig: false })
+					if (opened) registry.push({ taskId: "newer", instanceId: "newer-1" } as unknown as Task)
+					else sessionOn = false
+					return state
+				})
+			await expect(
+				privateClineProvider.createTaskWithHistoryItem.call(
+					provider,
+					{ ...historyItem, apiConfigName: own },
+					{
+						beforeReplace: () => {
+							if (!sessionOn) throw new Error("session ended")
+						},
+					},
+				),
+			).rejects.toThrow(opened ? TaskSupersededError : "session ended")
+			await vi.waitFor(() => expect(settings).toMatchObject({ zooGatewayModelId: kept }))
+			await new Promise((resolve) => setTimeout(resolve))
+			expect(values.currentApiConfigName).toBe(kept)
+			expect(storedName).toBe(kept)
+			expect(settings).toMatchObject({ zooGatewayModelId: kept })
+		})
 	})
 
 	it("History resume path wires scheduler in rehydrating (in-place) case", async () => {
