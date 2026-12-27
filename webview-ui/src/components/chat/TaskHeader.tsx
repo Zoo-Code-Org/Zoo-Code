@@ -113,7 +113,8 @@ const TaskHeader = ({
 		// A late reply to an earlier start must not end or complete a newer one, also for the same task.
 		if (!pendingStart || message.requestId !== pendingStart.requestId) return
 		setPendingStart(undefined)
-		if (!message.success) return
+		// The user can have opened another task since, whose popover is another one.
+		if (!message.success || !steerStarting) return
 		setRemoteSessionOpen(false)
 		// Open the dashboard only once the session runs, so it never shows a task that is not shared.
 		openRemoteDashboard()

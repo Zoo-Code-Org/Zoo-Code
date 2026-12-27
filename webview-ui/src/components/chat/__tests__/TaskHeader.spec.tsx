@@ -597,6 +597,24 @@ describe("TaskHeader", () => {
 			expect(screen.queryByTestId("remote-session-popover")).not.toBeInTheDocument()
 		})
 
+		it("leaves the next task's popover alone when an earlier task's start succeeds late", () => {
+			const view = renderTaskHeader()
+			const showTask = (id: string, tokensIn: number) => {
+				mockExtensionState.currentTaskItem = { id }
+				view.rerender(<TaskHeader {...defaultProps} tokensIn={tokensIn} />)
+			}
+			openRemoteSession()
+			fireEvent.click(screen.getByText("chat:task.steerRemotelyStart"))
+			showTask("second-task", 101)
+
+			reportStarted(true, 0)
+			expect(sent("openExternal")).toHaveLength(0)
+			expect(popover()).toBeInTheDocument()
+			// The first task is not left as starting.
+			showTask("test-task-id", 102)
+			expect(screen.queryByText("chat:task.steerRemotelyStarting")).not.toBeInTheDocument()
+		})
+
 		it("announces when the connection drops and when it comes back, with the popover closed", () => {
 			const view = renderTaskHeader()
 			const announced = () => screen.getByRole("status").textContent

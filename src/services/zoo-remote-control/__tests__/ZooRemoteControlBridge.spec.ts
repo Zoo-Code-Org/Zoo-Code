@@ -144,6 +144,7 @@ describe("ZooRemoteControlBridge", () => {
 			api: api as never,
 			provider: provider as never,
 			context: {} as never,
+			// The bridge only calls the methods that this double has.
 			client: client as unknown as ZooRemoteControlClient,
 			now: () => Date.now(),
 		})
@@ -224,15 +225,17 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	function setWorkspaceFolder(fsPath: string) {
+		Object.assign(vscode.workspace, { workspaceFolders: [{ uri: { fsPath } }] })
+	}
+
 	it("posts only the workspace folder basename, never an absolute path", async () => {
 		sessionActive = true
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
 		provider.contextProxy.getProviderSettings.mockReturnValue({
 			apiProvider: providerIdentifiers.zooGateway,
 		})
-		;(vscode.workspace as unknown as { workspaceFolders: { uri: { fsPath: string } }[] }).workspaceFolders = [
-			{ uri: { fsPath: "C:\\Users\\alice\\Desktop\\secret-client" } },
-		]
+		setWorkspaceFolder("C:\\Users\\alice\\Desktop\\secret-client")
 
 		const bridge = createBridge()
 		await vi.advanceTimersByTimeAsync(0)
@@ -245,9 +248,7 @@ describe("ZooRemoteControlBridge", () => {
 		const presence = client.postPresence.mock.calls[0]?.[0] as { workspacePath?: string }
 		expect(presence.workspacePath).not.toMatch(/[/\\]|Users|alice/i)
 		bridge.dispose()
-		;(vscode.workspace as unknown as { workspaceFolders: { uri: { fsPath: string } }[] }).workspaceFolders = [
-			{ uri: { fsPath: "/tmp/project" } },
-		]
+		setWorkspaceFolder("/tmp/project")
 	})
 
 	it("does not leave a duplicate listener when eligibility drops during activation", async () => {
@@ -1697,6 +1698,29 @@ describe("ZooRemoteControlBridge", () => {
 			bridge.dispose()
 		})
 
+		it.each([{ sharedBefore: true }, { sharedBefore: false }])(
+			"shows a task as finished when its result was accepted before it is shared (shared earlier: $sharedBefore)",
+			async ({ sharedBefore }) => {
+				vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+				provider.contextProxy.getProviderSettings.mockReturnValue({
+					apiProvider: providerIdentifiers.zooGateway,
+				})
+				const task = useLiveTask({ pendingAskTs: 42 })
+				const result = { ts: 42, type: "ask", ask: "completion_result", partial: false }
+				Object.assign(task, { clineMessages: [result], taskStatus: TaskStatus.Running })
+				const bridge = createBridge()
+				if (sharedBefore) await bridge.setSessionActive(true, "task-1")
+				api.emit(RooCodeEventName.TaskAskResponded, "task-1")
+				if (sharedBefore) await bridge.setSessionActive(false)
+				client.postEvents.mockClear()
+
+				await bridge.setSessionActive(true, "task-1")
+				await vi.advanceTimersByTimeAsync(200)
+				expect(sentEvents().map(({ type }) => type)).toEqual(["task_completed"])
+				bridge.dispose()
+			},
+		)
+
 		it("tells the dashboard that a task shared again is now waiting for an answer", async () => {
 			const task = useLiveTask()
 			const bridge = await activateEligibleBridge()
@@ -1853,6 +1877,7 @@ describe("ZooRemoteControlBridge", () => {
 				api: api as never,
 				provider: provider as never,
 				context: {} as never,
+				// The bridge only calls the methods that this double has.
 				client: client as unknown as ZooRemoteControlClient,
 				now: () => Date.now(),
 				log,
