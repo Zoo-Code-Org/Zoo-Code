@@ -552,7 +552,9 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			test("changes the model of that task", async () => {
 				const task = await openTask()
 				await expect(update(task.taskId)).resolves.toBe(true)
-				expect(task.updateApiConfiguration).toHaveBeenCalledOnce()
+				expect(task.updateApiConfiguration).toHaveBeenCalledExactlyOnceWith(
+					expect.objectContaining({ openRouterModelId: "anthropic/claude" }),
+				)
 			})
 
 			test("checks again when its turn comes, and saves nothing and shows no notice when refused", async () => {

@@ -6,7 +6,7 @@
 \* Invariant UsesMatch: a profile of the required provider that does not change is applied.
 \* Property Finishes: each switch ends with the new mode on.
 \* The values are "required", "other" and "missing". "missing" is a mode with no profile, or one without a provider.
-\* The first check lets "missing" pass, as isOnProvider does. The load then keeps the current profile.
+\* The first check lets "missing" pass, as isOnProvider does. The check on the loaded profile then keeps the current one.
 \* Modes: None (no guard), Once (check only before the switch), Twice (check again on the loaded profile).
 \* Result: "None" and "Once" fail StaysOnRequired. "Once" fails when an edit lands between the check and the load. "Twice" holds.
 \* Review: 0 covered, 1 added (PR 2014, CodeRabbit: provider change between the check and the activation), 2 gap.

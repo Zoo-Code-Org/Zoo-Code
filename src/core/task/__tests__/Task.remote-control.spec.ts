@@ -115,6 +115,23 @@ describe("Task.hasPendingAsk", () => {
 		await asked
 		expect(task.hasPendingAsk()).toBe(false)
 	})
+
+	it("is false while an ask that auto-approval already decided is being shown", async () => {
+		const task = buildTask()
+		await attachQueue(task)
+		const provider = fields(task).providerRef as { deref: () => { getState: unknown } }
+		const getState = async () => ({ autoApprovalEnabled: true, alwaysAllowReadOnly: true })
+		fields(task).providerRef = { deref: () => ({ ...provider.deref(), getState }) }
+		const whileShown: unknown[] = []
+		fields(task).addToClineMessages = async (message: unknown) => {
+			task.clineMessages.push(message as ClineMessage)
+			whileShown.push(fields(task).askResponse, task.hasPendingAsk())
+		}
+
+		const { response } = await task.ask("tool", JSON.stringify({ tool: "readFile", path: "a.ts" }), false)
+		expect(response).toBe("yesButtonClicked")
+		expect(whileShown).toEqual([undefined, false])
+	})
 })
 
 describe("remote commands on a real task", () => {

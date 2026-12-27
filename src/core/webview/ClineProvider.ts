@@ -1583,10 +1583,12 @@ export class ClineProvider
 		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {
 			const options = { persistModeConfig: false, ...persistence, expectedCurrentTaskId: historyItem.id }
 			const assertInUse = () => {
-				if (this.contextProxy.getValue("currentApiConfigName") !== name) throw new Error("another is in use")
+				const inUse = this.contextProxy.getValue("currentApiConfigName")
+				if (isSuperseded() || inUse !== name) throw new Error("another task or profile is in use")
 			}
 			const beforeApply = (profile?: ProviderSettings) => {
 				assertStillWanted(profile)
+				if (profile && !profile.apiProvider) throw new Error("it has no provider")
 				const previous = { name: this.contextProxy.getValue("currentApiConfigName") ?? "default" }
 				undoProfile = () => {
 					const undo = this.activateProviderProfile(previous, { ...options, beforeApply: assertInUse })
@@ -2223,6 +2225,8 @@ export class ClineProvider
 								expectedCurrentTaskId,
 								beforeApply: (profile) => {
 									this.assertTaskStillOpen(expectedCurrentTaskId)
+									// It can have lost its provider since the check above.
+									if (profile && !profile.apiProvider) throw new ModeProfileRefusedError()
 									assertAllowed?.(profile)
 								},
 							},

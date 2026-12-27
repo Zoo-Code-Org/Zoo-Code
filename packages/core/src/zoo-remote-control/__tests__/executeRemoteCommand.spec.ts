@@ -898,6 +898,41 @@ describe("executeRemoteCommand", () => {
 		})
 	})
 
+	it.each([
+		{ type: "start_task" as const, payload: { text: "go" } },
+		{ type: "resume_task" as const, taskId: "t2" },
+	])("lets $type close only the task that was open when it arrived", async (command) => {
+		const run = async (openAtStart: string | undefined, openLater: string | undefined) => {
+			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+			let open = openAtStart
+			const replace = async (_target: string, beforeReplace: () => void) => {
+				open = openLater
+				beforeReplace()
+				// Once the change began, the host itself puts another task in place.
+				open = "new"
+				beforeReplace()
+			}
+			await executeRemoteCommand({
+				command: { commandId: "c", ...command },
+				epoch: 1,
+				client: { ackCommand },
+				host: makeHost({
+					getCurrentTask: () => (open ? liveTask({ taskId: open }) : undefined),
+					startNewTask: replace,
+					resumeTask: replace,
+				}),
+			})
+			expect(ackCommand).toHaveBeenCalledOnce()
+			const ack = ackCommand.mock.calls[0]?.[0]
+			return [open, ack.errorCode ?? ack.status]
+		}
+
+		expect(await run("t1", "t1")).toEqual(["new", "acked"])
+		expect(await run("t1", undefined)).toEqual(["new", "acked"])
+		expect(await run("t1", "opened-by-user")).toEqual(["opened-by-user", "task_mismatch"])
+		expect(await run(undefined, "opened-by-user")).toEqual(["opened-by-user", "task_mismatch"])
+	})
+
 	describe.each([
 		{ type: "switch_mode" as const, payload: { mode: "code" } },
 		{ type: "switch_model" as const, payload: { modelId: "m1" } },

@@ -192,16 +192,19 @@ export function partitionRemoteCommands(data: unknown): ZooRemoteCommandsRespons
 	return { commands, invalidCommandIds, ...(nextPollMs !== undefined && { nextPollMs }) }
 }
 
-/** Timestamp of the ask `lastMessageTs` still points at, even if a later say was appended. */
+/**
+ * Timestamp of the ask `lastMessageTs` still points at, even if a later say was appended.
+ * An ask that auto-approval decided is shown as answered before its answer is set, so it never waits.
+ */
 export function blockingAskTimestamp(
-	messages: ReadonlyArray<{ ts?: number; type?: string; partial?: boolean }>,
+	messages: ReadonlyArray<{ ts?: number; type?: string; partial?: boolean; isAnswered?: boolean }>,
 	lastMessageTs: number | undefined,
 	settled: boolean,
 ): number | undefined {
 	if (settled || typeof lastMessageTs !== "number") return undefined
 	// A say can share the ask's millisecond, so match the ask itself.
 	const blocking = messages.find((message) => message.ts === lastMessageTs && message.type === "ask")
-	if (!blocking || blocking.partial === true) return undefined
+	if (!blocking || blocking.partial || blocking.isAnswered) return undefined
 	return lastMessageTs
 }
 

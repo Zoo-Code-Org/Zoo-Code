@@ -727,7 +727,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				await task.say("user_feedback", text, images)
 				results.push(formatResponse[approved ? "toolApprovedWithFeedback" : "toolDeniedWithFeedback"](text))
 			}
-			if (supportsImages) feedbackImages.push(...(images ?? []))
+			feedbackImages.push(...(images ?? []))
 
 			if (!approved) {
 				markToolRejected(task, toolCallId)
@@ -821,7 +821,9 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		}
 
 		// Push combined results
-		pushToolResult(formatResponse.toolResult(results.join("\n\n---\n\n"), feedbackImages))
+		// The model can have changed while an approval waited.
+		const imagesToInclude = task.api.getModel().info.supportsImages ? feedbackImages : undefined
+		pushToolResult(formatResponse.toolResult(results.join("\n\n---\n\n"), imagesToInclude))
 	}
 }
 

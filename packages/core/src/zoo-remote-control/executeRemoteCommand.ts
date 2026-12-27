@@ -222,10 +222,15 @@ export async function executeRemoteCommand(options: {
 		}
 		claim()
 	}
-	const beforeReplace = () => {
+	const beforeReplacing = (openTaskId: string | undefined) => () => {
 		assertSessionOn()
 		if (currentTaskIsPrivate(host)) {
 			throw new CommandRefusedError("task_not_consented", "A task that is not shared is open")
+		}
+		// Only the task that was open when the command arrived may be closed for it.
+		const open = host.getCurrentTask()?.taskId
+		if (!claimed && open && open !== openTaskId) {
+			throw new CommandRefusedError("task_mismatch", "Another task was opened")
 		}
 		if (command.type === "resume_task" && command.taskId && !host.isTaskConsented(command.taskId)) {
 			throw new CommandRefusedError("task_not_consented", "The task to resume is no longer shared")
@@ -411,7 +416,7 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await host.resumeTask(command.taskId, beforeReplace)
+					await host.resumeTask(command.taskId, beforeReplacing(host.getCurrentTask()?.taskId))
 					applied = true
 					unsentAck = { commandId: command.commandId, status: "acked" }
 					break
@@ -428,7 +433,7 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await host.startNewTask(command.payload.text, beforeReplace)
+					await host.startNewTask(command.payload.text, beforeReplacing(host.getCurrentTask()?.taskId))
 					applied = true
 					unsentAck = { commandId: command.commandId, status: "acked" }
 					break

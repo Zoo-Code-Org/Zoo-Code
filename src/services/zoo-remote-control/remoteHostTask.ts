@@ -18,8 +18,7 @@ export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
 		taskId: task.taskId,
 		instanceId: task.instanceId,
 		hasPendingAsk: () => task.hasPendingAsk(),
-		pendingAskTs: () =>
-			task.hasPendingAsk() && typeof task.lastMessageTs === "number" ? task.lastMessageTs : undefined,
+		pendingAskTs: () => (task.hasPendingAsk() ? task.lastMessageTs : undefined),
 		// A task runs one command at a time, so the running one is the last that was asked for.
 		runningCommandTs: () =>
 			task.terminalProcesses.size > 0
@@ -34,11 +33,9 @@ export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
 			if (task.abort || task.abandoned) throw new Error("The task is stopping")
 			// Marked as typed by the user, so file mentions and slash commands work as in the chat box.
 			const segments = userSegments(text)
-			const ask = task.hasPendingAsk()
-				? task.clineMessages.find(({ ts, type }) => ts === task.lastMessageTs && type === "ask")?.ask
-				: undefined
+			const ask = task.clineMessages.find(({ ts, ask }) => ask && ts === task.lastMessageTs)?.ask
 			// An earlier message that is about to answer the ask would overwrite this one.
-			if (ask && !isButtonOnlyAsk(ask) && !task.messageQueueService.isAnsweringAsk()) {
+			if (task.hasPendingAsk() && ask && !isButtonOnlyAsk(ask) && !task.messageQueueService.isAnsweringAsk()) {
 				await task.submitUserMessage(text, undefined, undefined, undefined, segments)
 				return
 			}

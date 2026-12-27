@@ -839,6 +839,25 @@ describe("ReadFileTool", () => {
 			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "also check b.ts", [image])
 		})
 
+		it.each([
+			{ before: false, after: true, images: 1 },
+			{ before: true, after: false, images: 0 },
+		])("sends images with a legacy read only if the model in use then supports them", async (support) => {
+			const mockTask = createMockTask({ supportsImages: support.before })
+			const callbacks = createMockCallbacks()
+			mockTask.ask.mockImplementation(async () => {
+				mockTask.api.getModel.mockReturnValue({ info: { supportsImages: support.after } })
+				return { response: "yesButtonClicked", text: "like this", images: ["data:image/png;base64,AAAA"] }
+			})
+			mockedFsReadFile.mockResolvedValue(Buffer.from("legacy content"))
+
+			const args = [{ files: [{ path: "legacy.ts" }] }, mockTask, callbacks] as unknown
+			await readFileTool.execute(...(args as Parameters<typeof readFileTool.execute>))
+
+			const result = callbacks.pushToolResult.mock.calls[0][0]
+			expect(Array.isArray(result) ? result.length - 1 : 0).toBe(support.images)
+		})
+
 		it("should return error when legacy files array is empty", async () => {
 			const mockTask = createMockTask()
 			const callbacks = createMockCallbacks()

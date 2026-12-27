@@ -418,15 +418,16 @@ describe("ClineProvider - Sticky Mode", () => {
 				loaded: "openrouter",
 				activates: true,
 			},
+			{ profile: "loses its provider meanwhile", checked: "zooGateway", loaded: undefined, activates: true },
 			{ profile: "is on that provider", checked: "zooGateway", loaded: "zooGateway", activates: true },
 		] as const)(
 			"limited to one provider, switches the mode when its profile $profile",
 			async ({ checked, loaded, activates }) => {
 				provider["initialModeConfigIds"] = Promise.resolve({ architect: "p" })
-				const profile = (key: "openrouter" | "zooGateway") => ({
+				const profile = (key?: "openrouter" | "zooGateway") => ({
 					id: "p",
 					name: "own",
-					apiProvider: providerIdentifiers[key],
+					apiProvider: key && providerIdentifiers[key],
 				})
 				vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([profile(checked)])
 				vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue(profile(checked))

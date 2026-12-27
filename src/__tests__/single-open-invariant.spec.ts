@@ -850,8 +850,16 @@ describe("Single-open-task invariant", () => {
 			{ when: "the user picked another profile", picked: "other", opened: false, own: "saved", kept: "other" },
 			// The user's new task started with the restored profile, so the IDE stays on it.
 			{ when: "the user opened a task", picked: undefined, opened: true, own: "saved", kept: "saved" },
+			{
+				when: "the user opened a task during the undo",
+				opened: false,
+				inUndo: true,
+				own: "saved",
+				kept: "saved",
+			},
 		])("leaves the IDE on profile $kept when $when during a resume that set its own ($own)", async (testCase) => {
-			const { picked, opened, own, kept } = testCase
+			const { picked, opened, inUndo, own, kept } = testCase
+			const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
 			const { provider, registry } = makeProvider()
 			const values: Record<string, unknown> = { currentApiConfigName: "before" }
 			const profiles = ["before", "saved", "other"].map((name) => ({
@@ -878,6 +886,7 @@ describe("Single-open-task invariant", () => {
 					listConfig: async () => profiles,
 					activateProfile: async ({ name }: { name: string }) => {
 						storedName = name
+						if (inUndo && name === "before") registry.push(newer)
 						return profiles.find((profile) => profile.name === name)
 					},
 				},
@@ -889,7 +898,7 @@ describe("Single-open-task invariant", () => {
 				.mockImplementationOnce(async () => {
 					expect(values.currentApiConfigName).toBe("saved")
 					if (picked) await provider.activateProviderProfile({ name: picked }, { persistModeConfig: false })
-					if (opened) registry.push({ taskId: "newer", instanceId: "newer-1" } as unknown as Task)
+					if (opened) registry.push(newer)
 					else sessionOn = false
 					return state
 				})
@@ -909,6 +918,36 @@ describe("Single-open-task invariant", () => {
 			expect(values.currentApiConfigName).toBe(kept)
 			expect(storedName).toBe(kept)
 			expect(settings).toMatchObject({ zooGatewayModelId: kept })
+		})
+
+		it("keeps the profile in use when the task's own loses its provider before it is loaded", async () => {
+			const { provider, registry } = makeProvider()
+			const saved = { id: "p", name: "saved", apiProvider: providerIdentifiers.zooGateway }
+			const setProviderSettings = vi.fn()
+			let storedName = "kept"
+			Object.assign(provider, {
+				evictCurrentTask: vi.fn(async () => void registry.remove("open")),
+				contextProxy: { getValue: () => "kept", setValue: vi.fn(), setProviderSettings },
+				providerProfileMutationQueue: Promise.resolve(),
+				providerSettingsManager: {
+					listConfig: async () => [saved],
+					activateProfile: async ({ name }: { name: string }) => {
+						storedName = name
+						return { id: "p", name }
+					},
+				},
+			})
+			// The restore goes on without the profile, up to where the task is created.
+			vi.mocked(provider.getState).mockRejectedValue(new Error("creating the task"))
+			await expect(
+				privateClineProvider.createTaskWithHistoryItem.call(
+					provider,
+					{ ...historyItem, apiConfigName: "saved" },
+					{ beforeReplace },
+				),
+			).rejects.toThrow("creating the task")
+			expect(setProviderSettings).not.toHaveBeenCalled()
+			expect(storedName).toBe("kept")
 		})
 	})
 
