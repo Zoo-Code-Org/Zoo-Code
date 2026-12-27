@@ -768,18 +768,21 @@ describe("webviewMessageHandler - transcript recovery", () => {
 	it("only cancels the command still owned by the visible prompt", async () => {
 		const task = {
 			taskId: "a",
-			clineMessages: [{ type: "ask", ask: "command_output", ts: 7 }],
-			terminalProcesses: new Map([["command", {}]]),
+			clineMessages: [{ type: "ask", ask: "command_output", ts: 7, isAnswered: false }],
+			terminalProcesses: new Map([
+				["command", {}],
+				["command2", {}],
+			]),
 			handleTerminalOperation: vi.fn(),
 		}
 		const provider = Object.assign({}, mockClineProvider, { getCurrentTask: () => task })
 		const abort = { type: "terminalOperation", terminalOperation: "abort", messageTs: 7, taskId: "a" } as const
 		await webviewMessageHandler(provider, { ...abort, taskId: "other" })
 		await webviewMessageHandler(provider, { ...abort, messageTs: 8 })
-		task.terminalProcesses.set("other", {})
+		task.clineMessages[0].isAnswered = true
 		await webviewMessageHandler(provider, abort)
 		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
-		task.terminalProcesses.delete("other")
+		task.clineMessages[0].isAnswered = false
 		await webviewMessageHandler(provider, abort)
 		expect(task.handleTerminalOperation).toHaveBeenCalledExactlyOnceWith("abort")
 	})

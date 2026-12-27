@@ -215,6 +215,9 @@ export interface ExtensionMessage {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	values?: Record<string, any>
 	requestId?: string
+	/** Do not execute queued UI actions after the API caller has timed out. */
+	invokeExpiresAt?: number
+	terminalStopOnly?: boolean
 	themeFixture?: WebviewThemeFixture
 	diagnostics?: WebviewDiagnosticsSnapshot
 	promptText?: string

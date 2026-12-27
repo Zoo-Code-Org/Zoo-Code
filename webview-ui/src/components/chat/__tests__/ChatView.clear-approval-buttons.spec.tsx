@@ -335,44 +335,75 @@ describe("ChatView approval button behavior", () => {
 		)
 	})
 
-	it("keeps a targeted command stop available while repairing the transcript", async () => {
+	it("drops expired invokes and does not turn a hydration stop into a denial", async () => {
 		renderChatView()
-		await act(async () => hydrateState(askMessages("command_output")))
-		const button = await screen.findByText("chat:killCommand.title")
-		act(() => {
-			window.dispatchEvent(
-				new MessageEvent("message", {
-					data: {
-						type: "state",
-						state: { currentTaskId: "active", clineMessagesSeq: 3 },
-						clineMessagesDelta: { taskId: "active", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
-					},
-				}),
-			)
-		})
-		expect(screen.getByText("chat:proceedWhileRunning.title").closest("button")).toBeDisabled()
-		act(() => {
-			window.dispatchEvent(
-				new MessageEvent("message", {
-					data: { type: "invoke", invoke: "secondaryButtonClick", requestId: "stop" },
-				}),
-			)
-		})
+		await act(async () => hydrateState(commandAsk()))
+		const deny = await screen.findByText(DENY_BUTTON_LABEL)
+		const send = (data: object) =>
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", { data: { type: "invoke", invoke: "secondaryButtonClick", ...data } }),
+				)
+			})
+		send({ requestId: "old", invokeExpiresAt: Date.now() })
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ requestId: "old" }))
+		send({ requestId: "kill", terminalStopOnly: true })
 		expect(vscode.postMessage).toHaveBeenCalledWith({
 			type: "chatInvokeResult",
-			requestId: "stop",
-			taskId: "active",
-			messageTs: 2,
-			terminalOperation: "abort",
+			requestId: "kill",
+			transcriptSyncNeeded: true,
 		})
-		fireEvent.click(button)
-		expect(vscode.postMessage).toHaveBeenCalledWith({
-			type: "terminalOperation",
-			terminalOperation: "abort",
-			taskId: "active",
-			messageTs: 2,
-		})
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+		expect(deny.closest("button")).toBeEnabled()
 	})
+	it.each([false, true])(
+		"keeps a targeted command stop available while repairing the transcript (API=%s)",
+		async (api) => {
+			renderChatView()
+			await act(async () => hydrateState(askMessages("command_output")))
+			const button = await screen.findByText("chat:killCommand.title")
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "state",
+							state: { currentTaskId: "active", clineMessagesSeq: 3 },
+							clineMessagesDelta: { taskId: "active", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
+						},
+					}),
+				)
+			})
+			expect(screen.getByText("chat:proceedWhileRunning.title").closest("button")).toBeDisabled()
+			if (api) {
+				act(() => {
+					window.dispatchEvent(
+						new MessageEvent("message", {
+							data: { type: "invoke", invoke: "secondaryButtonClick", requestId: "stop" },
+						}),
+					)
+				})
+				expect(vscode.postMessage).toHaveBeenCalledWith({
+					type: "chatInvokeResult",
+					requestId: "stop",
+					taskId: "active",
+					messageTs: 2,
+					terminalOperation: "abort",
+				})
+				expect(screen.queryByText("chat:killCommand.title")).toBeNull()
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(
+					expect.objectContaining({ type: "terminalOperation" }),
+				)
+				return
+			}
+			fireEvent.click(button)
+			expect(vscode.postMessage).toHaveBeenCalledWith({
+				type: "terminalOperation",
+				terminalOperation: "abort",
+				taskId: "active",
+				messageTs: 2,
+			})
+		},
+	)
 	it("blocks a stale approval until the transcript is synchronized", async () => {
 		renderChatView()
 		await act(async () => hydrateState(commandAsk()))

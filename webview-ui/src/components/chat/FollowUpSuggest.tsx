@@ -30,6 +30,7 @@ export const FollowUpSuggest = ({
 }: FollowUpSuggestProps) => {
 	const { clineMessagesSyncNeeded, autoApprovalEnabled, alwaysAllowFollowupQuestions, followupAutoApproveTimeoutMs } =
 		useExtensionState()
+	const [cancelledAt, setCancelledAt] = useState<number>()
 	const [countdown, setCountdown] = useState<number | null>(null)
 	const [suggestionSelected, setSuggestionSelected] = useState(false)
 	const { t } = useAppTranslation()
@@ -46,7 +47,10 @@ export const FollowUpSuggest = ({
 	useEffect(() => {
 		// Only start countdown if auto-approval is enabled for follow-up questions and no suggestion has been selected
 		// Also stop countdown if the question has been answered or auto-approval is paused (user is typing)
+		// The host cancels its own timer once repair begins. Only a new question can re-arm it.
+		if (clineMessagesSyncNeeded) setCancelledAt(ts)
 		if (
+			cancelledAt !== ts &&
 			autoApprovalEnabled &&
 			alwaysAllowFollowupQuestions &&
 			visibleSuggestions.length > 0 &&
@@ -86,6 +90,8 @@ export const FollowUpSuggest = ({
 			setCountdown(null)
 		}
 	}, [
+		ts,
+		cancelledAt,
 		autoApprovalEnabled,
 		alwaysAllowFollowupQuestions,
 		visibleSuggestions,
@@ -159,7 +165,6 @@ export const FollowUpSuggest = ({
 									className="absolute cursor-pointer top-1.5 right-1.5 opacity-0 group-hover:opacity-100 transition-opacity bg-vscode-input-background px-0.5 rounded"
 									onClick={(e) => {
 										e.stopPropagation()
-										if (clineMessagesSyncNeeded) return
 										// Cancel the auto-approve timer when edit button is clicked
 										setSuggestionSelected(true)
 										onCancelAutoApproval?.()

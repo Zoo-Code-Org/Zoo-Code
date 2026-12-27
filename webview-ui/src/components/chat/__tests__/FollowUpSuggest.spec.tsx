@@ -98,9 +98,34 @@ describe("FollowUpSuggest", () => {
 		const button = screen.getAllByRole("button")[0]
 		expect(button).toBeDisabled()
 		act(() => button.click())
-		expect(container.querySelector(".codicon-copy")).toBeNull()
+		expect(container.querySelector(".lucide-clipboard-copy")).toBeNull()
 		expect(mockOnCancelAutoApproval).not.toHaveBeenCalled()
 		expect(mockOnSuggestionClick).not.toHaveBeenCalled()
+	})
+	it("does not restart the host-cancelled timer on repair of the same question", () => {
+		const view = (sync: boolean, ts: number) => (
+			<TestExtensionStateProvider value={{ ...defaultTestState, clineMessagesSyncNeeded: sync }}>
+				<TooltipProvider>
+					<FollowUpSuggest
+						suggestions={mockSuggestions}
+						onSuggestionClick={mockOnSuggestionClick}
+						ts={ts}
+						onCancelAutoApproval={mockOnCancelAutoApproval}
+					/>
+				</TooltipProvider>
+			</TestExtensionStateProvider>
+		)
+		const { rerender, container } = render(view(false, 1))
+		expect(container.querySelector(".lucide-clipboard-copy")).not.toBeNull()
+		expect(screen.getByText(/Selecting in 3s/)).toBeInTheDocument()
+		rerender(view(true, 1))
+		expect(mockOnCancelAutoApproval).toHaveBeenCalledTimes(1)
+		expect(container.querySelector(".lucide-clipboard-copy")).toBeNull()
+		rerender(view(false, 1))
+		expect(screen.queryByText(/Selecting in/)).toBeNull()
+		expect(screen.getAllByRole("button")[0]).toBeEnabled()
+		rerender(view(false, 2))
+		expect(screen.getByText(/Selecting in 3s/)).toBeInTheDocument()
 	})
 	it("should display countdown timer when auto-approval is enabled", () => {
 		renderWithTestProviders(

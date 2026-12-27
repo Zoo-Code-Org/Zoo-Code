@@ -1279,7 +1279,8 @@ export const webviewMessageHandler = async (
 						ask?.ts !== message.messageTs ||
 						ask.ask !== "command_output" ||
 						ask.type !== "ask" ||
-						owner.terminalProcesses.size !== 1 ||
+						owner.terminalProcesses.size === 0 ||
+						ask.isAnswered ||
 						message.terminalOperation !== "abort"
 					)
 						break

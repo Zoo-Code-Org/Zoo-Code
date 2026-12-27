@@ -1748,6 +1748,8 @@ export class ClineProvider
 	private async invokeChat(message: ExtensionMessage) {
 		const webview = this.view?.webview
 		const secondary = message.invoke === "secondaryButtonClick"
+		const terminalStopOnly = this.awaitingTranscriptHydration
+		const deadline = Date.now() + 5000
 		if (!webview || this._disposed || (this.awaitingTranscriptHydration && !secondary))
 			throw new Error("Chat is synchronizing. Retry after the transcript reloads.")
 		const requestId = crypto.randomUUID()
@@ -1756,7 +1758,8 @@ export class ClineProvider
 		try {
 			await new Promise<void>((resolve, reject) => {
 				listener = webview.onDidReceiveMessage((reply: WebviewMessage) => {
-					if (reply.type !== "chatInvokeResult" || reply.requestId !== requestId) return
+					if (reply.type !== "chatInvokeResult" || reply.requestId !== requestId || Date.now() >= deadline)
+						return
 					// Only the renderer knows which action the caller actually saw.
 					if (secondary && reply.terminalOperation === "abort") {
 						const owner = this.getCurrentTask()
@@ -1770,7 +1773,7 @@ export class ClineProvider
 							prompt.ask !== "command_output" ||
 							prompt.ts !== reply.messageTs ||
 							prompt.isAnswered ||
-							owner.terminalProcesses.size !== 1
+							owner.terminalProcesses.size === 0
 						) {
 							reject(new Error("Command changed. Check the current task before retrying."))
 							return
@@ -1778,7 +1781,7 @@ export class ClineProvider
 						resolve(owner.handleTerminalOperation("abort"))
 						return
 					}
-					if (reply.transcriptSyncNeeded)
+					if (reply.transcriptSyncNeeded || terminalStopOnly || this.awaitingTranscriptHydration)
 						reject(new Error("Chat is synchronizing. Retry after the transcript reloads."))
 					else resolve()
 				})
@@ -1786,7 +1789,12 @@ export class ClineProvider
 					() => reject(new Error("Chat did not acknowledge the action. Check the task before retrying.")),
 					5000,
 				)
-				void this.postMessageToWebview({ ...message, requestId }).catch(reject)
+				void this.postMessageToWebview({
+					...message,
+					requestId,
+					invokeExpiresAt: deadline,
+					terminalStopOnly,
+				}).catch(reject)
 			})
 		} finally {
 			clearTimeout(timer)

@@ -1006,6 +1006,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					}
 					break
 				case "invoke":
+					if (message.invokeExpiresAt !== undefined && Date.now() >= message.invokeExpiresAt) return
 					if (message.requestId) {
 						if (message.invoke === "secondaryButtonClick" && canKillDuringSync) {
 							vscode.postMessage({
@@ -1015,14 +1016,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								taskId: currentTaskId,
 								messageTs: lastMessage.ts,
 							})
+							clearApprovalButtons()
 							return
 						}
 						vscode.postMessage({
 							type: "chatInvokeResult",
 							requestId: message.requestId,
-							transcriptSyncNeeded: clineMessagesSyncNeeded,
+							transcriptSyncNeeded: clineMessagesSyncNeeded || !!message.terminalStopOnly,
 						})
-						if (clineMessagesSyncNeeded) return
+						if (clineMessagesSyncNeeded || message.terminalStopOnly) return
 					}
 					switch (message.invoke!) {
 						case "newChat":
@@ -1076,6 +1078,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		},
 		[
 			canKillDuringSync,
+			clearApprovalButtons,
 			currentTaskId,
 			lastMessage,
 			clineMessagesSyncNeeded,

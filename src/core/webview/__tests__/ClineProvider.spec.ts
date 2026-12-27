@@ -3875,7 +3875,10 @@ describe("ClineProvider", () => {
 			const abort = vi.fn()
 			Object.assign(task, {
 				taskId: "active",
-				terminalProcesses: new Map([["command", {}]]),
+				terminalProcesses: new Map([
+					["command", {}],
+					["command2", {}],
+				]),
 				handleTerminalOperation: abort,
 				clineMessages: [{ ts: 7, type: "ask", ask: "command_output" }],
 			})
@@ -3883,16 +3886,20 @@ describe("ClineProvider", () => {
 			mockPostMessage.mockClear()
 			const dispose = vi.fn()
 			mockWebviewView.webview.onDidReceiveMessage.mockImplementationOnce((receive: (reply: object) => void) => {
-				mockPostMessage.mockImplementationOnce(async ({ requestId }: { requestId: string }) => {
-					receive({
-						type: "chatInvokeResult",
-						requestId,
-						taskId: "active",
-						messageTs: matches ? 7 : 6,
-						terminalOperation: "abort",
-					})
-					return true
-				})
+				mockPostMessage.mockImplementationOnce(
+					async ({ requestId, terminalStopOnly, invokeExpiresAt }: ExtensionMessage) => {
+						expect(terminalStopOnly).toBe(true)
+						expect(invokeExpiresAt).toBeGreaterThan(Date.now())
+						receive({
+							type: "chatInvokeResult",
+							requestId,
+							taskId: "active",
+							messageTs: matches ? 7 : 6,
+							terminalOperation: "abort",
+						})
+						return true
+					},
+				)
 				return { dispose }
 			})
 			const stop = provider.postMessageToWebview({ type: "invoke", invoke: "secondaryButtonClick" })
