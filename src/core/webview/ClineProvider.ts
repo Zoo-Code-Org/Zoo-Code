@@ -2988,7 +2988,14 @@ export class ClineProvider
 	 */
 	async postStateToWebviewWithoutClineMessages(): Promise<void> {
 		const state = await this.getStateToPostToWebview({ includeTaskHistory: false })
-		const { clineMessages: _omitMessages, taskHistory: _omitHistory, ...rest } = state
+		// Only sequenced message snapshots can change the cancellation target or loop state.
+		const {
+			clineMessages: _omitMessages,
+			taskHistory: _omitHistory,
+			currentTaskInstanceId: _omitInstance,
+			taskLoopActive: _omitActivity,
+			...rest
+		} = state
 		await this.postMessageToWebview({ type: "state", state: rest })
 	}
 

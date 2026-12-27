@@ -230,8 +230,14 @@ export const mergeExtensionState = (prevState: ExtensionState, newState: Partial
 		rest.currentTaskInstanceId = prevState.currentTaskInstanceId
 		rest.currentTaskId = prevState.currentTaskId
 	} else {
-		rest.taskLoopActive = newState.taskLoopActive
-		rest.currentTaskInstanceId = newState.currentTaskInstanceId
+		// Partial snapshots can omit fields, but a different task must not inherit them.
+		const sameTask = newState.currentTaskId && newState.currentTaskId === prevState.currentTaskId
+		if (!sameTask) {
+			rest.currentTaskInstanceId = newState.currentTaskInstanceId
+		}
+		if (!sameTask || rest.currentTaskInstanceId !== prevState.currentTaskInstanceId) {
+			rest.taskLoopActive = newState.taskLoopActive
+		}
 		rest.currentTaskId = newState.currentTaskId
 	}
 

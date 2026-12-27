@@ -411,6 +411,19 @@ describe("ExtensionStateContext", () => {
 			clineMessagesSeq: 5,
 		}
 		const other = { currentTaskId: "b", currentTaskInstanceId: "second", taskLoopActive: false }
+		const fresh = { currentTaskId: "a", clineMessages: [], clineMessagesSeq: 6 }
+		expect(mergeExtensionState(initial, fresh)).toMatchObject({
+			currentTaskInstanceId: "first",
+			taskLoopActive: true,
+		})
+		expect(
+			mergeExtensionState(initial, { ...fresh, currentTaskInstanceId: "second" }).taskLoopActive,
+		).toBeUndefined()
+		expect(mergeExtensionState(initial, { ...fresh, currentTaskId: "b" }).currentTaskInstanceId).toBeUndefined()
+		const stopped = mergeExtensionState(initial, { ...fresh, taskLoopActive: false })
+		expect(stopped.taskLoopActive).toBe(false)
+		expect(mergeExtensionState(stopped, initial).taskLoopActive).toBe(false)
+		expect(mergeExtensionState(stopped, { currentTaskId: "a", taskLoopActive: true }).taskLoopActive).toBe(false)
 		expect(mergeExtensionState(initial, other).taskLoopActive).toBe(true)
 		const snapshot = { ...other, clineMessages: [] }
 		expect(mergeExtensionState(initial, { ...snapshot, clineMessagesSeq: 4 })).toMatchObject({

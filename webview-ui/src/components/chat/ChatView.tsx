@@ -138,6 +138,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const currentTaskIdRef = useRef(currentTaskId)
 
 	useLayoutEffect(() => {
+		if (currentTaskIdRef.current && !currentTaskId) setSubmissionPending(false)
 		currentTaskIdRef.current = currentTaskId
 	}, [currentTaskId])
 
@@ -689,7 +690,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// Older hosts only report stream activity. A live loop also includes tool work and retry waits.
 	const turnActive = (taskLoopActive ?? isStreaming) && !turnCompleted
 	const showStop = (submissionPending || turnActive) && !waitingForInput
-	const canCancelTask = showStop && Boolean(currentTaskId && currentTaskInstanceId)
+	const legacyStream = taskLoopActive === undefined && currentTaskInstanceId === undefined && isStreaming
+	const canCancelTask = showStop && Boolean(currentTaskId && (currentTaskInstanceId || legacyStream))
 	useEffect(() => {
 		if (turnActive || waitingForInput || turnCompleted) setSubmissionPending(false)
 	}, [turnActive, waitingForInput, turnCompleted])
@@ -1030,7 +1032,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "invoke":
 					switch (message.invoke!) {
 						case "newChat":
-							setSubmissionPending(false)
+							// Creation can succeed before the first active loop snapshot arrives.
+							if (!message.success) setSubmissionPending(false)
 							handleChatReset(messagesRef.current.length > 0)
 							break
 						case "sendMessage":

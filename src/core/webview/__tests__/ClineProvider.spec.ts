@@ -3688,6 +3688,17 @@ describe("ClineProvider", () => {
 		expect(getAllSpy).not.toHaveBeenCalled()
 		expect(postMessageSpy).toHaveBeenCalledOnce()
 		expect(postMessageSpy.mock.calls[0]?.[0].state).not.toHaveProperty("taskHistory")
+		const state = postMessageSpy.mock.calls[0]?.[0].state
+		if (_methodName === "postStateToWebviewWithoutClineMessages") {
+			expect(state).not.toHaveProperty("currentTaskInstanceId")
+			expect(state).not.toHaveProperty("taskLoopActive")
+		} else {
+			expect(state).toMatchObject({
+				clineMessages: [],
+				clineMessagesSeq: expect.any(Number),
+				taskLoopActive: false,
+			})
+		}
 	})
 
 	test("getStateToPostToWebview computes task history once after its base state resolves", async () => {

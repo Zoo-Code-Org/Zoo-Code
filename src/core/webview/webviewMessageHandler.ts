@@ -745,7 +745,7 @@ export const webviewMessageHandler = async (
 					message.taskConfiguration,
 				)
 				// Task created successfully - notify the UI to reset
-				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat", success: true })
 			} catch (error) {
 				// For all errors, reset the UI and show error
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })

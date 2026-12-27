@@ -339,25 +339,36 @@ describe("ChatView approval button behavior", () => {
 		await waitFor(() => expect(screen.getByLabelText("chat:stop.title")).toBeEnabled())
 	})
 
-	it("allows a new task after Stop before the loop starts without a newChat notification", async () => {
-		renderChatView()
-		invoke("setChatBoxMessage", "first")
-		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
-		await act(async () => hydrateState([{ type: "say", say: "task", ts: 1, text: "first" }], false))
-		await screen.findByText(/first/)
-		fireEvent.click(screen.getByLabelText("chat:stop.title"))
-		expect(vscode.postMessage).toHaveBeenCalledWith({
-			type: "cancelTask",
-			taskId: "a",
-			taskInstanceId: "instance-a",
-		})
-		await act(async () => hydrateState([], false, "", ""))
-		await waitFor(() => expect(screen.queryByText(/first/)).toBeNull())
-		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
-		invoke("setChatBoxMessage", "retry")
-		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
-		expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "newTask", text: "retry" }))
-	})
+	it.each(["Stop", "external clear"])(
+		"allows a new task after %s before the loop starts without a second reset",
+		async (source) => {
+			renderChatView()
+			invoke("setChatBoxMessage", "first")
+			fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+			await act(async () => hydrateState([{ type: "say", say: "task", ts: 1, text: "first" }], false))
+			await screen.findByText(/first/)
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", { data: { type: "invoke", invoke: "newChat", success: true } }),
+				)
+			})
+			expect(screen.getByLabelText("chat:stop.title")).toBeEnabled()
+			if (source === "Stop") {
+				fireEvent.click(screen.getByLabelText("chat:stop.title"))
+				expect(vscode.postMessage).toHaveBeenCalledWith({
+					type: "cancelTask",
+					taskId: "a",
+					taskInstanceId: "instance-a",
+				})
+			}
+			await act(async () => hydrateState([], false, "", ""))
+			await waitFor(() => expect(screen.queryByText(/first/)).toBeNull())
+			expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
+			invoke("setChatBoxMessage", "retry")
+			fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+			expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "newTask", text: "retry" }))
+		},
+	)
 
 	it("starts another new task after creation fails without a state update", () => {
 		renderChatView()
@@ -436,6 +447,27 @@ describe("ChatView approval button behavior", () => {
 		await screen.findByText(button)
 		invoke(action)
 		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse })
+	})
+
+	it("allows Stop for a streaming host without loop or instance fields", async () => {
+		renderChatView()
+		window.postMessage(
+			{
+				type: "state",
+				state: {
+					currentTaskId: "legacy",
+					clineMessages: [
+						{ type: "say", say: "task", ts: 1, text: "Initial task" },
+						{ type: "say", say: "text", ts: 2, text: "still writing", partial: true },
+					],
+				},
+			},
+			"*",
+		)
+		fireEvent.click(await screen.findByLabelText("chat:stop.title"))
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "cancelTask", taskId: "legacy" }),
+		)
 	})
 
 	it("cancels streaming when the extension invokes the secondary action", async () => {
