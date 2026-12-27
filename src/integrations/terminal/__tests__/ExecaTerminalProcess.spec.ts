@@ -87,6 +87,7 @@ describe("ExecaTerminalProcess", () => {
 	})
 
 	afterEach(() => {
+		vi.restoreAllMocks()
 		process.env = originalEnv
 		Object.defineProperty(process, "platform", { value: originalPlatform })
 		clearAllMocks()
@@ -294,7 +295,6 @@ describe("ExecaTerminalProcess", () => {
 				resolveLookup([])
 				finish()
 				await running
-				kill.mockRestore()
 			}
 		})
 
@@ -379,7 +379,6 @@ describe("ExecaTerminalProcess", () => {
 				await running
 				expect(streamControl.kill.mock.calls).toEqual(exited ? [] : [["SIGKILL"]])
 				expect(kill).toHaveBeenCalledTimes(exited ? 0 : 1)
-				kill.mockRestore()
 			}
 		})
 
@@ -392,19 +391,13 @@ describe("ExecaTerminalProcess", () => {
 				vi.mocked(getChildProcesses).mockResolvedValueOnce([{ pid: child, parentPid: mockPid }])
 				const kill = vi.spyOn(process, "kill").mockReturnValue(true)
 				const running = terminalProcess.run("long command")
-				try {
-					terminalProcess.abort()
-					await running
-					expect(execa).toHaveBeenCalledWith(expect.not.objectContaining({ detached: true }))
-					expect(getChildProcesses).toHaveBeenCalledTimes(lookupFails ? 2 : 1)
-					expect(kill.mock.calls).toEqual([[child, "SIGKILL"]])
-					expect(streamControl.kill.mock.calls).toEqual([["SIGKILL"]])
-					expect(kill.mock.invocationCallOrder[0]).toBeLessThan(
-						streamControl.kill.mock.invocationCallOrder[0],
-					)
-				} finally {
-					kill.mockRestore()
-				}
+				terminalProcess.abort()
+				await running
+				expect(execa).toHaveBeenCalledWith(expect.not.objectContaining({ detached: true }))
+				expect(getChildProcesses).toHaveBeenCalledTimes(lookupFails ? 2 : 1)
+				expect(kill.mock.calls).toEqual([[child, "SIGKILL"]])
+				expect(streamControl.kill.mock.calls).toEqual([["SIGKILL"]])
+				expect(kill.mock.invocationCallOrder[0]).toBeLessThan(streamControl.kill.mock.invocationCallOrder[0])
 			},
 		)
 
