@@ -84,7 +84,7 @@ interface ChatTextAreaProps {
 	isEditMode?: boolean
 	onCancel?: () => void
 	// Stop/Queue functionality
-	isStreaming?: boolean
+	canCancelTask?: boolean
 	onStop?: () => void
 	onEnqueueMessage?: () => void
 }
@@ -110,7 +110,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			modeShortcutText,
 			isEditMode = false,
 			onCancel,
-			isStreaming = false,
+			canCancelTask = false,
 			onStop,
 			onEnqueueMessage,
 		},
@@ -1247,7 +1247,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 									</StandardTooltip>
 								)}
 								{/* Queue button - shown when streaming and user has typed content */}
-								{!isEditMode && isStreaming && hasInputContent && onEnqueueMessage && (
+								{!isEditMode && canCancelTask && hasInputContent && onEnqueueMessage && (
 									<StandardTooltip content={t("chat:enqueueMessage")}>
 										<button
 											aria-label={t("chat:enqueueMessage")}
@@ -1273,7 +1273,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 									content={
 										isEditMode
 											? t("chat:pressToSend", { keyCombination: sendKeyCombination })
-											: isStreaming
+											: canCancelTask
 												? t("chat:stop.title")
 												: t("chat:pressToSend", { keyCombination: sendKeyCombination })
 									}>
@@ -1281,29 +1281,29 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 										aria-label={
 											isEditMode
 												? t("chat:pressToSend", { keyCombination: sendKeyCombination })
-												: isStreaming
+												: canCancelTask
 													? t("chat:stop.title")
 													: t("chat:pressToSend", { keyCombination: sendKeyCombination })
 										}
 										disabled={false}
-										onClick={isStreaming ? onStop : onSend}
+										onClick={canCancelTask ? onStop : onSend}
 										className={cn(
 											"relative inline-flex items-center justify-center",
 											"bg-transparent border-none p-1.5",
 											"rounded-full min-w-[28px] min-h-[28px]",
 											"text-vscode-descriptionForeground hover:text-vscode-foreground",
 											"transition-all duration-200",
-											isEditMode || isStreaming || hasInputContent
+											isEditMode || canCancelTask || hasInputContent
 												? "opacity-100 pointer-events-auto"
 												: "opacity-0 pointer-events-none",
-											(isEditMode || isStreaming || hasInputContent) &&
+											(isEditMode || canCancelTask || hasInputContent) &&
 												enabledChatControlClassName,
 											"focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder",
-											(isEditMode || isStreaming || hasInputContent) && "cursor-pointer",
-											isStreaming &&
+											(isEditMode || canCancelTask || hasInputContent) && "cursor-pointer",
+											canCancelTask &&
 												"bg-vscode-button-background hover:bg-vscode-button-background active:bg-vscode-button-background",
 										)}>
-										{isStreaming ? (
+										{canCancelTask ? (
 											<Square className="size-4 stroke-none fill-vscode-button-foreground" />
 										) : (
 											<SendHorizontal className="size-4" />

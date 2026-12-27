@@ -891,7 +891,7 @@
 	},
 	"core/webview/__tests__/ClineProvider.spec.ts": {
 		"@typescript-eslint/no-explicit-any": {
-			"count": 186
+			"count": 185
 		}
 	},
 	"core/webview/__tests__/ClineProvider.sticky-mode.spec.ts": {

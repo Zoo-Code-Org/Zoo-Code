@@ -106,6 +106,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const {
 		clineMessages: messages,
+		currentTaskInstanceId,
+		taskLoopActive,
+		activeToolTs,
 		currentTaskId,
 		currentTaskItem,
 		currentTaskTodos,
@@ -328,6 +331,21 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		vscode.postMessage({ type: "playTts", text })
 	}
 
+	const clearApprovalButtons = useCallback((disableSending = true) => {
+		setSendingDisabled(disableSending)
+		setClineAsk(undefined)
+		setEnableButtons(false)
+		setPrimaryButtonKey(undefined)
+		setSecondaryButtonKey(undefined)
+	}, [])
+
+	const [answeredLimitTs, setAnsweredLimitTs] = useState<number>()
+	// A new task can start with a status message that preserves prompts within a task.
+	useEffect(() => {
+		setAnsweredLimitTs(undefined)
+		clearApprovalButtons(false)
+	}, [currentTaskId, clearApprovalButtons])
+
 	useDeepCompareEffect(() => {
 		// if last message is an ask, show user ask UI
 		// if user finished a task, then start a new task with a new conversation history since in this moment that the extension is waiting for user response, the user could close the extension and the conversation history would be lost.
@@ -335,11 +353,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		if (lastMessage) {
 			switch (lastMessage.type) {
 				case "ask":
-					// Skip button setup when the ask was already resolved by the backend
-					// before the state snapshot reached the webview. isAnswered:true is
-					// stamped on the message atomically with addToClineMessages, so the
-					// webview never needs to show -- and then clear -- approval buttons.
-					if (lastMessage.isAnswered) {
+					// A partial preview can be finalized in place with an automatic decision.
+					// Neither state accepts an approval, including through keyboard shortcuts.
+					if (
+						lastMessage.isAnswered ||
+						(lastMessage.partial &&
+							(lastMessage.ask === "tool" ||
+								lastMessage.ask === "command" ||
+								lastMessage.ask === "use_mcp_server"))
+					) {
+						clearApprovalButtons()
 						break
 					}
 					// Reset user response flag when a new ask arrives to allow auto-approval
@@ -374,9 +397,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							setSecondaryButtonKey(undefined)
 							break
 						case "tool":
-							setSendingDisabled(isPartial)
+							setSendingDisabled(false)
 							setClineAsk("tool")
-							setEnableButtons(!isPartial)
+							setEnableButtons(true)
 							const tool = JSON.parse(lastMessage.text || "{}") as ClineSayTool
 							switch (tool.tool) {
 								case "editedExistingFile":
@@ -424,9 +447,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							}
 							break
 						case "command":
-							setSendingDisabled(isPartial)
+							setSendingDisabled(false)
 							setClineAsk("command")
-							setEnableButtons(!isPartial)
+							setEnableButtons(true)
 							setPrimaryButtonKey("chat:runCommand.title")
 							setSecondaryButtonKey("chat:reject.title")
 							break
@@ -438,9 +461,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							setSecondaryButtonKey("chat:killCommand.title")
 							break
 						case "use_mcp_server":
-							setSendingDisabled(isPartial)
+							setSendingDisabled(false)
 							setClineAsk("use_mcp_server")
-							setEnableButtons(!isPartial)
+							setEnableButtons(true)
 							setPrimaryButtonKey("chat:approve.title")
 							setSecondaryButtonKey("chat:reject.title")
 							break
@@ -500,16 +523,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						case "api_req_started":
 							// Clear button state when a new API request starts
 							// This fixes buttons persisting when the task continues
-							setSendingDisabled(true)
 							// Note: Do NOT clear selectedImages here. This handler fires
 							// every time the backend starts an API call, which would wipe
 							// images the user has pasted while the chat is in progress.
 							// Images are already cleared in the appropriate user-action
 							// handlers (handleSendMessage, handlePrimaryButtonClick, etc.).
-							setClineAsk(undefined)
-							setEnableButtons(false)
-							setPrimaryButtonKey(undefined)
-							setSecondaryButtonKey(undefined)
+							clearApprovalButtons()
 							break
 						case "api_req_finished":
 						case "error":
@@ -528,13 +547,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							break
 						case "mcp_server_request_started":
 						case "mcp_server_response":
+							// The extension API can approve the request without a local button click.
+							if (clineAskRef.current === "use_mcp_server") {
+								clearApprovalButtons()
+							}
+							break
 						case "completion_result":
 							break
 					}
 					break
 			}
 		}
-	}, [lastMessage, secondLastMessage])
+	}, [currentTaskId, lastMessage, secondLastMessage])
 
 	// Update button text when messages change (e.g., completion_result is added) for subtasks in resume_task state
 	useEffect(() => {
@@ -551,13 +575,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	useEffect(() => {
 		if (messages.length === 0) {
-			setSendingDisabled(false)
-			setClineAsk(undefined)
-			setEnableButtons(false)
-			setPrimaryButtonKey(undefined)
-			setSecondaryButtonKey(undefined)
+			clearApprovalButtons(false)
 		}
-	}, [messages.length])
+	}, [messages.length, clearApprovalButtons])
 
 	// Reset UI states when task changes. Scroll lifecycle is handled by
 	// useScrollLifecycle which has its own effect keyed on taskTs.
@@ -599,6 +619,19 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			cache.clear()
 		}
 	}, [])
+
+	const hasApprovalButtons = enableButtons && Boolean(primaryButtonText || secondaryButtonText)
+	const latestActivity = messages.findLast(
+		(message) => message.say !== "checkpoint_saved" && message.say !== "api_req_finished",
+	)
+	const pendingLimitTs =
+		latestActivity?.ask === "auto_approval_max_req_reached" &&
+		!latestActivity.isAnswered &&
+		latestActivity.ts !== answeredLimitTs
+			? latestActivity.ts
+			: undefined
+	const waitingForInput =
+		hasApprovalButtons || pendingLimitTs !== undefined || (clineAsk === "followup" && !sendingDisabled)
 
 	const isStreaming = useMemo(() => {
 		// Checking clineAsk isn't enough since messages effect may be called
@@ -643,6 +676,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 		return false
 	}, [modifiedMessages, clineAsk, enableButtons, primaryButtonText])
+
+	// A child can still be saving its turn or returning to its parent after it displays a result.
+	// Only the feedback prompt ends the turn while the loop is active.
+	const turnCompleted =
+		latestActivity?.partial !== true &&
+		(latestActivity?.ask === "completion_result" || latestActivity?.ask === "resume_completed_task")
+
+	// Older hosts only report stream activity. A live loop also includes tool work and retry waits.
+	const turnActive = (taskLoopActive ?? isStreaming) && !turnCompleted
+	const canCancelTask = turnActive && !waitingForInput
+	// Proceed and Kill are available while the command is still running.
+	const showToolActivity = turnActive && (!waitingForInput || clineAsk === "command_output")
 
 	const markFollowUpAsAnswered = useCallback(() => {
 		const lastFollowUpMessage = messagesRef.current.findLast((msg: ClineMessage) => msg.ask === "followup")
@@ -711,12 +756,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 				// Queue message if:
 				// - Task is busy (sendingDisabled)
-				// - API request in progress (isStreaming)
+				// - Task is executing, including between API requests
 				// - Queue has items (preserve message order during drain)
 				// - Command is running (command_output) - user's message should be queued for AI, not sent to terminal
 				if (
 					sendingDisabled ||
-					isStreaming ||
+					canCancelTask ||
 					messageQueue.length > 0 ||
 					clineAskRef.current === "command_output"
 				) {
@@ -840,9 +885,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	// Handle stop button click from textarea
 	const handleStopTask = useCallback(() => {
-		vscode.postMessage({ type: "cancelTask" })
+		vscode.postMessage({ type: "cancelTask", taskId: currentTaskId, taskInstanceId: currentTaskInstanceId })
 		setDidClickCancel(true)
-	}, [setDidClickCancel])
+	}, [currentTaskId, currentTaskInstanceId, setDidClickCancel])
 
 	// Handle enqueue button click from textarea
 	const handleEnqueueCurrentMessage = useCallback(() => {
@@ -851,18 +896,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			postDraft({ type: "queueMessage" }, text, selectedImages)
 		}
 	}, [inputValue, selectedImages, postDraft])
-
-	// Resets the approval button UI to its hidden/disabled state. Shared by the
-	// manual click handlers and by the backend-driven clearApprovalButtons
-	// message so auto-approved/denied asks hide the buttons through the same
-	// pathway a manual click uses.
-	const clearApprovalButtons = useCallback(() => {
-		setSendingDisabled(true)
-		setClineAsk(undefined)
-		setEnableButtons(false)
-		setPrimaryButtonKey(undefined)
-		setSecondaryButtonKey(undefined)
-	}, [])
 
 	// This logic depends on the useEffect[messages] above to set clineAsk,
 	// after which buttons are shown and we then send an askResponse to the
@@ -921,16 +954,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	})
 
 	const handleSecondaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
-		// Mark that user has responded
+		if (!enableButtons || !secondaryButtonText) {
+			// Preserve the extension's streaming shortcut.
+			if (isStreaming && canCancelTask) handleStopTask()
+			return
+		}
+
 		userRespondedRef.current = true
 
 		const trimmedInput = text?.trim()
-
-		if (isStreaming) {
-			vscode.postMessage({ type: "cancelTask" })
-			setDidClickCancel(true)
-			return
-		}
 
 		switch (clineAsk) {
 			case "api_req_failed":
@@ -1073,6 +1105,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// Remove the 500-message limit to prevent array index shifting
 		// Virtuoso is designed to efficiently handle large lists through virtualization
 		const newVisibleMessages = modifiedMessages.filter((message) => {
+			if (message.ask === "auto_approval_max_req_reached") {
+				return message.ts === pendingLimitTs
+			}
 			// Old task histories can contain this warning. Zoo Code does not show it now.
 			if (message.say === "too_many_tools_warning") {
 				return false
@@ -1154,7 +1189,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			.forEach((msg: ClineMessage) => everVisibleMessagesTsRef.current.set(msg.ts, true))
 
 		return newVisibleMessages
-	}, [modifiedMessages])
+	}, [modifiedMessages, pendingLimitTs])
 
 	useEffect(() => {
 		const cleanupInterval = setInterval(() => {
@@ -1216,7 +1251,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setWasStreaming(isStreaming)
 	}, [isStreaming, lastMessage, wasStreaming, messages.length])
 
-	const groupedMessages = useMemo(() => {
+	const { groupedMessages, batchByRowTs } = useMemo(() => {
 		const filtered: ClineMessage[] = visibleMessages
 
 		// Helper to check if a message is a read_file ask that should be batched
@@ -1263,6 +1298,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			}
 		}
 
+		// Keep the first timestamp as the row key, but track activity for every member.
+		const batchByRowTs = new Map<number, ClineMessage[]>()
+		const batchHeader = (batch: ClineMessage[]) => {
+			batchByRowTs.set(batch[0].ts, batch)
+			return batch[0]
+		}
+
 		// Synthesize a batch of consecutive read_file asks into a single message
 		const synthesizeReadFileBatch = (batch: ClineMessage[]): ClineMessage => {
 			const batchFiles = batch.map((batchMsg) => {
@@ -1287,7 +1329,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				return batch[0]
 			}
 			return {
-				...batch[0],
+				...batchHeader(batch),
 				text: JSON.stringify({ ...firstTool, batchFiles }),
 			}
 		}
@@ -1315,7 +1357,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				return batch[0]
 			}
 			return {
-				...batch[0],
+				...batchHeader(batch),
 				text: JSON.stringify({ ...firstTool, batchDirs }),
 			}
 		}
@@ -1344,7 +1386,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				return batch[0]
 			}
 			return {
-				...batch[0],
+				...batchHeader(batch),
 				text: JSON.stringify({ ...firstTool, batchDiffs }),
 			}
 		}
@@ -1379,7 +1421,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				partial: true,
 			} as ClineMessage)
 		}
-		return result
+		return { groupedMessages: result, batchByRowTs }
 	}, [isCondensing, visibleMessages])
 
 	const checkpointIndices = useMemo(() => {
@@ -1581,6 +1623,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		(index: number, messageOrGroup: ClineMessage) => {
 			const hasCheckpoint = modifiedMessages.some((message) => message.say === "checkpoint_saved")
 
+			const batch = batchByRowTs.get(messageOrGroup.ts)
+			const activeMember = batch
+				? batch.find((member) => member.ts === activeToolTs)
+				: messageOrGroup.ts === activeToolTs
+					? messageOrGroup
+					: undefined
+
 			// regular message
 			return (
 				<ChatRow
@@ -1592,8 +1641,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					isLast={index === groupedMessages.length - 1} // Original direct access
 					onHeightChange={handleRowHeightChange}
 					isStreaming={isStreaming}
+					isToolActive={
+						activeToolTs === undefined
+							? undefined
+							: showToolActivity && !!activeMember && activeMember.autoApprovalDecision !== "deny"
+					}
 					onSuggestionClick={handleSuggestionClickInRow} // This was already stabilized
 					onBatchFileResponse={handleBatchFileResponse}
+					onLimitApproved={setAnsweredLimitTs}
 					onFollowUpUnmount={handleFollowUpUnmount}
 					isFollowUpAnswered={messageOrGroup.isAnswered === true || messageOrGroup.ts === currentFollowUpTs}
 					isFollowUpAutoApprovalPaused={isFollowUpAutoApprovalPaused}
@@ -1623,10 +1678,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			toggleRowExpansion,
 			modifiedMessages,
 			groupedMessages.length,
+			batchByRowTs,
 			completionCheckpoint,
 			completionResultTs,
 			handleRowHeightChange,
 			isStreaming,
+			showToolActivity,
+			activeToolTs,
 			handleSuggestionClickInRow,
 			handleBatchFileResponse,
 			handleFollowUpUnmount,
@@ -1714,7 +1772,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		vscode.postMessage({ type: "condenseTaskContextRequest", text: taskId })
 	}
 
-	const hasApprovalButtons = Boolean(primaryButtonText || secondaryButtonText)
 	const areButtonsVisible = showScrollToBottom || hasApprovalButtons
 	const currentTaskAggregatedCosts = currentTaskId ? aggregatedCostsMap.get(currentTaskId) : undefined
 
@@ -1965,7 +2022,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				mode={mode}
 				setMode={setMode}
 				modeShortcutText={modeShortcutText}
-				isStreaming={isStreaming}
+				canCancelTask={canCancelTask}
 				onStop={handleStopTask}
 				onEnqueueMessage={handleEnqueueCurrentMessage}
 			/>

@@ -350,6 +350,10 @@ export const stories: Record<string, Story> = {
 			await import("@/components/settings/__tests__/AutoApproveSettings.visual.fixture")
 		return <AutoApproveSettingsStory />
 	},
+	"chat-tool-activity": async () => {
+		const { ChatToolActivityStory } = await import("@/components/chat/__tests__/ChatToolActivity.visual.fixture")
+		return <ChatToolActivityStory />
+	},
 	"chat-text-area": async (props) => {
 		const { ChatTextAreaStory } = await import("@/components/chat/__tests__/ChatTextArea.visual.fixture")
 		return <ChatTextAreaStory zooPass={props?.zooPass === true} />

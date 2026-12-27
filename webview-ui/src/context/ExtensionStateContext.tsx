@@ -226,8 +226,14 @@ export const mergeExtensionState = (prevState: ExtensionState, newState: Partial
 			rest.currentTaskItem = prevState.currentTaskItem
 			rest.mcpToolStatus = prevState.mcpToolStatus
 		}
+		rest.taskLoopActive = prevState.taskLoopActive
+		rest.activeToolTs = prevState.activeToolTs
+		rest.currentTaskInstanceId = prevState.currentTaskInstanceId
 		rest.currentTaskId = prevState.currentTaskId
 	} else {
+		rest.taskLoopActive = newState.taskLoopActive
+		rest.activeToolTs = newState.activeToolTs
+		rest.currentTaskInstanceId = newState.currentTaskInstanceId
 		rest.currentTaskId = newState.currentTaskId
 	}
 
