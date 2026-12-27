@@ -12,6 +12,7 @@ import { getErrorCode } from "../../utils/errorCode"
 export class ExecaTerminalProcess extends BaseTerminalProcess {
 	private terminalRef: WeakRef<RooTerminal>
 	private aborted = false
+	private shellStart = 0
 	private subprocess?: ReturnType<typeof execa>
 	private abortPromise?: Promise<ExitCodeDetails>
 	private notifyAbort?: () => void
@@ -42,6 +43,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		try {
 			this.isHot = true
 
+			this.shellStart = Date.now()
 			this.subprocess = execa({
 				shell: BaseTerminal.getExecaShellPath() || getShell(),
 				cwd: this.terminal.getCurrentWorkingDirectory(),
@@ -186,12 +188,14 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		// Windows records the creating PID, so terminate the shell immediately there.
 		try {
 			if (!windows) signalShell("SIGSTOP")
-			const snapshot = getChildProcesses(shellPid)
+			const lookup = () =>
+				windows ? getChildProcesses(shellPid, "win32", this.shellStart) : getChildProcesses(shellPid)
+			const snapshot = lookup()
 			if (windows) signalShell()
 			const children = await snapshot.catch((error: unknown) => {
 				// One transient process-table error must not turn Stop into a shell-only kill.
 				if (!windows && (subprocess.exitCode != null || subprocess.signalCode != null)) throw error
-				return getChildProcesses(shellPid)
+				return lookup()
 			})
 			for (const { pid } of children.reverse()) {
 				if (pid === process.pid || pid === shellPid) continue

@@ -273,7 +273,7 @@ describe("ExecaTerminalProcess", () => {
 				expect(getChildProcesses).not.toHaveBeenCalled()
 				terminalProcess.abort()
 				terminalProcess.abort()
-				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
+				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid, "win32", expect.any(Number))
 				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
 				expect(kill).not.toHaveBeenCalled()
 

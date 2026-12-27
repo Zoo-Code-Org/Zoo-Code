@@ -37,6 +37,26 @@ describe("bounded process snapshots", () => {
 		})
 	})
 
+	it("excludes older creators' children and stale grandchildren when Windows reuses PIDs", async () => {
+		mocks.execFile.mockImplementation((_file, _args, _options, callback) =>
+			callback(
+				null,
+				JSON.stringify([
+					{ ProcessId: 20, ParentProcessId: 10, Started: 110 },
+					{ ProcessId: 30, ParentProcessId: 10, Started: 99 },
+					{ ProcessId: 31, ParentProcessId: 30, Started: 120 },
+					{ ProcessId: 40, ParentProcessId: 20, Started: 105 },
+					{ ProcessId: 50, ParentProcessId: 20, Started: 110 },
+					{ ProcessId: 60, ParentProcessId: 10 },
+				]),
+			),
+		)
+		await expect(getChildProcesses(10, "win32", 100)).resolves.toEqual([
+			{ pid: 20, parentPid: 10 },
+			{ pid: 50, parentPid: 20 },
+		])
+		expect(mocks.execFile.mock.calls[0][1].at(-1)).toContain("CreationDate")
+	})
 	it("uses the PID-only ps format on Unix", async () => {
 		mocks.execFile.mockImplementation((_file, _args, _options, callback) => callback(null, " 1 10\n 10 20\n"))
 		await expect(getChildProcesses(10, "linux")).resolves.toEqual([{ pid: 20, parentPid: 10 }])

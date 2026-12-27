@@ -6,8 +6,13 @@ export interface ProcessTreeEntry {
 	parentPid: number
 }
 
-/** Validate the PID-only snapshot; never retain executable paths or command lines. */
-export function parseProcessSnapshot(output: string, platform: NodeJS.Platform): ProcessTreeEntry[] {
+/** Validate the process identity snapshot; never retain executable paths or command lines. */
+export function parseProcessSnapshot(
+	output: string,
+	platform: NodeJS.Platform,
+	rootPid?: number,
+	shellStart?: number,
+): ProcessTreeEntry[] {
 	let candidates: unknown[]
 	if (platform === "win32") {
 		const value: unknown = JSON.parse(output.trim().replace(/^\uFEFF/, "") || "[]")
@@ -21,18 +26,29 @@ export function parseProcessSnapshot(output: string, platform: NodeJS.Platform):
 				return { ProcessId: Number(child), ParentProcessId: Number(parent) }
 			})
 	}
-	return candidates.flatMap((value): ProcessTreeEntry[] => {
+	const starts = new Map<number, number>()
+	const entries = candidates.flatMap((value): ProcessTreeEntry[] => {
 		if (typeof value !== "object" || value === null) return []
 		const pid = "ProcessId" in value ? value.ProcessId : undefined
 		const parentPid = "ParentProcessId" in value ? value.ParentProcessId : undefined
-		return typeof pid === "number" &&
+		const valid =
+			typeof pid === "number" &&
 			Number.isSafeInteger(pid) &&
 			pid > 0 &&
 			typeof parentPid === "number" &&
 			Number.isSafeInteger(parentPid) &&
 			parentPid >= 0
-			? [{ pid, parentPid }]
-			: []
+		if (!valid) return []
+		if ("Started" in value && typeof value.Started === "number" && Number.isSafeInteger(value.Started))
+			starts.set(pid, value.Started)
+		return [{ pid, parentPid }]
+	})
+	// Windows retains a creator PID even after that PID is reused. Check every link.
+	if (platform !== "win32" || shellStart === undefined) return entries
+	return entries.filter(({ pid, parentPid }) => {
+		const parent = parentPid === rootPid ? shellStart : starts.get(parentPid)
+		const child = starts.get(pid)
+		return parent !== undefined && child !== undefined && child >= parent
 	})
 }
 
@@ -59,7 +75,11 @@ export function descendantsOf(rootPid: number, snapshot: ProcessTreeEntry[]): Pr
 }
 
 /** Two attempts share the five-second cancellation budget. WMIC is absent on affected Windows systems. Handle spawn errors and bound every lookup. */
-export async function getChildProcesses(rootPid: number, platform: NodeJS.Platform = process.platform) {
+export async function getChildProcesses(
+	rootPid: number,
+	platform: NodeJS.Platform = process.platform,
+	shellStart?: number,
+) {
 	if (!Number.isSafeInteger(rootPid) || rootPid <= 0) throw new Error("Invalid process ID")
 	const windows = platform === "win32"
 	const executable = windows
@@ -71,7 +91,7 @@ export async function getChildProcesses(rootPid: number, platform: NodeJS.Platfo
 				"-NoProfile",
 				"-NonInteractive",
 				"-Command",
-				"$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId | Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress",
+				"$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | Select-Object ProcessId,ParentProcessId,@{Name='Started';Expression={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}} | ConvertTo-Json -Compress",
 			]
 		: ["-A", "-o", "ppid=,pid="]
 	const output = await new Promise<string>((resolve, reject) => {
@@ -85,5 +105,5 @@ export async function getChildProcesses(rootPid: number, platform: NodeJS.Platfo
 			},
 		)
 	})
-	return descendantsOf(rootPid, parseProcessSnapshot(output, platform))
+	return descendantsOf(rootPid, parseProcessSnapshot(output, platform, rootPid, shellStart))
 }
