@@ -24,19 +24,25 @@ describe("opencode-go registry", () => {
 		"minimax-m3",
 		"minimax-m2.7",
 		"minimax-m2.5",
+		"claude-haiku-5-5",
 	]
 	const openaiFormatModels = [
 		"glm-5",
 		"glm-5.1",
 		"glm-5.2",
 		"glm-5.3",
+		"glm-5.4",
 		"kimi-k3",
+		"kimi-k3.1-pro",
+		"kimi-k3.1-pro-fast",
 		"kimi-k2.5",
 		"kimi-k2.6",
 		"mimo-v2.5",
 		"mimo-v2.5-pro",
 		"mimo-v2.6-flash",
 		"mimo-v2.6-pro",
+		"minimax-m4",
+		"minimax-m3.1-flash",
 		"deepseek-v4-pro",
 		"deepseek-v4-flash",
 		"deepseek-v4.1-flash",
@@ -59,7 +65,7 @@ describe("opencode-go registry", () => {
 			}
 		})
 
-		it("classifies GLM/Kimi/MiMo/DeepSeek models as OpenAI-compatible", () => {
+		it("classifies GLM/Kimi/MiMo/MiniMax/DeepSeek models as OpenAI-compatible", () => {
 			for (const id of openaiFormatModels) {
 				expect(isOpencodeGoAnthropicFormatModel(id)).toBe(false)
 			}
@@ -155,7 +161,7 @@ describe("opencode-go registry", () => {
 	})
 
 	describe("OPENCODE_GO_ANTHROPIC_FORMAT_MODELS", () => {
-		it("contains exactly the Qwen and MiniMax models", () => {
+		it("contains exactly the Anthropic-format models", () => {
 			expect([...OPENCODE_GO_ANTHROPIC_FORMAT_MODELS].sort()).toEqual([...anthropicFormatModels].sort())
 		})
 
@@ -457,6 +463,102 @@ describe("opencode-go registry", () => {
 					outputPrice: 0.47,
 					cacheReadsPrice: 0.016,
 					cacheWritesPrice: 0.2,
+				},
+			},
+			{
+				id: "kimi-k3.1-pro",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_048_576,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsMaxTokens: true,
+					supportsReasoningEffort: ["low", "high", "max"],
+					reasoningEffort: "max",
+					preserveReasoning: true,
+					defaultTemperature: 1.0,
+					inputPrice: 2.0,
+					outputPrice: 10.0,
+					cacheReadsPrice: 0.2,
+				},
+			},
+			{
+				id: "kimi-k3.1-pro-fast",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_048_576,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsMaxTokens: true,
+					supportsReasoningEffort: ["low", "high", "max"],
+					reasoningEffort: "max",
+					preserveReasoning: true,
+					defaultTemperature: 1.0,
+					inputPrice: 4.0,
+					outputPrice: 20.0,
+					cacheReadsPrice: 0.4,
+				},
+			},
+			{
+				id: "glm-5.4",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsMaxTokens: true,
+					supportsReasoningEffort: ["low", "high", "max"],
+					reasoningEffort: "max",
+					preserveReasoning: true,
+					supportsTemperature: true,
+					inputPrice: 1.4,
+					outputPrice: 4.4,
+					cacheReadsPrice: 0.26,
+				},
+			},
+			{
+				id: "minimax-m4",
+				expected: {
+					maxTokens: 16_384,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+					reasoningEffort: "max",
+					preserveReasoning: true,
+					supportsTemperature: false,
+					inputPrice: 0.8,
+					outputPrice: 3.1,
+					cacheReadsPrice: 0.05,
+				},
+			},
+			{
+				id: "minimax-m3.1-flash",
+				expected: {
+					maxTokens: 16_384,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsPromptCache: true,
+					preserveReasoning: true,
+					supportsTemperature: true,
+					inputPrice: 0.15,
+					outputPrice: 0.6,
+					cacheReadsPrice: 0.015,
+				},
+			},
+			{
+				id: "claude-haiku-5-5",
+				expected: {
+					maxTokens: 128_000,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsPromptCache: true,
+					cacheWritesPrice: 0.125,
+					cacheReadsPrice: 0.01,
+					supportsReasoningBinary: true,
+					supportsTemperature: false,
+					inputPrice: 0.1,
+					outputPrice: 0.5,
 				},
 			},
 			{
