@@ -695,7 +695,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-1",
 				rootTaskId: "root-1",
 			}),
-			{ beforeReplace: expect.any(Function) },
+			{ beforeReplace: expect.any(Function), skipPreparation: false },
 		)
 	})
 
@@ -778,7 +778,7 @@ describe("ClineProvider flicker-free cancel", () => {
 					parentTask: expect.objectContaining({ taskId: "parent-1" }),
 					rootTask: expect.objectContaining({ taskId: "root-1" }),
 				}),
-				{ beforeReplace: expect.any(Function) },
+				{ beforeReplace: expect.any(Function), skipPreparation: false },
 			)
 			expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(false)
 		},
@@ -859,7 +859,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-race",
 				rootTaskId: "root-race",
 			}),
-			{ beforeReplace: expect.any(Function) },
+			{ beforeReplace: expect.any(Function), skipPreparation: false },
 		)
 		expect(updateTaskHistorySpy).not.toHaveBeenCalled()
 	})
@@ -936,7 +936,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTask: undefined,
 				rootTask: undefined,
 			}),
-			{ beforeReplace: expect.any(Function) },
+			{ beforeReplace: expect.any(Function), skipPreparation: false },
 		)
 		expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(true)
 	})
@@ -1171,7 +1171,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-1",
 				rootTaskId: "root-1",
 			}),
-			{ beforeReplace: expect.any(Function) },
+			{ beforeReplace: expect.any(Function), skipPreparation: false },
 		)
 	})
 
