@@ -96,9 +96,13 @@ export class MessageManager {
 	/** Resolve before applying the workspace checkpoint or deleting either history. */
 	resolveApiCutoffIndex(messageId: string, cutoffTs: number): number | undefined {
 		const history = this.task.apiConversationHistory
-		const exact = history.findIndex(
-			(message) => message.messageId === messageId && !message.isSummary && !message.isTruncationMarker,
-		)
+		// Each history independently assigns timestamp ordinals to legacy rows.
+		// Only a shared, non-generated identity is an authoritative cross-store link.
+		const exact = messageId.startsWith("legacy:")
+			? -1
+			: history.findIndex(
+					(message) => message.messageId === messageId && !message.isSummary && !message.isTruncationMarker,
+				)
 		if (exact !== -1) return exact
 
 		const ui = this.task.clineMessages
@@ -374,7 +378,8 @@ export class MessageManager {
 			apiHistory.length !== originalHistory.length || apiHistory.some((msg, i) => msg !== originalHistory[i])
 
 		if (historyChanged) {
-			await this.task.overwriteApiConversationHistory(apiHistory)
+			if ((await this.task.overwriteApiConversationHistory(apiHistory)) === false)
+				throw new Error("Failed to save rewound API history")
 		}
 	}
 

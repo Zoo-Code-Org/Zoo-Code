@@ -1584,11 +1584,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// so rewind/edit behavior can still reference original message boundaries.
 
 	/** Replaces the entire API conversation history and persists the new state. */
-	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true) {
+	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true): Promise<boolean | undefined> {
 		this.hydrateApiConversationHistory(newHistory)
-		if (persist) {
-			await this.saveApiConversationHistory(false)
-		}
+		return persist ? this.saveApiConversationHistory(false) : undefined
 	}
 
 	/**

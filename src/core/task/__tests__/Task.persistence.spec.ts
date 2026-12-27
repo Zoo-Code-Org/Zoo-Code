@@ -1009,6 +1009,19 @@ describe("Task persistence", () => {
 			expect(mockSaveApiMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: true }))
 		})
 
+		it("surfaces a failed authoritative replacement without reporting an in-memory edit as saved", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test",
+				startTask: false,
+			})
+			mockSaveApiMessages.mockRejectedValueOnce(new Error("full disk"))
+			await expect(task.overwriteApiConversationHistory([])).resolves.toBe(false)
+			expect(mockSaveApiMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: false, messages: [] }))
+			await expect(task.overwriteApiConversationHistory([], false)).resolves.toBeUndefined()
+			expect(mockSaveApiMessages).toHaveBeenCalledOnce()
+		})
 		it("uses authoritative replacement for explicit API history overwrites", async () => {
 			const task = new Task({
 				provider: mockProvider,

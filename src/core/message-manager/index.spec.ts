@@ -58,6 +58,33 @@ describe("MessageManager", () => {
 				expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([earlierApi])
 			},
 		)
+		it("does not use a coincidentally equal legacy ID on an unrelated API turn", async () => {
+			const id = "legacy:300:1"
+			const first = {
+				ts: 300,
+				type: "say",
+				say: "user_feedback",
+				text: "earlier prompt",
+				messageId: "legacy:300:0",
+			}
+			mockTask.clineMessages = [first, { ...first, text: "selected prompt", messageId: id }]
+			const previous = { role: "user", ts: 300, content: "earlier prompt" }
+			const answer = { role: "assistant", ts: 300, content: "unrelated answer", messageId: id }
+			mockTask.apiConversationHistory = [previous, answer, { role: "user", ts: 301, content: "selected prompt" }]
+			await manager.rewindToIndex(1, { apiCutoffMessageId: id, skipCleanup: true })
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([previous, answer])
+		})
+		it("propagates API history write failure instead of reporting a completed rewind", async () => {
+			mockTask.clineMessages = [
+				{ ts: 300, type: "say", say: "user_feedback", messageId: "selected", text: "remove" },
+			]
+			mockTask.apiConversationHistory = [{ ts: 300, role: "user", messageId: "selected", content: "remove" }]
+			mockTask.overwriteApiConversationHistory.mockResolvedValueOnce(false)
+			await expect(
+				manager.rewindToIndex(0, { apiCutoffMessageId: "selected", skipCleanup: true }),
+			).rejects.toThrow("Failed to save rewound API history")
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([])
+		})
 		it("keeps earlier turns when a legacy prompt was written to API history later", async () => {
 			const earlierUi = {
 				ts: 300,

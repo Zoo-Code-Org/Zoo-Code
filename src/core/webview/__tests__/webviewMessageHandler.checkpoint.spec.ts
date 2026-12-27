@@ -325,6 +325,7 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 			})
 			taskDouble.overwriteApiConversationHistory.mockImplementationOnce(async (messages) => {
 				task.apiConversationHistory = messages
+				return true
 			})
 			const restoreFiles = vi.fn().mockResolvedValue(undefined)
 			if (!TelemetryService.hasInstance()) TelemetryService.createInstance([])
