@@ -82,6 +82,8 @@ export interface ExtensionMessage {
 		| typeof VsCodeLmModelsMessageType.githubCopilotSignInResult
 		| "settingsSaveResult"
 		| "queueMessageResult"
+		| "askResponseResult"
+		| "cancelTaskResult"
 		| "vsCodeLmApiAvailable"
 		| "updatePrompt"
 		| "systemPrompt"
@@ -164,6 +166,9 @@ export interface ExtensionMessage {
 		| "switchTab"
 		| "toggleAutoApprove"
 	invoke?: "newChat" | "sendMessage" | "primaryButtonClick" | "secondaryButtonClick" | "setChatBoxMessage"
+	/** The run that received the request. A send without a run can only start a new task. */
+	taskId?: string
+	taskInstanceId?: string
 	/** With `invoke: "setChatBoxMessage"`: origin of each part of `text`. Absent means all generated. */
 	segments?: MentionSegment[]
 	/**

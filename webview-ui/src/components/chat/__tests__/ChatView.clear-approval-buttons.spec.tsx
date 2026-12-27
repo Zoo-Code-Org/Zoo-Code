@@ -16,6 +16,7 @@ interface ClineMessage {
 	text?: string
 	partial?: boolean
 	isAnswered?: boolean
+	isProtected?: boolean
 	autoApprovalDecision?: "deny"
 	checkpoint?: Record<string, unknown>
 }
@@ -414,11 +415,63 @@ describe("ChatView approval button behavior", () => {
 		invoke: "sendMessage" | "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick" | "newChat",
 		text?: string,
 		images?: string[],
+		run?: typeof target,
 	) {
 		act(() => {
-			window.dispatchEvent(new MessageEvent("message", { data: { type: "invoke", invoke, text, images } }))
+			window.dispatchEvent(
+				new MessageEvent("message", { data: { type: "invoke", invoke, text, images, ...run } }),
+			)
 		})
 	}
+
+	it.each([undefined, { ...target, taskId: "other" }, { ...target, taskInstanceId: "previous" }])(
+		"ignores API sends that do not target the displayed run: %o",
+		async (run) => {
+			renderChatView()
+			await act(async () => hydrateState(commandAsk(), true))
+			await screen.findByText(RUN_BUTTON_LABEL)
+			vi.mocked(vscode.postMessage).mockClear()
+			invoke("sendMessage", "answer", [], run)
+			expect(vscode.postMessage).not.toHaveBeenCalled()
+			expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
+		},
+	)
+
+	it("does not turn a late API reply into a new task", () => {
+		renderChatView()
+		invoke("sendMessage", "answer", [], target)
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "newTask" }))
+	})
+
+	it("starts a task for an unscoped API send when no run is displayed", () => {
+		renderChatView()
+		invoke("sendMessage", "new request")
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "newTask", text: "new request" }),
+		)
+	})
+
+	it.each([true, false])("routes API feedback for a confirmed command with isProtected=%s", async (isProtected) => {
+		renderChatView()
+		const messages = commandAsk()
+		messages[1]!.isProtected = isProtected
+		await act(async () => hydrateState(messages, true))
+		await screen.findByText(RUN_BUTTON_LABEL)
+		const composer = screen.getByRole("textbox")
+		fireEvent.input(composer, { target: { value: "my draft" } })
+		vi.mocked(vscode.postMessage).mockClear()
+		invoke("sendMessage", "answer", [], target)
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			...target,
+			...(isProtected ? { type: "queueMessage" } : { type: "askResponse", askResponse: "messageResponse" }),
+			text: "answer",
+			images: [],
+			segments: [{ text: "answer", source: "generated" }],
+		})
+		expect(vscode.postMessage).toHaveBeenCalledTimes(1)
+		expect(composer).toHaveValue("my draft")
+		if (isProtected) expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
+	})
 
 	it.each([false, true])(
 		"sends inserted images in order with an existing selection: %s",
@@ -486,6 +539,29 @@ describe("ChatView approval button behavior", () => {
 		expect(screen.getByLabelText("chat:stop.title")).toBeDisabled()
 		await act(async () => hydrateState(messages, true))
 		await waitFor(() => expect(screen.getByLabelText("chat:stop.title")).toBeEnabled())
+	})
+
+	it("keeps Stop available until the host accepts cancellation of this pending run", async () => {
+		renderChatView()
+		invoke("setChatBoxMessage", "first")
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+		await act(async () => hydrateState([{ type: "say", say: "task", ts: 1, text: "first" }], false))
+		await screen.findByText(/first/)
+		const reply = (success: boolean, taskInstanceId = target.taskInstanceId) =>
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: { type: "cancelTaskResult", ...target, taskInstanceId, success },
+					}),
+				)
+			})
+		fireEvent.click(screen.getByLabelText("chat:stop.title"))
+		reply(false)
+		reply(true, "previous")
+		expect(screen.getByLabelText("chat:stop.title")).toBeEnabled()
+		fireEvent.click(screen.getByLabelText("chat:stop.title"))
+		reply(true)
+		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
 	})
 
 	it.each(["Stop", "external clear"])(
@@ -653,6 +729,73 @@ describe("ChatView approval button behavior", () => {
 	})
 
 	describe("approval feedback segments", () => {
+		it.each([RUN_BUTTON_LABEL, DENY_BUTTON_LABEL, "Enter"])(
+			"preserves rejected %s feedback and clears only an accepted retry",
+			async (action) => {
+				renderChatView()
+				await act(async () => hydrateState(commandAsk(), true))
+				await screen.findByText(RUN_BUTTON_LABEL)
+				const input = screen.getByRole("textbox")
+				const images = ["data:image/png;base64,YQ=="]
+				invoke("setChatBoxMessage", "", images)
+				fireEvent.input(input, { target: { value: "feedback" } })
+				const send = () => {
+					vi.mocked(vscode.postMessage).mockClear()
+					if (action === "Enter") fireEvent.keyDown(input, { key: "Enter" })
+					else fireEvent.click(screen.getByText(action))
+					const response = vi
+						.mocked(vscode.postMessage)
+						.mock.calls.find(([m]) => m.type === "askResponse")?.[0]
+					expect(response).toMatchObject({ requestId: expect.any(String), text: "feedback", images })
+					return response?.requestId
+				}
+				const reply = (requestId: string | undefined, success: boolean) =>
+					act(() => {
+						window.dispatchEvent(
+							new MessageEvent("message", { data: { type: "askResponseResult", requestId, success } }),
+						)
+					})
+				const first = send()
+				expect(input).toHaveValue("feedback")
+				reply(first, false)
+				expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
+				const retry = send()
+				reply(first, true)
+				expect(input).toHaveValue("feedback")
+				reply(retry, true)
+				expect(input).toHaveValue("")
+			},
+		)
+
+		it.each([true, false])(
+			"keeps edits after a run change when the old approval returns success=%s",
+			async (success) => {
+				renderChatView()
+				await act(async () => hydrateState(commandAsk(), true))
+				const run = await screen.findByText(RUN_BUTTON_LABEL)
+				const input = screen.getByRole("textbox")
+				fireEvent.input(input, { target: { value: "feedback" } })
+				fireEvent.click(run)
+				const requestId = vi
+					.mocked(vscode.postMessage)
+					.mock.calls.find(([m]) => m.type === "askResponse")?.[0].requestId
+				expect(requestId).toBeTruthy()
+				await act(async () =>
+					hydrateState([{ type: "say", say: "task", ts: 3, text: "restarted" }], true, "a", "instance-b"),
+				)
+				await screen.findByText(/restarted/)
+				expect(input).toHaveValue("feedback")
+				fireEvent.input(input, { target: { value: "updated" } })
+				act(() => {
+					window.dispatchEvent(
+						new MessageEvent("message", { data: { type: "askResponseResult", requestId, success } }),
+					)
+				})
+				expect(input).toHaveValue("updated")
+				expect(screen.queryByText(RUN_BUTTON_LABEL)).toBeNull()
+			},
+		)
+
 		const typed = async (input: HTMLElement) => {
 			fireEvent.input(input, { target: { value: "use @/ok" } })
 		}

@@ -29,6 +29,7 @@ import type {
 	SuggestionItem,
 	MentionSegment,
 	ClineAskResponse,
+	WebviewMessage,
 } from "@roo-code/types"
 import { getCompletionCheckpoint, getSuggestionMode, hasUsableAnswer, isRetiredProvider } from "@roo-code/types"
 
@@ -216,7 +217,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const [secondaryButtonKey, setSecondaryButtonKey] = useState<string | undefined>(undefined)
 	const primaryButtonText = primaryButtonKey ? t(primaryButtonKey) : undefined
 	const secondaryButtonText = secondaryButtonKey ? t(secondaryButtonKey) : undefined
-	const [_didClickCancel, setDidClickCancel] = useState(false)
 	const virtuosoRef = useRef<VirtuosoHandle>(null)
 	const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({})
 	const prevExpandedRowsRef = useRef<Record<number, boolean>>()
@@ -347,7 +347,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		clearApprovalButtons(false)
 	}, [currentTaskId, currentTaskInstanceId, clearApprovalButtons])
 
-	useDeepCompareEffect(() => {
+	// A failed submission may restore the controls only while the same prompt is displayed.
+	const pendingAskId = useRef<string>()
+	const syncChatControls = useEventCallback(() => {
+		pendingAskId.current = undefined
 		// if last message is an ask, show user ask UI
 		// if user finished a task, then start a new task with a new conversation history since in this moment that the extension is waiting for user response, the user could close the extension and the conversation history would be lost.
 		// basically as long as a task is active, the conversation history will be persisted
@@ -501,7 +504,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								setPrimaryButtonKey("chat:resumeTask.title")
 								setSecondaryButtonKey("chat:terminate.title")
 							}
-							setDidClickCancel(false) // special case where we reset the cancel button state
 							break
 						case "resume_completed_task":
 							setSendingDisabled(false)
@@ -509,7 +511,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							setEnableButtons(true)
 							setPrimaryButtonKey("chat:startNewTask.title")
 							setSecondaryButtonKey(undefined)
-							setDidClickCancel(false)
 							break
 					}
 					break
@@ -559,7 +560,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 			}
 		}
-	}, [currentTaskId, currentTaskInstanceId, lastMessage, secondLastMessage])
+	})
+	useDeepCompareEffect(syncChatControls, [currentTaskId, currentTaskInstanceId, lastMessage, secondLastMessage])
 
 	// Update button text when messages change (e.g., completion_result is added) for subtasks in resume_task state
 	useEffect(() => {
@@ -704,26 +706,30 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	}, [])
 
 	// Only the latest submission of the unchanged composer may clear it.
-	const pendingQueue = useRef<string>()
+	const pendingDraft = useRef<string>()
 	useLayoutEffect(() => {
-		pendingQueue.current = undefined
+		pendingDraft.current = undefined
 	}, [inputValue, selectedImages])
 
 	const clearDraft = useCallback(() => {
-		pendingQueue.current = undefined
+		pendingDraft.current = undefined
 		segmentsRef.current = null
 		inputValueRef.current = ""
 		setInputValue("")
 		setSelectedImages([])
 	}, [])
 
-	const handleQueueResult = useCallback(
+	const handleDraftResult = useCallback(
 		(message: ExtensionMessage) => {
-			if (!message.requestId || message.requestId !== pendingQueue.current) return
-			pendingQueue.current = undefined
+			if (message.requestId && message.requestId === pendingAskId.current) {
+				pendingAskId.current = undefined
+				if (!message.success) syncChatControls()
+			}
+			if (!message.requestId || message.requestId !== pendingDraft.current) return
+			pendingDraft.current = undefined
 			if (message.success) clearDraft()
 		},
-		[clearDraft],
+		[clearDraft, syncChatControls],
 	)
 
 	const handleChatReset = useCallback(
@@ -736,7 +742,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			// Reset user response flag for new message
 			userRespondedRef.current = false
 
-			if (!preserveDraft && !pendingQueue.current) clearDraft()
+			if (!preserveDraft && !pendingDraft.current) clearDraft()
 			setSendingDisabled(disableSending)
 			setClineAsk(undefined)
 			setEnableButtons(false)
@@ -752,14 +758,25 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[currentTaskId, currentTaskInstanceId],
 	)
 
+	const postDraft = useCallback((message: WebviewMessage) => {
+		if (pendingDraft.current) return
+		const requestId = crypto.randomUUID()
+		vscode.postMessage({ ...message, requestId })
+		pendingDraft.current = requestId
+		if (message.type === "askResponse") pendingAskId.current = requestId
+	}, [])
+
 	const postAskResponse = useCallback(
 		(
 			askResponse: ClineAskResponse,
 			feedback?: { text: string; images?: string[]; segments?: MentionSegment[] },
+			ownsDraft = false,
 		) => {
-			vscode.postMessage({ type: "askResponse", ...taskTarget, askResponse, ...feedback })
+			const message: WebviewMessage = { type: "askResponse", ...taskTarget, askResponse, ...feedback }
+			if (ownsDraft) postDraft(message)
+			else vscode.postMessage(message)
 		},
-		[taskTarget],
+		[taskTarget, postDraft],
 	)
 
 	const queueDraft = useCallback(
@@ -778,12 +795,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				return
 			}
 
-			if (pendingQueue.current) return
-			const requestId = crypto.randomUUID()
-			vscode.postMessage({ ...draft, requestId })
-			pendingQueue.current = requestId
+			postDraft(draft)
 		},
-		[taskTarget, segmentsFor],
+		[taskTarget, segmentsFor, postDraft],
 	)
 
 	/**
@@ -793,7 +807,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	 */
 	const handleSendMessage = useEventCallback(
 		(text: string, images: string[], segmentsOverride?: MentionSegment[]) => {
-			if (pendingQueue.current && !segmentsOverride) return
+			if (pendingDraft.current && !segmentsOverride) return
 			text = text.trim()
 			const override = segmentsOverride && trimSegments(segmentsOverride)
 
@@ -831,7 +845,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				// Mark that user has responded - this prevents any pending auto-approvals.
 				userRespondedRef.current = true
 
-				if (messagesRef.current.length === 0) {
+				if (messages.length === 0) {
 					setSubmissionPending(true)
 					vscode.postMessage({
 						type: "newTask",
@@ -856,16 +870,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						case "resume_task":
 						case "resume_completed_task":
 						case "mistake_limit_reached":
-							postAskResponse("messageResponse", { text, images, segments })
+							postAskResponse("messageResponse", { text, images, segments }, !override)
 							break
 						// There is no other case that a textfield should be enabled.
 					}
 				} else {
 					// This is a new message in an ongoing task.
-					postAskResponse("messageResponse", { text, images, segments })
+					postAskResponse("messageResponse", { text, images, segments }, !override)
 				}
 
-				handleChatReset()
+				handleChatReset(true, Boolean(override))
 			}
 		},
 	)
@@ -925,9 +939,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// Handle stop button click from textarea
 	const handleStopTask = useCallback(() => {
 		vscode.postMessage({ type: "cancelTask", taskId: currentTaskId, taskInstanceId: currentTaskInstanceId })
-		setSubmissionPending(false)
-		setDidClickCancel(true)
-	}, [currentTaskId, currentTaskInstanceId, setDidClickCancel])
+	}, [currentTaskId, currentTaskInstanceId])
 
 	// Handle enqueue button click from textarea
 	const handleEnqueueCurrentMessage = useCallback(() => {
@@ -939,13 +951,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const respondToApproval = (response: "yesButtonClicked" | "noButtonClicked", text?: string, images?: string[]) => {
 		const trimmed = text?.trim() ?? ""
-		// The outstanding queue request owns the unchanged draft until the host replies.
-		if (pendingQueue.current || (!trimmed && !images?.length)) {
+		// Do not send an outstanding draft a second time with an approval.
+		if (pendingDraft.current || (!trimmed && !images?.length)) {
 			postAskResponse(response)
 			return
 		}
-		postAskResponse(response, { text: trimmed, images: images ?? [], segments: segmentsFor(trimmed) })
-		clearDraft()
+		postAskResponse(response, { text: trimmed, images: images ?? [], segments: segmentsFor(trimmed) }, true)
 	}
 
 	// This logic depends on the useEffect[messages] above to set clineAsk,
@@ -1025,6 +1036,37 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const shouldDisableImages = !model?.supportsImages || selectedImages.length >= MAX_IMAGES_PER_MESSAGE
 
+	// Check the target against the same committed render that will route the send.
+	const handleApiSend = useEventCallback((message: ExtensionMessage) => {
+		const text = message.text ?? ""
+		const images = message.images ?? []
+		if (message.taskId !== undefined || message.taskInstanceId !== undefined) {
+			if (
+				!taskTarget ||
+				message.taskId !== currentTaskId ||
+				message.taskInstanceId !== currentTaskInstanceId ||
+				!messages.length
+			) {
+				return
+			}
+		} else if (submissionPending && !taskTarget) {
+			// A send before registration has no safe queue target yet.
+			handleSetChatBoxMessage(text, images, message.segments)
+			return
+		} else if (currentTaskId || messages.length) {
+			return
+		}
+
+		const segments = normalizeSegments(text, message.segments)
+		// API feedback cannot substitute for an explicit decision on a protected command.
+		const lastAsk = messages.findLast((msg) => msg.type === "ask")
+		if (lastAsk?.ask === "command" && lastAsk.isProtected && !lastAsk.isAnswered) {
+			queueDraft(text.trim(), images, trimSegments(segments))
+			return
+		}
+		handleSendMessage(text, images, segments)
+	})
+
 	const handleMessage = useCallback(
 		(e: MessageEvent) => {
 			const message: ExtensionMessage = e.data
@@ -1051,8 +1093,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						)
 					}
 					break
+				case "cancelTaskResult":
+					if (
+						message.success &&
+						message.taskId === currentTaskId &&
+						message.taskInstanceId === currentTaskInstanceId
+					) {
+						setSubmissionPending(false)
+					}
+					break
+				case "askResponseResult":
 				case "queueMessageResult":
-					handleQueueResult(message)
+					handleDraftResult(message)
 					break
 				case "invoke":
 					switch (message.invoke!) {
@@ -1063,16 +1115,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							handleChatReset(messagesRef.current.length > 0, message.success !== undefined)
 							break
 						case "sendMessage":
-							// A send before registration has no safe queue target yet.
-							if (submissionPending && (!currentTaskId || !currentTaskInstanceId)) {
-								handleSetChatBoxMessage(message.text ?? "", message.images ?? [], message.segments)
-								break
-							}
-							handleSendMessage(
-								message.text ?? "",
-								message.images ?? [],
-								normalizeSegments(message.text ?? "", message.segments),
-							)
+							handleApiSend(message)
 							break
 						case "setChatBoxMessage":
 							handleSetChatBoxMessage(message.text ?? "", message.images ?? [], message.segments)
@@ -1117,13 +1160,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			finishManualCondenseWait,
 			currentTaskId,
 			currentTaskInstanceId,
-			submissionPending,
 			isHidden,
 			sendingDisabled,
 			enableButtons,
 			handleChatReset,
-			handleQueueResult,
-			handleSendMessage,
+			handleDraftResult,
+			handleApiSend,
 			handleSetChatBoxMessage,
 			handlePrimaryButtonClick,
 			handleSecondaryButtonClick,

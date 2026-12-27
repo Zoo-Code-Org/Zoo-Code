@@ -11,6 +11,7 @@
 		"requesty_deep_link_detail": "Ini akan mengganti penyedia aktif. Permintaan berikutnya dapat mengirim konten percakapan dan ruang kerja Anda ke:\n{{url}}\n\nLanjutkan hanya jika Anda meminta kredensial ini dan mempercayai tujuan ini."
 	},
 	"errors": {
+		"stale_cancel": "Tugas berubah sebelum dapat dihentikan. Periksa tugas saat ini sebelum memilih Stop lagi.",
 		"invalid_data_uri": "Format data URI tidak valid",
 		"error_copying_image": "Error menyalin gambar: {{errorMessage}}",
 		"error_opening_image": "Error membuka gambar: {{error}}",

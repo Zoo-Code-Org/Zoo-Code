@@ -177,12 +177,21 @@ describe("webviewMessageHandler - cancelTask", () => {
 		[undefined, undefined, 0],
 	] as const)("checks the displayed task %s and instance %s", async (taskId, taskInstanceId, calls) => {
 		vi.mocked(mockClineProvider.cancelTask).mockClear()
+		vi.mocked(vscode.window.showWarningMessage).mockClear()
 		vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValueOnce({
 			taskId: "a",
 			instanceId: "current",
 		})
 		await webviewMessageHandler(mockClineProvider, { type: "cancelTask", taskId, taskInstanceId })
 		expect(mockClineProvider.cancelTask).toHaveBeenCalledTimes(calls)
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenLastCalledWith({
+			type: "cancelTaskResult",
+			taskId,
+			taskInstanceId,
+			success: calls === 1,
+		})
+		if (calls) expect(vscode.window.showWarningMessage).not.toHaveBeenCalled()
+		else expect(vscode.window.showWarningMessage).toHaveBeenCalledWith("common:errors.stale_cancel")
 	})
 })
 

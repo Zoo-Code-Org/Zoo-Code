@@ -1412,8 +1412,17 @@ describe("ClineProvider", () => {
 			vi.useRealTimers()
 		})
 
+		test("forgets the displayed run when the same view resolves again", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			provider.webviewTask = { taskId: "task", taskInstanceId: "run" }
+			await provider.resolveWebviewView(mockWebviewView)
+			expect(provider.webviewTask).toBeUndefined()
+		})
+
 		test("does not reload the webview while heartbeats are fresh", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
+			const target = { taskId: "task", taskInstanceId: "run" }
+			provider.webviewTask = target
 			const htmlAfterResolve = mockWebviewView.webview.html
 
 			await vi.advanceTimersByTimeAsync(110_000)
@@ -1421,15 +1430,18 @@ describe("ClineProvider", () => {
 			await vi.advanceTimersByTimeAsync(60_000)
 
 			expect(mockWebviewView.webview.html).toBe(htmlAfterResolve)
+			expect(provider.webviewTask).toEqual(target)
 		})
 
 		test("reloads the webview with fresh HTML when the heartbeat is stale and the view is visible", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
+			provider.webviewTask = { taskId: "task", taskInstanceId: "run" }
 			const htmlAfterResolve = mockWebviewView.webview.html
 
 			await vi.advanceTimersByTimeAsync(120_000)
 
 			// Reassigning webview.html with a fresh nonce is what forces the reload.
+			expect(provider.webviewTask).toBeUndefined()
 			expect(mockWebviewView.webview.html).not.toBe(htmlAfterResolve)
 			expect(mockWebviewView.webview.html).toContain("<title>Zoo Code</title>")
 		})
@@ -2471,7 +2483,9 @@ describe("ClineProvider", () => {
 			// The provider outlives a disposed sidebar view; VS Code re-resolves
 			// a fresh view later. Disposal must stop the watchdog and drop the
 			// stale view reference so no recovery reload targets the dead view.
+			provider.webviewTask = { taskId: "task", taskInstanceId: "run" }
 			disposeCallback()
+			expect(provider.webviewTask).toBeUndefined()
 			expect(provider["webviewWatchdogInterval"]).toBeNull()
 			expect(provider["view"]).toBeUndefined()
 			expect(provider["webviewDisposables"]).toHaveLength(0)

@@ -165,7 +165,7 @@ describe("API - SendMessage Command", () => {
 			await api.sendMessage("answer")
 			expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
 			expect(mockPostMessageToWebview).toHaveBeenCalledWith(
-				expect.objectContaining({ invoke: "sendMessage", text: "answer" }),
+				expect.objectContaining({ invoke: "sendMessage", text: "answer", ...mockProvider.webviewTask }),
 			)
 		})
 

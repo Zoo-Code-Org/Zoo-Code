@@ -111,7 +111,7 @@ import {
 } from "../../api/providers/github-copilot"
 import { openMention } from "../mentions"
 import { generatedSegments, normalizeSegments } from "../../shared/mentionSegments"
-import { getIncomingTask, queueIncomingMessage, resolveIncomingImages } from "./incomingMessage"
+import { deliverIncomingMessage, getIncomingTask, resolveIncomingImages } from "./incomingMessage"
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
 import { getWorkspacePath } from "../../utils/path"
 import { isPathOutsideWorkspace, decodeUntrustedPathToStable, isRealPathOutsideWorkspace } from "../../utils/pathUtils"
@@ -744,13 +744,25 @@ export const webviewMessageHandler = async (
 			await provider.updateCustomInstructions(message.text)
 			break
 
-		case "askResponse": {
-			const task = getIncomingTask(provider, message)
-			if (!task || !message.askResponse) break
-			const segments = segmentsOf(message)
-			const resolved = await resolveIncomingImages(provider, { ...message, segments })
-			if (getIncomingTask(provider, message) !== task) break
-			task.handleWebviewAskResponse(message.askResponse, resolved.text, resolved.images, segments)
+		case "askResponse":
+		case "queueMessage": {
+			let success = false
+			try {
+				success = await deliverIncomingMessage(provider, {
+					...message,
+					type: message.type,
+					segments: segmentsOf(message),
+				})
+			} catch (error) {
+				provider.log(`[${message.type}] Failed to deliver message: ${error}`)
+			}
+			if (message.requestId) {
+				await provider.postMessageToWebview({
+					type: message.type === "askResponse" ? "askResponseResult" : "queueMessageResult",
+					requestId: message.requestId,
+					success,
+				})
+			}
 			break
 		}
 
@@ -2267,9 +2279,14 @@ export const webviewMessageHandler = async (
 		}
 		case "cancelTask": {
 			const task = provider.getCurrentTask()
-			if (task && message.taskId === task.taskId && message.taskInstanceId === task.instanceId) {
+			const { taskId, taskInstanceId } = message
+			const success = !!task && taskId === task.taskId && taskInstanceId === task.instanceId
+			if (success) {
 				await provider.cancelTask()
+			} else {
+				void vscode.window.showWarningMessage(t("common:errors.stale_cancel"))
 			}
+			await provider.postMessageToWebview({ type: "cancelTaskResult", taskId, taskInstanceId, success })
 			break
 		}
 		case "cancelAutoApproval":
@@ -4283,22 +4300,6 @@ export const webviewMessageHandler = async (
 		 * Chat Message Queue
 		 */
 
-		case "queueMessage": {
-			let success = false
-			try {
-				success = await queueIncomingMessage(provider, { ...message, segments: segmentsOf(message) })
-			} catch (error) {
-				provider.log(`[queueMessage] Failed to queue message: ${error}`)
-			}
-			if (message.requestId) {
-				await provider.postMessageToWebview({
-					type: "queueMessageResult",
-					requestId: message.requestId,
-					success,
-				})
-			}
-			break
-		}
 		case "removeQueuedMessage": {
 			provider.getCurrentTask()?.messageQueueService.removeMessage(message.text ?? "")
 			break

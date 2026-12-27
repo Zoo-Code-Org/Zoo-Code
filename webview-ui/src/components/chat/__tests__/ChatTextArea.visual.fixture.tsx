@@ -5,12 +5,8 @@ import { defaultModeSlug, type Mode } from "@roo/modes"
 import { AppProviders } from "../../../../playwright/AppProviders"
 import { ChatTextArea } from "../ChatTextArea"
 
-export function ChatTextAreaStory({
-	children,
-	zooPass,
-	canCancelTask = false,
-}: React.PropsWithChildren<{ zooPass?: boolean; canCancelTask?: boolean }>) {
-	const [inputValue, setInputValue] = useState(canCancelTask ? "" : "Audit contrast across the Zoo Code webview")
+export function ChatTextAreaStory({ children, zooPass }: React.PropsWithChildren<{ zooPass?: boolean }>) {
+	const [inputValue, setInputValue] = useState("Audit contrast across the Zoo Code webview")
 	const [selectedImages, setSelectedImages] = useState<string[]>([])
 	const [mode, setMode] = useState<Mode>(defaultModeSlug)
 
@@ -29,7 +25,6 @@ export function ChatTextAreaStory({
 				className="w-[488px] max-w-full rounded-lg border border-vscode-panel-border bg-vscode-editor-background p-3">
 				{children}
 				<ChatTextArea
-					canCancelTask={canCancelTask}
 					inputValue={inputValue}
 					setInputValue={setInputValue}
 					sendingDisabled={false}

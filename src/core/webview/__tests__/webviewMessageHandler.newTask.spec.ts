@@ -146,6 +146,33 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	})
 
 	const target = { taskId: "task-1", taskInstanceId: "run-1" }
+	const approval = {
+		type: "askResponse",
+		askResponse: "yesButtonClicked",
+		requestId: "approval",
+		text,
+		segments,
+	} as const
+
+	const expectApprovalResult = (success: boolean) =>
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "askResponseResult",
+			requestId: approval.requestId,
+			success,
+		})
+
+	it("confirms delivery of approval feedback to the displayed run", async () => {
+		await webviewMessageHandler(providerAsClineProvider, { ...approval, ...target })
+		expect(currentTask.handleWebviewAskResponse).toHaveBeenCalledWith("yesButtonClicked", text, [], segments)
+		expectApprovalResult(true)
+	})
+
+	it("declines an incomplete approval without queuing it", async () => {
+		await webviewMessageHandler(providerAsClineProvider, { ...approval, ...target, askResponse: undefined })
+		expectApprovalResult(false)
+		expect(resolveImageMentions).not.toHaveBeenCalled()
+		expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+	})
 
 	it("tracks the run displayed by ChatView until it unmounts", async () => {
 		await webviewMessageHandler(providerAsClineProvider, { type: "chatViewTask", ...target })
@@ -159,11 +186,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		async (stale) => {
 			await webviewMessageHandler(providerAsClineProvider, { type: "chatViewTask", ...stale })
 			expect(providerAsClineProvider.webviewTask).toBeUndefined()
-			await webviewMessageHandler(providerAsClineProvider, {
-				type: "askResponse",
-				askResponse: "yesButtonClicked",
-				...stale,
-			})
+			await webviewMessageHandler(providerAsClineProvider, { ...approval, ...stale })
+			expectApprovalResult(false)
 			expect(resolveImageMentions).not.toHaveBeenCalled()
 			expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
 		},
@@ -175,13 +199,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			provider.getCurrentTask.mockReturnValue(replacement)
 			return {}
 		})
-		await webviewMessageHandler(providerAsClineProvider, {
-			type: "askResponse",
-			askResponse: "yesButtonClicked",
-			...target,
-			text,
-			segments,
-		})
+		await webviewMessageHandler(providerAsClineProvider, { ...approval, ...target })
+		expectApprovalResult(false)
 		expect(resolveImageMentions).toHaveBeenCalled()
 		expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
 		expect(replacement.handleWebviewAskResponse).not.toHaveBeenCalled()
@@ -229,6 +248,37 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
 		expectQueueResult(false)
 	})
+
+	it.each(["queueMessage", "askResponse"] as const)(
+		"rejects a stalled %s scan and ignores its late result",
+		async (type) => {
+			vi.useFakeTimers()
+			try {
+				let finishScan!: () => void
+				resolveImageMentions.mockImplementationOnce(
+					() =>
+						new Promise((resolve) => {
+							finishScan = () => resolve({ text, images: ["late"] })
+						}),
+				)
+				const pending =
+					type === "queueMessage"
+						? queueDraft()
+						: webviewMessageHandler(providerAsClineProvider, { ...approval, ...target })
+				await vi.advanceTimersByTimeAsync(30_000)
+				if (type === "queueMessage") expectQueueResult(false)
+				else expectApprovalResult(false)
+				await pending
+				finishScan()
+				await vi.advanceTimersByTimeAsync(0)
+				expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+				expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+				expect(provider.postMessageToWebview).toHaveBeenCalledTimes(1)
+			} finally {
+				vi.useRealTimers()
+			}
+		},
+	)
 
 	it.each(["abort", "abandoned"])("rejects a draft if %s becomes true during the scan", async (flag) => {
 		resolveImageMentions.mockImplementationOnce(async () => {

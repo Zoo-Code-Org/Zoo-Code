@@ -1411,6 +1411,7 @@ describe("ChatView - Message Queueing Tests", () => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "askResponse",
 				askResponse: "messageResponse",
+				requestId: expect.any(String),
 				taskId: "a",
 				taskInstanceId: "instance-a",
 				text: "follow-up after completion",

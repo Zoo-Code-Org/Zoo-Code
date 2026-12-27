@@ -90,6 +90,30 @@ describe("ChatTextArea", () => {
 		})
 	})
 
+	it.each([
+		{ canCancelTask: true, hasStop: true, disabled: false, stops: 1, sends: 0 },
+		{ canCancelTask: true, hasStop: false, disabled: true, stops: 0, sends: 0 },
+		{ canCancelTask: false, hasStop: true, disabled: false, stops: 0, sends: 1 },
+	])(
+		"routes the composer button with canCancelTask=$canCancelTask and hasStop=$hasStop",
+		({ canCancelTask, hasStop, disabled, stops, sends }) => {
+			const onStop = vi.fn()
+			render(
+				<ChatTextArea
+					{...defaultProps}
+					inputValue="draft"
+					canCancelTask={canCancelTask}
+					onStop={hasStop ? onStop : undefined}
+				/>,
+			)
+			const button = screen.getByRole("button", { name: canCancelTask ? /stop/i : /send/i })
+			expect(button).toHaveProperty("disabled", disabled)
+			fireEvent.click(button)
+			expect(onStop).toHaveBeenCalledTimes(stops)
+			expect(defaultProps.onSend).toHaveBeenCalledTimes(sends)
+		},
+	)
+
 	it.each([providerIdentifiers.zooPass, providerIdentifiers.zooGateway])(
 		"tints the profile pill only for a Zoo Pass profile (%s)",
 		(apiProvider) => {

@@ -34,7 +34,7 @@ import { Package } from "../shared/package"
 import type { Mode } from "../shared/modes"
 import type { ClineProvider } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
-import { getIncomingTask, queueIncomingMessage } from "../core/webview/incomingMessage"
+import { deliverIncomingMessage, getIncomingTask } from "../core/webview/incomingMessage"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
 import { getErrorCode } from "../core/task-persistence/readFileWithMissingRetry"
@@ -429,7 +429,8 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		) {
 			const trimmed = text?.trim() ?? ""
 			if (!trimmed && !images?.length) return
-			const accepted = await queueIncomingMessage(this.sidebarProvider, {
+			const accepted = await deliverIncomingMessage(this.sidebarProvider, {
+				type: "queueMessage",
 				taskId: currentTask.taskId,
 				taskInstanceId: currentTask.instanceId,
 				text: trimmed,
@@ -443,6 +444,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		await this.sidebarProvider.postMessageToWebview({
 			type: "invoke",
 			invoke: "sendMessage",
+			...(currentTask && target),
 			text,
 			images,
 			segments: userSegments(text ?? ""),
