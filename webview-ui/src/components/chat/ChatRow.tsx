@@ -156,7 +156,6 @@ interface ChatRowProps {
 	isExpanded: boolean
 	isLast: boolean
 	isStreaming: boolean
-	isToolActive?: boolean
 	onToggleExpand: (ts: number) => void
 	onHeightChange: (isTaller: boolean) => void
 	onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent) => void
@@ -216,7 +215,6 @@ export const ChatRowContent = ({
 	isExpanded,
 	isLast,
 	isStreaming,
-	isToolActive,
 	onToggleExpand,
 	onSuggestionClick,
 	onLimitApproved,
@@ -318,10 +316,9 @@ export const ChatRowContent = ({
 			: undefined
 
 	const isCommandExecuting =
-		isToolActive ??
-		(isLast && lastModifiedMessage?.ask === "command" && lastModifiedMessage?.text?.includes(COMMAND_OUTPUT_STRING))
+		isLast && lastModifiedMessage?.ask === "command" && lastModifiedMessage?.text?.includes(COMMAND_OUTPUT_STRING)
 
-	const isMcpServerResponding = isToolActive ?? (isLast && lastModifiedMessage?.say === "mcp_server_request_started")
+	const isMcpServerResponding = isLast && lastModifiedMessage?.say === "mcp_server_request_started"
 
 	const type = message.type === "ask" ? message.ask : message.say
 
@@ -345,7 +342,7 @@ export const ChatRowContent = ({
 					]
 				}
 				return [
-					isCommandExecuting ? <ProgressIndicator /> : <SquareTerminal className="size-4 shrink-0" />,
+					isCommandExecuting ? <ProgressIndicator /> : <SquareTerminal className="size-4" />,
 					<span style={{ color: normalColor, fontWeight: "bold" }}>
 						{t("chat:commandExecution.running")}
 					</span>,
@@ -359,7 +356,9 @@ export const ChatRowContent = ({
 					isMcpServerResponding ? (
 						<ProgressIndicator />
 					) : (
-						<span className="codicon codicon-server size-4 shrink-0 text-vscode-foreground" />
+						<span
+							className="codicon codicon-server"
+							style={{ color: normalColor, marginBottom: "-1.5px" }}></span>
 					),
 					<span style={{ color: normalColor, fontWeight: "bold" }}>
 						{mcpServerUse.type === "use_mcp_tool"
@@ -484,9 +483,11 @@ export const ChatRowContent = ({
 	}, [message.type, message.ask, message.partial, message.text])
 
 	if (tool) {
-		const activityIcon = isToolActive ? <ProgressIndicator /> : null
-		const toolIcon = (name: string) =>
-			activityIcon ?? <span className={`codicon codicon-${name} size-4 shrink-0 text-vscode-foreground`} />
+		const toolIcon = (name: string) => (
+			<span
+				className={`codicon codicon-${name}`}
+				style={{ color: "var(--vscode-foreground)", marginBottom: "-1.5px" }}></span>
+		)
 
 		switch (tool.tool as string) {
 			case "editedExistingFile":
@@ -504,7 +505,7 @@ export const ChatRowContent = ({
 					return (
 						<>
 							<div style={headerStyle}>
-								{activityIcon ?? <FileDiff className="size-4 shrink-0" />}
+								<FileDiff className="w-4 shrink-0" />
 								<span style={{ fontWeight: "bold" }}>
 									{t("chat:fileOperations.wantsToApplyBatchChanges")}
 								</span>
@@ -518,8 +519,11 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{!isToolActive && tool.isProtected ? (
-								<span className="codicon codicon-lock size-4 shrink-0 text-vscode-editorWarning-foreground" />
+							{tool.isProtected ? (
+								<span
+									className="codicon codicon-lock"
+									style={{ color: "var(--vscode-editorWarning-foreground)", marginBottom: "-1.5px" }}
+								/>
 							) : (
 								toolIcon("diff")
 							)}
@@ -537,6 +541,7 @@ export const ChatRowContent = ({
 								code={unifiedDiff ?? tool.content ?? tool.diff ?? ""}
 								language="diff"
 								progressStatus={message.progressStatus}
+								isLoading={message.partial}
 								isExpanded={isExpanded}
 								onToggleExpand={handleToggleExpand}
 								onJumpToFile={onJumpToCreatedFile}
@@ -549,8 +554,11 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{!isToolActive && tool.isProtected ? (
-								<span className="codicon codicon-lock size-4 shrink-0 text-vscode-editorWarning-foreground" />
+							{tool.isProtected ? (
+								<span
+									className="codicon codicon-lock"
+									style={{ color: "var(--vscode-editorWarning-foreground)", marginBottom: "-1.5px" }}
+								/>
 							) : (
 								toolIcon("insert")
 							)}
@@ -572,6 +580,7 @@ export const ChatRowContent = ({
 								code={unifiedDiff ?? tool.diff}
 								language="diff"
 								progressStatus={message.progressStatus}
+								isLoading={message.partial}
 								isExpanded={isExpanded}
 								onToggleExpand={handleToggleExpand}
 								diffStats={tool.diffStats}
@@ -608,7 +617,7 @@ export const ChatRowContent = ({
 				// Get previous todos from the latest todos in the task context
 				const previousTodos = getPreviousTodos(clineMessages, message.ts)
 
-				return <TodoChangeDisplay activityIcon={activityIcon} previousTodos={previousTodos} newTodos={todos} />
+				return <TodoChangeDisplay previousTodos={previousTodos} newTodos={todos} />
 			}
 			case "readFile":
 				// Check if this is a batch file permission request
@@ -618,7 +627,7 @@ export const ChatRowContent = ({
 					return (
 						<>
 							<div style={headerStyle}>
-								{activityIcon ?? <Eye className="size-4 shrink-0" />}
+								<Eye className="w-4 shrink-0" />
 								<span style={{ fontWeight: "bold" }}>
 									{t("chat:fileOperations.wantsToReadMultiple")}
 								</span>
@@ -638,7 +647,7 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{activityIcon ?? <FileCode2 className="size-4 shrink-0" />}
+							<FileCode2 className="w-4 shrink-0" />
 							<span style={{ fontWeight: "bold" }}>
 								{message.type === "ask"
 									? tool.isOutsideWorkspace
@@ -751,7 +760,7 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{activityIcon ?? <ListTree className="size-4 shrink-0" />}
+							<ListTree className="w-4 shrink-0" />
 							<span style={{ fontWeight: "bold" }}>
 								{message.type === "ask"
 									? tool.isOutsideWorkspace
@@ -777,7 +786,7 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{activityIcon ?? <FolderTree className="size-4 shrink-0" />}
+							<FolderTree className="w-4 shrink-0" />
 							<span style={{ fontWeight: "bold" }}>
 								{message.type === "ask"
 									? tool.isOutsideWorkspace
@@ -845,7 +854,7 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{activityIcon ?? <PocketKnife className="size-4 shrink-0" />}
+							<PocketKnife className="w-4 shrink-0" />
 							<span style={{ fontWeight: "bold" }}>
 								{message.type === "ask" ? (
 									<>
@@ -900,7 +909,7 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{activityIcon ?? <Split className="size-4 shrink-0" />}
+							<Split className="size-4" />
 							<span style={{ fontWeight: "bold" }}>
 								<Trans
 									t={t}
@@ -1014,7 +1023,7 @@ export const ChatRowContent = ({
 				return (
 					<>
 						<div style={headerStyle}>
-							{!isToolActive && tool.isProtected ? (
+							{tool.isProtected ? (
 								<span
 									className="codicon codicon-lock"
 									style={{ color: "var(--vscode-editorWarning-foreground)", marginBottom: "-1.5px" }}

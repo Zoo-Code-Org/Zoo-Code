@@ -10,7 +10,6 @@ interface TodoItem {
 }
 
 interface TodoChangeDisplayProps {
-	activityIcon?: React.ReactNode
 	previousTodos: TodoItem[]
 	newTodos: TodoItem[]
 }
@@ -26,7 +25,7 @@ function getTodoIcon(status: TodoStatus | null) {
 	}
 }
 
-export function TodoChangeDisplay({ activityIcon, previousTodos, newTodos }: TodoChangeDisplayProps) {
+export function TodoChangeDisplay({ previousTodos, newTodos }: TodoChangeDisplayProps) {
 	const { t } = useAppTranslation()
 	const isInitialState = previousTodos.length === 0
 
@@ -59,7 +58,7 @@ export function TodoChangeDisplay({ activityIcon, previousTodos, newTodos }: Tod
 	return (
 		<div data-todo-changes className="overflow-hidden">
 			<div className="flex items-center gap-2">
-				{activityIcon ?? <ListChecks className="size-4 shrink-0" />}
+				<ListChecks className="size-4 shrink-0" />
 				<span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-base font-semibold">
 					{t("chat:todo.updated")}
 				</span>

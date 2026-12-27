@@ -108,7 +108,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		clineMessages: messages,
 		currentTaskInstanceId,
 		taskLoopActive,
-		activeToolTs,
 		currentTaskId,
 		currentTaskItem,
 		currentTaskTodos,
@@ -694,8 +693,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	useEffect(() => {
 		if (turnActive || waitingForInput || turnCompleted) setSubmissionPending(false)
 	}, [turnActive, waitingForInput, turnCompleted])
-	// Proceed and Kill are available while the command is still running.
-	const showToolActivity = turnActive && (!waitingForInput || clineAsk === "command_output")
 
 	const markFollowUpAsAnswered = useCallback(() => {
 		const lastFollowUpMessage = messagesRef.current.findLast((msg: ClineMessage) => msg.ask === "followup")
@@ -1262,7 +1259,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setWasStreaming(isStreaming)
 	}, [isStreaming, lastMessage, wasStreaming, messages.length])
 
-	const { groupedMessages, batchByRowTs } = useMemo(() => {
+	const groupedMessages = useMemo(() => {
 		const filtered: ClineMessage[] = visibleMessages
 
 		// Helper to check if a message is a read_file ask that should be batched
@@ -1309,13 +1306,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			}
 		}
 
-		// Keep the first timestamp as the row key, but track activity for every member.
-		const batchByRowTs = new Map<number, ClineMessage[]>()
-		const batchHeader = (batch: ClineMessage[]) => {
-			batchByRowTs.set(batch[0].ts, batch)
-			return batch[0]
-		}
-
 		// Synthesize a batch of consecutive read_file asks into a single message
 		const synthesizeReadFileBatch = (batch: ClineMessage[]): ClineMessage => {
 			const batchFiles = batch.map((batchMsg) => {
@@ -1340,7 +1330,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				return batch[0]
 			}
 			return {
-				...batchHeader(batch),
+				...batch[0],
 				text: JSON.stringify({ ...firstTool, batchFiles }),
 			}
 		}
@@ -1368,7 +1358,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				return batch[0]
 			}
 			return {
-				...batchHeader(batch),
+				...batch[0],
 				text: JSON.stringify({ ...firstTool, batchDirs }),
 			}
 		}
@@ -1397,7 +1387,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				return batch[0]
 			}
 			return {
-				...batchHeader(batch),
+				...batch[0],
 				text: JSON.stringify({ ...firstTool, batchDiffs }),
 			}
 		}
@@ -1432,7 +1422,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				partial: true,
 			} as ClineMessage)
 		}
-		return { groupedMessages: result, batchByRowTs }
+		return result
 	}, [isCondensing, visibleMessages])
 
 	const checkpointIndices = useMemo(() => {
@@ -1634,13 +1624,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		(index: number, messageOrGroup: ClineMessage) => {
 			const hasCheckpoint = modifiedMessages.some((message) => message.say === "checkpoint_saved")
 
-			const batch = batchByRowTs.get(messageOrGroup.ts)
-			const activeMember = batch
-				? batch.find((member) => member.ts === activeToolTs)
-				: messageOrGroup.ts === activeToolTs
-					? messageOrGroup
-					: undefined
-
 			// regular message
 			return (
 				<ChatRow
@@ -1652,11 +1635,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					isLast={index === groupedMessages.length - 1} // Original direct access
 					onHeightChange={handleRowHeightChange}
 					isStreaming={isStreaming}
-					isToolActive={
-						activeToolTs === undefined
-							? undefined
-							: showToolActivity && !!activeMember && activeMember.autoApprovalDecision !== "deny"
-					}
 					onSuggestionClick={handleSuggestionClickInRow} // This was already stabilized
 					onBatchFileResponse={handleBatchFileResponse}
 					onLimitApproved={setAnsweredLimitTs}
@@ -1689,13 +1667,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			toggleRowExpansion,
 			modifiedMessages,
 			groupedMessages.length,
-			batchByRowTs,
 			completionCheckpoint,
 			completionResultTs,
 			handleRowHeightChange,
 			isStreaming,
-			showToolActivity,
-			activeToolTs,
 			handleSuggestionClickInRow,
 			handleBatchFileResponse,
 			handleFollowUpUnmount,

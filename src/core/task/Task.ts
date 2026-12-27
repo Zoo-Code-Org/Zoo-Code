@@ -1752,19 +1752,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return readTaskMessages({ taskId: this.taskId, globalStoragePath: this.globalStoragePath })
 	}
 
-	activeToolTs?: number
-
-	clearToolActivity(): void {
-		if (this.activeToolTs === undefined) return
-		this.activeToolTs = undefined
-		void this.postTaskActivity()
-	}
-
 	private async addToClineMessages(message: ClineMessage) {
-		// Partial asks are finalized in place. Keep the same row through approval and execution.
-		if (message.ask === "tool" || message.ask === "command" || message.ask === "use_mcp_server") {
-			this.activeToolTs = message.ts
-		}
 		message.messageId ??= crypto.randomUUID()
 		this.clineMessages.push(message)
 		const provider = this.providerRef.deref()
@@ -4051,7 +4039,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		try {
 			await this.runTaskLoop(userContent)
 		} finally {
-			this.activeToolTs = undefined
 			this.activeTaskLoops--
 			void this.postTaskActivity()
 		}
@@ -4330,7 +4317,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				}
 
 				// Reset streaming state for each new API request
-				this.clearToolActivity()
 				this.currentStreamingContentIndex = 0
 				this.currentStreamingDidCheckpoint = false
 				this.assistantMessageContent = []

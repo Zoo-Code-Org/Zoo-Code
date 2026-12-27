@@ -3395,7 +3395,6 @@ export class ClineProvider
 			arch: process.arch,
 			debug: vscode.workspace.getConfiguration(Package.name).get<boolean>("debug", false),
 			taskLoopActive: currentTask?.isTaskLoopActive ?? false,
-			activeToolTs: currentTask?.activeToolTs ?? null,
 			// Keep this last. A build can finish during an earlier await (McpToolStatus.tla).
 			mcpToolStatus: currentTask?.mcpToolStatus?.value ?? null,
 		}

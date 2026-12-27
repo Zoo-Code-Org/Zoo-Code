@@ -857,7 +857,6 @@ describe("ClineProvider Task History Synchronization", () => {
 
 			expect(state.currentTaskId).toBeUndefined()
 			expect(state.taskLoopActive).toBe(false)
-			expect(state.activeToolTs).toBeNull()
 			expect(state.currentApiConfigName).toBe("default")
 		})
 
@@ -865,7 +864,6 @@ describe("ClineProvider Task History Synchronization", () => {
 			const activeTask = {
 				taskId: "task-local-context",
 				isTaskLoopActive: true,
-				activeToolTs: 12,
 				taskMode: "ask",
 				taskApiConfigName: undefined,
 				apiConfiguration: {
@@ -895,7 +893,6 @@ describe("ClineProvider Task History Synchronization", () => {
 			expect(state.apiConfiguration).toEqual(activeTask.apiConfiguration)
 			expect(state.currentTaskId).toBe(activeTask.taskId)
 			expect(state.taskLoopActive).toBe(true)
-			expect(state.activeToolTs).toBe(12)
 		})
 
 		it("passes the profile's tool repetition limits to the Task when resuming from history", async () => {

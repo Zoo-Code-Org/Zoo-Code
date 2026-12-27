@@ -394,7 +394,6 @@ export type ExtensionState = Pick<
 	currentTaskId?: string
 	currentTaskInstanceId?: string
 	taskLoopActive?: boolean
-	activeToolTs?: number | null
 	currentTaskItem?: HistoryItem
 	currentTaskTodos?: TodoItem[] // Initial todos for the current task
 	apiConfiguration: ProviderSettings

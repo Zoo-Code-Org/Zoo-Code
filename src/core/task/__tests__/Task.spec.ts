@@ -509,16 +509,6 @@ describe("Cline", () => {
 		return task
 	}
 
-	it.each(["tool", "command", "use_mcp_server"] as const)("tracks the %s row until tool work ends", async (ask) => {
-		const task = await createTaskWithManualRetries()
-		await task["addToClineMessages"]({ type: "ask", ask, ts: 42, partial: true })
-		expect(task.activeToolTs).toBe(42)
-		await task["addToClineMessages"]({ type: "say", say: "command_output", ts: 43 })
-		expect(task.activeToolTs).toBe(42)
-		task.clearToolActivity()
-		expect(task.activeToolTs).toBeUndefined()
-	})
-
 	it.each(["return", "throw", "abort", "abandon"])(
 		"publishes task activity until the request loop exits by %s",
 		async (exit) => {
@@ -530,7 +520,6 @@ describe("Cline", () => {
 			vi.spyOn(task, "recursivelyMakeClineRequests").mockImplementation(async () => {
 				expect(task.isStreaming).toBe(false)
 				expect(task.isTaskLoopActive).toBe(true)
-				task.activeToolTs = 42
 				if (exit === "abort") {
 					task.requestAbort(false)
 					expect(task.isTaskLoopActive).toBe(false)
@@ -550,7 +539,6 @@ describe("Cline", () => {
 				await loop
 			}
 			expect(activity).toEqual([true, false])
-			expect(task.activeToolTs).toBeUndefined()
 			expect(task.isTaskLoopActive).toBe(false)
 		},
 	)

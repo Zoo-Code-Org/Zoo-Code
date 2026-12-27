@@ -35,9 +35,9 @@ vi.mock("../ChatRow", async (importOriginal) => {
 	const { default: ChatRow } = await importOriginal<typeof import("../ChatRow")>()
 	return {
 		default: function MockChatRow(props: React.ComponentProps<typeof ChatRow>) {
-			const { message, isToolActive, completionCheckpoint } = props
+			const { message, completionCheckpoint } = props
 			return (
-				<div data-testid="chat-row" data-active-tool={isToolActive ? message.ts : undefined}>
+				<div data-testid="chat-row">
 					{JSON.stringify(message)}
 					{(message.ask === "auto_approval_max_req_reached" || message.autoApprovalDecision === "deny") && (
 						<ChatRow {...props} />
@@ -118,7 +118,6 @@ const hydrateState = (
 	clineMessages: ClineMessage[],
 	taskLoopActive?: boolean,
 	currentTaskId?: string,
-	activeToolTs?: number | null,
 	currentTaskInstanceId = "instance-a",
 ) => {
 	window.postMessage(
@@ -128,7 +127,6 @@ const hydrateState = (
 				version: "1.0.0",
 				clineMessages,
 				taskLoopActive,
-				activeToolTs,
 				currentTaskId: currentTaskId ?? "a",
 				currentTaskInstanceId,
 				taskHistory: [],
@@ -334,7 +332,7 @@ describe("ChatView approval button behavior", () => {
 		fireEvent.click(stop)
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cancelTask" }))
 		const messages: ClineMessage[] = [{ type: "say", say: "task", ts: 1, text: "first" }]
-		await act(async () => hydrateState(messages, false, "a", null, ""))
+		await act(async () => hydrateState(messages, false, "a", ""))
 		await screen.findByText(/first/)
 		expect(screen.getByLabelText("chat:stop.title")).toBeDisabled()
 		await act(async () => hydrateState(messages, true))
@@ -353,7 +351,7 @@ describe("ChatView approval button behavior", () => {
 			taskId: "a",
 			taskInstanceId: "instance-a",
 		})
-		await act(async () => hydrateState([], false, "", null, ""))
+		await act(async () => hydrateState([], false, "", ""))
 		await waitFor(() => expect(screen.queryByText(/first/)).toBeNull())
 		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
 		invoke("setChatBoxMessage", "retry")
@@ -680,59 +678,6 @@ describe("ChatView approval button behavior", () => {
 		expect(screen.queryByText(`${key}.button`)).toBeNull()
 	})
 
-	it("does not show the active tool spinner for an auto-denied ask", async () => {
-		const { container } = renderChatView()
-		await act(async () =>
-			hydrateState(
-				[
-					{ type: "say", say: "task", ts: 1 },
-					{
-						type: "ask",
-						ask: "tool",
-						ts: 2,
-						text: '{"tool":"readFile","path":"a"}',
-						isAnswered: true,
-						autoApprovalDecision: "deny",
-					},
-				],
-				true,
-				"a",
-				2,
-			),
-		)
-		await screen.findByText(/autoApprovalDecision/)
-		const fileIcon = container.querySelector(".lucide-file-code-2")
-		expect(fileIcon).toBeInTheDocument()
-		expect(fileIcon?.parentElement?.querySelector('[role="progressbar"]')).toBeNull()
-		expect(screen.getByLabelText("chat:stop.title")).toBeEnabled()
-		expect(container.querySelector("[data-active-tool]")).toBeNull()
-	})
-
-	it.each(["readFile", "appliedDiff", "listFilesTopLevel"])(
-		"keeps the grouped row active while a later %s runs",
-		async (tool) => {
-			const { container } = renderChatView()
-			const ask = (ts: number): ClineMessage => ({
-				type: "ask",
-				ask: "tool",
-				ts,
-				text: JSON.stringify({ tool, path: `file-${ts}` }),
-				isAnswered: true,
-			})
-			const messages: ClineMessage[] = [
-				{ type: "say", say: "task", ts: 1, text: "Initial task" },
-				ask(2),
-				{ type: "say", say: "api_req_started", ts: 3, text: "{}" },
-				ask(4),
-			]
-			const activeRow = () => container.querySelector("[data-active-tool]")
-			await act(async () => hydrateState(messages, true, "a", 4))
-			await waitFor(() => expect(activeRow()).toHaveAttribute("data-active-tool", "2"))
-			await act(async () => hydrateState(messages, true, "a", null))
-			await waitFor(() => expect(activeRow()).toBeNull())
-		},
-	)
-
 	it.each([
 		["completed task prompt", { type: "ask", ask: "resume_completed_task", text: "" }],
 		["answered completion", { type: "ask", ask: "completion_result", text: "", isAnswered: true }],
@@ -753,42 +698,16 @@ describe("ChatView approval button behavior", () => {
 		expect(await screen.findByLabelText("chat:stop.title")).toBeInTheDocument()
 	})
 
-	it("keeps the command active while Proceed and Kill are available", async () => {
-		const { container } = renderChatView()
+	it("hides Stop while Proceed and Kill are available", async () => {
+		renderChatView()
 		const messages: ClineMessage[] = [
 			...answeredCommandAsk(),
 			{ type: "ask", ask: "command_output", ts: 3, text: "Running" },
 		]
-		await act(async () => hydrateState(messages, true, "a", 2))
+		await act(async () => hydrateState(messages, true, "a"))
 		await screen.findByText("chat:proceedWhileRunning.title")
 		expect(screen.getByText("chat:killCommand.title")).toBeInTheDocument()
 		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
-		expect(container.querySelector("[data-active-tool]")).toHaveAttribute("data-active-tool", "2")
-
-		await act(async () => hydrateState(messages, false, "a", null))
-		await waitFor(() => expect(container.querySelector("[data-active-tool]")).toBeNull())
-	})
-
-	it("moves the spinner between tools and keeps Stop available after the last tool", async () => {
-		const { container } = renderChatView()
-		const first = answeredCommandAsk()
-		const second: ClineMessage = {
-			type: "ask",
-			ask: "tool",
-			ts: 3,
-			text: '{"tool":"readFile","path":"a"}',
-			partial: true,
-		}
-		const active = () =>
-			Array.from(container.querySelectorAll("[data-active-tool]"), (row) => row.getAttribute("data-active-tool"))
-		await act(async () => hydrateState(first, true, "a", 2))
-		await waitFor(() => expect(active()).toEqual(["2"]))
-		await act(async () => hydrateState([...first, second], true, "a", 3))
-		await waitFor(() => expect(active()).toEqual(["3"]))
-		const done = [...first, { ...second, partial: false, isAnswered: true }]
-		await act(async () => hydrateState(done, true, "a", null))
-		await waitFor(() => expect(active()).toEqual([]))
-		expect(screen.getByLabelText("chat:stop.title")).toBeEnabled()
 	})
 
 	it.each(["mcp_server_request_started", "mcp_server_response"])(
@@ -796,9 +715,9 @@ describe("ChatView approval button behavior", () => {
 		async (say) => {
 			renderChatView()
 			const messages = askMessages("use_mcp_server")
-			await act(async () => hydrateState(messages, true, "a", 2))
+			await act(async () => hydrateState(messages, true, "a"))
 			await screen.findByText("chat:approve.title")
-			await act(async () => hydrateState([...messages, { type: "say", say, ts: 3 }], true, "a", 2))
+			await act(async () => hydrateState([...messages, { type: "say", say, ts: 3 }], true, "a"))
 			await screen.findByLabelText("chat:stop.title")
 			expect(screen.queryByText("chat:approve.title")).toBeNull()
 			expect(screen.queryByText(DENY_BUTTON_LABEL)).toBeNull()
@@ -831,34 +750,31 @@ describe("ChatView approval button behavior", () => {
 
 	it("shows Stop after external approval and on remount before any command output", async () => {
 		const view = renderChatView()
-		await act(async () => hydrateState(commandAsk(), true, "a", 2))
+		await act(async () => hydrateState(commandAsk(), true, "a"))
 		expect(await screen.findByText(RUN_BUTTON_LABEL)).toBeEnabled()
 
 		const answered = answeredCommandAsk()
 		window.postMessage({ type: "messageUpdated", clineMessage: answered[1] }, "*")
 
-		const expectRunning = async (container: HTMLElement) => {
+		const expectRunning = async () => {
 			expect(await screen.findByLabelText("chat:stop.title")).toBeInTheDocument()
 			expect(screen.queryByText(RUN_BUTTON_LABEL)).toBeNull()
 			expect(screen.queryByText(DENY_BUTTON_LABEL)).toBeNull()
-			expect(container.querySelector("[data-active-tool]")).toBeInTheDocument()
 		}
-		await expectRunning(view.container)
+		await expectRunning()
 
 		view.unmount()
-		const remounted = renderChatView()
-		await act(async () => hydrateState(answered, true, "a", 2))
-		await expectRunning(remounted.container)
+		renderChatView()
+		await act(async () => hydrateState(answered, true, "a"))
+		await expectRunning()
 	})
 
 	it("restores Stop after manual approval and clears it on a task switch", async () => {
-		const { container } = renderChatView()
-		await act(async () => hydrateState(commandAsk(), true, "a", 2))
+		renderChatView()
+		await act(async () => hydrateState(commandAsk(), true, "a"))
 		const run = await screen.findByText(RUN_BUTTON_LABEL)
 		expect(screen.queryByLabelText("chat:stop.title")).not.toBeInTheDocument()
-		expect(container.querySelector("[data-active-tool]")).toBeNull()
 		fireEvent.click(run)
-		expect(container.querySelector("[data-active-tool]")).toBeInTheDocument()
 		expect(await screen.findByLabelText("chat:stop.title")).toBeInTheDocument()
 		await act(async () => hydrateState([{ type: "say", say: "task", ts: 4, text: "Other" }], false, "b"))
 		await waitFor(() => expect(screen.queryByLabelText("chat:stop.title")).not.toBeInTheDocument())

@@ -50,8 +50,6 @@ const baseSnapshot: RequestPolicySnapshot = {
 type ResultBlock = { type?: string; is_error?: boolean; tool_use_id?: string }
 
 interface MockTask {
-	activeToolTs?: number
-	clearToolActivity: Mock
 	taskId: string
 	instanceId: string
 	abort: boolean
@@ -91,7 +89,6 @@ describe("presentAssistantMessage dispatch and validation", () => {
 
 		// Create a mock Task with minimal properties needed for testing
 		mockTask = {
-			clearToolActivity: vi.fn(),
 			taskId: "test-task-id",
 			instanceId: "test-instance",
 			abort: false,
@@ -308,7 +305,6 @@ describe("presentAssistantMessage dispatch and validation", () => {
 
 	describe("Dispatch errors", () => {
 		it("returns to IDLE when dispatch throws", async () => {
-			mockTask.activeToolTs = 10
 			mockTask.assistantMessageContent = [
 				{
 					type: "tool_use",
@@ -327,7 +323,6 @@ describe("presentAssistantMessage dispatch and validation", () => {
 
 			try {
 				await expect(presentAssistantMessage(asTask(mockTask), baseSnapshot)).rejects.toThrow("dispatch failed")
-				expect(mockTask.clearToolActivity).toHaveBeenCalledOnce()
 				expect(mockTask.dispatchState).toBe(DispatchState.IDLE)
 			} finally {
 				handleSpy.mockRestore()
@@ -337,7 +332,6 @@ describe("presentAssistantMessage dispatch and validation", () => {
 
 	describe("Regular tool recording", () => {
 		it("should record regular tool usage with actual tool name", async () => {
-			mockTask.activeToolTs = 10
 			const toolCallId = "tool_call_read_file_123"
 			mockTask.assistantMessageContent = [
 				{
@@ -354,7 +348,6 @@ describe("presentAssistantMessage dispatch and validation", () => {
 			try {
 				await presentAssistantMessage(asTask(mockTask), baseSnapshot)
 				expect(mockTask.recordToolUsage).toHaveBeenCalledWith("read_file")
-				expect(mockTask.clearToolActivity).toHaveBeenCalledOnce()
 			} finally {
 				handleSpy.mockRestore()
 			}

@@ -4921,7 +4921,6 @@ describe("ClineProvider", () => {
 		})
 		let loopActive = true
 		Object.defineProperty(task, "isTaskLoopActive", { get: () => loopActive })
-		task.activeToolTs = 42
 		await provider.addClineToStack(task)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
 		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
@@ -4941,14 +4940,12 @@ describe("ClineProvider", () => {
 		expect(settled).toBe(false)
 		task.mcpToolStatus.value = status
 		loopActive = false
-		task.activeToolTs = undefined
 		releaseAuth(false)
 
 		expect(await posted).toMatchObject({
 			currentTaskInstanceId: "current",
 			mcpToolStatus: status,
 			taskLoopActive: false,
-			activeToolTs: null,
 		})
 	})
 
