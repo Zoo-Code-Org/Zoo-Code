@@ -218,7 +218,7 @@ vi.mock("../utils/migrateSettings", () => ({
 
 vi.mock("../extension/api", () => ({
 	API: vi.fn().mockImplementation(function () {
-		return {}
+		return { on: vi.fn(), off: vi.fn() }
 	}),
 }))
 

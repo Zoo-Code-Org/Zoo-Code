@@ -684,6 +684,10 @@ export const stories: Record<string, Story> = {
 		const state = states.find((candidate) => candidate === props?.state) ?? "offer"
 		return <TaskHeaderRemoteSessionStory state={state} />
 	},
+	"home-actions": async () => {
+		const { HomeActionsStory } = await import("@/components/chat/__tests__/HomeActions.visual.fixture")
+		return <HomeActionsStory />
+	},
 	"task-item-footer-absolute": async () => {
 		const { TaskItemFooterAbsoluteStory } =
 			await import("@/components/chat/__tests__/MessageTimestamps.visual.fixture")

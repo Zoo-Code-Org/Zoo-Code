@@ -139,7 +139,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private readonly onSubtaskStarted = (parentTaskId: string, childTaskId: string) => {
-		if (!this.active || !this.consentedTaskIds.has(parentTaskId)) return
+		if (!this.consentedTaskIds.has(parentTaskId)) return
 		this.consentTask(childTaskId)
 		void this.flushEvents()
 	}
@@ -169,6 +169,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				allowLoopbackHttp: this.context.extensionMode === vscode.ExtensionMode.Development,
 			})
 
+		// Also while a session is only starting, or a subtask that opens then would never be shared.
+		this.api.on(RooCodeEventName.TaskDelegated, this.onSubtaskStarted)
 		this.provider.on(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
 		this.provider.on(RooCodeEventName.ModeChanged, this.onModeChanged)
 
@@ -208,9 +210,9 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				this.mirroredMessages = undefined
 			} else {
 				this.clearConsent()
-				// Teardown can wait for a slow request; the chat shows at once that nothing is shared any more.
-				void this.refreshChat()
 			}
+			// The requests can be slow. The chat shows at once that nothing is shared any more, or offers to end the start.
+			void this.refreshChat()
 			await this.syncActiveState()
 			if (active && !this.active && toggle === this.sessionToggles) {
 				this.clearConsent()
@@ -295,6 +297,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.disposed = true
 		setZooRemoteControlAvailable(false)
 		this.clearConsent()
+		this.api.off(RooCodeEventName.TaskDelegated, this.onSubtaskStarted)
 		this.provider.off(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
 		this.provider.off(RooCodeEventName.ModeChanged, this.onModeChanged)
 		this.disposables.forEach((disposable) => disposable.dispose())
@@ -360,20 +363,15 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				await this.deactivate({ notifyOffline: true })
 			}
 			if (!this.evaluateEligible()) return
-			if (!this.active) {
-				await this.activate()
-			} else {
-				await this.publishPresence(true)
-				void this.flushEvents()
-			}
+			if (!this.active) this.activate()
+			await this.publishPresence(true)
+			void this.flushEvents()
 		} catch (error) {
 			this.log(`[ZooRemoteControl] sync failed: ${error instanceof Error ? error.message : String(error)}`)
 		}
 	}
 
-	private async activate(): Promise<void> {
-		if (this.active || this.disposed) return
-
+	private activate(): void {
 		this.active = true
 		this.activeToken = getCachedZooCodeToken() || undefined
 		this.serverWait.reset()
@@ -382,8 +380,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.flushTimer = setInterval(() => void this.flushEvents(), EVENT_FLUSH_INTERVAL_MS)
 
 		this.log("[ZooRemoteControl] enabled")
-		await this.publishPresence(true)
-		void this.flushEvents()
 	}
 
 	private async deactivate({ notifyOffline }: { notifyOffline: boolean }): Promise<void> {
@@ -422,7 +418,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.api[method](RooCodeEventName.Message, this.onMessage)
 		this.api[method](RooCodeEventName.TaskActive, this.onTaskActive)
 		this.api[method](RooCodeEventName.TaskAskResponded, this.onTaskAskResponded)
-		this.api[method](RooCodeEventName.TaskDelegated, this.onSubtaskStarted)
 		this.api[method](RooCodeEventName.TaskInteractive, this.onTaskInteractive)
 		this.api[method](RooCodeEventName.TaskIdle, this.onTaskIdle)
 		this.api[method](RooCodeEventName.TaskResumable, this.onTaskResumable)
@@ -633,7 +628,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		} else {
 			this.pendingEvents = withoutEventsInSnapshot(this.pendingEvents, taskId, lastCoveredSeq, snapshot)
 			// A snapshot has no status, and the last one sent can be from before a time the task was not shared.
-			this.enqueueEvent({ type: currentStatusEventType(task), taskId, timestamp: this.now() })
+			// One that is still queued is newer than this task object, which can have been stopped meanwhile.
+			if (!this.pendingEvents.some((event) => event.taskId === taskId && event.type.startsWith("task_"))) {
+				this.enqueueEvent({ type: currentStatusEventType(task, isAnswered), taskId, timestamp: this.now() })
+			}
 		}
 		// Sharing can have moved to another task meanwhile, whose snapshot must also go before its events.
 		return !this.taskNeedingSnapshot()

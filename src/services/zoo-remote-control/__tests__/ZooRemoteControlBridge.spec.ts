@@ -1222,6 +1222,42 @@ describe("ZooRemoteControlBridge", () => {
 		})
 	})
 
+	it("shares a subtask that opens while the session still waits for the one before it to end", async () => {
+		useLiveTask()
+		const bridge = await activateEligibleBridge()
+		let finish!: (result: { ok: boolean; status: number }) => void
+		client.postPresence.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+		const ended = bridge.setSessionActive(false)
+		await vi.advanceTimersByTimeAsync(0)
+		const started = bridge.setSessionActive(true, "task-1")
+		useLiveTask({ taskId: "child-1" })
+		api.emit(RooCodeEventName.TaskDelegated, "task-1", "child-1")
+		client.postSnapshot.mockClear()
+
+		finish({ ok: true, status: 200 })
+		await Promise.all([ended, started])
+		await vi.advanceTimersByTimeAsync(200)
+		expect(client.postSnapshot.mock.calls.map(([body]) => body.taskId)).toEqual(["child-1"])
+		bridge.dispose()
+		expect(api.listenerCount(RooCodeEventName.TaskDelegated)).toBe(0)
+	})
+
+	it("lets the user end a session whose first request is still on its way", async () => {
+		useLiveTask()
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({ apiProvider: providerIdentifiers.zooGateway })
+		client.postPresence.mockReturnValueOnce(new Promise(() => {}))
+		const sharedWhenShown: boolean[] = []
+		provider.postStateToWebview.mockImplementation(async () => {
+			sharedWhenShown.push(isZooRemoteControlTaskConsented("task-1"))
+		})
+		const bridge = createBridge()
+		void bridge.setSessionActive(true, "task-1")
+		await vi.advanceTimersByTimeAsync(0)
+		expect(sharedWhenShown).toContain(true)
+		bridge.dispose()
+	})
+
 	describe("moving the session to another task", () => {
 		it("uploads no further batch of the first task once sharing moved during an upload", async () => {
 			const bridge = await activateEligibleBridge()
@@ -1521,12 +1557,7 @@ describe("ZooRemoteControlBridge", () => {
 
 			finish({ ok: true, status: 200 })
 			await vi.advanceTimersByTimeAsync(100)
-			expect(sentEvents().map((event) => event.message?.ts ?? event.type)).toEqual([
-				42,
-				"task_active",
-				50,
-				"task_interactive",
-			])
+			expect(sentEvents().map((event) => event.message?.ts ?? event.type)).toEqual([42, "task_active", 50])
 			expect(sentEvents()[0].message).toMatchObject({ ts: 42, isAnswered: true })
 			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
 			bridge.dispose()
@@ -1549,7 +1580,7 @@ describe("ZooRemoteControlBridge", () => {
 			await vi.advanceTimersByTimeAsync(55_000)
 			expect(client.postEvents).not.toHaveBeenCalled()
 			await vi.advanceTimersByTimeAsync(6_000)
-			expect(sentEvents().map((event) => event.type)).toEqual(["task_idle", "task_active"])
+			expect(sentEvents().map((event) => event.type)).toEqual(["task_idle"])
 			bridge.dispose()
 		})
 
@@ -1645,22 +1676,21 @@ describe("ZooRemoteControlBridge", () => {
 			finishFirst()
 			await vi.advanceTimersByTimeAsync(1_000)
 
-			expect(order).toEqual(["snapshot task-1", "snapshot task-2", "event task-2", "event task-2"])
+			expect(order).toEqual(["snapshot task-1", "snapshot task-2", "event task-2"])
 			bridge.dispose()
 		})
 
 		it("still reports that a task finished when more messages follow than the queue holds", async () => {
-			const task = useLiveTask()
+			useLiveTask()
 			const bridge = await activateEligibleBridge()
 			await vi.advanceTimersByTimeAsync(100)
 			client.postEvents.mockClear()
-			task.clineMessages.push({ ts: 2_000, type: "ask", ask: "completion_result", partial: false } as never)
 			api.emit(RooCodeEventName.TaskCompleted, "task-1")
 			for (let ts = 1; ts <= 1_001; ts += 1) emitMessage(ts)
 			await vi.advanceTimersByTimeAsync(200)
 
 			// The snapshot that the overflow makes due covers the messages.
-			expect(sentEvents().map(({ type }) => type)).toEqual(["task_completed", "task_completed"])
+			expect(sentEvents().map(({ type }) => type)).toEqual(["task_completed"])
 			bridge.dispose()
 		})
 
@@ -1677,6 +1707,31 @@ describe("ZooRemoteControlBridge", () => {
 			await bridge.setSessionActive(true, "task-1")
 			await vi.advanceTimersByTimeAsync(100)
 			expect(sentEvents().map(({ type }) => type)).toEqual(["task_interactive"])
+			bridge.dispose()
+		})
+
+		it("does not say that a task works again when it was stopped while its snapshot was on its way", async () => {
+			let finish!: (result: { ok: boolean; status: number }) => void
+			client.postSnapshot.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+			useLiveTask()
+			const bridge = await activateEligibleBridge()
+			api.emit(RooCodeEventName.TaskAborted, "task-1")
+			finish({ ok: true, status: 200 })
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(sentEvents().map(({ type }) => type)).toEqual(["task_aborted"])
+			bridge.dispose()
+		})
+
+		it("sends the queued events after an outage filled the queue with status events", async () => {
+			useLiveTask()
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(100)
+			client.postSnapshot.mockClear()
+			client.postEvents.mockClear()
+			for (let i = 0; i < 1_001; i += 1) api.emit(RooCodeEventName.TaskIdle, "task-1")
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+			expect(sentEvents()).toHaveLength(1_000)
 			bridge.dispose()
 		})
 
@@ -1721,9 +1776,7 @@ describe("ZooRemoteControlBridge", () => {
 				await vi.advanceTimersByTimeAsync(1_100)
 
 				expect(client.postSnapshot).toHaveBeenCalledTimes(snapshots)
-				// A resent snapshot takes the late message out of the queue, and adds the current status.
-				expect(sentEvents()).toHaveLength(1_000)
-				expect(sentEvents().some(({ message }) => message)).toBe(false)
+				expect(sentEvents()).toHaveLength(1_000 - snapshots)
 				bridge.dispose()
 			},
 		)

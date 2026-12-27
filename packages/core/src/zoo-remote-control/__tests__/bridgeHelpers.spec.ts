@@ -10,16 +10,21 @@ describe("currentStatusEventType", () => {
 	const result: ClineMessage = { ts: 2, type: "ask", ask: "completion_result" }
 
 	it.each([
-		["task_active", TaskStatus.Running, [said]],
-		["task_active", TaskStatus.Running, []],
-		["task_active", TaskStatus.Running, [result, said]],
-		["task_completed", TaskStatus.Running, [said, result]],
-		["task_idle", TaskStatus.Idle, [said, result]],
-		["task_interactive", TaskStatus.Interactive, [said]],
-		["task_resumable", TaskStatus.Resumable, [said]],
-	])("is %s for a task that is %s with the messages %j", (type, taskStatus, clineMessages) => {
-		expect(currentStatusEventType({ taskStatus, clineMessages })).toBe(type)
-	})
+		["task_active", TaskStatus.Running, [said], false],
+		["task_active", TaskStatus.Running, [], false],
+		["task_active", TaskStatus.Running, [result, said], true],
+		["task_active", TaskStatus.Running, [{ ...result, partial: true }], false],
+		["task_idle", TaskStatus.Running, [said, result], false],
+		["task_completed", TaskStatus.Running, [said, result], true],
+		["task_idle", TaskStatus.Idle, [said, result], false],
+		["task_interactive", TaskStatus.Interactive, [said], false],
+		["task_resumable", TaskStatus.Resumable, [said], false],
+	])(
+		"is %s for a task that is %s with the messages %j, answered: %s",
+		(type, taskStatus, clineMessages, answered) => {
+			expect(currentStatusEventType({ taskStatus, clineMessages }, () => answered)).toBe(type)
+		},
+	)
 })
 
 describe("withoutEventsInSnapshot", () => {
