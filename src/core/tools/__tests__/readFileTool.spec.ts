@@ -815,6 +815,23 @@ describe("ReadFileTool", () => {
 		expect(result).toContain("ENOENT")
 	})
 
+	it("keeps what was written with an approval when the settings cannot be read afterwards", async () => {
+		const mockTask = createMockTask()
+		const callbacks = createMockCallbacks()
+		const image = "data:image/png;base64,AAAA"
+		mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: "also check b.ts", images: [image] })
+		mockTask.api.getModel.mockReturnValue({ info: { supportsImages: true } })
+		mockTask.providerRef.deref.mockReturnValue({ getState: vi.fn().mockRejectedValue(new Error("EACCES")) })
+
+		const args = [{ path: "a.ts" }, mockTask, callbacks] as unknown
+		await readFileTool.execute(...(args as Parameters<typeof readFileTool.execute>))
+
+		const [status, sentImage, content] = callbacks.pushToolResult.mock.calls[0][0]
+		expect(status.text).toContain(JSON.stringify({ status: "approved", feedback: "also check b.ts" }))
+		expect(sentImage.source.data).toBe("AAAA")
+		expect(content.text).toContain("EACCES")
+	})
+
 	describe("legacy format handling", () => {
 		it("should detect legacy format and use backward compatibility path", async () => {
 			const mockTask = createMockTask()

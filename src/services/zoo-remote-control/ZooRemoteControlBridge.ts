@@ -764,9 +764,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 			for (const commandId of result.body.invalidCommandIds ?? []) {
 				// Not awaited: a slow answer here must not hold back a Stop that came with it.
-				void this.client
-					.ackCommand({ commandId, status: "failed", errorCode: "invalid_command" })
-					.catch(() => {})
+				const refusal = { commandId, status: "failed", errorCode: "invalid_command" } as const
+				void this.client.ackCommand(refusal).catch(() => {})
 			}
 
 			const isCurrent = () => this.isLifecycleCurrent(epoch)
@@ -779,13 +778,11 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	/** The previous task may already be closed when opening another one fails, so the chat shows what is open now. */
-	private async refreshChatOnFailure<T>(opening: Promise<T>): Promise<T> {
-		try {
-			return await opening
-		} catch (error) {
+	private refreshChatOnFailure<T>(opening: Promise<T>): Promise<T> {
+		return opening.catch(async (error) => {
 			await this.refreshChat()
 			throw error
-		}
+		})
 	}
 
 	private async resetChat(task: Task): Promise<void> {
@@ -826,10 +823,9 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				},
 				cancelCurrentTask: (beforeStop) => this.api.cancelCurrentTask(beforeStop),
 				resumeTask: async (taskId, beforeReplace) => {
-					await this.refreshChatOnFailure(
-						// Another provider would end the session, with the open task already closed.
-						this.api.resumeTask(taskId, { beforeReplace, onlyProvider: providerIdentifiers.zooGateway }),
-					)
+					// Another provider would end the session, with the open task already closed.
+					const options = { beforeReplace, onlyProvider: providerIdentifiers.zooGateway }
+					await this.refreshChatOnFailure(this.api.resumeTask(taskId, options))
 					if (this.provider.getCurrentTask()?.taskId !== taskId) {
 						throw new Error("The task was closed in the IDE before it resumed")
 					}

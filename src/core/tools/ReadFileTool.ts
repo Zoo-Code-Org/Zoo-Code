@@ -256,12 +256,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
 			task.didToolFailInCurrentTurn = true
 
-			const errorResult = fileResults
-				.filter((r) => r.nativeContent)
-				.map((r) => r.nativeContent)
-				.join("\n\n---\n\n")
-
-			pushToolResult(errorResult || `Error: ${errorMsg}`)
+			this.buildAndPushResult(task, fileResults, pushToolResult)
 		}
 	}
 

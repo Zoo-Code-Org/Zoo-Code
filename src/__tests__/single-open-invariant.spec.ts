@@ -848,6 +848,7 @@ describe("Single-open-task invariant", () => {
 			{ when: "the session ended", picked: undefined, opened: false, own: "saved", kept: "before" },
 			{ when: "the session ended", picked: undefined, opened: false, own: undefined, kept: "before" },
 			{ when: "the user picked another profile", picked: "other", opened: false, own: "saved", kept: "other" },
+			{ when: "the user picked another model", model: "newer", opened: false, own: "saved", kept: "saved" },
 			// The user's new task started with the restored profile, so the IDE stays on it.
 			{ when: "the user opened a task", picked: undefined, opened: true, own: "saved", kept: "saved" },
 			{
@@ -859,7 +860,7 @@ describe("Single-open-task invariant", () => {
 			},
 			{ when: "the undo failed", opened: false, undoFails: true, own: "saved", kept: "saved" },
 		])("leaves the IDE on profile $kept when $when during a resume that set its own ($own)", async (testCase) => {
-			const { picked, opened, inUndo, undoFails, own, kept } = testCase
+			const { picked, model, opened, inUndo, undoFails, own, kept } = testCase
 			const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
 			const { provider, registry } = makeProvider()
 			const values: Record<string, unknown> = { currentApiConfigName: "before" }
@@ -873,7 +874,7 @@ describe("Single-open-task invariant", () => {
 			let storedName = "before"
 			// Settings given to an API start are in use without being saved in the profile.
 			const inUse = { apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId: "never saved" }
-			let settings: ProviderSettings = inUse
+			let settings: ProviderSettings = { ...inUse, zooSessionToken: "signed out since" }
 			Object.assign(provider, {
 				evictCurrentTask: vi.fn(async () => void registry.remove("open")),
 				postStateToWebview: vi.fn(),
@@ -885,7 +886,9 @@ describe("Single-open-task invariant", () => {
 					getProviderSettings: () => settings,
 					setProviderSettings: async (value: ProviderSettings) => void (settings = value),
 				},
+				setModeConfig: vi.fn(),
 				providerSettingsManager: {
+					saveConfig: async (name: string) => name,
 					getProfile: async () => profiles[1],
 					listConfig: async () => profiles,
 					activateProfile: async ({ name }: { name: string }) => {
@@ -905,6 +908,8 @@ describe("Single-open-task invariant", () => {
 				.mockImplementationOnce(async () => {
 					expect(values.currentApiConfigName).toBe("saved")
 					if (picked) await provider.activateProviderProfile({ name: picked }, { persistModeConfig: false })
+					if (model)
+						await provider.upsertProviderProfile("saved", { ...profiles[1], zooGatewayModelId: model })
 					if (opened) registry.push(newer)
 					else sessionOn = false
 					return state
@@ -923,7 +928,8 @@ describe("Single-open-task invariant", () => {
 			// Not waited for: the caller must not hear of the refusal before everything is put back.
 			expect(values.currentApiConfigName).toBe(kept)
 			expect(storedName).toBe(kept)
-			expect(settings).toMatchObject(kept === "before" ? inUse : { zooGatewayModelId: kept })
+			expect(settings).toMatchObject(kept === "before" ? inUse : { zooGatewayModelId: model ?? kept })
+			expect(settings).not.toHaveProperty("zooSessionToken")
 			if (undoFails) expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("disk full"))
 		})
 

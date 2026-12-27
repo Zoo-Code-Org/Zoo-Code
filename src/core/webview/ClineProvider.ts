@@ -234,6 +234,7 @@ function scheduleTask(
 
 export type HistoryTaskOptions = {
 	startTask?: boolean
+	skipPreparation?: boolean
 	/** Called right before the open task closes, where throwing leaves it open, and again before this one opens. */
 	beforeReplace?: () => void
 	/** Refuses, before the open task closes, a task whose own or mode's profile uses another provider. */
@@ -317,6 +318,8 @@ export class ClineProvider
 	private taskRegistry = new TaskRegistry()
 	private taskScheduler = new TaskScheduler()
 	private lmStudioPreparation = new WeakMap<Task, AbortController>()
+	/** Counts the profile and model changes applied, so that an undo leaves a newer one alone. */
+	private appliedProfileSaves = 0
 	private static readonly delegationTransitionLocks = new Map<string, Promise<void>>()
 	private cancelledDelegationChildIds = new Set<string>()
 	private _workspaceTracker?: WorkspaceTracker // workSpaceTracker read-only for access outside this class
@@ -1608,17 +1611,20 @@ export class ClineProvider
 		}
 		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {
 			const options = { persistModeConfig: false, ...persistence, expectedCurrentTaskId: historyItem.id }
-			const assertInUse = () => {
-				const inUse = this.contextProxy.getValue("currentApiConfigName")
-				if (isSuperseded() || inUse !== name) throw new Error("another task or profile is in use")
-			}
 			const beforeApply = (profile?: ProviderSettings) => {
 				assertStillWanted(profile)
 				if (!profile) return
 				if (!profile.apiProvider) throw new Error("it has no provider")
 				const previous = { name: this.contextProxy.getValue("currentApiConfigName") ?? "default" }
-				// The settings in use can differ from the ones saved in that profile.
-				const settings = this.contextProxy.getProviderSettings()
+				// The settings in use can differ from the ones saved in that profile. The token stays out: a sign-out
+				// can be what ended the session, and must not be undone.
+				const { zooSessionToken: _token, ...settings } = this.contextProxy.getProviderSettings()
+				const saves = this.appliedProfileSaves
+				const assertInUse = () => {
+					const isInUse = this.contextProxy.getValue("currentApiConfigName") === name
+					if (isSuperseded() || !isInUse || saves !== this.appliedProfileSaves)
+						throw new Error("another task, profile or model is in use")
+				}
 				const undoOptions = { ...options, settings, beforeApply: assertInUse }
 				undo.push(() => this.activateProviderProfile(previous, undoOptions))
 			}
@@ -2150,8 +2156,8 @@ export class ClineProvider
 
 	/** Stops a change that was asked for from outside the chat when the user opened another task meanwhile. */
 	private assertTaskStillOpen(expectedTaskId: string | null | undefined) {
-		if (expectedTaskId === undefined || (this.getCurrentTask()?.taskId ?? null) === expectedTaskId) return
-		throw new TaskSupersededError()
+		const openTaskId = this.getCurrentTask()?.taskId ?? null
+		if (expectedTaskId !== undefined && openTaskId !== expectedTaskId) throw new TaskSupersededError()
 	}
 
 	private async handleModeSwitchUnlocked(
@@ -2561,6 +2567,7 @@ export class ClineProvider
 			)
 
 			if (failedActivation) throw failedActivation.reason
+			this.appliedProfileSaves += 1
 
 			if (signal.aborted) return id
 
@@ -4556,16 +4563,10 @@ export class ClineProvider
 
 	/** The provider settings a task runs with when `values` are the saved settings. */
 	private resolveProviderSettings(values: RooCodeSettings): ProviderSettings {
-		const providerSettings = this.contextProxy.getProviderSettings(values)
-
-		if (!providerSettings.apiProvider) {
-			providerSettings.apiProvider =
-				values.apiProvider && !isRetiredProvider(values.apiProvider)
-					? values.apiProvider
-					: providerIdentifiers.anthropic
-		}
-
-		return providerSettings
+		const settings = this.contextProxy.getProviderSettings(values)
+		const saved = values.apiProvider
+		settings.apiProvider ||= saved && !isRetiredProvider(saved) ? saved : providerIdentifiers.anthropic
+		return settings
 	}
 
 	/** Checks the settings a new task would get from `configuration`, before any of them are saved. */
