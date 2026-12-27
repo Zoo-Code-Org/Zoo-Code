@@ -416,6 +416,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		it.each([
 			{ expectedCurrentTaskId: "test-task-id", applies: true },
 			{ expectedCurrentTaskId: "other-task-id", applies: false },
+			{ expectedCurrentTaskId: null, applies: false },
 		])(
 			"expectedCurrentTaskId $expectedCurrentTaskId rebuilds and sticky-writes the current task: $applies",
 			async ({ expectedCurrentTaskId, applies }) => {
@@ -625,6 +626,42 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			)
 		})
 
+		it("leaves the open copy of a task on its own settings when resuming it is refused", async () => {
+			const historyItem = { number: 1, ts: 1, task: "Test", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+			const updateApiConfiguration = vi.fn()
+			const setTaskApiConfigName = vi.fn()
+			// Supplies only the members that profile activation touches on the current task.
+			const open = { taskId: "h", updateApiConfiguration, setTaskApiConfigName, emit: vi.fn() } as unknown as Task
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(open)
+			const saved = { id: "saved-id", name: "saved", apiProvider: providerIdentifiers.anthropic }
+			const kept = { id: "kept-id", name: "kept", apiProvider: providerIdentifiers.openrouter }
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([saved, kept])
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue(saved)
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockImplementation(async (profile) =>
+				"name" in profile && profile.name === "saved" ? saved : kept,
+			)
+			const profileInUse = () => provider.contextProxy.getValue("currentApiConfigName")
+			await provider.contextProxy.setValue("currentApiConfigName", "kept")
+			const seen: unknown[] = []
+
+			await expect(
+				provider.createTaskWithHistoryItem(
+					{ ...historyItem, id: "h", apiConfigName: "saved" },
+					{
+						beforeReplace: () => {
+							seen.push(profileInUse())
+							if (profileInUse() === "saved") throw new Error("the session ended")
+						},
+					},
+				),
+			).rejects.toThrow("the session ended")
+
+			expect(seen).toContain("saved")
+			expect(profileInUse()).toBe("kept")
+			expect(updateApiConfiguration).not.toHaveBeenCalled()
+			expect(setTaskApiConfigName).not.toHaveBeenCalled()
+		})
+
 		it.each([
 			{ name: "its own profile", item: { apiConfigName: "own", mode: "code" }, uses: "own" },
 			{ name: "a deleted profile", item: { apiConfigName: "gone", mode: "code" }, uses: undefined },
@@ -658,7 +695,8 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				profiles.find(({ name }) => "name" in params && name === params.name)!,
 			)
 			if (item.mode === "gone") vi.mocked(getModeBySlug).mockReturnValueOnce(undefined)
-			const result = await provider["getHistoryTaskProfile"](item as unknown as HistoryItem)
+			const base = { id: "h", number: 1, ts: 1, task: "Test", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+			const result = await provider["getHistoryTaskProfile"]({ ...base, ...item })
 			expect(result?.apiProvider).toBe(uses && apiProviders[uses as keyof typeof apiProviders])
 			expect(result?.name).toBe(uses)
 		})

@@ -1610,7 +1610,9 @@ export class ClineProvider
 			refused = false
 		}
 		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {
-			const options = { persistModeConfig: false, ...persistence, expectedCurrentTaskId: historyItem.id }
+			// A guarded restore can still be refused, so the open task keeps its settings until it is replaced.
+			const expectedCurrentTaskId = options?.beforeReplace ? null : historyItem.id
+			const base = { persistModeConfig: false, ...persistence, expectedCurrentTaskId }
 			const beforeApply = (profile?: ProviderSettings) => {
 				assertStillWanted(profile)
 				if (!profile) return
@@ -1625,10 +1627,9 @@ export class ClineProvider
 					if (isSuperseded() || !isInUse || saves !== this.appliedProfileSaves)
 						throw new Error("another task, profile or model is in use")
 				}
-				const undoOptions = { ...options, settings, beforeApply: assertInUse }
-				undo.push(() => this.activateProviderProfile(previous, undoOptions))
+				undo.push(() => this.activateProviderProfile(previous, { ...base, settings, beforeApply: assertInUse }))
 			}
-			return this.activateProviderProfile({ name }, { ...options, beforeApply })
+			return this.activateProviderProfile({ name }, { ...base, beforeApply })
 		}
 		await eviction
 		assertStillWanted()
@@ -2646,8 +2647,8 @@ export class ClineProvider
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
-			/** Rebuild and sticky-write only when this task is still current. */
-			expectedCurrentTaskId?: string
+			/** Rebuild and sticky-write only when this task is still current. Null leaves every task as it is. */
+			expectedCurrentTaskId?: string | null
 			/** Called before the activation, and with the loaded profile right before its settings apply; throwing stops it. */
 			beforeApply?: (profile?: ProviderSettings) => void
 			/** Applied instead of the settings saved in the profile. */

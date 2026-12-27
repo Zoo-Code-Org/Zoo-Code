@@ -1055,6 +1055,7 @@ describe("ClineProvider flicker-free cancel", () => {
 
 	it("calls beforeStop right before the task stops, and not when reading its history fails first", async () => {
 		const order: string[] = []
+		// Only the members that cancelTask uses. Constructing a real Task starts it.
 		const task = {
 			taskId: "task-1",
 			instanceId: "instance-1",
@@ -1063,9 +1064,9 @@ describe("ClineProvider flicker-free cancel", () => {
 			abortTask: vi.fn().mockResolvedValue(undefined),
 			requestAbandon: vi.fn(),
 			isStreaming: false,
-		}
-		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task as unknown as Task)
-		vi.spyOn(provider, "createTaskWithHistoryItem").mockResolvedValue(task as unknown as Task)
+		} as unknown as Task
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		vi.spyOn(provider, "createTaskWithHistoryItem").mockResolvedValue(task)
 		const beforeStop = () => void order.push("beforeStop")
 
 		vi.spyOn(provider, "getTaskWithId").mockRejectedValueOnce(new Error("disk error"))

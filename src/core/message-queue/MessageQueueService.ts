@@ -124,6 +124,12 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		return message
 	}
 
+	/** Takes the remote messages at the front of the queue, up to the first local one. */
+	public takeRemote(): QueuedMessage[] {
+		const message = this.nextUnclaimed()?.remote && this.dequeueMessage()
+		return message ? [message, ...this.takeRemote()] : []
+	}
+
 	/**
 	 * One drain call. It returns the next message. If edits hold every message, the call waits.
 	 * The "drained" event then sends one of the held messages when its edit ends.

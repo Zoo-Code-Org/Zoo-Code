@@ -92,8 +92,9 @@ describe("Task.hasPendingAsk", () => {
 		["the task was aborted", [{ ts: 5, type: "ask", ask: "command" }], 5, undefined, true, false],
 	])(
 		"matches whether an ask is waiting when %s",
-		(_name, messages, lastMessageTs, askResponse, aborted, expected) => {
+		async (_name, messages, lastMessageTs, askResponse, aborted, expected) => {
 			const task = buildTask()
+			await attachQueue(task)
 			fields(task).clineMessages = messages
 			fields(task).lastMessageTs = lastMessageTs
 			fields(task).askResponse = askResponse
@@ -149,7 +150,12 @@ describe("remote commands on a real task", () => {
 			payload: { askTs: task.lastMessageTs, text: "go ahead" },
 		})
 
-		await expect(asked).resolves.toEqual({ response: "yesButtonClicked", text: "go ahead", images: undefined })
+		await expect(asked).resolves.toEqual({
+			response: "yesButtonClicked",
+			text: "go ahead",
+			images: [],
+			segments: userSegments("go ahead"),
+		})
 		expect(acks).toEqual([{ commandId: "a1", status: "acked" }])
 		expect(task.hasPendingAsk()).toBe(false)
 	})
@@ -234,8 +240,8 @@ describe("remote commands on a real task", () => {
 
 		it.each([
 			[
-				"a denial with feedback",
-				(task: Task) => task.denyAsk({ text: "use the trash instead" }),
+				"a denial with text from the web",
+				(task: Task) => toRemoteHostTask(task).denyAsk({ text: "use the trash instead" }),
 				"noButtonClicked",
 			],
 			[
@@ -266,6 +272,51 @@ describe("remote commands on a real task", () => {
 			expect(task.messageQueueService.messages).toMatchObject([{ text: "typed in the IDE" }])
 		})
 
+		it("stays queued behind a reply that arrived before it", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			const asked = task.ask("command", "rm -rf data", false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+
+			// ask() reads the reply at its next poll, so this message arrives before that.
+			await toRemoteHostTask(task).submitMessage("use the trash instead")
+			await sendWhileBusy(task)
+
+			await expect(asked).resolves.toMatchObject({ text: "use the trash instead" })
+			expect(task.messageQueueService.messages).toMatchObject([{ text }])
+		})
+
+		it("leaves an answer given in the IDE as it is, such as the permissions for a batch of files", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			const asked = task.ask("tool", JSON.stringify({ tool: "readFile", path: "a.ts" }), false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+			const permissions = JSON.stringify({ "a.ts": true, "b.ts": false })
+
+			task.handleWebviewAskResponse("objectResponse", permissions)
+
+			await expect(asked).resolves.toMatchObject({ response: "objectResponse", text: permissions })
+			expect(task.messageQueueService.messages).toMatchObject([{ text }])
+		})
+
+		it("answers a question first, so a reply to that question is refused instead of used for a later one", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			let acks: unknown
+			// The question is on screen, but not saved yet, so the queued message has not answered it.
+			fields(task).addToClineMessages = vi.fn(async (message: ClineMessage) => {
+				task.clineMessages.push(message)
+				const payload = { askTs: message.ts, text: "the second one" }
+				acks = await runRemote(task, { commandId: "m2", type: "message", taskId: "task-1", payload })
+			})
+
+			await expect(task.ask("followup", "Which one?", false)).resolves.toMatchObject({ text })
+			expect(acks).toEqual([{ commandId: "m2", status: "failed", errorCode: "no_pending_ask" }])
+			expect(task.messageQueueService.isEmpty()).toBe(true)
+		})
+
 		it("goes along with feedback, but not with an automatic denial, after a command was denied for the whole turn", async () => {
 			const task = buildTask()
 			await attachQueue(task)
@@ -279,7 +330,7 @@ describe("remote commands on a real task", () => {
 
 			const asked = task.ask("command", "echo 2", false)
 			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
-			task.denyAsk({ text: "stop" })
+			toRemoteHostTask(task).denyAsk({ text: "stop" })
 			await expect(asked).resolves.toMatchObject({ text: `${text}\n\nstop` })
 			expect(task.messageQueueService.isEmpty()).toBe(true)
 		})
