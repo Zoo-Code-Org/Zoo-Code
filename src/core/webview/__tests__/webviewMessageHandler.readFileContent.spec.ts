@@ -65,6 +65,7 @@ vi.mock("../../mentions/resolveImageMentions", () => ({
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 import * as fs from "fs/promises"
+import { resolve } from "node:path"
 
 const MOCK_CWD = "/mock/workspace/project"
 
@@ -123,6 +124,42 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		)
 	})
 
+	it("rejects a directory before attempting to open it", async () => {
+		vi.mocked(fs.lstat).mockResolvedValueOnce({ isFile: () => false } as Awaited<ReturnType<typeof fs.lstat>>)
+		await webviewMessageHandler(mockProvider, { type: "readFileContent", text: "src", requestId: "folder" })
+		expect(fs.open).not.toHaveBeenCalled()
+		expect(mockProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+			type: "fileContent",
+			requestId: "folder",
+			fileContent: { path: "src", content: null, error: "Path is outside workspace" },
+		})
+	})
+	it.each(["directory", ...(process.platform === "win32" ? [] : ["device"]), "redirected parent"])(
+		"refuses an opened file after replacement by a %s",
+		async (kind) => {
+			previewHandle.stat.mockResolvedValueOnce({
+				ino: 12n,
+				dev: kind === "device" ? 2n : 1n,
+				isFile: () => kind !== "directory",
+			})
+			if (kind === "redirected parent")
+				vi.mocked(fs.realpath)
+					.mockResolvedValueOnce(resolve(MOCK_CWD, "src/file.ts"))
+					.mockResolvedValueOnce("/outside/other")
+			await webviewMessageHandler(mockProvider, {
+				type: "readFileContent",
+				text: "src/file.ts",
+				requestId: "changed",
+			})
+			expect(previewHandle.close).toHaveBeenCalledOnce()
+			expect(previewHandle.readFile).not.toHaveBeenCalled()
+			expect(mockProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+				type: "fileContent",
+				requestId: "changed",
+				fileContent: { path: "src/file.ts", content: null, error: "Preview target changed" },
+			})
+		},
+	)
 	it("closes a replaced file without reading from the swapped handle", async () => {
 		const { close, readFile } = previewHandle
 		previewHandle.stat.mockResolvedValueOnce({ ino: 99n, dev: 1n, isFile: () => true })
