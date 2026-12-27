@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { EventEmitter } from "events"
 import fs from "fs/promises"
 import * as path from "path"
@@ -34,7 +35,7 @@ import { Package } from "../shared/package"
 import type { Mode } from "../shared/modes"
 import type { ClineProvider } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
-import { deliverIncomingMessage, getIncomingTask } from "../core/webview/incomingMessage"
+import { deliverIncomingMessage, getIncomingTask, requestApiMessageRoute } from "../core/webview/incomingMessage"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
 import { getErrorCode } from "../core/task-persistence/readFileWithMissingRetry"
@@ -421,30 +422,42 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			return
 		}
 
-		// Initialization can finish before ChatView receives the first message for this run.
-		const target = this.sidebarProvider.webviewTask
-		if (
-			currentTask &&
-			(!currentTask.isInitialized || !target || getIncomingTask(this.sidebarProvider, target) !== currentTask)
-		) {
+		if (currentTask) {
 			const trimmed = text?.trim() ?? ""
 			if (!trimmed && !images?.length) return
-			const accepted = await deliverIncomingMessage(this.sidebarProvider, {
-				type: "queueMessage",
+
+			const target = {
 				taskId: currentTask.taskId,
 				taskInstanceId: currentTask.instanceId,
+				requestId: randomUUID(),
+			}
+			const displayed = this.sidebarProvider.webviewTask
+			const route =
+				currentTask.isInitialized &&
+				displayed &&
+				getIncomingTask(this.sidebarProvider, displayed) === currentTask
+					? await requestApiMessageRoute(this.sidebarProvider, target)
+					: "queue"
+			if (route !== "queue" && route !== "feedback") throw new Error("ChatView did not accept the message.")
+
+			const accepted = await deliverIncomingMessage(this.sidebarProvider, {
+				...target,
+				type: route === "queue" ? "queueFeedback" : "askResponse",
+				askResponse: "messageResponse",
 				text: trimmed,
 				images,
 				segments: userSegments(trimmed),
 			})
-			if (!accepted) throw new Error("The task did not accept the queued message.")
+			if (!accepted) throw new Error("The task did not accept the message.")
+			if (route === "feedback") {
+				void this.sidebarProvider.postMessageToWebview({ type: "askResponseResult", ...target, success: true })
+			}
 			return
 		}
 
 		await this.sidebarProvider.postMessageToWebview({
 			type: "invoke",
 			invoke: "sendMessage",
-			...(currentTask && target),
 			text,
 			images,
 			segments: userSegments(text ?? ""),

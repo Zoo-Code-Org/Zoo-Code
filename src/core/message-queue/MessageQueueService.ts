@@ -6,6 +6,9 @@ import type { MentionSegment, QueuedMessage } from "@roo-code/types"
 
 import { normalizeSegments } from "../../shared/mentionSegments"
 
+// API feedback must keep its intent through edits, claims and releases.
+export type QueueEntry = QueuedMessage & { intent?: "feedback" }
+
 export interface QueueEvents {
 	stateChanged: [messages: QueuedMessage[]]
 	/** A blocked drain found a message. The consumer sends it. */
@@ -13,7 +16,7 @@ export interface QueueEvents {
 }
 
 export class MessageQueueService extends EventEmitter<QueueEvents> {
-	private _messages: QueuedMessage[]
+	private _messages: QueueEntry[]
 	private claimedMessageIds = new Set<string>()
 	private editTokens = new Map<string, number>()
 	private editSeq = 0
@@ -36,12 +39,18 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		return { index, message: this._messages[index] }
 	}
 
-	public addMessage(text: string, images?: string[], segments?: MentionSegment[]): QueuedMessage | undefined {
+	public addMessage(
+		text: string,
+		images?: string[],
+		segments?: MentionSegment[],
+		intent?: QueueEntry["intent"],
+	): QueuedMessage | undefined {
 		if (!text && !images?.length) {
 			return undefined
 		}
 
-		const message: QueuedMessage = {
+		const message: QueueEntry = {
+			intent,
 			timestamp: Date.now(),
 			id: uuidv4(),
 			text,
@@ -150,7 +159,7 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		}
 	}
 
-	public claimNextMessage(): QueuedMessage | undefined {
+	public claimNextMessage(): QueueEntry | undefined {
 		const message = this._messages.find((candidate) => !this.claimedMessageIds.has(candidate.id))
 		if (message) {
 			this.claimedMessageIds.add(message.id)

@@ -83,6 +83,7 @@ export interface ExtensionMessage {
 		| "settingsSaveResult"
 		| "queueMessageResult"
 		| "askResponseResult"
+		| "apiMessageRouteRequest"
 		| "cancelTaskResult"
 		| "vsCodeLmApiAvailable"
 		| "updatePrompt"
@@ -600,6 +601,7 @@ export interface WebviewMessage {
 		| "customInstructions"
 		| "webviewDidLaunch"
 		| "chatViewTask"
+		| "apiMessageRoute"
 		| "webviewHeartbeat"
 		| "webviewDidFocus"
 		| "newTask"
@@ -790,6 +792,7 @@ export interface WebviewMessage {
 	context?: string
 	dataUri?: string
 	askResponse?: ClineAskResponse
+	apiMessageRoute?: "queue" | "feedback" | "refuse"
 	apiConfiguration?: ProviderSettings
 	images?: string[]
 	bool?: boolean

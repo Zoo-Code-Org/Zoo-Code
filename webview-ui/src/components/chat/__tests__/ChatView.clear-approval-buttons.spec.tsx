@@ -482,20 +482,42 @@ describe("ChatView approval button behavior", () => {
 		)
 	})
 
-	it("queues an image-only API message for the displayed run without clearing the draft", async () => {
+	function requestRoute(run = target) {
+		const data = { type: "apiMessageRouteRequest", requestId: "api-1", ...run }
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data }))
+		})
+	}
+
+	it.each([
+		{ ...target, taskId: "other" },
+		{ ...target, taskInstanceId: "previous" },
+	])("refuses an API route for a different run: %o", async (run) => {
+		renderChatView()
+		await act(async () => hydrateState(commandAsk(), true))
+		await screen.findByText(RUN_BUTTON_LABEL)
+		requestRoute(run)
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "apiMessageRoute",
+			requestId: "api-1",
+			...run,
+			apiMessageRoute: "refuse",
+		})
+		expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
+	})
+
+	it("requests queue delivery during a turn without clearing the draft", async () => {
 		renderChatView()
 		await act(async () => hydrateState([{ type: "say", say: "task", ts: 1, text: "In progress" }], true))
 		await screen.findByLabelText("chat:stop.title")
 		const input = screen.getByRole("textbox")
 		fireEvent.input(input, { target: { value: "draft" } })
-		const images = ["data:image/png;base64,YQ=="]
-		invoke("sendMessage", undefined, images, target)
+		requestRoute()
 		expect(vscode.postMessage).toHaveBeenCalledWith({
-			type: "queueMessage",
+			type: "apiMessageRoute",
+			requestId: "api-1",
 			...target,
-			text: "",
-			images,
-			segments: [],
+			apiMessageRoute: "queue",
 		})
 		expect(input).toHaveValue("draft")
 	})
@@ -509,17 +531,24 @@ describe("ChatView approval button behavior", () => {
 		const composer = screen.getByRole("textbox")
 		fireEvent.input(composer, { target: { value: "my draft" } })
 		vi.mocked(vscode.postMessage).mockClear()
-		invoke("sendMessage", "answer", [], target)
+		requestRoute()
 		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "apiMessageRoute",
+			requestId: "api-1",
 			...target,
-			...(isProtected ? { type: "queueMessage" } : { type: "askResponse", askResponse: "messageResponse" }),
-			text: "answer",
-			images: [],
-			segments: [{ text: "answer", source: "generated" }],
+			apiMessageRoute: isProtected ? "queue" : "feedback",
 		})
 		expect(vscode.postMessage).toHaveBeenCalledTimes(1)
 		expect(composer).toHaveValue("my draft")
-		if (isProtected) expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
+		expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
+		if (!isProtected) {
+			const data = { type: "askResponseResult", ...target, requestId: "api-1", success: true }
+			act(() => {
+				window.dispatchEvent(new MessageEvent("message", { data }))
+			})
+			expect(screen.queryByText(RUN_BUTTON_LABEL)).not.toBeInTheDocument()
+			expect(composer).toHaveValue("my draft")
+		}
 	})
 
 	it.each([false, true])(

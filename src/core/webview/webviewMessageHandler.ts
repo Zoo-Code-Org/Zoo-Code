@@ -111,7 +111,12 @@ import {
 } from "../../api/providers/github-copilot"
 import { openMention } from "../mentions"
 import { generatedSegments, normalizeSegments } from "../../shared/mentionSegments"
-import { deliverIncomingMessage, getIncomingTask, resolveIncomingImages } from "./incomingMessage"
+import {
+	deliverIncomingMessage,
+	getIncomingTask,
+	resolveApiMessageRoute,
+	resolveIncomingImages,
+} from "./incomingMessage"
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
 import { getWorkspacePath } from "../../utils/path"
 import { isPathOutsideWorkspace, decodeUntrustedPathToStable, isRealPathOutsideWorkspace } from "../../utils/pathUtils"
@@ -607,6 +612,9 @@ export const webviewMessageHandler = async (
 			if (process.env.ROO_CODE_THEME_FIXTURE_PROBE === "1" && message.requestId && message.themeFixture) {
 				provider.resolveWebviewThemeFixtureProbe(message.requestId, message.themeFixture)
 			}
+			break
+		case "apiMessageRoute":
+			resolveApiMessageRoute(provider, message)
 			break
 		case "chatViewTask": {
 			const task = getIncomingTask(provider, message)

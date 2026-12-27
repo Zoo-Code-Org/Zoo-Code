@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import * as vscode from "vscode"
 
+import type { ExtensionMessage, WebviewMessage } from "@roo-code/types"
+
 import { API } from "../api"
+import { webviewMessageHandler } from "../../core/webview/webviewMessageHandler"
 import { userSegments } from "../../shared/mentionSegments"
 import { ClineProvider } from "../../core/webview/ClineProvider"
 import { makeClineProviderFactory } from "../../test-utils/provider"
@@ -13,7 +16,7 @@ describe("API - SendMessage Command", () => {
 	let api: API
 	let mockOutputChannel: vscode.OutputChannel
 	let mockProvider: ClineProvider
-	let mockPostMessageToWebview: ReturnType<typeof vi.fn<(message: unknown) => Promise<void>>>
+	let mockPostMessageToWebview: ReturnType<typeof vi.fn<(message: ExtensionMessage) => Promise<void>>>
 	let mockLog: ReturnType<typeof vi.fn<(...args: unknown[]) => void>>
 
 	beforeEach(() => {
@@ -22,7 +25,7 @@ describe("API - SendMessage Command", () => {
 			appendLine: vi.fn(),
 		} as unknown as vscode.OutputChannel
 
-		mockPostMessageToWebview = vi.fn<(message: unknown) => Promise<void>>().mockResolvedValue(undefined)
+		mockPostMessageToWebview = vi.fn<(message: ExtensionMessage) => Promise<void>>().mockResolvedValue(undefined)
 
 		mockProvider = {
 			context: {} as vscode.ExtensionContext,
@@ -118,6 +121,7 @@ describe("API - SendMessage Command", () => {
 				instanceId: "run-1",
 				isInitialized,
 				isTaskLoopActive: isInitialized,
+				handleWebviewAskResponse: vi.fn(),
 				messageQueueService: { addMessage: vi.fn().mockReturnValue({ id: "queued" }) },
 			}
 			Object.assign(mockProvider, {
@@ -135,6 +139,7 @@ describe("API - SendMessage Command", () => {
 				expected,
 				["image"],
 				userSegments(expected),
+				"feedback",
 			)
 			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
 		})
@@ -166,18 +171,110 @@ describe("API - SendMessage Command", () => {
 			const task = registerTask(true)
 			mockProvider.webviewTask = displayed
 			await api.sendMessage("next")
-			expect(task.messageQueueService.addMessage).toHaveBeenCalledWith("next", [], userSegments("next"))
+			expect(task.messageQueueService.addMessage).toHaveBeenCalledWith(
+				"next",
+				[],
+				userSegments("next"),
+				"feedback",
+			)
 			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
 		})
 
-		it("leaves routing to ChatView once it confirms the initialized run", async () => {
+		const target = { taskId: "task-1", taskInstanceId: "run-1" }
+
+		function respond(apiMessageRoute: WebviewMessage["apiMessageRoute"], index = 0, run = target) {
+			const request = mockPostMessageToWebview.mock.calls[index]?.[0]
+			expect(request).toEqual({ type: "apiMessageRouteRequest", requestId: expect.any(String), ...target })
+			return webviewMessageHandler(mockProvider, {
+				type: "apiMessageRoute",
+				requestId: request.requestId,
+				...run,
+				apiMessageRoute,
+			})
+		}
+
+		it("matches concurrent submissions to their routes and delivers each only once", async () => {
 			const task = registerTask(true)
-			mockProvider.webviewTask = { taskId: task.taskId, taskInstanceId: task.instanceId }
-			await api.sendMessage("answer")
-			expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
-			expect(mockPostMessageToWebview).toHaveBeenCalledWith(
-				expect.objectContaining({ invoke: "sendMessage", text: "answer", ...mockProvider.webviewTask }),
+			mockProvider.webviewTask = target
+			const feedback = api.sendMessage("answer")
+			const image = api.sendMessage(undefined, ["image"])
+			await respond("queue", 1)
+			await image
+			expect(task.messageQueueService.addMessage).toHaveBeenCalledWith("", ["image"], [], "feedback")
+			expect(task.handleWebviewAskResponse).not.toHaveBeenCalled()
+			await respond("feedback")
+			await feedback
+			expect(mockPostMessageToWebview).toHaveBeenLastCalledWith({
+				type: "askResponseResult",
+				...target,
+				requestId: mockPostMessageToWebview.mock.calls[0][0].requestId,
+				success: true,
+			})
+			await respond("queue")
+			expect(task.handleWebviewAskResponse).toHaveBeenCalledWith(
+				"messageResponse",
+				"answer",
+				[],
+				userSegments("answer"),
 			)
+			expect(task.messageQueueService.addMessage).toHaveBeenCalledTimes(1)
+		})
+
+		it.each(["queue", "feedback"] as const)(
+			"rejects %s if the task restarts during image resolution",
+			async (route) => {
+				const task = registerTask(true)
+				mockProvider.webviewTask = target
+				const successor = { ...task, instanceId: "run-2" }
+				Object.assign(mockProvider, {
+					getState: async () => {
+						Object.assign(mockProvider, { getCurrentTask: () => successor })
+						return {}
+					},
+				})
+				const send = api.sendMessage("next", ["image"])
+				await respond(route)
+				await expect(send).rejects.toThrow("did not accept")
+				expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
+				expect(task.handleWebviewAskResponse).not.toHaveBeenCalled()
+			},
+		)
+
+		it("rejects a confirmed send when the queue refuses it", async () => {
+			const task = registerTask(true)
+			task.messageQueueService.addMessage.mockReturnValue(undefined)
+			mockProvider.webviewTask = target
+			const send = api.sendMessage("next")
+			await respond("queue")
+			await expect(send).rejects.toThrow("did not accept")
+		})
+
+		it.each([
+			{ route: "refuse", run: target },
+			{ route: "feedback", run: { ...target, taskInstanceId: "other" } },
+		] as const)("rejects a refused or mismatched route: %o", async ({ route, run }) => {
+			const task = registerTask(true)
+			mockProvider.webviewTask = target
+			const send = api.sendMessage("next")
+			await respond(route, 0, run)
+			await expect(send).rejects.toThrow("did not accept")
+			expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(task.handleWebviewAskResponse).not.toHaveBeenCalled()
+		})
+
+		it("ignores a route received after timeout", async () => {
+			vi.useFakeTimers()
+			try {
+				const task = registerTask(true)
+				mockProvider.webviewTask = target
+				const refused = expect(api.sendMessage("next")).rejects.toThrow("did not accept")
+				await vi.advanceTimersByTimeAsync(5_000)
+				await refused
+				await respond("queue")
+				expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
+			} finally {
+				vi.useRealTimers()
+			}
 		})
 
 		it.each(["abort", "abandoned"])("rejects a send after a confirmed run sets %s", async (flag) => {

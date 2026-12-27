@@ -347,7 +347,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	// A failed submission may restore the controls only while the same prompt is displayed.
 	const pendingAskId = useRef<string>()
+	const pendingApiFeedbackId = useRef<string>()
 	const syncChatControls = useEventCallback(() => {
+		pendingApiFeedbackId.current = undefined
 		pendingAskId.current = undefined
 		// if last message is an ask, show user ask UI
 		// if user finished a task, then start a new task with a new conversation history since in this moment that the extension is waiting for user response, the user could close the extension and the conversation history would be lost.
@@ -782,85 +784,62 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[taskTarget, segmentsFor, postDraft],
 	)
 
-	/**
-	 * Handles sending messages to the extension
-	 * @param text - The message text to send
-	 * @param images - Array of image data URLs to send with the message
-	 */
+	// Use the same committed controls for the composer and extension API.
+	const getMessageRoute = useEventCallback(() => {
+		if (apiConfiguration.apiProvider && isRetiredProvider(apiConfiguration.apiProvider)) {
+			setShowRetiredProviderWarning(true)
+			return "refuse"
+		}
+
+		// Preserve queue order and keep chat messages out of a running terminal.
+		if (sendingDisabled || showStop || messageQueue.length > 0 || clineAskRef.current === "command_output") {
+			return "queue"
+		}
+		if (!messages.length) return "newTask"
+
+		switch (clineAskRef.current) {
+			case undefined:
+			case "followup":
+			case "tool":
+			case "command":
+			case "use_mcp_server":
+			case "completion_result":
+			case "resume_task":
+			case "resume_completed_task":
+			case "mistake_limit_reached":
+				return "feedback"
+			default:
+				return "refuse"
+		}
+	})
+
 	const handleSendMessage = useEventCallback(
 		(text: string, images: string[], segmentsOverride?: MentionSegment[]) => {
 			if (pendingDraft.current && !segmentsOverride) return
 			text = text.trim()
+			if (!text && !images.length) return
+
+			const route = getMessageRoute()
+			if (route === "refuse") return
 			const override = segmentsOverride && trimSegments(segmentsOverride)
-
-			if (text || images.length > 0) {
-				// Intercept when the active provider is retired — show a
-				// WarningRow instead of sending anything to the backend.
-				if (apiConfiguration.apiProvider && isRetiredProvider(apiConfiguration.apiProvider)) {
-					setShowRetiredProviderWarning(true)
-					return
+			if (route === "queue") {
+				try {
+					queueDraft(text, images, override)
+				} catch (error) {
+					console.error(`Failed to queue message: ${error instanceof Error ? error.message : String(error)}`)
 				}
-
-				// Queue message if:
-				// - Task is busy (sendingDisabled)
-				// - Task is executing, including between API requests
-				// - Queue has items (preserve message order during drain)
-				// - Command is running (command_output) - user's message should be queued for AI, not sent to terminal
-				if (
-					sendingDisabled ||
-					showStop ||
-					messageQueue.length > 0 ||
-					clineAskRef.current === "command_output"
-				) {
-					try {
-						queueDraft(text, images, override)
-					} catch (error) {
-						console.error(
-							`Failed to queue message: ${error instanceof Error ? error.message : String(error)}`,
-						)
-					}
-
-					return
-				}
-
-				const segments = override ?? segmentsFor(text)
-
-				if (messages.length === 0) {
-					setSubmissionPending(true)
-					vscode.postMessage({
-						type: "newTask",
-						text,
-						images,
-						segments,
-					})
-				} else if (clineAskRef.current) {
-					if (clineAskRef.current === "followup") {
-						markFollowUpAsAnswered()
-					}
-
-					// Use clineAskRef.current
-					switch (
-						clineAskRef.current // Use clineAskRef.current
-					) {
-						case "followup":
-						case "tool":
-						case "command": // User can provide feedback to a tool or command use.
-						case "use_mcp_server":
-						case "completion_result": // If this happens then the user has feedback for the completion result.
-						case "resume_task":
-						case "resume_completed_task":
-						case "mistake_limit_reached":
-							postAskResponse("messageResponse", { text, images, segments }, !override)
-							break
-						// There is no other case that a textfield should be enabled.
-					}
-				} else {
-					// This is a new message in an ongoing task.
-					postAskResponse("messageResponse", { text, images, segments }, !override)
-				}
-
-				handleChatReset(true, Boolean(override))
+				return
 			}
+
+			const segments = override ?? segmentsFor(text)
+			if (route === "newTask") {
+				setSubmissionPending(true)
+				vscode.postMessage({ type: "newTask", text, images, segments })
+			} else {
+				if (clineAskRef.current === "followup") markFollowUpAsAnswered()
+				postAskResponse("messageResponse", { text, images, segments }, !override)
+			}
+			handleChatReset(true, Boolean(override))
 		},
 	)
 	const sendCurrentInput = useEventCallback(() => handleSendMessage(inputValue, selectedImages))
@@ -1011,35 +990,31 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const shouldDisableImages = !model?.supportsImages || selectedImages.length >= MAX_IMAGES_PER_MESSAGE
 
-	// Check the target against the same committed render that will route the send.
+	// Only the host holds the API payload. A stale view cannot redirect it to a new run.
+	const handleApiMessageRoute = useEventCallback(({ requestId, taskId, taskInstanceId }: ExtensionMessage) => {
+		if (!requestId) return
+		let apiMessageRoute: WebviewMessage["apiMessageRoute"] = "refuse"
+		if (taskTarget && taskId === currentTaskId && taskInstanceId === currentTaskInstanceId && messages.length) {
+			const lastAsk = messages.findLast((msg) => msg.type === "ask")
+			const protectedCommand = lastAsk?.ask === "command" && lastAsk.isProtected && !lastAsk.isAnswered
+			const route = protectedCommand ? "queue" : getMessageRoute()
+			if (route !== "newTask") apiMessageRoute = route
+		}
+		vscode.postMessage({ type: "apiMessageRoute", requestId, taskId, taskInstanceId, apiMessageRoute })
+		// A refused or expired request must leave the current prompt usable.
+		if (apiMessageRoute === "feedback") pendingApiFeedbackId.current = requestId
+	})
+
 	const handleApiSend = useEventCallback((message: ExtensionMessage) => {
+		if (message.taskId !== undefined || message.taskInstanceId !== undefined) return
 		const text = message.text ?? ""
 		const images = message.images ?? []
-		if (message.taskId !== undefined || message.taskInstanceId !== undefined) {
-			if (
-				!taskTarget ||
-				message.taskId !== currentTaskId ||
-				message.taskInstanceId !== currentTaskInstanceId ||
-				!messages.length
-			) {
-				return
-			}
-		} else if (submissionPending && !taskTarget) {
+		if (submissionPending && !taskTarget) {
 			// A send before registration has no safe queue target yet.
 			handleSetChatBoxMessage(text, images, message.segments)
-			return
-		} else if (currentTaskId || messages.length) {
-			return
+		} else if (!currentTaskId && !messages.length) {
+			handleSendMessage(text, images, normalizeSegments(text, message.segments))
 		}
-
-		const segments = normalizeSegments(text, message.segments)
-		// API feedback cannot substitute for an explicit decision on a protected command.
-		const lastAsk = messages.findLast((msg) => msg.type === "ask")
-		if (lastAsk?.ask === "command" && lastAsk.isProtected && !lastAsk.isAnswered) {
-			queueDraft(text.trim(), images, trimSegments(segments))
-			return
-		}
-		handleSendMessage(text, images, segments)
 	})
 
 	const handleMessage = useCallback(
@@ -1079,7 +1054,22 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 				case "askResponseResult":
 				case "queueMessageResult":
+					if (message.requestId && message.requestId === pendingApiFeedbackId.current) {
+						pendingApiFeedbackId.current = undefined
+						if (
+							message.success &&
+							message.taskId === currentTaskId &&
+							message.taskInstanceId === currentTaskInstanceId
+						) {
+							if (clineAskRef.current === "followup") markFollowUpAsAnswered()
+							handleChatReset(true, true)
+						}
+						break
+					}
 					handleDraftResult(message)
+					break
+				case "apiMessageRouteRequest":
+					handleApiMessageRoute(message)
 					break
 				case "invoke":
 					switch (message.invoke!) {
@@ -1140,6 +1130,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			enableButtons,
 			handleChatReset,
 			handleDraftResult,
+			markFollowUpAsAnswered,
+			handleApiMessageRoute,
 			handleApiSend,
 			handleSetChatBoxMessage,
 			handlePrimaryButtonClick,

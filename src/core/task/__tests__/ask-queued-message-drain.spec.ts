@@ -99,8 +99,7 @@ describe("Task.ask queued message drain", () => {
 		})
 	}
 
-	it("answers a pending follow-up through the API before ChatView confirms the initialized run", async () => {
-		const task = await createTask()
+	function createApi(task: Task) {
 		vi.spyOn(task, "isInitialized", "get").mockReturnValue(true)
 		const postMessageToWebview = vi.fn()
 		// The API only needs listener registration, the current task, image settings and webview routing.
@@ -113,6 +112,12 @@ describe("Task.ask queued message drain", () => {
 			postMessageToWebview,
 		} as unknown as ClineProvider
 		const api = new API(vscode.window.createOutputChannel("test"), provider, makeClineProviderFactory())
+		return { api, postMessageToWebview }
+	}
+
+	it("answers a pending follow-up through the API before ChatView confirms the initialized run", async () => {
+		const task = await createTask()
+		const { api, postMessageToWebview } = createApi(task)
 		const askPromise = task.ask("followup", "Q?", false)
 		await vi.waitFor(() => expect(getQueueTaskTestAccess(task).addToClineMessages).toHaveBeenCalled())
 
@@ -120,6 +125,23 @@ describe("Task.ask queued message drain", () => {
 		await expect(askPromise).resolves.toMatchObject({ response: "messageResponse", text: "picked answer" })
 		expect(task.messageQueueService.isEmpty()).toBe(true)
 		expect(postMessageToWebview).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		{ timing: "before", text: "please stop", images: [] },
+		{ timing: "during", text: "", images: ["image"] },
+	])("keeps API feedback sent $timing a command prompt separate from approval", async ({ timing, text, images }) => {
+		const task = await createTask()
+		const { api } = createApi(task)
+		if (timing === "before") await api.sendMessage(text, images)
+		const ask = task.ask("command", "npm test", false)
+		if (timing === "during") {
+			await vi.waitFor(() => expect(getQueueTaskTestAccess(task).addToClineMessages).toHaveBeenCalled())
+			await api.sendMessage(text, images)
+		}
+
+		await expect(ask).resolves.toMatchObject({ response: "messageResponse", text, images })
+		expect(task.messageQueueService.isEmpty()).toBe(true)
 	})
 
 	it("forwards the queued message segments to the ask response", async () => {
@@ -137,7 +159,7 @@ describe("Task.ask queued message drain", () => {
 		const task = await createTask()
 
 		const askPromise = task.ask("command_output", "command is still running...", false)
-		;(task as any).messageQueueService.addMessage("1+1=?")
+		task.messageQueueService.addMessage("1+1=?")
 
 		setTimeout(() => {
 			task.approveAsk()
@@ -147,8 +169,8 @@ describe("Task.ask queued message drain", () => {
 
 		expect(result.response).toBe("yesButtonClicked")
 		expect(result.text).toBeUndefined()
-		expect((task as any).messageQueueService.isEmpty()).toBe(false)
-		expect((task as any).messageQueueService.messages[0]?.text).toBe("1+1=?")
+		expect(task.messageQueueService.isEmpty()).toBe(false)
+		expect(task.messageQueueService.messages[0]?.text).toBe("1+1=?")
 	})
 
 	it("does not consume a message already queued before a command_output ask", async () => {

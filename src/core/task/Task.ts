@@ -145,7 +145,7 @@ import {
 import { joinSegments, normalizeSegments, trimSegments } from "../../shared/mentionSegments"
 import { expandUserMentions, wrapUserMessage } from "../mentions/processUserContentMentions"
 import { getMessagesSinceLastSummary, summarizeConversation, getEffectiveApiHistory } from "../condense"
-import { MessageQueueService } from "../message-queue/MessageQueueService"
+import { MessageQueueService, type QueueEntry } from "../message-queue/MessageQueueService"
 import { type AutoDenyDetail, AutoApprovalHandler, checkAutoApproval } from "../auto-approval"
 import { MessageManager } from "../message-manager"
 import { validateAndFixToolResultIds } from "./validateToolResultIds"
@@ -1321,8 +1321,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		)
 	}
 
-	private handleQueuedAskResponse(message: QueuedMessage, resolution: QueuedAskResolution): string | undefined {
-		this.handleWebviewAskResponse(resolution.response, message.text, message.images, message.segments)
+	private handleQueuedAskResponse(message: QueueEntry, resolution: QueuedAskResolution): string | undefined {
+		const response = message.intent === "feedback" ? "messageResponse" : resolution.response
+		this.handleWebviewAskResponse(response, message.text, message.images, message.segments)
 		if (resolution.requiresDurableAck) {
 			return message.id
 		}
@@ -1421,7 +1422,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private applyQueuedCommandPolicyAction(
 		action: QueuedCommandPolicyAction,
-		message: QueuedMessage,
+		message: QueueEntry,
 		resolution: QueuedAskResolution,
 	): string | undefined {
 		if (action.action !== "consume") {
@@ -2372,7 +2373,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// pWaitFor predicate is synchronous, so its await runs out here.
 		let queuedCommandPolicyCheck: Promise<void> | undefined
 		const verifyDrainedCommandMessage = async (
-			message: QueuedMessage,
+			message: QueueEntry,
 			resolution: QueuedAskResolution,
 		): Promise<void> => {
 			// The fresh policy read ends in `provider.getState()`, which awaits

@@ -1,4 +1,4 @@
-import type { ClineAskResponse, MentionSegment } from "@roo-code/types"
+import type { ClineAskResponse, MentionSegment, WebviewMessage } from "@roo-code/types"
 
 import { userText } from "../../shared/mentionSegments"
 import { resolveImageMentions } from "../mentions/resolveImageMentions"
@@ -48,6 +48,37 @@ export function getIncomingTask(provider: ClineProvider, target: TaskTarget) {
 	return task
 }
 
+// ChatView selects the route. The host retains the payload and the original run
+// so a late or duplicate reply cannot submit a second message.
+type ApiMessageRoute = NonNullable<WebviewMessage["apiMessageRoute"]>
+const pendingRoutes = new Map<string, (provider: ClineProvider, message: WebviewMessage) => void>()
+
+export function resolveApiMessageRoute(provider: ClineProvider, message: WebviewMessage) {
+	if (message.requestId) pendingRoutes.get(message.requestId)?.(provider, message)
+}
+
+export async function requestApiMessageRoute(
+	provider: ClineProvider,
+	target: Required<TaskTarget> & { requestId: string },
+): Promise<ApiMessageRoute> {
+	const { requestId } = target
+	let timer: ReturnType<typeof setTimeout> | undefined
+	try {
+		return await new Promise<ApiMessageRoute>((resolve, reject) => {
+			timer = setTimeout(() => resolve("refuse"), 5_000)
+			pendingRoutes.set(requestId, (sender, message) => {
+				if (sender !== provider) return
+				const matches = message.taskId === target.taskId && message.taskInstanceId === target.taskInstanceId
+				resolve(matches ? (message.apiMessageRoute ?? "refuse") : "refuse")
+			})
+			void provider.postMessageToWebview({ type: "apiMessageRouteRequest", ...target }).catch(reject)
+		})
+	} finally {
+		clearTimeout(timer)
+		pendingRoutes.delete(requestId)
+	}
+}
+
 const IMAGE_SCAN_TIMEOUT_MS = 30_000
 
 /** Bound the scan itself so a late result cannot deliver a draft after a failed acknowledgement. */
@@ -66,7 +97,8 @@ async function resolveDraftImages(provider: ClineProvider, payload: IncomingMess
 /** Check the run before the scan and again immediately before delivery. */
 export async function deliverIncomingMessage(
 	provider: ClineProvider,
-	payload: IncomingMessage & TaskTarget & { type: "queueMessage" | "askResponse"; askResponse?: ClineAskResponse },
+	payload: IncomingMessage &
+		TaskTarget & { type: "queueMessage" | "queueFeedback" | "askResponse"; askResponse?: ClineAskResponse },
 ): Promise<boolean> {
 	const task = getIncomingTask(provider, payload)
 	const response = payload.type === "askResponse" ? payload.askResponse : undefined
@@ -77,6 +109,11 @@ export async function deliverIncomingMessage(
 	if (response) {
 		task.handleWebviewAskResponse(response, resolved.text, resolved.images, payload.segments)
 		return true
+	}
+	if (payload.type === "queueFeedback") {
+		return Boolean(
+			task.messageQueueService.addMessage(resolved.text, resolved.images, payload.segments, "feedback"),
+		)
 	}
 	return Boolean(task.messageQueueService.addMessage(resolved.text, resolved.images, payload.segments))
 }
