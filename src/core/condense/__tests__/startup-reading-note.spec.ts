@@ -120,16 +120,18 @@ describe("startup-reading note", () => {
 			const readWorkspaceFile = vi.spyOn(vscode.workspace.fs, "readFile")
 			const executeCommand = vi.spyOn(vscode.commands, "executeCommand")
 			const provider = createProvider()
+			const collect = vi.fn(async () => [environmentDetails])
 			const result = await summarizeConversation({
 				messages: initialHistory(),
 				apiHandler: provider.apiHandler,
 				systemPrompt: "Current mode instructions require reading rules and an applicable skill",
 				taskId: "startup-reading",
 				isAutomaticTrigger,
-				environmentDetails: [environmentDetails],
+				environmentDetails: collect,
 				cwd: "/workspace",
 			})
 			expect(result.error).toBeUndefined()
+			expect(collect).toHaveBeenCalledTimes(isAutomaticTrigger ? 1 : 0)
 			expect(STARTUP_READING_NOTE).toBe(expectedNote)
 			const summary = getEffectiveApiHistory(result.messages)[0]
 			const content = summary.content as Anthropic.Messages.TextBlockParam[]

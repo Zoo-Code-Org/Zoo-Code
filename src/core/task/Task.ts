@@ -5708,7 +5708,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			// Generate environment details to include in the condensed summary
-			const environmentDetails = await getEnvironmentDetails(this, true, { includeObservations: false })
+			const environmentDetails = () => getEnvironmentDetails(this, true)
 			const filesReadByRoo = await this.getFilesReadByRooSafely("handleContextWindowExceededError")
 
 			// Pending refresh: read errors are tolerated here too; the refresh request reports them.
@@ -5985,7 +5985,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// adds overhead - avoid this for the common case where context is below threshold.
 				const contextMgmtEnvironmentDetails =
 					contextManagementWillRun && autoCondenseContext
-						? await getEnvironmentDetails(this, true, { includeObservations: false })
+						? () => getEnvironmentDetails(this, true)
 						: undefined
 
 				// Get files read by Roo for code folding - only when context management will run

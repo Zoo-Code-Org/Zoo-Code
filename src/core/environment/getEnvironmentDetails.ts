@@ -19,11 +19,7 @@ import { formatEnvironmentBlock } from "./environmentSnapshots"
 import { formatReminderSection } from "./reminder"
 import { getFullModeDetails } from "./getFullModeDetails"
 
-export async function getEnvironmentDetails(
-	cline: Task,
-	includeFileDetails = false,
-	{ includeObservations = true }: { includeObservations?: boolean } = {},
-): Promise<string[]> {
+export async function getEnvironmentDetails(cline: Task, includeFileDetails = false): Promise<string[]> {
 	let details = ""
 	let observations = ""
 
@@ -75,11 +71,12 @@ export async function getEnvironmentDetails(
 		...TerminalRegistry.getBackgroundTerminals(true),
 	]
 
-	const inactiveTerminals = includeObservations
-		? [...TerminalRegistry.getTerminals(false, cline.taskId), ...TerminalRegistry.getBackgroundTerminals(false)]
-		: []
+	const inactiveTerminals = [
+		...TerminalRegistry.getTerminals(false, cline.taskId),
+		...TerminalRegistry.getBackgroundTerminals(false),
+	]
 
-	if (includeObservations && busyTerminals.length > 0) {
+	if (busyTerminals.length > 0) {
 		if (cline.didEditFile) {
 			await delay(300) // Delay after saving file to let terminals catch up.
 		}
@@ -92,7 +89,7 @@ export async function getEnvironmentDetails(
 	}
 
 	// Reset, this lets us know when to wait for saved files to update terminals.
-	if (includeObservations) cline.didEditFile = false
+	cline.didEditFile = false
 
 	// Waiting for updated diagnostics lets terminal output be the most
 	// up-to-date possible.
@@ -106,7 +103,7 @@ export async function getEnvironmentDetails(
 			const cwd = busyTerminal.getCurrentWorkingDirectory()
 			const terminalContext = `\n### Working Directory: \`${cwd}\`\n### Original command: \`${busyTerminal.getLastCommand()}\``
 			details += `\n## Terminal ${busyTerminal.id} (Active)${terminalContext}`
-			const newOutput = includeObservations ? TerminalRegistry.getUnretrievedOutput(busyTerminal.id) : ""
+			const newOutput = TerminalRegistry.getUnretrievedOutput(busyTerminal.id)
 			if (newOutput) {
 				if (!terminalDetails) terminalDetails += "\n\n# Terminal Output"
 				terminalDetails += `\n## Terminal ${busyTerminal.id}${terminalContext}`
@@ -157,7 +154,7 @@ export async function getEnvironmentDetails(
 	}
 
 	// Add recently modified files section.
-	const recentlyModifiedFiles = includeObservations ? cline.fileContextTracker.getAndClearRecentlyModifiedFiles() : []
+	const recentlyModifiedFiles = cline.fileContextTracker.getAndClearRecentlyModifiedFiles()
 
 	if (recentlyModifiedFiles.length > 0) {
 		observations +=

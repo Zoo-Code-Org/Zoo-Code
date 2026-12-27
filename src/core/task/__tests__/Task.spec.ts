@@ -3368,7 +3368,9 @@ describe("Cline", () => {
 
 			await getTaskTestAccess(task).handleContextWindowExceededError(ctxModelInfo)
 
-			expect(getEnvironmentDetails).toHaveBeenLastCalledWith(task, true, { includeObservations: false })
+			expect(vi.mocked(summarizeConversation).mock.calls.at(-1)?.[0].environmentDetails).toEqual(
+				expect.any(Function),
+			)
 			// Reference equality: without threading, the arguments would be
 			// undefined and getSystemPrompt would re-read the divergent state and
 			// the model info; the second argument must be the snapshot threaded
@@ -6979,11 +6981,23 @@ describe("Cline", () => {
 								setAbortLatch(task, true)
 								return { tools }
 							})
-						if (cancelAt === "environment")
+						if (cancelAt === "environment") {
+							vi.mocked(summarizeConversation).mockImplementationOnce(async ({ environmentDetails }) => {
+								if (typeof environmentDetails !== "function")
+									throw new Error("Expected a deferred environment read")
+								await environmentDetails()
+								return {
+									messages: [],
+									summary: "cancelled during environment collection",
+									cost: 0,
+									newContextTokens: 1,
+								}
+							})
 							vi.mocked(getEnvironmentDetails).mockImplementationOnce(async () => {
 								setAbortLatch(task, true)
 								return []
 							})
+						}
 						// Late-start and late-commit invariants in check-mcp-request-preparation.ts:
 						// cancellation at any preparation boundary prevents later effects.
 						if (cancelAt === "prompt")
@@ -7023,7 +7037,7 @@ describe("Cline", () => {
 							}
 							if (cancelAt !== "none") {
 								expect(vi.mocked(summarizeConversation).mock.calls.length).toBe(
-									summariesBefore + (cancelAt === "summary" ? 1 : 0),
+									summariesBefore + (cancelAt === "summary" || cancelAt === "environment" ? 1 : 0),
 								)
 								expect(overwrite).not.toHaveBeenCalled()
 								return
@@ -8830,7 +8844,9 @@ describe("Cline", () => {
 			// manageContext forwards its metadata verbatim into summarizeConversation,
 			// so that array is the one built at the context-management tool site.
 			expect(summarizeConversation).toHaveBeenCalledTimes(summarizeCallsBefore + 1)
-			expect(getEnvironmentDetails).toHaveBeenLastCalledWith(task, true, { includeObservations: false })
+			expect(vi.mocked(summarizeConversation).mock.calls.at(-1)?.[0].environmentDetails).toEqual(
+				expect.any(Function),
+			)
 			const [condenseOptions] = requireDefined(vi.mocked(summarizeConversation).mock.calls.at(-1))
 			expect(condenseOptions.isAutomaticTrigger).toBe(true)
 			// Reverting that build to a fresh guarded re-read (like the per-site
