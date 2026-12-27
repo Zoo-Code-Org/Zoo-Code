@@ -704,7 +704,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		}
 	}, [])
 
-	const handleChatReset = useCallback(() => {
+	const handleChatReset = useCallback((disableSending = true) => {
 		// Clear any pending auto-approval timeout
 		if (autoApproveTimeoutRef.current) {
 			clearTimeout(autoApproveTimeoutRef.current)
@@ -715,7 +715,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 		// Only reset message-specific state, preserving mode.
 		setInputValue("")
-		setSendingDisabled(true)
+		setSendingDisabled(disableSending)
 		setSelectedImages([])
 		setClineAsk(undefined)
 		setEnableButtons(false)
@@ -895,6 +895,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// Handle stop button click from textarea
 	const handleStopTask = useCallback(() => {
 		vscode.postMessage({ type: "cancelTask", taskId: currentTaskId, taskInstanceId: currentTaskInstanceId })
+		setSubmissionPending(false)
 		setDidClickCancel(true)
 	}, [currentTaskId, currentTaskInstanceId, setDidClickCancel])
 
@@ -1033,8 +1034,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					switch (message.invoke!) {
 						case "newChat":
 							setSubmissionPending(false)
-							if (messagesRef.current.length === 0) clearApprovalButtons(false)
-							else handleChatReset()
+							handleChatReset(messagesRef.current.length > 0)
 							break
 						case "sendMessage":
 							handleSendMessage(
@@ -1087,7 +1087,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			isHidden,
 			sendingDisabled,
 			enableButtons,
-			clearApprovalButtons,
 			handleChatReset,
 			handleSendMessage,
 			handleSetChatBoxMessage,

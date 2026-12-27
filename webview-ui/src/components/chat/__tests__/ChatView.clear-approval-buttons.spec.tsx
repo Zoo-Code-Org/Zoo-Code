@@ -341,13 +341,38 @@ describe("ChatView approval button behavior", () => {
 		await waitFor(() => expect(screen.getByLabelText("chat:stop.title")).toBeEnabled())
 	})
 
+	it("allows a new task after Stop before the loop starts without a newChat notification", async () => {
+		renderChatView()
+		invoke("setChatBoxMessage", "first")
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+		await act(async () => hydrateState([{ type: "say", say: "task", ts: 1, text: "first" }], false))
+		await screen.findByText(/first/)
+		fireEvent.click(screen.getByLabelText("chat:stop.title"))
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "cancelTask",
+			taskId: "a",
+			taskInstanceId: "instance-a",
+		})
+		await act(async () => hydrateState([], false, "", null, ""))
+		await waitFor(() => expect(screen.queryByText(/first/)).toBeNull())
+		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
+		invoke("setChatBoxMessage", "retry")
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+		expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "newTask", text: "retry" }))
+	})
+
 	it("starts another new task after creation fails without a state update", () => {
 		renderChatView()
 		for (const text of ["first", "retry"]) {
 			invoke("setChatBoxMessage", text)
 			fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
-			expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "newTask", text }))
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "newTask", text, images: [] }),
+			)
+			invoke("setChatBoxMessage", "discard me", ["data:image/png;base64,YQ=="])
+			expect(screen.getByRole("textbox")).toHaveValue("discard me")
 			invoke("newChat")
+			expect(screen.getByRole("textbox")).toHaveValue("")
 			expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
 		}
 	})
