@@ -45,12 +45,28 @@ describe("task command output references", () => {
 		}
 	})
 
+	it("does not advertise a temporary reference before publication", async () => {
+		const name = "cmd-124." + process.pid + ".ready"
+		const file = path.join(directory, name)
+		await fs.writeFile(file, "preserved")
+		expect(await listCommandOutputs(directory)).toEqual([])
+		const id = await registerCommandOutput(directory, { file, move: true })
+		expect(await listCommandOutputs(directory)).toEqual([id])
+		expect(await fs.readFile(path.join(directory, artifactFileName(id)!), "utf8")).toBe("preserved")
+	})
 	it("keeps complete captures available if registration was interrupted before the host restarted", async () => {
 		const completed = "cmd-123." + (process.pid + 1) + ".ready"
 		await fs.writeFile(path.join(directory, completed), "retained")
 		await fs.writeFile(path.join(directory, "cmd-123.partial"), "still writing")
-		await flushArtifactRegistrations(directory)
-		expect(await listCommandOutputs(directory)).toEqual([completed])
+		const probe = vi.spyOn(process, "kill").mockImplementation(() => {
+			throw Object.assign(new Error("gone"), { code: "ESRCH" })
+		})
+		try {
+			await flushArtifactRegistrations(directory)
+			expect(await listCommandOutputs(directory)).toEqual([completed])
+		} finally {
+			probe.mockRestore()
+		}
 		expect(artifactFileName(completed)).toBe(completed)
 		expect(artifactFileName("cmd-123.partial")).toBeUndefined()
 		expect(await fs.readFile(path.join(directory, completed), "utf8")).toBe("retained")

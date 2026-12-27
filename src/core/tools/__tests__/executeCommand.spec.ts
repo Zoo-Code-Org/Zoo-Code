@@ -160,6 +160,26 @@ describe("executeCommand", () => {
 			expect(result).toContain("Artifact ID: output-7")
 			expect(result).not.toContain("cmd-123.txt")
 		})
+		it("does not advertise an artifact when capture failed", async () => {
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			vitest
+				.spyOn(OutputInterceptor.prototype, "finalize")
+				.mockResolvedValue({ preview: "preview", totalBytes: 20000, truncated: true, artifactPath: null })
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				void callbacks.onCompleted("preview", mockProcess)
+				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				return mockProcess
+			})
+			const [, result] = await executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "failed-output",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			})
+			expect(result).toContain("could not be published as a readable artifact")
+			expect(result).not.toContain("Artifact ID:")
+			expect(registerCommandOutput).not.toHaveBeenCalled()
+		})
 		it("keeps the closed output readable without a legacy copy if registration fails", async () => {
 			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
 			const file = path.join("/storage", "cmd-123.45.ready")

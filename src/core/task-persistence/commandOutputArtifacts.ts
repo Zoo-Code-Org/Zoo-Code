@@ -8,7 +8,7 @@ import { getErrorCode } from "../../utils/errorCode"
 const pending = new Map<string, Set<Promise<string>>>()
 const shortName = /^output-([1-9]\d*)\.txt$/
 const legacyName = /^cmd-\d+\.txt$/
-const completeName = /^cmd-\d+\.[1-9]\d*\.ready$/
+const completeName = /^cmd-\d+\.([1-9]\d*)\.ready$/
 
 export function artifactFileName(id: string): string | undefined {
 	if (legacyName.test(id) || completeName.test(id) || shortName.test(id)) return id
@@ -80,17 +80,21 @@ export async function flushArtifactRegistrations(outputDir: string): Promise<voi
 }
 
 // A task can outlive the host writing a capture. Never reap a live host's background output.
+function ownerExited(pid: number) {
+	if (pid === process.pid) return false
+	try {
+		process.kill(pid, 0)
+		return false
+	} catch (error) {
+		return getErrorCode(error) === "ESRCH"
+	}
+}
 async function removeAbandonedCapture(directory: string, file: string) {
 	const owner = /^cmd-\d+\.([1-9]\d*)\.partial$/.exec(file)
-	if (!owner || Number(owner[1]) === process.pid) return
-	try {
-		process.kill(Number(owner[1]), 0)
-	} catch (error) {
-		if (getErrorCode(error) === "ESRCH")
-			await fs
-				.unlink(path.join(directory, file))
-				.catch((error: unknown) => console.warn("Could not remove abandoned output", error))
-	}
+	if (!owner || !ownerExited(Number(owner[1]))) return
+	await fs.unlink(path.join(directory, file)).catch((error: unknown) => {
+		if (getErrorCode(error) !== "ENOENT") console.warn("Could not remove abandoned output", error)
+	})
 }
 
 async function sweepAbandonedCaptures(directory: string, files?: string[]) {
@@ -108,7 +112,12 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 		await sweepAbandonedCaptures(outputDir, files)
 		const artifacts = await Promise.all(
 			files
-				.filter((file) => shortName.test(file) || legacyName.test(file) || completeName.test(file))
+				.filter((file) => {
+					// A live publisher may still rename a closed capture. Only advertise
+					// recovery names once their owner can no longer publish a numbered ID.
+					const owner = completeName.exec(file)
+					return owner ? ownerExited(Number(owner[1])) : shortName.test(file) || legacyName.test(file)
+				})
 				.map(async (file) => {
 					try {
 						const stats = await fs.stat(path.join(outputDir, file))
