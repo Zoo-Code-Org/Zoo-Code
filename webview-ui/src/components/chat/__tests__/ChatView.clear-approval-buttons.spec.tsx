@@ -351,6 +351,20 @@ describe("ChatView approval button behavior", () => {
 			)
 		})
 		expect(screen.getByText("chat:proceedWhileRunning.title").closest("button")).toBeDisabled()
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "invoke", invoke: "secondaryButtonClick", requestId: "stop" },
+				}),
+			)
+		})
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "chatInvokeResult",
+			requestId: "stop",
+			taskId: "active",
+			messageTs: 2,
+			terminalOperation: "abort",
+		})
 		fireEvent.click(button)
 		expect(vscode.postMessage).toHaveBeenCalledWith({
 			type: "terminalOperation",

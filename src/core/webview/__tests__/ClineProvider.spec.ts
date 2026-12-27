@@ -3738,6 +3738,7 @@ describe("ClineProvider", () => {
 		"post dropped",
 		"superseded by dropped post",
 		"recovered",
+		"pending recovery",
 		"dropped recovery",
 	] as const)("publishes an ask deferred during launch (%s)", async (outcome) => {
 		await provider.resolveWebviewView(mockWebviewView)
@@ -3772,7 +3773,12 @@ describe("ClineProvider", () => {
 				vi.spyOn(provider, "getStateToPostToWebview").mockRejectedValueOnce(new Error("deferred read failed"))
 			}
 			let finishDeferred: (() => void) | undefined
-			if (outcome === "superseded by dropped post" || outcome === "recovered" || outcome === "dropped recovery") {
+			if (
+				outcome === "superseded by dropped post" ||
+				outcome === "recovered" ||
+				outcome === "pending recovery" ||
+				outcome === "dropped recovery"
+			) {
 				const state = await provider.getStateToPostToWebview({ includeTaskHistory: false })
 				const blocked = new Promise<ExtensionState>((resolve) => {
 					finishDeferred = () => resolve(state)
@@ -3785,8 +3791,25 @@ describe("ClineProvider", () => {
 						await provider.postStateToWebviewWithoutTaskHistory()
 						expect(posted).toHaveLength(2)
 					} else {
-						await provider.postClineMessagesSync()
-						expect(posted).toHaveLength(1)
+						if (outcome === "pending recovery") {
+							let acknowledge!: (ok: boolean) => void
+							mockPostMessage.mockImplementationOnce(
+								() =>
+									new Promise<boolean>((resolve) => {
+										acknowledge = resolve
+									}),
+							)
+							const recovery = provider.postClineMessagesSync()
+							finishDeferred?.()
+							await vi.waitFor(() => expect(posted).toHaveLength(2))
+							provider.updateWebviewHeartbeat()
+							expect(hydrate).toHaveBeenCalledTimes(1)
+							acknowledge(true)
+							await recovery
+						} else {
+							await provider.postClineMessagesSync()
+							expect(posted).toHaveLength(1)
+						}
 					}
 				} finally {
 					finishDeferred?.()
@@ -3795,7 +3818,7 @@ describe("ClineProvider", () => {
 				deliver(true)
 			}
 			await launch
-			if (outcome === "recovered") {
+			if (outcome === "recovered" || outcome === "pending recovery") {
 				expect(posted[1]?.state?.clineMessages).toBeUndefined()
 				expect(posted[1]?.clineMessagesDelta).toBeUndefined()
 				provider.updateWebviewHeartbeat()
@@ -3843,27 +3866,46 @@ describe("ClineProvider", () => {
 		expect(mockPostMessage.mock.calls[1][0]).toMatchObject({ type: "state", state: { soundEnabled: true } })
 	})
 
-	test("keeps the API stop scoped to a single running command while the view recovers", async () => {
-		await provider.resolveWebviewView(mockWebviewView)
-		const task = new Task(defaultTaskOptions)
-		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
-		const abort = vi.fn()
-		Object.assign(task, {
-			terminalProcesses: new Map([["command", {}]]),
-			handleTerminalOperation: abort,
-			clineMessages: [{ ts: 7, type: "ask", ask: "command_output" }],
-		})
-
-		provider.beginWebviewTranscriptSession(true)
-		mockPostMessage.mockClear()
-		const stop = { type: "invoke", invoke: "secondaryButtonClick" } as const
-		await provider.postMessageToWebview(stop)
-		expect(abort).toHaveBeenCalledExactlyOnceWith("abort")
-		task.clineMessages.push({ ts: 8, type: "ask", ask: "tool" })
-		await expect(provider.postMessageToWebview(stop)).rejects.toThrow("Retry")
-		expect(abort).toHaveBeenCalledOnce()
-		expect(mockPostMessage).not.toHaveBeenCalled()
-	})
+	test.each([true, false])(
+		"ties the API stop to the visible command during recovery (matches=%s)",
+		async (matches) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const task = new Task(defaultTaskOptions)
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+			const abort = vi.fn()
+			Object.assign(task, {
+				taskId: "active",
+				terminalProcesses: new Map([["command", {}]]),
+				handleTerminalOperation: abort,
+				clineMessages: [{ ts: 7, type: "ask", ask: "command_output" }],
+			})
+			provider.beginWebviewTranscriptSession(true)
+			mockPostMessage.mockClear()
+			const dispose = vi.fn()
+			mockWebviewView.webview.onDidReceiveMessage.mockImplementationOnce((receive: (reply: object) => void) => {
+				mockPostMessage.mockImplementationOnce(async ({ requestId }: { requestId: string }) => {
+					receive({
+						type: "chatInvokeResult",
+						requestId,
+						taskId: "active",
+						messageTs: matches ? 7 : 6,
+						terminalOperation: "abort",
+					})
+					return true
+				})
+				return { dispose }
+			})
+			const stop = provider.postMessageToWebview({ type: "invoke", invoke: "secondaryButtonClick" })
+			if (matches) {
+				await stop
+				expect(abort).toHaveBeenCalledExactlyOnceWith("abort")
+			} else {
+				await expect(stop).rejects.toThrow("Command changed")
+				expect(abort).not.toHaveBeenCalled()
+			}
+			expect(dispose).toHaveBeenCalledOnce()
+		},
+	)
 	test.each([true, false])(
 		"reports chat delivery during recovery (blocked=%s) and releases its listener",
 		async (blocked) => {

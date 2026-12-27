@@ -434,6 +434,7 @@ export class ClineProvider
 	 */
 	private clineMessagesSeq = 0
 	private transcriptRendererEpoch = 0
+	private pendingRecoveryPost?: Promise<void>
 	private lastDeliveredRecoverySeq = -1
 	private awaitingTranscriptHydration = false
 	private retryTranscriptHydration = false
@@ -1745,23 +1746,9 @@ export class ClineProvider
 	}
 
 	private async invokeChat(message: ExtensionMessage) {
-		// The API press targets the current command. Stop it synchronously before
-		// any view round trip can change which command owns the prompt.
-		if (message.invoke === "secondaryButtonClick" && !this._disposed) {
-			const owner = this.getCurrentTask()
-			const prompt = owner?.clineMessages.at(-1)
-			if (
-				owner &&
-				prompt?.type === "ask" &&
-				prompt.ask === "command_output" &&
-				!prompt.isAnswered &&
-				owner.terminalProcesses.size === 1
-			) {
-				return owner.handleTerminalOperation("abort")
-			}
-		}
 		const webview = this.view?.webview
-		if (!webview || this._disposed || this.awaitingTranscriptHydration)
+		const secondary = message.invoke === "secondaryButtonClick"
+		if (!webview || this._disposed || (this.awaitingTranscriptHydration && !secondary))
 			throw new Error("Chat is synchronizing. Retry after the transcript reloads.")
 		const requestId = crypto.randomUUID()
 		let listener: vscode.Disposable | undefined
@@ -1770,6 +1757,27 @@ export class ClineProvider
 			await new Promise<void>((resolve, reject) => {
 				listener = webview.onDidReceiveMessage((reply: WebviewMessage) => {
 					if (reply.type !== "chatInvokeResult" || reply.requestId !== requestId) return
+					// Only the renderer knows which action the caller actually saw.
+					if (secondary && reply.terminalOperation === "abort") {
+						const owner = this.getCurrentTask()
+						const prompt = owner?.clineMessages.at(-1)
+						if (
+							this._disposed ||
+							webview !== this.view?.webview ||
+							!owner ||
+							owner.taskId !== reply.taskId ||
+							prompt?.type !== "ask" ||
+							prompt.ask !== "command_output" ||
+							prompt.ts !== reply.messageTs ||
+							prompt.isAnswered ||
+							owner.terminalProcesses.size !== 1
+						) {
+							reject(new Error("Command changed. Check the current task before retrying."))
+							return
+						}
+						resolve(owner.handleTerminalOperation("abort"))
+						return
+					}
 					if (reply.transcriptSyncNeeded)
 						reject(new Error("Chat is synchronizing. Retry after the transcript reloads."))
 					else resolve()
@@ -3006,6 +3014,7 @@ export class ClineProvider
 		this.supportsClineMessagesDelta ||= supportsDelta
 		this.transcriptRendererEpoch++
 		this.lastDeliveredRecoverySeq = -1
+		this.pendingRecoveryPost = undefined
 		this.awaitingTranscriptHydration = true
 		this.retryTranscriptHydration = false
 		this.deferredTranscriptPost = false
@@ -3113,11 +3122,17 @@ export class ClineProvider
 		const message = this.clineMessageDelivery.prepareRecovery(state, owner?.transcriptGeneration)
 		if (message) {
 			const epoch = this.transcriptRendererEpoch
-			await this.postMessageToWebview(message, () => {
+			const recovery = this.postMessageToWebview(message, () => {
 				if (epoch === this.transcriptRendererEpoch && owner === this.getCurrentTask()) {
 					this.lastDeliveredRecoverySeq = Math.max(this.lastDeliveredRecoverySeq, state.clineMessagesSeq)
 				}
 			})
+			this.pendingRecoveryPost = recovery
+			try {
+				await recovery
+			} finally {
+				if (this.pendingRecoveryPost === recovery) this.pendingRecoveryPost = undefined
+			}
 		}
 	}
 
@@ -3158,10 +3173,26 @@ export class ClineProvider
 		if (message) {
 			if (
 				onDelivered &&
-				(message.state?.clineMessages !== undefined ||
-					message.clineMessagesDelta ||
-					(message.type === "state" && this.lastDeliveredRecoverySeq >= clineMessagesSeq))
+				message.type === "state" &&
+				message.state?.clineMessages === undefined &&
+				!message.clineMessagesDelta
 			) {
+				// The catch-up may have lost its transcript to an in-flight recovery.
+				// Send settings immediately and wait for both delivery outcomes before retrying hydration.
+				let settingsDelivered = false
+				await this.postMessageToWebview(message, () => {
+					settingsDelivered = true
+				})
+				if (settingsDelivered && this.lastDeliveredRecoverySeq < clineMessagesSeq)
+					await this.pendingRecoveryPost
+				if (
+					settingsDelivered &&
+					rendererEpoch === this.transcriptRendererEpoch &&
+					owner === this.getCurrentTask() &&
+					this.lastDeliveredRecoverySeq >= clineMessagesSeq
+				)
+					onDelivered()
+			} else if (onDelivered) {
 				await this.postMessageToWebview(message, onDelivered)
 			} else {
 				await this.postMessageToWebview(message)

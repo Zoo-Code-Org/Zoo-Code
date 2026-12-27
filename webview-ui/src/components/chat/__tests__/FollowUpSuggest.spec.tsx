@@ -27,6 +27,7 @@ vi.mock("@src/i18n/TranslationContext", () => ({
 
 // Test-specific extension state context that only provides the values needed by FollowUpSuggest
 interface TestExtensionState {
+	clineMessagesSyncNeeded?: boolean
 	autoApprovalEnabled: boolean
 	alwaysAllowFollowupQuestions: boolean
 	followupAutoApproveTimeoutMs: number
@@ -84,6 +85,23 @@ describe("FollowUpSuggest", () => {
 		vi.useRealTimers()
 	})
 
+	it("blocks answer and copy actions before they can clear pending approval during repair", () => {
+		const { container } = renderWithTestProviders(
+			<FollowUpSuggest
+				suggestions={mockSuggestions}
+				onSuggestionClick={mockOnSuggestionClick}
+				onCancelAutoApproval={mockOnCancelAutoApproval}
+				ts={123}
+			/>,
+			{ ...defaultTestState, clineMessagesSyncNeeded: true },
+		)
+		const button = screen.getAllByRole("button")[0]
+		expect(button).toBeDisabled()
+		act(() => button.click())
+		expect(container.querySelector(".codicon-copy")).toBeNull()
+		expect(mockOnCancelAutoApproval).not.toHaveBeenCalled()
+		expect(mockOnSuggestionClick).not.toHaveBeenCalled()
+	})
 	it("should display countdown timer when auto-approval is enabled", () => {
 		renderWithTestProviders(
 			<FollowUpSuggest

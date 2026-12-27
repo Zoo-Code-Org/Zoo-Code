@@ -1007,6 +1007,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 				case "invoke":
 					if (message.requestId) {
+						if (message.invoke === "secondaryButtonClick" && canKillDuringSync) {
+							vscode.postMessage({
+								type: "chatInvokeResult",
+								requestId: message.requestId,
+								terminalOperation: "abort",
+								taskId: currentTaskId,
+								messageTs: lastMessage.ts,
+							})
+							return
+						}
 						vscode.postMessage({
 							type: "chatInvokeResult",
 							requestId: message.requestId,
@@ -1065,6 +1075,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			// not using its value but its reference.
 		},
 		[
+			canKillDuringSync,
+			currentTaskId,
+			lastMessage,
 			clineMessagesSyncNeeded,
 			finishManualCondenseWait,
 			isHidden,
