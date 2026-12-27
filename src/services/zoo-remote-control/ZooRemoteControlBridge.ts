@@ -25,7 +25,7 @@ import {
 	type ZooRemoteCommand,
 	type ZooRemoteEvent,
 } from "@roo-code/core"
-import { providerIdentifiers, RooCodeEventName, type ClineMessage, type RooCodeAPI } from "@roo-code/types"
+import { providerIdentifiers, RooCodeEventName, TaskStatus, type ClineMessage, type RooCodeAPI } from "@roo-code/types"
 
 import type { Task } from "../../core/task/Task"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
@@ -146,7 +146,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** The dashboard learns an ask was answered here, whichever side answered it. */
 	private readonly onTaskAskResponded = (taskId: string) => {
 		const task = this.provider.getCurrentTask()
-		if (task?.taskId !== taskId) return
+		// A copy of the task in an editor tab has the same ID. An answer given there leaves this one waiting.
+		if (task?.taskId !== taskId || task.taskStatus !== TaskStatus.Running) return
 		const ask = task.clineMessages.find((message) => message.type === "ask" && message.ts === task.lastMessageTs)
 		if (!ask) return
 		this.answeredAsks.add(remoteMessageKey(taskId, ask))
