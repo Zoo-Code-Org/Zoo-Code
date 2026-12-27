@@ -1,11 +1,11 @@
-import { useEffect, useMemo } from "react"
+import { useEffect, useMemo, useRef } from "react"
 import {
 	type ProviderSettings,
 	type OrganizationAllowList,
 	type RouterModels,
 	zooGatewayDefaultModelId,
 	zooPassDefaultModelId,
-	resolveZooPassModelId,
+	pickZooPassDefaultModelId,
 	providerIdentifiers,
 } from "@roo-code/types"
 
@@ -98,6 +98,8 @@ const ZooProviderSettings = ({
 	const currentModelId = apiConfiguration[modelIdKey]
 	// The welcome view writes its draft to the extension state, so nothing there is a saved ID.
 	const savedModelId = simplifySettings ? undefined : savedApiConfiguration?.[modelIdKey]
+	const suggestedModelId = useRef<string>()
+	const userSelectedModelId = useRef<string>()
 
 	useEffect(() => {
 		if (modelIds.length === 0) {
@@ -106,20 +108,18 @@ const ZooProviderSettings = ({
 
 		const runtimeDefault =
 			provider === providerIdentifiers.zooGateway ? zooGatewayDefaultModelId : zooPassDefaultModelId
-		// A provider change writes the runtime default before the catalog loads. Until the user saves
-		// that default, the catalog can replace it.
-		const isUnsavedDefault = currentModelId === runtimeDefault && currentModelId !== savedModelId
-		// Requests send the configured ID, even when the model is not available. Zoo Gateway
-		// settings keep that ID, so the user can see which model to change.
-		const replacesUnavailableModel = provider === providerIdentifiers.zooPass || isUnsavedDefault
+		// A provider change writes the runtime default before the catalog loads.
+		const isUnsavedSuggestion =
+			currentModelId !== savedModelId &&
+			currentModelId !== userSelectedModelId.current &&
+			(currentModelId === runtimeDefault || currentModelId === suggestedModelId.current)
 
-		if (!currentModelId || (replacesUnavailableModel && !modelIds.includes(currentModelId))) {
+		// Requests send the configured ID, even when the model is not available. Keep an ID that the
+		// user saved or selected, so the user can see which model to change.
+		if (!currentModelId || (isUnsavedSuggestion && !modelIds.includes(currentModelId))) {
+			suggestedModelId.current = resolvedDefaultModelId
 			// Offer Save when the displayed default differs from the runtime's default.
-			setApiConfigurationField(
-				modelIdKey,
-				resolvedDefaultModelId,
-				(!currentModelId || isUnsavedDefault) && resolvedDefaultModelId !== runtimeDefault,
-			)
+			setApiConfigurationField(modelIdKey, resolvedDefaultModelId, resolvedDefaultModelId !== runtimeDefault)
 		}
 	}, [currentModelId, modelIdKey, modelIds, provider, resolvedDefaultModelId, savedModelId, setApiConfigurationField])
 
@@ -157,6 +157,9 @@ const ZooProviderSettings = ({
 				defaultModelId={resolvedDefaultModelId}
 				models={zooModels}
 				modelIdKey={modelIdKey}
+				onModelChange={(modelId) => {
+					userSelectedModelId.current = modelId
+				}}
 				serviceName={serviceName}
 				serviceUrl={`${resolvedDashboardBase}/dashboard/models`}
 				organizationAllowList={organizationAllowList}
@@ -194,7 +197,7 @@ export const ZooPass = (props: ZooGatewayProps) => {
 			serviceName="Zoo Pass"
 			signInError={t("settings:validation.zooPassSignIn")}
 			signInDescription={t("settings:providers.zooPass.signInDescription")}
-			pickDefaultModelId={resolveZooPassModelId}
+			pickDefaultModelId={pickZooPassDefaultModelId}
 		/>
 	)
 }
