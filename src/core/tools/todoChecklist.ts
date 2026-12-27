@@ -10,14 +10,12 @@ export const TODO_FORMAT_HELP = `Call the tool with JSON arguments, for example 
 
 const checklistLine = /^(?:[-*+]\s*)?\[\s*([ xX\-~])\s*\]\s+(.+)$/
 
-function todoItem(content: string, status: TodoStatus, id?: string): TodoItem {
+function todoItem(content: string, status: TodoStatus): TodoItem {
 	return {
-		id:
-			id ??
-			crypto
-				.createHash("md5")
-				.update(content + status)
-				.digest("hex"),
+		id: crypto
+			.createHash("md5")
+			.update(content + status)
+			.digest("hex"),
 		content,
 		status,
 	}
@@ -102,8 +100,7 @@ export function parseTodoListInput(value: unknown): TodoItem[] {
 		enforceTodoListLimits(value.length, contentLength)
 		const status = todoStatusSchema.safeParse("status" in item ? item.status : "pending")
 		if (!status.success) return fail("status must be pending, in_progress, or completed")
-		if ("id" in item && (typeof item.id !== "string" || !item.id.trim()))
-			return fail("id must be nonempty text when provided")
-		return todoItem(content, status.data, "id" in item && typeof item.id === "string" ? item.id : undefined)
+		// Match the markdown path. Approval compares IDs, so callers cannot supply them.
+		return todoItem(content, status.data)
 	})
 }

@@ -44,11 +44,19 @@ describe("TODO input contract", () => {
 			]
 			const todos = parseTodoListInput(serialized ? JSON.stringify(list) : list)
 			expect(todos[0]).toMatchObject({ content: "#17: add link", status: "in_progress", id: expect.any(String) })
-			expect(todos[1]?.id).toBe("done")
+			expect(todos[1]).toEqual(parseMarkdownChecklist("[x] Tests")[0])
 			expect(todos[0]?.id).toBe(parseMarkdownChecklist("[-] #17: add link")[0]?.id)
 		},
 	)
 
+	it("keeps distinct completed tasks separate even when the model reuses an ID", () => {
+		const first = { id: "shared", content: "Build", status: "completed" }
+		const second = { ...first, content: "Test" }
+		const todos = parseTodoListInput([first, second])
+		expect(todos).toEqual(parseMarkdownChecklist("[x] Build\n[x] Test"))
+		expect(todos[0]?.id).not.toBe(todos[1]?.id)
+		expect(parseTodoListInput([second])[0]?.id).toEqual(todos[1]?.id)
+	})
 	it("accepts JSON arrays of checklist lines and explicit empty replacements", () => {
 		expect(parseTodoListInput(JSON.stringify(["[ ] One", "[x] Two"]))).toEqual([
 			{ id: expect.any(String), content: "One", status: "pending" },
