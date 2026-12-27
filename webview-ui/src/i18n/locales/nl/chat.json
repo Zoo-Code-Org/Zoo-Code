@@ -20,6 +20,7 @@
 	"unpin": "Losmaken",
 	"pin": "Vastmaken",
 	"fileChangesInConversation": {
+		"recordedDiff": "Huidig bestand niet beschikbaar. Opgeslagen wijzigingen worden getoond.",
 		"header_one": "{{count}} bestand gewijzigd in dit gesprek",
 		"header_other": "{{count}} bestanden gewijzigd in dit gesprek",
 		"lineStatsAriaLabel": "Regels toegevoegd: {{added}}, regels verwijderd: {{removed}}"

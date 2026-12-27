@@ -20,6 +20,7 @@
 	"unpin": "Desfijar",
 	"pin": "Fijar",
 	"fileChangesInConversation": {
+		"recordedDiff": "El archivo actual no está disponible. Se muestran los cambios guardados.",
 		"header_one": "{{count}} archivo modificado en esta conversación",
 		"header_many": "{{count}} archivos modificados en esta conversación",
 		"header_other": "{{count}} archivos modificados en esta conversación",

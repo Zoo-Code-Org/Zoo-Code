@@ -20,6 +20,7 @@
 	"unpin": "पिन करें",
 	"pin": "अवपिन करें",
 	"fileChangesInConversation": {
+		"recordedDiff": "मौजूदा फ़ाइल उपलब्ध नहीं है। सहेजे गए बदलाव दिखाए जा रहे हैं।",
 		"header_one": "इस वार्तालाप में {{count}} फ़ाइल बदली गई",
 		"header_other": "इस वार्तालाप में {{count}} फ़ाइलें बदली गईं",
 		"lineStatsAriaLabel": "जोड़ी गई पंक्तियाँ: {{added}}, हटाई गई पंक्तियाँ: {{removed}}"

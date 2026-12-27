@@ -20,6 +20,7 @@
 	"unpin": "Désépingler",
 	"pin": "Épingler",
 	"fileChangesInConversation": {
+		"recordedDiff": "Fichier actuel indisponible. Affichage des différences enregistrées.",
 		"header_one": "{{count}} fichier modifié dans cette conversation",
 		"header_many": "{{count}} fichiers modifiés dans cette conversation",
 		"header_other": "{{count}} fichiers modifiés dans cette conversation",

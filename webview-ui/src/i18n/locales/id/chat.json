@@ -23,6 +23,7 @@
 	"unpin": "Lepas Pin",
 	"pin": "Pin",
 	"fileChangesInConversation": {
+		"recordedDiff": "File saat ini tidak tersedia. Menampilkan perubahan yang tersimpan.",
 		"header_other": "{{count}} file diubah dalam percakapan ini",
 		"lineStatsAriaLabel": "Baris ditambahkan: {{added}}, baris dihapus: {{removed}}"
 	},

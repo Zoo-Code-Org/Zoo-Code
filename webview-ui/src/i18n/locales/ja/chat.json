@@ -20,6 +20,7 @@
 	"unpin": "ピン留めを解除",
 	"pin": "ピン留め",
 	"fileChangesInConversation": {
+		"recordedDiff": "現在のファイルを取得できないため、記録済みの差分を表示しています。",
 		"header_other": "この会話で {{count}} 個のファイルが変更されました",
 		"lineStatsAriaLabel": "追加行: {{added}}、削除行: {{removed}}"
 	},

@@ -20,6 +20,7 @@
 	"unpin": "取消置顶",
 	"pin": "置顶",
 	"fileChangesInConversation": {
+		"recordedDiff": "无法读取当前文件。正在显示已记录的差异。",
 		"header_other": "此对话中已更改 {{count}} 个文件",
 		"lineStatsAriaLabel": "新增行数：{{added}}，删除行数：{{removed}}"
 	},

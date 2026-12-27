@@ -20,6 +20,7 @@
 	"unpin": "Lösen von oben",
 	"pin": "Anheften",
 	"fileChangesInConversation": {
+		"recordedDiff": "Aktuelle Datei nicht verfügbar. Gespeicherte Änderungen werden angezeigt.",
 		"header_one": "{{count}} Datei in dieser Unterhaltung geändert",
 		"header_other": "{{count}} Dateien in dieser Unterhaltung geändert",
 		"lineStatsAriaLabel": "Hinzugefügte Zeilen: {{added}}, entfernte Zeilen: {{removed}}"

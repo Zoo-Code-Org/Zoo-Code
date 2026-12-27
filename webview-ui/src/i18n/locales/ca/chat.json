@@ -20,6 +20,7 @@
 	"unpin": "Desfixar",
 	"pin": "Fixar",
 	"fileChangesInConversation": {
+		"recordedDiff": "El fitxer actual no està disponible. Es mostren els canvis desats.",
 		"header_one": "{{count}} fitxer canviat en aquesta conversa",
 		"header_many": "{{count}} fitxers canviats en aquesta conversa",
 		"header_other": "{{count}} fitxers canviats en aquesta conversa",

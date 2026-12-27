@@ -20,6 +20,7 @@
 	"unpin": "Bỏ ghim khỏi đầu",
 	"pin": "Ghim lên đầu",
 	"fileChangesInConversation": {
+		"recordedDiff": "Không thể đọc tệp hiện tại. Đang hiển thị các thay đổi đã lưu.",
 		"header_other": "{{count}} tệp đã thay đổi trong cuộc hội thoại này",
 		"lineStatsAriaLabel": "Dòng đã thêm: {{added}}, dòng đã xóa: {{removed}}"
 	},

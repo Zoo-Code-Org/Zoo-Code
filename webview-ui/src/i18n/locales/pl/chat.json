@@ -20,6 +20,7 @@
 	"unpin": "Odepnij",
 	"pin": "Przypnij",
 	"fileChangesInConversation": {
+		"recordedDiff": "Bieżący plik jest niedostępny. Wyświetlono zapisane zmiany.",
 		"header_one": "{{count}} plik zmieniony w tej rozmowie",
 		"header_few": "{{count}} pliki zmienione w tej rozmowie",
 		"header_many": "{{count}} plików zmienionych w tej rozmowie",

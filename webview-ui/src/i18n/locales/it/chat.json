@@ -20,6 +20,7 @@
 	"unpin": "Rilascia",
 	"pin": "Fissa",
 	"fileChangesInConversation": {
+		"recordedDiff": "File corrente non disponibile. Sono mostrate le modifiche registrate.",
 		"header_one": "{{count}} file modificato in questa conversazione",
 		"header_many": "{{count}} file modificati in questa conversazione",
 		"header_other": "{{count}} file modificati in questa conversazione",

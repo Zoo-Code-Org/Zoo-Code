@@ -20,6 +20,7 @@
 	"unpin": "Sabitlemeyi iptal et",
 	"pin": "Sabitle",
 	"fileChangesInConversation": {
+		"recordedDiff": "Güncel dosya kullanılamıyor. Kaydedilen değişiklikler gösteriliyor.",
 		"header_one": "Bu sohbette {{count}} dosya değiştirildi",
 		"header_other": "Bu sohbette {{count}} dosya değiştirildi",
 		"lineStatsAriaLabel": "Eklenen satır: {{added}}, silinen satır: {{removed}}"

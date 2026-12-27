@@ -20,6 +20,7 @@
 	"unpin": "取消釘選",
 	"pin": "釘選",
 	"fileChangesInConversation": {
+		"recordedDiff": "無法讀取目前的檔案。正在顯示已記錄的差異。",
 		"header_other": "此對話中已變更 {{count}} 個檔案",
 		"lineStatsAriaLabel": "新增行數：{{added}}，刪除行數：{{removed}}"
 	},
