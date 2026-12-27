@@ -358,7 +358,7 @@ describe("ExecaTerminalProcess", () => {
 			},
 		)
 
-		it("keeps the Unix parent available while ps is collecting descendants", async () => {
+		it.each([false, true])("does not suspend the Unix shell during lookup (shell exited=%s)", async (exited) => {
 			Object.defineProperty(process, "platform", { value: "linux" })
 			let finishLookup!: (children: Array<{ pid: number; parentPid: number }>) => void
 			vi.mocked(getChildProcesses).mockReturnValueOnce(
@@ -371,17 +371,16 @@ describe("ExecaTerminalProcess", () => {
 			try {
 				terminalProcess.abort()
 				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
-				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGSTOP")
-				expect(streamControl.kill.mock.invocationCallOrder[0]).toBeLessThan(
-					vi.mocked(getChildProcesses).mock.invocationCallOrder[0],
-				)
+				expect(streamControl.kill).not.toHaveBeenCalled()
 				expect(kill).not.toHaveBeenCalled()
+				if (exited) streamControl.exitCode = 0
 			} finally {
 				finishLookup([{ pid: mockPid + 1, parentPid: mockPid }])
 				await running
+				expect(streamControl.kill.mock.calls).toEqual(exited ? [] : [["SIGKILL"]])
+				expect(kill).toHaveBeenCalledTimes(exited ? 0 : 1)
 				kill.mockRestore()
 			}
-			expect(streamControl.kill.mock.calls).toEqual([["SIGSTOP"], ["SIGKILL"]])
 		})
 
 		it.each([false, true])(
@@ -399,9 +398,9 @@ describe("ExecaTerminalProcess", () => {
 					expect(execa).toHaveBeenCalledWith(expect.not.objectContaining({ detached: true }))
 					expect(getChildProcesses).toHaveBeenCalledTimes(lookupFails ? 2 : 1)
 					expect(kill.mock.calls).toEqual([[child, "SIGKILL"]])
-					expect(streamControl.kill.mock.calls).toEqual([["SIGSTOP"], ["SIGKILL"]])
+					expect(streamControl.kill.mock.calls).toEqual([["SIGKILL"]])
 					expect(kill.mock.invocationCallOrder[0]).toBeLessThan(
-						streamControl.kill.mock.invocationCallOrder[1],
+						streamControl.kill.mock.invocationCallOrder[0],
 					)
 				} finally {
 					kill.mockRestore()

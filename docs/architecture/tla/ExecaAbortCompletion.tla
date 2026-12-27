@@ -2,10 +2,10 @@
 \* Expect a stopped command to complete after bounded cleanup even when output stays open.
 \* Cost: one command, at most two attempts, and one termination deadline.
 \* TLC checked 25 distinct states. Three fault configurations violated the intended invariant.
-\* PR #2734 review 6452963976: guard live ownership. Unix pauses the shell before ps.
+\* PR #2734 review 6452963976: guard live ownership. Unix keeps the shell under Execa cleanup during ps.
 \* Host PID reuse and exit messages need process-handle and callback tests.
 \* A retry did not permit completion before capture. The model found no new failure.
-\* Abort includes a best-effort Unix SIGSTOP. Fork prevention and Windows creator IDs require OS tests.
+\* The shell is not suspended. Concurrent forks and Windows creator IDs require OS tests.
 ---- MODULE ExecaAbortCompletion ----
 CONSTANT CanFinishAbort(_, _), KillBeforeCapture
 VARIABLES retried, aborted, outputEnded, lookupDone, deadline, shellKilled, done
