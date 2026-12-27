@@ -6,10 +6,7 @@ import type { ModelInfo } from "../model.js"
 
 export const zooPassDefaultModelId = "zai/glm-5.3-flash"
 
-export function resolveZooPassModelId(modelIds: readonly string[], configuredModelId?: string): string {
-	if (configuredModelId && (modelIds.length === 0 || modelIds.includes(configuredModelId))) {
-		return configuredModelId
-	}
+export function pickZooPassDefaultModelId(modelIds: readonly string[]): string {
 	return modelIds.includes(zooPassDefaultModelId) ? zooPassDefaultModelId : (modelIds[0] ?? zooPassDefaultModelId)
 }
 
