@@ -20,6 +20,7 @@
 	"unpin": "Unpin",
 	"pin": "Pin",
 	"fileChangesInConversation": {
+		"recordedDiff": "Live file unavailable. Showing the recorded diff.",
 		"header_one": "{{count}} file changed in this conversation",
 		"header_other": "{{count}} files changed in this conversation",
 		"lineStatsAriaLabel": "Lines added: {{added}}, lines removed: {{removed}}"

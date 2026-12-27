@@ -2,6 +2,7 @@ import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import * as path from "path"
 import * as os from "os"
 import * as fs from "fs/promises"
+import { constants } from "fs"
 import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
 
@@ -2150,10 +2151,29 @@ export const webviewMessageHandler = async (
 					})
 					break
 				}
-				// Check the resolved target on every refresh and read that path, not a replaceable link.
+				// As in readIndexableFile, bind the checked path to the opened file before reading.
 				const resolved = await fs.realpath(absPath)
-				if (await isRealPathOutsideWorkspace(resolved)) throw new Error("Path is outside workspace")
-				const content = await fs.readFile(resolved, "utf-8")
+				const expected = await fs.lstat(resolved, { bigint: true })
+				if (!expected.isFile() || (await isRealPathOutsideWorkspace(resolved)))
+					throw new Error("Path is outside workspace")
+				const handle = await fs.open(
+					resolved,
+					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+				)
+				let content: string
+				try {
+					const opened = await handle.stat({ bigint: true })
+					if (
+						!opened.isFile() ||
+						opened.ino !== expected.ino ||
+						(process.platform !== "win32" && opened.dev !== expected.dev) ||
+						(await fs.realpath(resolved)) !== resolved
+					)
+						throw new Error("Preview target changed")
+					content = await handle.readFile("utf-8")
+				} finally {
+					await handle.close()
+				}
 				await provider.postMessageToWebview({
 					type: "fileContent",
 					requestId: message.requestId,

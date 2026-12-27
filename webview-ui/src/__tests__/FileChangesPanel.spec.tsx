@@ -602,6 +602,7 @@ describe("FileChangesPanel", () => {
 			renderPanel([createEditWithOriginal({ originalContent: "original row\n" })], "task-A")
 			expandRow()
 			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content } })
+			expect(screen.getByRole("status")).toHaveTextContent("recordedDiff")
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
 			expect(requestsOfType("readFileContent")).toHaveLength(1)
 			fireEvent.click(screen.getByTestId("accordian-toggle"))

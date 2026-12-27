@@ -42,6 +42,7 @@ const FileDiffRow = memo(function FileDiffRow({
 	isExpanded: boolean
 	onToggle: (path: string) => void
 }) {
+	const { t } = useAppTranslation()
 	const displayDiff = useMemo(
 		() =>
 			originalContent !== undefined && finalContent != null
@@ -52,6 +53,11 @@ const FileDiffRow = memo(function FileDiffRow({
 	const combinedStats = { added, removed }
 	return (
 		<div className="rounded border border-vscode-panel-border overflow-hidden">
+			{isExpanded && finalContent === null && (
+				<div role="status" className="px-2 text-xs text-vscode-descriptionForeground">
+					{t("chat:fileChangesInConversation.recordedDiff")}
+				</div>
+			)}
 			<CodeAccordion
 				path={path}
 				code={displayDiff}
