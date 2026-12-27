@@ -318,6 +318,9 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 				content: "Selected turn",
 				messageId: "selected",
 			})
+			// Make both checkpoint choices valid but give only the first one the correct position.
+			task.clineMessages[3].ts = 3
+			task.clineMessages.push({ ...task.clineMessages[3], ts: 5, text: "e".repeat(40), messageId: "later" })
 			const keptUi = task.clineMessages.slice(0, 2)
 			const keptApi = task.apiConversationHistory.slice(0, 2)
 			taskDouble.overwriteClineMessages.mockImplementationOnce(async (messages) => {
@@ -356,11 +359,41 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 			})
 			expect(providerDouble.cancelTask).not.toHaveBeenCalled()
 			expect(restoreFiles).toHaveBeenCalledTimes(restoreCheckpoint ? 1 : 0)
-			if (restoreCheckpoint) expect(providerDouble.restartTaskIfCurrent).toHaveBeenCalledExactlyOnceWith(task)
-			else expect(providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
+			if (restoreCheckpoint) {
+				expect(restoreFiles).toHaveBeenCalledExactlyOnceWith(LATEST_CHECKPOINT)
+				expect(providerDouble.restartTaskIfCurrent).toHaveBeenCalledExactlyOnceWith(task)
+			} else expect(providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
 		},
 	)
 
+	it.each(["ui", "api"])("prevents stale history cutoffs when %s changes during restore", async (store) => {
+		const { task, taskDouble, provider } = fixture
+		task.clineMessages[2].messageId = "selected"
+		vi.spyOn(task.messageManager, "resolveApiCutoffIndex").mockReturnValue(1)
+		Object.assign(provider, { log: vi.fn() })
+		const restore = vi.fn(async () => {
+			if (store === "ui") task.clineMessages.splice(1)
+			else task.apiConversationHistory.splice(1)
+		})
+		Object.assign(task, {
+			enableCheckpoints: true,
+			checkpointService: { restoreCheckpoint: restore },
+			providerRef: { deref: () => provider },
+		})
+		await expect(
+			checkpointRestore(task, {
+				ts: 3,
+				messageId: "selected",
+				commitHash: LATEST_CHECKPOINT,
+				mode: "restore",
+				operation: "delete",
+				reloadTask: false,
+			}),
+		).rejects.toThrow("task changed")
+		expect(restore).toHaveBeenCalledOnce()
+		expect(taskDouble.overwriteClineMessages).not.toHaveBeenCalled()
+		expect(taskDouble.overwriteApiConversationHistory).not.toHaveBeenCalled()
+	})
 	it("rejects an unknown delete ID even if another row has the same timestamp", async () => {
 		await webviewMessageHandler(fixture.provider, {
 			type: "deleteMessage",

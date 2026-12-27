@@ -264,11 +264,30 @@ export async function checkpointRestore(
 			mode === "restore" && messageId
 				? { index: task.messageManager.resolveApiCutoffIndex(messageId, ts) }
 				: undefined
+		const rows = messageId && mode === "restore" ? task.clineMessages.slice() : undefined
+		const api = rows ? task.apiConversationHistory.slice() : undefined
+		if (rows && rows[index].ts !== ts) throw new Error("Selected message timestamp changed.")
+		const verifyBoundary = () => {
+			if (!rows || !api) return
+			if (
+				rows.length !== task.clineMessages.length ||
+				api.length !== task.apiConversationHistory.length ||
+				rows.some((row, i) => row !== task.clineMessages[i]) ||
+				api.some((row, i) => row !== task.apiConversationHistory[i]) ||
+				rows[index].messageId !== messageId ||
+				rows[index].ts !== ts ||
+				provider?.getCurrentTask() !== task
+			) {
+				throw new Error("The task changed during workspace restore. Check the workspace before retrying.")
+			}
+		}
 		await service.restoreCheckpoint(commitHash)
+		verifyBoundary()
 		TelemetryService.instance.captureCheckpointRestored(task.taskId)
 		await provider?.postMessageToWebview({ type: "currentCheckpointUpdated", text: commitHash })
 
 		if (mode === "restore") {
+			verifyBoundary()
 			// Calculate metrics from messages that will be deleted (must be done before rewind)
 			const deletedMessages = task.clineMessages.slice(index + 1)
 

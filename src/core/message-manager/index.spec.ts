@@ -85,6 +85,19 @@ describe("MessageManager", () => {
 			).rejects.toThrow("Failed to save rewound API history")
 			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([])
 		})
+		it("does not use the sole API match of a later identical prompt at the same timestamp", async () => {
+			const selected = { type: "say", say: "user_feedback", ts: 100, messageId: "picked", text: "yes" }
+			mockTask.clineMessages = [selected, { ...selected, messageId: "later" }]
+			mockTask.apiConversationHistory = [
+				{ role: "assistant", ts: 100, content: "before later prompt" },
+				{ role: "user", ts: 101, content: "yes" },
+			]
+			await expect(manager.rewindToIndex(0, { apiCutoffMessageId: "picked", skipCleanup: true })).rejects.toThrow(
+				"Cannot identify",
+			)
+			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+		})
 		it("keeps earlier turns when a legacy prompt was written to API history later", async () => {
 			const earlierUi = {
 				ts: 300,

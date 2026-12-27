@@ -334,11 +334,9 @@ export const webviewMessageHandler = async (
 		}
 
 		if (messageIndex !== -1) {
-			// Find the last checkpoint before this message
-			const checkpoints = currentCline.clineMessages.filter(
-				(msg) => msg.say === "checkpoint_saved" && msg.ts > messageTs,
+			hasCheckpoint = currentCline.clineMessages.some(
+				(msg, index) => index > messageIndex && msg.say === "checkpoint_saved",
 			)
-			hasCheckpoint = checkpoints.length > 0
 		}
 
 		// Send message to webview to show delete confirmation dialog
@@ -382,14 +380,11 @@ export const webviewMessageHandler = async (
 		try {
 			const targetMessage = currentCline.clineMessages[messageIndex]
 
-			// If checkpoint restoration is requested, find and restore to the last checkpoint before this message
+			// The UI row order remains authoritative even when timestamps collide.
 			if (restoreCheckpoint) {
-				// Find the last checkpoint before this message
-				const checkpoints = currentCline.clineMessages.filter(
-					(msg) => msg.say === "checkpoint_saved" && msg.ts > messageTs,
+				const nextCheckpoint = currentCline.clineMessages.find(
+					(msg, index) => index > messageIndex && msg.say === "checkpoint_saved",
 				)
-
-				const nextCheckpoint = checkpoints[0]
 
 				if (nextCheckpoint && nextCheckpoint.text) {
 					await handleCheckpointRestoreOperation({

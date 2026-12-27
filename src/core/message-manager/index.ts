@@ -113,6 +113,13 @@ export class MessageManager {
 
 		// UI and API turns are written separately, so the API timestamp may be later.
 		// Legacy history also has user-role tool results that have no matching UI prompt.
+		const repeatedAtCutoff = ui.some(
+			(message, index) =>
+				index > targetIndex &&
+				message.say === "user_feedback" &&
+				message.ts === cutoffTs &&
+				message.text?.trim() === target.text?.trim(),
+		)
 		const nextPrompt = ui.find(
 			(message, index) => index > targetIndex && message.say === "user_feedback" && message.ts > cutoffTs,
 		)
@@ -167,13 +174,14 @@ export class MessageManager {
 				if (containsPrecedingPrompt) targetSharesApiTurn = true
 			}
 		}
-		if (matchingText.length === 1 && !targetSharesApiTurn) return matchingText[0]
+		if (matchingText.length === 1 && !targetSharesApiTurn && !repeatedAtCutoff) return matchingText[0]
 
 		// Ambiguous legacy data cannot safely decide which turn the user selected.
 		// Abort before restoring files or changing the two persisted histories.
 
 		if (
 			matchingText.length > 1 ||
+			(repeatedAtCutoff && hasCandidates) ||
 			(hasCandidates && precedingPrompt?.ts === cutoffTs) ||
 			candidatesAtCutoff > 1 ||
 			overlapsPrecedingPrompt
