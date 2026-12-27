@@ -593,7 +593,8 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		} else if (task.didRejectTool) {
 			statusMessage = formatResponse.toolDenied()
 		} else {
-			const approvedWithFeedback = fileResults.find((r) => r.status === "approved" && r.feedbackText)
+			// Also when the approved read then failed.
+			const approvedWithFeedback = fileResults.find((r) => r.status !== "denied" && r.feedbackText)
 			if (approvedWithFeedback?.feedbackText) {
 				statusMessage = formatResponse.toolApprovedWithFeedback(approvedWithFeedback.feedbackText)
 				feedbackImages = approvedWithFeedback.feedbackImages || []

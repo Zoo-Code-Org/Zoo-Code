@@ -361,6 +361,21 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect(setValue).not.toHaveBeenCalled()
 		})
 
+		it.each(["../../elsewhere", "a/b", "a\\b", "unknown"])(
+			"refuses a switch from outside the chat to %j, which is no mode",
+			async (mode) => {
+				const modes = await vi.importActual<typeof import("../../../shared/modes")>("../../../shared/modes")
+				const { getModeBySlug } = await import("../../../shared/modes")
+				vi.mocked(getModeBySlug).mockImplementationOnce(modes.getModeBySlug)
+				const beforeApply = vi.fn()
+				const setValue = vi.spyOn(provider.contextProxy, "setValue")
+				const change = provider.handleModeSwitch(mode, undefined, { expectedCurrentTaskId: null, beforeApply })
+				await expect(change).rejects.toThrow("There is no mode")
+				expect(beforeApply).not.toHaveBeenCalled()
+				expect(setValue).not.toHaveBeenCalled()
+			},
+		)
+
 		it("keeps the profile when the lock that spared it from the policy check is lifted during the switch", async () => {
 			provider["initialModeConfigIds"] = Promise.resolve({ architect: "p" })
 			let locked = true

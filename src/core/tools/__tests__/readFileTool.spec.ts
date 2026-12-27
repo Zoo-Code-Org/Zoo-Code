@@ -801,6 +801,20 @@ describe("ReadFileTool", () => {
 		})
 	})
 
+	it("keeps what the user or the dashboard wrote with an approval when the read then fails", async () => {
+		const mockTask = createMockTask()
+		const callbacks = createMockCallbacks()
+		mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: "also check b.ts", images: undefined })
+		mockedFsReadFile.mockRejectedValue(new Error("ENOENT"))
+
+		const args = [{ path: "gone.ts" }, mockTask, callbacks] as unknown
+		await readFileTool.execute(...(args as Parameters<typeof readFileTool.execute>))
+
+		const result = callbacks.pushToolResult.mock.calls[0][0]
+		expect(result).toContain(JSON.stringify({ status: "approved", feedback: "also check b.ts" }))
+		expect(result).toContain("ENOENT")
+	})
+
 	describe("legacy format handling", () => {
 		it("should detect legacy format and use backward compatibility path", async () => {
 			const mockTask = createMockTask()

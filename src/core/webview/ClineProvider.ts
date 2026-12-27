@@ -252,6 +252,9 @@ type QueuedChangeGuard = {
 
 class ModeProfileRefusedError extends Error {}
 
+/** After these, a mode switch goes on with the profile in use. */
+const MODE_PROFILE_REFUSALS = [OrganizationAllowListViolationError, ModeProfileRefusedError, TaskSupersededError]
+
 /** Without a required provider every profile passes, and one without a provider is never activated. */
 function isOnProvider(profile: ProviderSettings | undefined, required: ProviderSettings["apiProvider"]): boolean {
 	return !required || !profile?.apiProvider || profile.apiProvider === required
@@ -1502,7 +1505,17 @@ export class ClineProvider
 			ClineProvider,
 			[() => Promise<Task>],
 			Promise<Task>
-		>(this, () => ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem, options))
+		>(this, async () => {
+			const restore = ClineProvider.prototype.createTaskWithHistoryItemUnlocked
+			const undo: Array<() => Promise<void>> = []
+			try {
+				return await restore.call(this, historyItem, options, undo)
+			} catch (error) {
+				// Before the caller hears of it, or its next action could start on the mode or profile being undone.
+				for (const step of undo) await step().catch((e) => this.log(`Could not undo a refused restore: ${e}`))
+				throw error
+			}
+		})
 	}
 
 	/**
@@ -1540,6 +1553,8 @@ export class ClineProvider
 	private async createTaskWithHistoryItemUnlocked(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
 		options?: HistoryTaskOptions,
+		/** Receives how to put back each change this makes to the IDE's mode or profile. */
+		undo: Array<() => Promise<void>> = [],
 	): Promise<Task> {
 		const assertProvider = (apiProvider: ProviderSettings["apiProvider"]) => {
 			if (!isOnProvider({ apiProvider }, options?.onlyProvider)) {
@@ -1565,20 +1580,14 @@ export class ClineProvider
 		const isSuperseded = () => Boolean(options?.beforeReplace) && this.getCurrentTask() !== openAfterEviction
 		// Checked before each change to the IDE's mode or profile, which the user's newer task now uses.
 		// What allowed the restore, such as a remote session, can end during any wait too.
-		let refusal: unknown
-		let undoMode: (() => void) | undefined
-		let undoProfile: (() => void) | undefined
+		let refused = false
 		const assertStillWanted = (profile?: ProviderSettings) => {
-			try {
-				assertProvider(profile?.apiProvider)
-				if (isSuperseded()) throw new TaskSupersededError()
-				options?.beforeReplace?.()
-			} catch (error) {
-				refusal = error
-				// A task the user opened meanwhile has taken over the restored mode and profile.
-				if (!isSuperseded()) for (const undo of [undoMode, undoProfile]) undo?.()
-				throw error
-			}
+			// Stays set when a check throws.
+			refused = true
+			assertProvider(profile?.apiProvider)
+			if (isSuperseded()) throw new TaskSupersededError()
+			options?.beforeReplace?.()
+			refused = false
 		}
 		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {
 			const options = { persistModeConfig: false, ...persistence, expectedCurrentTaskId: historyItem.id }
@@ -1588,12 +1597,10 @@ export class ClineProvider
 			}
 			const beforeApply = (profile?: ProviderSettings) => {
 				assertStillWanted(profile)
-				if (profile && !profile.apiProvider) throw new Error("it has no provider")
+				if (!profile) return
+				if (!profile.apiProvider) throw new Error("it has no provider")
 				const previous = { name: this.contextProxy.getValue("currentApiConfigName") ?? "default" }
-				undoProfile = () => {
-					const undo = this.activateProviderProfile(previous, { ...options, beforeApply: assertInUse })
-					undo.catch((e) => this.log(`Could not undo the profile: ${e}`))
-				}
+				undo.push(() => this.activateProviderProfile(previous, { ...options, beforeApply: assertInUse }))
 			}
 			return this.activateProviderProfile({ name }, { ...options, beforeApply })
 		}
@@ -1616,11 +1623,11 @@ export class ClineProvider
 
 			assertStillWanted()
 			const previousMode = this.contextProxy.getValue("mode")
-			// Not over a mode the user picked in the meantime.
-			undoMode = () => {
-				if (this.contextProxy.getValue("mode") !== historyItem.mode) return
-				this.updateGlobalState("mode", previousMode).catch((e) => this.log(`Could not undo the mode: ${e}`))
-			}
+			// Not over a mode the user picked in the meantime, or one that a task they opened has taken over.
+			undo.push(async () => {
+				if (isSuperseded() || this.contextProxy.getValue("mode") !== historyItem.mode) return
+				await this.updateGlobalState("mode", previousMode)
+			})
 			await this.updateGlobalState("mode", historyItem.mode)
 
 			// Load the saved API config for the restored mode if it exists.
@@ -1652,7 +1659,7 @@ export class ClineProvider
 								// The task will continue with the current/default configuration.
 							}
 						} catch (error) {
-							if (refusal) throw refusal
+							if (refused) throw error
 							// Log the error but continue with task restoration.
 							this.log(
 								`Failed to restore API configuration for mode '${historyItem.mode}': ${
@@ -1682,7 +1689,7 @@ export class ClineProvider
 						await restoreProfile(profile.name, { persistTaskHistory: false })
 					}
 				} catch (error) {
-					if (refusal) throw refusal
+					if (refused) throw error
 					// Log the error but continue with task restoration.
 					this.log(
 						`Failed to restore API configuration '${historyItem.apiConfigName}' for task: ${
@@ -2079,7 +2086,9 @@ export class ClineProvider
 			let keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 			let assertAllowed: ((profile?: ProviderSettings) => void) | undefined
 			if (guard) {
-				const { organizationAllowList } = await this.getState()
+				const { organizationAllowList, customModes } = await this.getState()
+				// It becomes part of the path of the mode's rules, so only a mode that exists may be set from outside.
+				if (!getModeBySlug(newMode, customModes)) throw new Error(`There is no mode '${newMode}'`)
 				assertAllowed = (profile) => {
 					if (!isOnProvider(profile, guard.onlyProvider)) throw new ModeProfileRefusedError()
 					// A profile without a provider is never activated.
@@ -2233,12 +2242,7 @@ export class ClineProvider
 							signal,
 						)
 					} catch (error) {
-						const refusals = [
-							OrganizationAllowListViolationError,
-							ModeProfileRefusedError,
-							TaskSupersededError,
-						]
-						if (!refusals.some((refusal) => error instanceof refusal)) throw error
+						if (!MODE_PROFILE_REFUSALS.some((refusal) => error instanceof refusal)) throw error
 						// The profile was edited to one that may not be used after the switch was allowed, or the user opened
 						// another task. The mode is on by now, and like any mode without a usable profile it goes on with
 						// the current one.
@@ -4549,12 +4553,8 @@ export class ClineProvider
 		const requested = configuration.currentApiConfigName
 			? await this.providerSettingsManager.getProfile({ name: configuration.currentApiConfigName })
 			: { ...this.contextProxy.getValues(), ...configuration }
-		const effective = getEffectiveTaskApiConfiguration(
-			this.resolveProviderSettings(requested),
-			handoffExecutionContext,
-		)
-
-		assertProfileAllowed(effective, organizationAllowList)
+		const settings = this.resolveProviderSettings(requested)
+		assertProfileAllowed(getEffectiveTaskApiConfiguration(settings, handoffExecutionContext), organizationAllowList)
 	}
 
 	// When initializing a new task, (not from history but from a tool command

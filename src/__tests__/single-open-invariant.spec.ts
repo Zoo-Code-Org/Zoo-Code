@@ -857,8 +857,9 @@ describe("Single-open-task invariant", () => {
 				own: "saved",
 				kept: "saved",
 			},
+			{ when: "the undo failed", opened: false, undoFails: true, own: "saved", kept: "saved" },
 		])("leaves the IDE on profile $kept when $when during a resume that set its own ($own)", async (testCase) => {
-			const { picked, opened, inUndo, own, kept } = testCase
+			const { picked, opened, inUndo, undoFails, own, kept } = testCase
 			const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
 			const { provider, registry } = makeProvider()
 			const values: Record<string, unknown> = { currentApiConfigName: "before" }
@@ -885,6 +886,9 @@ describe("Single-open-task invariant", () => {
 					getProfile: async () => profiles[1],
 					listConfig: async () => profiles,
 					activateProfile: async ({ name }: { name: string }) => {
+						// Slow like a real store, so an undo that is not waited for would still be running.
+						await new Promise((resolve) => setTimeout(resolve, 5))
+						if (undoFails && name === "before") throw new Error("disk full")
 						storedName = name
 						if (inUndo && name === "before") registry.push(newer)
 						return profiles.find((profile) => profile.name === name)
@@ -913,11 +917,11 @@ describe("Single-open-task invariant", () => {
 					},
 				),
 			).rejects.toThrow(opened ? TaskSupersededError : "session ended")
-			await vi.waitFor(() => expect(settings).toMatchObject({ zooGatewayModelId: kept }))
-			await new Promise((resolve) => setTimeout(resolve))
+			// Not waited for: the caller must not hear of the refusal before everything is put back.
 			expect(values.currentApiConfigName).toBe(kept)
 			expect(storedName).toBe(kept)
 			expect(settings).toMatchObject({ zooGatewayModelId: kept })
+			if (undoFails) expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("disk full"))
 		})
 
 		it("keeps the profile in use when the task's own loses its provider before it is loaded", async () => {
