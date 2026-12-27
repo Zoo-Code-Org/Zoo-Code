@@ -3843,6 +3843,45 @@ describe("ClineProvider", () => {
 		expect(mockPostMessage.mock.calls[1][0]).toMatchObject({ type: "state", state: { soundEnabled: true } })
 	})
 
+	test.each([true, false])(
+		"reports chat delivery during recovery (blocked=%s) and releases its listener",
+		async (blocked) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.hydrateWebviewTranscript(provider.beginWebviewTranscriptSession(true))
+			mockPostMessage.mockClear()
+			const dispose = vi.fn()
+			let receive!: (reply: { type: string; requestId: string; transcriptSyncNeeded: boolean }) => void
+			mockWebviewView.webview.onDidReceiveMessage.mockImplementationOnce((handler: typeof receive) => {
+				receive = handler
+				return { dispose }
+			})
+			mockPostMessage.mockClear().mockResolvedValue(true)
+			const action = provider.postMessageToWebview({ type: "invoke", invoke: "primaryButtonClick" })
+			const { requestId } = mockPostMessage.mock.calls[0][0]
+			expect(requestId).toEqual(expect.any(String))
+			receive({ type: "chatInvokeResult", requestId: "other", transcriptSyncNeeded: !blocked })
+			receive({ type: "chatInvokeResult", requestId, transcriptSyncNeeded: blocked })
+			if (blocked) await expect(action).rejects.toThrow("Retry")
+			else await expect(action).resolves.toBeUndefined()
+			expect(dispose).toHaveBeenCalledOnce()
+			expect(mockPostMessage).toHaveBeenCalledOnce()
+		},
+	)
+	test("a late catch-up cannot restore withdrawn telemetry consent", async () => {
+		await provider.contextProxy.setValue("telemetrySetting", "enabled")
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.hydrateWebviewTranscript(provider.beginWebviewTranscriptSession(true))
+		const stale = await provider.getStateToPostToWebview()
+		await provider.contextProxy.setValue("telemetrySetting", "disabled")
+		mockPostMessage.mockClear().mockResolvedValue(true)
+		await provider.postStateToWebviewWithoutClineMessages()
+		await provider.postMessageToWebview({ type: "state", state: { ...stale, telemetrySetting: "enabled" } })
+		for (const index of [1, 2])
+			expect(mockPostMessage).toHaveBeenNthCalledWith(
+				index,
+				expect.objectContaining({ state: expect.objectContaining({ telemetrySetting: "disabled" }) }),
+			)
+	})
 	test("transcript recovery does not suppress a pending settings refresh", async () => {
 		const task = new Task(defaultTaskOptions)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)

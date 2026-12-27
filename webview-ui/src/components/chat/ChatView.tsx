@@ -924,8 +924,19 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		clearApprovalButtons()
 	})
 
+	const canKillDuringSync =
+		buttonsEnabled && clineAsk === "command_output" && currentTaskId && lastMessage?.ask === "command_output"
 	const handleSecondaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
-		if (clineMessagesSyncNeeded) return
+		if (clineMessagesSyncNeeded) {
+			if (canKillDuringSync)
+				vscode.postMessage({
+					type: "terminalOperation",
+					terminalOperation: "abort",
+					taskId: currentTaskId,
+					messageTs: lastMessage.ts,
+				})
+			return
+		}
 		// Mark that user has responded
 		userRespondedRef.current = true
 
@@ -994,6 +1005,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					}
 					break
 				case "invoke":
+					if (message.requestId) {
+						vscode.postMessage({
+							type: "chatInvokeResult",
+							requestId: message.requestId,
+							transcriptSyncNeeded: clineMessagesSyncNeeded,
+						})
+						if (clineMessagesSyncNeeded) return
+					}
 					switch (message.invoke!) {
 						case "newChat":
 							handleChatReset()
@@ -1045,6 +1064,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			// not using its value but its reference.
 		},
 		[
+			clineMessagesSyncNeeded,
 			finishManualCondenseWait,
 			isHidden,
 			sendingDisabled,
@@ -1910,7 +1930,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 											}>
 											<Button
 												variant="secondary"
-												disabled={!enableButtons}
+												disabled={!enableButtons && !canKillDuringSync}
 												className="min-w-0 flex-1 ml-[6px]"
 												onClick={() => handleSecondaryButtonClick(inputValue, selectedImages)}>
 												<span className="min-w-0 truncate">{secondaryButtonText}</span>

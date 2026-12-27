@@ -607,6 +607,7 @@ export interface WebviewMessage {
 		| "webviewDidFocus"
 		| "newTask"
 		| "askResponse"
+		| "chatInvokeResult"
 		| "terminalOperation"
 		| "clearTask"
 		| "didShowAnnouncement"
@@ -833,6 +834,7 @@ export interface WebviewMessage {
 	themeFixture?: WebviewThemeFixture
 	diagnostics?: WebviewDiagnosticsSnapshot
 	ids?: string[]
+	transcriptSyncNeeded?: boolean
 	terminalOperation?: "continue" | "abort"
 	messageTs?: number
 	timestamp?: number // For webviewHeartbeat

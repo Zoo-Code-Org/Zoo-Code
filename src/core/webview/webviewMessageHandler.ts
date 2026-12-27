@@ -1265,9 +1265,28 @@ export const webviewMessageHandler = async (
 			break
 		}
 
+		case "chatInvokeResult":
+			// The invoking view's temporary listener consumes the acknowledgement.
+			break
 		case "terminalOperation":
-			if (message.terminalOperation) {
-				await provider.getCurrentTask()?.handleTerminalOperation(message.terminalOperation)
+			{
+				const owner = provider.getCurrentTask()
+				if (message.messageTs !== undefined) {
+					const ask = owner?.clineMessages.at(-1)
+					if (
+						!owner ||
+						owner.taskId !== message.taskId ||
+						ask?.ts !== message.messageTs ||
+						ask.ask !== "command_output" ||
+						ask.type !== "ask" ||
+						owner.terminalProcesses.size !== 1 ||
+						message.terminalOperation !== "abort"
+					)
+						break
+				}
+				if (message.terminalOperation) {
+					await owner?.handleTerminalOperation(message.terminalOperation)
+				}
 			}
 			break
 		case "clearTask":

@@ -1744,7 +1744,43 @@ export class ClineProvider
 		return task
 	}
 
-	public async postMessageToWebview(message: ExtensionMessage, onDelivered?: () => void) {
+	private async invokeChat(message: ExtensionMessage) {
+		const webview = this.view?.webview
+		if (!webview || this._disposed || this.awaitingTranscriptHydration)
+			throw new Error("Chat is synchronizing. Retry after the transcript reloads.")
+		const requestId = crypto.randomUUID()
+		let listener: vscode.Disposable | undefined
+		let timer: ReturnType<typeof setTimeout> | undefined
+		try {
+			await new Promise<void>((resolve, reject) => {
+				listener = webview.onDidReceiveMessage((reply: WebviewMessage) => {
+					if (reply.type !== "chatInvokeResult" || reply.requestId !== requestId) return
+					if (reply.transcriptSyncNeeded)
+						reject(new Error("Chat is synchronizing. Retry after the transcript reloads."))
+					else resolve()
+				})
+				timer = setTimeout(
+					() => reject(new Error("Chat did not acknowledge the action. Check the task before retrying.")),
+					5000,
+				)
+				void this.postMessageToWebview({ ...message, requestId }).catch(reject)
+			})
+		} finally {
+			clearTimeout(timer)
+			listener?.dispose()
+		}
+	}
+	public async postMessageToWebview(message: ExtensionMessage, onDelivered?: () => void): Promise<void> {
+		if (
+			this.supportsClineMessagesDelta &&
+			message.type === "invoke" &&
+			!message.requestId &&
+			(message.invoke === "primaryButtonClick" ||
+				message.invoke === "secondaryButtonClick" ||
+				message.invoke === "sendMessage")
+		) {
+			return this.invokeChat(message)
+		}
 		const startedAt = Date.now()
 		const taskId = this.getCurrentTask()?.taskId
 		const stateSequence = message.state?.clineMessagesSeq
@@ -1769,6 +1805,16 @@ export class ClineProvider
 		}
 
 		try {
+			// An asynchronous hydration read can finish after another view withdrew consent.
+			if (message.type === "state" && message.state?.telemetrySetting !== undefined) {
+				message = {
+					...message,
+					state: {
+						...message.state,
+						telemetrySetting: this.contextProxy.getValue("telemetrySetting") ?? "unset",
+					},
+				}
+			}
 			const delivered = await this.view?.webview.postMessage(omitOriginalContentFromExtensionMessage(message))
 			if (delivered) onDelivered?.()
 			this.diagnosticsRecorder.record({
