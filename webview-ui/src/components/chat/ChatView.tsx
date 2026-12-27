@@ -57,7 +57,6 @@ import RooTips from "@src/components/welcome/RooTips"
 import { StandardTooltip, Button } from "@src/components/ui"
 
 import TelemetryBanner from "../common/TelemetryBanner"
-import VersionIndicator from "../common/VersionIndicator"
 import HistoryPreview from "../history/HistoryPreview"
 import Announcement from "./Announcement"
 import ChatRow from "./ChatRow"
@@ -67,6 +66,7 @@ import TaskHeader from "./TaskHeader"
 import ProfileViolationWarning from "./ProfileViolationWarning"
 import { CheckpointWarning } from "./CheckpointWarning"
 import { DynamicToolsStatus } from "./DynamicToolsStatus"
+import { HomeActions } from "./HomeActions"
 import { QueuedMessages } from "./QueuedMessages"
 import { WorktreeSelector } from "./WorktreeSelector"
 import FileChangesPanel from "./FileChangesPanel"
@@ -121,7 +121,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		messageQueue = [],
 		showWorktreesInHomeScreen,
 		telemetrySetting,
-		remoteControlSessionActive,
 	} = useExtensionState()
 
 	// Show a WarningRow when the user sends a message with a retired provider.
@@ -1774,18 +1773,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			) : (
 				<div className="flex flex-col h-full p-6 min-h-0 overflow-y-auto gap-4 relative">
 					<div className="flex flex-col items-start gap-2 my-auto min-[400px]:px-6">
-						<div className="absolute top-2 right-3 z-10 flex items-center gap-2">
-							{/* Sharing goes on after its task is closed, and the task header has the only other way to end it. */}
-							{remoteControlSessionActive && (
-								<Button
-									variant="outline"
-									size="sm"
-									onClick={() => vscode.postMessage({ type: "endRemoteControlSession" })}>
-									{t("chat:task.endRemoteSession")}
-								</Button>
-							)}
-							<VersionIndicator onClick={() => setShowAnnouncementModal(true)} />
-						</div>
+						<HomeActions onShowAnnouncement={() => setShowAnnouncementModal(true)} />
 						<div className="flex flex-col gap-4 w-full">
 							<RooHero />
 							<RooTips />
