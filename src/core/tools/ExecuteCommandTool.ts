@@ -495,7 +495,11 @@ export async function executeCommandInTerminal(
 		// original directory without setting this Task's abort flag.
 		const identity = async () => {
 			const stat = await fs.stat(taskDir, { bigint: true })
-			return [stat.dev, stat.ino, stat.birthtimeNs].join(":")
+			// Linux may substitute ctime for an unavailable birth time. The first
+			// spill changes ctime when it creates the output subdirectory.
+			return [stat.dev, stat.ino, globalThis.process.platform === "linux" ? undefined : stat.birthtimeNs].join(
+				":",
+			)
 		}
 		const initial = await identity().catch(() => undefined)
 		ownsCapture = async () => initial !== undefined && (await identity().catch(() => undefined)) === initial
@@ -620,11 +624,13 @@ export async function executeCommandInTerminal(
 					}
 					// Both terminals detach line listeners at the background transition. Append
 					// a missing suffix if the terminal's final snapshot agrees with the captured tail.
-					if (
-						output &&
-						output.length > interceptedChars &&
-						output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length)
-					) {
+					if (output && output.length > interceptedChars) {
+						if (!output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length)) {
+							// An escape sequence can straddle chunks. Never publish a prefix as a full capture.
+							persistedResult = await interceptor.finalize(true)
+							persistedResult.artifactPath = null
+							return
+						}
 						interceptor.write(output.slice(interceptedChars))
 					}
 					persistedResult = await interceptor.finalize(false, ownsCapture)

@@ -661,6 +661,63 @@ describe("executeCommand", () => {
 			await finished
 			expect((await execution)[1]).toContain("Artifact ID: output-9")
 		})
+		it("does not publish a prefix when the final snapshot disagrees with the stream", async () => {
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize")
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				void callbacks.onLine("captured", mockProcess)
+				void callbacks.onCompleted("different ending", mockProcess)
+				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				return mockProcess
+			})
+			const [, answer] = await executeCommandInTerminal(mockTask, {
+				executionId: "789",
+				toolCallId: "mismatch",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			})
+			expect(finalize).toHaveBeenCalledWith(true)
+			expect(registerCommandOutput).not.toHaveBeenCalled()
+			expect(answer).not.toContain("Artifact ID:")
+		})
+		it("allows an output folder creation to change Linux ctime while preserving the owner", async () => {
+			const original = process.platform
+			try {
+				Object.defineProperty(process, "platform", { value: "linux" })
+				mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+				let time = 0n
+				vitest.mocked(fs.stat).mockImplementation(async () =>
+					Object.assign(Object.create(null), {
+						isDirectory: () => true,
+						dev: 1n,
+						ino: 42n,
+						birthtimeNs: ++time,
+					}),
+				)
+				const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValueOnce({
+					preview: "ok",
+					totalBytes: 30000,
+					truncated: true,
+					artifactPath: path.join("/storage", "cmd-123.45.ready"),
+				})
+				vitest.mocked(registerCommandOutput).mockResolvedValueOnce("output-2")
+				mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+					void callbacks.onCompleted("ok", mockProcess)
+					callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+					return mockProcess
+				})
+				const [, answer] = await executeCommandInTerminal(mockTask, {
+					executionId: "789",
+					toolCallId: "linux",
+					command: "echo test",
+					terminalShellIntegrationDisabled: false,
+				})
+				expect(finalize).toHaveBeenCalledWith(false, expect.any(Function))
+				expect(answer).toContain("Artifact ID: output-2")
+			} finally {
+				Object.defineProperty(process, "platform", { value: original })
+			}
+		})
 		it.each(["ready\n", ""])(
 			"publishes the missing terminal suffix after timeout with initial output %j",
 			async (prefix) => {
