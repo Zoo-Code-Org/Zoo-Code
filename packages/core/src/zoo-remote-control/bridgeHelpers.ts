@@ -202,10 +202,11 @@ export function blockingAskTimestamp(
 	settled: boolean,
 ): number | undefined {
 	if (settled || typeof lastMessageTs !== "number") return undefined
-	// A say can share the ask's millisecond, so match the ask itself.
-	const blocking = messages.find((message) => message.ts === lastMessageTs && message.type === "ask")
-	if (!blocking || blocking.partial || blocking.isAnswered) return undefined
-	return lastMessageTs
+	// A say or an earlier, answered ask can share the ask's millisecond, so match the open ask itself.
+	const isOpen = messages.some(
+		({ ts, type, partial, isAnswered }) => ts === lastMessageTs && type === "ask" && !partial && !isAnswered,
+	)
+	return isOpen ? lastMessageTs : undefined
 }
 
 export function generateZooRemoteInstanceId(now: number, sessionId: string | undefined) {

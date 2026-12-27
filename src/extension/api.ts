@@ -32,7 +32,7 @@ import { userSegments } from "../shared/mentionSegments"
 
 import { Package } from "../shared/package"
 import type { Mode } from "../shared/modes"
-import type { ClineProvider } from "../core/webview/ClineProvider"
+import type { ClineProvider, HistoryTaskOptions } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
@@ -272,10 +272,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		return task.taskId
 	}
 
-	public async resumeTask(
-		taskId: string,
-		options?: Parameters<ClineProvider["createTaskWithHistoryItem"]>[1],
-	): Promise<void> {
+	public async resumeTask(taskId: string, options?: HistoryTaskOptions): Promise<void> {
 		await vscode.commands.executeCommand(`${Package.name}.SidebarProvider.focus`)
 		await this.waitForWebviewLaunch(5_000)
 

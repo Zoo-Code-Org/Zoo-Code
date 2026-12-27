@@ -232,8 +232,7 @@ function scheduleTask(
 	})
 }
 
-/** Limits a mode or model change that was asked for from outside the chat, because changes wait in a queue. */
-type HistoryTaskOptions = {
+export type HistoryTaskOptions = {
 	startTask?: boolean
 	/** Called right before the open task closes, where throwing leaves it open, and again before this one opens. */
 	beforeReplace?: () => void
@@ -241,6 +240,7 @@ type HistoryTaskOptions = {
 	onlyProvider?: ProviderSettings["apiProvider"]
 }
 
+/** Limits a mode or model change that was asked for from outside the chat, because changes wait in a queue. */
 type QueuedChangeGuard = {
 	/** The only open task the change may reach. Null means that no task was open. */
 	expectedCurrentTaskId: string | null
@@ -1557,9 +1557,8 @@ export class ClineProvider
 		undo: Array<() => Promise<void>> = [],
 	): Promise<Task> {
 		const assertProvider = (apiProvider: ProviderSettings["apiProvider"]) => {
-			if (!isOnProvider({ apiProvider }, options?.onlyProvider)) {
-				throw new Error(`The task's profile uses ${apiProvider}, so it can only be resumed in the IDE`)
-			}
+			if (isOnProvider({ apiProvider }, options?.onlyProvider)) return
+			throw new Error(`The task's profile uses ${apiProvider}, so it can only be resumed in the IDE`)
 		}
 		if (options?.onlyProvider) {
 			const profile = await this.getHistoryTaskProfile(historyItem)
@@ -1600,7 +1599,10 @@ export class ClineProvider
 				if (!profile) return
 				if (!profile.apiProvider) throw new Error("it has no provider")
 				const previous = { name: this.contextProxy.getValue("currentApiConfigName") ?? "default" }
-				undo.push(() => this.activateProviderProfile(previous, { ...options, beforeApply: assertInUse }))
+				// The settings in use can differ from the ones saved in that profile.
+				const settings = this.contextProxy.getProviderSettings()
+				const undoOptions = { ...options, settings, beforeApply: assertInUse }
+				undo.push(() => this.activateProviderProfile(previous, undoOptions))
 			}
 			return this.activateProviderProfile({ name }, { ...options, beforeApply })
 		}
@@ -2622,6 +2624,8 @@ export class ClineProvider
 			expectedCurrentTaskId?: string
 			/** Called before the activation, and with the loaded profile right before its settings apply; throwing stops it. */
 			beforeApply?: (profile?: ProviderSettings) => void
+			/** Applied instead of the settings saved in the profile. */
+			settings?: ProviderSettings
 		},
 	) {
 		return this.enqueueProviderProfileMutation((signal) =>
@@ -2637,11 +2641,13 @@ export class ClineProvider
 			skipCurrentTaskRebuild?: boolean
 			expectedCurrentTaskId?: string | null
 			beforeApply?: (profile?: ProviderSettings) => void
+			settings?: ProviderSettings
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
 		options?.beforeApply?.()
-		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
+		const { name, id, ...saved } = await this.providerSettingsManager.activateProfile(args)
+		const providerSettings = options?.settings ?? saved
 
 		if (signal?.aborted) return
 

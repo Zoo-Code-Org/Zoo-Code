@@ -871,7 +871,9 @@ describe("Single-open-task invariant", () => {
 			}))
 			let sessionOn = true
 			let storedName = "before"
-			let settings: ProviderSettings = {}
+			// Settings given to an API start are in use without being saved in the profile.
+			const inUse = { apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId: "never saved" }
+			let settings: ProviderSettings = inUse
 			Object.assign(provider, {
 				evictCurrentTask: vi.fn(async () => void registry.remove("open")),
 				postStateToWebview: vi.fn(),
@@ -880,6 +882,7 @@ describe("Single-open-task invariant", () => {
 				contextProxy: {
 					getValue: (key: string) => values[key],
 					setValue: async (key: string, value: unknown) => void (values[key] = value),
+					getProviderSettings: () => settings,
 					setProviderSettings: async (value: ProviderSettings) => void (settings = value),
 				},
 				providerSettingsManager: {
@@ -920,7 +923,7 @@ describe("Single-open-task invariant", () => {
 			// Not waited for: the caller must not hear of the refusal before everything is put back.
 			expect(values.currentApiConfigName).toBe(kept)
 			expect(storedName).toBe(kept)
-			expect(settings).toMatchObject({ zooGatewayModelId: kept })
+			expect(settings).toMatchObject(kept === "before" ? inUse : { zooGatewayModelId: kept })
 			if (undoFails) expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("disk full"))
 		})
 

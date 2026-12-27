@@ -116,6 +116,14 @@ describe("toRemoteHostTask", () => {
 		},
 	)
 
+	it("goes by the waiting prompt when an earlier one has the same timestamp", async () => {
+		const { task, host } = setup({ pendingAsk: true, ask: "api_req_failed" })
+		task.clineMessages.unshift({ ts: 42, type: "ask", ask: "followup" })
+		await host.submitMessage("try the other file")
+		expect(task.submitUserMessage).not.toHaveBeenCalled()
+		expect(task.messageQueueService.addMessage).toHaveBeenCalledOnce()
+	})
+
 	it("queues a message behind one that is about to answer the ask", async () => {
 		const { task, host } = setup({ pendingAsk: true, answering: true })
 		await host.submitMessage("and use tabs")

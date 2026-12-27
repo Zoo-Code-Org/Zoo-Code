@@ -859,6 +859,5 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 }
 
 function pollsToSkip(nextPollMs = COMMAND_POLL_INTERVAL_MS) {
-	const wait = Math.min(nextPollMs, COMMAND_POLL_MAX_INTERVAL_MS)
-	return Math.max(0, Math.round(wait / COMMAND_POLL_INTERVAL_MS) - 1)
+	return Math.max(0, Math.round(Math.min(nextPollMs, COMMAND_POLL_MAX_INTERVAL_MS) / COMMAND_POLL_INTERVAL_MS) - 1)
 }
