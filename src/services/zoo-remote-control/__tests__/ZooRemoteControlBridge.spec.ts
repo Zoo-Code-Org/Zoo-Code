@@ -1606,6 +1606,30 @@ describe("ZooRemoteControlBridge", () => {
 			bridge.dispose()
 		})
 
+		it("does not send messages that a rewind removed while an earlier batch was uploading", async () => {
+			const task = useLiveTask()
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(100)
+			client.postEvents.mockClear()
+			client.postSnapshot.mockClear()
+			let finish!: (result: { ok: boolean; status: number }) => void
+			client.postEvents.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+			for (let ts = 1_000; ts < 1_060; ts += 1) emitMessage(ts, "x".repeat(80_000))
+			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			await vi.advanceTimersByTimeAsync(100)
+			const uploaded = sentEvents().length
+			expect(uploaded).toBeLessThan(60)
+
+			task.clineMessages = [...task.clineMessages]
+			finish({ ok: true, status: 200 })
+			await vi.advanceTimersByTimeAsync(300)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+			// The snapshot replaces the removed messages; the status is not in it, so it still goes out.
+			const later = sentEvents().slice(uploaded)
+			expect(later.map((event) => event.message?.ts ?? event.type)).toEqual(["task_idle"])
+			bridge.dispose()
+		})
+
 		it("sends the messages again after a rewind, once", async () => {
 			const task = useLiveTask()
 			const bridge = await activateEligibleBridge()
@@ -1773,14 +1797,14 @@ describe("ZooRemoteControlBridge", () => {
 			bridge.dispose()
 		})
 
-		it("does not retry a snapshot the server rejects, and keeps sending events", async () => {
+		it("does not retry a snapshot the server rejects, and still sends the status and later events", async () => {
 			client.postSnapshot.mockResolvedValue({ ok: false, status: 413 })
 			useLiveTask()
 			const bridge = await activateEligibleBridge()
 			emitMessage(5)
 			await vi.advanceTimersByTimeAsync(5_000)
 			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
-			expect(sentEvents().map((event) => event.message?.ts)).toEqual([5])
+			expect(sentEvents().map((event) => event.message?.ts ?? event.type)).toEqual(["task_active", 5])
 			bridge.dispose()
 		})
 

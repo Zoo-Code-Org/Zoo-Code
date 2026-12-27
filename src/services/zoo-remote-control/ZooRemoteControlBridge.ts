@@ -627,11 +627,11 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			this.log(`[ZooRemoteControl] snapshot rejected with ${result.status}`)
 		} else {
 			this.pendingEvents = withoutEventsInSnapshot(this.pendingEvents, taskId, lastCoveredSeq, snapshot)
-			// A snapshot has no status, and the last one sent can be from before a time the task was not shared.
-			// One that is still queued is newer than this task object, which can have been stopped meanwhile.
-			if (!this.pendingEvents.some((event) => event.taskId === taskId && event.type.startsWith("task_"))) {
-				this.enqueueEvent({ type: currentStatusEventType(task, isAnswered), taskId, timestamp: this.now() })
-			}
+		}
+		// A snapshot has no status, and the last one sent can be from before a time the task was not shared.
+		// One that is still queued is newer than this task object, which can have been stopped meanwhile.
+		if (!this.pendingEvents.some((event) => event.taskId === taskId && event.type.startsWith("task_"))) {
+			this.enqueueEvent({ type: currentStatusEventType(task, isAnswered), taskId, timestamp: this.now() })
 		}
 		// Sharing can have moved to another task meanwhile, whose snapshot must also go before its events.
 		return !this.taskNeedingSnapshot()
@@ -663,8 +663,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			const batch = chunks[index].filter((event) => this.acceptsTaskContent(event.taskId))
 			if (batch.length === 0) continue
 			if (!this.evaluateEligible()) return
-			// An overlapping presence can start a wait at any point; the batch then stays queued.
-			if (this.canCallServer()) {
+			// The batch stays queued when an overlapping presence starts a wait, or a rewind makes a snapshot due.
+			if (this.canCallServer() && !this.taskNeedingSnapshot()) {
 				const result = await this.serverWait.track(() => this.client.postEvents(this.instanceId, batch))
 				if (!this.isLifecycleCurrent(epoch)) return
 
