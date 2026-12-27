@@ -121,6 +121,23 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"GLM-5.3 Flash is Zhipu's fast multimodal coding and agent model with a 1M context window and configurable reasoning effort. Available via the Opencode Go plan.",
 	},
+	"glm-5.4": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		supportsTemperature: true,
+		// Go pricing matches Z AI direct ($1.4 in / $0.26 cache read / $4.4 out per 1M tokens).
+		inputPrice: 1.4,
+		outputPrice: 4.4,
+		cacheReadsPrice: 0.26,
+		description:
+			"GLM-5.4 is Zhipu's flagship Loop Transformer coding and agent model with a 1M context window, 128k max output, and multimodal input (image/text/file). Available via the Opencode Go plan.",
+	},
 	"glm-5.2": {
 		maxTokens: 131_072,
 		contextWindow: 1_000_000,
@@ -155,6 +172,40 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.3,
 		description:
 			"Kimi K3 is Moonshot AI's flagship model with 2.8 trillion parameters, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
+	},
+	"kimi-k3.1-pro": {
+		maxTokens: 131_072,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		// Go pricing matches Moonshot direct ($2 in / $0.20 cache read / $10 out per 1M tokens).
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheReadsPrice: 0.2,
+		description:
+			"Kimi K3.1 Pro is Moonshot AI's most capable flagship to date: a 3T-class model with native visual understanding, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
+	},
+	"kimi-k3.1-pro-fast": {
+		maxTokens: 131_072,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		// Go pricing matches Moonshot direct Highspeed rates ($4 in / $0.40 cache read / $20 out per 1M tokens).
+		inputPrice: 4.0,
+		outputPrice: 20.0,
+		cacheReadsPrice: 0.4,
+		description:
+			"Kimi K3.1 Pro Fast serves the same intelligence as Kimi K3.1 Pro on a high-throughput endpoint with approximately 2-3x the output speed. Available via the Opencode Go plan.",
 	},
 	"kimi-k2.5": {
 		maxTokens: 16_384,
@@ -355,6 +406,44 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.06,
 		description:
 			"MiniMax M3, a frontier multimodal coding model with a 1M context window, agentic reasoning, and tool use. Available via the Opencode Go plan.",
+	},
+	"minimax-m4": {
+		maxTokens: 16_384,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		// Go routes M4 through the OpenAI-compatible endpoint, where the
+		// gateway performs server-side caching and reports cached_tokens, so
+		// only a cache-read price applies.
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		supportsTemperature: false,
+		inputPrice: 0.8,
+		outputPrice: 3.1,
+		cacheReadsPrice: 0.05,
+		description:
+			"MiniMax M4, MiniMax's flagship coding model with native multimodal input, a 1M context window, and always-on interleaved thinking for long-horizon agent and coding tasks. Available via the Opencode Go plan.",
+	},
+	"minimax-m3.1-flash": {
+		maxTokens: 16_384,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		// Go routes M3.1 Flash through the OpenAI-compatible endpoint, where
+		// the gateway performs server-side caching and reports cached_tokens,
+		// so only a cache-read price applies.
+		preserveReasoning: true,
+		supportsTemperature: true,
+		inputPrice: 0.15,
+		outputPrice: 0.6,
+		cacheReadsPrice: 0.015,
+		description:
+			"MiniMax M3.1 Flash, MiniMax's cost-efficient frontier multimodal coding model with a 1M context window and always-on thinking. Available via the Opencode Go plan.",
 	},
 
 	// --- Alibaba Qwen ---
@@ -626,6 +715,29 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 			"Omen Alpha is a multimodal reasoning model for coding workflows. Available via the Opencode Go plan.",
 	},
 
+	// --- Anthropic ---
+	"claude-haiku-5-5": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		// Go routes Haiku 5.5 through the Anthropic Messages path with
+		// client-side cache_control breakpoints, so cache_creation_input_tokens
+		// are reported and billed at the write price. Prompts over 100,000
+		// tokens bill at tiered rates ($0.50 in / $2.50 out / $0.625 5m cache
+		// write / $0.05 cache read per million tokens) that this entry does
+		// not model, matching the direct Anthropic provider entry.
+		cacheWritesPrice: 0.125,
+		cacheReadsPrice: 0.01,
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		inputPrice: 0.1,
+		outputPrice: 0.5,
+		description:
+			"Claude Haiku 5.5 is the fastest, most efficient Claude 5.5 model, built for high-volume, latency-sensitive coding and agent work. Available via the Opencode Go plan.",
+	},
+
 	// --- OpenAI Responses ---
 	// Luna models are curated here because the Go gateway's model catalogue does
 	// not currently provide their capability metadata. These values intentionally
@@ -780,6 +892,8 @@ export const OPENCODE_GO_ANTHROPIC_FORMAT_MODELS = new Set<string>([
 	"minimax-m3",
 	"minimax-m2.7",
 	"minimax-m2.5",
+	// --- Anthropic ---
+	"claude-haiku-5-5",
 ])
 
 /**
