@@ -20,6 +20,7 @@ vitest.mock("../../task-persistence/commandOutputArtifacts", () => ({
 	registerCommandOutput: vitest.fn(),
 }))
 const filesystemMocks = vitest.hoisted(() => ({
+	rename: vitest.fn().mockResolvedValue(undefined),
 	access: vitest.fn(),
 	copyFile: vitest.fn().mockResolvedValue(undefined),
 	link: vitest.fn().mockResolvedValue(undefined),
@@ -201,7 +202,8 @@ describe("executeCommand", () => {
 			expect(registerCommandOutput).toHaveBeenCalledWith(path.dirname(file), { file, move: true })
 			expect(fs.unlink).not.toHaveBeenCalledWith(file)
 			expect(fs.copyFile).not.toHaveBeenCalled()
-			expect(result).toContain("Artifact ID: cmd-123.45.ready")
+			expect(fs.rename).toHaveBeenCalledWith(file, file.replace(".ready", ".fallback"))
+			expect(result).toContain("Artifact ID: cmd-123.45.fallback")
 		})
 		it("should use terminal.getCurrentWorkingDirectory() in the output message for completed commands", async () => {
 			// Setup: Mock terminal to return a different current working directory
@@ -548,11 +550,19 @@ describe("executeCommand", () => {
 			expect(mockTask.terminalProcesses.size).toBe(0)
 		})
 
-		it("settles a foreground command when its task is disposed before completion", async () => {
+		it("retains completed output when its task is disposed during finalization", async () => {
 			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
-			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize")
-			mockTerminal.runCommand.mockImplementation((_command: string, events: RooTerminalCallbacks) => {
+			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize").mockImplementationOnce(async () => {
 				Object.assign(mockTask, { abort: true })
+				return {
+					preview: "old output",
+					truncated: true,
+					totalBytes: 50000,
+					artifactPath: path.join("/storage", "cmd-123.45.ready"),
+				}
+			})
+			vitest.mocked(registerCommandOutput).mockResolvedValueOnce("output-1")
+			mockTerminal.runCommand.mockImplementation((_command: string, events: RooTerminalCallbacks) => {
 				void events.onCompleted("old output", mockProcess)
 				return mockProcess
 			})
@@ -562,36 +572,46 @@ describe("executeCommand", () => {
 				command: "echo test",
 				terminalShellIntegrationDisabled: false,
 			})
-			expect(finalize).toHaveBeenCalledWith(true)
-			expect(registerCommandOutput).not.toHaveBeenCalled()
+			expect(finalize).toHaveBeenCalledWith()
+			expect(registerCommandOutput).toHaveBeenCalledExactlyOnceWith(path.normalize("/storage"), {
+				file: path.join("/storage", "cmd-123.45.ready"),
+				move: true,
+			})
 		})
 
-		it("a deleted task cannot spill its background suffix into a re-import", async () => {
-			vitest.spyOn(OutputInterceptor.prototype, "finalize")
-			vitest.useFakeTimers()
-			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
-			const pending = Object.assign(new Promise<void>(() => {}), { continue: vitest.fn(), abort: vitest.fn() })
-			let finish!: RooTerminalCallbacks["onCompleted"]
-			const write = vitest.spyOn(OutputInterceptor.prototype, "write")
-			mockTerminal.runCommand.mockImplementation((_cmd: string, events: RooTerminalCallbacks) => {
-				finish = events.onCompleted
-				return pending
-			})
-			const execution = executeCommandInTerminal(mockTask, {
-				executionId: "123",
-				toolCallId: "old-owner",
-				command: "echo test",
-				terminalShellIntegrationDisabled: false,
-				agentTimeout: 1000,
-			})
-			await vitest.advanceTimersByTimeAsync(1100)
-			await execution
-			Object.assign(mockTask, { abort: true })
-			await finish("z".repeat(200000), mockProcess)
-			expect(write).not.toHaveBeenCalled()
-			expect(vitest.mocked(OutputInterceptor.prototype.finalize)).toHaveBeenCalledWith(true)
-			expect(registerCommandOutput).not.toHaveBeenCalled()
-		})
+		it.each([false, true])(
+			"a replaced directory blocks a late spill even across providers (local abort=%s)",
+			async (aborted) => {
+				vitest.spyOn(OutputInterceptor.prototype, "finalize")
+				vitest.useFakeTimers()
+				mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+				const pending = Object.assign(new Promise<void>(() => {}), {
+					continue: vitest.fn(),
+					abort: vitest.fn(),
+				})
+				let finish!: RooTerminalCallbacks["onCompleted"]
+				const write = vitest.spyOn(OutputInterceptor.prototype, "write")
+				mockTerminal.runCommand.mockImplementation((_cmd: string, events: RooTerminalCallbacks) => {
+					finish = events.onCompleted
+					return pending
+				})
+				const execution = executeCommandInTerminal(mockTask, {
+					executionId: "123",
+					toolCallId: "old-owner",
+					command: "echo test",
+					terminalShellIntegrationDisabled: false,
+					agentTimeout: 1000,
+				})
+				await vitest.advanceTimersByTimeAsync(1100)
+				await execution
+				Object.assign(mockTask, { abort: aborted })
+				vitest.mocked(fs.stat).mockResolvedValueOnce({ ino: 99, isDirectory: () => true } as Stats)
+				await finish("z".repeat(200000), mockProcess)
+				expect(write).not.toHaveBeenCalled()
+				expect(vitest.mocked(OutputInterceptor.prototype.finalize)).toHaveBeenCalledWith(true)
+				expect(registerCommandOutput).not.toHaveBeenCalled()
+			},
+		)
 		it("waits when a background process finishes during the terminal delay", async () => {
 			vitest.useFakeTimers()
 			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
@@ -668,6 +688,7 @@ describe("executeCommand", () => {
 				await execution
 				expect(pending.continue).toHaveBeenCalledOnce()
 				expect(finalize).not.toHaveBeenCalled()
+				Object.assign(mockTask, { abort: true })
 				await finish(prefix + "last line", mockProcess)
 				expect(write.mock.calls.flat().join("")).toBe(prefix + "last line")
 				expect(registerCommandOutput).toHaveBeenCalledOnce()

@@ -45,6 +45,12 @@ describe("task command output references", () => {
 		}
 	})
 
+	it("lists a closed fallback while its publisher remains alive", async () => {
+		const file = "cmd-124." + process.pid + ".fallback"
+		await fs.writeFile(path.join(directory, file), "capture")
+		expect(artifactFileName(file)).toBe(file)
+		expect(await listCommandOutputs(directory)).toEqual([file])
+	})
 	it("does not advertise a temporary reference before publication", async () => {
 		const name = "cmd-124." + process.pid + ".ready"
 		const file = path.join(directory, name)

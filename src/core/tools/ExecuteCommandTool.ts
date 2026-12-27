@@ -486,10 +486,19 @@ export async function executeCommandInTerminal(
 	// Get global storage path for persisted output artifacts
 	const globalStoragePath = provider?.context?.globalStorageUri?.fsPath
 	let interceptor: OutputInterceptor | undefined
+	let ownsCapture: () => Promise<boolean> = async () => false
 
 	// Create OutputInterceptor if we have storage available
 	if (globalStoragePath) {
 		const taskDir = await getTaskDirectoryPath(globalStoragePath, task.taskId)
+		// Task IDs survive export/import. A different extension host can remove the
+		// original directory without setting this Task's abort flag.
+		const identity = async () => {
+			const stat = await fs.stat(taskDir, { bigint: true })
+			return [stat.dev, stat.ino, stat.birthtimeNs].join(":")
+		}
+		const initial = await identity().catch(() => undefined)
+		ownsCapture = async () => initial !== undefined && (await identity().catch(() => undefined)) === initial
 		const storageDir = path.join(taskDir, "command-output")
 		const providerState = await provider?.getState()
 		const terminalOutputPreviewSize =
@@ -604,9 +613,8 @@ export async function executeCommandInTerminal(
 				// We await finalize() to ensure the artifact file is fully flushed
 				// before we advertise the artifact_id to the LLM.
 				if (interceptor) {
-					// dispose() latches abort synchronously, even if a detached terminal cannot be stopped.
-					// Close any existing stream, but do not spill into a replacement task with the same ID.
-					if (task.abort) {
+					// Disposal alone keeps the history. Only discard when the owner disappeared.
+					if (!(await ownsCapture())) {
 						await interceptor.finalize(true)
 						return
 					}
@@ -620,7 +628,7 @@ export async function executeCommandInTerminal(
 						interceptor.write(output.slice(interceptedChars))
 					}
 					persistedResult = await interceptor.finalize()
-					if (persistedResult.artifactPath && task.abort) {
+					if (persistedResult.artifactPath && !(await ownsCapture())) {
 						await fs.unlink(persistedResult.artifactPath)
 						persistedResult.artifactPath = null
 						return
@@ -635,6 +643,17 @@ export async function executeCommandInTerminal(
 							// The closed .ready file is itself a durable fallback. Never copy into
 							// a visible legacy path: interrupted copies must not masquerade as complete.
 							console.warn("[ExecuteCommandTool] Could not assign a short output ID:", error)
+							// A failed registration is terminal. Make its fallback discoverable even
+							// while this host is still active.
+							const fallback = file.replace(/\.ready$/, ".fallback")
+							if (fallback !== file) {
+								try {
+									await fs.rename(file, fallback)
+									persistedResult.artifactPath = fallback
+								} catch (renameError) {
+									console.warn("Keeping original capture reference", renameError)
+								}
+							}
 						}
 					}
 				}

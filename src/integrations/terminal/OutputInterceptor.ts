@@ -372,7 +372,10 @@ export class OutputInterceptor {
 			} else {
 				const complete = file.replace(/\.partial$/, ".ready")
 				this.completedPath ??= fs.promises.rename(file, complete).then(() => complete)
-				file = await this.completedPath
+				file = await this.completedPath.catch((error: unknown) => {
+					this.recordSpillFailure(error)
+					return null
+				})
 				this.artifactPath = file
 			}
 		}

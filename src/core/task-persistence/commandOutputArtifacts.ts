@@ -8,10 +8,11 @@ import { getErrorCode } from "../../utils/errorCode"
 const pending = new Map<string, Set<Promise<string>>>()
 const shortName = /^output-([1-9]\d*)\.txt$/
 const legacyName = /^cmd-\d+\.txt$/
+const fallbackName = /^cmd-\d+\.[1-9]\d*\.fallback$/
 const completeName = /^cmd-\d+\.([1-9]\d*)\.ready$/
 
 export function artifactFileName(id: string): string | undefined {
-	if (legacyName.test(id) || completeName.test(id) || shortName.test(id)) return id
+	if (legacyName.test(id) || fallbackName.test(id) || completeName.test(id) || shortName.test(id)) return id
 	if (/^output-[1-9]\d*$/.test(id)) return `${id}.txt`
 	return undefined
 }
@@ -116,7 +117,9 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 					// A live publisher may still rename a closed capture. Only advertise
 					// recovery names once their owner can no longer publish a numbered ID.
 					const owner = completeName.exec(file)
-					return owner ? ownerExited(Number(owner[1])) : shortName.test(file) || legacyName.test(file)
+					return owner
+						? ownerExited(Number(owner[1]))
+						: shortName.test(file) || legacyName.test(file) || fallbackName.test(file)
 				})
 				.map(async (file) => {
 					try {
