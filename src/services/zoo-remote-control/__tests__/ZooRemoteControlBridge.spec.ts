@@ -183,6 +183,12 @@ describe("ZooRemoteControlBridge", () => {
 		return task
 	}
 
+	/** A task is running again by the time it reports that its ask was answered. */
+	function answerAsk(task: ReturnType<typeof useLiveTask>) {
+		task.taskStatus = TaskStatus.Running
+		api.emit(RooCodeEventName.TaskAskResponded, task.taskId)
+	}
+
 	it("does not publish presence on shutdown when the user never opted in", async () => {
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
 		const bridge = createBridge()
@@ -875,7 +881,7 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = await activateEligibleBridge()
 		client.postEvents.mockClear()
 
-		api.emit(RooCodeEventName.TaskAskResponded, "task-1")
+		answerAsk(task)
 		api.emit(RooCodeEventName.TaskActive, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
 
@@ -920,10 +926,25 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("keeps an ask open when a copy of the task in an editor tab is answered", async () => {
+		const task = useLiveTask({ pendingAskTs: 42 })
+		const bridge = await activateEligibleBridge()
+		client.postEvents.mockClear()
+		client.postSnapshot.mockClear()
+
+		api.emit(RooCodeEventName.TaskAskResponded, "task-1")
+		task.clineMessages = [...task.clineMessages]
+		await vi.advanceTimersByTimeAsync(100)
+
+		expect(sentEvents().filter(({ message }) => message)).toEqual([])
+		expect(client.postSnapshot.mock.calls[0][0].messages[0]).not.toHaveProperty("isAnswered", true)
+		bridge.dispose()
+	})
+
 	it("keeps the answered mark in a later snapshot", async () => {
 		const task = useLiveTask({ pendingAskTs: 42 })
 		const bridge = await activateEligibleBridge()
-		api.emit(RooCodeEventName.TaskAskResponded, "task-1")
+		answerAsk(task)
 		await vi.advanceTimersByTimeAsync(100)
 		client.postSnapshot.mockClear()
 
@@ -1550,7 +1571,7 @@ describe("ZooRemoteControlBridge", () => {
 			// A rewind installs a new list while events about the old one are still queued.
 			emitMessage(43, "older text")
 			emitMessage(99, "rewound away")
-			api.emit(RooCodeEventName.TaskAskResponded, "task-1")
+			answerAsk(task)
 			api.emit(RooCodeEventName.TaskActive, "task-1")
 			task.clineMessages = [...task.clineMessages]
 			await vi.advanceTimersByTimeAsync(100)
@@ -1734,7 +1755,7 @@ describe("ZooRemoteControlBridge", () => {
 				Object.assign(task, { clineMessages: [result], taskStatus: TaskStatus.Running })
 				const bridge = createBridge()
 				if (sharedBefore) await bridge.setSessionActive(true, "task-1")
-				api.emit(RooCodeEventName.TaskAskResponded, "task-1")
+				answerAsk(task)
 				if (sharedBefore) await bridge.setSessionActive(false)
 				client.postEvents.mockClear()
 
