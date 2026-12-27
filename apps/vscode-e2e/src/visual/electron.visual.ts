@@ -5,6 +5,7 @@ import {
 	attachFailureArtifacts,
 	CHAT_RESULT,
 	extensionDevelopmentPath,
+	LM_STUDIO_ALIAS,
 	startScene,
 	stopScene,
 	vscodeVersion,
@@ -110,6 +111,45 @@ for (const scenario of scenarios) {
 				const webview = running.page.locator('iframe[src*="extensionId=ZooCodeOrganization.zoo-code"]')
 				await expect(webview).toHaveCount(1)
 				await expect(webview).toHaveScreenshot(scenario.webviewSnapshot)
+			}
+		} catch (error) {
+			await attachFailureArtifacts(running, testInfo)
+			throw error
+		} finally {
+			await stopScene(running, testInfo)
+		}
+	})
+}
+
+for (const { modelId, expectsReselect } of [
+	{ modelId: LM_STUDIO_ALIAS, expectsReselect: false },
+	{ modelId: "unknown-lm-studio-model", expectsReselect: true },
+]) {
+	test(`handles the saved LM Studio selection ${modelId} in the real VS Code Extension Host`, async ({
+		browserName: _browserName,
+	}, testInfo) => {
+		const scenario: VisualScenario = {
+			name: modelId,
+			scene: "chat",
+			themeId: "Default Dark Modern",
+			landmark: CHAT_RESULT,
+			lmStudioModelId: modelId,
+		}
+		const running = await startScene(vscodeExecutablePath, scenario, testInfo)
+		try {
+			const reselect = running.page.getByText(
+				"LM Studio could not find the selected model. Reselect a model in the LM Studio provider settings.",
+				{ exact: true },
+			)
+			if (expectsReselect) {
+				await expect(reselect).toBeVisible()
+			} else {
+				const chat = running.page
+					.frameLocator('iframe[src*="extensionId=ZooCodeOrganization.zoo-code"]')
+					.frameLocator("iframe")
+				await expect(chat.getByText(CHAT_RESULT, { exact: false })).toBeVisible()
+				await expect(chat.getByTestId("context-window-size")).toHaveText("8.2k")
+				await expect(reselect).toHaveCount(0)
 			}
 		} catch (error) {
 			await attachFailureArtifacts(running, testInfo)
