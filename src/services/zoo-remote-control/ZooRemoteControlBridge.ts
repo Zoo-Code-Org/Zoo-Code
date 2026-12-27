@@ -189,7 +189,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			})
 
 		// Also while a session is only starting, or a subtask that opens then would never be shared.
-		this.api.on(RooCodeEventName.TaskDelegated, this.onSubtaskStarted)
+		this.provider.on(RooCodeEventName.TaskDelegated, this.onSubtaskStarted)
 		this.provider.on(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
 		this.provider.on(RooCodeEventName.ModeChanged, this.onModeChanged)
 
@@ -322,7 +322,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.disposed = true
 		setZooRemoteControlAvailable(false)
 		this.clearConsent()
-		this.api.off(RooCodeEventName.TaskDelegated, this.onSubtaskStarted)
+		this.provider.off(RooCodeEventName.TaskDelegated, this.onSubtaskStarted)
 		this.provider.off(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
 		this.provider.off(RooCodeEventName.ModeChanged, this.onModeChanged)
 		this.disposables.forEach((disposable) => disposable.dispose())

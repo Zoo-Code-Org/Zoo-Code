@@ -16,6 +16,8 @@ describe("currentStatusEventType", () => {
 		["task_active", TaskStatus.Running, [{ ...result, partial: true }], false],
 		["task_idle", TaskStatus.Running, [said, result], false],
 		["task_completed", TaskStatus.Running, [said, result], true],
+		["task_idle", TaskStatus.Running, [said, said, result], false],
+		["task_completed", TaskStatus.Running, [said, said, result], true],
 		["task_idle", TaskStatus.Idle, [said, result], false],
 		["task_interactive", TaskStatus.Interactive, [said], false],
 		["task_resumable", TaskStatus.Resumable, [said], false],

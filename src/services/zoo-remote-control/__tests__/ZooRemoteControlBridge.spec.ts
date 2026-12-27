@@ -786,7 +786,7 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = createBridge()
 		await vi.advanceTimersByTimeAsync(0)
 		useLiveTask({ taskId: "child-1" })
-		api.emit(RooCodeEventName.TaskDelegated, "task-1", "child-1")
+		provider.emit(RooCodeEventName.TaskDelegated, "task-1", "child-1")
 		await vi.advanceTimersByTimeAsync(0)
 		client.postSnapshot.mockClear()
 		client.postPresence.mockClear()
@@ -2150,11 +2150,14 @@ describe("ZooRemoteControlBridge", () => {
 			taskId: "child-1",
 			clineMessages: [{ ts: 5, type: "say", say: "text", text: "child" }],
 		})
-		api.emit(RooCodeEventName.TaskDelegated, "task-1", "child-1")
-		api.emit(RooCodeEventName.TaskDelegated, "unrelated", "child-2")
+		provider.emit(RooCodeEventName.TaskDelegated, "task-1", "child-1")
+		provider.emit(RooCodeEventName.TaskDelegated, "unrelated", "child-2")
+		// An editor tab with a copy of the shared task reports its subtasks through the API only.
+		api.emit(RooCodeEventName.TaskDelegated, "task-1", "editor-child")
 		await vi.advanceTimersByTimeAsync(0)
 		api.emit(RooCodeEventName.TaskIdle, "child-1")
 		api.emit(RooCodeEventName.TaskIdle, "child-2")
+		api.emit(RooCodeEventName.TaskIdle, "editor-child")
 		await vi.advanceTimersByTimeAsync(100)
 
 		expect(client.postSnapshot).toHaveBeenCalledWith(expect.objectContaining({ taskId: "child-1" }))
@@ -2398,7 +2401,7 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(0)
 		const started = bridge.setSessionActive(true, "task-1")
 		useLiveTask({ taskId: "child-1" })
-		api.emit(RooCodeEventName.TaskDelegated, "task-1", "child-1")
+		provider.emit(RooCodeEventName.TaskDelegated, "task-1", "child-1")
 		client.postSnapshot.mockClear()
 
 		finish({ ok: true, status: 200 })
@@ -2406,7 +2409,7 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(200)
 		expect(client.postSnapshot.mock.calls.map(([body]) => body.taskId)).toEqual(["child-1"])
 		bridge.dispose()
-		expect(api.listenerCount(RooCodeEventName.TaskDelegated)).toBe(0)
+		expect(provider.listenerCount(RooCodeEventName.TaskDelegated)).toBe(0)
 	})
 
 	it("lets the user end a session whose first request is still on its way", async () => {
@@ -2789,7 +2792,7 @@ describe("ZooRemoteControlBridge", () => {
 			useLiveTask()
 			const bridge = await activateEligibleBridge()
 			useLiveTask({ taskId: "child-1" })
-			api.emit(RooCodeEventName.TaskDelegated, "task-1", "child-1")
+			provider.emit(RooCodeEventName.TaskDelegated, "task-1", "child-1")
 
 			finish({ ok: false, status: 413 })
 			await vi.advanceTimersByTimeAsync(200)
