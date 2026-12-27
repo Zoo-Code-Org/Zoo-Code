@@ -210,12 +210,16 @@ describe("startup-reading note", () => {
 			)
 		}
 		const messages = outcome === "skipped" ? initialHistory().slice(0, 1) : initialHistory()
+		const collect = vi.fn(async () => [environmentDetails])
 		const result = await summarizeConversation({
+			isAutomaticTrigger: true,
+			environmentDetails: collect,
 			messages,
 			apiHandler: provider.apiHandler,
 			systemPrompt: "Current mode instructions",
 			taskId: "startup-reading",
 		})
+		expect(collect).not.toHaveBeenCalled()
 		expect(result.messages).toEqual(messages)
 		expect(result.error).toBeTruthy()
 		expect(result.summary).toBe("")

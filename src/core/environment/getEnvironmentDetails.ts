@@ -23,6 +23,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 	let details = ""
 	let observations = ""
 
+	if (cline.abort || cline.abandoned) return []
 	const clineProvider = cline.providerRef.deref()
 	const state = await clineProvider?.getState()
 	const { maxWorkspaceFiles = 200 } = state ?? {}
@@ -88,6 +89,8 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 		}).catch(() => {})
 	}
 
+	// A resumed task owns pending output if the old task was cancelled during an await.
+	if (cline.abort || cline.abandoned) return []
 	// Reset, this lets us know when to wait for saved files to update terminals.
 	cline.didEditFile = false
 

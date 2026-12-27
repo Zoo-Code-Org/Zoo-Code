@@ -231,6 +231,24 @@ describe("getEnvironmentDetails", () => {
 		])
 	})
 
+	it.each(["abort", "abandoned"] as const)(
+		"leaves observations for the replacement during a terminal wait (%s)",
+		async (flag) => {
+			const terminal = { id: 1, getLastCommand: () => "check", getCurrentWorkingDirectory: () => mockCwd }
+			vi.mocked(TerminalRegistry.getTerminals).mockReturnValueOnce([terminal] as ReturnType<
+				typeof TerminalRegistry.getTerminals
+			>)
+			mockCline.didEditFile = true
+			vi.mocked(pWaitFor).mockImplementationOnce(async () => {
+				Object.assign(mockCline, { [flag]: true })
+			})
+			expect(await getEnvironmentDetails(mockCline as Task, true)).toEqual([])
+			expect(pWaitFor).toHaveBeenCalledOnce()
+			expect(TerminalRegistry.getUnretrievedOutput).not.toHaveBeenCalled()
+			expect(mockCline.fileContextTracker?.getAndClearRecentlyModifiedFiles).not.toHaveBeenCalled()
+			expect(mockCline.didEditFile).toBe(true)
+		},
+	)
 	it("should include file details when includeFileDetails is true", async () => {
 		const result = await readEnvironmentText(mockCline as Task, true)
 		expect(result).toContain("# Current Workspace Directory")
