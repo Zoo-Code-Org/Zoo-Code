@@ -1,8 +1,9 @@
 // npx vitest run src/components/chat/__tests__/ChatView.preserve-images.spec.tsx
 
 import React from "react"
-import { renderWithExtensionState, waitFor, act } from "@/utils/test-utils"
+import { renderWithExtensionState, waitFor, act, fireEvent } from "@/utils/test-utils"
 
+import { vscode } from "@src/utils/vscode"
 import ChatView, { ChatViewProps } from "../ChatView"
 
 // Define minimal types needed for testing
@@ -18,11 +19,11 @@ interface ClineMessage {
 interface ExtensionState {
 	version: string
 	clineMessages: ClineMessage[]
-	taskHistory: any[]
+	taskHistory: unknown[]
 	shouldShowAnnouncement: boolean
 	allowedCommands: string[]
 	alwaysAllowExecute: boolean
-	[key: string]: any
+	[key: string]: unknown
 }
 
 // Mock vscode API
@@ -121,7 +122,7 @@ vi.mock("../common/TelemetryBanner", () => ({
 // Mock i18n
 vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
-		t: (key: string, options?: any) => {
+		t: (key: string, options?: { version?: string }) => {
 			if (key === "chat:versionIndicator.ariaLabel" && options?.version) {
 				return `Version ${options.version}`
 			}
@@ -147,7 +148,6 @@ interface ChatTextAreaProps {
 	shouldDisableImages?: boolean
 }
 
-const mockInputRef = React.createRef<HTMLInputElement>()
 const mockFocus = vi.fn()
 
 // Mock ChatTextArea to expose selectedImages via a data attribute
@@ -166,7 +166,6 @@ vi.mock("../ChatTextArea", () => {
 		return (
 			<div data-testid="chat-textarea" data-selected-images={JSON.stringify(props.selectedImages || [])}>
 				<input
-					ref={mockInputRef}
 					type="text"
 					value={props.inputValue || ""}
 					onChange={(e) => {
@@ -390,71 +389,50 @@ describe("ChatView - Preserve Images During Chat Activity", () => {
 		})
 	})
 
-	it("should still clear images when user sends a message", async () => {
-		const { getByTestId } = renderChatView()
-
-		// Hydrate with an active task that has a followup ask (so sending is enabled)
-		await act(async () => {
+	it.each([true, false])(
+		"clears the follow-up image only when the host accepts the reply (success=%s)",
+		async (success) => {
+			const { getByTestId, getByRole } = renderChatView()
+			const target = { taskId: "a", taskInstanceId: "run-1" }
 			mockPostMessage({
+				currentTaskId: target.taskId,
+				currentTaskInstanceId: target.taskInstanceId,
 				clineMessages: [
-					{
-						type: "say",
-						say: "task",
-						ts: Date.now() - 5000,
-						text: "Initial task",
-					},
-					{
-						type: "ask",
-						ask: "followup",
-						ts: Date.now(),
-						text: "What do you want to do?",
-					},
+					{ type: "say", say: "task", ts: 1, text: "Initial task" },
+					{ type: "ask", ask: "followup", ts: 2, text: "What do you want to do?" },
 				],
 			})
-		})
+			await waitFor(() => expect(vscode.postMessage).toHaveBeenCalledWith({ type: "chatViewTask", ...target }))
 
-		await waitFor(() => {
-			expect(getByTestId("chat-textarea")).toBeInTheDocument()
-		})
+			const images = ["data:image/png;base64,testimage"]
+			const text = "Here is my image"
+			const composer = getByTestId("chat-textarea")
+			const input = getByRole("textbox")
+			window.postMessage({ type: "selectedImages", images }, "*")
+			await waitFor(() => expect(composer).toHaveAttribute("data-selected-images", JSON.stringify(images)))
+			fireEvent.change(input, { target: { value: text } })
+			fireEvent.keyDown(input, { key: "Enter" })
 
-		// Add an image
-		await act(async () => {
-			window.postMessage(
-				{
-					type: "selectedImages",
-					images: ["data:image/png;base64,testimage"],
-				},
-				"*",
-			)
-		})
-
-		// Verify image is set
-		await waitFor(() => {
-			const textArea = getByTestId("chat-textarea")
-			const images = JSON.parse(textArea.getAttribute("data-selected-images") || "[]")
-			expect(images).toHaveLength(1)
-		})
-
-		// Type something and send (Enter key triggers onSend -> handleSendMessage)
-		const input = mockInputRef.current!
-		await act(async () => {
-			// Set input value first
-			input.focus()
-			// Fire change event to set the input value
-			input.value = "Here is my image"
-			input.dispatchEvent(new Event("change", { bubbles: true }))
-		})
-
-		await act(async () => {
-			// Press Enter to send
-			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
-		})
-
-		// After sending, images should be cleared
-		await waitFor(() => {
-			const textArea = getByTestId("chat-textarea")
-			const images = JSON.parse(textArea.getAttribute("data-selected-images") || "[]")
-			expect(images).toHaveLength(0)
-		})
-	})
+			const response = vi
+				.mocked(vscode.postMessage)
+				.mock.calls.find(([message]) => message.type === "askResponse")?.[0]
+			expect(response).toMatchObject({
+				...target,
+				requestId: expect.any(String),
+				askResponse: "messageResponse",
+				text,
+				images,
+			})
+			expect(composer).toHaveAttribute("data-selected-images", JSON.stringify(images))
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: { type: "askResponseResult", requestId: response?.requestId, success },
+					}),
+				)
+			})
+			expect(composer).toHaveAttribute("data-selected-images", JSON.stringify(success ? [] : images))
+			expect(input).toHaveValue(success ? "" : text)
+		},
+	)
 })

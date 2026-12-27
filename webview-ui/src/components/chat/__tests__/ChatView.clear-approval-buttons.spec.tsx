@@ -32,11 +32,14 @@ vi.mock("use-sound", () => ({
 	default: vi.fn().mockImplementation(() => [mockPlayFunction]),
 }))
 
+const captureBatchResponse = vi.fn<(respond: (decisions: Record<string, boolean>) => void) => void>()
+
 vi.mock("../ChatRow", async (importOriginal) => {
 	const { default: ChatRow } = await importOriginal<typeof import("../ChatRow")>()
 	return {
 		default: function MockChatRow(props: React.ComponentProps<typeof ChatRow>) {
 			const { message, completionCheckpoint } = props
+			if (message.ask === "tool" && props.onBatchFileResponse) captureBatchResponse(props.onBatchFileResponse)
 			return (
 				<div data-testid="chat-row">
 					{JSON.stringify(message)}
@@ -411,6 +414,34 @@ describe("ChatView approval button behavior", () => {
 		})
 	})
 
+	it("routes per-file decisions to the run that requested the batch", async () => {
+		renderChatView()
+		const batchFiles = [
+			{ key: "a", path: "a.ts" },
+			{ key: "b", path: "b.ts" },
+		]
+		await act(async () =>
+			hydrateState(
+				[
+					{ type: "say", say: "task", ts: 1, text: "Read files" },
+					{ type: "ask", ask: "tool", ts: 2, text: JSON.stringify({ tool: "readFile", batchFiles }) },
+				],
+				true,
+			),
+		)
+		await screen.findByText("chat:read-batch.approve.title")
+		const respond = captureBatchResponse.mock.lastCall?.[0]
+		expect(respond).toBeDefined()
+		const decisions = { a: true, b: false }
+		respond?.(decisions)
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "askResponse",
+			...target,
+			askResponse: "objectResponse",
+			text: JSON.stringify(decisions),
+		})
+	})
+
 	function invoke(
 		invoke: "sendMessage" | "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick" | "newChat",
 		text?: string,
@@ -449,6 +480,24 @@ describe("ChatView approval button behavior", () => {
 		expect(vscode.postMessage).toHaveBeenCalledWith(
 			expect.objectContaining({ type: "newTask", text: "new request" }),
 		)
+	})
+
+	it("queues an image-only API message for the displayed run without clearing the draft", async () => {
+		renderChatView()
+		await act(async () => hydrateState([{ type: "say", say: "task", ts: 1, text: "In progress" }], true))
+		await screen.findByLabelText("chat:stop.title")
+		const input = screen.getByRole("textbox")
+		fireEvent.input(input, { target: { value: "draft" } })
+		const images = ["data:image/png;base64,YQ=="]
+		invoke("sendMessage", undefined, images, target)
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "queueMessage",
+			...target,
+			text: "",
+			images,
+			segments: [],
+		})
+		expect(input).toHaveValue("draft")
 	})
 
 	it.each([true, false])("routes API feedback for a confirmed command with isProtected=%s", async (isProtected) => {

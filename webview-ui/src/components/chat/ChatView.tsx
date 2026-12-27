@@ -234,8 +234,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			ttl: 1000 * 60 * 5,
 		}),
 	)
-	const autoApproveTimeoutRef = useRef<NodeJS.Timeout | null>(null)
-	const userRespondedRef = useRef<boolean>(false)
 	// Origin of each part of the chat box value. Null means all of it is user text.
 	const segmentsRef = useRef<MentionSegment[] | null>(null)
 	// Trimmed chat box segments for the text. A value that does not match the text is all generated.
@@ -369,8 +367,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						clearApprovalButtons()
 						break
 					}
-					// Reset user response flag when a new ask arrives to allow auto-approval
-					userRespondedRef.current = false
 					const isPartial = lastMessage.partial === true
 					switch (lastMessage.ask) {
 						case "api_req_failed":
@@ -590,12 +586,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setCurrentFollowUpTs(null)
 		setIsCondensing(false)
 		setAggregatedCostsMap(new Map())
-
-		if (autoApproveTimeoutRef.current) {
-			clearTimeout(autoApproveTimeoutRef.current)
-			autoApproveTimeoutRef.current = null
-		}
-		userRespondedRef.current = false
 	}, [currentTaskId])
 
 	const taskTs = task?.ts
@@ -734,14 +724,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const handleChatReset = useCallback(
 		(disableSending = true, preserveDraft = false) => {
-			// Clear any pending auto-approval timeout
-			if (autoApproveTimeoutRef.current) {
-				clearTimeout(autoApproveTimeoutRef.current)
-				autoApproveTimeoutRef.current = null
-			}
-			// Reset user response flag for new message
-			userRespondedRef.current = false
-
 			if (!preserveDraft && !pendingDraft.current) clearDraft()
 			setSendingDisabled(disableSending)
 			setClineAsk(undefined)
@@ -842,8 +824,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				}
 
 				const segments = override ?? segmentsFor(text)
-				// Mark that user has responded - this prevents any pending auto-approvals.
-				userRespondedRef.current = true
 
 				if (messages.length === 0) {
 					setSubmissionPending(true)
@@ -963,9 +943,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// after which buttons are shown and we then send an askResponse to the
 	// extension.
 	const handlePrimaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
-		// Mark that user has responded
-		userRespondedRef.current = true
-
 		switch (clineAsk) {
 			case "api_req_failed":
 			case "command":
@@ -1009,8 +986,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			if (isStreaming && canCancelTask) handleStopTask()
 			return
 		}
-
-		userRespondedRef.current = true
 
 		switch (clineAsk) {
 			case "api_req_failed":
@@ -1121,10 +1096,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							handleSetChatBoxMessage(message.text ?? "", message.images ?? [], message.segments)
 							break
 						case "primaryButtonClick":
-							handlePrimaryButtonClick(message.text ?? "", message.images ?? [])
+							handlePrimaryButtonClick(message.text, message.images)
 							break
 						case "secondaryButtonClick":
-							handleSecondaryButtonClick(message.text ?? "", message.images ?? [])
+							handleSecondaryButtonClick(message.text, message.images)
 							break
 					}
 					break
@@ -1625,11 +1600,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			const answer = hasUsableAnswer(suggestion) ? suggestion.answer.trim() : ""
 			if (!answer) {
 				return
-			}
-
-			// Mark that user has responded if this is a manual click (not auto-approval)
-			if (event) {
-				userRespondedRef.current = true
 			}
 
 			// Mark the current follow-up question as answered when a suggestion is clicked

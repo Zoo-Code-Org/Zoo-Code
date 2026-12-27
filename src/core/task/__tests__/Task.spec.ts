@@ -10044,44 +10044,47 @@ describe("Cline", () => {
 			expect(consoleErrorSpy).toHaveBeenCalledWith("[Task#ask] updateClineMessage failed:", boom)
 		})
 
-		it("logs (instead of crashing) when updateClineMessage rejects from handleWebviewAskResponse", async () => {
-			// Pins the .catch arm on the fire-and-forget updateClineMessage call
-			// in handleWebviewAskResponse when marking a tool ask as answered.
-			const boom = new Error("updateClineMessage boom")
-			const updateSpy = vi
-				.spyOn(getTaskTestAccess(Task.prototype), "updateClineMessage")
-				.mockImplementation(async () => {
-					throw boom
-				})
-			vi.spyOn(getTaskTestAccess(Task.prototype), "saveClineMessages").mockResolvedValue(false)
+		it("finishes the task loop and posts its final activity if the first activity update fails", async () => {
+			const task = await createTaskWithManualRetries()
+			const error = new Error("Webview unavailable")
+			const post = vi.mocked(mockProvider.postStateToWebviewThrottled).mockRejectedValueOnce(error)
+			const request = vi.spyOn(task, "recursivelyMakeClineRequests").mockResolvedValue(true)
 
+			await task["initiateTaskLoop"]([])
+
+			expect(request).toHaveBeenCalledTimes(1)
+			expect(task.isTaskLoopActive).toBe(false)
+			expect(post).toHaveBeenCalledTimes(2)
+			expect(consoleErrorSpy).toHaveBeenCalledWith("[Task#postTaskActivity] Failed to post task activity:", error)
+		})
+
+		it.each([
+			{ operation: "updateClineMessage", log: "[Task#handleWebviewAskResponse] updateClineMessage failed:" },
+			{ operation: "saveClineMessages", log: "Failed to save approval state:" },
+		] as const)("keeps approval feedback when $operation fails", async ({ operation, log }) => {
 			const task = new Task({
 				provider: mockProvider,
 				apiConfiguration: mockApiConfig,
 				task: "test task",
 				startTask: false,
 			})
+			const error = new Error(`${operation} failed`)
+			const access = getTaskTestAccess(task)
+			const update = vi.spyOn(access, "updateClineMessage").mockResolvedValue(undefined)
+			const save = vi.spyOn(access, "saveClineMessages").mockResolvedValue(true)
+			if (operation === "updateClineMessage") update.mockRejectedValueOnce(error)
+			else save.mockRejectedValueOnce(error)
 
-			// Seed an unanswered tool ask so the lastToolAskIndex branch fires.
-			task.clineMessages.push({
-				ts: Date.now() - 1,
-				type: "ask",
-				ask: "tool",
-				text: "tool call",
-				partial: false,
-			})
-
+			task.clineMessages.push({ ts: Date.now() - 1, type: "ask", ask: "tool", text: "tool call", partial: false })
 			task.handleWebviewAskResponse("yesButtonClicked", "feedback")
 			// Delivery is acknowledged before the asynchronous transcript update finishes.
 			expect(task["askResponse"]).toBe("yesButtonClicked")
 			expect(task["askResponseText"]).toBe("feedback")
 			await flushMicrotasks()
 
-			expect(updateSpy).toHaveBeenCalled()
-			expect(consoleErrorSpy).toHaveBeenCalledWith(
-				"[Task#handleWebviewAskResponse] updateClineMessage failed:",
-				boom,
-			)
+			expect(update).toHaveBeenCalledWith(expect.objectContaining({ isAnswered: true }))
+			expect(save).toHaveBeenCalledOnce()
+			expect(consoleErrorSpy).toHaveBeenCalledWith(log, error)
 		})
 	})
 })

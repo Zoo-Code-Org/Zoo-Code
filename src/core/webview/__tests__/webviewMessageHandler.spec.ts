@@ -169,6 +169,29 @@ const mockClineProvider = {
 	cwd: "/mock/workspace",
 } as unknown as ClineProvider
 
+describe("webviewMessageHandler - updatePrompt", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	it("preserves other modes and posts sequenced state after saving a prompt", async () => {
+		const ask = { customInstructions: "Explain the result." }
+		const code = { roleDefinition: "Review the changes." }
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockReturnValueOnce({ ask })
+		await webviewMessageHandler(mockClineProvider, { type: "updatePrompt", promptMode: "code", customPrompt: code })
+
+		const save = mockClineProvider.contextProxy.setValue
+		expect(save).toHaveBeenCalledExactlyOnceWith("customModePrompts", { ask, code })
+		expect(save).toHaveBeenCalledBefore(vi.mocked(mockClineProvider.postStateToWebview))
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.postMessageToWebview).not.toHaveBeenCalled()
+	})
+
+	it.each([{ promptMode: "code" }, { customPrompt: {} }])("ignores incomplete prompt updates %o", async (fields) => {
+		await webviewMessageHandler(mockClineProvider, { type: "updatePrompt", ...fields })
+		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalled()
+		expect(mockClineProvider.postStateToWebview).not.toHaveBeenCalled()
+	})
+})
+
 describe("webviewMessageHandler - cancelTask", () => {
 	beforeEach(() => vi.clearAllMocks())
 

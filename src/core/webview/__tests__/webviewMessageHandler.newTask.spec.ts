@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
+import * as vscode from "vscode"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 import type { MentionSegment } from "@roo-code/types"
@@ -167,6 +168,16 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		expectApprovalResult(true)
 	})
 
+	it("delivers an approval without feedback as empty text and images", async () => {
+		await webviewMessageHandler(providerAsClineProvider, {
+			type: "askResponse",
+			askResponse: "yesButtonClicked",
+			...target,
+		})
+		expect(currentTask.handleWebviewAskResponse).toHaveBeenCalledWith("yesButtonClicked", "", [], [])
+		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+	})
+
 	it("declines an incomplete approval without queuing it", async () => {
 		await webviewMessageHandler(providerAsClineProvider, { ...approval, ...target, askResponse: undefined })
 		expectApprovalResult(false)
@@ -310,12 +321,31 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		},
 	)
 
-	it("keeps the original text and images when it forwards", async () => {
-		const message: WebviewMessage = { type: "newTask", text, segments }
+	it("confirms task creation after forwarding the text and images", async () => {
+		const message: WebviewMessage = { type: "newTask", text, segments, images: ["attached"] }
 		await webviewMessageHandler(providerAsClineProvider, message)
 
-		expect(provider.createTask).toHaveBeenCalledWith(text, [], undefined, expect.anything(), undefined)
+		expect(provider.createTask).toHaveBeenCalledWith(text, ["attached"], undefined, expect.anything(), undefined)
+		expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+			type: "invoke",
+			invoke: "newChat",
+			success: true,
+		})
 	})
+
+	it.each([new Error("No workspace"), "No workspace"])(
+		"releases the pending submission when creation fails with %s",
+		async (error) => {
+			provider.createTask.mockRejectedValueOnce(error)
+			await webviewMessageHandler(providerAsClineProvider, { type: "newTask", text, segments })
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+				type: "invoke",
+				invoke: "newChat",
+				success: false,
+			})
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("Failed to create task: No workspace")
+		},
+	)
 
 	it("authorizes nothing in an edited message", async () => {
 		const submitUserMessage = vi.fn()

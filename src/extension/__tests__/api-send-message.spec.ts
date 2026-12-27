@@ -127,14 +127,25 @@ describe("API - SendMessage Command", () => {
 			return task
 		}
 
-		it.each(["  next  ", ""])("queues '%s' and its attachments during task startup", async (text) => {
+		it.each(["  next  ", "", undefined])("queues '%s' and its attachments during task startup", async (text) => {
 			const task = registerTask(false)
 			await api.sendMessage(text, ["image"])
+			const expected = text?.trim() ?? ""
 			expect(task.messageQueueService.addMessage).toHaveBeenCalledWith(
-				text.trim(),
+				expected,
 				["image"],
-				userSegments(text.trim()),
+				userSegments(expected),
 			)
+			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			{ text: undefined, images: undefined },
+			{ text: "  ", images: [] },
+		])("ignores an empty startup message with text=$text and images=$images", async ({ text, images }) => {
+			const task = registerTask(false)
+			await api.sendMessage(text, images)
+			expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
 			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
 		})
 
