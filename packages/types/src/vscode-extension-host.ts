@@ -594,6 +594,7 @@ export interface WebviewMessage {
 		| "getListApiConfiguration"
 		| "customInstructions"
 		| "webviewDidLaunch"
+		| "chatViewTask"
 		| "webviewHeartbeat"
 		| "webviewDidFocus"
 		| "newTask"

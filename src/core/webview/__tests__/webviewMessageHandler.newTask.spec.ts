@@ -121,7 +121,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		const send = (extra: Record<string, unknown>) =>
 			webviewMessageHandler(providerAsClineProvider, {
 				type,
-				...(type === "queueMessage" && { taskId: currentTask.taskId, taskInstanceId: currentTask.instanceId }),
+				...(type !== "newTask" && { taskId: currentTask.taskId, taskInstanceId: currentTask.instanceId }),
 				askResponse: "messageResponse",
 				...extra,
 			} as WebviewMessage)
@@ -143,6 +143,48 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			await send({ text: "see @/a.png", segments: given })
 			expect(resolveImageMentions).toHaveBeenCalledWith(expect.objectContaining({ text: expected }))
 		})
+	})
+
+	const target = { taskId: "task-1", taskInstanceId: "run-1" }
+
+	it("tracks the run displayed by ChatView until it unmounts", async () => {
+		await webviewMessageHandler(providerAsClineProvider, { type: "chatViewTask", ...target })
+		expect(providerAsClineProvider.webviewTask).toEqual(target)
+		await webviewMessageHandler(providerAsClineProvider, { type: "chatViewTask" })
+		expect(providerAsClineProvider.webviewTask).toBeUndefined()
+	})
+
+	it.each([{}, { ...target, taskId: "other" }, { ...target, taskInstanceId: "previous" }])(
+		"ignores readiness and approval from an unknown run: %o",
+		async (stale) => {
+			await webviewMessageHandler(providerAsClineProvider, { type: "chatViewTask", ...stale })
+			expect(providerAsClineProvider.webviewTask).toBeUndefined()
+			await webviewMessageHandler(providerAsClineProvider, {
+				type: "askResponse",
+				askResponse: "yesButtonClicked",
+				...stale,
+			})
+			expect(resolveImageMentions).not.toHaveBeenCalled()
+			expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+		},
+	)
+
+	it("does not deliver an approval to a replacement run during image resolution", async () => {
+		const replacement = { ...currentTask, instanceId: "run-2", handleWebviewAskResponse: vi.fn() }
+		provider.getState.mockImplementationOnce(async () => {
+			provider.getCurrentTask.mockReturnValue(replacement)
+			return {}
+		})
+		await webviewMessageHandler(providerAsClineProvider, {
+			type: "askResponse",
+			askResponse: "yesButtonClicked",
+			...target,
+			text,
+			segments,
+		})
+		expect(resolveImageMentions).toHaveBeenCalled()
+		expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+		expect(replacement.handleWebviewAskResponse).not.toHaveBeenCalled()
 	})
 
 	const queueDraft = () =>
@@ -183,6 +225,16 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 
 	it("declines the draft when the image scan fails", async () => {
 		resolveImageMentions.mockRejectedValueOnce(new Error("scan failed"))
+		await queueDraft()
+		expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+		expectQueueResult(false)
+	})
+
+	it.each(["abort", "abandoned"])("rejects a draft if %s becomes true during the scan", async (flag) => {
+		resolveImageMentions.mockImplementationOnce(async () => {
+			Object.assign(currentTask, { [flag]: true })
+			return { text, images: [] }
+		})
 		await queueDraft()
 		expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
 		expectQueueResult(false)

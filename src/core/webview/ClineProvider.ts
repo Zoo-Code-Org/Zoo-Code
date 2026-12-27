@@ -434,6 +434,8 @@ export class ClineProvider
 	private clineMessagesSeq = 0
 
 	public isViewLaunched = false
+	/** The run that ChatView has confirmed it can receive messages for. */
+	public webviewTask?: { taskId: string; taskInstanceId: string }
 	public settingsImportedAt?: number
 	public readonly latestAnnouncementId = "dec-2026-v3.104.0-models-removals-security" // v3.104.0 new models, breaking removals, security and reliability fixes
 	public readonly providerSettingsManager: ProviderSettingsManager
@@ -984,6 +986,7 @@ export class ClineProvider
 	- https://github.com/microsoft/vscode-extension-samples/blob/main/webview-sample/src/extension.ts
 	*/
 	private clearWebviewResources() {
+		this.webviewTask = undefined
 		this.rejectPendingThemeFixtureProbes(new Error("Webview was disposed before the theme fixture probe completed"))
 		this.stopWebviewWatchdog()
 		// Invalidate any recovery reload still awaiting its HTML so it cannot
@@ -1364,6 +1367,7 @@ export class ClineProvider
 		// Assigning HTML only after hydration also keeps webview messages from racing
 		// the settings snapshot applied above.
 		this.setWebviewMessageListener(webviewView)
+		this.webviewTask = undefined
 		webviewView.webview.html = html
 		this.webviewDisposables.push(this.webviewFocusTracker.init(this, webviewView))
 
@@ -4004,6 +4008,7 @@ export class ClineProvider
 			) {
 				return
 			}
+			this.webviewTask = undefined
 			view.webview.html = html
 			this.resetWebviewHeartbeatGrace()
 			const revision = this.webviewHeartbeatRevision

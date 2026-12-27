@@ -1,3 +1,4 @@
+import { formatWithOptions } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as vscode from "vscode"
 
@@ -77,7 +78,7 @@ function buildApi(createTaskImpl?: () => Promise<{ taskId: string }>, postStateT
 	const collectLogs = () =>
 		[
 			...(outputChannel.appendLine as ReturnType<typeof vi.fn>).mock.calls.flat().map(String),
-			...consoleSpy.mock.calls.flat().map((arg) => JSON.stringify(arg)),
+			...consoleSpy.mock.calls.map((args) => formatWithOptions({ depth: null }, ...args)),
 		].join("\n")
 
 	return { api, provider, executeCommand, collectLogs }
@@ -89,6 +90,12 @@ describe("API StartNewTask IPC", () => {
 		sentMessages.length = 0
 		vi.useRealTimers()
 		vi.restoreAllMocks()
+	})
+
+	it("includes nested error messages in captured console output", () => {
+		const { collectLogs } = buildApi()
+		console.log("failure", { error: new Error("nested message") })
+		expect(collectLogs()).toContain("nested message")
 	})
 
 	it("handles a rejected SendMessage without logging its contents", async () => {

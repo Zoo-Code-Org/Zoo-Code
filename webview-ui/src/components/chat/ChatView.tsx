@@ -345,7 +345,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	useEffect(() => {
 		setAnsweredLimitTs(undefined)
 		clearApprovalButtons(false)
-	}, [currentTaskId, clearApprovalButtons])
+	}, [currentTaskId, currentTaskInstanceId, clearApprovalButtons])
 
 	useDeepCompareEffect(() => {
 		// if last message is an ask, show user ask UI
@@ -559,7 +559,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 			}
 		}
-	}, [currentTaskId, lastMessage, secondLastMessage])
+	}, [currentTaskId, currentTaskInstanceId, lastMessage, secondLastMessage])
 
 	// Update button text when messages change (e.g., completion_result is added) for subtasks in resume_task state
 	useEffect(() => {
@@ -744,34 +744,46 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[clearDraft],
 	)
 
-	const postDraft = useCallback(
-		(
-			message: { type: "queueMessage" } | { type: "askResponse"; askResponse: ClineAskResponse },
-			text: string,
-			images: string[] | undefined,
-			segmentsOverride?: MentionSegment[],
-		) => {
-			const draft = { ...message, text, images: images ?? [], segments: segmentsOverride ?? segmentsFor(text) }
-			if (message.type === "askResponse") {
-				vscode.postMessage(draft)
-				clearDraft()
-				return
-			}
+	const taskTarget = useMemo(
+		() =>
+			currentTaskId && currentTaskInstanceId
+				? { taskId: currentTaskId, taskInstanceId: currentTaskInstanceId }
+				: undefined,
+		[currentTaskId, currentTaskInstanceId],
+	)
 
-			if (!currentTaskId || !currentTaskInstanceId) return
-			const target = { taskId: currentTaskId, taskInstanceId: currentTaskInstanceId }
+	const postAskResponse = useCallback(
+		(
+			askResponse: ClineAskResponse,
+			feedback?: { text: string; images?: string[]; segments?: MentionSegment[] },
+		) => {
+			vscode.postMessage({ type: "askResponse", ...taskTarget, askResponse, ...feedback })
+		},
+		[taskTarget],
+	)
+
+	const queueDraft = useCallback(
+		(text: string, images: string[], segmentsOverride?: MentionSegment[]) => {
+			if (!taskTarget) return
+			const draft = {
+				type: "queueMessage" as const,
+				...taskTarget,
+				text,
+				images,
+				segments: segmentsOverride ?? segmentsFor(text),
+			}
 			// A suggestion or an API message does not own the composer's contents.
 			if (segmentsOverride) {
-				vscode.postMessage({ ...draft, ...target })
+				vscode.postMessage(draft)
 				return
 			}
 
 			if (pendingQueue.current) return
 			const requestId = crypto.randomUUID()
-			vscode.postMessage({ ...draft, ...target, requestId })
+			vscode.postMessage({ ...draft, requestId })
 			pendingQueue.current = requestId
 		},
-		[clearDraft, currentTaskId, currentTaskInstanceId, segmentsFor],
+		[taskTarget, segmentsFor],
 	)
 
 	/**
@@ -805,7 +817,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					clineAskRef.current === "command_output"
 				) {
 					try {
-						postDraft({ type: "queueMessage" }, text, images, override)
+						queueDraft(text, images, override)
 					} catch (error) {
 						console.error(
 							`Failed to queue message: ${error instanceof Error ? error.message : String(error)}`,
@@ -844,25 +856,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						case "resume_task":
 						case "resume_completed_task":
 						case "mistake_limit_reached":
-							vscode.postMessage({
-								type: "askResponse",
-								askResponse: "messageResponse",
-								text,
-								images,
-								segments,
-							})
+							postAskResponse("messageResponse", { text, images, segments })
 							break
 						// There is no other case that a textfield should be enabled.
 					}
 				} else {
 					// This is a new message in an ongoing task.
-					vscode.postMessage({
-						type: "askResponse",
-						askResponse: "messageResponse",
-						text,
-						images,
-						segments,
-					})
+					postAskResponse("messageResponse", { text, images, segments })
 				}
 
 				handleChatReset()
@@ -933,9 +933,20 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const handleEnqueueCurrentMessage = useCallback(() => {
 		const text = inputValue.trim()
 		if (text || selectedImages.length > 0) {
-			postDraft({ type: "queueMessage" }, text, selectedImages)
+			queueDraft(text, selectedImages)
 		}
-	}, [inputValue, selectedImages, postDraft])
+	}, [inputValue, selectedImages, queueDraft])
+
+	const respondToApproval = (response: "yesButtonClicked" | "noButtonClicked", text?: string, images?: string[]) => {
+		const trimmed = text?.trim() ?? ""
+		// The outstanding queue request owns the unchanged draft until the host replies.
+		if (pendingQueue.current || (!trimmed && !images?.length)) {
+			postAskResponse(response)
+			return
+		}
+		postAskResponse(response, { text: trimmed, images: images ?? [], segments: segmentsFor(trimmed) })
+		clearDraft()
+	}
 
 	// This logic depends on the useEffect[messages] above to set clineAsk,
 	// after which buttons are shown and we then send an askResponse to the
@@ -944,20 +955,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// Mark that user has responded
 		userRespondedRef.current = true
 
-		const trimmedInput = text?.trim()
-
 		switch (clineAsk) {
 			case "api_req_failed":
 			case "command":
 			case "tool":
 			case "use_mcp_server":
 			case "mistake_limit_reached":
-				// Only send text/images if they exist
-				if (trimmedInput || (images && images.length > 0)) {
-					postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
-				} else {
-					vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
-				}
+				respondToApproval("yesButtonClicked", text, images)
 				break
 			case "resume_task":
 				// For completed subtasks (tasks with a parentTaskId and a completion_result),
@@ -970,12 +974,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				if (isCompletedSubtaskForClick) {
 					startNewTask()
 				} else {
-					// Only send text/images if they exist
-					if (trimmedInput || (images && images.length > 0)) {
-						postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
-					} else {
-						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
-					}
+					respondToApproval("yesButtonClicked", text, images)
 				}
 				break
 			case "completion_result":
@@ -1002,8 +1001,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 		userRespondedRef.current = true
 
-		const trimmedInput = text?.trim()
-
 		switch (clineAsk) {
 			case "api_req_failed":
 			case "mistake_limit_reached":
@@ -1013,13 +1010,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			case "command":
 			case "tool":
 			case "use_mcp_server":
-				// Only send text/images if they exist
-				if (trimmedInput || (images && images.length > 0)) {
-					postDraft({ type: "askResponse", askResponse: "noButtonClicked" }, trimmedInput ?? "", images)
-				} else {
-					// Responds to the API with a "This operation failed" and lets it try again
-					vscode.postMessage({ type: "askResponse", askResponse: "noButtonClicked" })
-				}
+				respondToApproval("noButtonClicked", text, images)
 				break
 			case "command_output":
 				vscode.postMessage({ type: "terminalOperation", terminalOperation: "abort" })
@@ -1142,6 +1133,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	)
 
 	useEvent("message", handleMessage)
+
+	// With no messages, handleSendMessage would start a new task instead of replying.
+	const hasMessages = messages.length > 0
+	useEffect(() => {
+		if (!taskTarget || !hasMessages) return
+		vscode.postMessage({ type: "chatViewTask", ...taskTarget })
+		return () => vscode.postMessage({ type: "chatViewTask" })
+	}, [taskTarget, hasMessages])
 
 	const visibleMessages = useMemo(() => {
 		// Pre-compute checkpoint hashes that have associated user messages for O(1) lookup
@@ -1633,10 +1632,20 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[handleSendMessage, setInputValue, switchToMode, alwaysAllowModeSwitch, clineAsk, markFollowUpAsAnswered],
 	)
 
-	const handleBatchFileResponse = useCallback((response: { [key: string]: boolean }) => {
-		// Handle batch file response, e.g., for file uploads
-		vscode.postMessage({ type: "askResponse", askResponse: "objectResponse", text: JSON.stringify(response) })
-	}, [])
+	const handleBatchFileResponse = useCallback(
+		(response: { [key: string]: boolean }) => {
+			postAskResponse("objectResponse", { text: JSON.stringify(response) })
+		},
+		[postAskResponse],
+	)
+
+	const handleLimitApproved = useCallback(
+		(ts: number) => {
+			setAnsweredLimitTs(ts)
+			postAskResponse("yesButtonClicked")
+		},
+		[postAskResponse],
+	)
 
 	// Cancel backend auto-approval timeout when FollowUpSuggest's countdown effect cleans up.
 	// This is called when auto-approve is toggled off, a suggestion is clicked, or the component unmounts.
@@ -1684,7 +1693,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					isStreaming={isStreaming}
 					onSuggestionClick={handleSuggestionClickInRow} // This was already stabilized
 					onBatchFileResponse={handleBatchFileResponse}
-					onLimitApproved={setAnsweredLimitTs}
+					onLimitApproved={handleLimitApproved}
 					onFollowUpUnmount={handleFollowUpUnmount}
 					isFollowUpAnswered={messageOrGroup.isAnswered === true || messageOrGroup.ts === currentFollowUpTs}
 					isFollowUpAutoApprovalPaused={isFollowUpAutoApprovalPaused}
@@ -1720,6 +1729,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			isStreaming,
 			handleSuggestionClickInRow,
 			handleBatchFileResponse,
+			handleLimitApproved,
 			handleFollowUpUnmount,
 			currentFollowUpTs,
 			isFollowUpAutoApprovalPaused,
@@ -1784,7 +1794,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			// triggering the primary button action (which would lose the message)
 			if (clineAskRef.current === "command_output" && hasInput) {
 				const text = inputValue.trim()
-				postDraft({ type: "queueMessage" }, text, selectedImages)
+				queueDraft(text, selectedImages)
 				return
 			}
 

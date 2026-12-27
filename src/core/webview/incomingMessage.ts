@@ -26,23 +26,37 @@ export async function resolveIncomingImages(provider: ClineProvider, payload: In
 	return { text: payload.text ?? "", images: resolved.images }
 }
 
-/** Resolve mentions only for the intended run and check it again immediately before insertion. */
-export async function queueIncomingMessage(
-	provider: ClineProvider,
-	payload: IncomingMessage & { taskId?: string; taskInstanceId?: string },
-): Promise<boolean> {
+interface TaskTarget {
+	taskId?: string
+	taskInstanceId?: string
+}
+
+/** Match both IDs because a task can restart while its previous run is still displayed. */
+export function getIncomingTask(provider: ClineProvider, target: TaskTarget) {
 	const task = provider.getCurrentTask()
 	if (
 		!task ||
-		!payload.taskId ||
-		!payload.taskInstanceId ||
-		task.taskId !== payload.taskId ||
-		task.instanceId !== payload.taskInstanceId
+		!target.taskId ||
+		!target.taskInstanceId ||
+		task.taskId !== target.taskId ||
+		task.instanceId !== target.taskInstanceId ||
+		task.abort ||
+		task.abandoned
 	) {
-		return false
+		return undefined
 	}
+	return task
+}
+
+/** Resolve mentions only for the intended run and check it again immediately before insertion. */
+export async function queueIncomingMessage(
+	provider: ClineProvider,
+	payload: IncomingMessage & TaskTarget,
+): Promise<boolean> {
+	const task = getIncomingTask(provider, payload)
+	if (!task) return false
 
 	const resolved = await resolveIncomingImages(provider, payload)
-	if (provider.getCurrentTask() !== task) return false
+	if (getIncomingTask(provider, payload) !== task) return false
 	return Boolean(task.messageQueueService.addMessage(resolved.text, resolved.images, payload.segments))
 }

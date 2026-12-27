@@ -111,7 +111,7 @@ import {
 } from "../../api/providers/github-copilot"
 import { openMention } from "../mentions"
 import { generatedSegments, normalizeSegments } from "../../shared/mentionSegments"
-import { queueIncomingMessage, resolveIncomingImages } from "./incomingMessage"
+import { getIncomingTask, queueIncomingMessage, resolveIncomingImages } from "./incomingMessage"
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
 import { getWorkspacePath } from "../../utils/path"
 import { isPathOutsideWorkspace, decodeUntrustedPathToStable, isRealPathOutsideWorkspace } from "../../utils/pathUtils"
@@ -608,6 +608,11 @@ export const webviewMessageHandler = async (
 				provider.resolveWebviewThemeFixtureProbe(message.requestId, message.themeFixture)
 			}
 			break
+		case "chatViewTask": {
+			const task = getIncomingTask(provider, message)
+			provider.webviewTask = task ? { taskId: task.taskId, taskInstanceId: task.instanceId } : undefined
+			break
+		}
 		case "webviewDidLaunch":
 			// Load custom modes first
 			const customModes = await provider.customModesManager.getCustomModes()
@@ -739,19 +744,15 @@ export const webviewMessageHandler = async (
 			await provider.updateCustomInstructions(message.text)
 			break
 
-		case "askResponse":
-			{
-				const segments = segmentsOf(message)
-				const resolved = await resolveIncomingImages(provider, {
-					text: message.text,
-					images: message.images,
-					segments,
-				})
-				provider
-					.getCurrentTask()
-					?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
-			}
+		case "askResponse": {
+			const task = getIncomingTask(provider, message)
+			if (!task || !message.askResponse) break
+			const segments = segmentsOf(message)
+			const resolved = await resolveIncomingImages(provider, { ...message, segments })
+			if (getIncomingTask(provider, message) !== task) break
+			task.handleWebviewAskResponse(message.askResponse, resolved.text, resolved.images, segments)
 			break
+		}
 
 		case "updateSettings": {
 			// The settings are written one at a time, in the order sent, and not as a transaction. If a write fails, the

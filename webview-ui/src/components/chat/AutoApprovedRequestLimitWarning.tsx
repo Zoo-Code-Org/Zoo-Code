@@ -4,7 +4,6 @@ import { useAppTranslation } from "@src/i18n/TranslationContext"
 
 import type { ClineMessage } from "@roo-code/types"
 
-import { vscode } from "@src/utils/vscode"
 import { Button } from "@src/components/ui"
 
 type AutoApprovedRequestLimitWarningProps = {
@@ -54,7 +53,6 @@ export const AutoApprovedRequestLimitWarning = memo((props: AutoApprovedRequestL
 					onClick={(e) => {
 						e.preventDefault()
 						onLimitApproved?.(message.ts)
-						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
 					}}>
 					<Trans t={t} i18nKey={buttonKey} ns="chat" />
 				</Button>

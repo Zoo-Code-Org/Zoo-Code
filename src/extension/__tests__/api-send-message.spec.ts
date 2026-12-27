@@ -147,13 +147,35 @@ describe("API - SendMessage Command", () => {
 			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
 		})
 
-		it("leaves routing to ChatView once the task has initialized", async () => {
+		it.each([
+			undefined,
+			{ taskId: "task-1", taskInstanceId: "previous" },
+			{ taskId: "other", taskInstanceId: "run-1" },
+		])("queues after initialization until ChatView confirms this run (displayed: %o)", async (displayed) => {
 			const task = registerTask(true)
+			mockProvider.webviewTask = displayed
+			await api.sendMessage("next")
+			expect(task.messageQueueService.addMessage).toHaveBeenCalledWith("next", [], userSegments("next"))
+			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
+		})
+
+		it("leaves routing to ChatView once it confirms the initialized run", async () => {
+			const task = registerTask(true)
+			mockProvider.webviewTask = { taskId: task.taskId, taskInstanceId: task.instanceId }
 			await api.sendMessage("answer")
 			expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
 			expect(mockPostMessageToWebview).toHaveBeenCalledWith(
 				expect.objectContaining({ invoke: "sendMessage", text: "answer" }),
 			)
+		})
+
+		it.each(["abort", "abandoned"])("rejects a send after a confirmed run sets %s", async (flag) => {
+			const task = registerTask(true)
+			mockProvider.webviewTask = { taskId: task.taskId, taskInstanceId: task.instanceId }
+			Object.assign(task, { [flag]: true })
+			await expect(api.sendMessage("next")).rejects.toThrow("did not accept")
+			expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
 		})
 	})
 

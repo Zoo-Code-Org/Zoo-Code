@@ -141,6 +141,8 @@ const hydrateState = (
 	)
 }
 
+const target = { taskId: "a", taskInstanceId: "instance-a" }
+
 const defaultProps: ChatViewProps = {
 	isHidden: false,
 	showAnnouncement: false,
@@ -225,6 +227,40 @@ describe("ChatView approval button behavior", () => {
 				)
 			})
 		}
+
+		it("confirms the displayed run after its first message and clears it on unmount", async () => {
+			const view = renderChatView()
+			await act(async () => hydrateState([], true))
+			await screen.findByLabelText("chat:stop.title")
+			expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "chatViewTask" }))
+			await act(async () => hydrateState(streaming(), true))
+			await waitFor(() => expect(vscode.postMessage).toHaveBeenCalledWith({ type: "chatViewTask", ...target }))
+			view.unmount()
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "chatViewTask" })
+		})
+
+		it.each([
+			[RUN_BUTTON_LABEL, "yesButtonClicked"],
+			[DENY_BUTTON_LABEL, "noButtonClicked"],
+		])("keeps a pending draft out of %s feedback", async (button, askResponse) => {
+			renderChatView()
+			await act(async () => hydrateState(streaming(), true))
+			await screen.findByLabelText("chat:stop.title")
+			const input = screen.getByRole("textbox")
+			const text = "queued feedback"
+			const images = ["data:image/png;base64,YQ=="]
+			invoke("setChatBoxMessage", text, images)
+			fireEvent.keyDown(input, { key: "Enter" })
+			const draft = queued()
+			expect(draft).toMatchObject({ requestId: expect.any(String), text, images })
+			await act(async () => hydrateState(commandAsk(), true))
+			fireEvent.click(await screen.findByText(button))
+			const responses = vi.mocked(vscode.postMessage).mock.calls.filter(([m]) => m.type === "askResponse")
+			expect(responses).toEqual([[{ type: "askResponse", ...target, askResponse }]])
+			expect(input).toHaveValue(text)
+			reply(draft?.requestId, true)
+			expect(input).toHaveValue("")
+		})
 
 		it.each(["Enter", "Enqueue"])("keeps a rejected %s draft intact until a retry succeeds", async (action) => {
 			renderChatView()
@@ -559,7 +595,7 @@ describe("ChatView approval button behavior", () => {
 		await act(async () => hydrateState(askMessages(ask)))
 		await screen.findByText(button)
 		invoke(action)
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse })
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", ...target, askResponse })
 	})
 
 	it("allows Stop for a streaming host without loop or instance fields", async () => {
@@ -818,7 +854,11 @@ describe("ChatView approval button behavior", () => {
 		expect(screen.getByText(`${key}.title`)).toBeInTheDocument()
 		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
 		fireEvent.click(screen.getByText(`${key}.button`))
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse: "yesButtonClicked" })
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "askResponse",
+			...target,
+			askResponse: "yesButtonClicked",
+		})
 		expect(await screen.findByLabelText("chat:stop.title")).toBeEnabled()
 		expect(screen.queryByText(`${key}.button`)).toBeNull()
 	})
@@ -889,7 +929,11 @@ describe("ChatView approval button behavior", () => {
 			expect(screen.getByText(DENY_BUTTON_LABEL)).toBeEnabled()
 			expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
 			fireEvent.click(screen.getByText(RUN_BUTTON_LABEL))
-			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse: "yesButtonClicked" })
+			expect(vscode.postMessage).toHaveBeenCalledWith({
+				type: "askResponse",
+				...target,
+				askResponse: "yesButtonClicked",
+			})
 		},
 	)
 

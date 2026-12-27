@@ -1357,6 +1357,8 @@ describe("ChatView - Message Queueing Tests", () => {
 
 		// Hydrate state with completed API request (cost present)
 		mockPostMessage({
+			currentTaskId: "a",
+			currentTaskInstanceId: "instance-a",
 			clineMessages: [
 				{
 					type: "say",
@@ -1409,6 +1411,8 @@ describe("ChatView - Message Queueing Tests", () => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "askResponse",
 				askResponse: "messageResponse",
+				taskId: "a",
+				taskInstanceId: "instance-a",
 				text: "follow-up after completion",
 				images: [],
 				segments: [{ text: "follow-up after completion", source: "user" }],

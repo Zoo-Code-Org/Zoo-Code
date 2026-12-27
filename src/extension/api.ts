@@ -34,7 +34,7 @@ import { Package } from "../shared/package"
 import type { Mode } from "../shared/modes"
 import type { ClineProvider } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
-import { queueIncomingMessage } from "../core/webview/incomingMessage"
+import { getIncomingTask, queueIncomingMessage } from "../core/webview/incomingMessage"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
 import { getErrorCode } from "../core/task-persistence/readFileWithMissingRetry"
@@ -421,9 +421,12 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			return
 		}
 
-		// The task can be registered before ChatView receives its identifiers.
-		// Once initialized, let ChatView distinguish replies to prompts from queued input.
-		if (currentTask && !currentTask.isInitialized) {
+		// Initialization can finish before ChatView receives the first message for this run.
+		const target = this.sidebarProvider.webviewTask
+		if (
+			currentTask &&
+			(!currentTask.isInitialized || !target || getIncomingTask(this.sidebarProvider, target) !== currentTask)
+		) {
 			const trimmed = text?.trim() ?? ""
 			if (!trimmed && !images?.length) return
 			const accepted = await queueIncomingMessage(this.sidebarProvider, {

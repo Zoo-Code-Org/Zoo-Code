@@ -1013,14 +1013,18 @@ describe("webviewMessageHandler - image mentions", () => {
 
 	it("should resolve image mentions for askResponse payloads", async () => {
 		const mockHandleWebviewAskResponse = vi.fn()
-		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+		vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValue({
+			taskId: "a",
+			instanceId: "current",
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
 			handleWebviewAskResponse: mockHandleWebviewAskResponse,
-		} as any)
+		})
 
 		await webviewMessageHandler(mockClineProvider, {
 			type: "askResponse",
+			taskId: "a",
+			taskInstanceId: "current",
 			askResponse: "messageResponse",
 			text: "See @/img.png",
 			images: [],
