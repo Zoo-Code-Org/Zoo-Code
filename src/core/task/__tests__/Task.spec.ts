@@ -5829,6 +5829,20 @@ describe("Cline", () => {
 	})
 
 	describe("webview state throttling", () => {
+		it("does not retain a failed checklist commit for a later unrelated save", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(false)
+			const before = task.clineMessages.slice()
+			await expect(
+				task.say("user_edit_todos", JSON.stringify({ tool: "updateTodoList", todos: [] })),
+			).rejects.toThrow("Could not save")
+			expect(task.clineMessages).toEqual(before)
+		})
 		it("schedules a complete new message without forcing an immediate state push", async () => {
 			const task = new Task({
 				provider: mockProvider,

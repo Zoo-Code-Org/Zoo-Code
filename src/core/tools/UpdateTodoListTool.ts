@@ -13,7 +13,7 @@ interface UpdateTodoListParams {
 	todos: unknown
 }
 
-let approvedTodoList: TodoItem[] | undefined = undefined
+const pendingTodos = new WeakMap<Task, TodoItem[]>()
 
 export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 	readonly name = "update_todo_list" as const
@@ -38,16 +38,21 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 				preview: true,
 			})
 
-			approvedTodoList = cloneDeep(normalizedTodos)
-			const didApprove = await askApproval("tool", approvalMsg)
-			if (!didApprove) {
+			if (pendingTodos.has(task)) throw new Error("A checklist approval is already pending for this task.")
+			pendingTodos.set(task, cloneDeep(normalizedTodos))
+			let approvedTodoList: TodoItem[] | undefined
+			try {
+				if (await askApproval("tool", approvalMsg)) approvedTodoList = pendingTodos.get(task)
+			} finally {
+				pendingTodos.delete(task)
+			}
+			if (!approvedTodoList) {
 				pushToolResult("User declined to update the todoList.")
 				return
 			}
 
-			const isTodoListChanged =
-				approvedTodoList !== undefined && JSON.stringify(normalizedTodos) !== JSON.stringify(approvedTodoList)
-			if (isTodoListChanged) normalizedTodos = approvedTodoList ?? []
+			const isTodoListChanged = JSON.stringify(normalizedTodos) !== JSON.stringify(approvedTodoList)
+			if (isTodoListChanged) normalizedTodos = approvedTodoList
 			// A final ask is still only a proposal. Keep a separate accepted record so a
 			// declined or interrupted replacement cannot become active after reopening.
 			await task.say("user_edit_todos", JSON.stringify({ tool: "updateTodoList", todos: normalizedTodos }))
@@ -111,8 +116,8 @@ function todoListToMarkdown(todos: TodoItem[]): string {
 		.join("\n")
 }
 
-export function setPendingTodoList(todos: TodoItem[]) {
-	approvedTodoList = todos
+export function setPendingTodoList(task: Task, todos: TodoItem[]) {
+	if (pendingTodos.has(task)) pendingTodos.set(task, cloneDeep(todos))
 }
 
 export const updateTodoListTool = new UpdateTodoListTool()

@@ -2809,8 +2809,9 @@ export const webviewMessageHandler = async (
 		case "updateTodoList": {
 			const payload = message.payload as { todos?: any[] }
 			const todos = payload?.todos
-			if (Array.isArray(todos)) {
-				await setPendingTodoList(todos)
+			const task = provider.getCurrentTask()
+			if (task && Array.isArray(todos)) {
+				setPendingTodoList(task, todos)
 			}
 			break
 		}

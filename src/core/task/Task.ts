@@ -1783,7 +1783,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		}
 		this.emit(RooCodeEventName.Message, { action: "created", message })
-		await this.saveClineMessages()
+		const saved = await this.saveClineMessages()
+		if (!saved && message.type === "say" && message.say === "user_edit_todos") {
+			// Never let a later history save silently commit an update reported as failed.
+			const index = this.clineMessages.indexOf(message)
+			if (index >= 0) this.clineMessages.splice(index, 1)
+			throw new Error("Could not save the accepted checklist.")
+		}
 	}
 
 	/**

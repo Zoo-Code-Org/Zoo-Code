@@ -2,7 +2,7 @@ import type { ClineMessage, TodoItem } from "@roo-code/types"
 import type { Task } from "../../task/Task"
 import type { ToolCallbacks } from "../BaseTool"
 import { NativeToolCallParser } from "../../assistant-message/NativeToolCallParser"
-import { restoreTodoListForTask, updateTodoListTool } from "../UpdateTodoListTool"
+import { restoreTodoListForTask, setPendingTodoList, updateTodoListTool } from "../UpdateTodoListTool"
 import { newTaskTool } from "../NewTaskTool"
 
 function fixture(taskId = "task") {
@@ -197,6 +197,38 @@ describe("native TODO calls", () => {
 			expect(resumed.todoList).toEqual(accepted)
 		},
 	)
+	it("isolates simultaneous proposals and edits across tasks", async () => {
+		const a = fixture(),
+			b = fixture()
+		a.callbacks.askApproval.mockImplementationOnce(async () => {
+			await updateTodoListTool.execute({ todos: "[ ] Second" }, b.task, b.callbacks)
+			setPendingTodoList(b.task, [])
+			return true
+		})
+		await updateTodoListTool.execute({ todos: "[ ] First" }, a.task, a.callbacks)
+		expect(a.task.todoList?.[0]?.content).toBe("First")
+		expect(b.task.todoList?.[0]?.content).toBe("Second")
+	})
+	it("leaves the previous list active if the acceptance cannot be saved", async () => {
+		const { state, task, callbacks } = fixture()
+		state.say.mockRejectedValueOnce(new Error("write failed"))
+		await updateTodoListTool.execute({ todos: "[ ] Change" }, task, callbacks)
+		expect(state.todoList[0]?.id).toBe("existing")
+		expect(callbacks.handleError).toHaveBeenCalledOnce()
+		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
+	})
+	it("ignores partial and denied legacy asks", () => {
+		const { state, task } = fixture()
+		const text = JSON.stringify({ tool: "updateTodoList", todos: state.todoList })
+		const draft = JSON.stringify({ tool: "updateTodoList", todos: [] })
+		state.clineMessages.push(
+			{ type: "ask", ask: "tool", ts: 1, text },
+			{ type: "ask", ask: "tool", ts: 2, text: draft, partial: true },
+			{ type: "ask", ask: "tool", ts: 3, text: draft, autoApprovalDecision: "deny" },
+		)
+		restoreTodoListForTask(task)
+		expect(task.todoList?.[0]?.id).toBe("existing")
+	})
 	it("requires approval before an intentional empty replacement", async () => {
 		const { state, task, callbacks } = fixture()
 		const before = state.todoList
@@ -205,6 +237,7 @@ describe("native TODO calls", () => {
 			return true
 		})
 		await updateTodoListTool.execute({ todos: "" }, task, callbacks)
+		expect(state.todoList).toEqual([])
 		expect(state.todoList).toEqual([])
 		expect(callbacks.askApproval).toHaveBeenCalledExactlyOnceWith(
 			"tool",
