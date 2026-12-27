@@ -119,6 +119,7 @@ const hydrateState = (
 	taskLoopActive?: boolean,
 	currentTaskId?: string,
 	activeToolTs?: number | null,
+	currentTaskInstanceId = "instance-a",
 ) => {
 	window.postMessage(
 		{
@@ -129,7 +130,7 @@ const hydrateState = (
 				taskLoopActive,
 				activeToolTs,
 				currentTaskId: currentTaskId ?? "a",
-				currentTaskInstanceId: "instance-a",
+				currentTaskInstanceId,
 				taskHistory: [],
 				shouldShowAnnouncement: false,
 				allowedCommands: [],
@@ -288,7 +289,7 @@ describe("ChatView approval button behavior", () => {
 	})
 
 	function invoke(
-		invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick",
+		invoke: "setChatBoxMessage" | "primaryButtonClick" | "secondaryButtonClick" | "newChat",
 		text?: string,
 		images?: string[],
 	) {
@@ -323,6 +324,33 @@ describe("ChatView approval button behavior", () => {
 			)
 		},
 	)
+
+	it("shows disabled Stop until the submitted task has both identifiers", async () => {
+		renderChatView()
+		invoke("setChatBoxMessage", "first")
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+		const stop = screen.getByLabelText("chat:stop.title")
+		expect(stop).toBeDisabled()
+		fireEvent.click(stop)
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cancelTask" }))
+		const messages: ClineMessage[] = [{ type: "say", say: "task", ts: 1, text: "first" }]
+		await act(async () => hydrateState(messages, false, "a", null, ""))
+		await screen.findByText(/first/)
+		expect(screen.getByLabelText("chat:stop.title")).toBeDisabled()
+		await act(async () => hydrateState(messages, true))
+		await waitFor(() => expect(screen.getByLabelText("chat:stop.title")).toBeEnabled())
+	})
+
+	it("starts another new task after creation fails without a state update", () => {
+		renderChatView()
+		for (const text of ["first", "retry"]) {
+			invoke("setChatBoxMessage", text)
+			fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+			expect(vscode.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "newTask", text }))
+			invoke("newChat")
+			expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
+		}
+	})
 
 	it("keeps the composer image limit when the extension adds multiple attachments", () => {
 		renderChatView()
@@ -592,7 +620,7 @@ describe("ChatView approval button behavior", () => {
 	it.each([
 		["request", '{"count":5}', "ask.autoApprovedRequestLimitReached"],
 		["cost", '{"count":5,"type":"cost"}', "ask.autoApprovedCostLimitReached"],
-	])("keeps the %s limit pending across a checkpoint until approval", async (_, text, key) => {
+	])("keeps the %s limit pending across a checkpoint and command output until approval", async (_, text, key) => {
 		renderChatView()
 		const messages: ClineMessage[] = [
 			{ type: "say", say: "task", ts: 1 },
@@ -609,7 +637,14 @@ describe("ChatView approval button behavior", () => {
 		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
 
 		await act(async () =>
-			hydrateState([...pending, { type: "say", say: "checkpoint_saved", ts: 4, text: "abc" }], true),
+			hydrateState(
+				[
+					...pending,
+					{ type: "say", say: "checkpoint_saved", ts: 4, text: "abc" },
+					{ type: "say", say: "command_output", ts: 5, text: "background output" },
+				],
+				true,
+			),
 		)
 		await screen.findByText(/checkpoint_saved/)
 		expect(screen.getByText(`${key}.title`)).toBeInTheDocument()

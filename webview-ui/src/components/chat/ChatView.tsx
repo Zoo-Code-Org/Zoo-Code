@@ -195,6 +195,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const inputValueRef = useRef(inputValue)
 	const textAreaRef = useRef<HTMLTextAreaElement>(null)
 	const [baseSendingDisabled, setSendingDisabled] = useState(false)
+	const [submissionPending, setSubmissionPending] = useState(false)
 	// The manual-condense wait is kept apart so ending it never lifts another operation's restriction.
 	const {
 		waitingTaskId: manualCondenseTaskId,
@@ -622,7 +623,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const hasApprovalButtons = enableButtons && Boolean(primaryButtonText || secondaryButtonText)
 	const latestActivity = messages.findLast(
-		(message) => message.say !== "checkpoint_saved" && message.say !== "api_req_finished",
+		(message) =>
+			message.say !== "checkpoint_saved" &&
+			message.say !== "api_req_finished" &&
+			message.say !== "command_output",
 	)
 	const pendingLimitTs =
 		latestActivity?.ask === "auto_approval_max_req_reached" &&
@@ -685,7 +689,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	// Older hosts only report stream activity. A live loop also includes tool work and retry waits.
 	const turnActive = (taskLoopActive ?? isStreaming) && !turnCompleted
-	const canCancelTask = turnActive && !waitingForInput
+	const showStop = (submissionPending || turnActive) && !waitingForInput
+	const canCancelTask = showStop && Boolean(currentTaskId && currentTaskInstanceId)
+	useEffect(() => {
+		if (turnActive || waitingForInput || turnCompleted) setSubmissionPending(false)
+	}, [turnActive, waitingForInput, turnCompleted])
 	// Proceed and Kill are available while the command is still running.
 	const showToolActivity = turnActive && (!waitingForInput || clineAsk === "command_output")
 
@@ -761,7 +769,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				// - Command is running (command_output) - user's message should be queued for AI, not sent to terminal
 				if (
 					sendingDisabled ||
-					canCancelTask ||
+					showStop ||
 					messageQueue.length > 0 ||
 					clineAskRef.current === "command_output"
 				) {
@@ -781,6 +789,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				userRespondedRef.current = true
 
 				if (messagesRef.current.length === 0) {
+					setSubmissionPending(true)
 					vscode.postMessage({
 						type: "newTask",
 						text,
@@ -1023,7 +1032,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "invoke":
 					switch (message.invoke!) {
 						case "newChat":
-							handleChatReset()
+							setSubmissionPending(false)
+							if (messagesRef.current.length === 0) clearApprovalButtons(false)
+							else handleChatReset()
 							break
 						case "sendMessage":
 							handleSendMessage(
@@ -1076,6 +1087,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			isHidden,
 			sendingDisabled,
 			enableButtons,
+			clearApprovalButtons,
 			handleChatReset,
 			handleSendMessage,
 			handleSetChatBoxMessage,
@@ -2022,8 +2034,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				mode={mode}
 				setMode={setMode}
 				modeShortcutText={modeShortcutText}
-				canCancelTask={canCancelTask}
-				onStop={handleStopTask}
+				canCancelTask={showStop}
+				onStop={canCancelTask ? handleStopTask : undefined}
 				onEnqueueMessage={handleEnqueueCurrentMessage}
 			/>
 
