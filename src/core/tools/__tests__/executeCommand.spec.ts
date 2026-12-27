@@ -662,6 +662,7 @@ describe("executeCommand", () => {
 			expect((await execution)[1]).toContain("Artifact ID: output-9")
 		})
 		it("does not publish a prefix when the final snapshot disagrees with the stream", async () => {
+			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((text) => text)
 			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
 			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize")
 			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
@@ -676,7 +677,18 @@ describe("executeCommand", () => {
 				command: "echo test",
 				terminalShellIntegrationDisabled: false,
 			})
-			expect(finalize).toHaveBeenCalledWith(true)
+			expect(finalize).toHaveBeenCalledWith(true, expect.any(Function))
+			await vitest.waitFor(() =>
+				expect(mockTask.say).toHaveBeenCalledWith(
+					"command_output",
+					"different ending",
+					undefined,
+					false,
+					undefined,
+					undefined,
+					{ isNonInteractive: true },
+				),
+			)
 			expect(registerCommandOutput).not.toHaveBeenCalled()
 			expect(answer).not.toContain("Artifact ID:")
 		})

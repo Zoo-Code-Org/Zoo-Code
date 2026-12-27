@@ -624,16 +624,14 @@ export async function executeCommandInTerminal(
 					}
 					// Both terminals detach line listeners at the background transition. Append
 					// a missing suffix if the terminal's final snapshot agrees with the captured tail.
-					if (output && output.length > interceptedChars) {
-						if (!output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length)) {
-							// An escape sequence can straddle chunks. Never publish a prefix as a full capture.
-							persistedResult = await interceptor.finalize(true)
-							persistedResult.artifactPath = null
-							return
-						}
-						interceptor.write(output.slice(interceptedChars))
-					}
-					persistedResult = await interceptor.finalize(false, ownsCapture)
+					const hasSuffix = output !== undefined && output.length > interceptedChars
+					// If an escape sequence straddles chunks the final snapshot may no longer
+					// align. Suppress the artifact but still finish the visible output row.
+					const mismatch =
+						hasSuffix && !output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length)
+					if (hasSuffix && !mismatch) interceptor.write(output.slice(interceptedChars))
+					persistedResult = await interceptor.finalize(mismatch, ownsCapture)
+					if (mismatch) persistedResult.artifactPath = null
 					if (persistedResult.artifactPath && !(await ownsCapture())) {
 						// The current path may already belong to a replacement. Do not unlink it.
 						persistedResult.artifactPath = null
