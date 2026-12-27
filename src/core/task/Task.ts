@@ -57,7 +57,6 @@ import {
 	DEFAULT_CHECKPOINT_TIMEOUT_SECONDS,
 	MAX_CHECKPOINT_TIMEOUT_SECONDS,
 	MIN_CHECKPOINT_TIMEOUT_SECONDS,
-	OPEN_ROUTER_PROMPT_CACHING_MODELS,
 	providerIdentifiers,
 	type MentionSegment,
 	attachedMcpToolNamesSchema,
@@ -67,7 +66,11 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 // api
 import { ApiHandler, ApiHandlerCreateMessageMetadata, buildApiHandler } from "../../api"
-import { usesBedrockPromptCache, usesLiteLlmPromptCache } from "../../api/providers/utils/prompt-cache"
+import {
+	usesBedrockPromptCache,
+	usesLiteLlmPromptCache,
+	usesOpenRouterPromptCache,
+} from "../../api/providers/utils/prompt-cache"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { ApiStream, GroundingSource } from "../../api/transform/stream"
 import { maybeRemoveImageBlocks } from "../../api/transform/image-cleaning"
@@ -6067,7 +6070,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				preservesPromptCache = usesLiteLlmPromptCache(requestModelInfo, apiConfiguration.litellmUsePromptCache)
 				break
 			case providerIdentifiers.openrouter:
-				preservesPromptCache ||= OPEN_ROUTER_PROMPT_CACHING_MODELS.has(this.api.getModel().id)
+				preservesPromptCache = usesOpenRouterPromptCache(requestModelInfo, this.api.getModel().id)
 				break
 		}
 		const projectedHistory = preservesPromptCache

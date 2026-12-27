@@ -5,6 +5,9 @@ export function formatEnvironmentBlock(
 	kind: EnvironmentSnapshotKind | "environment_observations",
 	text: string,
 ): string {
+	// Older resume code removes every environment_details envelope. Keep
+	// one-time observations outside it so a downgrade cannot drop them.
+	if (kind === "environment_observations") return `<environment_observations>\n${text}\n</environment_observations>`
 	return `<environment_details>\n<${kind}>\n${text}\n</${kind}>\n</environment_details>`
 }
 

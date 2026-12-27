@@ -9149,6 +9149,12 @@ describe("Cline", () => {
 
 	describe("prompt caching and environment history", () => {
 		it.each([
+			{
+				configuration: { apiProvider: providerIdentifiers.openrouter },
+				id: "~anthropic/claude-3-5-sonnet",
+				caching: true,
+			},
+			{ configuration: { apiProvider: providerIdentifiers.openrouter }, id: "non-cacheable", caching: false },
 			{ configuration: { apiProvider: providerIdentifiers.bedrock, awsUsePromptCache: false }, caching: false },
 			{ configuration: { apiProvider: providerIdentifiers.bedrock }, caching: true },
 			{ configuration: { apiProvider: providerIdentifiers.bedrock }, systemOnly: true, caching: false },
@@ -9164,7 +9170,7 @@ describe("Cline", () => {
 			},
 		])(
 			"projects observations according to the effective cache mode ($configuration, enabled=$caching, systemOnly=$systemOnly, responsesApi=$responsesApi)",
-			async ({ configuration, caching, systemOnly, responsesApi }) => {
+			async ({ configuration, caching, systemOnly, responsesApi, id }) => {
 				const task = new Task({
 					provider: mockProvider,
 					apiConfiguration: mockApiConfig,
@@ -9174,11 +9180,14 @@ describe("Cline", () => {
 				task.apiConfiguration = { ...mockApiConfig, ...configuration }
 				const requestModelInfo: ModelInfo = {
 					contextWindow: 128_000,
-					supportsPromptCache: true,
+					supportsPromptCache: id === undefined,
 					cachableFields: systemOnly ? ["system"] : ["messages"],
 					requiresResponsesApi: responsesApi,
 				}
-				vi.spyOn(task.api, "getModel").mockReturnValue({ id: "cache-capable-model", info: requestModelInfo })
+				vi.spyOn(task.api, "getModel").mockReturnValue({
+					id: id ?? "cache-capable-model",
+					info: requestModelInfo,
+				})
 				vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("instructions")
 				const send = vi
 					.spyOn(task.api, "createMessage")
