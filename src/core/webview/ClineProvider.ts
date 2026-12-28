@@ -930,6 +930,9 @@ export class ClineProvider
 			this.log(
 				`[markDelegatedChildInterrupted] Failed for child ${childTaskId}: ${err instanceof Error ? err.message : String(err)}`,
 			)
+			void vscode.window.showErrorMessage(
+				"A child task stopped. Its saved status could not update. Reopen it to finish or cancel it.",
+			)
 		}
 	}
 

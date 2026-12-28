@@ -46,6 +46,8 @@ EXTENDS Naturals, Sequences, FiniteSets
    This forwards the trunk option; it adds no task transition or model variable. *)
 (* CR6533344449: registry cleanup is covered; persisted child interruption is a model gap.
    Reset must use the existing eviction adapter. The reducer model already covers interrupt(child). *)
+(* CR6533811396: cache publication is now checked separately by CustomModesCache.
+   Interruption-failure notification remains a source gap; reset tests hold that notification pending. *)
 CONSTANT Fault
 Jobs == {"a", "b", "reset"}
 Entities == Jobs \cup {"child"}

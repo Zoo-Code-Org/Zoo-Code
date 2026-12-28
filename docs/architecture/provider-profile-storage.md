@@ -146,7 +146,9 @@ The API adapter leaves that handoff to the common path. Direct profile selection
 Task publication and reset share the [task admission contract](./task-lifecycle-target-architecture.md#task-admission-contract-3112).
 All publication entries use shared-context admission before parent locks. Nested installations call private bodies.
 Reset clears task views sharing that context through the existing eviction path.
-An active delegated child becomes interrupted, and its parent keeps the delegation link. Cancellation restoration checks the exact Task instance after admission.
+Eviction records an active delegated child as interrupted and keeps the parent link.
+If that write fails, a notification tells the user to reopen the child and finish or cancel it.
+Reset still clears the other views. Another reset cannot retry interruption for a task already removed. Cancellation restoration checks the exact Task instance after admission.
 Named starts compare active-profile values after asynchronous state reads and before eviction.
 Indexing credentials are global and do not change named-start eligibility.
 
@@ -255,3 +257,10 @@ The real-file tests check the configured deadline and retry relationship. Other 
 Task-originated delegation and completion carry the approving Task object. The admitted transitions check the same live instance before their history reads or writes. Both tools save pending actions before admission. AttemptCompletionTool can also read history before admission. A history ID or durable action ID does not identify a runtime incarnation. Callers without an explicit origin bind the current Task when they submit the request. A same-ID origin mismatch rejects as a superseded ask, rather than returning false and clearing a replacement's action. No persisted generation or extra queue is added.
 
 This uses the distinction between an operation's runtime reference and its durable name. The same distinction is described in the [Akka actor reference documentation](https://doc.akka.io/libraries/akka-core/current/general/addressing.html?language=java): a replacement at the same address has a different reference. Zoo Code uses its existing Task objects for this check.
+
+### Custom-mode cache invalidation
+
+Each cache clear invalidates pending mode publication. A read checks that version before its global-state write and after acknowledgement.
+A read already in flight can return its earlier result to its original caller. It cannot refill an invalidated cache or start a stale global-state write.
+The local Memento value changes when update is called. The acknowledgement can finish later.
+This rule covers one manager in one extension host. [VS Code maintainer explanation](https://github.com/microsoft/vscode/issues/137132).

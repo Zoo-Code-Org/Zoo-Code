@@ -10177,7 +10177,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				},
 			)
 
-			it("resets all task views in its context and preserves another context", async () => {
+			it.each([false, true])("resets matching views (interruption failure: %s)", async (failure) => {
 				await setupIncumbent()
 				const { CloudService } = await import("@roo-code/cloud")
 				vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
@@ -10210,7 +10210,14 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						startTask: false,
 					})
 					await peer.taskHistoryStore.initialized
-					const history = { number: 1, ts: 1, task: "delegation", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+					const history = {
+						number: 1,
+						ts: 1,
+						task: "delegation",
+						tokensIn: 0,
+						tokensOut: 0,
+						totalCost: 0,
+					}
 					peer.taskHistoryStore["cache"].set("peer-parent", {
 						...history,
 						id: "peer-parent",
@@ -10240,17 +10247,29 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(
 						t("common:answers.yes") as never,
 					)
+					if (failure) {
+						vi.spyOn(peer, "updateTaskHistory").mockRejectedValueOnce(new Error("history write failed"))
+						vi.mocked(vscode.window.showErrorMessage).mockReturnValueOnce(new Promise<undefined>(() => {}))
+					}
 					await provider.resetState()
 					expect(provider.getCurrentTask()).toBeUndefined()
 					expect(peer.getCurrentTask()).toBeUndefined()
 					expect(peer.taskHistoryStore.get(peerTask.taskId)).toMatchObject({
-						status: "interrupted",
+						status: failure ? "active" : "interrupted",
 						parentTaskId: "peer-parent",
 					})
 					expect(peer.taskHistoryStore.get("peer-parent")).toMatchObject({
 						status: "delegated",
 						awaitingChildId: peerTask.taskId,
 					})
+					if (failure)
+						expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+							"A child task stopped. Its saved status could not update. Reopen it to finish or cancel it.",
+						)
+					else
+						expect(vscode.window.showErrorMessage).not.toHaveBeenCalledWith(
+							"A child task stopped. Its saved status could not update. Reopen it to finish or cancel it.",
+						)
 					expect(foreign.getCurrentTask()).toBe(foreignTask)
 					expect(peer.postStateToWebview).toHaveBeenCalled()
 					expect(foreign.postStateToWebview).not.toHaveBeenCalled()

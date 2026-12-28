@@ -57,6 +57,7 @@ export class CustomModesManager {
 	private writeQueue: Array<() => Promise<void>> = []
 	private cachedModes: ModeConfig[] | null = null
 	private cachedAt: number = 0
+	private cacheGeneration = 0
 
 	constructor(
 		private readonly context: vscode.ExtensionContext,
@@ -366,6 +367,8 @@ export class CustomModesManager {
 			return this.cachedModes
 		}
 
+		const generation = this.cacheGeneration
+
 		// Get modes from settings file.
 		const settingsPath = await this.getCustomModesFilePath()
 		const settingsModes = await this.loadModesFromFile(settingsPath)
@@ -398,10 +401,13 @@ export class CustomModesManager {
 				.map((mode) => ({ ...mode, source: "global" as const })),
 		]
 
+		if (generation !== this.cacheGeneration) return mergedModes
 		await this.context.globalState.update("customModes", mergedModes)
 
-		this.cachedModes = mergedModes
-		this.cachedAt = now
+		if (generation === this.cacheGeneration) {
+			this.cachedModes = mergedModes
+			this.cachedAt = now
+		}
 
 		return mergedModes
 	}
@@ -1026,6 +1032,7 @@ export class CustomModesManager {
 	}
 
 	public clearCache(): void {
+		this.cacheGeneration++
 		this.cachedModes = null
 		this.cachedAt = 0
 	}
