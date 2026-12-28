@@ -574,7 +574,6 @@ export async function executeCommandInTerminal(
 	// Track when onCompleted callback finishes to avoid race condition.
 	// The callback is async but Terminal/ExecaTerminal don't await it, so we track completion
 	// explicitly to ensure persistedResult is set before we use it.
-	let completionStarted = false
 	let resolveOnCompleted: (() => void) | undefined
 	const onCompletedPromise = new Promise<void>((resolve) => {
 		resolveOnCompleted = resolve
@@ -602,7 +601,6 @@ export async function executeCommandInTerminal(
 			schedulePartialCommandOutputUpdate()
 		},
 		onCompleted: async (output: string | undefined) => {
-			completionStarted = true
 			clearTimeout(pendingCommandOutputEmitTimer)
 			pendingCommandOutputEmitTimer = undefined
 
@@ -625,13 +623,14 @@ export async function executeCommandInTerminal(
 					// Both terminals detach line listeners at the background transition. Append
 					// a missing suffix if the terminal's final snapshot agrees with the captured tail.
 					const hasSuffix = output !== undefined && output.length > interceptedChars
-					// If an escape sequence straddles chunks the final snapshot may no longer
-					// align. Suppress the artifact but still finish the visible output row.
-					const mismatch =
-						output !== undefined &&
-						(output.length < interceptedChars ||
-							!output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length))
-					if (hasSuffix && !mismatch) interceptor.write(output.slice(interceptedChars))
+					const agrees =
+						output === undefined ||
+						(output.length >= interceptedChars &&
+							output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length))
+					// Only a detached listener needs the final snapshot to reconstruct its capture.
+					// Foreground terminals can normalize escape sequences differently on completion.
+					const mismatch = runInBackground && !agrees
+					if (hasSuffix && agrees) interceptor.write(output.slice(interceptedChars))
 					persistedResult = await interceptor.finalize(mismatch, ownsCapture)
 					if (mismatch) persistedResult.artifactPath = null
 					if (persistedResult.artifactPath && !(await ownsCapture())) {
@@ -789,15 +788,10 @@ export async function executeCommandInTerminal(
 	// grouping command_output messages despite any gaps anyways).
 	await delay(50)
 
-	// Wait for onCompleted callback to finish. onCompleted is async and sets
-	// `completed` and `persistedResult`; we must not read them until it resolves.
-	// A live background command must not block the model. If it completed during
-	// the delay, wait for the same artifact registration as a foreground command.
-	if (!runInBackground || completionStarted || exitDetails) {
-		await onCompletedPromise
-	}
+	// The agent deadline also releases a command whose storage is still pending.
+	if (!runInBackground) await onCompletedPromise
 
-	if (completed || exitDetails) {
+	if (completed || (!runInBackground && exitDetails)) {
 		const currentWorkingDir = terminal.getCurrentWorkingDirectory().toPosix()
 
 		// Use persisted output format when output was truncated and spilled to disk
@@ -823,9 +817,13 @@ export async function executeCommandInTerminal(
 		return [
 			false,
 			[
-				`Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
+				exitDetails
+					? formatExitStatus(exitDetails) + " Output is being saved."
+					: `Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
 				preview.length > 0 ? `Here's the output so far:\n${preview}\n` : "\n",
-				"You will be updated on the terminal status and new output in the future.",
+				exitDetails
+					? "Use read_command_output to list saved output once available."
+					: "You will be updated on the terminal status and new output in the future.",
 			].join("\n"),
 		]
 	}

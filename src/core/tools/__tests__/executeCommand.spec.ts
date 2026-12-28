@@ -620,7 +620,7 @@ describe("executeCommand", () => {
 				expect(registerCommandOutput).not.toHaveBeenCalled()
 			},
 		)
-		it("waits when a background process finishes during the terminal delay", async () => {
+		it("releases the caller while background registration is stalled", async () => {
 			vitest.useFakeTimers()
 			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
 			const pending = Object.assign(new Promise<void>(() => {}), { continue: vitest.fn(), abort: vitest.fn() })
@@ -639,6 +639,7 @@ describe("executeCommand", () => {
 			)
 			mockTerminal.runCommand.mockImplementation((_cmd: string, events: RooTerminalCallbacks) => {
 				finish = events.onCompleted
+				events.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
 				return pending
 			})
 			let settled = false
@@ -657,27 +658,35 @@ describe("executeCommand", () => {
 			const finished = finish("preview", mockProcess)
 			await vitest.advanceTimersByTimeAsync(100)
 			expect(registerCommandOutput).toHaveBeenCalledOnce()
-			expect(settled).toBe(false)
+			expect(settled).toBe(true)
+			expect((await execution)[1]).toContain("Output is being saved")
+			expect((await execution)[1]).not.toContain("Artifact ID:")
 			publish("output-9")
 			await finished
-			expect((await execution)[1]).toContain("Artifact ID: output-9")
+			expect(registerCommandOutput).toHaveBeenCalledOnce()
 		})
 		it.each(["different ending", "capt", "replaced", ""])("rejects divergent snapshot %s", async (snapshot) => {
+			vitest.useFakeTimers()
+			let finish!: RooTerminalCallbacks["onCompleted"]
+			const pending = Object.assign(new Promise<void>(() => {}), { continue: vitest.fn(), abort: vitest.fn() })
 			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((text) => text)
 			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
 			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize")
 			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
 				void callbacks.onLine("captured", mockProcess)
-				void callbacks.onCompleted(snapshot, mockProcess)
-				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
-				return mockProcess
+				finish = callbacks.onCompleted
+				return pending
 			})
-			const [, answer] = await executeCommandInTerminal(mockTask, {
+			const execution = executeCommandInTerminal(mockTask, {
 				executionId: "789",
 				toolCallId: "mismatch",
+				agentTimeout: 1000,
 				command: "echo test",
 				terminalShellIntegrationDisabled: false,
 			})
+			await vitest.advanceTimersByTimeAsync(1100)
+			const [, answer] = await execution
+			await finish(snapshot, mockProcess)
 			expect(finalize).toHaveBeenCalledWith(true, expect.any(Function))
 			await vitest.waitFor(() =>
 				expect(mockTask.say).toHaveBeenCalledWith(
@@ -692,6 +701,30 @@ describe("executeCommand", () => {
 			)
 			expect(registerCommandOutput).not.toHaveBeenCalled()
 			expect(answer).not.toContain("Artifact ID:")
+		})
+		it("preserves a foreground spill when terminal normalization changes the snapshot", async () => {
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
+				preview: "visible",
+				totalBytes: 20000,
+				truncated: true,
+				artifactPath: "/storage/cmd-123.45.ready",
+			})
+			vitest.mocked(registerCommandOutput).mockResolvedValueOnce("output-5")
+			mockTerminal.runCommand.mockImplementation((_cmd: string, events: RooTerminalCallbacks) => {
+				void events.onLine("captured", mockProcess)
+				void events.onCompleted("changed", mockProcess)
+				events.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				return mockProcess
+			})
+			const [, answer] = await executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "normal",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			})
+			expect(finalize).toHaveBeenCalledWith(false, expect.any(Function))
+			expect(answer).toContain("Artifact ID: output-5")
 		})
 		it("allows an output folder creation to change Linux ctime while preserving the owner", async () => {
 			const original = process.platform

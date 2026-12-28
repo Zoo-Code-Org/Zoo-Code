@@ -60,6 +60,19 @@ describe("task command output references", () => {
 		expect(await listCommandOutputs(directory)).toEqual([id])
 		expect(await fs.readFile(path.join(directory, artifactFileName(id)!), "utf8")).toBe("preserved")
 	})
+	it("lists only the fallback when a Windows lock prevented unlinking its staging name", async () => {
+		const base = "cmd-321.23"
+		await fs.writeFile(path.join(directory, base + ".ready"), "complete")
+		await fs.link(path.join(directory, base + ".ready"), path.join(directory, base + ".fallback"))
+		const probe = vi.spyOn(process, "kill").mockImplementation(() => {
+			throw Object.assign(new Error("gone"), { code: "ESRCH" })
+		})
+		try {
+			expect(await listCommandOutputs(directory)).toEqual([base + ".fallback"])
+		} finally {
+			probe.mockRestore()
+		}
+	})
 	it("keeps complete captures available if registration was interrupted before the host restarted", async () => {
 		const completed = "cmd-123." + (process.pid + 1) + ".ready"
 		await fs.writeFile(path.join(directory, completed), "retained")

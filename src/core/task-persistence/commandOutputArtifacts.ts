@@ -111,6 +111,7 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 	try {
 		const files = await fs.readdir(outputDir)
 		await sweepAbandonedCaptures(outputDir, files)
+		const names = new Set(files)
 		const artifacts = await Promise.all(
 			files
 				.filter((file) => {
@@ -118,7 +119,7 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 					// recovery names once their owner can no longer publish a numbered ID.
 					const owner = completeName.exec(file)
 					return owner
-						? ownerExited(Number(owner[1]))
+						? !names.has(file.replace(/\.ready$/, ".fallback")) && ownerExited(Number(owner[1]))
 						: shortName.test(file) || legacyName.test(file) || fallbackName.test(file)
 				})
 				.map(async (file) => {
