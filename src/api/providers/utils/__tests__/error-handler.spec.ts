@@ -1,4 +1,4 @@
-import { APIUserAbortError } from "openai"
+import { APIConnectionTimeoutError, APIUserAbortError } from "openai"
 
 import {
 	getNumericHttpStatus,
@@ -484,6 +484,56 @@ describe("handleOpenAIRequestError (abort awareness)", () => {
 		expect((result as Error & { cause?: unknown }).cause).toBe(original)
 	})
 
+	it("keeps a timeout-triggered SDK abort classified as a timeout when the caller signal is not aborted", () => {
+		// Passing a live caller signal pins !abortSignal?.aborted instead of !abortSignal:
+		// a truthiness check on the signal object would misclassify this timeout as an abort.
+		const caller = new AbortController()
+		const original = new APIUserAbortError()
+		const requestSignal = AbortSignal.abort(new DOMException("The operation was aborted", "TimeoutError"))
+
+		const result = handleOpenAIRequestError(original, "OpenAI", caller.signal, requestSignal)
+
+		expect(result.name).toBe("TimeoutError")
+		expect(result.message).toBe("The OpenAI completion request timed out")
+		expect((result as Error & { cause?: unknown }).cause).toBe(original)
+	})
+
+	it("keeps a timeout-triggered native AbortError classified as a timeout when the caller did not abort", () => {
+		const original = Object.assign(new Error("The operation was aborted"), { name: "AbortError" })
+		const requestSignal = AbortSignal.abort(new DOMException("The operation was aborted", "TimeoutError"))
+
+		const result = handleOpenAIRequestError(original, "OpenAI", undefined, requestSignal)
+
+		expect(result.name).toBe("TimeoutError")
+		expect(result.message).toBe("The OpenAI completion request timed out")
+		expect((result as Error & { cause?: unknown }).cause).toBe(original)
+	})
+
+	it.each([
+		["without a caller signal", () => undefined],
+		["with a live caller signal", () => new AbortController().signal],
+	])("classifies APIConnectionTimeoutError as a timeout %s", (_label, makeCallerSignal) => {
+		const original = new APIConnectionTimeoutError()
+
+		const result = handleOpenAIRequestError(original, "OpenAI", makeCallerSignal())
+
+		expect(result.name).toBe("TimeoutError")
+		expect(result.message).toBe("The OpenAI completion request timed out")
+		expect((result as Error & { cause?: unknown }).cause).toBe(original)
+	})
+
+	it("keeps a caller cancellation classified as an abort for APIConnectionTimeoutError when the caller aborted", () => {
+		const controller = new AbortController()
+		controller.abort()
+		const original = new APIConnectionTimeoutError()
+
+		const result = handleOpenAIRequestError(original, "OpenAI", controller.signal)
+
+		expect(result.name).toBe("AbortError")
+		expect(result.message).toBe("The OpenAI request was aborted")
+		expect((result as Error & { cause?: unknown }).cause).toBe(original)
+	})
+
 	it("keeps the abort contract when the request signal has not aborted", () => {
 		// The guard must not assume a reason exists: an SDK abort can arrive while the
 		// merged request signal is still live, and reading .name on an undefined reason
@@ -509,23 +559,21 @@ describe("handleOpenAIRequestError (abort awareness)", () => {
 		expect(result.message).toBe("The OpenAI request was aborted")
 	})
 	it("keeps the abort contract for a caller that stops after a real merged signal timed out", () => {
-		// The row above approximates this interleaving with a signal it builds by hand. This one merges the
-		// way the providers merge: mergeAbortSignals is AbortSignal.any([caller, timeout]) (abort-signal.ts:67),
-		// reached from mergeAbortSignalAndTimeout (abort-signal.ts:52) and from
-		// config-builder/request-config-builder.ts:94 - the composition that produces the requestSignal handed
-		// to the guard at base-openai-compatible-provider.ts:344 and openai.ts:617. The timeout signal is
-		// already aborted when the merge is built, so "the deadline fired first" is a property of the fixture
-		// and not a race; the caller then stops its own controller, and the aggregate keeps the TimeoutError
-		// reason. Only the !abortSignal?.aborted term at error-handler.ts:186 can route this call to the abort
-		// contract, so this row is what pins "the caller's stop wins" for a genuine merged signal.
+		// The row above approximates this interleaving with a signal it builds by hand. This one merges with
+		// mergeAbortSignals (which calls AbortSignal.any), matching the composition used by
+		// mergeAbortSignalAndTimeout and RequestConfigBuilder.addMergedSignal. The timeout signal is already
+		// aborted when the merge is built, so "the deadline fired first" is a property of the fixture and
+		// not a race; the caller then stops its own controller, and the aggregate keeps the TimeoutError
+		// reason. Only the !abortSignal?.aborted guard in handleOpenAIRequestError can route this call to the
+		// abort contract, so this row pins "the caller's stop wins" for a genuine merged signal.
 		const caller = new AbortController()
 		const timedOut = AbortSignal.abort(new DOMException("The operation was aborted", "TimeoutError"))
 		const requestSignal = mergeAbortSignals(caller.signal, timedOut)
 		caller.abort()
 
 		// These three assertions are the premise the classification rests on. A merged signal that stopped
-		// carrying a TimeoutError reason would make isTimeoutAbort false, and the fall-through at
-		// error-handler.ts:196-201 would then answer AbortError for the wrong reason - this row would stay
+		// carrying a TimeoutError reason would make isTimeoutAbort false, and the abort branch in
+		// handleOpenAIRequestError would then answer AbortError for the wrong reason - this row would stay
 		// green while the guard meant nothing.
 		expect(requestSignal.aborted, "the merge is already aborted by the timeout").toBe(true)
 		expect((requestSignal.reason as { name?: string } | undefined)?.name).toBe("TimeoutError")
