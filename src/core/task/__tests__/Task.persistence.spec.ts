@@ -1687,9 +1687,14 @@ describe("Task persistence", () => {
 			expect(task.clineMessages).toEqual([older])
 		})
 		it("keeps a late metadata read from publishing a superseded snapshot", async () => {
-			const updateTaskHistory = vi.fn().mockResolvedValue([])
-			const provider = { ...mockProvider, updateTaskHistory }
-			const task = new Task({ provider, apiConfiguration: mockApiConfig, task: "test task", startTask: false })
+			const updateTaskHistory = vi.mocked(mockProvider.updateTaskHistory)
+			updateTaskHistory.mockClear()
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
 			let resume!: () => void
 			let entered!: () => void
 			const started = new Promise<void>((r) => {
