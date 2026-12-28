@@ -100,6 +100,23 @@ describe("moonshot registry", () => {
 		})
 	})
 
+	describe("kimi-k2 retirement notes", () => {
+		it.each([
+			["kimi-k2-0711-preview", moonshotModels["kimi-k2-0711-preview"]],
+			["kimi-k2-0905-preview", moonshotModels["kimi-k2-0905-preview"]],
+			["kimi-k2-turbo-preview", moonshotModels["kimi-k2-turbo-preview"]],
+			["kimi-k2-thinking", moonshotModels["kimi-k2-thinking"]],
+			["kimi-k2.5", moonshotModels["kimi-k2.5"]],
+			["kimi-k2.6", moonshotModels["kimi-k2.6"]],
+			["kimi-k2.7-code", moonshotModels["kimi-k2.7-code"]],
+			["kimi-k2.7-code-highspeed", moonshotModels["kimi-k2.7-code-highspeed"]],
+		])("documents the K2 series retirement for %s", (_id, info) => {
+			expect(info?.description).toContain("retire all Kimi K2 series models")
+			expect(info?.description).toContain("end of December 2026")
+			expect(info?.description).toContain("Use kimi-k3.1-pro for new configurations")
+		})
+	})
+
 	describe("defaults", () => {
 		it("the default model id is a curated registry entry", () => {
 			expect(moonshotDefaultModelId).toBe("kimi-k3.1-pro")
