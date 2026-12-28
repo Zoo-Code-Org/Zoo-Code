@@ -29,6 +29,7 @@ import {
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
+import * as api from "../../../api"
 import { RequestyHandler } from "../../../api/providers/requesty"
 import { MODEL_FETCH_TIMEOUT_MS, Task } from "../Task"
 import { SYSTEM_PROMPT } from "../../prompts/system"
@@ -2012,6 +2013,32 @@ describe("Cline", () => {
 	})
 
 	describe("updateApiConfiguration", () => {
+		it.each([false, true])(
+			"keeps settings without rebuilding after disposal starts (settled: %s)",
+			async (settled) => {
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test task",
+					startTask: false,
+				})
+				const previous = task.api
+				const builder = vi.spyOn(api, "buildApiHandler")
+				const disposal = task.dispose()
+				try {
+					if (settled) await disposal
+					const settings = { ...mockApiConfig, apiKey: "late-key" }
+					task.updateApiConfiguration(settings)
+					expect(task.apiConfiguration).toEqual(settings)
+					expect(task.api).toBe(previous)
+					expect(builder).not.toHaveBeenCalled()
+				} finally {
+					await disposal
+					builder.mockRestore()
+				}
+			},
+		)
+
 		it("replaces the previous handler with an inert handler for an invalid Requesty destination", async () => {
 			const task = new Task({
 				provider: mockProvider,

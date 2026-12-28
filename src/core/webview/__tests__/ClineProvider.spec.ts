@@ -9880,11 +9880,6 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				}
 				vi.mocked(Task).mockImplementationOnce(createRealTask)
 				const { task } = await setupIncumbent()
-				const { buildApiHandler } = await import("../../../api")
-				const builder = vi.mocked(buildApiHandler)
-				const previousBuilder = builder.getMockImplementation()
-				const handlerTemplate = task.api
-				builder.mockImplementation(() => ({ ...handlerTemplate }))
 				const disposeApi = vi.fn()
 				const request = new AbortController()
 				const abort = vi.spyOn(task, "abortTask")
@@ -9918,11 +9913,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				let settled = false
 				try {
 					await started
-					const liveApi = task.api
-					RealTask.prototype.updateApiConfiguration.call(task, task.apiConfiguration)
-					expect(task.api).not.toBe(liveApi)
-					const stoppedApi = task.api
-					Object.assign(stoppedApi, { dispose: disposeApi })
+					task.api = Object.assign({ ...task.api }, { dispose: disposeApi })
 					task["currentRequestAbortController"] = request
 					expect(request.signal.aborted).toBe(false)
 					closing = provider.dispose().finally(() => {
@@ -9932,14 +9923,6 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					expect(task.abort).toBe(true)
 					expect(request.signal.aborted).toBe(true)
 					expect(abort).toHaveBeenCalledWith(true)
-					expect(disposeApi).toHaveBeenCalledOnce()
-					const lateSettings: ProviderSettings = {
-						apiProvider: providerIdentifiers.openai,
-						openAiApiKey: "late-key",
-					}
-					RealTask.prototype.updateApiConfiguration.call(task, lateSettings)
-					expect(task.apiConfiguration).toEqual(lateSettings)
-					expect(task.api).toBe(stoppedApi)
 					expect(disposeApi).toHaveBeenCalledOnce()
 					expect(provider.getCurrentTask()).toBe(task)
 					expect(cleanup).not.toHaveBeenCalled()
@@ -9957,8 +9940,6 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					await provider.dispose()
 					await peer.dispose()
 					cloudAvailable.mockRestore()
-					if (previousBuilder) builder.mockImplementation(previousBuilder)
-					else builder.mockReset()
 				}
 			})
 

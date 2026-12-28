@@ -70,6 +70,8 @@ EXTENDS Naturals, Sequences, FiniteSets
    New scenarios cover admission decisions and disposal settlement. Successful storage is assumed. *)
 (* Cost: two small scenarios and reset abort intent, still no new variables and fewer than 300 lines.
    Model and source faults detect rejection that consumes work, skipped cleanup, late abort and rejected valid returns. *)
+(* CR6536937214: disposed view admission rejects before child-authority checks.
+   Covered: saved completion retention. Gap: error classes are not modeled; source docs state each path. *)
 CONSTANT Fault
 Jobs == {"a", "b", "reset"}
 Entities == Jobs \cup {"child"}

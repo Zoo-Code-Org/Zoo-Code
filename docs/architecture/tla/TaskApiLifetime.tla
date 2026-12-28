@@ -5,6 +5,8 @@
    Faults remove the closed-owner guard, reject a live build, or discard closed-task settings. *)
 (* Result: base4 passes; all3 faults fail. A real Task regression detects rebuilding after disposal.
    Cost: one small input model plus four configs, bounded to90 seconds. Ratchet: added3, covered0, gap0. *)
+(* CR6536937214: covered by the existing closed-handler and settings invariants.
+   The real Task regression now lives in Task.spec.ts and checks pending and settled disposal. *)
 CONSTANT Fault
 VARIABLES closed, phase, created, settings
 vars == <<closed, phase, created, settings>>

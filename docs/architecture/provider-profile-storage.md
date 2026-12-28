@@ -154,6 +154,8 @@ After the empty record is acknowledged, reset requests abort in every matching c
 Eviction records an active delegated child as interrupted and keeps the parent link.
 If that write fails, a notification tells the user to reopen the child and finish or cancel it.
 Reset still clears the other views. Another reset cannot retry interruption for a task already removed. Cancellation restoration checks the exact Task instance after admission.
+
+After view admission, a stale or stopped child return throws `AskIgnoredError`. A disposed provider rejects admission earlier with its existing generic error. Both paths keep the saved completion. If the parent still awaits the child, that action remains available for replay after the child is reopened. File-error handling is unchanged.
 Named starts compare active-profile values after asynchronous state reads and before eviction.
 Indexing credentials are global and do not change named-start eligibility.
 
@@ -270,5 +272,3 @@ Watcher publications and caller writes after a returned snapshot are outside thi
 A read already in flight can return its earlier result to its original caller. It cannot refill an invalidated cache or start a stale global-state write.
 The local Memento value changes when update is called. The acknowledgement can finish later.
 This rule covers one manager in one extension host. [VS Code maintainer explanation](https://github.com/microsoft/vscode/issues/137132).
-
-A rejected return from a stale or stopped task throws `AskIgnoredError`. It does not clear the saved completion. If the parent still awaits the child, that action remains available for replay after the child is reopened. This change governs view authority; it does not change existing file-error handling.

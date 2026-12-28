@@ -572,7 +572,7 @@ Disposal starts the current task abort before it waits for shared admission. The
 Late profile updates retain their settings snapshot but cannot create an API handler after task disposal starts.
 Final provider teardown also drains the captured task after admission, even if queued reset removed it from the registry. Delegation checks the current parent instance before removal.
 The common preparation entry rejects aborted or abandoned tasks before it starts provider I/O.
-Parent return rejects stale or stopped view authority with `AskIgnoredError`. Both completion callers keep the saved action for replay. A live, current child can still return normally.
+After view admission, parent return rejects stale or stopped child authority with `AskIgnoredError`. Disposed providers reject admission with the existing generic error. Both rejection paths keep the saved action for replay. A live, current child can still return normally.
 After an acknowledged reset, all matching current tasks receive abort requests before any eviction wait. Eviction and interruption writes retain their serial order.
 Existing lifecycle reducers retain the persisted transition checks. Failed-history fallback stays unchanged.
 
