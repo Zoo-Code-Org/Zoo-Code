@@ -698,6 +698,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-1",
 				rootTaskId: "root-1",
 			}),
+			undefined,
 		)
 	})
 
@@ -778,6 +779,7 @@ describe("ClineProvider flicker-free cancel", () => {
 					parentTask: expect.objectContaining({ taskId: "parent-1" }),
 					rootTask: expect.objectContaining({ taskId: "root-1" }),
 				}),
+				undefined,
 			)
 			expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(false)
 		},
@@ -856,6 +858,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-race",
 				rootTaskId: "root-race",
 			}),
+			undefined,
 		)
 		expect(updateTaskHistorySpy).not.toHaveBeenCalled()
 	})
@@ -930,6 +933,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTask: undefined,
 				rootTask: undefined,
 			}),
+			undefined,
 		)
 		expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(true)
 	})
@@ -1063,6 +1067,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-1",
 				rootTaskId: "root-1",
 			}),
+			undefined,
 		)
 	})
 

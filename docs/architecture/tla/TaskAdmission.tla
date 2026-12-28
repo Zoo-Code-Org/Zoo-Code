@@ -40,6 +40,10 @@ EXTENDS Naturals, Sequences, FiniteSets
    ResetClearsSharedViews covers abstract cleanup scope. Cache payloads and in-flight reads remain a source gap. *)
 (* Source replay: loaded peer cache survives reset on2b3f33d435. Peer mappings recapture and foreign state stays intact.
    Ratchet for this finding: covered1 (scope), gap1 (cache binding). No state variable is added. *)
+(* Trunk integration keeps task-identity admission and skips repeated LM Studio preparation after cancellation.
+   Preparation calls are a model gap. Existing public cancellation tests cover history and no-history paths. *)
+(* Source fault: dropping skipPreparation makes the history case load twice. Both restored cases pass.
+   This forwards the trunk option; it adds no task transition or model variable. *)
 CONSTANT Fault
 Jobs == {"a", "b", "reset"}
 Entities == Jobs \cup {"child"}
