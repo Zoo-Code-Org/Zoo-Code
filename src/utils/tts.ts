@@ -62,7 +62,9 @@ const processQueue = async (): Promise<void> => {
 			sayInstance = say
 			options.onStart?.()
 
-			say.speak(nextUtterance, undefined, speed, (err) => {
+			// say's Linux backend inserts this text into a Festival Scheme string literal.
+			const speechText = process.platform === "linux" ? nextUtterance.replace(/["\\]/g, "\\$&") : nextUtterance
+			say.speak(speechText, undefined, speed, (err) => {
 				options.onStop?.()
 
 				if (err) {

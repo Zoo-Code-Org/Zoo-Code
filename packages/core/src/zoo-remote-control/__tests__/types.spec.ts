@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest"
+
+import { MAX_REMOTE_COMMAND_BATCH } from "../bridgeHelpers.js"
+import {
+	REMOTE_COMMAND_TEXT_MAX_CHARS,
+	zooRemoteCommandAckSchema,
+	zooRemoteCommandSchema,
+	zooRemoteEventSchema,
+	zooRemotePresenceSchema,
+	zooRemoteSnapshotSchema,
+} from "../types.js"
+import { MAX_RESPONSE_BYTES } from "../ZooRemoteControlClient.js"
+
+const accepts = (schema: { safeParse: (value: unknown) => { success: boolean } }, value: unknown) =>
+	schema.safeParse(value).success
+
+describe("remote control wire schemas", () => {
+	it("accepts only command ids that are safe in a URL path", () => {
+		const command = (commandId: string) => ({ commandId, type: "message", payload: { text: "hi" } })
+		for (const id of ["c1", "0f8fad5b-d9cb-469f-a165-70867728950e", "a_b-C", "x".repeat(200)]) {
+			expect(accepts(zooRemoteCommandSchema, command(id))).toBe(true)
+			expect(accepts(zooRemoteCommandAckSchema, { commandId: id, status: "acked" })).toBe(true)
+		}
+		for (const id of ["", ".", "..", "a/b", "a?b", "a b", "x".repeat(201)]) {
+			expect(accepts(zooRemoteCommandSchema, command(id))).toBe(false)
+			expect(accepts(zooRemoteCommandAckSchema, { commandId: id, status: "acked" })).toBe(false)
+		}
+	})
+
+	it("limits command payloads", () => {
+		const command = (payload: Record<string, unknown>) => ({ commandId: "c1", type: "message", payload })
+		expect(accepts(zooRemoteCommandSchema, command({ text: "t".repeat(REMOTE_COMMAND_TEXT_MAX_CHARS) }))).toBe(true)
+		expect(accepts(zooRemoteCommandSchema, command({ text: "t".repeat(REMOTE_COMMAND_TEXT_MAX_CHARS + 1) }))).toBe(
+			false,
+		)
+		expect(accepts(zooRemoteCommandSchema, command({ mode: "m".repeat(64) }))).toBe(true)
+		expect(accepts(zooRemoteCommandSchema, command({ mode: "m".repeat(65) }))).toBe(false)
+		expect(accepts(zooRemoteCommandSchema, command({ terminalOperation: "abort" }))).toBe(true)
+		expect(accepts(zooRemoteCommandSchema, command({ terminalOperation: "kill" }))).toBe(false)
+		expect(accepts(zooRemoteCommandSchema, { commandId: "c1", type: "teleport" })).toBe(false)
+	})
+
+	it("refuses a command with an attachment, so a task never starts without part of what was asked", () => {
+		const start = (payload: Record<string, unknown>) => ({ commandId: "c1", type: "start_task", payload })
+		expect(accepts(zooRemoteCommandSchema, start({ text: "go" }))).toBe(true)
+		expect(
+			accepts(zooRemoteCommandSchema, start({ text: "go", images: ["data:image/png;base64,iVBORw0KGgo="] })),
+		).toBe(false)
+	})
+
+	it("keeps twice the largest poll of valid commands under the client's response limit", () => {
+		// Text can escape to six bytes a code unit (\u0000). 2,000 bytes covers ids and keys.
+		const largestCommandBytes = 6 * REMOTE_COMMAND_TEXT_MAX_CHARS + 2_000
+		expect(2 * MAX_REMOTE_COMMAND_BATCH * largestCommandBytes).toBeLessThan(MAX_RESPONSE_BYTES)
+	})
+
+	it("validates events", () => {
+		const event = { type: "task_idle", taskId: "t1", timestamp: 1, seq: 0 }
+		expect(accepts(zooRemoteEventSchema, event)).toBe(true)
+		expect(accepts(zooRemoteEventSchema, { ...event, seq: -1 })).toBe(false)
+		expect(accepts(zooRemoteEventSchema, { ...event, seq: 1.5 })).toBe(false)
+		expect(accepts(zooRemoteEventSchema, { ...event, taskId: "" })).toBe(false)
+		const { timestamp: _timestamp, ...withoutTimestamp } = event
+		expect(accepts(zooRemoteEventSchema, withoutTimestamp)).toBe(false)
+	})
+
+	it("validates presence, acks and snapshots", () => {
+		const presence = { instanceId: "i1", apiProvider: "zoo", online: true }
+		expect(accepts(zooRemotePresenceSchema, presence)).toBe(true)
+		expect(accepts(zooRemotePresenceSchema, { apiProvider: "zoo", online: true })).toBe(false)
+		expect(accepts(zooRemotePresenceSchema, { instanceId: "i1", apiProvider: "zoo" })).toBe(false)
+
+		expect(accepts(zooRemoteCommandAckSchema, { commandId: "c1", status: "failed", errorCode: "x" })).toBe(true)
+		expect(accepts(zooRemoteCommandAckSchema, { commandId: "c1", status: "done" })).toBe(false)
+
+		const message = { ts: 1, type: "say", say: "text", text: "hi" }
+		const snapshot = (count: number) => ({
+			instanceId: "i1",
+			taskId: "t1",
+			messages: Array.from({ length: count }, () => message),
+		})
+		expect(accepts(zooRemoteSnapshotSchema, snapshot(500))).toBe(true)
+		expect(accepts(zooRemoteSnapshotSchema, snapshot(501))).toBe(false)
+	})
+})

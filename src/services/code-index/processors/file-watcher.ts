@@ -18,6 +18,7 @@ import {
 } from "../interfaces"
 import { codeParser } from "./parser"
 import { FilePreparation } from "./file-preparation"
+import { readIndexableFile } from "./read-indexable-file"
 import { CacheManager } from "../cache-manager"
 import { TelemetryService } from "@roo-code/telemetry"
 import { TelemetryEventName } from "@roo-code/types"
@@ -97,7 +98,7 @@ export class FileWatcher implements IFileWatcher {
 			workspacePath: this.workspacePath,
 			ignoreController: this.ignoreController,
 			ignoreInstance: this.ignoreInstance,
-			fileSystem: vscode.workspace.fs,
+			readFile: readIndexableFile,
 			cacheManager: this.cacheManager,
 			parser: codeParser,
 			embedder: this.embedder,

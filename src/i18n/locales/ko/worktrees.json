@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "초안을 열었습니다. 패턴을 확인한 후 다른 이름으로 저장을 사용하여 {{path}}을(를) 저장하세요.",
+	"includeDraftFailed": "워크트리 포함 설정 초안을 열 수 없습니다: {{error}}"
 }

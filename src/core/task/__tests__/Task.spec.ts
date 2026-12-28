@@ -29,6 +29,7 @@ import {
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
+import { RequestyHandler } from "../../../api/providers/requesty"
 import { MODEL_FETCH_TIMEOUT_MS, Task } from "../Task"
 import { SYSTEM_PROMPT } from "../../prompts/system"
 import { createRateLimitClock } from "../RateLimitClock"
@@ -691,6 +692,53 @@ describe("Cline", () => {
 			expect(attemptApiRequestSpy).toHaveBeenCalledOnce()
 			expect(backoffSpy).not.toHaveBeenCalled()
 			expect(askSpy).toHaveBeenCalledWith("api_req_failed", expect.stringContaining("Output token limit reached"))
+		})
+
+		it.each([false, true])(
+			"asks before retrying a mid-stream subscription error (auto-approval: %s)",
+			async (autoApprovalEnabled) => {
+				const task = await createAutoApprovedTask()
+				vi.mocked(mockProvider.getState).mockResolvedValue(
+					providerStateWith({ autoApprovalEnabled, requestDelaySeconds: 0 }),
+				)
+				const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+				const backoff = vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce")
+				const attempt = vi.spyOn(task, "attemptApiRequest").mockImplementation(async function* () {
+					yield { type: "text", text: "partial answer" }
+					throw Object.assign(new Error("Pass paused"), { code: "zoo_pass_paused" })
+				})
+
+				await task.recursivelyMakeClineRequests([{ type: "text", text: "request" }])
+
+				expect(attempt).toHaveBeenCalledOnce()
+				expect(backoff).not.toHaveBeenCalled()
+				expect(ask).toHaveBeenCalledWith("api_req_failed", "Pass paused")
+			},
+		)
+
+		it("keeps one saved user turn after a confirmed mid-stream subscription retry", async () => {
+			const task = await createAutoApprovedTask()
+			vi.spyOn(task, "ask").mockResolvedValueOnce({ response: "yesButtonClicked" })
+			const attempt = vi
+				.spyOn(task, "attemptApiRequest")
+				.mockImplementationOnce(async function* () {
+					yield { type: "text", text: "partial answer" }
+					throw Object.assign(new Error("Pass paused"), { code: "zoo_pass_paused" })
+				})
+				.mockImplementation(() => {
+					throw new Error("stop after checking replay")
+				})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "original user request" }])
+
+			expect(attempt.mock.calls.slice(0, 2).map(([retry]) => retry)).toEqual([0, 0])
+			expect(
+				task.apiConversationHistory.filter(
+					(message) =>
+						message.role === "user" && JSON.stringify(message.content).includes("original user request"),
+				),
+			).toHaveLength(1)
+			expect(task.messageCounts.user).toBe(1)
 		})
 
 		it("retries from a fresh attempt count when the user confirms", async () => {
@@ -1964,6 +2012,47 @@ describe("Cline", () => {
 	})
 
 	describe("updateApiConfiguration", () => {
+		it("replaces the previous handler with an inert handler for an invalid Requesty destination", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const previous = task.api
+			const previousRequests = vi.spyOn(previous, "createMessage")
+			const invalid = {
+				apiProvider: providerIdentifiers.requesty,
+				requestyBaseUrl: "https://",
+				requestyApiKey: "custom-key",
+			}
+			task.updateApiConfiguration(invalid)
+			expect(task.api).toBeInstanceOf(RequestyHandler)
+			expect(task.api).not.toBe(previous)
+			expect(task.apiConfiguration).toEqual(invalid)
+			await expect(task.api.createMessage("system", []).next()).rejects.toThrow("Invalid Requesty base URL")
+			expect(previousRequests).not.toHaveBeenCalled()
+			await task.dispose()
+		})
+
+		it("keeps a new task available when its Requesty URL is invalid", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: {
+					apiProvider: providerIdentifiers.requesty,
+					requestyBaseUrl: "https://",
+					requestyApiKey: "custom-key",
+				},
+				task: "test task",
+				startTask: false,
+			})
+			expect(task.api).toBeInstanceOf(RequestyHandler)
+			await expect(task.api.createMessage("system", []).next()).rejects.toThrow(
+				"Invalid Requesty base URL setting",
+			)
+			await task.dispose()
+		})
+
 		it("refreshes the soft limit but preserves the task-level hard limit when the provider profile changes", () => {
 			const cline = new Task({
 				provider: mockProvider,
@@ -4085,7 +4174,7 @@ describe("Cline", () => {
 				.mockImplementationOnce(async (_state, _model, collector) => {
 					collector?.push({ sourcePath: "/workspace/rules", code: "EACCES" })
 					if (state === "abort") setAbortLatch(task, true)
-					else task.abandoned = true
+					else task.requestAbort(true)
 					return "rebuilt prompt"
 				})
 			await expect(task.attemptApiRequest().next()).rejects.toThrow(/aborted during request construction/)
@@ -4131,13 +4220,13 @@ describe("Cline", () => {
 			const requestTimeState = providerStateWith({
 				autoApprovalEnabled: false,
 				disabledTools: ["read_file"],
-				experiments: { customTools: true },
+				experiments: { imageGeneration: true },
 				customModes: [requestTimeCustomMode],
 			})
 			const laterState = providerStateWith({
 				autoApprovalEnabled: false,
 				disabledTools: [],
-				experiments: { customTools: false },
+				experiments: { imageGeneration: false },
 				customModes: [],
 			})
 
@@ -4197,7 +4286,7 @@ describe("Cline", () => {
 			// divergent live values.
 			expect(delivered).toEqual({
 				disabledTools: ["read_file"],
-				experiments: { customTools: true },
+				experiments: { imageGeneration: true },
 				customModes: [requestTimeCustomMode],
 				modelInfo: stubModelInfo,
 			})
@@ -4224,13 +4313,13 @@ describe("Cline", () => {
 			const firstAttemptState = providerStateWith({
 				autoApprovalEnabled: false,
 				disabledTools: ["read_file"],
-				experiments: { customTools: true },
+				experiments: { imageGeneration: true },
 				customModes: [requestTimeCustomMode],
 			})
 			const retryAttemptState = providerStateWith({
 				autoApprovalEnabled: false,
 				disabledTools: ["execute_command"],
-				experiments: { customTools: false },
+				experiments: { imageGeneration: false },
 				customModes: [],
 			})
 
@@ -4942,7 +5031,7 @@ describe("Cline", () => {
 				{
 					label: "abandoned",
 					cancel: async (t: Task) => {
-						t.abandoned = true
+						t.requestAbort(true)
 					},
 				},
 			])("does not switch the mode after the task is cancelled ($label)", async ({ cancel }) => {
@@ -6394,7 +6483,6 @@ describe("Cline", () => {
 
 				// Test Case 1: Stream failure should NOT abort task
 				setAbortLatch(task, false)
-				task.abandoned = false
 
 				// Simulate the catch block behavior for stream failure
 				const streamFailureError = new Error("Stream failed mid-execution")
@@ -6810,7 +6898,7 @@ describe("Cline", () => {
 							const request = task.attemptApiRequest(0).next()
 							await building
 							if (flag === "abort") setAbortLatch(task, true)
-							else task[flag] = true
+							else task.requestAbort(true)
 							expect(createMessage).not.toHaveBeenCalled()
 							release()
 							await expect(request).rejects.toThrow("aborted during request construction")
@@ -7488,6 +7576,51 @@ describe("Cline", () => {
 				requestModelInfo: { contextWindow: 200_000, maxTokens: 4096, supportsPromptCache: true },
 			})
 
+			it("requires user action for an invalid Requesty URL even with auto-approval", async () => {
+				const task = await createRetryForwardingTask({ autoApprovalEnabled: true })
+				task.updateApiConfiguration({
+					apiProvider: providerIdentifiers.requesty,
+					requestyBaseUrl: "https://",
+					requestyApiKey: "custom-key",
+				})
+				const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+				const backoff = vi
+					.spyOn(getTaskTestAccess(task), "backoffAndAnnounce")
+					.mockRejectedValue(new Error("Unexpected automatic retry"))
+				try {
+					await expect(task.attemptApiRequest(0, retryForwardingOptions()).next()).rejects.toThrow(
+						"API request failed",
+					)
+					expect(ask).toHaveBeenCalledWith("api_req_failed", "Invalid Requesty base URL setting")
+					expect(backoff).not.toHaveBeenCalled()
+				} finally {
+					await task.dispose()
+				}
+			})
+
+			it.each(["zoo_pass_required", "zoo_pass_payment_failed", "zoo_pass_paused"])(
+				"requires manual retry for %s even with auto-approval",
+				async (code) => {
+					const task = await createRetryForwardingTask({ autoApprovalEnabled: true })
+					const error = Object.assign(new Error("Pass requires action"), { status: 403, code })
+					const create = vi.spyOn(task.api, "createMessage").mockImplementation(() => failingStream(error))
+					const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+					const backoff = vi
+						.spyOn(getTaskTestAccess(task), "backoffAndAnnounce")
+						.mockRejectedValue(new Error("Unexpected automatic retry"))
+					try {
+						await expect(task.attemptApiRequest(0, retryForwardingOptions()).next()).rejects.toThrow(
+							"API request failed",
+						)
+						expect(ask).toHaveBeenCalledExactlyOnceWith("api_req_failed", error.message)
+						expect(backoff).not.toHaveBeenCalled()
+						expect(create).toHaveBeenCalledTimes(1)
+					} finally {
+						await task.dispose()
+					}
+				},
+			)
+
 			it("forwards the caller's options to the context-window retry recursion", async () => {
 				const task = await createRetryForwardingTask()
 				vi.spyOn(getTaskTestAccess(task), "handleContextWindowExceededError").mockResolvedValue(undefined)
@@ -8052,7 +8185,7 @@ describe("Cline", () => {
 			vi.spyOn(mockProvider, "getState").mockResolvedValue(providerStateWith())
 			vi.spyOn(task, "submitUserMessage").mockResolvedValue(undefined)
 			Object.assign(task.api, { ensureModelFetched: vi.fn().mockResolvedValue(undefined) })
-			task.abandoned = true
+			task.requestAbort(true)
 			// Only an unstarted prompt build attributes the skip to the entry
 			// checkpoint rather than one of the later cancellation checks.
 			const promptSpy = vi
@@ -8929,6 +9062,55 @@ describe("Cline", () => {
 			const history = historyFor(false)
 
 			expect(history).toEqual([{ role: "assistant", content: "answer" }])
+		})
+
+		// Issue 1259: a user turn replayed from an older persisted history can
+		// carry a non-tool_result block between two tool_results. The API
+		// rejects that ordering, so the sent history must open with the results.
+		it("hoists tool_results ahead of other blocks in a user message that interleaves them", () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const requestModelInfo: ModelInfo = { contextWindow: 1_000, supportsPromptCache: false }
+			const interleaved: ApiMessage = {
+				role: "user",
+				content: [
+					{ type: "tool_result", tool_use_id: "tooluse_A", content: "first" },
+					{
+						type: "image",
+						source: { type: "base64", media_type: "image/png", data: "aGVsbG8=" },
+					} satisfies Anthropic.Messages.ImageBlockParam,
+					{ type: "tool_result", tool_use_id: "tooluse_B", content: "second" },
+					{ type: "text", text: "<environment_details>files</environment_details>" },
+				] satisfies Anthropic.Messages.ContentBlockParam[],
+				ts: 1,
+			}
+
+			const history = getTaskTestAccess(task).buildCleanConversationHistory([interleaved], requestModelInfo)
+
+			// Request-shaping only: the stored message must keep its (broken)
+			// on-disk order; only the sent copy is repaired.
+			expect(
+				Array.isArray(interleaved.content) ? interleaved.content.map((block) => block.type) : [],
+			).toStrictEqual(["tool_result", "image", "tool_result", "text"])
+
+			expect(history).toEqual([
+				{
+					role: "user",
+					content: [
+						{ type: "tool_result", tool_use_id: "tooluse_A", content: "first" },
+						{ type: "tool_result", tool_use_id: "tooluse_B", content: "second" },
+						{
+							type: "image",
+							source: { type: "base64", media_type: "image/png", data: "aGVsbG8=" },
+						},
+						{ type: "text", text: "<environment_details>files</environment_details>" },
+					],
+				},
+			])
 		})
 	})
 
@@ -10178,6 +10360,7 @@ describe("Telemetry installments (idle/shutdown flush)", () => {
 			TelemetryService.createInstance([])
 		}
 
+		vi.spyOn(TelemetryService.instance, "isTelemetryEnabled").mockReturnValue(true)
 		captureTaskCompletedSpy = vi.spyOn(TelemetryService.instance, "captureTaskCompleted")
 
 		const storageUri = { fsPath: path.join(os.tmpdir(), "test-storage") }
@@ -10235,6 +10418,7 @@ describe("Telemetry installments (idle/shutdown flush)", () => {
 		}
 		createdTasks.length = 0
 		vi.useRealTimers()
+		vi.mocked(TelemetryService.instance.isTelemetryEnabled).mockRestore()
 		captureTaskCompletedSpy.mockRestore()
 	})
 
@@ -10257,6 +10441,29 @@ describe("Telemetry installments (idle/shutdown flush)", () => {
 			task.flushTelemetryInstallment("idle")
 
 			expect(captureTaskCompletedSpy).not.toHaveBeenCalled()
+		})
+
+		it("excludes activity recorded before consent while keeping the full task totals", () => {
+			const task = createTask()
+			const enabled = vi.mocked(TelemetryService.instance.isTelemetryEnabled)
+			enabled.mockReturnValue(false)
+			task.recordToolUsage("read_file")
+			task.recordToolError("read_file")
+			task["recordMessageCount"]("user")
+
+			enabled.mockReturnValue(true)
+			task.recordToolUsage("read_file")
+			task["recordMessageCount"]("assistant")
+			task.flushTelemetryInstallment("idle")
+
+			expect(task.toolUsage.read_file).toEqual({ attempts: 2, failures: 1 })
+			expect(task.messageCounts).toEqual({ user: 1, assistant: 1 })
+			expect(captureTaskCompletedSpy).toHaveBeenCalledExactlyOnceWith(
+				task.taskId,
+				{ read_file: { attempts: 1, failures: 0 } },
+				{ user: 0, assistant: 1 },
+				"idle",
+			)
 		})
 
 		it("reports the current toolUsage/messageCounts as the delta on the first flush", () => {

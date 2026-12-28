@@ -330,11 +330,11 @@
 		"title": "Zoo Code {{version}} 已发布",
 		"support": "请在 <githubLink>GitHub</githubLink> 上为 Zoo Code 点星支持我们。",
 		"release": {
-			"heading": "Zoo Code v3.102.0 新增内容",
-			"highlight0": "🤖 新模型：OpenAI 和 OpenAI - ChatGPT Plus/Pro (Codex) 提供商现已支持 GPT-6.3 Astra。新增拥有 1M 上下文窗口的 MiniMax M4。Anthropic 提供商新增 Claude Fable 5.2。",
+			"heading": "Zoo Code v3.104.0 新增内容",
+			"highlight0": "🤖 新模型：Gemini 和 Vertex AI 提供商新增 Gemini Helium 和 DeepSeek V4.1 Flash 1214，OpenCode Go 新增 Claude Mythos 5.2 与 Qwen4 Max。",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "💻 Inline Terminal：可在设置 → Features → Terminal 中选择 Inline Terminal 使用的 Shell。留空则回退到 VS Code 的默认 Shell。",
-			"highlight2": "🧰 MCP 工具：Zoo Code 会根据当前任务对 MCP 工具进行排序，当服务器暴露大量工具时只发送最匹配的工具。排序后的选择会在多轮之间保留。"
+			"highlight1": "🧹 功能移除：Zoo Code 移除了命令行界面、自定义工具实验、内置调试代理、启动时自动导入设置，以及本地 webview 热重载。",
+			"highlight2": "🛡️ 安全性与可靠性修复：Marketplace MCP 参数、Git 提交搜索和 Linux 文本转语音现已抵御注入攻击。Zoo Code 会保留交错的命令与 MCP 输出，并保持与 Databricks 端点的兼容。"
 		}
 	},
 	"costs": {

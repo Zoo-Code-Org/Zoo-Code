@@ -500,6 +500,7 @@ export function validateSideResultFile(
 	expectedSide: SidePins["side"],
 	expectedCommit: string,
 	repetitions = DEFAULT_REPETITIONS,
+	plan: readonly { fixtureName: string; repIndex: number }[] = codingRepetitionPlan(repetitions),
 ): SideResultFile {
 	if (typeof parsed !== "object" || parsed === null) throw new Error("side result is not a JSON object")
 	const record = parsed as Record<string, unknown>
@@ -529,9 +530,7 @@ export function validateSideResultFile(
 	}
 	const runs = record["runs"]
 	if (!Array.isArray(runs)) throw new Error("side result has no runs array")
-	const expected = new Set(
-		codingRepetitionPlan(repetitions).map(({ fixtureName, repIndex }) => JSON.stringify([fixtureName, repIndex])),
-	)
+	const expected = new Set(plan.map(({ fixtureName, repIndex }) => JSON.stringify([fixtureName, repIndex])))
 	for (const run of runs) {
 		if (typeof run !== "object" || run === null) throw new Error("side result run is not an object")
 		const metrics = (run as Record<string, unknown>)["metrics"]

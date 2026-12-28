@@ -12,7 +12,7 @@
 	},
 	"telemetry": {
 		"helpImprove": "Help Zoo Code te verbeteren",
-		"helpImproveMessage": "Zoo Code verzamelt fout- en gebruiksgegevens, gekoppeld aan een installatie-identifier, om ons te helpen bugs op te lossen en de extensie te verbeteren. Deze telemetrie verzamelt niet je code of prompts. Je kunt dit in <settingsLink>instellingen</settingsLink> uitschakelen.",
+		"helpImproveMessage": "Zoo Code verzamelt fout- en gebruiksgegevens, gekoppeld aan een installatie-identifier, om ons te helpen bugs op te lossen en de extensie te verbeteren. Deze telemetrie verzamelt niet je code of prompts. Telemetrie blijft uit totdat je deze accepteert. Je kunt dit op elk moment wijzigen in <settingsLink>instellingen</settingsLink>.",
 		"accept": "Accepteren",
 		"decline": "Weigeren"
 	},

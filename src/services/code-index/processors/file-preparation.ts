@@ -1,9 +1,8 @@
 import { createHash } from "crypto"
-import { Uri } from "vscode"
 import { v5 as uuidv5 } from "uuid"
 import type { CodeBlock, FileProcessingResult, PointStruct } from "../interfaces"
 import type { FilePreparationDependencies } from "./file-preparation-dependencies"
-import { MAX_FILE_SIZE_BYTES, QDRANT_CODE_BLOCK_NAMESPACE } from "../constants"
+import { QDRANT_CODE_BLOCK_NAMESPACE } from "../constants"
 import { generateNormalizedAbsolutePath, generateRelativeFilePath } from "../shared/get-relative-path"
 import { isPathInIgnoredDirectory } from "../../glob/ignore-utils"
 
@@ -15,13 +14,16 @@ export class FilePreparation {
 		const dependencies = this.dependencies
 		let embeddingOutcome: FileProcessingResult["embeddingOutcome"]
 		try {
-			const skipReason = await this.getSkipReason(filePath)
+			const skipReason = this.getSkipReason(filePath)
 			if (skipReason !== undefined) {
 				return this.skippedResult(filePath, skipReason)
 			}
 
-			const fileContent = await dependencies.fileSystem.readFile(Uri.file(filePath))
-			const content = Buffer.from(fileContent).toString("utf-8")
+			const read = await dependencies.readFile(dependencies.workspacePath, filePath)
+			if ("reason" in read) {
+				return this.skippedResult(filePath, read.reason)
+			}
+			const content = Buffer.from(read.content).toString("utf-8")
 			const newHash = createHash("sha256").update(content).digest("hex")
 
 			if (dependencies.cacheManager.getHash(filePath) === newHash) {
@@ -59,7 +61,7 @@ export class FilePreparation {
 		}
 	}
 
-	private async getSkipReason(filePath: string): Promise<string | undefined> {
+	private getSkipReason(filePath: string): string | undefined {
 		const dependencies = this.dependencies
 		// Use relative paths so ignored directories outside the workspace do not exclude the file.
 		const relativeFilePath = generateRelativeFilePath(filePath, dependencies.workspacePath)
@@ -74,10 +76,6 @@ export class FilePreparation {
 			return "File is ignored by .rooignore or .gitignore"
 		}
 
-		const fileStat = await dependencies.fileSystem.stat(Uri.file(filePath))
-		if (fileStat.size > MAX_FILE_SIZE_BYTES) {
-			return "File is too large"
-		}
 		return undefined
 	}
 
