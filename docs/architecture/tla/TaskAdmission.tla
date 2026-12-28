@@ -54,6 +54,14 @@ EXTENDS Naturals, Sequences, FiniteSets
    Ratchet: added2, gap1 (API resources use TaskApiLifetime). No model variable or runtime queue is added. *)
 (* Cost: one bounded disposal scenario and three fault configs; each run is bounded to90 seconds.
    Cleanup I/O progress and cross-host behavior remain gaps. No new defect beyond the source replays was found. *)
+(* CR6535370145: expect a confirmed context reset to survive its view closing.
+   Expect aborted late tasks to skip new model preparation; live tasks must still prepare. *)
+(* Reuse fields in disjoint scenarios. Context admission owns confirmed reset; view lifetime owns task admission.
+   File writes, model loading and I/O progress remain oracles. No new state variable or queue is needed. *)
+(* Result: base 1518 passes; all 15 fault configs fail. Ratchet: added 3, covered 0, gap 1 (I/O progress).
+   Cost: one small closed-reset scenario and preparation phases. The base contract has no new source defect. *)
+(* The first draft reused a snapshot boundary and failed an unrelated invariant. That was a model error.
+   Completion phases now retain preparation history. Do not count the first draft's fault results. *)
 CONSTANT Fault
 Jobs == {"a", "b", "reset"}
 Entities == Jobs \cup {"child"}
@@ -142,19 +150,45 @@ DisposeInit == /\ waiting = <<>> /\ resetBoundary = 1 /\ returnJob = FALSE
                /\ phase = [j \in Jobs |-> IF j = "reset" THEN "idle" ELSE IF j = "b" THEN "admitted" ELSE "installed"]
 RequestDispose == /\ phase["reset"] = "idle" /\ phase' = [phase EXCEPT !["reset"] = "waiting"]
                   /\ launched' = IF Fault = "lateDisposeAbort" THEN launched ELSE [j \in Starts |-> IF viewOf[j] = viewOf["reset"] THEN 0 ELSE launched[j]]
-                  /\ UNCHANGED registry
-FinishPeer == /\ phase["b"] = "admitted" /\ phase' = [phase EXCEPT !["b"] = "done"]
-              /\ registry' = registry \cup {"b"} /\ launched' = [launched EXCEPT !["b"] = IF viewOf["b"] = viewOf["reset"] /\ phase["reset"] # "idle" /\ Fault # "publishDisposedTask" THEN 0 ELSE 1]
-DisposeCleanup == /\ phase["reset"] = "waiting" /\ (phase["b"] = "done" \/ Fault = "earlyDisposeCleanup")
+                  /\ UNCHANGED <<registry, captured>>
+ConstructPeer == /\ phase["b"] = "admitted" /\ phase' = [phase EXCEPT !["b"] = "constructed"]
+                 /\ registry' = registry \cup {"b"} /\ launched' = [launched EXCEPT !["b"] = IF viewOf["b"] = viewOf["reset"] /\ phase["reset"] # "idle" /\ Fault # "publishDisposedTask" THEN 0 ELSE 1]
+                 /\ UNCHANGED captured
+PreparePeer == /\ phase["b"] = "constructed" /\ (launched["b"] = 1 \/ Fault = "prepareAborted")
+               /\ phase' = [phase EXCEPT !["b"] = "prepared"]
+               /\ captured' = [captured EXCEPT !["b"] = [boundary |-> 1, eligible |-> launched["b"] = 1]]
+               /\ UNCHANGED <<registry, launched>>
+FinishPeer == /\ (phase["b"] = "prepared" \/ (phase["b"] = "constructed" /\ (launched["b"] = 0 \/ Fault = "skipLivePreparation")))
+              /\ phase' = [phase EXCEPT !["b"] = IF @ = "prepared" THEN "done-prepared" ELSE "done"] /\ UNCHANGED <<registry, launched, captured>>
+DisposeCleanup == /\ phase["reset"] = "waiting" /\ (phase["b"] \in {"done", "done-prepared"} \/ Fault = "earlyDisposeCleanup")
                   /\ phase' = [phase EXCEPT !["reset"] = "done"] /\ registry' = {j \in registry : viewOf[j] # viewOf["reset"]}
-                  /\ launched' = [launched EXCEPT !["a"] = 0]
-DisposeNext == RequestDispose \/ FinishPeer \/ DisposeCleanup
+                  /\ launched' = [launched EXCEPT !["a"] = 0] /\ UNCHANGED captured
+DisposeNext == RequestDispose \/ ConstructPeer \/ PreparePeer \/ FinishPeer \/ DisposeCleanup
 DisposeCancelsBeforeDrain == scenario # "dispose" \/ phase["reset"] = "idle" \/ (\A j \in (registry \cap Starts) : viewOf[j] # viewOf["reset"] \/ launched[j] = 0)
-DisposeDrainsBeforeCleanup == scenario # "dispose" \/ phase["reset"] # "done" \/ phase["b"] = "done"
-Init == /\ scenario \in {"admission", "lock-order", "identity", "dispose"} /\ locks = EmptyLocks
+DisposeDrainsBeforeCleanup == scenario # "dispose" \/ phase["reset"] # "done" \/ phase["b"] \in {"done", "done-prepared"}
+NoAbortedPreparation == scenario # "dispose" \/ captured["b"].eligible
+LivePreparationBeforeCompletion == scenario # "dispose" \/ phase["b"] # "done" \/ launched["b"] = 0
+ClosedResetInit == /\ waiting = <<>> /\ resetBoundary = 1 /\ returnJob = FALSE
+                   /\ viewOf = [j \in Entities |-> IF j = "a" THEN "editor" ELSE "sidebar"]
+                   /\ registry = {"a"} /\ launched = [j \in Starts |-> IF j = "a" THEN 1 ELSE 0]
+                   /\ captured = [j \in Starts |-> [boundary |-> 1, eligible |-> TRUE]]
+                   /\ phase = [j \in Jobs |-> IF j = "a" THEN "admitted" ELSE IF j = "b" THEN "open" ELSE "confirmed"]
+CloseResetView == /\ phase["b"] = "open" /\ phase' = [phase EXCEPT !["b"] = "closed"]
+                  /\ UNCHANGED <<registry, resetBoundary>>
+FinishResetPredecessor == /\ phase["a"] = "admitted" /\ phase' = [phase EXCEPT !["a"] = "done"]
+                          /\ UNCHANGED <<registry, resetBoundary>>
+RunConfirmedReset == /\ phase["reset"] = "confirmed" /\ phase["a"] = "done"
+                     /\ LET veto == phase["b"] = "closed" /\ Fault = "viewVetoReset"
+                         IN /\ phase' = [phase EXCEPT !["reset"] = IF veto THEN "rejected" ELSE "done"]
+                            /\ resetBoundary' = IF veto THEN resetBoundary ELSE 2
+                            /\ registry' = IF veto THEN registry ELSE {}
+ClosedResetNext == CloseResetView \/ FinishResetPredecessor \/ RunConfirmedReset
+ConfirmedResetSurvivesViewClose == scenario # "closed-reset" \/ phase["reset"] # "rejected"
+Init == /\ scenario \in {"admission", "lock-order", "identity", "dispose", "closed-reset"} /\ locks = EmptyLocks
         /\ IF scenario = "admission" THEN AdmissionInit
             ELSE IF scenario = "identity" THEN IdentityInit
             ELSE IF scenario = "dispose" THEN DisposeInit
+            ELSE IF scenario = "closed-reset" THEN ClosedResetInit
             ELSE /\ waiting = <<>> /\ registry = {} /\ resetBoundary = 1
                  /\ returnJob = FALSE /\ viewOf = [j \in Entities |-> "sidebar"]
                  /\ captured = [j \in Starts |-> [boundary |-> 1, eligible |-> TRUE]] /\ launched = [j \in Starts |-> 0]
@@ -173,7 +207,8 @@ FinishPublication(j) == /\ Fault # "ownerReentry" /\ phase[j] = "critical" /\ lo
 LockNext == \E j \in Starts : TakeAdmission(j) \/ TakeParent(j) \/ Reenter(j) \/ FinishPublication(j)
 Next == IF scenario = "admission" THEN AdmissionNext /\ UNCHANGED <<scenario, locks, viewOf, returnJob>>
         ELSE IF scenario = "identity" THEN IdentityNext /\ UNCHANGED <<scenario, locks, waiting, registry, viewOf, returnJob>>
-        ELSE IF scenario = "dispose" THEN DisposeNext /\ UNCHANGED <<scenario, locks, waiting, captured, resetBoundary, viewOf, returnJob>>
+        ELSE IF scenario = "dispose" THEN DisposeNext /\ UNCHANGED <<scenario, locks, waiting, resetBoundary, viewOf, returnJob>>
+        ELSE IF scenario = "closed-reset" THEN ClosedResetNext /\ UNCHANGED <<scenario, locks, waiting, captured, launched, viewOf, returnJob>>
         ELSE LockNext /\ UNCHANGED <<scenario, waiting, captured, launched, registry, resetBoundary, viewOf, returnJob>>
 NoAdmissionParentCycle == ~(locks.admission # "" /\ locks.parent # "" /\ locks.admission # locks.parent
                  /\ phase[locks.admission] = "parent" /\ phase[locks.parent] = "admission")

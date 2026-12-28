@@ -148,6 +148,8 @@ All publication entries use shared-context admission before parent locks. Nested
 Closing a view starts its current task abort before the shared admission drain.
 The creation callback marks late installations aborted before publication. Final provider teardown still waits for the drain.
 A stalled peer can delay final provider teardown, but it cannot keep the closing view's current task running.
+Confirmed reset belongs to the settings context and continues if its initiating view closes.
+Task publication keeps its view lifetime check. Aborted tasks skip provider preparation before I/O starts.
 Reset clears task views sharing that context through the existing eviction path.
 Eviction records an active delegated child as interrupted and keeps the parent link.
 If that write fails, a notification tells the user to reopen the child and finish or cancel it.

@@ -550,6 +550,9 @@ Record each major choice as a numbered ADR in Nygard format (Status, Context, De
 Task publication and confirmed reset share one admission owner for each `ContextProxy`.
 The sidebar and editor use that same context. Their task registries remain separate.
 The existing history queue now has this shared scope; there is no second queue or reset counter.
+Context admission owns a confirmed reset. Task admission uses the same queue and rejects a closed view.
+A view closing cannot cancel a confirmed reset, including confirmation that arrives after view teardown.
+Reset uses extension storage and file operations. It does not need the disposed view or its watchers.
 
 | Entry                                               | Order                                                                                  |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -568,6 +571,7 @@ Queued publications reject a disposed provider. The creation callback aborts adm
 Disposal starts the current task abort before it waits for shared admission. The existing task abort promise owns that cleanup.
 Late profile updates retain their settings snapshot but cannot create an API handler after task disposal starts.
 Final provider teardown still waits for admitted installations and their task cleanup. Delegation checks the current parent instance before removal.
+The common preparation entry rejects aborted or abandoned tasks before it starts provider I/O.
 Parent return rejects when its completing child is no longer current or runnable.
 Existing lifecycle reducers retain the persisted transition checks. Failed-history fallback stays unchanged.
 
@@ -585,12 +589,13 @@ The task retains its checked pair through handoff. Organization policy is read a
 
 ### Model and source evidence
 
-`TaskAdmission` owns publication, reset and admission/parent lock order. Its base has 1477 states;
-all seven fault configurations fail. Its lock case has two actors and one parent owner.
+`TaskAdmission` owns publication, reset, view teardown and admission/parent lock order. Its base has 1518 states;
+all 15 fault configurations fail. Its lock case has two actors and one parent owner.
 It does not prove scheduler progress, general deadlock freedom, history deletion versus restore,
-or peer-window task cancellation. Disposal uses the drain contract; disposal-specific outcomes are a model gap.
+or peer-window task cancellation. Bounded disposal checks cover abort, preparation and drain order.
+`TaskApiLifetime` checks API allocation after disposal. Cleanup I/O progress remains a gap.
 `ApiConfiguration` owns selection and command policy. Deriving its input domain from existing sets
-preserves all 282 states and all 36 fault failures. Storage outcomes remain oracles in these models.
+preserves all 298 states and all 37 fault failures. Storage outcomes remain oracles in these models.
 The model results do not prove source correctness.
 
 | Requirement                                                                   | `ClineProvider.spec.ts` regression                                                                  |

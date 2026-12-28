@@ -751,6 +751,7 @@ export class ClineProvider
 	}
 
 	async performPreparationTasks(cline: Task) {
+		if (cline.abort || cline.abandoned) return
 		// LMStudio: We need to force model loading in order to read its context
 		// size; we do it now since we're starting a task with that model selected.
 		if (cline.apiConfiguration && cline.apiConfiguration.apiProvider === providerIdentifiers.lmstudio) {
@@ -1528,11 +1529,18 @@ export class ClineProvider
 	}
 
 	private enqueueTaskTransition<T>(transition: () => Promise<T>): Promise<T> {
+		return ClineProvider.prototype.enqueueContextTransition.call<ClineProvider, [() => Promise<T>], Promise<T>>(
+			this,
+			() => {
+				if (this._disposed) throw new Error("Task provider is disposed")
+				return transition()
+			},
+		)
+	}
+
+	private enqueueContextTransition<T>(transition: () => Promise<T>): Promise<T> {
 		const previous = ClineProvider.taskAdmissions.get(this.contextProxy) ?? Promise.resolve()
-		const run = previous.then(() => {
-			if (this._disposed) throw new Error("Task provider is disposed")
-			return transition()
-		})
+		const run = previous.then(transition)
 		ClineProvider.taskAdmissions.set(
 			this.contextProxy,
 			run.then(
@@ -3827,7 +3835,7 @@ export class ClineProvider
 			return
 		}
 
-		const cleanupError = await ClineProvider.prototype.enqueueTaskTransition.call<
+		const cleanupError = await ClineProvider.prototype.enqueueContextTransition.call<
 			ClineProvider,
 			[() => Promise<ProviderSettingsResetCleanupError | undefined>],
 			Promise<ProviderSettingsResetCleanupError | undefined>

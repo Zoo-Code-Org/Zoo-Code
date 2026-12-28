@@ -9954,6 +9954,21 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				const { CloudService } = await import("@roo-code/cloud")
 				const cloudAvailable = vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
 				await setupIncumbent()
+				await replaceProviderSettings(
+					provider.contextProxy,
+					{
+						apiProvider: providerIdentifiers.lmstudio,
+						lmStudioModelId: "late-model",
+					},
+					"original",
+				)
+				vi.mocked(hasLoadedFullDetails).mockReturnValue(false)
+				let releasePreparation = () => {}
+				const preparation = new Promise<void>((resolve) => {
+					releasePreparation = resolve
+				})
+				const previousPreparation = vi.mocked(forceFullModelDetailsLoad).getMockImplementation()
+				vi.mocked(forceFullModelDetailsLoad).mockImplementation(() => preparation)
 				const { Task: RealTask } = await vi.importActual<typeof import("../../task/Task")>("../../task/Task")
 				function createRealTask(options: TaskOptions) {
 					return new RealTask(options)
@@ -9981,6 +9996,8 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					await started
 					closing = provider.dispose()
 					release()
+					await flushMacrotasks()
+					expect(forceFullModelDetailsLoad).not.toHaveBeenCalled()
 					const installed = await creating
 					await closing
 					expect(installed.abort).toBe(true)
@@ -9989,8 +10006,12 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					expect(provider.getCurrentTask()).toBeUndefined()
 				} finally {
 					release()
+					releasePreparation()
 					await Promise.allSettled([creating, ...(closing ? [closing] : [])])
 					run.mockRestore()
+					vi.mocked(forceFullModelDetailsLoad).mockReset()
+					if (previousPreparation)
+						vi.mocked(forceFullModelDetailsLoad).mockImplementation(previousPreparation)
 					cloudAvailable.mockRestore()
 				}
 			})
@@ -10310,6 +10331,90 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						release()
 						await Promise.allSettled([creating, cancelling])
 						admission.mockRestore()
+					}
+				},
+			)
+
+			it.each(
+				["self", "peer"].flatMap((owner) =>
+					[false, true].map((lateConfirmation) => ({ owner, lateConfirmation })),
+				),
+			)(
+				"keeps a confirmed reset after $owner admission (late confirmation: $lateConfirmation)",
+				async ({ owner, lateConfirmation }) => {
+					await setupIncumbent()
+					const { CloudService } = await import("@roo-code/cloud")
+					const cloud = vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
+					const peer =
+						owner === "peer"
+							? new ClineProvider(
+									mockContext,
+									mockOutputChannel,
+									"editor",
+									provider.contextProxy,
+									new WebviewFocusTracker(),
+								)
+							: provider
+					if (peer !== provider) vi.spyOn(peer, "postStateToWebview").mockResolvedValue(undefined)
+					let release = () => {}
+					let entered = () => {}
+					const blocked = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					vi.spyOn(peer.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+						entered()
+						await blocked
+						return []
+					})
+					const creating = peer.createTask("earlier", undefined, undefined, { startTask: false })
+					const reset = vi.spyOn(provider.contextProxy, "resetAllState")
+					let confirm = () => {}
+					const answer = new Promise<string>((resolve) => {
+						confirm = () => resolve(t("common:answers.yes"))
+					})
+					let resetting: Promise<unknown> | undefined
+					let closing: Promise<void> | undefined
+					let rejected: Promise<unknown> | undefined
+					try {
+						await started
+						vi.mocked(vscode.window.showInformationMessage).mockReturnValueOnce(answer as never)
+						resetting = provider.resetState().catch((error: unknown) => error)
+						if (!lateConfirmation) confirm()
+						await flushMacrotasks()
+						expect(reset).not.toHaveBeenCalled()
+						closing = provider.dispose()
+						rejected = provider
+							.createTask("too late", undefined, undefined, { startTask: false })
+							.catch((error: unknown) => error)
+						release()
+						await creating
+						if (lateConfirmation) {
+							await closing
+							confirm()
+						}
+						expect(await resetting).toBeUndefined()
+						expect(reset).toHaveBeenCalledOnce()
+						expect(provider.contextProxy.getProviderSettings().apiKey).toBeUndefined()
+						expect(await rejected).toEqual(
+							expect.objectContaining({ message: "Task provider is disposed" }),
+						)
+						await closing
+						expect(peer.getCurrentTask()).toBeUndefined()
+					} finally {
+						release()
+						confirm()
+						await Promise.allSettled([
+							creating,
+							...(resetting ? [resetting] : []),
+							...(closing ? [closing] : []),
+							...(rejected ? [rejected] : []),
+						])
+						await provider.dispose()
+						if (peer !== provider) await peer.dispose()
+						cloud.mockRestore()
 					}
 				},
 			)
