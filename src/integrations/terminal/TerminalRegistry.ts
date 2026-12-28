@@ -20,7 +20,9 @@ import { ShellIntegrationManager } from "./ShellIntegrationManager"
 export class TerminalRegistry {
 	private static terminals: RooTerminal[] = []
 	// Releasing a terminal clears its scheduling owner, not the owner of unread output.
-	private static readonly releasedOwner = new WeakMap<RooTerminal, string>()
+	private static readonly releasedOwner = new WeakMap<RooTerminal, { taskId: string; order: number }>()
+	private static releaseOrder = 0
+	private static readonly maxIdleCaptures = 8
 
 	private static hasPendingOutput(terminal: RooTerminal) {
 		return terminal.process?.hasUnretrievedOutput() || terminal.getProcessesWithOutput().length > 0
@@ -262,7 +264,7 @@ export class TerminalRegistry {
 				}
 
 				if (!arePathsEqual(vscode.Uri.file(cwd).fsPath, terminalCwd)) return false
-				const owner = t.taskId ?? this.releasedOwner.get(t)
+				const owner = t.taskId ?? this.releasedOwner.get(t)?.taskId
 				return owner === taskId || !this.hasPendingOutput(t)
 			})
 		}
@@ -335,7 +337,7 @@ export class TerminalRegistry {
 				return false
 			}
 
-			const owner = this.releasedOwner.get(t)
+			const owner = this.releasedOwner.get(t)?.taskId
 			if (reader !== undefined && owner !== undefined && owner !== reader) return false
 			// If busy is undefined, return all background terminals.
 			if (busy === undefined) {
@@ -394,7 +396,7 @@ export class TerminalRegistry {
 					}
 				}
 
-				this.releasedOwner.set(terminal, taskId)
+				this.releasedOwner.set(terminal, { taskId, order: ++this.releaseOrder })
 				terminal.taskId = undefined
 			}
 		})
@@ -402,6 +404,20 @@ export class TerminalRegistry {
 
 	private static getAllTerminals(): RooTerminal[] {
 		this.terminals = this.terminals.filter((t) => !t.isClosed())
+		// Keep a small window for recently switched tasks. Retire only idle collectors,
+		// never a running command or a user-owned VS Code terminal tab.
+		const held = this.terminals.filter(
+			(t) =>
+				!t.busy &&
+				!t.running &&
+				t.taskId === undefined &&
+				this.releasedOwner.has(t) &&
+				this.hasPendingOutput(t),
+		)
+		if (held.length > this.maxIdleCaptures) {
+			held.sort((a, b) => (this.releasedOwner.get(b)?.order ?? 0) - (this.releasedOwner.get(a)?.order ?? 0))
+			for (const old of held.slice(this.maxIdleCaptures)) this.removeTerminal(old.id)
+		}
 		return this.terminals
 	}
 

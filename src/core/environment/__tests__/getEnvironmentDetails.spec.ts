@@ -379,8 +379,15 @@ describe("getEnvironmentDetails", () => {
 			getCurrentWorkingDirectory: () => mockCwd,
 			cleanCompletedProcessQueue: vi.fn(),
 		}
-		;(TerminalRegistry.getTerminals as Mock).mockImplementation((busy: boolean) => (busy ? [] : [terminal]))
+		let running = true
+		;(TerminalRegistry.getTerminals as Mock).mockImplementation((busy: boolean) =>
+			busy === running ? [terminal] : [],
+		)
+		vi.mocked(pWaitFor).mockImplementationOnce(async () => {
+			running = false
+		})
 		const result = await readEnvironmentText(mockCline as Task, true)
+		expect(pWaitFor).toHaveBeenCalledOnce()
 		expect(result).toContain("late bytes")
 		expect(process.getUnretrievedOutput).toHaveBeenCalledOnce()
 	})

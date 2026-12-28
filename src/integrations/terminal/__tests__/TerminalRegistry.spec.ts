@@ -153,6 +153,25 @@ describe("TerminalRegistry", () => {
 			expect(await TerminalRegistry.getOrCreateTerminal("/test/path", "third", "vscode")).toBe(first)
 		})
 
+		it("retains recent unread terminals without closing user tabs or evicting the live owner", async () => {
+			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "live", "vscode")
+			if (!(first instanceof Terminal)) throw new Error("Expected a VS Code terminal")
+			vi.spyOn(first, "getProcessesWithOutput").mockReturnValue([new TerminalProcess(first)])
+			const count = TerminalRegistry["maxIdleCaptures"]
+			const retired = []
+			for (let i = 0; i < count + 1; i++) {
+				const owner = String(i)
+				const terminal = await TerminalRegistry.getOrCreateTerminal("/test/path", owner, "vscode")
+				if (!(terminal instanceof Terminal)) throw new Error("Expected a VS Code terminal")
+				vi.spyOn(terminal, "getProcessesWithOutput").mockReturnValue([new TerminalProcess(terminal)])
+				retired.push(terminal)
+				TerminalRegistry.releaseTerminalsForTask(owner)
+			}
+			expect(TerminalRegistry.getTerminals(false, "live")).toContain(first)
+			expect(TerminalRegistry.getBackgroundTerminals(false)).toEqual(retired.slice(1))
+			expect(TerminalRegistry.getBackgroundTerminals(false, String(count))).toEqual([retired.at(-1)])
+			expect(retired[0].terminal.dispose).not.toHaveBeenCalled()
+		})
 		it("reuses an idle VS Code terminal when the selected profile is unchanged", async () => {
 			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
 			const second = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")

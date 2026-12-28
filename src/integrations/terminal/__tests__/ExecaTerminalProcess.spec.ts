@@ -62,6 +62,18 @@ describe("ExecaTerminalProcess", () => {
 		clearAllMocks()
 	})
 
+	it("retains a final partial line while running and drains it exactly once when idle", () => {
+		mockTerminal.process = terminalProcess
+		mockTerminal.busy = true
+		terminalProcess["fullOutput"] = "line\nunterminated"
+		expect(terminalProcess.getUnretrievedOutput()).toBe("line\n")
+		expect(terminalProcess.hasUnretrievedOutput()).toBe(true)
+		expect(terminalProcess.getUnretrievedOutput()).toBe("")
+		mockTerminal.busy = false
+		expect(terminalProcess.getUnretrievedOutput()).toBe("unterminated")
+		expect(terminalProcess.hasUnretrievedOutput()).toBe(false)
+		expect(terminalProcess.getUnretrievedOutput()).toBe("")
+	})
 	describe("UTF-8 encoding fix", () => {
 		/**
 		 * Clears the locale variables so the assertion does not depend on the locale of the
