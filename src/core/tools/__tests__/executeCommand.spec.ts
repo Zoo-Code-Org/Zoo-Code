@@ -21,7 +21,6 @@ vitest.mock("../../task-persistence/commandOutputArtifacts", () => ({
 }))
 const filesystemMocks = vitest.hoisted(() => ({
 	rename: vitest.fn().mockResolvedValue(undefined),
-	unlink: vitest.fn().mockResolvedValue(undefined),
 	access: vitest.fn(),
 	copyFile: vitest.fn().mockResolvedValue(undefined),
 	link: vitest.fn().mockResolvedValue(undefined),
