@@ -1,16 +1,16 @@
 ---- MODULE QueueEditRace ----
 \* Models editQueuedMessage in src/core/webview/webviewMessageHandler.ts and MessageQueueService.
-\* Source: an edit arrives while a queue drain can run. Sink: dequeueMessage sends the text it holds.
-\* Failure: a drain sends the text from before an edit, or the edited text without its image.
-\* Invariant DrainedWhole: the drained source and image both belong to the latest edit begun before the drain.
+\* Source: an edit arrives while a queue consumer can claim. Sink: the consumer sees text and images together.
+\* Failure: a consumer sees the text from before an edit, or the edited text without its image.
+\* Invariant DrainedWhole: the consumed source and image belong to the latest edit begun before consumption.
 \* Property Monotone: a late image resolve never replaces a newer source or newer images.
 \* All edits have the same text. A text check cannot tell them apart. Only the source version can.
 \* Modes: Await (update after the image scan), Text (update at once, attach images if the text is unchanged),
 \* Claim (hold the message and commit text, source and images together, only for the latest edit).
 \* First version (PR 2421, CodeRabbit thread 1): edits had distinct text. It hid the same-text case.
 \* Result: "Await" fails DrainedWhole in 6 states. "Text" fails DrainedWhole in 6 states. "Claim" holds.
-\* Review: 0 covered, 2 added (the await before the update; the same-text edit and the drained image), 3 gap.
-\* The 3 gaps are the lost drain, the merged drains and the surplus retry. QueueDrainRetry.tla models them.
+\* Review: 0 covered, 2 added (the await before the update; the same-text edit and the consumed image), 3 gap.
+\* A separate QueuedDelivery model checks that consumers remove feedback only after delivery.
 \* Not modeled: the image content, a failed scan (the handler then keeps the old images), and the webview.
 \* Configs: QueueEditRace.cfg (Claim) must pass. Must fail: .Await, .Text (DrainedWhole) and .Monotone (Await, Monotone only).
 \* Cost: each run takes under 5 seconds. Agent time is not measured.
@@ -45,7 +45,7 @@ Resolve(v) ==
                                             ELSE UNCHANGED <<src, imgs, claimed>>
     /\ UNCHANGED <<present, began, latest, drained>>
 
-\* The drain skips a claimed message. It removes the message and sends the source and images it holds.
+\* The consumer skips an edit claim. It reads the source and images together.
 Drain == /\ present /\ ~claimed
          /\ present' = FALSE
          /\ drained' = <<src, imgs, began>>

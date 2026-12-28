@@ -8,7 +8,7 @@ describe("MessageQueueService claims", () => {
 
 		expect(queue.claimNextMessage()).toEqual(first)
 		expect(queue.claimNextMessage()).toEqual(second)
-		expect(queue.dequeueMessage()).toBeUndefined()
+		expect(queue.hasUnclaimed()).toBe(false)
 		expect(queue.messages).toEqual([first, second])
 	})
 
@@ -131,15 +131,15 @@ describe("MessageQueueService segments", () => {
 			expect(queue.messages[0]).toMatchObject({ text: "see @/b.png", images: ["data:b"], segments })
 		})
 
-		it("keeps the message from a drain until the edit commits", () => {
+		it("keeps the message unavailable until the edit commits", () => {
 			const { queue, id } = queued()
 			const token = queue.beginEdit(id)!
 
-			expect(queue.dequeueMessage()).toBeUndefined()
+			expect(queue.claimNextMessage()).toBeUndefined()
 			expect(queue.hasUnclaimed()).toBe(false)
 
 			queue.commitEdit(id, token, "see @/b.png", [])
-			expect(queue.dequeueMessage()).toMatchObject({ text: "see @/b.png" })
+			expect(queue.claimNextMessage()).toMatchObject({ text: "see @/b.png" })
 		})
 
 		it("emits a state change on commit so a waiting consumer sees the message again", () => {
@@ -171,7 +171,7 @@ describe("MessageQueueService segments", () => {
 			queue.beginEdit(id)
 
 			expect(queue.commitEdit(id, first, "late", [])).toBe(false)
-			expect(queue.dequeueMessage()).toBeUndefined()
+			expect(queue.claimNextMessage()).toBeUndefined()
 		})
 
 		it("gives no token when the message is gone or a consumer holds it", () => {

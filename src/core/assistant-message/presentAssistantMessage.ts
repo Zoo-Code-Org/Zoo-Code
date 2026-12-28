@@ -280,7 +280,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						return false
 					}
 
-					if (text) {
+					if (text || images?.length) {
 						await cline.say("user_feedback", text, images)
 						pushToolResult(formatResponse.toolResult(formatResponse.toolDeniedWithFeedback(text), images))
 					} else {
@@ -293,9 +293,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				// Store approval feedback to be merged into tool result (GitHub #10465)
 				// Don't push it as a separate tool_result here - that would create duplicates.
 				// The tool will call pushToolResult, which will merge the feedback into the actual result.
-				if (text) {
+				if (text || images?.length) {
 					await cline.say("user_feedback", text, images)
-					approvalFeedback = { text, images }
+					approvalFeedback = { text: text ?? "", images }
 				}
 
 				return true
@@ -681,8 +681,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					// Automatic (policy) denial: scoped to this tool call, so no
 					// `didRejectTool` (remaining tool calls in the turn proceed)
 					// and no `user_feedback` say (the reason is system-generated).
-					// Automatic denials never carry queued feedback — a queued
-					// message forces a real ask.
+					// Automatic denials leave queued feedback for a later turn.
 					if (autoDenyDetail) {
 						// `guard_unavailable` marks a guard-state inconsistency, not a
 						// policy denial: the command never ran and a re-issue re-reads

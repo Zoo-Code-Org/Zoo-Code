@@ -739,6 +739,44 @@ describe("ReadFileTool", () => {
 			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "This file contains secrets", undefined)
 			expect(formatResponse.toolDeniedWithFeedback).toHaveBeenCalledWith("This file contains secrets")
 		})
+
+		it("passes image-only denial feedback to the model", async () => {
+			const mockTask = createMockTask({ supportsImages: true })
+			const callbacks = createMockCallbacks()
+			const image = "data:image/png;base64,AA=="
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", images: [image] })
+			useTaskCwdAsWorkspace()
+
+			await readFileTool.execute({ path: "secret.ts" }, mockTask as unknown as Task, callbacks)
+
+			expect(mockTask.ask).toHaveBeenCalled()
+			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", undefined, [image])
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+				expect.arrayContaining([expect.objectContaining({ type: "image" })]),
+			)
+		})
+
+		it("passes image-only approval feedback to the model", async () => {
+			const mockTask = createMockTask({ supportsImages: true })
+			const callbacks = createMockCallbacks()
+			const image = "data:image/png;base64,AA=="
+			mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", images: [image] })
+			mockedFsReadFile.mockResolvedValue(Buffer.from("content"))
+			mockedReadWithSlice.mockReturnValue({
+				content: "1 | content",
+				returnedLines: 1,
+				totalLines: 1,
+				wasTruncated: false,
+				includedRanges: [[1, 1]],
+			})
+
+			await readFileTool.execute({ path: "test.ts" }, mockTask as unknown as Task, callbacks)
+
+			expect(formatResponse.toolApprovedWithFeedback).toHaveBeenCalledWith("User attached an image.")
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+				expect.arrayContaining([expect.objectContaining({ type: "image" })]),
+			)
+		})
 	})
 
 	describe("output structure", () => {
@@ -1135,6 +1173,7 @@ describe("ReadFileTool", () => {
 			await readFileTool.execute({ files: [{ path: "test.ts" }] } as any, mockTask as any, callbacks)
 
 			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "Read carefully", undefined)
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Read carefully"))
 		})
 
 		it("should handle user feedback on denial in legacy format", async () => {
@@ -1150,6 +1189,26 @@ describe("ReadFileTool", () => {
 			await readFileTool.execute({ files: [{ path: "secret.ts" }] } as any, mockTask as any, callbacks)
 
 			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "Not allowed", undefined)
+		})
+
+		it("passes legacy denial text and images to the model", async () => {
+			const mockTask = createMockTask({ supportsImages: true })
+			const callbacks = createMockCallbacks()
+			const image = "data:image/png;base64,AA=="
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "Do not read it", images: [image] })
+
+			await readFileTool.execute(
+				{ files: [{ path: "secret.ts" }] } as unknown as Parameters<typeof readFileTool.execute>[0],
+				mockTask as unknown as Task,
+				callbacks,
+			)
+
+			expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+				expect.arrayContaining([
+					expect.objectContaining({ type: "text", text: expect.stringContaining("Do not read it") }),
+					expect.objectContaining({ type: "image" }),
+				]),
+			)
 		})
 
 		it("should handle truncation in legacy format when no line ranges", async () => {
