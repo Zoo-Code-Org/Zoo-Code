@@ -55,7 +55,14 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 			if (isTodoListChanged) normalizedTodos = approvedTodoList
 			// A final ask is still only a proposal. Keep a separate accepted record so a
 			// declined or interrupted replacement cannot become active after reopening.
-			await task.say("user_edit_todos", JSON.stringify({ tool: "updateTodoList", todos: normalizedTodos }))
+			await task.say(
+				"user_edit_todos",
+				JSON.stringify({
+					tool: "updateTodoList",
+					todos: normalizedTodos,
+					...(!isTodoListChanged && { acceptedUnchanged: true }),
+				}),
+			)
 			await setTodoListForTask(task, normalizedTodos)
 			task.consecutiveMistakeCount = 0
 

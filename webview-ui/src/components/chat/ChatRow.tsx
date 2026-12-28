@@ -1463,6 +1463,9 @@ export const ChatRowContent = ({
 
 					return <CodebaseSearchResultsDisplay results={results} />
 				case "user_edit_todos":
+					// Unedited acceptance already has a visible proposal. Older rows represent user edits.
+					if (safeJsonParse<{ acceptedUnchanged?: boolean }>(message.text)?.acceptedUnchanged === true)
+						return null
 					return <UpdateTodoListToolBlock userEdited onChange={() => {}} />
 				case "tool" as any:
 					// Handle say tool messages

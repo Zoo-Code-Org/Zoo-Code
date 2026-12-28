@@ -42,10 +42,13 @@ const STATUS_OPTIONS = [
 	{ value: "completed", labelKey: "chat:todo.status.completed" },
 ]
 
+// Rows without an editable list must keep the same dependency across renders.
+const emptyTodos: TodoItem[] = []
+
 const genId = () => Math.random().toString(36).slice(2, 10)
 
 const UpdateTodoListToolBlock: React.FC<UpdateTodoListToolBlockProps> = ({
-	todos = [],
+	todos = emptyTodos,
 	content,
 	onChange,
 	editable = true,

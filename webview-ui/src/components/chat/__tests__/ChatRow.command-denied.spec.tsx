@@ -115,3 +115,25 @@ it.each(["proposedTodos", "todos", "clear"])("renders the %s checklist even afte
 	if (key === "clear") expect(screen.getByText(/\(0\)/)).toBeInTheDocument()
 	else expect(screen.getByText("replacement")).toBeInTheDocument()
 })
+
+it.each([true, undefined])("only attributes real edits to the user (accepted unchanged: %s)", (acceptedUnchanged) => {
+	const { container } = renderWithExtensionState(
+		<ChatRowContent
+			message={{
+				type: "say",
+				say: "user_edit_todos",
+				ts: 5,
+				text: JSON.stringify({ tool: "updateTodoList", todos: [], acceptedUnchanged }),
+			}}
+			isExpanded={false}
+			isLast={false}
+			isStreaming={false}
+			onToggleExpand={vi.fn()}
+			onSuggestionClick={vi.fn()}
+			onBatchFileResponse={vi.fn()}
+			onFollowUpUnmount={vi.fn()}
+			isFollowUpAnswered={false}
+		/>,
+	)
+	expect(container.textContent?.includes("chat:todo.userEdit")).toBe(!acceptedUnchanged)
+})

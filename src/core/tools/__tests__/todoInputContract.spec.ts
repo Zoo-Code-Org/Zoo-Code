@@ -95,6 +95,7 @@ describe("native TODO calls", () => {
 			state.clineMessages.push({ type: "say", say, ts: 3, text })
 		})
 		await updateTodoListTool.execute({ todos: [{ content: "Replacement" }] }, task, callbacks)
+		if (approved) expect(JSON.parse(state.clineMessages.at(-1)!.text!)).toMatchObject({ acceptedUnchanged: true })
 		const resumed = fixture().task
 		resumed.clineMessages = JSON.parse(JSON.stringify(state.clineMessages))
 		restoreTodoListForTask(resumed)
