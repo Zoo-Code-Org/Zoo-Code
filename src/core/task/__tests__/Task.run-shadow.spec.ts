@@ -7,6 +7,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { Task } from "../Task"
+import { DispatchState } from "../dispatchState"
 import { ClineProvider } from "../../webview/ClineProvider"
 import { initialRunState } from "../run-state/runState"
 
@@ -81,6 +82,29 @@ describe("Task run-state write helpers", () => {
 		expect(task.isStreaming).toBe(false)
 		expect(task.runState.stream).toEqual({ tag: "none" })
 		expect(task.runRejections).toEqual([])
+	})
+
+	it("routes turn writes and keeps a pending first-chunk wait across the turn reset", () => {
+		task["markFirstChunkAwait"](true)
+		task.didRejectTool = true
+		task.didAlreadyUseTool = true
+		task.didToolFailInCurrentTurn = true
+		task["markStreamReadCompleted"]()
+
+		expect(task.runState.turn).toEqual({
+			waitingForFirstChunk: true,
+			toolRejected: true,
+			toolUsed: true,
+			toolFailed: true,
+			streamReadComplete: true,
+		})
+
+		task["markTurnStarted"]()
+		expect(task.runState.turn).toEqual({ ...initialRunState.turn, waitingForFirstChunk: true })
+		expect(task.didToolFailInCurrentTurn).toBe(false)
+
+		task["markFirstChunkAwait"](false)
+		expect(task.runState.turn).toEqual(initialRunState.turn)
 	})
 
 	it("keeps the cancelTask order: reason, abort, then abandon, with no rejections", async () => {
@@ -184,6 +208,43 @@ describe("Task run-state write helpers", () => {
 		expect(task.runState.phase).toBe("completed")
 		expect(task.runRejections).toEqual([])
 	})
+
+	it.each([true, false])("tracks a later approval in active dispatch with stream live = %s", (live) => {
+		task.markInitialized()
+		task.markStreamStarted()
+		task.dispatchState = DispatchState.SERIAL
+		task.markAskStarted({ tag: "completion", askTs: 20 })
+		task.markAskSettled(20)
+		task.markCompletionAccepted(20)
+		if (!live) task.markStreamEnded()
+
+		task.markAskStarted({ tag: "approval", askTs: 21 })
+		expect(task.runState.phase).toBe("running")
+		expect(task.runState.ask).toEqual({ tag: "approval", askTs: 21 })
+		expect(task.runState.lastCompletionAskTs).toBeUndefined()
+		task.markAskSettled(21)
+		expect(task.runState.ask).toEqual({ tag: "none" })
+		expect(task.runRejections).toEqual([])
+	})
+
+	it.each(["saved", "failed", "cancelled", "superseded"] as const)(
+		"records a replay only for a saved, current turn (%s)",
+		async (outcome) => {
+			task.markInitialized()
+			task.markAskStarted({ tag: "completion", askTs: 20 })
+			task.markAskSettled(20)
+
+			const observation = task.recordReplayCompletionAfterSave(20)
+			expect(task.runState.phase).toBe("running")
+			if (outcome === "cancelled") task["resetAssistantMessagePersistence"]()
+			if (outcome === "superseded") task.markAskStarted({ tag: "other", askTs: 21 })
+			task["resolveAssistantMessagePersistence"](outcome !== "failed")
+			await observation
+
+			expect(task.runState.phase).toBe(outcome === "saved" ? "completed" : "running")
+			expect(task.runRejections).toEqual([])
+		},
+	)
 
 	it("keeps the abandoned read false when the kernel rejects the event", () => {
 		task.requestAbandon()
