@@ -791,6 +791,7 @@ export interface WebviewMessage {
 	text?: string
 	taskId?: string
 	supportsClineMessagesDelta?: boolean
+	needsInitialState?: boolean
 	editedMessageContent?: string
 	tab?: "settings" | "history" | "mcp" | "modes" | "chat" | "marketplace" | "cloud"
 	disabled?: boolean
