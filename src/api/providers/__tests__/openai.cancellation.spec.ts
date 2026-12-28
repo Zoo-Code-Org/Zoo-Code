@@ -312,24 +312,26 @@ describe("OpenAiHandler cancellation", () => {
 			{ label: "standard OpenAI", makeHandler: standardNonStreamingHandler },
 			{ label: "O-series", makeHandler: () => oSeriesHandler(false) },
 		])("$label", ({ makeHandler }) => {
-			it("stops before the second tool call when the caller cancels after the first one", async () => {
+			it("stops before the second tool call and still emits usage when the caller cancels after the first one", async () => {
 				mockCreate.mockImplementationOnce(async () => twoToolCalls)
 
 				const { released, failure } = await cancelAfterEvents(makeHandler(), 1)
 
 				expect(released).toEqual([
 					{ type: "tool_call", id: "call_1", name: "test_tool_0", arguments: '{"arg":0}' },
+					{ type: "usage", inputTokens: 10, outputTokens: 5 },
 				])
 				expectAbortContract(failure)
 			})
 
-			it("stops before the text that follows the last tool call", async () => {
+			it("stops before the text that follows the last tool call and still emits usage", async () => {
 				mockCreate.mockImplementationOnce(async () => oneToolCall)
 
 				const { released, failure } = await cancelAfterEvents(makeHandler(), 1)
 
 				expect(released).toEqual([
 					{ type: "tool_call", id: "call_1", name: "test_tool_0", arguments: '{"arg":0}' },
+					{ type: "usage", inputTokens: 10, outputTokens: 5 },
 				])
 				expectAbortContract(failure)
 			})

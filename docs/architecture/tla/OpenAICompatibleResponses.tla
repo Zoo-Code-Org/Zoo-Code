@@ -7,7 +7,7 @@
 \* Rules: ReasoningAndTools, Streaming, ExtraBody, WellFormed. The SDK is an oracle.
 \* Failure: construction or request exit retains a listener.
 \* Rules: NoListenerDuringBuild and ListenerReleased model attach, abort, and disposal order.
-\* Only the Responses message route registers a bridge listener.
+\* Responses messages, Chat messages, and Chat completions register a bridge listener. Responses completions do not.
 \* Parameters and protocol rules are in ResponsesRequestParameters.tla and ResponsesProtocol.tla.
 \* Initial review ratchet: 0 covered, 3 added, 2 gap (translations and pixels).
 \* Threads: discussion_r4616096233, discussion_r4616097051, discussion_r4616097077 on PR 2498.
@@ -19,8 +19,12 @@
 \* Review 6385d18512: 1 covered (subclass isolation), 2 added (null defaults and replay scope), 5 gap.
 \* Gaps 4-8 concern test evidence, malformed SDK output, comments, and UI wording.
 \* The routing model already covered incompatible providers, but DeepSeek lacked the code guard.
-\* Current gate: 6912 routing states pass; ten sabotage configs and the unfixed config fail.
+\* PR 2498 gate: 6912 routing states pass; ten sabotage configs and the unfixed config fail.
 \* Across three models: 29 sabotage configs fail with invariant error 12; three fixed configs pass.
+\* PR 2801 review ratchet: UsesBridge(s) models Responses messages, Chat messages, and Chat completions.
+\* It excludes Responses completions.
+\* PR 2801 gate: 8640 states generated, 6912 distinct states found; OpenAICompatibleResponses.cfg passes.
+\* Eleven sabotage and unfixed configs fail with exit 12.
 \* Separate real-code mutations fail the focused tests. See ResponsesReviewReplays.md for each mapping.
 \* These are manual gates. No script or CI step proves code/model correspondence.
 \* Findings: completion routing, terminal failure, subclass flags, and replay were missing before fixes.
@@ -34,6 +38,7 @@ VARIABLES source, phase, listener, aborted
 vars == <<source, phase, listener, aborted>>
 sink == RequestBoundary[source]
 ExpectedResponses == source.responses /\ source.compatible
+UsesBridge(s) == ~(s.responses /\ s.compatible /\ s.entrypoint = "completion")
 
 InputDomain ==
     [responses : BOOLEAN, entrypoint : {"message", "completion"}, compatible : BOOLEAN,
@@ -58,7 +63,7 @@ Build ==
 Attach ==
     /\ phase = "ready"
     /\ phase' = "request"
-    /\ listener' = (ExpectedResponses /\ source.entrypoint = "message" /\ source.signal = "live" /\ ~aborted)
+    /\ listener' = (UsesBridge(source) /\ source.signal = "live" /\ ~aborted)
     /\ UNCHANGED <<source, aborted>>
 
 \* The once-only abort listener removes itself when the external signal fires.

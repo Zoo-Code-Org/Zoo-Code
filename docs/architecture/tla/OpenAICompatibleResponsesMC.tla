@@ -12,6 +12,6 @@ RequestOracle == [s \in InputDomain |->
      tools |-> IF ForwardTools THEN s.tools ELSE FALSE,
      extra |-> IF MergeExtra THEN s.extra ELSE FALSE,
      badText |-> s.badText /\ ~CleanText]]
-InitialListenerOracle == [s \in InputDomain |-> ~AttachAfterBuild /\ s.responses /\ s.compatible /\ s.entrypoint = "message" /\ s.signal = "live"]
+InitialListenerOracle == [s \in InputDomain |-> ~AttachAfterBuild /\ UsesBridge(s) /\ s.signal = "live"]
 CleanupOracle == [attached \in BOOLEAN |-> IF ReleaseListener THEN FALSE ELSE attached]
 ====

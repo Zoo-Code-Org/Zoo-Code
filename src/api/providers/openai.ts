@@ -445,7 +445,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					for (const toolCall of message.tool_calls) {
 						if (toolCall.type === "function") {
 							// A yield suspends this generator: the caller can cancel before the next piece of content.
-							this.throwIfRequestAborted(signal)
+							if (signal?.aborted) {
+								break
+							}
 							yield {
 								type: "tool_call",
 								id: toolCall.id,
@@ -457,10 +459,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				}
 
 				// A yield suspends this generator: the caller can cancel before the next piece of content.
-				this.throwIfRequestAborted(signal)
-				yield {
-					type: "text",
-					text: message?.content || "",
+				if (!signal?.aborted) {
+					yield {
+						type: "text",
+						text: message?.content || "",
+					}
 				}
 
 				// Usage before the verdict: the tokens are already consumed, so emit the usage frame
@@ -925,7 +928,9 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 					for (const toolCall of message.tool_calls) {
 						if (toolCall.type === "function") {
 							// A yield suspends this generator: the caller can cancel before the next piece of content.
-							this.throwIfRequestAborted(signal)
+							if (signal?.aborted) {
+								break
+							}
 							yield {
 								type: "tool_call",
 								id: toolCall.id,
@@ -937,10 +942,11 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				}
 
 				// A yield suspends this generator: the caller can cancel before the next piece of content.
-				this.throwIfRequestAborted(signal)
-				yield {
-					type: "text",
-					text: message?.content || "",
+				if (!signal?.aborted) {
+					yield {
+						type: "text",
+						text: message?.content || "",
+					}
 				}
 				// Usage before the verdict: the tokens are already consumed, so emit the usage frame
 				// before a cancellation propagates, or the cost disappears from the task's accounting
