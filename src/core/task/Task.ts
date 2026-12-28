@@ -525,6 +525,29 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private blanketDeniedCommandThisTurn = false
 	public lastMessageTs?: number
+	/**
+	 * Gives each fresh message timestamp a value after the last one.
+	 * The wall clock advances in whole milliseconds. Two fresh rows can
+	 * read the same millisecond. `askTs` uses the value as identity, so
+	 * a repeat value breaks the superseded check in `ask`. The allocation
+	 * watermark `lastAllocatedTs` rises at each fresh row. A fresh row
+	 * takes the larger of the clock read and the watermark plus one.
+	 * `lastMessageTs` is the sink watermark. It tracks interactive rows.
+	 * A non-interactive say leaves `lastMessageTs` alone. It still takes
+	 * a fresh row timestamp from the allocation watermark. A partial
+	 * completion reuses its row timestamp. It allocates nothing.
+	 * The hydration path seeds the watermark from the largest restored
+	 * row ts. A resumed task then allocates after every restored row.
+	 * An API user turn takes its ts from this allocator. The chat row
+	 * and its API turn then share one boundary for the rewind filter.
+	 */
+	private lastAllocatedTs?: number
+	private nextMessageTs(): number {
+		const now = Date.now()
+		this.lastAllocatedTs = this.lastAllocatedTs === undefined ? now : Math.max(now, this.lastAllocatedTs + 1)
+		return this.lastAllocatedTs
+	}
+
 	private autoApprovalTimeoutRef?: NodeJS.Timeout
 
 	// Tool Use
@@ -1513,6 +1536,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				api: source.api,
 				apiConfiguration: source.apiConfiguration,
 				apiConversationHistory: this.apiConversationHistory,
+				allocateTs: () => this.nextMessageTs(),
 			}),
 		)
 
@@ -1667,7 +1691,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const lastEffective = effectiveHistoryForValidation[effectiveHistoryForValidation.length - 1]
 		const historyForValidation = lastEffective?.role === "assistant" ? effectiveHistoryForValidation : []
 		const validatedMessage = validateAndFixToolResultIds(userMessage, historyForValidation)
-		const userMessageWithTs = { ...validatedMessage, messageId: crypto.randomUUID(), ts: Date.now() }
+		const userMessageWithTs = { ...validatedMessage, messageId: crypto.randomUUID(), ts: this.nextMessageTs() }
 		this.apiConversationHistory.push(userMessageWithTs as ApiMessage)
 
 		const saved = await this.saveApiConversationHistory()
@@ -1799,6 +1823,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
 		this.clineMessages = ensureMessageIdentifiers(messages)
+		// Seed the allocation watermark from the largest restored row ts.
+		// A resumed task then allocates after every restored row. Keep any
+		// higher value that this instance already owns.
+		for (const message of this.clineMessages) {
+			if (
+				typeof message.ts === "number" &&
+				(this.lastAllocatedTs === undefined || message.ts > this.lastAllocatedTs)
+			) {
+				this.lastAllocatedTs = message.ts
+			}
+		}
 		restoreTodoListForTask(this)
 	}
 
@@ -2089,7 +2124,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				} else {
 					// This is a new partial message, so add it with partial
 					// state.
-					askTs = Date.now()
+					askTs = this.nextMessageTs()
 					this.lastMessageTs = askTs
 					await this.addToClineMessages({ ts: askTs, type: "ask", ask: type, text, partial, isProtected })
 					// console.log("Task#ask: current ask promise was ignored (#2)")
@@ -2135,7 +2170,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.askResponse = undefined
 					this.askResponseText = undefined
 					this.askResponseImages = undefined
-					askTs = Date.now()
+					askTs = this.nextMessageTs()
 					this.lastMessageTs = askTs
 					await this.addToClineMessages({
 						ts: askTs,
@@ -2153,7 +2188,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.askResponse = undefined
 			this.askResponseText = undefined
 			this.askResponseImages = undefined
-			askTs = Date.now()
+			askTs = this.nextMessageTs()
 			this.lastMessageTs = askTs
 			await this.addToClineMessages({
 				ts: askTs,
@@ -2610,7 +2645,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	public supersedePendingAsk(): void {
-		this.lastMessageTs = Date.now()
+		this.lastMessageTs = this.nextMessageTs()
 	}
 
 	/**
@@ -2939,7 +2974,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.postPartialMessageUpdate(lastMessage, "say")
 				} else {
 					// This is a new partial message, so add it with partial state.
-					const sayTs = Date.now()
+					const sayTs = this.nextMessageTs()
 
 					if (!options.isNonInteractive) {
 						this.lastMessageTs = sayTs
@@ -2983,7 +3018,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					})
 				} else {
 					// This is a new and complete message, so add it like normal.
-					const sayTs = Date.now()
+					const sayTs = this.nextMessageTs()
 
 					if (!options.isNonInteractive) {
 						this.lastMessageTs = sayTs
@@ -3002,7 +3037,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		} else {
 			// This is a new non-partial message, so add it like normal.
-			const sayTs = Date.now()
+			const sayTs = this.nextMessageTs()
 
 			// A "non-interactive" message is a message is one that the user
 			// does not need to respond to. We don't want these message types
