@@ -140,6 +140,22 @@ describe("ChatView when a diagnostics error say follows a pending ask", () => {
 	// so it could not prove that the trailing row leaves it standing. Each step asserts
 	// its own expected state: an absence check would otherwise pass vacuously when the
 	// ask UI never appeared at all.
+	const waitForErrorRow = async (errorRow: ClineMessage) => {
+		await waitFor(() => {
+			const rows = screen.queryAllByTestId("chat-row")
+			const matched = rows.some((row) => {
+				const content = row.textContent ?? ""
+				return (
+					content.includes(errorRow.text ?? "") &&
+					(errorRow.partial === true
+						? content.includes('"partial":true')
+						: !content.includes('"partial":true'))
+				)
+			})
+			expect(matched).toBe(true)
+		})
+	}
+
 	const hydrateAskThenError = async (ask: ClineMessage, errorRow: ClineMessage, firstLabel: string) => {
 		await act(async () => {
 			hydrateState([taskMessage, ask])
@@ -150,6 +166,7 @@ describe("ChatView when a diagnostics error say follows a pending ask", () => {
 		await act(async () => {
 			hydrateState([taskMessage, ask, errorRow])
 		})
+		await waitForErrorRow(errorRow)
 	}
 
 	it("keeps the diff approval buttons up and answerable after the error say lands", async () => {
@@ -209,22 +226,20 @@ describe("ChatView when a diagnostics error say follows a pending ask", () => {
 	})
 })
 
-// Single-snapshot case, kept because the review named it. Measured on this commit:
-// with the error say last in a single snapshot, ChatView renders no message rows and
-// no approval controls; only the chat input chrome is present. The unit under review
-// appends the row in a later snapshot, which is the case the three tests above pin.
-// This pins what currently happens and adjudicates nothing: whether a pending ask
-// ought to stay visible and answerable behind a trailing error say is a product
-// decision, deliberately left open here.
-it("renders no message rows or approval controls when a trailing error say shares the snapshot", async () => {
+// Single-snapshot case, kept because the review named it. Wait for the posted
+// snapshot to actually apply before checking controls: jsdom dispatches
+// window.postMessage asynchronously, so asserting immediately after act() passes
+// vacuously before ChatView receives any messages.
+it("renders the error say row and keeps approval controls absent when a trailing error say shares the snapshot", async () => {
 	renderChatView()
 	await act(async () => {
 		hydrateState([taskMessage, diffAsk, errorSayRow])
 	})
-	// No virtualized rows at all, so the pending ask never reaches the screen.
-	expect(screen.queryByTestId("virtuoso-item-list")).toBeNull()
-	expect(screen.queryByTestId("virtuoso-item-0")).toBeNull()
-	expect(screen.queryByTestId("virtuoso-item-1")).toBeNull()
+	await waitFor(() => {
+		expect(screen.getByTestId("virtuoso-item-list")).toBeInTheDocument()
+		const rows = screen.getAllByTestId("chat-row")
+		expect(rows.some((row) => (row.textContent ?? "").includes(errorSayRow.text ?? ""))).toBe(true)
+	})
 	expect(screen.queryByRole("button", { name: SAVE_BUTTON_LABEL })).toBeNull()
 	expect(screen.queryByRole("button", { name: DENY_BUTTON_LABEL })).toBeNull()
 	expect(screen.queryByRole("button", { name: PROCEED_BUTTON_LABEL })).toBeNull()

@@ -86,6 +86,10 @@ export class DiffViewProvider {
 	// entry, and the next save must not reuse a generation an older, still-waiting tail can
 	// match (three overlapping saves of one path).
 	private postSaveReportSequence = 0
+	// Generations that have claimed report ownership and have neither failed before tail
+	// start nor finished their tail yet. A save that fails before launching its tail uses
+	// this to restore an earlier save's claim only while that earlier run can still release it.
+	private readonly activeReportGenerations = new Set<number>()
 
 	// Tracks whether the user activated the target file's editor tab during the
 	// diff session. When the file was not already open before the edit, we only
@@ -1206,54 +1210,77 @@ export class DiffViewProvider {
 		const preDiagnostics = vscode.languages.getDiagnostics()
 		this.preDiagnostics = preDiagnostics
 
-		// Write the content directly to the file
-		await createDirectoriesForFile(absolutePath)
-		await fs.writeFile(absolutePath, content, "utf-8")
-
-		// Open the document to ensure diagnostics are loaded
-		// When openFile is false (PREVENT_FOCUS_DISRUPTION enabled), we only open in memory
-		if (openFile) {
-			// Show the document in the editor
-			await vscode.window.showTextDocument(vscode.Uri.file(absolutePath), {
-				preview: false,
-				preserveFocus: true,
-			})
-		} else {
-			// Just open the document in memory to trigger diagnostics without showing it
-			const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
-
-			// Save the document to ensure VSCode recognizes it as saved and triggers diagnostics
-			if (doc.isDirty) {
-				await doc.save()
-			}
-
-			// The 100 ms diagnostics-settle wait is carried by the
-			// emitPostSaveDiagnostics tail (inMemoryDocument) instead of here:
-			// blocking the save path delayed every openFile=false save even when
-			// diagnostics were disabled or the write delay was 0.
-		}
-
-		// L1 (A2): resolve without awaiting the LSP diagnostics settle. The
-		// diagnostics check becomes a fire-and-forget tail that emits any new
-		// problems via the existing "error" ClineSay type; the returned
-		// newProblemsMessage is therefore always undefined.
-		if (diagnosticsEnabled) {
-			// The newest save of this path takes over the report, and it inherits the
-			// earliest baseline of the saves it supersedes: the problem an earlier save
-			// exposed is still reported, but by the tail that describes the newest revision
-			// and exactly once instead of once per save.
-			const reportKey = getPathComparisonKey(absolutePath)
-			const pendingReport = this.pendingSaveReports.get(reportKey)
-			const reportBaseline = pendingReport?.baseline ?? preDiagnostics
+		const reportKey = getPathComparisonKey(absolutePath)
+		let previousPendingReport: { baseline: [vscode.Uri, vscode.Diagnostic[]][]; generation: number } | undefined
+		let reportBaseline: [vscode.Uri, vscode.Diagnostic[]][] = preDiagnostics
+		let reportGeneration: number | undefined
+		if (diagnosticsEnabled && !this.tailsDisposed) {
+			// Claim report ownership before the asynchronous file operations so an earlier
+			// tail that wakes while this save is writing or opening the document cannot
+			// report this save's problems first and cause a duplicate row once this save
+			// registers. Inherit the earliest baseline of the saves this one supersedes.
+			previousPendingReport = this.pendingSaveReports.get(reportKey)
+			reportBaseline = previousPendingReport?.baseline ?? preDiagnostics
 			this.postSaveReportSequence += 1
-			const reportGeneration = this.postSaveReportSequence
+			reportGeneration = this.postSaveReportSequence
+			this.activeReportGenerations.add(reportGeneration)
 			this.pendingSaveReports.set(reportKey, {
 				baseline: reportBaseline,
 				generation: reportGeneration,
 			})
-			// The method's outer try/catch guarantees it never rejects, so the
-			// fire-and-forget call needs no .catch wrapper.
-			void this.emitPostSaveDiagnostics(relPath, writeDelayMs, reportBaseline, !openFile, reportGeneration)
+		}
+
+		let tailStarted = false
+		try {
+			// Write the content directly to the file
+			await createDirectoriesForFile(absolutePath)
+			await fs.writeFile(absolutePath, content, "utf-8")
+
+			// Open the document to ensure diagnostics are loaded
+			// When openFile is false (PREVENT_FOCUS_DISRUPTION enabled), we only open in memory
+			if (openFile) {
+				// Show the document in the editor
+				await vscode.window.showTextDocument(vscode.Uri.file(absolutePath), {
+					preview: false,
+					preserveFocus: true,
+				})
+			} else {
+				// Just open the document in memory to trigger diagnostics without showing it
+				const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath))
+
+				// Save the document to ensure VSCode recognizes it as saved and triggers diagnostics
+				if (doc.isDirty) {
+					await doc.save()
+				}
+
+				// The 100 ms diagnostics-settle wait is carried by the
+				// emitPostSaveDiagnostics tail (inMemoryDocument) instead of here:
+				// blocking the save path delayed every openFile=false save even when
+				// diagnostics were disabled or the write delay was 0.
+			}
+
+			// L1 (A2): resolve without awaiting the LSP diagnostics settle. The
+			// diagnostics check becomes a fire-and-forget tail that emits any new
+			// problems via the existing "error" ClineSay type; the returned
+			// newProblemsMessage is therefore always undefined.
+			if (diagnosticsEnabled && reportGeneration !== undefined) {
+				tailStarted = true
+				// The method's outer try/catch guarantees it never rejects, so the
+				// fire-and-forget call needs no .catch wrapper.
+				void this.emitPostSaveDiagnostics(relPath, writeDelayMs, reportBaseline, !openFile, reportGeneration)
+			}
+		} catch (error) {
+			if (!tailStarted && reportGeneration !== undefined) {
+				this.activeReportGenerations.delete(reportGeneration)
+				if (!this.reportOwnershipLost(reportKey, reportGeneration)) {
+					if (previousPendingReport && this.activeReportGenerations.has(previousPendingReport.generation)) {
+						this.pendingSaveReports.set(reportKey, previousPendingReport)
+					} else {
+						this.pendingSaveReports.delete(reportKey)
+					}
+				}
+			}
+			throw error
 		}
 
 		// Store the results for formatFileWriteResponse
@@ -1286,8 +1313,14 @@ export class DiffViewProvider {
 		inMemoryDocument = false,
 		saveGeneration: number,
 	): Promise<void> {
+		const savedFilePath = path.resolve(this.cwd, relPath)
+		const reportKey = getPathComparisonKey(savedFilePath)
 		if (this.tailsDisposed) {
 			// Disposal already ran: emitting now would call say() on a disposed task.
+			this.activeReportGenerations.delete(saveGeneration)
+			if (!this.reportOwnershipLost(reportKey, saveGeneration)) {
+				this.pendingSaveReports.delete(reportKey)
+			}
 			return
 		}
 
@@ -1317,8 +1350,6 @@ export class DiffViewProvider {
 			// Filter to the saved file: saveDirectly resolves before this tail
 			// completes, so in a multi-file write sequence (e.g. apply_patch)
 			// a later file's problems must not be attributed to this relPath.
-			const savedFilePath = path.resolve(this.cwd, relPath)
-			const reportKey = getPathComparisonKey(savedFilePath)
 			// A newer save of this path owns the report. Reading the workspace snapshot here
 			// would read it after that newer write and re-report its problems against the
 			// save this tail describes, so the superseded tail stops before any diagnostics
@@ -1398,6 +1429,10 @@ export class DiffViewProvider {
 			console.warn(`Post-save diagnostics emit failed: ${error}`)
 		} finally {
 			this.postSaveTails.delete(controller)
+			this.activeReportGenerations.delete(saveGeneration)
+			if (!this.reportOwnershipLost(reportKey, saveGeneration)) {
+				this.pendingSaveReports.delete(reportKey)
+			}
 		}
 	}
 

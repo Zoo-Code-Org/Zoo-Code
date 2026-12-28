@@ -1,6 +1,7 @@
 import { DiffViewProvider, DIFF_VIEW_URI_SCHEME, DIFF_VIEW_LABEL_CHANGES } from "../DiffViewProvider"
 import { DecorationController } from "../DecorationController"
 import type { Task } from "../../../core/task/Task"
+import * as fs from "fs/promises"
 import type { Mock } from "vitest"
 import * as vscode from "vscode"
 import delay from "delay"
@@ -1637,6 +1638,271 @@ describe("DiffViewProvider", () => {
 				mockDelay.mockImplementation(() => Promise.resolve())
 			}
 		})
+
+		it("claims report ownership before async file operations so an earlier tail cannot duplicate the error", async () => {
+			const mockDelay = vi.mocked(delay)
+			const delayGates: Array<() => void> = []
+			mockDelay.mockImplementation(
+				() =>
+					new Promise<void>((resolve) => {
+						delayGates.push(resolve)
+					}),
+			)
+			let releaseShowDoc!: () => void
+			let showDocStarted!: () => void
+			const showDocGate = new Promise<vscode.TextEditor>((resolve) => {
+				releaseShowDoc = () => resolve(makeTextEditor())
+			})
+			const showDocStartedPromise = new Promise<void>((resolve) => {
+				showDocStarted = resolve
+			})
+			const originalShowDoc = vscode.window.showTextDocument
+			vi.mocked(vscode.window.showTextDocument)
+				.mockResolvedValueOnce(makeTextEditor())
+				.mockImplementationOnce(() => {
+					showDocStarted()
+					return showDocGate
+				})
+
+			const fileUri = makeUri(`${mockCwd}/test.ts`)
+			let tailProblem: vscode.Diagnostic | undefined
+			const makeProblem = (message: string): vscode.Diagnostic => ({
+				severity: vscode.DiagnosticSeverity.Error,
+				range: new vscode.Range(0, 0, 0, 1),
+				message,
+			})
+			const originalWriteFile = vi.mocked(fs.writeFile).getMockImplementation()
+			const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+			const waitForCondition = async (
+				predicate: () => boolean,
+				label: string,
+				timeoutMs = 1000,
+			): Promise<void> => {
+				const deadline = Date.now() + timeoutMs
+				while (!predicate()) {
+					if (Date.now() >= deadline) {
+						throw new Error(`Timed out waiting for ${label}`)
+					}
+					await tick()
+				}
+			}
+
+			mockTask.say.mockClear()
+			vi.mocked(vscode.languages.getDiagnostics).mockClear()
+			vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() =>
+				tailProblem ? [[fileUri, [tailProblem]]] : [],
+			)
+
+			try {
+				// Save A starts and parks in its diagnostics delay with a clean baseline.
+				await diffViewProvider.saveDirectly("test.ts", "content A", true, true, 100)
+				await waitForCondition(() => diffViewProvider["postSaveTails"].size === 1, "save A tail to register")
+				expect(delayGates).toHaveLength(1)
+
+				// Save B captures a clean baseline, writes the problem, and pauses at showTextDocument.
+				vi.mocked(fs.writeFile).mockImplementationOnce(async () => {
+					tailProblem = makeProblem("shared-problem")
+				})
+				const saveBPromise = diffViewProvider.saveDirectly("test.ts", "content B", true, true, 100)
+				await showDocStartedPromise
+				expect(diffViewProvider["pendingSaveReports"].size).toBe(1)
+
+				// Save A's delay ends while Save B is still paused in showTextDocument.
+				// Because Save B already claimed ownership, Save A stops without reading or emitting.
+				delayGates.shift()?.()
+				await waitForCondition(() => diffViewProvider["postSaveTails"].size === 0, "save A tail to exit")
+				expect(mockTask.say).not.toHaveBeenCalled()
+				expect(vscode.languages.getDiagnostics).toHaveBeenCalledTimes(2)
+
+				// Save B resumes, launches its tail, and emits the single error row.
+				releaseShowDoc()
+				await saveBPromise
+				await waitForCondition(() => diffViewProvider["postSaveTails"].size === 1, "save B tail to register")
+				delayGates.shift()?.()
+				await waitForCondition(() => diffViewProvider["postSaveTails"].size === 0, "save B tail to finish")
+
+				expect(mockTask.say).toHaveBeenCalledTimes(1)
+				expect(mockTask.say.mock.calls[0]?.[1]).toContain("shared-problem")
+				expect(diffViewProvider["pendingSaveReports"].size).toBe(0)
+				expect(diffViewProvider["activeReportGenerations"].size).toBe(0)
+			} finally {
+				releaseShowDoc()
+				delayGates.forEach((release) => release())
+				vi.mocked(vscode.window.showTextDocument).mockReset()
+				vi.mocked(vscode.window.showTextDocument).mockImplementation(originalShowDoc)
+				if (originalWriteFile) {
+					vi.mocked(fs.writeFile).mockImplementation(originalWriteFile)
+				} else {
+					vi.mocked(fs.writeFile).mockResolvedValue(undefined)
+				}
+				mockDelay.mockImplementation(() => Promise.resolve())
+				vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() => [])
+			}
+		})
+
+		it("releases or restores report ownership when saveDirectly throws before starting its tail", async () => {
+			const mockDelay = vi.mocked(delay)
+			const delayGates: Array<() => void> = []
+			mockDelay.mockImplementation(
+				() =>
+					new Promise<void>((resolve) => {
+						delayGates.push(resolve)
+					}),
+			)
+			const fileUri = makeUri(`${mockCwd}/test.ts`)
+			const pathKey = getPathComparisonKey(`${mockCwd}/test.ts`)
+			let tailProblem: vscode.Diagnostic | undefined
+			const makeProblem = (message: string): vscode.Diagnostic => ({
+				severity: vscode.DiagnosticSeverity.Error,
+				range: new vscode.Range(0, 0, 0, 1),
+				message,
+			})
+			const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+			const waitForCondition = async (
+				predicate: () => boolean,
+				label: string,
+				timeoutMs = 1000,
+			): Promise<void> => {
+				const deadline = Date.now() + timeoutMs
+				while (!predicate()) {
+					if (Date.now() >= deadline) {
+						throw new Error(`Timed out waiting for ${label}`)
+					}
+					await tick()
+				}
+			}
+
+			mockTask.say.mockClear()
+			vi.mocked(vscode.languages.getDiagnostics).mockClear()
+			vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() =>
+				tailProblem ? [[fileUri, [tailProblem]]] : [],
+			)
+
+			let rejectShowDocB!: (error: Error) => void
+			try {
+				// Case 1: standalone save fails before starting its tail -> no stale claim remains.
+				vi.mocked(fs.writeFile).mockRejectedValueOnce(new Error("write failed"))
+				await expect(diffViewProvider.saveDirectly("test.ts", "fail", true, true, 100)).rejects.toThrow(
+					"write failed",
+				)
+				expect(diffViewProvider["pendingSaveReports"].size).toBe(0)
+				expect(diffViewProvider["activeReportGenerations"].size).toBe(0)
+
+				// Case 2: save B fails while save A's tail is still active -> A's claim is restored.
+				await diffViewProvider.saveDirectly("test.ts", "content A", true, true, 100)
+				await waitForCondition(() => diffViewProvider["postSaveTails"].size === 1, "save A tail to register")
+				const genA = diffViewProvider["pendingSaveReports"].get(pathKey)?.generation
+				vi.mocked(fs.writeFile).mockRejectedValueOnce(new Error("write B failed"))
+				await expect(diffViewProvider.saveDirectly("test.ts", "content B", true, true, 100)).rejects.toThrow(
+					"write B failed",
+				)
+				expect(diffViewProvider["pendingSaveReports"].get(pathKey)?.generation).toBe(genA)
+
+				tailProblem = makeProblem("save-a-problem")
+				delayGates.shift()?.()
+				await waitForCondition(() => diffViewProvider["postSaveTails"].size === 0, "save A tail to finish")
+				expect(mockTask.say).toHaveBeenCalledTimes(1)
+				expect(mockTask.say.mock.calls[0]?.[1]).toContain("save-a-problem")
+				expect(diffViewProvider["pendingSaveReports"].size).toBe(0)
+				expect(diffViewProvider["activeReportGenerations"].size).toBe(0)
+
+				// Case 3: save B pauses, save C supersedes B, then save B rejects -> C's claim stays intact.
+				let showDocBStarted!: () => void
+				const showDocBStartedPromise = new Promise<void>((resolve) => {
+					showDocBStarted = resolve
+				})
+				const showDocBGate = new Promise<vscode.TextEditor>((_resolve, reject) => {
+					rejectShowDocB = reject
+				})
+				vi.mocked(vscode.window.showTextDocument)
+					.mockImplementationOnce(() => {
+						showDocBStarted()
+						return showDocBGate
+					})
+					.mockResolvedValueOnce(makeTextEditor())
+
+				const saveBPromise = diffViewProvider.saveDirectly("test.ts", "content B2", true, true, 100)
+				await showDocBStartedPromise
+				await diffViewProvider.saveDirectly("test.ts", "content C", true, true, 100)
+				await waitForCondition(() => diffViewProvider["postSaveTails"].size === 1, "save C tail to register")
+				const genC = diffViewProvider["pendingSaveReports"].get(pathKey)?.generation
+
+				rejectShowDocB(new Error("open B2 failed"))
+				await expect(saveBPromise).rejects.toThrow("open B2 failed")
+				expect(diffViewProvider["pendingSaveReports"].get(pathKey)?.generation).toBe(genC)
+			} finally {
+				delayGates.forEach((release) => release())
+				vi.mocked(fs.writeFile).mockResolvedValue(undefined)
+				vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor())
+				mockDelay.mockImplementation(() => Promise.resolve())
+				vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() => [])
+			}
+		})
+
+		it("releases report ownership when provider.getState() rejects so a later save uses a fresh baseline", async () => {
+			const consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+			const provider = mockTask.providerRef.deref()
+			const originalGetState = provider.getState
+			const fileUri = makeUri(`${mockCwd}/test.ts`)
+			let tailProblem: vscode.Diagnostic | undefined
+			const makeProblem = (message: string): vscode.Diagnostic => ({
+				severity: vscode.DiagnosticSeverity.Error,
+				range: new vscode.Range(0, 0, 0, 1),
+				message,
+			})
+			const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+			const waitForCondition = async (
+				predicate: () => boolean,
+				label: string,
+				timeoutMs = 1000,
+			): Promise<void> => {
+				const deadline = Date.now() + timeoutMs
+				while (!predicate()) {
+					if (Date.now() >= deadline) {
+						throw new Error(`Timed out waiting for ${label}`)
+					}
+					await tick()
+				}
+			}
+
+			mockTask.say.mockClear()
+			vi.mocked(vscode.languages.getDiagnostics).mockClear()
+			vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() =>
+				tailProblem ? [[fileUri, [tailProblem]]] : [],
+			)
+			provider.getState = vi.fn().mockRejectedValueOnce(new Error("state read failed"))
+
+			try {
+				// Save 1 captures a clean baseline, then a diagnostic appears before its tail reads state.
+				await diffViewProvider.saveDirectly("test.ts", "first", true, true, 0)
+				tailProblem = makeProblem("stale-from-failed-tail")
+				await waitForCondition(
+					() => diffViewProvider["postSaveTails"].size === 0 && consoleWarnSpy.mock.calls.length > 0,
+					"failing tail to finish",
+				)
+
+				expect(consoleWarnSpy).toHaveBeenCalledWith(
+					expect.stringContaining("Post-save diagnostics emit failed:"),
+				)
+				expect(diffViewProvider["postSaveTails"].size).toBe(0)
+				expect(diffViewProvider["pendingSaveReports"].size).toBe(0)
+				expect(diffViewProvider["activeReportGenerations"].size).toBe(0)
+
+				// Restore getState and run Save 2 while the same diagnostic is already present.
+				// With a fresh baseline, Save 2 must not report it as a new problem.
+				provider.getState = originalGetState
+				await diffViewProvider.saveDirectly("test.ts", "second", true, true, 0)
+				await waitForCondition(() => diffViewProvider["postSaveTails"].size === 0, "second tail to finish")
+
+				expect(mockTask.say).not.toHaveBeenCalled()
+				expect(diffViewProvider["pendingSaveReports"].size).toBe(0)
+				expect(diffViewProvider["activeReportGenerations"].size).toBe(0)
+			} finally {
+				provider.getState = originalGetState
+				consoleWarnSpy.mockRestore()
+				vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() => [])
+			}
+		})
 	})
 
 	describe("saveChanges method with diagnostic settings", () => {
@@ -1680,6 +1946,7 @@ describe("DiffViewProvider", () => {
 						stateGates.push(resolve)
 					}),
 			)
+			const fileUri = makeUri(`${mockCwd}/test.ts`)
 			let tailProblem: vscode.Diagnostic | undefined
 			const makeProblem = (message: string): vscode.Diagnostic => ({
 				severity: vscode.DiagnosticSeverity.Error,
@@ -1687,15 +1954,29 @@ describe("DiffViewProvider", () => {
 				message,
 			})
 			const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+			const waitForCondition = async (
+				predicate: () => boolean,
+				label: string,
+				timeoutMs = 1000,
+			): Promise<void> => {
+				const deadline = Date.now() + timeoutMs
+				while (!predicate()) {
+					if (Date.now() >= deadline) {
+						throw new Error(`Timed out waiting for ${label}`)
+					}
+					await tick()
+				}
+			}
 			mockTask.say.mockClear()
 			vi.mocked(vscode.languages.getDiagnostics).mockClear()
 			vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() =>
-				tailProblem ? [[makeUri(`${mockCwd}/test.ts`), [tailProblem]]] : [],
+				tailProblem ? [[fileUri, [tailProblem]]] : [],
 			)
 			try {
-				// Save one: its tail takes the report and parks in the settings read.
-				tailProblem = makeProblem("stale-ownership-problem")
+				// Save one: capture an empty baseline first, then introduce the stale problem before
+				// releasing its delay so the tail only reports it if it ignores lost ownership.
 				await diffViewProvider.saveDirectly("test.ts", "content one", true, true, 100)
+				tailProblem = makeProblem("stale-ownership-problem")
 				await tick()
 				expect(delayGates.length).toBeGreaterThanOrEqual(1)
 				delayGates.shift()?.()
@@ -1717,15 +1998,14 @@ describe("DiffViewProvider", () => {
 				// Release the parked settings read: the first tail resumes without being cancelled, and
 				// the newer save is still waiting for its own settings read.
 				stateGates.shift()?.(stateResult)
-				await tick()
-				await new Promise((resolve) => setTimeout(resolve, 20))
+				await waitForCondition(() => diffViewProvider["postSaveTails"].size === 1, "superseded tail to exit")
 				expect(stateGates.length).toBe(1)
 				const emittedBeforeNewerSave = mockTask.say.mock.calls.map((call) => String(call[1]))
 				expect(emittedBeforeNewerSave.some((text) => text.includes("stale-ownership-problem"))).toBe(false)
 
 				// The newer save finishes and owns the report; its row is the only emitted row.
 				stateGates.shift()?.(stateResult)
-				await new Promise((resolve) => setTimeout(resolve, 20))
+				await waitForCondition(() => diffViewProvider["postSaveTails"].size === 0, "owning tail to finish")
 				expect(mockTask.say).toHaveBeenCalledTimes(1)
 				expect(mockTask.say.mock.calls[0]?.[1]).toContain("newest-save-problem")
 				expect(mockTask.say.mock.calls[0]?.[1]).not.toContain("stale-ownership-problem")
@@ -1736,6 +2016,7 @@ describe("DiffViewProvider", () => {
 				delayGates.forEach((release) => release())
 				stateGates.forEach((release) => release(stateResult))
 				mockDelay.mockImplementation(() => Promise.resolve())
+				vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() => [])
 			}
 		})
 
