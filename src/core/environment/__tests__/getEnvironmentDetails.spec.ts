@@ -259,11 +259,8 @@ describe("getEnvironmentDetails", () => {
 	it.each(["abandon", "reassign"])(
 		"preserves unread terminal output after %s during the workspace scan",
 		async (event) => {
-			const terminal = {
-				id: 12,
-				getLastCommand: vi.fn(() => "other task"),
-				getCurrentWorkingDirectory: () => mockCwd,
-			}
+			const readCommand = vi.fn(() => "other task")
+			const terminal = { id: 12, getLastCommand: () => readCommand(), getCurrentWorkingDirectory: () => mockCwd }
 			let owned = true
 			vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
 				busy && owned ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
@@ -279,7 +276,7 @@ describe("getEnvironmentDetails", () => {
 			const result = await getEnvironmentDetails(mockCline as Task, true)
 			expect(listFiles).toHaveBeenCalledOnce()
 			expect(pWaitFor).toHaveBeenCalledOnce()
-			expect(terminal.getLastCommand).not.toHaveBeenCalled()
+			expect(readCommand).not.toHaveBeenCalled()
 			expect(TerminalRegistry.getUnretrievedOutput).not.toHaveBeenCalled()
 			expect(mockCline.didEditFile).toBe(event === "abandon")
 			if (event === "abandon") {
