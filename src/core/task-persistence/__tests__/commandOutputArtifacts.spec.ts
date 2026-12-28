@@ -4,6 +4,7 @@ import * as path from "node:path"
 
 import {
 	artifactFileName,
+	releaseClosedCapture,
 	flushArtifactRegistrations,
 	listCommandOutputs,
 	registerCommandOutput,
@@ -56,6 +57,8 @@ describe("task command output references", () => {
 		const file = path.join(directory, name)
 		await fs.writeFile(file, "preserved")
 		expect(await listCommandOutputs(directory)).toEqual([])
+		expect(releaseClosedCapture(file)).toBe(true)
+		expect(await listCommandOutputs(directory)).toEqual([name])
 		const id = await registerCommandOutput(directory, { file, move: true })
 		expect(await listCommandOutputs(directory)).toEqual([id])
 		expect(await fs.readFile(path.join(directory, artifactFileName(id)!), "utf8")).toBe("preserved")

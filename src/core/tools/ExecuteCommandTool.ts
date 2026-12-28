@@ -8,7 +8,7 @@ import delay from "delay"
 
 import { CommandExecutionStatus, DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE, PersistedCommandOutput } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
-import { registerCommandOutput } from "../task-persistence/commandOutputArtifacts"
+import { registerCommandOutput, releaseClosedCapture } from "../task-persistence/commandOutputArtifacts"
 
 import { buildAutoDenyReason, checkAutoApproval } from "../auto-approval"
 import { BLANKET_DENY_AUTO_DENY_KINDS, isBlanketDenyEngaged, Task } from "../task/Task"
@@ -467,6 +467,7 @@ export async function executeCommandInTerminal(
 	}
 
 	let runInBackground = false
+	let detached = false
 	let completed = false
 	let result: string = ""
 	let persistedResult: PersistedCommandOutput | undefined
@@ -601,6 +602,7 @@ export async function executeCommandInTerminal(
 			schedulePartialCommandOutputUpdate()
 		},
 		onCompleted: async (output: string | undefined) => {
+			const detachedBeforeCompletion = detached || runInBackground
 			clearTimeout(pendingCommandOutputEmitTimer)
 			pendingCommandOutputEmitTimer = undefined
 
@@ -629,7 +631,7 @@ export async function executeCommandInTerminal(
 							output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length))
 					// Only a detached listener needs the final snapshot to reconstruct its capture.
 					// Foreground terminals can normalize escape sequences differently on completion.
-					const mismatch = runInBackground && !agrees
+					const mismatch = detachedBeforeCompletion && !agrees
 					if (hasSuffix && agrees) interceptor.write(output.slice(interceptedChars))
 					persistedResult = await interceptor.finalize(mismatch, ownsCapture)
 					if (mismatch) persistedResult.artifactPath = null
@@ -662,7 +664,9 @@ export async function executeCommandInTerminal(
 									})
 									persistedResult.artifactPath = fallback
 								} catch (renameError) {
-									persistedResult.artifactPath = null
+									// The closed staging name is already a supported ID. Release it for
+									// discovery only after publication has irreversibly failed.
+									if (!releaseClosedCapture(file)) persistedResult.artifactPath = null
 									console.warn("Capture could not be published", renameError)
 								}
 							}
@@ -716,6 +720,10 @@ export async function executeCommandInTerminal(
 	}
 
 	const process = terminal.runCommand(command, callbacks)
+	// A manual Continue detaches the line listener too, without firing the agent timeout.
+	void process.once?.("continue", () => {
+		detached = true
+	})
 	task.terminalProcesses.set(toolCallId, process)
 
 	// Dual-timeout logic:
@@ -726,6 +734,8 @@ export async function executeCommandInTerminal(
 	let agentTimeoutId: NodeJS.Timeout | undefined
 	let userTimeoutId: NodeJS.Timeout | undefined
 	let isUserTimedOut = false
+	// Publishing the optional short name must not hold the task past the agent deadline.
+	const publicationDeadline = Date.now() + (agentTimeout > 0 ? agentTimeout : 10000)
 
 	try {
 		const racers: Promise<void>[] = [process]
@@ -789,9 +799,21 @@ export async function executeCommandInTerminal(
 	await delay(50)
 
 	// The agent deadline also releases a command whose storage is still pending.
-	if (!runInBackground) await onCompletedPromise
+	if (!runInBackground && !completed) {
+		let timeout: NodeJS.Timeout | undefined
+		try {
+			await Promise.race([
+				onCompletedPromise,
+				new Promise<void>((resolve) => {
+					timeout = setTimeout(resolve, Math.max(0, Math.min(10000, publicationDeadline - Date.now())))
+				}),
+			])
+		} finally {
+			clearTimeout(timeout)
+		}
+	}
 
-	if (completed || (!runInBackground && exitDetails)) {
+	if (completed) {
 		const currentWorkingDir = terminal.getCurrentWorkingDirectory().toPosix()
 
 		// Use persisted output format when output was truncated and spilled to disk

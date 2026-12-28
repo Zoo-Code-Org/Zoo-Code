@@ -69,6 +69,7 @@ describe("ExecaTerminalProcess", () => {
 		terminalProcess["fullOutput"] = "already sent\npending\npartial"
 		terminalProcess["lastRetrievedIndex"] = "already sent\n".length
 		terminalProcess.continue()
+		expect(terminalProcess.listeners("line")).not.toContain(line)
 		terminalProcess.continue()
 		expect(line).toHaveBeenCalledExactlyOnceWith("pending\n")
 		expect(terminalProcess["lastRetrievedIndex"]).toBe("already sent\npending\n".length)

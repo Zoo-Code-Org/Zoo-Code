@@ -243,12 +243,9 @@ describe("Task dispose method", () => {
 		expect(task.dispose()).toBe(disposal)
 	})
 
-	test("should report command output registration drain failures before disposal completes", async () => {
+	test("reports directory lookup failures even after the task has disposed", async () => {
 		const cleanupError = new Error("cleanup failed")
-		let disposalComplete = false
-		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {
-			expect(disposalComplete).toBe(false)
-		})
+		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 		let rejectTaskDirectory!: (error: Error) => void
 		vi.mocked(getTaskDirectoryPath).mockReturnValueOnce(
 			new Promise((_, reject) => {
@@ -257,19 +254,15 @@ describe("Task dispose method", () => {
 		)
 
 		const disposal = task.dispose()
-		void disposal.then(() => {
-			disposalComplete = true
-		})
+		await disposal
 		rejectTaskDirectory(cleanupError)
 		await vi.waitFor(() => expect(consoleErrorSpy).toHaveBeenCalled())
 
 		expect(consoleErrorSpy).toHaveBeenCalledWith("Error flushing command output references:", cleanupError)
-		await disposal
-		expect(disposalComplete).toBe(true)
 		consoleErrorSpy.mockRestore()
 	})
 
-	test("should wait for deferred output cleanup and memoize repeated disposal", async () => {
+	test("finishes disposal independently of another producer while retaining a shared disposal promise", async () => {
 		let resolveCleanup!: () => void
 		vi.mocked(flushArtifactRegistrations).mockReturnValueOnce(
 			new Promise((resolve) => {
@@ -287,12 +280,11 @@ describe("Task dispose method", () => {
 		await vi.waitFor(() => expect(flushArtifactRegistrations).toHaveBeenCalledOnce())
 
 		expect(secondDisposal).toBe(firstDisposal)
-		expect(disposalComplete).toBe(false)
+		await firstDisposal
+		expect(disposalComplete).toBe(true)
 		expect(removeAllListenersSpy).toHaveBeenCalledOnce()
 
 		resolveCleanup()
-		await firstDisposal
-		expect(disposalComplete).toBe(true)
 	})
 
 	test("should await diff reversion during abort without waiting for output cleanup", async () => {
@@ -320,17 +312,8 @@ describe("Task dispose method", () => {
 		resolveReversion()
 		await abort
 		expect(saveMessages).toHaveBeenCalledOnce()
-
-		let disposalComplete = false
-		void task.dispose().then(() => {
-			disposalComplete = true
-		})
-		await Promise.resolve()
-		expect(disposalComplete).toBe(false)
-
-		resolveCleanup()
 		await task.dispose()
-		expect(disposalComplete).toBe(true)
+		resolveCleanup()
 	})
 
 	test("should expose completion of deferred diff reversion", async () => {

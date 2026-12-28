@@ -18,6 +18,7 @@ vitest.mock("../../../utils/storage", () => ({
 }))
 vitest.mock("../../task-persistence/commandOutputArtifacts", () => ({
 	registerCommandOutput: vitest.fn(),
+	releaseClosedCapture: vitest.fn(() => false),
 }))
 const filesystemMocks = vitest.hoisted(() => ({
 	rename: vitest.fn().mockResolvedValue(undefined),
@@ -620,6 +621,42 @@ describe("executeCommand", () => {
 				expect(registerCommandOutput).not.toHaveBeenCalled()
 			},
 		)
+		it("bounds a stalled foreground registration after exit", async () => {
+			vitest.useFakeTimers()
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			let publish!: (id: string) => void
+			let finish!: Promise<void>
+			vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
+				preview: "visible",
+				totalBytes: 20000,
+				truncated: true,
+				artifactPath: "/storage/cmd-123.45.ready",
+			})
+			vitest.mocked(registerCommandOutput).mockReturnValueOnce(
+				new Promise((resolve) => {
+					publish = resolve
+				}),
+			)
+			mockTerminal.runCommand.mockImplementation((_command: string, events: RooTerminalCallbacks) => {
+				events.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				finish = Promise.resolve(events.onCompleted("visible", mockProcess))
+				return mockProcess
+			})
+			const execution = executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "stalled",
+				command: "echo test",
+				agentTimeout: 500,
+				terminalShellIntegrationDisabled: false,
+			})
+			await vitest.advanceTimersByTimeAsync(501)
+			expect(registerCommandOutput).toHaveBeenCalledOnce()
+			const [, answer] = await execution
+			expect(answer).toContain("Output is being saved")
+			expect(answer).not.toContain("Artifact ID:")
+			publish("output-7")
+			await finish
+		})
 		it("releases the caller while background registration is stalled", async () => {
 			vitest.useFakeTimers()
 			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
@@ -668,7 +705,14 @@ describe("executeCommand", () => {
 		it.each(["different ending", "capt", "replaced", ""])("rejects divergent snapshot %s", async (snapshot) => {
 			vitest.useFakeTimers()
 			let finish!: RooTerminalCallbacks["onCompleted"]
-			const pending = Object.assign(new Promise<void>(() => {}), { continue: vitest.fn(), abort: vitest.fn() })
+			let detach!: () => void
+			const pending = Object.assign(new Promise<void>(() => {}), {
+				once: (event: string, listener: () => void) => {
+					if (event === "continue") detach = listener
+				},
+				continue: vitest.fn(),
+				abort: vitest.fn(),
+			})
 			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((text) => text)
 			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
 			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize")
@@ -684,9 +728,11 @@ describe("executeCommand", () => {
 				command: "echo test",
 				terminalShellIntegrationDisabled: false,
 			})
+			await vitest.advanceTimersByTimeAsync(5)
+			detach()
+			await finish(snapshot, mockProcess)
 			await vitest.advanceTimersByTimeAsync(1100)
 			const [, answer] = await execution
-			await finish(snapshot, mockProcess)
 			expect(finalize).toHaveBeenCalledWith(true, expect.any(Function))
 			await vitest.waitFor(() =>
 				expect(mockTask.say).toHaveBeenCalledWith(

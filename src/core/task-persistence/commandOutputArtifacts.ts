@@ -11,6 +11,14 @@ const legacyName = /^cmd-\d+\.txt$/
 const fallbackName = /^cmd-\d+\.[1-9]\d*\.fallback$/
 const completeName = /^cmd-\d+\.([1-9]\d*)\.ready$/
 
+// Only names left by a failed publish need this hint while their owner is alive.
+// No output data or Task references are held. Another host recovers them by PID.
+const releasedCaptures = new Set<string>()
+export function releaseClosedCapture(file: string): boolean {
+	if (Number(completeName.exec(path.basename(file))?.[1]) !== process.pid) return false
+	releasedCaptures.add(path.resolve(file))
+	return true
+}
 export function artifactFileName(id: string): string | undefined {
 	if (legacyName.test(id) || fallbackName.test(id) || completeName.test(id) || shortName.test(id)) return id
 	if (/^output-[1-9]\d*$/.test(id)) return `${id}.txt`
@@ -112,6 +120,10 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 		const files = await fs.readdir(outputDir)
 		await sweepAbandonedCaptures(outputDir, files)
 		const names = new Set(files)
+		for (const file of releasedCaptures) {
+			if (path.dirname(file) === path.resolve(outputDir) && !names.has(path.basename(file)))
+				releasedCaptures.delete(file)
+		}
 		const artifacts = await Promise.all(
 			files
 				.filter((file) => {
@@ -119,7 +131,8 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 					// recovery names once their owner can no longer publish a numbered ID.
 					const owner = completeName.exec(file)
 					return owner
-						? !names.has(file.replace(/\.ready$/, ".fallback")) && ownerExited(Number(owner[1]))
+						? !names.has(file.replace(/\.ready$/, ".fallback")) &&
+								(releasedCaptures.has(path.resolve(outputDir, file)) || ownerExited(Number(owner[1])))
 						: shortName.test(file) || legacyName.test(file) || fallbackName.test(file)
 				})
 				.map(async (file) => {

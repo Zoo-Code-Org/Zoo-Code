@@ -3858,8 +3858,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		// Keep saved outputs across task switches/restarts. Only deleting the task directory
-		// deletes its artifacts; disposal merely drains registrations already in flight.
-		const pendingCleanup = getTaskDirectoryPath(this.globalStoragePath, this.taskId)
+		// deletes artifacts. Never hold this task behind another owner publishing there.
+		void getTaskDirectoryPath(this.globalStoragePath, this.taskId)
 			.then((taskDir) => {
 				const outputDir = path.join(taskDir, "command-output")
 				return flushArtifactRegistrations(outputDir)
@@ -3893,7 +3893,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			console.error("Error reverting diff changes:", error)
 		}
 
-		await pendingCleanup
 		await this.diffReversionPromise
 	}
 
