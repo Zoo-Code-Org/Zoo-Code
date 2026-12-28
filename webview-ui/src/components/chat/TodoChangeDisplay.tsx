@@ -12,6 +12,7 @@ interface TodoItem {
 interface TodoChangeDisplayProps {
 	previousTodos: TodoItem[]
 	newTodos: TodoItem[]
+	showReplacement?: boolean
 }
 
 function getTodoIcon(status: TodoStatus | null) {
@@ -25,14 +26,14 @@ function getTodoIcon(status: TodoStatus | null) {
 	}
 }
 
-export function TodoChangeDisplay({ previousTodos, newTodos }: TodoChangeDisplayProps) {
+export function TodoChangeDisplay({ previousTodos, newTodos, showReplacement }: TodoChangeDisplayProps) {
 	const { t } = useAppTranslation()
 	const isInitialState = previousTodos.length === 0
 
 	// Determine which todos to display
 	let todosToDisplay: TodoItem[]
 
-	if (isInitialState && newTodos.length > 0) {
+	if (showReplacement || isInitialState) {
 		// For initial state, show all todos in their original order
 		todosToDisplay = newTodos
 	} else {
@@ -51,7 +52,7 @@ export function TodoChangeDisplay({ previousTodos, newTodos }: TodoChangeDisplay
 	}
 
 	// If no todos to display, don't render anything
-	if (todosToDisplay.length === 0) {
+	if (!showReplacement && todosToDisplay.length === 0) {
 		return null
 	}
 
@@ -61,6 +62,7 @@ export function TodoChangeDisplay({ previousTodos, newTodos }: TodoChangeDisplay
 				<ListChecks className="size-4 shrink-0" />
 				<span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-base font-semibold">
 					{t("chat:todo.updated")}
+					{showReplacement && " (" + newTodos.length + ")"}
 				</span>
 			</div>
 

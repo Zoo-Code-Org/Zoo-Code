@@ -76,24 +76,15 @@ describe("ChatRow - denied commands", () => {
 	})
 })
 
-vi.mock("../TodoChangeDisplay", () => ({
-	TodoChangeDisplay: ({
-		previousTodos,
-		newTodos,
-	}: React.ComponentProps<typeof import("../TodoChangeDisplay").TodoChangeDisplay>) => (
-		<div data-testid="checklist">{JSON.stringify([previousTodos, newTodos])}</div>
-	),
-}))
-
-it.each(["proposedTodos", "todos"])("renders %s against the last accepted list", (key) => {
-	const item = { id: "a", content: "original", status: "pending" }
-	const proposal = { ...item, content: "replacement" }
+it.each(["proposedTodos", "todos", "clear"])("renders the %s checklist even after the active task advances", (key) => {
+	const item = { id: "a", content: "original", status: "pending" as const }
+	const proposal = { ...item, content: "replacement", status: key === "todos" ? "completed" : "pending" }
 	const tool = "updateTodoList"
 	const message = {
 		type: "ask" as const,
 		ask: "tool" as const,
 		ts: 3,
-		text: JSON.stringify({ tool, [key]: [proposal] }),
+		text: JSON.stringify({ tool, ...(key === "clear" ? { proposedTodos: [] } : { [key]: [proposal] }) }),
 	}
 	renderWithExtensionState(
 		<ChatRowContent
@@ -109,6 +100,7 @@ it.each(["proposedTodos", "todos"])("renders %s against the last accepted list",
 		/>,
 		{
 			state: {
+				currentTaskTodos: [{ ...item, content: "newer task state" }],
 				clineMessages: [
 					{ type: "say", say: "user_edit_todos", ts: 1, text: JSON.stringify({ tool, todos: [item] }) },
 					{ ...message, ts: 2, autoApprovalDecision: "deny", text: JSON.stringify({ tool, todos: [] }) },
@@ -118,5 +110,8 @@ it.each(["proposedTodos", "todos"])("renders %s against the last accepted list",
 			},
 		},
 	)
-	expect(screen.getByTestId("checklist").textContent).toBe(JSON.stringify([[item], [proposal]]))
+	expect(screen.queryByText("newer task state")).toBeNull()
+	expect(screen.queryByText("original")).toBeNull()
+	if (key === "clear") expect(screen.getByText(/\(0\)/)).toBeInTheDocument()
+	else expect(screen.getByText("replacement")).toBeInTheDocument()
 })

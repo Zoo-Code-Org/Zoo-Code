@@ -200,7 +200,6 @@ export const ChatRowContent = ({
 		mode,
 		apiConfiguration,
 		clineMessages,
-		currentTaskTodos,
 		currentTaskItem,
 		enableCheckpoints,
 		timeFormat,
@@ -586,9 +585,15 @@ export const ChatRowContent = ({
 				}
 				const todos = proposal.proposedTodos ?? proposal.todos ?? []
 				// Get previous todos from the latest todos in the task context
-				const previousTodos = getLatestTodo(clineMessages, message.ts, currentTaskTodos)
+				const previousTodos = getLatestTodo(clineMessages, message.ts)
 
-				return <TodoChangeDisplay previousTodos={previousTodos} newTodos={todos} />
+				return (
+					<TodoChangeDisplay
+						previousTodos={previousTodos}
+						newTodos={todos}
+						showReplacement={proposal.proposedTodos !== undefined}
+					/>
+				)
 			}
 			case "readFile":
 				// Check if this is a batch file permission request
