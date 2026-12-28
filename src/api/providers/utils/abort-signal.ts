@@ -137,7 +137,14 @@ export function bridgeExternalAbortSignal(
 			return
 		}
 		try {
-			hooks.onAbort(reason)
+			const result: unknown = hooks.onAbort(reason)
+			if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+				void Promise.resolve(result).catch((error: unknown) => {
+					// Same contract as a synchronous throw: report the failure without
+					// leaving an unhandled rejection on the abort path.
+					console.warn("[abort-signal] bridge: onAbort hook rejected", error)
+				})
+			}
 		} catch (error) {
 			// The controller is already aborted by the time notify runs here: the hook
 			// error is reported, not dropped, and dispose still reaches the caller.

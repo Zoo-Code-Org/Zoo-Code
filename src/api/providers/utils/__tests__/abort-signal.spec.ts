@@ -977,6 +977,36 @@ describe("bridgeExternalAbortSignal", () => {
 		bridge?.dispose()
 	})
 
+	it("catches rejected promises returned by onAbort without unhandled rejections", async () => {
+		const external = new AbortController()
+		const hookError = new Error("async hook blew up")
+		const warnSpy = vitest.spyOn(console, "warn").mockImplementation(() => {})
+		const unhandled: unknown[] = []
+		const onUnhandledRejection = (reason: unknown) => unhandled.push(reason)
+		process.on("unhandledRejection", onUnhandledRejection)
+		let bridge: ReturnType<typeof bridgeExternalAbortSignal> | undefined
+		let warnCalls: unknown[][] = []
+		try {
+			bridge = bridgeExternalAbortSignal(external.signal, {
+				onAbort: async () => {
+					throw hookError
+				},
+			})
+			external.abort()
+			await flushMacrotasks()
+			warnCalls = warnSpy.mock.calls.map((call) => [...call])
+		} finally {
+			process.off("unhandledRejection", onUnhandledRejection)
+			warnSpy.mockRestore()
+			bridge?.dispose()
+		}
+
+		expect(bridge?.controller.signal.aborted).toBe(true)
+		expect(unhandled).toHaveLength(0)
+		expect(warnCalls).toHaveLength(1)
+		expect(warnCalls[0]?.[1]).toBe(hookError)
+	})
+
 	it("runs the onAbort hook when the external signal was already aborted", () => {
 		const external = new AbortController()
 		const reason = new Error("already stopped")
