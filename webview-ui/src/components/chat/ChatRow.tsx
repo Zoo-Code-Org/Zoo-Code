@@ -233,6 +233,7 @@ export const ChatRowContent = ({
 		apiConfiguration,
 		clineMessages,
 		currentTaskItem,
+		clineMessagesSyncNeeded,
 		enableCheckpoints,
 		timeFormat,
 		dateFormat,
@@ -630,13 +631,15 @@ export const ChatRowContent = ({
 									{t("chat:fileOperations.wantsToReadMultiple")}
 								</span>
 							</div>
-							<BatchFilePermission
-								files={tool.batchFiles || []}
-								onPermissionResponse={(response) => {
-									onBatchFileResponse?.(response)
-								}}
-								ts={message?.ts}
-							/>
+							{!clineMessagesSyncNeeded && (
+								<BatchFilePermission
+									files={tool.batchFiles || []}
+									onPermissionResponse={(response) => {
+										onBatchFileResponse?.(response)
+									}}
+									ts={message?.ts}
+								/>
+							)}
 						</>
 					)
 				}
@@ -1766,7 +1769,7 @@ export const ChatRowContent = ({
 									suggestions={followUpData?.suggest}
 									onSuggestionClick={onSuggestionClick}
 									ts={message?.ts}
-									onCancelAutoApproval={onFollowUpUnmount}
+									onCancelAutoApproval={message.partial ? undefined : onFollowUpUnmount}
 									isAnswered={isFollowUpAnswered}
 									isFollowUpAutoApprovalPaused={isFollowUpAutoApprovalPaused}
 								/>

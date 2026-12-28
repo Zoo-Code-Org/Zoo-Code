@@ -1758,7 +1758,7 @@ export class ClineProvider
 			prompt.ask === "command_output" &&
 			!prompt.isAnswered &&
 			!!task?.terminalProcesses.size
-		if (!webview || this._disposed || (terminalStopOnly && !stoppingCommand))
+		if (!webview || this._disposed || (terminalStopOnly && !stoppingCommand && !(secondary && task?.isStreaming)))
 			throw new Error("Chat is synchronizing. Retry after the transcript reloads.")
 		const requestId = crypto.randomUUID()
 		let listener: vscode.Disposable | undefined
@@ -1789,7 +1789,21 @@ export class ClineProvider
 						resolve(owner.handleTerminalOperation("abort"))
 						return
 					}
-					if (reply.transcriptSyncNeeded || terminalStopOnly || this.awaitingTranscriptHydration)
+					// This acknowledges renderer dispatch. A subsequent host transition cannot undo it.
+					if (
+						secondary &&
+						reply.cancelStreaming &&
+						task &&
+						task === this.getCurrentTask() &&
+						task.taskId === reply.taskId &&
+						task.isStreaming &&
+						!this._disposed &&
+						webview === this.view?.webview
+					) {
+						resolve(this.cancelTask())
+						return
+					}
+					if (reply.cancelStreaming || reply.transcriptSyncNeeded || terminalStopOnly)
 						reject(new Error("Chat is synchronizing. Retry after the transcript reloads."))
 					else resolve()
 				})

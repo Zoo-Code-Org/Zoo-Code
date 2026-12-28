@@ -491,24 +491,31 @@ export const ExtensionStateContextProvider: React.FC<{
 					if (newState.currentTaskItem) {
 						historyCache.intern(newState.currentTaskItem)
 					}
-					setState((prevState) => ({
-						...mergeExtensionState(prevState, newState),
-						interruptedFollowUp:
-							rejectedDelta && prevState.clineMessages.at(-1)?.ask === "followup"
-								? { taskId: prevState.currentTaskId, ts: prevState.clineMessages.at(-1)!.ts }
-								: prevState.interruptedFollowUp,
-						clineMessagesSyncNeeded:
-							rejectedDelta ||
-							(newState.clineMessages !== undefined && !staleMessages
-								? false
-								: prevState.clineMessagesSyncNeeded),
-					}))
+					setState((prevState) => {
+						const prompt = rejectedDelta
+							? prevState.clineMessages.findLast((row) => row.type === "ask")
+							: undefined
+						return {
+							...mergeExtensionState(prevState, newState),
+							interruptedFollowUp:
+								prompt?.ask === "followup" && !prompt.partial
+									? { taskId: prevState.currentTaskId, ts: prompt.ts }
+									: prevState.interruptedFollowUp,
+							clineMessagesSyncNeeded:
+								rejectedDelta ||
+								(newState.clineMessages !== undefined && !staleMessages
+									? false
+									: prevState.clineMessagesSyncNeeded),
+						}
+					})
 					if (message.type === "clineMessagesSync") break
 					if (newState.apiConfiguration !== undefined || !rejectedDelta) {
 						setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
 					}
-					if (!rejectedDelta) setDidHydrateState(true)
-					recordDiagnosticsHydration(true)
+					if (!rejectedDelta) {
+						setDidHydrateState(true)
+						recordDiagnosticsHydration(true)
+					}
 					// Update alwaysAllowFollowupQuestions if present in state message
 					if ((newState as any).alwaysAllowFollowupQuestions !== undefined) {
 						setAlwaysAllowFollowupQuestions((newState as any).alwaysAllowFollowupQuestions)

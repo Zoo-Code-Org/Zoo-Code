@@ -817,7 +817,10 @@ describe("webviewMessageHandler - transcript recovery", () => {
 		const cancelAutoApprovalTimeout = vi.fn()
 		const task = {
 			taskId: "current",
-			clineMessages: [{ ts: 7, type: "ask" as const, ask: "followup" as const }],
+			clineMessages: [
+				{ ts: 7, type: "ask" as const, ask: "followup" as const },
+				{ ts: 8, type: "say" as const, say: "text" as const },
+			],
 			cancelAutoApprovalTimeout,
 		}
 		vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValueOnce(task)

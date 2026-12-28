@@ -1008,6 +1008,20 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "invoke":
 					if (message.invokeExpiresAt !== undefined && Date.now() >= message.invokeExpiresAt) return
 					if (message.requestId) {
+						if (
+							message.invoke === "secondaryButtonClick" &&
+							isStreaming &&
+							currentTaskId &&
+							!canKillDuringSync
+						) {
+							vscode.postMessage({
+								type: "chatInvokeResult",
+								requestId: message.requestId,
+								cancelStreaming: true,
+								taskId: currentTaskId,
+							})
+							return
+						}
 						if (message.invoke === "secondaryButtonClick" && canKillDuringSync) {
 							vscode.postMessage({
 								type: "chatInvokeResult",
@@ -1079,6 +1093,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[
 			canKillDuringSync,
 			currentTaskId,
+			isStreaming,
 			lastMessage,
 			clineMessagesSyncNeeded,
 			finishManualCondenseWait,
@@ -1593,10 +1608,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		],
 	)
 
-	const handleBatchFileResponse = useCallback((response: { [key: string]: boolean }) => {
-		// Handle batch file response, e.g., for file uploads
-		vscode.postMessage({ type: "askResponse", askResponse: "objectResponse", text: JSON.stringify(response) })
-	}, [])
+	const handleBatchFileResponse = useCallback(
+		(response: { [key: string]: boolean }) => {
+			if (clineMessagesSyncNeeded) return
+			// Handle batch file response, e.g., for file uploads
+			vscode.postMessage({ type: "askResponse", askResponse: "objectResponse", text: JSON.stringify(response) })
+		},
+		[clineMessagesSyncNeeded],
+	)
 
 	// Cancel backend auto-approval timeout when FollowUpSuggest's countdown effect cleans up.
 	// This is called when auto-approve is toggled off, a suggestion is clicked, or the component unmounts.

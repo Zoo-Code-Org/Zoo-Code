@@ -839,6 +839,7 @@ export interface WebviewMessage {
 	diagnostics?: WebviewDiagnosticsSnapshot
 	ids?: string[]
 	transcriptSyncNeeded?: boolean
+	cancelStreaming?: boolean
 	terminalOperation?: "continue" | "abort"
 	messageTs?: number
 	timestamp?: number // For webviewHeartbeat

@@ -3885,6 +3885,38 @@ describe("ClineProvider", () => {
 		},
 	)
 
+	test("accepts a dispatch acknowledgement when the host began repairing after the renderer acted", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.hydrateWebviewTranscript(provider.beginWebviewTranscriptSession(true))
+		mockWebviewView.webview.onDidReceiveMessage.mockImplementationOnce((receive: (value: object) => void) => {
+			mockPostMessage.mockImplementationOnce(async ({ requestId }: ExtensionMessage) => {
+				provider.beginWebviewTranscriptSession(true)
+				receive({ type: "chatInvokeResult", requestId, transcriptSyncNeeded: false })
+				return true
+			})
+			return { dispose: vi.fn() }
+		})
+		await expect(
+			provider.postMessageToWebview({ type: "invoke", invoke: "sendMessage", text: "once" }),
+		).resolves.toBeUndefined()
+	})
+	test("allows a streaming stop only for the task that was bound during launch", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		const owner = new Task(defaultTaskOptions)
+		owner.isStreaming = true
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(owner)
+		const stop = vi.spyOn(provider, "cancelTask").mockResolvedValue(undefined)
+		provider.beginWebviewTranscriptSession(true)
+		mockWebviewView.webview.onDidReceiveMessage.mockImplementationOnce((receive: (value: object) => void) => {
+			mockPostMessage.mockImplementationOnce(async ({ requestId }: ExtensionMessage) => {
+				receive({ type: "chatInvokeResult", requestId, cancelStreaming: true, taskId: owner.taskId })
+				return true
+			})
+			return { dispose: vi.fn() }
+		})
+		await provider.postMessageToWebview({ type: "invoke", invoke: "secondaryButtonClick" })
+		expect(stop).toHaveBeenCalledOnce()
+	})
 	test("expires a missing renderer reply and disposes the listener", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 		await provider.hydrateWebviewTranscript(provider.beginWebviewTranscriptSession(true))

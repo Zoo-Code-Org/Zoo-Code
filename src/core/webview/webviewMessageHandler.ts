@@ -1,3 +1,4 @@
+import { findLast } from "../../shared/array"
 import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import * as path from "path"
 import * as os from "os"
@@ -2318,11 +2319,12 @@ export const webviewMessageHandler = async (
 			const task = provider.getCurrentTask()
 			if (!task) break
 			if (message.messageTs !== undefined) {
-				const prompt = task.clineMessages.at(-1)
+				const prompt = findLast(task.clineMessages, (row) => row.type === "ask")
 				if (
 					!message.taskId ||
 					task.taskId !== message.taskId ||
 					prompt?.ts !== message.messageTs ||
+					prompt.partial ||
 					prompt.ask !== "followup" ||
 					prompt.isAnswered
 				)
