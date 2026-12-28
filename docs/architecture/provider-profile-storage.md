@@ -30,6 +30,8 @@ A mutation takes the local mutex and a host operation lock. It checks the revisi
 The active commit takes a separate host lock for its freshness check, reservation and encrypted store.
 Reset releases the active lock after the empty record is acknowledged. It then takes the operation lock for cleanup.
 A pending supporting write in a peer window cannot block that empty commit. Cleanup waits for the pending operation.
+If that lock stays unavailable beyond its retry limit, reset reports ProviderSettingsResetCleanupError.
+The empty record remains committed, but stored settings can remain. Run reset again to retry cleanup.
 Same-window reset waits for the local mutation callback to settle. The empty commit does not clear another window's loaded credentials.
 Named-profile reset uses the same operation lock. Reset never holds the active lock while waiting for that lock.
 It reserves a new revision before the encrypted store. It publishes the local snapshot after acknowledgement.
@@ -143,8 +145,10 @@ The API adapter leaves that handoff to the common path. Direct profile selection
 
 Task publication and reset share the [task admission contract](./task-lifecycle-target-architecture.md#task-admission-contract-3112).
 All publication entries use shared-context admission before parent locks. Nested installations call private bodies.
-Reset clears task views sharing that context. Cancellation restoration checks the exact Task instance after admission.
-Named starts compare live provider settings after asynchronous state reads and before eviction.
+Reset clears task views sharing that context through the existing eviction path.
+An active delegated child becomes interrupted, and its parent keeps the delegation link. Cancellation restoration checks the exact Task instance after admission.
+Named starts compare active-profile values after asynchronous state reads and before eviction.
+Indexing credentials are global and do not change named-start eligibility.
 
 Task setup is not one transaction across profile storage, extension state and VS Code settings.
 All non-provider settings and custom-mode writes follow successful eviction.
@@ -152,6 +156,8 @@ The replacement then reads its constructor settings, while its checked provider 
 New-task profile selection does not change a shared mode mapping during preparation.
 If a command-policy write fails, no task is created and the incumbent remains evicted.
 The selected profile and acknowledged settings stay in effect.
+A refreshed organization policy can also reject the replacement after eviction, even when settings writes succeed.
+The final policy check stays authoritative. It does not restore an incumbent that the new policy might disallow.
 The error tells the caller to check command settings before retrying. The flow does not restore an old snapshot over a newer change.
 If import activation cannot acquire its lock, the import keeps its saved profiles and returns a warning.
 Other activation errors still fail the import. A stale view still requires a reload.
@@ -173,7 +179,8 @@ Namespace recovery and published legacy-profile compatibility remain unchanged.
 
 Normal saves and profile selection use the same controls. No new confirmation or automatic retry is added.
 API profile switches and edits to provider values check freshness before companion global settings are written.
-A stale request of that kind reports the existing reload error and leaves those companion settings unchanged.
+When preflight rejects a stale request, it reports the reload error before any companion settings change.
+A peer can change the revision after preflight. If the final freshness check rejects, acknowledged companion settings remain saved.
 A same-profile request that changes only companion settings writes them outside that preflight.
 If it also repeats the current profile name, that name write checks freshness.
 The request can fail while companion settings remain saved.

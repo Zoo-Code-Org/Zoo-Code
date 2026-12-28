@@ -144,6 +144,7 @@ import {
 	assertProviderProfileBound,
 	isActiveProviderKey,
 	parseActiveProviderValues,
+	pickActiveProviderValues,
 } from "../config/activeProviderSettings"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
 import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
@@ -3867,7 +3868,7 @@ export class ClineProvider
 		await this.customModesManager.resetCustomModes()
 		for (const provider of providers) {
 			provider.customModesManager.clearCache()
-			while (provider.getCurrentTask()) await provider.removeClineFromStack()
+			while (provider.getCurrentTask()) await provider.evictCurrentTask()
 		}
 		await Promise.all(providers.map((provider) => provider.postStateToWebview()))
 		await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
@@ -4426,20 +4427,22 @@ export class ClineProvider
 				)
 				requestedProfile = {
 					name: this.contextProxy.getValue("currentApiConfigName"),
-					settings: this.contextProxy.getProviderSettings(),
+					settings: pickActiveProviderValues(this.contextProxy.getProviderSettings()),
 				}
 				requestedProfile.settings.apiProvider ??= providerIdentifiers.anthropic
 			}
 		}
 
 		const { apiConfiguration, organizationAllowList, currentApiConfigName } = await this.getState()
-		const liveProviderSettings = requestedProfile ? this.contextProxy.getProviderSettings() : undefined
+		const liveProviderSettings = requestedProfile
+			? pickActiveProviderValues(this.contextProxy.getProviderSettings())
+			: undefined
 		if (liveProviderSettings) liveProviderSettings.apiProvider ??= providerIdentifiers.anthropic
 		if (
 			requestedProfile &&
 			(requestedProfile.name !== configuration.currentApiConfigName ||
 				this.contextProxy.getValue("currentApiConfigName") !== configuration.currentApiConfigName ||
-				!deepEqual(apiConfiguration, requestedProfile.settings) ||
+				!deepEqual(pickActiveProviderValues(apiConfiguration), requestedProfile.settings) ||
 				!deepEqual(liveProviderSettings, requestedProfile.settings))
 		) {
 			throw new Error(

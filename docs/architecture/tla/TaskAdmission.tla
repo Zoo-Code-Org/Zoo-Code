@@ -44,6 +44,8 @@ EXTENDS Naturals, Sequences, FiniteSets
    Preparation calls are a model gap. Existing public cancellation tests cover history and no-history paths. *)
 (* Source fault: dropping skipPreparation makes the history case load twice. Both restored cases pass.
    This forwards the trunk option; it adds no task transition or model variable. *)
+(* CR6533344449: registry cleanup is covered; persisted child interruption is a model gap.
+   Reset must use the existing eviction adapter. The reducer model already covers interrupt(child). *)
 CONSTANT Fault
 Jobs == {"a", "b", "reset"}
 Entities == Jobs \cup {"child"}

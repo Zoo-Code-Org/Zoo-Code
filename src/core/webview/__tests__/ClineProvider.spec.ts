@@ -9981,9 +9981,9 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				},
 			)
 
-			it.each([false, true])(
-				"checks live named credentials after custom-mode I/O (changed: %s)",
-				async (changed) => {
+			it.each(["unchanged", "provider", "indexing"] as const)(
+				"checks live named credentials after custom-mode I/O (change: %s)",
+				async (change) => {
 					const { task } = await setupIncumbent()
 					let release = () => {}
 					let entered = () => {}
@@ -10012,14 +10012,16 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					)
 					try {
 						await started
-						if (changed)
+						if (change === "provider")
 							await replaceProviderSettings(
 								provider.contextProxy,
 								{ ...provider.contextProxy.getProviderSettings(), apiKey: "newer-key" },
 								"selected",
 							)
+						if (change === "indexing")
+							await provider.contextProxy.setValue("codeIndexQdrantApiKey", "index-key")
 						release()
-						if (changed) {
+						if (change === "provider") {
 							await expect(creating).rejects.toThrow("profile changed during task setup")
 							expect(evict).not.toHaveBeenCalled()
 							expect(provider.getCurrentTask()).toBe(task)
@@ -10027,6 +10029,9 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 							const replacement = await creating
 							expect(provider.getCurrentTask()).toBe(replacement)
 							expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration.apiKey).toBe("selected-key")
+							expect(provider.contextProxy.getProviderSettings().codeIndexQdrantApiKey).toBe(
+								change === "indexing" ? "index-key" : undefined,
+							)
 						}
 					} finally {
 						release()
@@ -10196,10 +10201,28 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				vi.spyOn(peer, "postStateToWebview").mockResolvedValue(undefined)
 				vi.spyOn(foreign, "postStateToWebview").mockResolvedValue(undefined)
 				try {
-					await peer.createTask("peer", undefined, undefined, { taskId: "peer-loaded", startTask: false })
+					const peerTask = await peer.createTask("peer", undefined, undefined, {
+						taskId: "peer-loaded",
+						startTask: false,
+					})
 					const foreignTask = await foreign.createTask("foreign", undefined, undefined, {
 						taskId: "foreign-loaded",
 						startTask: false,
+					})
+					await peer.taskHistoryStore.initialized
+					const history = { number: 1, ts: 1, task: "delegation", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+					peer.taskHistoryStore["cache"].set("peer-parent", {
+						...history,
+						id: "peer-parent",
+						status: "delegated",
+						awaitingChildId: peerTask.taskId,
+						delegatedToId: peerTask.taskId,
+					})
+					peer.taskHistoryStore["cache"].set(peerTask.taskId, {
+						...history,
+						id: peerTask.taskId,
+						status: "active",
+						parentTaskId: "peer-parent",
 					})
 					peer["localModeConfigIds"].set("code", "old-peer-profile")
 					peer["initialModeConfigIds"] = Promise.resolve({ code: "old-peer-profile" })
@@ -10220,6 +10243,14 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					await provider.resetState()
 					expect(provider.getCurrentTask()).toBeUndefined()
 					expect(peer.getCurrentTask()).toBeUndefined()
+					expect(peer.taskHistoryStore.get(peerTask.taskId)).toMatchObject({
+						status: "interrupted",
+						parentTaskId: "peer-parent",
+					})
+					expect(peer.taskHistoryStore.get("peer-parent")).toMatchObject({
+						status: "delegated",
+						awaitingChildId: peerTask.taskId,
+					})
 					expect(foreign.getCurrentTask()).toBe(foreignTask)
 					expect(peer.postStateToWebview).toHaveBeenCalled()
 					expect(foreign.postStateToWebview).not.toHaveBeenCalled()

@@ -51,7 +51,7 @@ TLA+/PlusCal or Quint with TLC becomes a better fit when the lifecycle needs tem
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Task record and status    | `HistoryItem` persisted by `TaskHistoryStore`                                                                        |
 | `delegate(parent, child)` | `ClineProvider.delegateParentAndOpenChild`                                                                           |
-| `interrupt(child)`        | cancellation or eviction through `markDelegatedChildInterrupted`                                                     |
+| `interrupt(child)`        | cancellation or eviction through `markDelegatedChildInterrupted`, including same-context reset                       |
 | `complete(child)`         | `ClineProvider.reopenParentFromDelegation`                                                                           |
 | `abandon(child)`          | `ClineProvider.abandonSubtask`                                                                                       |
 | Pending-action settlement | `TaskHistoryStore.clearPendingActionIfMatching` compare-and-clear in the rejected-delegation settlement path (#1714) |

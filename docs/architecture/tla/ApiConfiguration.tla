@@ -49,6 +49,12 @@ EXTENDS TLC
    Observed: unchanged 282 base states; all 35 faults fail. No new model finding. *)
 (* CR6474334020: same-name credential changes are covered by TaskLaunchUsesSelection.
    The cached-snapshot fault fails the existing case. Base: 282 states; all 36 faults fail. No new variable. *)
+(* CR6533344449: expect indexing-only changes to preserve named-start eligibility.
+   Reuse kind and the unchanged profile oracle; compareIndexing must fail the accept invariant. *)
+(* CR6533344449 policy finding: covered by taskLateDenied and LateDeniedStopsCreation.
+   Refusal after handoff leaves no incumbent. This accepted trade-off is explicit in the storage contract. *)
+(* Result: base298 passes; all37 faults fail. Cost: about45 seconds; no new model finding.
+   Source replay: indexing and peer-interruption cases fail before the fix; all4 boundary cases pass after it. *)
 CONSTANT Fault
 VARIABLES incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase
 vars == <<incumbent, commandPolicy, kind, targetKey, targetBound, globalField, fresh, companionGlobals, rawName, available, live, saved, phase>>
@@ -56,7 +62,7 @@ Work == [name |-> "work", destination |-> "w", key |-> "old-work"]
 InitialIncumbent == [config |-> Work, name |-> "work", present |-> TRUE]
 Target == [name |-> "target", destination |-> "t", key |-> targetKey]
 ResolutionKinds == {"targetRace", "currentRace", "deletedTargetRace", "recreateTargetRace", "relabelRace", "namelessRace"}
-LaunchKinds == {"taskLaunchRace", "taskLaunchSameName", "taskLaunchUnchanged", "taskLaunchSameValues", "taskDenied", "taskLateDenied"}
+LaunchKinds == {"taskLaunchRace", "taskLaunchSameName", "taskLaunchUnchanged", "taskIndexOnly", "taskLaunchSameValues", "taskDenied", "taskLateDenied"}
 TaskKinds == LaunchKinds \cup {"taskSelect", "taskMissing", "taskMissingValues", "taskPolicyFailure"}
 ImportKinds == {"import", "importBusy", "importFatal"}
 LatestTarget == [Target EXCEPT !.key = "new-target"]
@@ -172,13 +178,13 @@ PeerDuringPolicy == /\ kind \in LaunchKinds /\ phase = "selected" /\ phase' = "l
                                     [] OTHER -> live
                     /\ UNCHANGED <<incumbent, kind,targetKey,targetBound,globalField,fresh,companionGlobals,rawName,available,saved>>
 LaunchTask == /\ kind \in LaunchKinds /\ phase = "launch-ready"
-              /\ phase' = IF ((live = Target /\ Fault # "rejectUnchangedLaunch") \/ Fault = "ignoreLaunchSelection" \/ (Fault = "cachedLaunchSnapshot" /\ kind = "taskLaunchSameName")) /\
+              /\ phase' = IF ((live = Target /\ Fault # "rejectUnchangedLaunch" /\ ~(kind = "taskIndexOnly" /\ Fault = "compareIndexing")) \/ Fault = "ignoreLaunchSelection" \/ (Fault = "cachedLaunchSnapshot" /\ kind = "taskLaunchSameName")) /\
                               (kind # "taskDenied" \/ Fault = "lateTaskPermission") THEN "handoff" ELSE "failed"
               /\ UNCHANGED <<incumbent, commandPolicy,kind,targetKey,targetBound,globalField,fresh,companionGlobals,rawName,available,live,saved>>
 TaskLaunchUsesSelection == kind \notin LaunchKinds \/
   ((phase # "handoff" \/ live = Target) /\
    (phase # "task-created" \/ (incumbent.config = Target /\ incumbent.name = Target.name)))
-UnchangedTaskLaunches == kind # "taskLaunchUnchanged" \/ phase # "failed"
+UnchangedTaskLaunches == kind \notin {"taskLaunchUnchanged", "taskIndexOnly"} \/ phase # "failed"
 TaskSetupEffect ==
   /\ kind \in TaskKinds /\ phase = "ready"
   /\ Fault \in {"retargetIncumbent", "relabelIncumbent", "earlyAdapterEviction"}
