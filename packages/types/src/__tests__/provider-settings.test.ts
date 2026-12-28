@@ -1,6 +1,9 @@
 import { ANTHROPIC_API_PROTOCOL, OPENAI_API_PROTOCOL, providerIdentifiers, providerNames } from "../index.js"
 import {
+	DEFAULT_OPEN_AI_INCLUDE_MAX_TOKENS,
 	getApiProtocol,
+	getModelId,
+	MODELS_BY_PROVIDER,
 	OPEN_AI_CODEX_SERVICE_TIER_KEY,
 	parseOpenAiExtraBody,
 	PROVIDER_SETTINGS_KEYS,
@@ -8,6 +11,7 @@ import {
 	providerSettingsSchemaDiscriminated,
 } from "../provider-settings.js"
 import { OpenAiCodexServiceTier, OpenAiServiceTier } from "../model.js"
+import { zooPassDefaultModelId, zooPassDefaultModelInfo } from "../providers/zoo-pass.js"
 import { providerDefinitionList } from "../providers/index.js"
 
 describe("provider settings discriminated union", () => {
@@ -30,6 +34,31 @@ describe("provider settings discriminated union", () => {
 
 	it.each(providerNames)("accepts the %s provider branch", (apiProvider) => {
 		expect(providerSettingsSchemaDiscriminated.safeParse({ apiProvider }).success).toBe(true)
+	})
+})
+
+describe("LiteLLM reasoning preservation settings", () => {
+	it("includes reasoning preservation in the profile settings keys", () => {
+		expect(PROVIDER_SETTINGS_KEYS).toContain("litellmPreserveReasoning")
+	})
+
+	it.each([undefined, "auto", "on", "off"])("round trips %s through both profile schemas", (value) => {
+		const settings = { apiProvider: providerIdentifiers.litellm, litellmPreserveReasoning: value }
+		expect(providerSettingsSchema.parse(settings)).toEqual(settings)
+		expect(providerSettingsSchemaDiscriminated.parse(settings)).toEqual(settings)
+	})
+
+	it.each([true, false, "invalid", null])("rejects invalid preservation value %s", (value) => {
+		const settings = { apiProvider: providerIdentifiers.litellm, litellmPreserveReasoning: value }
+		expect(providerSettingsSchema.safeParse(settings).success).toBe(false)
+		expect(providerSettingsSchemaDiscriminated.safeParse(settings).success).toBe(false)
+	})
+})
+
+describe("OpenAI-compatible include max tokens setting", () => {
+	// The settings UI shows an unset value with this default, and the request builders send it the same way.
+	it("defaults the Include max output tokens checkbox to checked", () => {
+		expect(DEFAULT_OPEN_AI_INCLUDE_MAX_TOKENS).toBe(true)
 	})
 })
 
@@ -269,4 +298,37 @@ describe("getApiProtocol", () => {
 			expect(getApiProtocol(providerIdentifiers.vertex, "ClAuDe-InStAnT")).toBe(ANTHROPIC_API_PROTOCOL)
 		})
 	})
+})
+
+describe("Zoo Pass provider settings", () => {
+	it("uses live discovery and has model information before sign-in", () => {
+		expect(MODELS_BY_PROVIDER[providerIdentifiers.zooPass]).toEqual({
+			id: "zoo-pass",
+			label: "Zoo Pass",
+			models: [],
+		})
+		expect(zooPassDefaultModelId).toBe("zai/glm-5.3-flash")
+		expect(zooPassDefaultModelInfo).toMatchObject({
+			maxTokens: 131000,
+			contextWindow: 1000000,
+			supportsImages: true,
+			supportsPromptCache: true,
+			description: "GLM 5.3 Flash, included with Zoo Pass.",
+		})
+	})
+
+	it.each([providerSettingsSchema, providerSettingsSchemaDiscriminated])(
+		"preserves valid Zoo Pass profile settings and rejects an invalid model",
+		(schema) => {
+			const profile = {
+				apiProvider: providerIdentifiers.zooPass,
+				zooPassModelId: "zai/glm-5.3-flash",
+				zooSessionToken: "session",
+			}
+			const parsed = schema.parse(profile)
+			expect(parsed).toEqual(profile)
+			expect(getModelId(parsed)).toBe(profile.zooPassModelId)
+			expect(schema.safeParse({ ...profile, zooPassModelId: 42 }).success).toBe(false)
+		},
+	)
 })

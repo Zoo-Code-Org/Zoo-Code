@@ -7,7 +7,6 @@
 			"inputs": [
 				"src/**",
 				"!src/**/*.integration.spec.ts",
-				"!src/custom-tools/__tests__/fixtures*/**",
 				"package.json",
 				"tsconfig.json",
 				"vitest.config.ts",
@@ -17,9 +16,6 @@
 		"test:integration": {
 			"dependsOn": ["@roo-code/types#build"],
 			"inputs": [
-				"src/custom-tools/*.ts",
-				"src/custom-tools/**/*.integration.spec.ts",
-				"src/custom-tools/__tests__/fixtures*/**",
 				"src/worktree/*.ts",
 				"src/worktree/**/*.integration.spec.ts",
 				"package.json",
@@ -33,7 +29,6 @@
 			"inputs": [
 				"src/**",
 				"!src/**/*.integration.spec.ts",
-				"!src/custom-tools/__tests__/fixtures*/**",
 				"package.json",
 				"tsconfig.json",
 				"vitest.config.ts",
@@ -44,9 +39,6 @@
 		"test:coverage:integration": {
 			"dependsOn": ["@roo-code/types#build"],
 			"inputs": [
-				"src/custom-tools/*.ts",
-				"src/custom-tools/**/*.integration.spec.ts",
-				"src/custom-tools/__tests__/fixtures*/**",
 				"src/worktree/*.ts",
 				"src/worktree/**/*.integration.spec.ts",
 				"package.json",

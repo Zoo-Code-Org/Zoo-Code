@@ -93,6 +93,7 @@ describe("NanoGPT", () => {
 	const routerModels: RouterModels = {
 		openrouter: {},
 		"vercel-ai-gateway": {},
+		"zoo-pass": {},
 		"zoo-gateway": {},
 		litellm: {},
 		requesty: {},
@@ -103,8 +104,8 @@ describe("NanoGPT", () => {
 		"opencode-go": {},
 		kenari: {},
 		nanogpt: { "openai/test": { contextWindow: 1, maxTokens: 1, supportsPromptCache: false } },
-		"io-intelligence": {},
 		"kimi-code": {},
+		friendli: {},
 		ollama: {},
 		lmstudio: {},
 	}

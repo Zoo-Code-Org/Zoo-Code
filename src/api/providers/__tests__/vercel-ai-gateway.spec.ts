@@ -208,6 +208,18 @@ describe("VercelAiGatewayHandler", () => {
 			expect(result.info.supportsPromptCache).toBe(true)
 		})
 
+		it("refreshes a shared catalog when the configured model is missing", async () => {
+			const { getModels, refreshModels } = await import("../fetchers/modelCache")
+			const id = "vendor/new-model"
+			const info = { maxTokens: 1000, contextWindow: 32000, supportsPromptCache: false }
+			vi.mocked(getModels).mockResolvedValueOnce({})
+			vi.mocked(refreshModels).mockResolvedValueOnce({ [id]: info })
+			const handler = new VercelAiGatewayHandler({ vercelAiGatewayModelId: id })
+
+			await expect(handler.fetchModel()).resolves.toEqual({ id, info })
+			expect(refreshModels).toHaveBeenCalledTimes(1)
+		})
+
 		it("returns default model info when options are not provided", async () => {
 			const handler = new VercelAiGatewayHandler({})
 			const result = await handler.fetchModel()

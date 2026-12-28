@@ -18,6 +18,12 @@ export interface OAuthDiscoveryResult {
 	resourceIndicator: string | null
 }
 
+/** Accepts HTTPS, or HTTP on a loopback host, with no credentials in the URL. */
+export function isSafeOAuthUrl(url: URL): boolean {
+	const loopbackHttp = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+	return (url.protocol === "https:" || loopbackHttp) && !url.username && !url.password
+}
+
 /**
  * Fetches the raw OAuth Authorization Server metadata for an MCP server URL.
  *
@@ -70,6 +76,10 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 		// For issuer "https://example.com/auth/public"
 		//   → "https://example.com/.well-known/oauth-authorization-server/auth/public"
 		const parsed = new URL(authServers[0])
+		if (!isSafeOAuthUrl(parsed)) {
+			console.warn("[MCP OAuth] Discovery rejected an unsafe issuer URL")
+			return null
+		}
 		const base = `${parsed.protocol}//${parsed.host}`
 		const issuePath = parsed.pathname.replace(/\/$/, "") || ""
 		const discoveryUrl = `${base}/.well-known/oauth-authorization-server${issuePath}`
@@ -79,7 +89,14 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 			signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
 		})
 		if (!response.ok) return null
-		const authServerMeta = (await response.json()) as Record<string, any>
+		const authServerMeta = (await response.json()) as Record<string, unknown>
+		if (
+			typeof authServerMeta.issuer !== "string" ||
+			authServerMeta.issuer.replace(/\/+$/, "") !== authServers[0].replace(/\/+$/, "")
+		) {
+			console.warn("[MCP OAuth] Discovery issuer does not match the requested issuer")
+			return null
+		}
 		return { authServerMeta, resourceIndicator }
 	} catch {
 		return null

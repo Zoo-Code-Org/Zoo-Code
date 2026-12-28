@@ -56,7 +56,6 @@ import {
 	FireworksHandler,
 	FriendliHandler,
 	GeminiHandler,
-	IOIntelligenceHandler,
 	KenariHandler,
 	KimiCodeHandler,
 	LiteLLMHandler,
@@ -82,6 +81,7 @@ import {
 	GitHubCopilotHandler,
 	XAIHandler,
 	ZAiHandler,
+	ZooPassHandler,
 	ZooGatewayHandler,
 } from "../providers"
 import { NativeOllamaHandler } from "../providers/native-ollama"
@@ -96,8 +96,6 @@ const expectedHandlers = {
 	[providerIdentifiers.ollama]: NativeOllamaHandler,
 	[providerIdentifiers.lmstudio]: LmStudioHandler,
 	[providerIdentifiers.gemini]: GeminiHandler,
-	// Gemini CLI currently relies on the factory's default Anthropic handler.
-	[providerIdentifiers.geminiCli]: AnthropicHandler,
 	[providerIdentifiers.openaiCodex]: OpenAiCodexHandler,
 	[providerIdentifiers.openaiNative]: OpenAiNativeHandler,
 	[providerIdentifiers.deepseek]: DeepSeekHandler,
@@ -120,8 +118,8 @@ const expectedHandlers = {
 	[providerIdentifiers.vercelAiGateway]: VercelAiGatewayHandler,
 	[providerIdentifiers.opencodeGo]: OpencodeGoHandler,
 	[providerIdentifiers.kenari]: KenariHandler,
-	[providerIdentifiers.ioIntelligence]: IOIntelligenceHandler,
 	[providerIdentifiers.nanogpt]: NanoGptHandler,
+	[providerIdentifiers.zooPass]: ZooPassHandler,
 	[providerIdentifiers.zooGateway]: ZooGatewayHandler,
 	[providerIdentifiers.minimax]: MiniMaxHandler,
 	[providerIdentifiers.baseten]: BasetenHandler,
@@ -181,6 +179,12 @@ describe("buildApiHandler", () => {
 				apiProvider: retiredProviderIdentifiers.roo,
 			}),
 		).toThrow("Roo Code Router has been removed")
+	})
+
+	it("rejects Gemini CLI instead of constructing an Anthropic handler", () => {
+		expect(() => buildApiHandler({ apiProvider: retiredProviderIdentifiers.geminiCli })).toThrow(
+			"Gemini CLI is no longer supported. Select a supported provider in your API profile settings.",
+		)
 	})
 
 	it("rejects other retired providers", () => {

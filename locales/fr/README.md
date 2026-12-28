@@ -47,11 +47,11 @@ Zoo Code s'appuie sur les fondations créées par Roo Code et continue de les en
 - **Des workflows de terminal et d'édition plus fiables** — correctifs pour les fins prématurées de commandes dans le terminal, les conditions de concurrence liées à l'état des tâches, la gestion du contexte, l'édition de diff et l'utilisation d'outils propres aux providers.
 - **Davantage de contrôle sur ton espace de travail** — gestion des règles, restrictions MCP par mode, contrôle des chemins multi-root, options de raisonnement des modèles et actions de vérification des modifications à la fin d'une tâche.
 
-## Nouveautés de la v3.94.0
+## Nouveautés de Zoo Code v3.104.0
 
-- ✨ **Prise en charge plus large des modèles et fournisseurs :** Utilise Claude Haiku 5.5 via Anthropic, envoie des images aux modèles VS Code LM compatibles, ajuste la température pour les modèles OpenCode Go Responses et annule les requêtes proprement chez plus de fournisseurs.
-- 🔐 **MCP OAuth plus flexible :** Configure des paramètres statiques de client OAuth, utilise des chemins de callback personnalisés, découvre les détails d'authentification dans `WWW-Authenticate` et vois les échecs de callback avant de réessayer.
-- 🧭 **Chats et longues sessions plus fluides :** Renomme les tâches dans l'historique, glisse des fichiers dans le chat sans maintenir Shift, réduis la mémoire conservée pendant les longues sessions et garde stables les liens de sous-tâches et les webviews remplacés.
+- 🤖 Nouveaux modèles : Ajout de Gemini Helium sur les fournisseurs Gemini et Vertex AI, de DeepSeek V4.1 Flash 1214, et de Claude Mythos 5.2 avec Qwen4 Max sur OpenCode Go.
+- 🧹 Suppressions majeures : Zoo Code supprime l'interface en ligne de commande, l'expérimentation des outils personnalisés, le proxy de débogage intégré, l'importation automatique des paramètres au démarrage et le rechargement à chaud du webview local.
+- 🛡️ Correctifs de sécurité et de fiabilité : Les paramètres MCP du marketplace, la recherche de commits Git et la synthèse vocale sous Linux résistent désormais à l'injection. Zoo Code préserve la sortie entrelacée des commandes et des outils MCP et garde la compatibilité des endpoints Databricks.
 
 ## Que peut faire Zoo Code pour VOUS ?
 
@@ -109,7 +109,7 @@ Pour un développement actif, utilisez le débogage intégré de VSCode :
 
 Appuyez sur `F5` (ou allez dans **Exécuter** → **Démarrer le débogage**) dans VSCode. Cela ouvrira une nouvelle fenêtre VSCode avec l'extension Zoo Code en cours d'exécution.
 
-- Les modifications apportées à la vue Web apparaîtront immédiatement.
+- Après la compilation de la vue Web, exécutez **Developer: Reload Webviews** pour voir les modifications.
 - Les modifications apportées à l'extension principale se rechargeront également à chaud automatiquement.
 
 ### Installation automatisée de VSIX

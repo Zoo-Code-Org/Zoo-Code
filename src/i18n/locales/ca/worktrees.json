@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "Esborrany obert. Reviseu els patrons i feu servir Desa com per desar {{path}}.",
+	"includeDraftFailed": "No es pot obrir l’esborrany d’inclusió del worktree: {{error}}"
 }

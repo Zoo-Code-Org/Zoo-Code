@@ -16,6 +16,10 @@ const hosts = ["A", "B"] as const
 type Host = (typeof hosts)[number]
 type TaskId = "parent" | "child-a" | "child-b"
 type OperationId =
+	| "mcp-attach-a"
+	| "mcp-attach-b"
+	| "mcp-empty-a"
+	| "mcp-reset-a"
 	| "metadata-a"
 	| "metadata-b"
 	| "distinct-a"
@@ -25,6 +29,10 @@ type OperationId =
 	| "stale-save-a"
 	| "abandon-b"
 	| "reject-a"
+	| "rename-a"
+	| "auto-title-a"
+	| "auto-title-b"
+	| "delete-a"
 type RecordMap = Partial<Record<TaskId, HistoryItem>>
 
 interface PreparedWrite {
@@ -34,7 +42,7 @@ interface PreparedWrite {
 }
 
 interface OperationState {
-	phase: "idle" | "read" | "prepared" | "revalidated" | "done" | "rejected" | "failed"
+	phase: "idle" | "read" | "prepared" | "revalidated" | "done" | "rejected" | "skipped" | "failed"
 	snapshot?: RecordMap
 	writes?: PreparedWrite[]
 	writeIndex: number
@@ -64,12 +72,20 @@ interface OperationSpec {
 	externalSnapshot?: boolean
 	allowRefreshAfterRead?: boolean
 	publishCacheAtEnd?: boolean
+	/**
+	 * "auto-title" mirrors TaskHistoryStore.setAutoTitleIfAbsent: under the file lock the write is
+	 * skipped when the persisted record is gone or already carries an autoTitle, and a commit copies
+	 * only autoTitle into the host cache.
+	 * "delete" removes the persisted record.
+	 */
+	kind?: "auto-title" | "delete"
 	isEnabled?(snapshot: RecordMap): boolean
 	buildWrites(snapshot: RecordMap): HistoryItem[]
 }
 
 interface Scenario {
 	name: string
+	initialRecords?: RecordMap
 	operations: OperationSpec[]
 	targetViolation?: { issue: "#1469" | "#1021"; message: string; expectedActions: string[] }
 	check(state: ModelState): string[]
@@ -87,6 +103,9 @@ const commonInvariantNames = [
 	"file lock ownership",
 	"disk field preservation",
 	"childIds union",
+	"MCP attachments union within a generation",
+	"MCP generation ownership",
+	"MCP ranked cursor ownership",
 	"pair write order",
 	"whole-delta rejection",
 ] as const
@@ -99,6 +118,30 @@ const semanticLandmarks = {
 				(taskId) => canonical(state.caches[host][taskId]) !== canonical(state.disk[taskId]),
 			),
 		),
+	"mcp-reset-survives-stale-save": (state: ModelState) => {
+		const reset = state.commits.findIndex((entry) => entry.operationId === "mcp-reset-a")
+		const stale = state.commits.findIndex((entry) => entry.operationId === "mcp-attach-b")
+		return (
+			reset >= 0 &&
+			stale > reset &&
+			state.disk.parent?.mcpToolSelectionEpoch === 1 &&
+			state.disk.parent.attachedMcpToolNames === undefined &&
+			state.disk.parent.mcpToolSelectionMessageIndex === -1
+		)
+	},
+	"mcp-attachments-merged": (state: ModelState) =>
+		state.operations["mcp-attach-a"]?.phase === "done" &&
+		state.operations["mcp-attach-b"]?.phase === "done" &&
+		["mcp--catalog--a", "mcp--catalog--b"].every((name) => state.disk.parent?.attachedMcpToolNames?.includes(name)),
+	"mcp-empty-snapshot-after-attachment": (state: ModelState) => {
+		const attached = state.commits.findIndex((entry) => entry.operationId === "mcp-attach-b")
+		const empty = state.commits.findIndex((entry) => entry.operationId === "mcp-empty-a")
+		return (
+			attached >= 0 &&
+			empty > attached &&
+			Boolean(state.disk.parent?.attachedMcpToolNames?.includes("mcp--catalog--b"))
+		)
+	},
 	"pair-first-commit-second-pending": (state: ModelState) =>
 		(["complete-a", "abandon-b"] as OperationId[]).some((operationId) => {
 			const operation = state.operations[operationId]
@@ -113,6 +156,12 @@ const semanticLandmarks = {
 		state.commits.filter((entry) => entry.operationId === "complete-a").length === 1 &&
 		state.caches.A["child-a"]?.status === "completed" &&
 		state.caches.A.parent?.status === "delegated",
+	"auto-title-skipped-after-delete": (state: ModelState) =>
+		Object.values(state.operations).some((operation) => operation.phase === "skipped") &&
+		state.operations["delete-a"]?.phase === "done" &&
+		state.disk["child-a"] === undefined,
+	"manual-and-auto-title-coexist": (state: ModelState) =>
+		Boolean(state.disk["child-a"]?.title) && Boolean(state.disk["child-a"]?.autoTitle),
 } satisfies Record<string, (state: ModelState) => boolean>
 
 function item(id: TaskId, overrides: Partial<HistoryItem> = {}): HistoryItem {
@@ -166,6 +215,53 @@ function getRequired(records: RecordMap, taskId: TaskId): HistoryItem {
 }
 
 const operationSpecs: Record<OperationId, OperationSpec> = {
+	"mcp-attach-a": {
+		id: "mcp-attach-a",
+		host: "A",
+		externalSnapshot: true,
+		allowRefreshAfterRead: true,
+		buildWrites: (snapshot) => [
+			{
+				...getRequired(snapshot, "parent"),
+				attachedMcpToolNames: ["mcp--catalog--a"],
+				mcpToolSelectionMessageIndex: 2,
+			},
+		],
+	},
+	"mcp-attach-b": {
+		id: "mcp-attach-b",
+		host: "B",
+		externalSnapshot: true,
+		allowRefreshAfterRead: true,
+		buildWrites: (snapshot) => [
+			{
+				...getRequired(snapshot, "parent"),
+				attachedMcpToolNames: ["mcp--catalog--b"],
+				mcpToolSelectionMessageIndex: 1,
+			},
+		],
+	},
+	"mcp-reset-a": {
+		id: "mcp-reset-a",
+		host: "A",
+		externalSnapshot: true,
+		allowRefreshAfterRead: true,
+		buildWrites: (snapshot) => [
+			{
+				...getRequired(snapshot, "parent"),
+				mcpToolSelectionEpoch: 1,
+				mcpToolSelectionMessageIndex: -1,
+				attachedMcpToolNames: undefined,
+			},
+		],
+	},
+	"mcp-empty-a": {
+		id: "mcp-empty-a",
+		host: "A",
+		externalSnapshot: true,
+		allowRefreshAfterRead: true,
+		buildWrites: (snapshot) => [{ ...getRequired(snapshot, "parent"), attachedMcpToolNames: [] }],
+	},
 	"metadata-a": {
 		id: "metadata-a",
 		host: "A",
@@ -248,6 +344,32 @@ const operationSpecs: Record<OperationId, OperationSpec> = {
 			return [abandoned.child, abandoned.parent]
 		},
 	},
+	"rename-a": {
+		id: "rename-a",
+		host: "A",
+		buildWrites: (snapshot) => [{ ...getRequired(snapshot, "child-a"), title: "manual" }],
+	},
+	"auto-title-a": {
+		id: "auto-title-a",
+		host: "A",
+		kind: "auto-title",
+		isEnabled: (snapshot) => snapshot["child-a"] !== undefined,
+		buildWrites: (snapshot) => [{ ...getRequired(snapshot, "child-a"), autoTitle: "generated-a" }],
+	},
+	"auto-title-b": {
+		id: "auto-title-b",
+		host: "B",
+		kind: "auto-title",
+		isEnabled: (snapshot) => snapshot["child-a"] !== undefined,
+		buildWrites: (snapshot) => [{ ...getRequired(snapshot, "child-a"), autoTitle: "generated-b" }],
+	},
+	"delete-a": {
+		id: "delete-a",
+		host: "A",
+		kind: "delete",
+		isEnabled: (snapshot) => snapshot["child-a"] !== undefined,
+		buildWrites: (snapshot) => [getRequired(snapshot, "child-a")],
+	},
 	"reject-a": {
 		id: "reject-a",
 		host: "A",
@@ -316,6 +438,13 @@ function nextSteps(state: ModelState, scenario: Scenario): TraceStep[] {
 						const target = next.operations[spec.id]!
 						const targetWrite = target.writes![target.writeIndex]!
 						next.locks[targetWrite.taskId] = spec.id
+						const persisted = next.disk[targetWrite.taskId]
+						if (spec.kind === "auto-title" && (!persisted || persisted.autoTitle)) {
+							target.phase = "skipped"
+							delete next.locks[targetWrite.taskId]
+							delete next.hostMutexes[spec.host]
+							return
+						}
 						try {
 							target.candidate = mergeHistoryDelta(
 								next.disk[targetWrite.taskId],
@@ -342,15 +471,29 @@ function nextSteps(state: ModelState, scenario: Scenario): TraceStep[] {
 						throw new Error(`${spec.id} committed without owning ${targetWrite.taskId}`)
 					}
 					const previous = next.disk[targetWrite.taskId]
-					next.disk[targetWrite.taskId] = target.candidate
-					if (!spec.publishCacheAtEnd) next.caches[spec.host][targetWrite.taskId] = target.candidate
-					next.commits.push({
-						operationId: spec.id,
-						taskId: targetWrite.taskId,
-						previous,
-						delta: targetWrite.delta,
-						next: target.candidate,
-					})
+					if (spec.kind === "delete") {
+						delete next.disk[targetWrite.taskId]
+						delete next.caches[spec.host][targetWrite.taskId]
+					} else {
+						next.disk[targetWrite.taskId] = target.candidate
+						const cached = next.caches[spec.host][targetWrite.taskId]
+						if (spec.kind === "auto-title" && cached) {
+							// setAutoTitleIfAbsent copies only autoTitle so the cache stays this host's save baseline.
+							next.caches[spec.host][targetWrite.taskId] = {
+								...cached,
+								autoTitle: target.candidate.autoTitle,
+							}
+						} else if (!spec.publishCacheAtEnd) {
+							next.caches[spec.host][targetWrite.taskId] = target.candidate
+						}
+						next.commits.push({
+							operationId: spec.id,
+							taskId: targetWrite.taskId,
+							previous,
+							delta: targetWrite.delta,
+							next: target.candidate,
+						})
+					}
 					delete next.locks[targetWrite.taskId]
 					target.candidate = undefined
 					target.writeIndex++
@@ -429,6 +572,42 @@ function commonViolations(state: ModelState, scenario: Scenario): string[] {
 					violations.push(`${commit.operationId} lost disk field ${key} absent from its delta`)
 				}
 			}
+			if (
+				commit.delta.attachedMcpToolNames &&
+				commit.previous.attachedMcpToolNames &&
+				(commit.delta.mcpToolSelectionEpoch ?? 0) === (commit.previous.mcpToolSelectionEpoch ?? 0)
+			) {
+				const expected = new Set([
+					...commit.previous.attachedMcpToolNames,
+					...commit.delta.attachedMcpToolNames,
+				])
+				if ([...expected].some((name) => !commit.next.attachedMcpToolNames?.includes(name))) {
+					violations.push(`${commit.operationId} lost a concurrent MCP attachment`)
+				}
+			}
+			const previousEpoch = commit.previous.mcpToolSelectionEpoch ?? 0
+			const snapshotEpoch = commit.delta.mcpToolSelectionEpoch ?? 0
+			if ((commit.next.mcpToolSelectionEpoch ?? 0) < previousEpoch) {
+				violations.push(`${commit.operationId} decreased the MCP selection generation`)
+			}
+			if (
+				snapshotEpoch < previousEpoch &&
+				!deepEqual(commit.next.attachedMcpToolNames, commit.previous.attachedMcpToolNames)
+			) {
+				violations.push(`${commit.operationId} changed names from a newer MCP generation`)
+			}
+			const diskCursor = commit.previous.mcpToolSelectionMessageIndex ?? -1
+			const snapshotCursor = commit.delta.mcpToolSelectionMessageIndex ?? -1
+			const expectedCursor =
+				snapshotEpoch < previousEpoch
+					? diskCursor
+					: snapshotEpoch === previousEpoch
+						? Math.max(diskCursor, snapshotCursor)
+						: snapshotCursor
+			if ((commit.next.mcpToolSelectionMessageIndex ?? -1) !== expectedCursor) {
+				violations.push(`${commit.operationId} lost the ranked cursor for its MCP generation`)
+			}
+
 			if (commit.delta.childIds && commit.previous.childIds) {
 				const expected = new Set([...commit.previous.childIds, ...commit.delta.childIds])
 				if ([...expected].some((id) => !commit.next.childIds?.includes(id))) {
@@ -533,9 +712,10 @@ function runScenario(scenario: Scenario): {
 	landmarks: Set<string>
 } {
 	const startDisk =
-		scenario.name === "status rejection"
+		scenario.initialRecords ??
+		(scenario.name === "status rejection"
 			? { parent: item("parent", { status: "completed", mode: "stable" }) }
-			: baseRecords()
+			: baseRecords())
 	const start = initialState(
 		scenario.operations.map((operation) => operation.id),
 		startDisk,
@@ -587,6 +767,53 @@ function runScenario(scenario: Scenario): {
 }
 
 const scenarios: Scenario[] = [
+	{
+		name: "MCP reset vs old generation snapshot",
+		operations: [
+			operationSpecs["mcp-reset-a"],
+			{
+				...operationSpecs["mcp-attach-b"],
+				buildWrites: (snapshot) => [
+					{
+						...getRequired(snapshot, "parent"),
+						mcpToolSelectionEpoch: 0,
+						mcpToolSelectionMessageIndex: 4,
+						attachedMcpToolNames: ["mcp--catalog--b"],
+					},
+				],
+			},
+		],
+		check: (state) =>
+			state.operations["mcp-reset-a"]?.phase === "done" &&
+			(state.disk.parent?.mcpToolSelectionEpoch !== 1 || state.disk.parent.attachedMcpToolNames !== undefined)
+				? ["MCP reset lost to an old generation snapshot"]
+				: [],
+	},
+	...([false, true] as const).flatMap((sameHost) =>
+		(["mcp-attach-a", "mcp-empty-a"] as const).map((first) => ({
+			name: `MCP ${first} vs attachment (${sameHost ? "same" : "separate"} host)`,
+			initialRecords: {
+				...baseRecords(),
+				parent: { ...getRequired(baseRecords(), "parent"), attachedMcpToolNames: ["mcp--catalog--saved"] },
+			},
+			operations: [
+				operationSpecs[first],
+				{ ...operationSpecs["mcp-attach-b"], host: sameHost ? ("A" as const) : ("B" as const) },
+			],
+			check: (state: ModelState) => {
+				if (state.operations[first]?.phase !== "done" || state.operations["mcp-attach-b"]?.phase !== "done")
+					return []
+				const expected = [
+					"mcp--catalog--saved",
+					"mcp--catalog--b",
+					...(first === "mcp-attach-a" ? ["mcp--catalog--a"] : []),
+				]
+				return expected.every((name) => state.disk.parent?.attachedMcpToolNames?.includes(name))
+					? []
+					: ["MCP attachment snapshot removed a saved name"]
+			},
+		})),
+	),
 	{
 		name: "peer field merge",
 		operations: [operationSpecs["metadata-a"], operationSpecs["metadata-b"]],
@@ -680,6 +907,59 @@ const scenarios: Scenario[] = [
 			],
 		},
 		check: () => [],
+	},
+	{
+		name: "auto title vs manual rename",
+		operations: [operationSpecs["rename-a"], operationSpecs["auto-title-b"]],
+		check: (state) => {
+			if (state.operations["rename-a"]?.phase !== "done" || state.operations["auto-title-b"]?.phase !== "done") {
+				return []
+			}
+			const record = state.disk["child-a"]
+			return record?.title === "manual" && record.autoTitle === "generated-b"
+				? []
+				: ["auto title and manual title did not both survive"]
+		},
+	},
+	{
+		name: "auto title vs stale save",
+		operations: [operationSpecs["stale-save-a"], operationSpecs["auto-title-b"]],
+		check: (state) => {
+			if (
+				state.operations["stale-save-a"]?.phase !== "done" ||
+				state.operations["auto-title-b"]?.phase !== "done"
+			) {
+				return []
+			}
+			const record = state.disk["child-a"]
+			return record?.autoTitle === "generated-b" && record.tokensOut === 1
+				? []
+				: ["stale save erased the auto title or lost its own update"]
+		},
+	},
+	{
+		name: "auto title vs delete",
+		operations: [operationSpecs["delete-a"], operationSpecs["auto-title-b"]],
+		check: (state) => {
+			const autoTitle = state.operations["auto-title-b"]?.phase
+			if (state.operations["delete-a"]?.phase !== "done" || (autoTitle !== "done" && autoTitle !== "skipped")) {
+				return []
+			}
+			return state.disk["child-a"] === undefined ? [] : ["auto title resurrected a deleted record"]
+		},
+	},
+	{
+		name: "auto title never overwritten",
+		operations: [operationSpecs["auto-title-a"], operationSpecs["auto-title-b"]],
+		check: (state) => {
+			const phases = [state.operations["auto-title-a"]?.phase, state.operations["auto-title-b"]?.phase]
+			if (!phases.every((phase) => phase === "done" || phase === "skipped")) return []
+			const titleCommits = state.commits.filter((entry) => entry.taskId === "child-a" && entry.delta.autoTitle)
+			const first = titleCommits[0]
+			return titleCommits.length === 1 && state.disk["child-a"]?.autoTitle === first?.next.autoTitle
+				? []
+				: ["a second auto title overwrote the first"]
+		},
 	},
 ]
 

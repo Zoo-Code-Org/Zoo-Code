@@ -11,6 +11,11 @@ import { useSelectedModel } from "@src/components/ui/hooks/useSelectedModel"
 import ApiOptions from "../ApiOptions"
 import { MODELS_BY_PROVIDER, PROVIDERS } from "../constants"
 
+type ProviderOption = {
+	value: string
+	label: string
+}
+
 // Mock the extension state context
 vi.mock("@src/context/ExtensionStateContext", () => ({
 	ExtensionStateContextProvider: ({ children }: any) => children,
@@ -113,6 +118,11 @@ describe("ApiOptions Provider Filtering", () => {
 		return renderWithExtensionState(<ApiOptions {...props} />)
 	}
 
+	const getProviderOptions = (): ProviderOption[] => {
+		const selectElement = screen.getByTestId("provider-select")
+		return JSON.parse(selectElement.getAttribute("data-options") || "[]") as ProviderOption[]
+	}
+
 	beforeEach(() => {
 		vi.clearAllMocks()
 		vi.mocked(useSelectedModel).mockReturnValue({
@@ -190,6 +200,109 @@ describe("ApiOptions Provider Filtering", () => {
 		expect(providerValues).toContain("ollama") // dynamic provider
 	})
 
+	const pinnedProviders: string[] = [providerIdentifiers.zooGateway, providerIdentifiers.zooPass]
+	const unpinnedProviders = () =>
+		PROVIDERS.filter(({ value }) => !pinnedProviders.includes(value))
+			.sort((a, b) => a.label.localeCompare(b.label))
+			.map(({ value }) => value)
+
+	it("pins Zoo Gateway and Zoo Pass first with every other provider in alphabetical order", () => {
+		renderWithProviders()
+
+		expect(getProviderOptions().map(({ value }) => value)).toEqual([...pinnedProviders, ...unpinnedProviders()])
+	})
+
+	it("places Zoo Gateway, Zoo Pass, then OpenRouter first in the welcome view", () => {
+		renderWithProviders({ ...defaultProps, fromWelcomeView: true })
+
+		expect(getProviderOptions().map(({ value }) => value)).toEqual([
+			...pinnedProviders,
+			providerIdentifiers.openrouter,
+			...unpinnedProviders().filter((value) => value !== providerIdentifiers.openrouter),
+		])
+	})
+
+	it("keeps Zoo Gateway before Zoo Pass when it is already the first provider", () => {
+		vi.mocked(useExtensionState).mockReturnValueOnce({
+			...useExtensionState(),
+			organizationAllowList: {
+				allowAll: false,
+				providers: {
+					[providerIdentifiers.zooGateway]: { allowAll: true },
+					[providerIdentifiers.zooPass]: { allowAll: true },
+				},
+			},
+		})
+
+		renderWithProviders()
+
+		expect(getProviderOptions().map(({ value }) => value)).toEqual(pinnedProviders)
+	})
+
+	it.each([false, true])("validates Zoo Pass against the organization allow list (allowed: %s)", (allowed) => {
+		const initialState = useExtensionState()
+		vi.mocked(useExtensionState).mockReturnValue({
+			...initialState,
+			organizationAllowList: {
+				allowAll: false,
+				providers: allowed ? { [providerIdentifiers.zooPass]: { allowAll: true } } : {},
+			},
+		})
+		const setErrorMessage = vi.fn()
+		try {
+			renderWithProviders({
+				...defaultProps,
+				apiConfiguration: { apiProvider: providerIdentifiers.zooPass },
+				setErrorMessage,
+			})
+			expect(setErrorMessage).toHaveBeenLastCalledWith(
+				allowed ? undefined : "settings:validation.providerNotAllowed",
+			)
+		} finally {
+			vi.mocked(useExtensionState).mockReturnValue(initialState)
+		}
+	})
+
+	it("does not reintroduce Zoo Gateway when an organization allow list excludes it", () => {
+		vi.mocked(useExtensionState).mockReturnValueOnce({
+			...useExtensionState(),
+			organizationAllowList: {
+				allowAll: false,
+				providers: {
+					[providerIdentifiers.anthropic]: { allowAll: true },
+					[providerIdentifiers.openrouter]: { allowAll: true },
+				},
+			},
+		})
+
+		renderWithProviders()
+
+		expect(getProviderOptions().map(({ value }) => value)).toEqual([
+			providerIdentifiers.anthropic,
+			providerIdentifiers.openrouter,
+		])
+	})
+
+	it("keeps Zoo Gateway first when an organization allow list includes it", () => {
+		vi.mocked(useExtensionState).mockReturnValueOnce({
+			...useExtensionState(),
+			organizationAllowList: {
+				allowAll: false,
+				providers: {
+					[providerIdentifiers.anthropic]: { allowAll: true },
+					[providerIdentifiers.zooGateway]: { allowAll: true },
+				},
+			},
+		})
+
+		renderWithProviders()
+
+		expect(getProviderOptions().map(({ value }) => value)).toEqual([
+			providerIdentifiers.zooGateway,
+			providerIdentifiers.anthropic,
+		])
+	})
+
 	it("should hide static providers with empty models", () => {
 		// Mock MODELS_BY_PROVIDER to have an empty provider
 		const _originalModels = { ...MODELS_BY_PROVIDER }
@@ -224,7 +337,6 @@ describe("ApiOptions Provider Filtering", () => {
 		expect(providerValues).toContain("ollama")
 		expect(providerValues).toContain("lmstudio")
 		expect(providerValues).toContain("litellm")
-		expect(providerValues).toContain("io-intelligence")
 		expect(providerValues).toContain("requesty")
 	})
 

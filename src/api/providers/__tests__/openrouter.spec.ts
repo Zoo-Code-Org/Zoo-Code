@@ -19,10 +19,12 @@ import OpenAI from "openai"
 
 import { OPENROUTER_DEFAULT_PROVIDER_NAME, openRouterDefaultModelInfo, providerIdentifiers } from "@roo-code/types"
 import type { ModelInfo } from "@roo-code/types"
+import { ApiProviderError, extractApiProviderErrorProperties, getErrorMessage } from "@roo-code/types"
 
 import { applyOpenRouterMoonshotK3Profile } from "../fetchers/openrouter"
 
 import { OpenRouterHandler } from "../openrouter"
+import { checkContextWindowExceededError } from "../../../core/context/context-management/context-error-handling"
 import { Package } from "../../../shared/package"
 import { makeApiHandlerOptions } from "../../../test-utils/api"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
@@ -434,7 +436,6 @@ describe("OpenRouterHandler", () => {
 					],
 					model: "anthropic/claude-sonnet-4",
 					stream: true,
-					stream_options: { include_usage: true },
 					temperature: 0,
 					top_p: undefined,
 				}),
@@ -594,6 +595,68 @@ describe("OpenRouterHandler", () => {
 			})
 		})
 
+		async function thrownStreamError(error: {
+			code?: number
+			message: string
+			metadata?: { raw: string }
+		}): Promise<unknown> {
+			const handler = new OpenRouterHandler(mockOptions)
+			const mockCreate = vitest.fn().mockResolvedValue(asyncStreamFrom([{ error }]))
+			// The SDK double supplies only chat.completions.create.
+			const prototype = OpenAI.prototype as unknown as { chat: { completions: { create: typeof mockCreate } } }
+			prototype.chat = { completions: { create: mockCreate } }
+
+			let thrown: unknown
+			try {
+				await handler.createMessage("test", []).next()
+			} catch (error) {
+				thrown = error
+			}
+			return thrown
+		}
+
+		it.each([
+			{ code: 500, message: "failure", expected: "openrouter API Error 500: failure" },
+			{ code: 429, message: "quota exceeded", expected: "openrouter API Error 429: quota exceeded" },
+			{ code: undefined, message: "429 quota exceeded", expected: "429 quota exceeded" },
+			{ code: undefined, message: "failure", expected: "failure" },
+		])("throws the captured instance for $code and $message", async ({ code, message, expected }) => {
+			const chunkError = { code, message }
+			const thrown = await thrownStreamError(chunkError)
+			expect(thrown).toBeInstanceOf(ApiProviderError)
+			expect(thrown).toMatchObject({ name: "ApiProviderError", message: expected, status: code })
+			expect(thrown).toHaveProperty("error", chunkError)
+			expect(getErrorMessage(thrown)).toBe(message)
+			expect(mockCaptureException).toHaveBeenCalledTimes(1)
+			expect(thrown).toBe(mockCaptureException.mock.calls[0]?.[0])
+		})
+
+		it.each([
+			{ code: 500, expected: "openrouter API Error 500: upstream detail" },
+			{ code: 429, expected: "openrouter API Error 429: upstream detail" },
+			{ code: undefined, expected: "upstream detail" },
+		])("prefers metadata.raw over the outer message for code $code", async ({ code, expected }) => {
+			const raw = "upstream detail"
+			const chunkError = { code, message: "outer failure", metadata: { raw } }
+			const thrown = await thrownStreamError(chunkError)
+			expect(thrown).toMatchObject({ message: expected, status: code })
+			expect(thrown).toHaveProperty("error", chunkError)
+			expect(getErrorMessage(thrown)).toBe(raw)
+			expect(mockCaptureException).toHaveBeenCalledTimes(1)
+			expect(thrown).toBe(mockCaptureException.mock.calls[0]?.[0])
+		})
+
+		it.each([
+			{ code: 400, message: "maximum context length exceeded", condense: true },
+			{ code: 400, message: "invalid request", condense: false },
+			{ code: 500, message: "maximum context length exceeded", condense: false },
+		])("routes stream error $code $message with condense=$condense", async ({ code, message, condense }) => {
+			const thrown = await thrownStreamError({ code, message })
+			expect(thrown).toBeInstanceOf(ApiProviderError)
+			expect(thrown).toBe(mockCaptureException.mock.calls[0]?.[0])
+			expect(checkContextWindowExceededError(thrown)).toBe(condense)
+		})
+
 		it("handles API errors and captures telemetry", async () => {
 			const handler = new OpenRouterHandler(mockOptions)
 			const mockStream = asyncStreamFrom([{ error: { message: "API Error", code: 500 } }])
@@ -604,11 +667,13 @@ describe("OpenRouterHandler", () => {
 			} as any
 
 			const generator = handler.createMessage("test", [])
-			await expect(generator.next()).rejects.toThrow("OpenRouter API Error 500: API Error")
+			await expect(generator.next()).rejects.toThrow("openrouter API Error 500: API Error")
 
 			expect(mockCaptureException).toHaveBeenCalledWith(
 				expect.objectContaining({
-					message: "API Error",
+					// handleStreamingError throws the instance it captured, so the
+					// payload carries the same caller-facing message.
+					message: "openrouter API Error 500: API Error",
 					provider: providerIdentifiers.openrouter,
 					modelId: mockOptions.openRouterModelId,
 					operation: "createMessage",
@@ -616,6 +681,25 @@ describe("OpenRouterHandler", () => {
 					status: 500,
 				}),
 			)
+		})
+
+		it("emits the canonical error event for a null error-value chunk (#1302)", async () => {
+			// The '"error" in chunk' guard admits a null error value (PR 2645
+			// mutation report): the handler must emit the canonical error event, not a TypeError.
+			const handler = new OpenRouterHandler(mockOptions)
+			const mockStream = asyncStreamFrom([{ error: null }])
+
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			const proto = OpenAI.prototype as unknown as { chat: { completions: { create: unknown } } }
+			proto.chat = { completions: { create: mockCreate } }
+
+			const generator = handler.createMessage("test", [])
+			await expect(generator.next()).rejects.toThrow("Unknown error")
+
+			expect(mockCaptureException.mock.calls.length).toBe(1)
+			const captured = mockCaptureException.mock.calls[0]?.[0]
+			expect(captured).toBeInstanceOf(ApiProviderError)
+			expect(extractApiProviderErrorProperties(captured as ApiProviderError).provider).toBe("openrouter")
 		})
 
 		it("captures telemetry when createMessage throws an exception", async () => {
@@ -713,11 +797,11 @@ describe("OpenRouterHandler", () => {
 			} as any
 
 			const generator = handler.createMessage("test", [])
-			await expect(generator.next()).rejects.toThrow("OpenRouter API Error 429: Rate limit exceeded")
+			await expect(generator.next()).rejects.toThrow("openrouter API Error 429: Rate limit exceeded")
 
 			expect(mockCaptureException).toHaveBeenCalledWith(
 				expect.objectContaining({
-					message: "Rate limit exceeded",
+					message: "openrouter API Error 429: Rate limit exceeded",
 					provider: providerIdentifiers.openrouter,
 					modelId: mockOptions.openRouterModelId,
 					operation: "createMessage",
@@ -725,6 +809,76 @@ describe("OpenRouterHandler", () => {
 					status: 429,
 				}),
 			)
+		})
+
+		it("pins error casing at both sinks for every createMessage failure path (#1302)", async () => {
+			const cases = [
+				{
+					name: "streaming error chunk",
+					setup: () => ({
+						mockCreate: vitest
+							.fn()
+							.mockResolvedValue(asyncStreamFrom([{ error: { message: "API Error", code: 500 } }])),
+						expectedMessage: "openrouter API Error 500: API Error",
+					}),
+				},
+				{
+					name: "parsed OpenRouter error body",
+					setup: () => {
+						const sdkError = new Error("sdk failure") as Error & {
+							error: { message: string; code: number }
+						}
+						sdkError.error = { message: "Upstream failed", code: 502 }
+						return {
+							mockCreate: vitest.fn().mockRejectedValue(sdkError),
+							expectedMessage: "openrouter completion error: sdk failure",
+						}
+					},
+				},
+				{
+					name: "fallback error",
+					setup: () => ({
+						mockCreate: vitest.fn().mockRejectedValue(new Error("Connection failed")),
+						expectedMessage: "openrouter completion error: Connection failed",
+					}),
+				},
+			]
+
+			for (const { name, setup } of cases) {
+				const handler = new OpenRouterHandler(mockOptions)
+				const { mockCreate, expectedMessage } = setup()
+				// Structural double: the handler only calls chat.completions.create.
+				const openAIPrototype = OpenAI as unknown as {
+					prototype: { chat: { completions: { create: typeof mockCreate } } }
+				}
+				openAIPrototype.prototype.chat = { completions: { create: mockCreate } }
+
+				// Each case must emit its own telemetry capture.
+				mockCaptureException.mockClear()
+
+				let thrown: unknown
+				try {
+					const generator = handler.createMessage("test", [])
+					await generator.next()
+				} catch (error) {
+					thrown = error
+				}
+
+				// The literals are pinned on purpose: an assertion through
+				// providerIdentifiers.openrouter on both sides cannot catch drift.
+				expect(thrown, `${name}: expected the handler to throw`).toBeInstanceOf(Error)
+				expect((thrown as Error).message, name).toBe(expectedMessage)
+
+				expect(mockCaptureException.mock.calls.length, name).toBe(1)
+				const captured = mockCaptureException.mock.calls[0]?.[0]
+				expect(captured, name).toBeInstanceOf(ApiProviderError)
+				const properties = extractApiProviderErrorProperties(captured as ApiProviderError)
+				expect(properties.provider, name).toBe("openrouter")
+
+				// Sinks agree: the message label uses the telemetry spelling.
+				expect((thrown as Error).message.startsWith("openrouter"), name).toBe(true)
+				expect((thrown as Error).message, name).not.toContain("OpenRouter")
+			}
 		})
 
 		it("yields tool_call_end events when finish_reason is tool_calls", async () => {
@@ -1013,12 +1167,12 @@ describe("OpenRouterHandler", () => {
 				completions: { create: mockCreate },
 			} as any
 
-			await expect(handler.completePrompt("test prompt")).rejects.toThrow("OpenRouter API Error 500: API Error")
+			await expect(handler.completePrompt("test prompt")).rejects.toThrow("openrouter API Error 500: API Error")
 
 			// Verify telemetry was captured
 			expect(mockCaptureException).toHaveBeenCalledWith(
 				expect.objectContaining({
-					message: "API Error",
+					message: "openrouter API Error 500: API Error",
 					provider: providerIdentifiers.openrouter,
 					modelId: mockOptions.openRouterModelId,
 					operation: "completePrompt",
@@ -1128,13 +1282,13 @@ describe("OpenRouterHandler", () => {
 			} as any
 
 			await expect(handler.completePrompt("test prompt")).rejects.toThrow(
-				"OpenRouter API Error 429: Rate limit exceeded",
+				"openrouter API Error 429: Rate limit exceeded",
 			)
 
 			// captureException is called, but PostHogTelemetryClient filters out 429 errors internally
 			expect(mockCaptureException).toHaveBeenCalledWith(
 				expect.objectContaining({
-					message: "Rate limit exceeded",
+					message: "openrouter API Error 429: Rate limit exceeded",
 					provider: providerIdentifiers.openrouter,
 					modelId: mockOptions.openRouterModelId,
 					operation: "completePrompt",
@@ -1142,6 +1296,73 @@ describe("OpenRouterHandler", () => {
 					status: 429,
 				}),
 			)
+		})
+
+		it("pins error casing at both sinks for every completePrompt failure path (#1302)", async () => {
+			const cases = [
+				{
+					name: "error body in the response",
+					setup: () => ({
+						mockCreate: vitest.fn().mockResolvedValue({ error: { message: "API Error", code: 500 } }),
+						expectedMessage: "openrouter API Error 500: API Error",
+					}),
+				},
+				{
+					name: "parsed OpenRouter error from the SDK",
+					setup: () => {
+						const sdkError = new Error("sdk failure") as Error & {
+							error: { message: string; code: number }
+						}
+						sdkError.error = { message: "Upstream failed", code: 502 }
+						return {
+							mockCreate: vitest.fn().mockRejectedValue(sdkError),
+							expectedMessage: "openrouter completion error: sdk failure",
+						}
+					},
+				},
+				{
+					name: "fallback error",
+					setup: () => ({
+						mockCreate: vitest.fn().mockRejectedValue(new Error("Unexpected error")),
+						expectedMessage: "openrouter completion error: Unexpected error",
+					}),
+				},
+			]
+
+			for (const { name, setup } of cases) {
+				const handler = new OpenRouterHandler(mockOptions)
+				const { mockCreate, expectedMessage } = setup()
+				// Structural double: the handler only calls chat.completions.create.
+				const openAIPrototype = OpenAI as unknown as {
+					prototype: { chat: { completions: { create: typeof mockCreate } } }
+				}
+				openAIPrototype.prototype.chat = { completions: { create: mockCreate } }
+
+				// Each case must emit its own telemetry capture.
+				mockCaptureException.mockClear()
+
+				let thrown: unknown
+				try {
+					await handler.completePrompt("test prompt")
+				} catch (error) {
+					thrown = error
+				}
+
+				// The literals are pinned on purpose: an assertion through
+				// providerIdentifiers.openrouter on both sides cannot catch drift.
+				expect(thrown, `${name}: expected the handler to throw`).toBeInstanceOf(Error)
+				expect((thrown as Error).message, name).toBe(expectedMessage)
+
+				expect(mockCaptureException.mock.calls.length, name).toBe(1)
+				const captured = mockCaptureException.mock.calls[0]?.[0]
+				expect(captured, name).toBeInstanceOf(ApiProviderError)
+				const properties = extractApiProviderErrorProperties(captured as ApiProviderError)
+				expect(properties.provider, name).toBe("openrouter")
+
+				// Sinks agree: the message label uses the telemetry spelling.
+				expect((thrown as Error).message.startsWith("openrouter"), name).toBe(true)
+				expect((thrown as Error).message, name).not.toContain("OpenRouter")
+			}
 		})
 	})
 

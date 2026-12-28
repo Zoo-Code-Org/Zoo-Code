@@ -6,11 +6,14 @@ import {
 	type ProviderSettings,
 	type ModelInfo,
 	type BedrockServiceTier,
+	isBedrockFoundationModelArn,
+	resolveBedrockRequestModelId,
 	BEDROCK_REGIONS,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
 	BEDROCK_GLOBAL_INFERENCE_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
 	resolveBedrockCustomArnBaseModelId,
+	resolveBedrockErgoRoute,
 } from "@roo-code/types"
 
 import { useAppTranslation } from "@src/i18n/TranslationContext"
@@ -28,6 +31,10 @@ type BedrockProps = {
 export const Bedrock = ({ apiConfiguration, setApiConfigurationField, selectedModelInfo }: BedrockProps) => {
 	const { t } = useAppTranslation()
 	const [awsEndpointSelected, setAwsEndpointSelected] = useState(!!apiConfiguration.awsBedrockEndpointEnabled)
+	const usesArn = apiConfiguration.apiModelId === "custom-arn" || !!apiConfiguration.awsCustomArn?.trim()
+	// The routing checkboxes apply to an Amazon Ergo foundation-model ARN; any other ARN sets its own route.
+	const isErgoAlias = resolveBedrockErgoRoute(apiConfiguration)?.kind === "alias"
+	const showRouting = !usesArn || isErgoAlias
 
 	// For a custom ARN, model capabilities come from the model the ARN points to.
 	const capabilityModelId =
@@ -44,7 +51,10 @@ export const Bedrock = ({ apiConfiguration, setApiConfigurationField, selectedMo
 
 	// Check if the selected model supports Global Inference profile routing
 	const supportsGlobalInference =
-		!!apiConfiguration.apiModelId && BEDROCK_GLOBAL_INFERENCE_MODEL_IDS.includes(apiConfiguration.apiModelId as any)
+		apiConfiguration.apiModelId === "custom-arn"
+			? isErgoAlias
+			: !!capabilityModelId &&
+				(BEDROCK_GLOBAL_INFERENCE_MODEL_IDS as readonly string[]).includes(capabilityModelId)
 
 	// Check if the selected model supports service tiers
 	const supportsServiceTiers =
@@ -69,7 +79,7 @@ export const Bedrock = ({ apiConfiguration, setApiConfigurationField, selectedMo
 	return (
 		<>
 			<div>
-				<label className="block font-medium mb-1">Authentication Method</label>
+				<label className="block font-medium mb-1">{t("settings:providers.awsAuthMethod")}</label>
 				<Select
 					value={
 						apiConfiguration.awsUseApiKey
@@ -187,23 +197,39 @@ export const Bedrock = ({ apiConfiguration, setApiConfigurationField, selectedMo
 					</div>
 				</div>
 			)}
-			{supportsGlobalInference && (
-				<Checkbox
-					checked={apiConfiguration.awsUseGlobalInference || false}
-					onChange={(checked: boolean) => {
-						// Global Inference takes priority over cross-region when both are enabled
-						setApiConfigurationField("awsUseGlobalInference", checked)
-					}}>
-					{t("settings:providers.awsGlobalInference")}
-				</Checkbox>
+			{!showRouting && (
+				<div className="text-sm text-vscode-descriptionForeground">{t("settings:providers.awsArnRouting")}</div>
 			)}
-			<Checkbox
-				checked={apiConfiguration.awsUseCrossRegionInference || false}
-				onChange={(checked: boolean) => {
-					setApiConfigurationField("awsUseCrossRegionInference", checked)
-				}}>
-				{t("settings:providers.awsCrossRegion")}
-			</Checkbox>
+			{showRouting && supportsGlobalInference && (
+				<div className="flex flex-col gap-1">
+					<Checkbox
+						checked={apiConfiguration.awsUseGlobalInference || false}
+						onChange={(checked: boolean) => {
+							// Global Inference takes priority over cross-region when both are enabled
+							setApiConfigurationField("awsUseGlobalInference", checked)
+						}}>
+						{t("settings:providers.awsGlobalInference")}
+					</Checkbox>
+					<div className="text-sm text-vscode-descriptionForeground">
+						{t("settings:providers.awsGlobalInferenceDescription")}
+					</div>
+				</div>
+			)}
+			{showRouting && (
+				<div className="flex flex-col gap-1">
+					<Checkbox
+						checked={apiConfiguration.awsUseCrossRegionInference || false}
+						onChange={(checked: boolean) => {
+							setApiConfigurationField("awsUseCrossRegionInference", checked)
+						}}>
+						{t("settings:providers.awsCrossRegion")}
+					</Checkbox>
+					<div className="text-sm text-vscode-descriptionForeground">
+						{t("settings:providers.awsCrossRegionDescription")}
+					</div>
+				</div>
+			)}
+
 			{selectedModelInfo?.supportsPromptCache && (
 				<>
 					<Checkbox
@@ -264,5 +290,23 @@ export const Bedrock = ({ apiConfiguration, setApiConfigurationField, selectedMo
 				</>
 			)}
 		</>
+	)
+}
+
+/** Shows what Zoo Code sends to AWS when it differs from the selected model or ARN. */
+export const BedrockRequestModel = ({ apiConfiguration }: { apiConfiguration: ProviderSettings }) => {
+	const { t } = useAppTranslation()
+	const customArn = apiConfiguration.awsCustomArn?.trim()
+	const requestModelId = resolveBedrockRequestModelId(apiConfiguration)
+	if (requestModelId === (customArn || apiConfiguration.apiModelId)) return null
+	// A foundation-model ARN without a profile sends only its model ID, and AWS processes it in the ARN's region.
+	const isFoundationArn = !!customArn && isBedrockFoundationModelArn(customArn)
+	const sentAsArnModel = isFoundationArn && requestModelId === customArn.split(":foundation-model/")[1]
+	const arnRegion = sentAsArnModel ? customArn.split(":")[3] : undefined
+	return (
+		<div className="text-sm break-all" data-testid="bedrock-request-model">
+			{t("settings:providers.awsRequestModelId")} <code>{requestModelId ?? "—"}</code>
+			{arnRegion && ` ${t("settings:providers.awsRequestArnRegion", { region: arnRegion })}`}
+		</div>
 	)
 }

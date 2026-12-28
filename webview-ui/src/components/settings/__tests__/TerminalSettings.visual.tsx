@@ -8,6 +8,9 @@ for (const theme of visualThemes) {
 		await applyVisualTheme(page, theme)
 		const story = component.getByTestId("terminal-settings-story")
 		await expect(story.getByTestId("terminal-collapse-command-output-checkbox")).toBeVisible()
+		// The shell path field renders only in Inline Terminal mode. Assert it so a regression that hides
+		// the field fails with a clear locator error instead of a baseline mismatch alone.
+		await expect(story.getByTestId("terminal-execa-shell-path-input")).toBeVisible()
 		await expect(story).toHaveScreenshot(`terminal-settings-${theme.name}.png`)
 	})
 }

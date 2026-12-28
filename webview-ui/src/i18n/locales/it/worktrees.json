@@ -7,7 +7,7 @@
 	"gitRoot": "Root di Git",
 	"includeFileExists": "File .worktreeinclude trovato — i file verranno copiati nei nuovi worktree",
 	"noIncludeFile": "Nessun file .worktreeinclude trovato",
-	"createFromGitignore": "Crea da .gitignore",
+	"createFromGitignore": "Apri bozza da .gitignore",
 	"primary": "Primario",
 	"locked": "Bloccato",
 	"detachedHead": "HEAD staccata",

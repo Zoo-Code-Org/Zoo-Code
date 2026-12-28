@@ -47,11 +47,11 @@ Zoo Code parteix de la base creada per Roo Code i continua ampliant-la amb:
 - **Fluxos de terminal i edició més fiables** — correccions per a la finalització prematura del terminal, les condicions de cursa en l'estat de les tasques, la gestió del context, l'edició de diff i l'ús d'eines específiques de cada proveïdor.
 - **Més control sobre el teu espai de treball** — gestió de regles, restriccions MCP per mode, controls de rutes multiarrel, opcions de raonament dels models i accions per revisar els canvis en completar una tasca.
 
-## Novetats a la v3.94.0
+## Novetats de Zoo Code v3.104.0
 
-- ✨ **Compatibilitat més àmplia amb models i proveïdors:** Utilitza Claude Haiku 5.5 mitjançant Anthropic, envia imatges a models VS Code LM compatibles, ajusta la temperatura per als models OpenCode Go Responses i cancel·la sol·licituds de forma neta a més proveïdors.
-- 🔐 **MCP OAuth més flexible:** Configura opcions estàtiques de client OAuth, usa rutes de callback personalitzades, descobreix detalls d'autenticació de `WWW-Authenticate` i veu els errors de callback abans de tornar-ho a provar.
-- 🧭 **Xats i sessions llargues més fluides:** Reanomena tasques a l'historial, arrossega fitxers al xat sense mantenir premut Shift, redueix la memòria que es conserva durant les sessions llargues i mantén estables els enllaços de subtasques i els webviews substituïts.
+- 🤖 Nous models: Afegeix Gemini Helium als proveïdors Gemini i Vertex AI, DeepSeek V4.1 Flash 1214, i Claude Mythos 5.2 amb Qwen4 Max a OpenCode Go.
+- 🧹 Eliminacions importants: Zoo Code elimina la interfície de línia d'ordres, l'experiment d'eines personalitzades, el servidor intermediari de depuració integrat, la importació automàtica d'ajustos en iniciar i la recàrrega en calent del webview local.
+- 🛡️ Correccions de seguretat i fiabilitat: Els paràmetres MCP del marketplace, la cerca de commits de Git i la text-to-speech de Linux ara resisteixen la injecció. Zoo Code preserva la sortida intercalada d'ordres i MCP i manté la compatibilitat dels endpoints de Databricks.
 
 ## Què pot fer Zoo Code per TU?
 
@@ -109,7 +109,7 @@ Per al desenvolupament actiu, utilitza la depuració integrada de VSCode:
 
 Prem `F5` (o ves a **Executa** → **Inicia la depuració**) a VSCode. Això obrirà una nova finestra de VSCode amb l'extensió Zoo Code en funcionament.
 
-- Els canvis a la vista web apareixeran immediatament.
+- Quan acabi la compilació de la vista web, executa **Developer: Reload Webviews** per veure els canvis.
 - Els canvis a l'extensió principal també es recarregaran automàticament.
 
 ### Instal·lació automatitzada de VSIX

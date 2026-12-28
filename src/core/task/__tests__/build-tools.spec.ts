@@ -25,16 +25,6 @@ vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
 	},
 }))
 
-// Keeps the test independent of the bundled @roo-code/core package; the
-// customTools experiment stays off in every case below.
-vi.mock("@roo-code/core", () => ({
-	customToolRegistry: {
-		loadFromDirectoriesIfStale: vi.fn(),
-		getAllSerialized: () => [],
-	},
-	formatNative: vi.fn(),
-}))
-
 import { buildNativeToolsArrayWithRestrictions } from "../build-tools"
 
 /**

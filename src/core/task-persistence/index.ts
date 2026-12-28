@@ -21,6 +21,8 @@ export {
 	delegateTaskToChild,
 	interruptDelegatedChild,
 	LifecycleTransitionError,
+	parentAwaitsChild,
+	parentStillAwaitsChild,
 	settleRejectedCreateSubtaskAction,
 	type HistoryItemStatus,
 	VALID_TASK_STATUS_TRANSITIONS,

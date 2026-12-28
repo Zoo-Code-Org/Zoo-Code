@@ -3,6 +3,60 @@ import type { ClineMessage } from "@roo-code/types"
 import { checkAutoApproval } from "../../auto-approval"
 import { MessageQueueService } from "../../message-queue/MessageQueueService"
 import { Task } from "../Task"
+import { setAbortLatch } from "../../../test-utils/run-state"
+
+// Narrow test: this file exercises one `Task.ask` behavior through an
+// `Object.create(Task.prototype)` double, so the heavy dependency subtrees
+// that only the full constructor path touches are stubbed out to cut their
+// import cost. Factories keep the real modules from executing.
+vi.mock("../../../api", () => ({
+	buildApiHandler: vi.fn(() => ({
+		getModel: () => ({ info: {}, id: "test-model" }),
+	})),
+}))
+vi.mock("../../../api/providers/zoo-gateway", () => ({
+	isZooPassSubscriptionError: vi.fn(() => false),
+	ZOO_GATEWAY_SERVICE: {},
+	toGatewayStreamError: vi.fn((raw: unknown) => new Error(String(raw))),
+	classifyGatewayApiError: vi.fn(),
+	ZooGatewayHandler: vi.fn(),
+}))
+vi.mock("../../prompts/system", () => ({
+	getPromptComponent: vi.fn(),
+	SYSTEM_PROMPT: vi.fn(async () => ""),
+}))
+vi.mock("../../../services/code-index/code-index-manager-registry", () => ({
+	CodeIndexManagerRegistry: {
+		getOrCreate: vi.fn(),
+	},
+}))
+vi.mock("../../../integrations/terminal/TerminalRegistry", () => ({
+	TerminalRegistry: {
+		releaseTerminalsForTask: vi.fn(),
+	},
+}))
+vi.mock("../../../integrations/misc/extract-text", () => ({
+	getSupportedBinaryFormats: vi.fn(() => [] as string[]),
+	extractTextFromFileWithMetadata: vi.fn(),
+	extractTextFromFile: vi.fn(),
+	extractTextFromBuffer: vi.fn(),
+	addLineNumbers: vi.fn(),
+	everyLineHasLineNumbers: vi.fn(),
+	stripLineNumbers: vi.fn(),
+	truncateOutput: vi.fn(),
+	applyRunLengthEncoding: vi.fn(),
+	processCarriageReturns: vi.fn(),
+	processBackspaces: vi.fn(),
+}))
+vi.mock("../../../services/mcp/McpServerManager", () => ({
+	McpServerManager: {
+		getInstance: vi.fn(async () => undefined),
+	},
+}))
+vi.mock("../../mentions/processUserContentMentions", () => ({
+	wrapUserMessage: vi.fn((segments: unknown) => segments),
+	expandUserMentions: vi.fn(async () => undefined),
+}))
 
 vi.mock("../../auto-approval", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../auto-approval")>()
@@ -11,7 +65,7 @@ vi.mock("../../auto-approval", async (importOriginal) => {
 
 function buildTask(getState: () => Promise<Record<string, unknown>>) {
 	const task = Object.create(Task.prototype) as Task
-	task["abort"] = false
+	setAbortLatch(task, false)
 	task["clineMessages"] = []
 	task["lastMessageTs"] = undefined
 	task["addToClineMessages"] = vi.fn(async () => {})
@@ -44,10 +98,13 @@ describe("Task.ask abort during the auto-approval await", () => {
 		})
 
 		const askPromise = task.ask("tool", JSON.stringify({ tool: "readFile" }), partial)
-		task["abort"] = true
+		setAbortLatch(task, true)
 		gate.release()
 
-		await expect(askPromise).rejects.toThrow(/aborted/)
+		await expect(askPromise).rejects.toMatchObject({
+			name: "Error",
+			message: `[RooCode#ask] task ${task.taskId}.${task.instanceId} aborted`,
+		})
 		expect(task["addToClineMessages"]).not.toHaveBeenCalled()
 		expect(task["lastMessageTs"]).toBeUndefined()
 	})
@@ -62,10 +119,13 @@ describe("Task.ask abort during the auto-approval await", () => {
 
 		const askPromise = task.ask("tool", JSON.stringify({ tool: "readFile" }), false)
 		await vi.waitFor(() => expect(checkAutoApproval).toHaveBeenCalled())
-		task["abort"] = true
+		setAbortLatch(task, true)
 		gate.release()
 
-		await expect(askPromise).rejects.toThrow(/aborted/)
+		await expect(askPromise).rejects.toMatchObject({
+			name: "Error",
+			message: `[RooCode#ask] task ${task.taskId}.${task.instanceId} aborted`,
+		})
 		expect(task["addToClineMessages"]).not.toHaveBeenCalled()
 		expect(task["lastMessageTs"]).toBeUndefined()
 	})
@@ -83,10 +143,13 @@ describe("Task.ask abort during the auto-approval await", () => {
 		task["clineMessages"] = [{ ...original }]
 
 		const askPromise = task.ask("followup", "new", partial)
-		task["abort"] = true
+		setAbortLatch(task, true)
 		gate.release()
 
-		await expect(askPromise).rejects.toThrow(/aborted/)
+		await expect(askPromise).rejects.toMatchObject({
+			name: "Error",
+			message: `[RooCode#ask] task ${task.taskId}.${task.instanceId} aborted`,
+		})
 		expect(task["clineMessages"]).toEqual([original])
 		expect(task["saveClineMessages"]).not.toHaveBeenCalled()
 		expect(task["updateClineMessage"]).not.toHaveBeenCalled()
@@ -102,10 +165,13 @@ describe("Task.ask abort during the auto-approval await", () => {
 		task.messageQueueService.addMessage("queued feedback")
 
 		const askPromise = task.ask("followup", "Q?", false)
-		task["abort"] = true
+		setAbortLatch(task, true)
 		gate.release()
 
-		await expect(askPromise).rejects.toThrow(/aborted/)
+		await expect(askPromise).rejects.toMatchObject({
+			name: "Error",
+			message: `[RooCode#ask] task ${task.taskId}.${task.instanceId} aborted`,
+		})
 		expect(task["addToClineMessages"]).not.toHaveBeenCalled()
 		expect(task.messageQueueService.claimNextMessage()?.text).toBe("queued feedback")
 	})

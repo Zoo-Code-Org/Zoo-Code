@@ -29,12 +29,18 @@ export type AnthropicReasoningParams = BetaThinkingConfigParam
  * full thinking tokens, not the summary).
  */
 export type AnthropicProviderReasoningParams =
-	AnthropicReasoningParams | { type: "adaptive"; display?: "summarized" | "omitted" }
+	| AnthropicReasoningParams
+	| {
+			type: "adaptive"
+			display?: "summarized" | "omitted"
+			block_binding?: { prefix_mismatch_behavior?: "error" | "drop_block" }
+	  }
+	| { type: "between_tools" }
 
 export type OpenAiReasoningParams = { reasoning_effort: OpenAI.Chat.ChatCompletionCreateParams["reasoning_effort"] }
 
 // Valid Gemini thinking levels for effort-based reasoning
-const GEMINI_THINKING_LEVELS = ["minimal", "low", "medium", "high"] as const
+const GEMINI_THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh"] as const
 
 export type GeminiThinkingLevel = (typeof GEMINI_THINKING_LEVELS)[number]
 
@@ -126,13 +132,51 @@ export const getAnthropicReasoning = ({
 }: GetModelReasoningOptions): AnthropicReasoningParams | undefined =>
 	shouldUseReasoningBudget({ model, settings }) ? { type: "enabled", budget_tokens: reasoningBudget! } : undefined
 
+export const THINKING_BINDING_CONTROLS_BETA = "thinking-binding-controls-2026-08-01"
+
+export const usesThinkingBindingControls = (modelId?: string): boolean =>
+	modelId === "claude-fable-5-2" || modelId === "claude-mythos-5-2"
+
 export const getAnthropicProviderReasoning = ({
+	modelId,
 	model,
 	reasoningBudget,
 	settings,
-}: GetModelReasoningOptions): AnthropicProviderReasoningParams | undefined => {
+}: GetModelReasoningOptions & { modelId?: string }): AnthropicProviderReasoningParams | undefined => {
+	// Fable 5.2 and Mythos 5.2 (the same model under a gated ID) enforce the
+	// thinking prefix check with a 400 error: a request whose system prompt,
+	// tools, or earlier messages changed since a thinking block was produced
+	// fails. Zoo Code truncates and condenses history, so the documented
+	// drop_block stopgap lets the API drop the affected blocks (reported in
+	// input_transformations) instead of failing the request. Adaptive thinking
+	// is always on for these models, so the reasoning toggle only controls
+	// whether thinking text is displayed (display: "summarized").
+	if (usesThinkingBindingControls(modelId)) {
+		return {
+			type: "adaptive",
+			...(settings.enableReasoningEffort ? { display: "summarized" as const } : {}),
+			block_binding: { prefix_mismatch_behavior: "drop_block" },
+		}
+	}
+
+	// Claude Sonnet 5.6 always thinks and rejects both manual budget_tokens and
+	// the between_tools / disabled toggles, so the reasoning toggle only controls
+	// whether thinking text is displayed (display: "summarized").
+	// https://platform.claude.com/docs/en/build-with-claude/thinking/turn-off
+	if (modelId === "claude-sonnet-5-6" || modelId === "anthropic/claude-sonnet-5-6") {
+		return {
+			type: "adaptive",
+			...(settings.enableReasoningEffort ? { display: "summarized" as const } : {}),
+		}
+	}
+
 	if (model.supportsReasoningBinary && settings.enableReasoningEffort) {
 		return { type: "adaptive", display: "summarized" }
+	}
+
+	// Sonnet 5.5 enables adaptive thinking when this field is absent.
+	if (modelId === "claude-sonnet-5-5" || modelId === "anthropic/claude-sonnet-5-5") {
+		return { type: "between_tools" }
 	}
 
 	return getAnthropicReasoning({ model, reasoningBudget, settings })
@@ -181,14 +225,19 @@ export const getGeminiReasoning = ({
 		return { thinkingBudget: reasoningBudget!, includeThoughts: true }
 	}
 
+	// Stored effort selections must not reach models without effort support.
+	if (!model.supportsReasoningEffort) {
+		return undefined
+	}
+
 	// For effort-based Gemini models, rely directly on the selected effort value.
 	// We intentionally ignore enableReasoningEffort here so that explicitly chosen
 	// efforts in the UI (e.g. "High" for gemini-3-pro-preview) always translate
 	// into a thinkingConfig, regardless of legacy boolean flags.
 	const selectedEffort = settings.reasoningEffort ?? model.reasoningEffort
 
-	// Respect "off" / unset semantics from the effort selector itself.
-	if (!selectedEffort || selectedEffort === "disable") {
+	// Omit unset, disabled, and unknown selections.
+	if (!isGeminiThinkingLevel(selectedEffort)) {
 		return undefined
 	}
 
@@ -196,14 +245,12 @@ export const getGeminiReasoning = ({
 	// e.g. gemini-3-pro-preview only supports ["low", "high"] — sending
 	// "medium" (carried over from a different model's settings) causes errors.
 	const effortToUse =
-		Array.isArray(model.supportsReasoningEffort) &&
-		isGeminiThinkingLevel(selectedEffort) &&
-		!model.supportsReasoningEffort.includes(selectedEffort)
+		Array.isArray(model.supportsReasoningEffort) && !model.supportsReasoningEffort.includes(selectedEffort)
 			? model.reasoningEffort
 			: selectedEffort
 
-	// Effort-based models on Google GenAI support minimal/low/medium/high levels.
-	if (!effortToUse || !isGeminiThinkingLevel(effortToUse)) {
+	// Accept only known Google GenAI thinking levels.
+	if (!isGeminiThinkingLevel(effortToUse)) {
 		return undefined
 	}
 

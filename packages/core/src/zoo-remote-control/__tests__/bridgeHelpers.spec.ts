@@ -1,0 +1,216 @@
+import { describe, expect, it } from "vitest"
+
+import {
+	classifyRemoteControlHttpResult,
+	generateZooRemoteInstanceId,
+	isRemoteAuthBlockedStatus,
+	isRemoteNotFoundStatus,
+	partialFlushDecision,
+	remoteMessageKey,
+	requeueRemoteEventsKeepingNewest,
+	resolveRemoteMessageAction,
+	blockingAskTimestamp,
+	partitionRemoteCommands,
+	nextZooRemoteEventSeq,
+	isRemoteRetryableStatus,
+	chunkRemoteEvents,
+	workspaceNicknameFromFsPath,
+} from "../bridgeHelpers.js"
+import type { ZooRemoteEvent } from "../types.js"
+
+describe("bridgeHelpers", () => {
+	it("keeps valid commands when one entry in the batch is invalid", () => {
+		const batch = partitionRemoteCommands({
+			commands: [
+				{ commandId: "bad", type: "nope" },
+				{ commandId: "good", type: "message", taskId: "t1", payload: { text: "hi" } },
+				{ commandId: "", type: "nope" },
+				{ commandId: "start", type: "start_task", payload: { text: "go" } },
+				{ commandId: "x".repeat(201), type: "nope" },
+				{ commandId: "..", type: "message", payload: { text: "hi" } },
+				{ type: "message" },
+				{ commandId: "deny", type: "deny_ask", taskId: "t1", payload: { askTs: 7 } },
+			],
+		})
+		expect(batch).toEqual({
+			commands: [
+				{ commandId: "good", type: "message", taskId: "t1", payload: { text: "hi" } },
+				{ commandId: "start", type: "start_task", payload: { text: "go" } },
+				{ commandId: "deny", type: "deny_ask", taskId: "t1", payload: { askTs: 7 } },
+			],
+			invalidCommandIds: ["bad"],
+		})
+		expect(partitionRemoteCommands({ commands: "nope" })).toBeUndefined()
+		expect(partitionRemoteCommands({})).toBeUndefined()
+		expect(partitionRemoteCommands({ commands: null })).toEqual({ commands: [], invalidCommandIds: [] })
+		expect(partitionRemoteCommands(null)).toBeUndefined()
+	})
+
+	it("acks overflow past the batch limit as failed instead of running it late", () => {
+		const commands = Array.from({ length: 27 }, (_, i) => ({
+			commandId: `c${i}`,
+			...(i % 2
+				? { type: "switch_mode", payload: { mode: `mode-${i}` } }
+				: { type: "start_task", payload: { text: `go ${i}` } }),
+		}))
+		const batch = partitionRemoteCommands({ commands: [...commands, { commandId: "", type: "nope" }] })
+		expect(batch?.commands).toEqual(commands.slice(0, 25))
+		expect(batch?.invalidCommandIds).toEqual(["c25", "c26"])
+	})
+
+	it("finds a blocking ask when a later say was appended", () => {
+		const messages = [
+			{ ts: 42, type: "ask", partial: false },
+			{ ts: 50, type: "say", partial: false },
+		]
+		expect(blockingAskTimestamp(messages, 42, false)).toBe(42)
+		expect(blockingAskTimestamp(messages, 42, true)).toBeUndefined()
+		expect(
+			blockingAskTimestamp(
+				[
+					{ ts: 42, type: "say" },
+					{ ts: 42, type: "ask", partial: false },
+				],
+				42,
+				false,
+			),
+		).toBe(42)
+		expect(blockingAskTimestamp([{ ts: 42, type: "ask", partial: true }], 42, false)).toBeUndefined()
+		expect(blockingAskTimestamp(messages, 50, false)).toBeUndefined()
+	})
+
+	it("derives a nickname from posix and windows paths", () => {
+		expect(workspaceNicknameFromFsPath("/Users/me/proj/")).toBe("proj")
+		expect(workspaceNicknameFromFsPath("C:\\Users\\me\\proj\\")).toBe("proj")
+		expect(workspaceNicknameFromFsPath("///")).toBeUndefined()
+		expect(workspaceNicknameFromFsPath(undefined)).toBeUndefined()
+	})
+
+	it("prefers messageId for remote message keys", () => {
+		expect(remoteMessageKey("t1", { messageId: "m1", ts: 9 })).toBe("m1")
+		expect(remoteMessageKey("t1", { ts: 9 })).toBe("t1:9")
+	})
+
+	it("resolves message actions from explicit values or partial flag", () => {
+		expect(resolveRemoteMessageAction("created", true)).toBe("created")
+		expect(resolveRemoteMessageAction("updated", false)).toBe("updated")
+		expect(resolveRemoteMessageAction(undefined, true)).toBe("updated")
+		expect(resolveRemoteMessageAction(undefined, false)).toBe("created")
+	})
+
+	describe("requeueRemoteEventsKeepingNewest", () => {
+		const event = (seq: number, type: ZooRemoteEvent["type"] = "message", taskId = "t1"): ZooRemoteEvent => ({
+			type,
+			taskId,
+			seq,
+			timestamp: seq,
+		})
+		const one = event(1)
+		const two = event(2)
+		const three = event(3)
+		const four = event(4)
+
+		it.each([
+			{ max: 0, kept: [] },
+			{ max: -1, kept: [] },
+			{ max: 0.5, kept: [] },
+			{ max: 1, kept: [four] },
+			{ max: 3, kept: [two, three, four] },
+			{ max: 4, kept: [one, two, three, four] },
+			{ max: 9, kept: [one, two, three, four] },
+		])("keeps the newest $max events, the failed ones first", ({ max, kept }) => {
+			expect(requeueRemoteEventsKeepingNewest([one, two], [three, four], max)).toEqual(kept)
+		})
+
+		it("keeps the last status of each task when newer messages push the rest out", () => {
+			const started = event(1, "task_active", "child")
+			const done = event(2, "task_completed", "child")
+			const active = event(3, "task_active")
+			const newest = [event(5), event(6)]
+			const messages = [four, ...newest]
+
+			expect(requeueRemoteEventsKeepingNewest([started, done], [active, ...messages], 4)).toEqual([
+				done,
+				active,
+				...newest,
+			])
+			expect(requeueRemoteEventsKeepingNewest([started, done], [active, ...messages], 1)).toEqual([active])
+		})
+
+		it("keeps that a task finished when a mode switch for the same task comes after it", () => {
+			const done = event(1, "task_completed")
+			const modeSwitched = event(2, "mode_switched")
+
+			expect(requeueRemoteEventsKeepingNewest([done, modeSwitched], [three, four], 3)).toEqual([
+				done,
+				three,
+				four,
+			])
+		})
+	})
+
+	it("reports a command with an unsupported payload field as invalid instead of dropping the field", () => {
+		const start = { commandId: "c1", type: "start_task", payload: { text: "describe this", images: ["a"] } }
+		expect(partitionRemoteCommands({ commands: [start] })).toEqual({ commands: [], invalidCommandIds: ["c1"] })
+	})
+
+	it("decides when partial flushes should arm, wait, or flush", () => {
+		expect(partialFlushDecision(0, 100, 75)).toBe("arm")
+		expect(partialFlushDecision(100, 150, 75)).toBe("wait")
+		expect(partialFlushDecision(100, 175, 75)).toBe("flush")
+		expect(partialFlushDecision(100, 200, 75)).toBe("flush")
+	})
+
+	it("classifies remote HTTP statuses", () => {
+		expect(isRemoteAuthBlockedStatus(401)).toBe(true)
+		expect(isRemoteAuthBlockedStatus(402)).toBe(true)
+		expect(isRemoteAuthBlockedStatus(403)).toBe(true)
+		expect(isRemoteAuthBlockedStatus(404)).toBe(false)
+		expect(isRemoteAuthBlockedStatus(undefined)).toBe(false)
+		expect(isRemoteNotFoundStatus(404)).toBe(true)
+		expect(isRemoteNotFoundStatus(500)).toBe(false)
+		expect(isRemoteNotFoundStatus(undefined)).toBe(false)
+		expect(classifyRemoteControlHttpResult({ ok: false, status: 401 })).toBe("auth_blocked")
+		expect(classifyRemoteControlHttpResult({ ok: false, status: 404 })).toBe("unavailable")
+		expect(classifyRemoteControlHttpResult({ ok: true, status: 200 })).toBe("success")
+		expect(classifyRemoteControlHttpResult({ ok: false, status: 500 })).toBe("failed")
+	})
+
+	it("derives event seq from the clock and keeps it strictly increasing", () => {
+		expect(nextZooRemoteEventSeq(0, 1_700_000_000_000)).toBe(1_700_000_000_000_000)
+		// A snapshot stored right before cannot outrank the next event: one millisecond is 1000 seq.
+		expect(nextZooRemoteEventSeq(1_700_000_000_000_000, 1_700_000_000_000)).toBe(1_700_000_000_000_001)
+		expect(nextZooRemoteEventSeq(5, 0)).toBe(6)
+		expect(Number.isSafeInteger(nextZooRemoteEventSeq(0, Date.UTC(2100, 0, 1)))).toBe(true)
+	})
+
+	it("retries only transient failures", () => {
+		for (const status of [undefined, 0, 408, 429, 500, 503]) expect(isRemoteRetryableStatus(status)).toBe(true)
+		for (const status of [400, 404, 413, 422]) expect(isRemoteRetryableStatus(status)).toBe(false)
+	})
+
+	it("splits event batches by size and count", () => {
+		const events = Array.from({ length: 5 }, (_, i) => ({ i, text: "x".repeat(100) }))
+		const [a, b, c, d, e] = events
+		expect(chunkRemoteEvents(events, 250)).toEqual([[a, b], [c, d], [e]])
+		expect(chunkRemoteEvents(events, 10_000, 2)).toEqual([[a, b], [c, d], [e]])
+		// One event larger than the budget still goes out whole, on its own.
+		const oversized = { text: "y".repeat(500) }
+		expect(chunkRemoteEvents([a, oversized, b], 250)).toEqual([[a], [oversized], [b]])
+	})
+
+	it("counts the array's brackets and commas in the batch size", () => {
+		const event = { type: "task_idle", taskId: "t", timestamp: 1 }
+		const size = JSON.stringify(event).length
+		const other = { ...event, timestamp: 2 }
+		const third = { ...event, timestamp: 3 }
+		expect(chunkRemoteEvents([event, other], 2 * size + 3)).toEqual([[event, other]])
+		expect(chunkRemoteEvents([event, other], 2 * size + 2)).toEqual([[event], [other]])
+		expect(chunkRemoteEvents([event, other, third], 2 * size + 3)).toEqual([[event, other], [third]])
+	})
+
+	it("normalizes instance ids", () => {
+		expect(generateZooRemoteInstanceId(1, "sess-1")).toBe("sess-1")
+		expect(generateZooRemoteInstanceId(1, undefined)).toMatch(/^zoo-1-/)
+	})
+})

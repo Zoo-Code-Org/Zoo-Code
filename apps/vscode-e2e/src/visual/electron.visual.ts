@@ -5,6 +5,7 @@ import {
 	attachFailureArtifacts,
 	CHAT_RESULT,
 	extensionDevelopmentPath,
+	LM_STUDIO_ALIAS,
 	startScene,
 	stopScene,
 	vscodeVersion,
@@ -89,14 +90,66 @@ for (const scenario of scenarios) {
 			const tokenCountMask = webviewFrame
 				.frameLocator("iframe")
 				.locator('[data-testid="context-tokens-count"],[data-testid="context-window-size"]')
+			// The time under each message is the real send time, so it changes on every run, and so does the length
+			// of its text ("Today 9:05 AM" and "Yesterday 12:36 PM" are not equally long). A mask covers the
+			// element's box, so that box needs a fixed size as well: without it the masked area differs between
+			// runs, in width and, when the text wraps onto a second line, in height.
+			await contentFrame.evaluate(() => {
+				document.querySelectorAll<HTMLElement>('[data-testid="message-timestamp"]').forEach((time) => {
+					time.style.setProperty("width", "160px", "important")
+					time.style.setProperty("white-space", "nowrap", "important")
+					time.style.setProperty("overflow", "hidden", "important")
+				})
+			})
+			// Mask it, as the token counters above, and keep the rest of the scene byte-stable.
+			const messageTimeMask = webviewFrame.frameLocator("iframe").locator('[data-testid="message-timestamp"]')
 			await expect(sidebar).toHaveScreenshot(`electron-${scenario.name}-sidebar.png`, {
-				mask: [tokenCountMask],
+				mask: [tokenCountMask, messageTimeMask],
 			})
 
 			if (scenario.webviewSnapshot) {
 				const webview = running.page.locator('iframe[src*="extensionId=ZooCodeOrganization.zoo-code"]')
 				await expect(webview).toHaveCount(1)
 				await expect(webview).toHaveScreenshot(scenario.webviewSnapshot)
+			}
+		} catch (error) {
+			await attachFailureArtifacts(running, testInfo)
+			throw error
+		} finally {
+			await stopScene(running, testInfo)
+		}
+	})
+}
+
+for (const { modelId, expectsReselect } of [
+	{ modelId: LM_STUDIO_ALIAS, expectsReselect: false },
+	{ modelId: "unknown-lm-studio-model", expectsReselect: true },
+]) {
+	test(`handles the saved LM Studio selection ${modelId} in the real VS Code Extension Host`, async ({
+		browserName: _browserName,
+	}, testInfo) => {
+		const scenario: VisualScenario = {
+			name: modelId,
+			scene: "chat",
+			themeId: "Default Dark Modern",
+			landmark: CHAT_RESULT,
+			lmStudioModelId: modelId,
+		}
+		const running = await startScene(vscodeExecutablePath, scenario, testInfo)
+		try {
+			const reselect = running.page.getByText(
+				"LM Studio could not find the selected model. Reselect a model in the LM Studio provider settings.",
+				{ exact: true },
+			)
+			if (expectsReselect) {
+				await expect(reselect).toBeVisible()
+			} else {
+				const chat = running.page
+					.frameLocator('iframe[src*="extensionId=ZooCodeOrganization.zoo-code"]')
+					.frameLocator("iframe")
+				await expect(chat.getByText(CHAT_RESULT, { exact: false })).toBeVisible()
+				await expect(chat.getByTestId("context-window-size")).toHaveText("8.2k")
+				await expect(reselect).toHaveCount(0)
 			}
 		} catch (error) {
 			await attachFailureArtifacts(running, testInfo)

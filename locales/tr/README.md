@@ -47,11 +47,11 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 - **Daha güvenilir terminal ve düzenleme iş akışları** — terminalin erken tamamlanması, görev durumu yarış koşulları, bağlam yönetimi, diff düzenleme ve sağlayıcıya özel araç kullanımı için düzeltmeler.
 - **Çalışma alanın üzerinde daha fazla kontrol** — kural yönetimi, mod başına MCP kısıtlamaları, çok köklü yol denetimleri, model reasoning seçenekleri ve tamamlanan değişiklikleri inceleme eylemleri.
 
-## v3.94.0'daki Yenilikler
+## Zoo Code v3.104.0'deki yenilikler
 
-- ✨ **Daha geniş model ve sağlayıcı desteği:** Claude Haiku 5.5'i Anthropic üzerinden kullan, uyumlu VS Code LM modellerine görsel gönder, OpenCode Go Responses modelleri için temperature değerini ayarla ve istekleri daha fazla sağlayıcıda temiz şekilde iptal et.
-- 🔐 **Daha esnek MCP OAuth:** Statik OAuth istemci ayarlarını yapılandır, özel geri çağırma yolları kullan, kimlik doğrulama ayrıntılarını `WWW-Authenticate` üzerinden keşfet ve yeniden denemeden önce geri çağırma hatalarını gör.
-- 🧭 **Daha akıcı sohbetler ve uzun oturumlar:** Geçmişteki görevleri yeniden adlandır, dosyaları Shift tuşuna basmadan sohbete sürükle, uzun oturumlarda tutulan belleği azalt ve alt görev bağlantılarını ve değiştirilen webview'ları stabil tut.
+- 🤖 Yeni modeller: Gemini ve Vertex AI sağlayıcılarına Gemini Helium, DeepSeek V4.1 Flash 1214; OpenCode Go'ya da Qwen4 Max ile birlikte Claude Mythos 5.2 eklendi.
+- 🧹 Kaldırılan özellikler: Zoo Code; komut satırı arayüzünü, özel araç deneyini, yerleşik hata ayıklama proxy'sini, başlangıçta ayarların otomatik içe aktarılmasını ve yerel webview hot reload özelliğini kaldırır.
+- 🛡️ Güvenlik ve güvenilirlik düzeltmeleri: Marketplace MCP parametreleri, Git commit araması ve Linux metin okuma artık enjeksiyona karşı dirençli. Zoo Code, komut ve MCP çıktılarının iç içe geçmiş halini korur ve Databricks uç noktalarıyla uyumluluğu sürdürür.
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?
 
@@ -109,7 +109,7 @@ Aktif geliştirme için VSCode'un yerleşik hata ayıklama özelliğini kullanı
 
 VSCode'da `F5` tuşuna basın (veya **Çalıştır** → **Hata Ayıklamayı Başlat**'a gidin). Bu, Zoo Code uzantısının çalıştığı yeni bir VSCode penceresi açacaktır.
 
-- Web görünümündeki değişiklikler anında görünecektir.
+- Web görünümünün derlemesi tamamlandığında değişiklikleri görmek için **Developer: Reload Webviews** komutunu çalıştırın.
 - Çekirdek uzantıdaki değişiklikler de otomatik olarak sıcak yeniden yüklenecektir.
 
 ### Otomatik VSIX Kurulumu

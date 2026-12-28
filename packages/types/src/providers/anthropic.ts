@@ -65,6 +65,41 @@ export const anthropicModels = {
 		description:
 			"Claude Sonnet 5 is the best combination of speed and intelligence, optimized for coding, tool use, and agentic workflows.",
 	},
+	"claude-sonnet-5-5": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheWritesPrice: 2.5,
+		cacheWritesPrice1h: 4,
+		cacheReadsPrice: 0.1,
+		// Sonnet 5.5 always uses adaptive thinking and rejects manual budget_tokens
+		// and sampling parameters.
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description: "Claude Sonnet 5.5 is the best combination of speed and intelligence for everyday tasks.",
+	},
+	"claude-sonnet-5-6": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 2.0, // $2 per million input tokens
+		outputPrice: 10.0, // $10 per million output tokens
+		cacheWritesPrice: 2.5, // $2.50 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 4, // $4.00 per million tokens (2x input price, 1h cache writes)
+		cacheReadsPrice: 0.1, // $0.10 per million tokens (5% of base input price)
+		// Sonnet 5.6 always uses adaptive thinking and rejects manual budget_tokens
+		// and sampling parameters. The default effort is medium.
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Sonnet 5.6 is the best combination of speed and intelligence for everyday tasks, with always-on adaptive thinking.",
+	},
 	"claude-sonnet-4-5": {
 		maxTokens: 64_000, // Overridden to 8k if `enableReasoningEffort` is false.
 		contextWindow: 200_000, // Default 200K, extendable to 1M with beta flag 'context-1m-2025-08-07'
@@ -213,6 +248,24 @@ export const anthropicModels = {
 		description:
 			"Claude Opus 5.5 is Anthropic's most capable model for complex agentic coding and enterprise work.",
 	},
+	"claude-opus-5-6": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000, // 1M context window native (no beta header required)
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 4.0, // $4 per million input tokens
+		outputPrice: 20.0, // $20 per million output tokens
+		cacheWritesPrice: 5.0, // $5 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 8, // $8.00 per million tokens (2x input price, 1h cache writes)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (5% of base input price)
+		// Opus 5.6 always uses adaptive thinking and rejects manual budget_tokens
+		// and sampling parameters. The default effort is medium.
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Opus 5.6 is Anthropic's most capable model for long-running agentic coding and knowledge work, with always-on adaptive thinking.",
+	},
 	"claude-haiku-5-5": {
 		maxTokens: 128_000,
 		contextWindow: 1_000_000, // 1M context window native (no beta header required)
@@ -238,6 +291,54 @@ export const anthropicModels = {
 		supportsTemperature: false,
 		description:
 			"Claude Haiku 5.5 is the fastest, most efficient Claude 5.5 model, built for high-volume, latency-sensitive coding and agent work.",
+	},
+	"claude-fable-5-2": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 8.0, // $8 per million input tokens
+		outputPrice: 40.0, // $40 per million output tokens
+		cacheWritesPrice: 10, // $10.00 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 16, // $16.00 per million tokens (1h cache writes)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (2.5% of base input price)
+		// Fable 5.2 only accepts adaptive thinking (or an omitted thinking field).
+		// Manual budget_tokens and non-default sampling parameters return a 400.
+		// Unlike Fable 5.1, a request that fails the thinking prefix check (the
+		// system prompt, tools, or an earlier message changed since a thinking
+		// block was produced) returns a 400, so the provider path sends the
+		// documented drop_block stopgap for this model.
+		// https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Fable 5.2 is built for demanding reasoning and long-horizon agentic work, with always-on adaptive thinking.",
+	},
+	"claude-mythos-5-2": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		inputPrice: 8.0, // $8 per million input tokens
+		outputPrice: 40.0, // $40 per million output tokens
+		cacheWritesPrice: 10, // $10.00 per million tokens (5m cache writes)
+		cacheWritesPrice1h: 16, // $16.00 per million tokens (1h cache writes)
+		cacheReadsPrice: 0.2, // $0.20 per million tokens (2.5% of base input price)
+		// Mythos 5.2 is the same model as Fable 5.2 under a gated model ID, so
+		// it shares Fable 5.2's adaptive-thinking and sampling constraints:
+		// only adaptive thinking (or an omitted thinking field) is accepted,
+		// manual budget_tokens and non-default sampling parameters return a
+		// 400, and the thinking prefix check needs the drop_block stopgap.
+		// Access requires Anthropic verification-program approval.
+		// https://platform.claude.com/docs/en/models/mythos-5-2/overview
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Mythos 5.2 is Claude Fable 5.2 for verified organizations, built for demanding reasoning and long-horizon agentic work, with always-on adaptive thinking. Access requires Anthropic verification-program approval.",
 	},
 	"claude-fable-5-1": {
 		maxTokens: 128_000, // Overridden to 8k if `enableReasoningEffort` is false.

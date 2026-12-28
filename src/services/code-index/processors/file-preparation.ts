@@ -1,9 +1,8 @@
 import { createHash } from "crypto"
-import { Uri } from "vscode"
 import { v5 as uuidv5 } from "uuid"
 import type { CodeBlock, FileProcessingResult, PointStruct } from "../interfaces"
 import type { FilePreparationDependencies } from "./file-preparation-dependencies"
-import { MAX_FILE_SIZE_BYTES, QDRANT_CODE_BLOCK_NAMESPACE } from "../constants"
+import { QDRANT_CODE_BLOCK_NAMESPACE } from "../constants"
 import { generateNormalizedAbsolutePath, generateRelativeFilePath } from "../shared/get-relative-path"
 import { isPathInIgnoredDirectory } from "../../glob/ignore-utils"
 
@@ -13,14 +12,18 @@ export class FilePreparation {
 
 	public async prepareFile(filePath: string): Promise<FileProcessingResult> {
 		const dependencies = this.dependencies
+		let embeddingOutcome: FileProcessingResult["embeddingOutcome"]
 		try {
-			const skipReason = await this.getSkipReason(filePath)
+			const skipReason = this.getSkipReason(filePath)
 			if (skipReason !== undefined) {
 				return this.skippedResult(filePath, skipReason)
 			}
 
-			const fileContent = await dependencies.fileSystem.readFile(Uri.file(filePath))
-			const content = Buffer.from(fileContent).toString("utf-8")
+			const read = await dependencies.readFile(dependencies.workspacePath, filePath)
+			if ("reason" in read) {
+				return this.skippedResult(filePath, read.reason)
+			}
+			const content = Buffer.from(read.content).toString("utf-8")
 			const newHash = createHash("sha256").update(content).digest("hex")
 
 			if (dependencies.cacheManager.getHash(filePath) === newHash) {
@@ -28,24 +31,37 @@ export class FilePreparation {
 			}
 
 			const blocks = await dependencies.parser.parseFile(filePath, { content, fileHash: newHash })
-			const pointsToUpsert = await this.preparePoints(blocks)
+			let pointsToUpsert: PointStruct[] = []
+			if (dependencies.embedder && blocks.length > 0) {
+				let embeddings: number[][]
+				try {
+					const result = await dependencies.embedder.createEmbeddings(blocks.map((block) => block.content))
+					embeddingOutcome = "success"
+					embeddings = result.embeddings
+				} catch (error) {
+					return { path: filePath, status: "local_error", error: error as Error, embeddingOutcome: "failure" }
+				}
+				pointsToUpsert = this.preparePoints(blocks, embeddings)
+			}
 
 			return {
 				path: filePath,
 				status: "processed_for_batching",
 				newHash,
 				pointsToUpsert,
+				...(embeddingOutcome ? { embeddingOutcome } : {}),
 			}
 		} catch (error) {
 			return {
 				path: filePath,
 				status: "local_error",
 				error: error as Error,
+				...(embeddingOutcome ? { embeddingOutcome } : {}),
 			}
 		}
 	}
 
-	private async getSkipReason(filePath: string): Promise<string | undefined> {
+	private getSkipReason(filePath: string): string | undefined {
 		const dependencies = this.dependencies
 		// Use relative paths so ignored directories outside the workspace do not exclude the file.
 		const relativeFilePath = generateRelativeFilePath(filePath, dependencies.workspacePath)
@@ -60,10 +76,6 @@ export class FilePreparation {
 			return "File is ignored by .rooignore or .gitignore"
 		}
 
-		const fileStat = await dependencies.fileSystem.stat(Uri.file(filePath))
-		if (fileStat.size > MAX_FILE_SIZE_BYTES) {
-			return "File is too large"
-		}
 		return undefined
 	}
 
@@ -71,14 +83,8 @@ export class FilePreparation {
 		return { path: filePath, status: "skipped", reason }
 	}
 
-	private async preparePoints(blocks: CodeBlock[]): Promise<PointStruct[]> {
+	private preparePoints(blocks: CodeBlock[], embeddings: number[][]): PointStruct[] {
 		const dependencies = this.dependencies
-		if (!dependencies.embedder || blocks.length === 0) {
-			return []
-		}
-
-		const texts = blocks.map((block) => block.content)
-		const { embeddings } = await dependencies.embedder.createEmbeddings(texts)
 
 		return blocks.map((block, index) => {
 			const normalizedAbsolutePath = generateNormalizedAbsolutePath(block.file_path, dependencies.workspacePath)

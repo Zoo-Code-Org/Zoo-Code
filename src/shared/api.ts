@@ -173,7 +173,8 @@ type CommonFetchParams = {
 const _dynamicProviderExtras = {
 	[providerIdentifiers.openrouter]: {} as {}, // eslint-disable-line @typescript-eslint/no-empty-object-type
 	[providerIdentifiers.vercelAiGateway]: {} as {}, // eslint-disable-line @typescript-eslint/no-empty-object-type
-	[providerIdentifiers.zooGateway]: {} as { apiKey?: string; baseUrl?: string },
+	[providerIdentifiers.zooPass]: {} as { apiKey?: string },
+	[providerIdentifiers.zooGateway]: {} as { apiKey?: string },
 	[providerIdentifiers.litellm]: {} as { apiKey?: string; baseUrl: string },
 	[providerIdentifiers.requesty]: {} as { apiKey?: string; baseUrl?: string },
 	[providerIdentifiers.unbound]: {} as { apiKey?: string },
@@ -184,9 +185,9 @@ const _dynamicProviderExtras = {
 	[providerIdentifiers.moonshot]: {} as { apiKey?: string; baseUrl?: string },
 	[providerIdentifiers.opencodeGo]: {} as { apiKey?: string },
 	[providerIdentifiers.kenari]: {} as { apiKey?: string },
-	[providerIdentifiers.ioIntelligence]: {} as { apiKey?: string },
 	[providerIdentifiers.nanogpt]: {} as { apiKey?: string },
 	[providerIdentifiers.kimiCode]: {} as { apiKey?: string },
+	[providerIdentifiers.friendli]: {} as object,
 } as const satisfies Record<RouterName, object>
 
 // Build the dynamic options union from the map, intersected with CommonFetchParams

@@ -12,6 +12,7 @@ import {
 import { clearAllMocks } from "../../../test-utils/reset"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 
+import { hasManagedZooCodeSession } from "../../../services/zoo-code-auth"
 import { ProviderSettingsManager, ProviderProfiles } from "../ProviderSettingsManager"
 
 // `export()` builds an API handler per profile to read model capabilities. Mock
@@ -21,6 +22,10 @@ import { ProviderSettingsManager, ProviderProfiles } from "../ProviderSettingsMa
 // Vitest's singleFork pool).
 // Every handler export() builds, so tests can check each temporary one is released. A test can
 // set `failGetModel` to make reading model info throw.
+vi.mock("../../../services/zoo-code-auth", () => ({
+	hasManagedZooCodeSession: vi.fn().mockResolvedValue(false),
+}))
+
 const builtHandlers = vi.hoisted(() =>
 	Object.assign([] as Array<{ apiProvider?: string; dispose: ReturnType<typeof vi.fn> }>, { failGetModel: false }),
 )
@@ -87,6 +92,107 @@ describe("ProviderSettingsManager", () => {
 		mockGlobalState.update.mockResolvedValue(undefined)
 
 		providerSettingsManager = new ProviderSettingsManager(mockContext)
+	})
+
+	it.each([false, true])("keeps a profile token only for legacy sessions (managed: %s)", async (managed) => {
+		vi.mocked(hasManagedZooCodeSession).mockResolvedValueOnce(managed)
+		await providerSettingsManager.saveConfig("Pass", {
+			apiProvider: providerIdentifiers.zooPass,
+			zooSessionToken: "legacy-token",
+		})
+
+		const saved = JSON.parse(String(mockSecrets.store.mock.calls[0][1]))
+		expect(saved.apiConfigs.Pass.zooSessionToken).toBe(managed ? undefined : "legacy-token")
+	})
+
+	it("creates the default Gateway profile when the name is available", async () => {
+		const id = await providerSettingsManager.saveConfig(
+			"Zoo Gateway",
+			{ apiProvider: providerIdentifiers.zooGateway },
+			{ ifAbsent: true },
+		)
+		expect(id).toBeTruthy()
+		expect(mockSecrets.store).toHaveBeenCalledTimes(1)
+		expect(JSON.parse(String(mockSecrets.store.mock.calls[0][1]))).toMatchObject({
+			apiConfigs: { "Zoo Gateway": { id, apiProvider: providerIdentifiers.zooGateway } },
+		})
+	})
+
+	it("clears Zoo tokens from all matching entries when imported profiles share an ID", async () => {
+		mockSecrets.get.mockResolvedValue(
+			JSON.stringify({
+				currentApiConfigName: "Pass",
+				apiConfigs: {
+					Pass: { id: "duplicate", apiProvider: providerIdentifiers.zooPass, zooSessionToken: "pass" },
+					Gateway: {
+						id: "duplicate",
+						apiProvider: providerIdentifiers.zooGateway,
+						zooSessionToken: "gateway",
+					},
+				},
+			}),
+		)
+		await providerSettingsManager.clearZooProfileToken("duplicate")
+		expect(mockSecrets.store).toHaveBeenCalledTimes(1)
+		const saved = JSON.parse(String(mockSecrets.store.mock.calls[0][1]))
+		expect(saved.apiConfigs.Pass).not.toHaveProperty("zooSessionToken")
+		expect(saved.apiConfigs.Gateway).not.toHaveProperty("zooSessionToken")
+	})
+
+	it("preserves a Pass profile that claims the Gateway seed name before the write", async () => {
+		mockSecrets.get.mockResolvedValue(
+			JSON.stringify({
+				currentApiConfigName: "Zoo Gateway",
+				apiConfigs: { "Zoo Gateway": { id: "pass-id", apiProvider: providerIdentifiers.zooPass } },
+			}),
+		)
+
+		await expect(
+			providerSettingsManager.saveConfig(
+				"Zoo Gateway",
+				{ apiProvider: providerIdentifiers.zooGateway },
+				{
+					ifAbsent: true,
+				},
+			),
+		).resolves.toBe("pass-id")
+		expect(mockSecrets.store).not.toHaveBeenCalled()
+	})
+
+	it("clears the Zoo token from the latest saved profile without changing selection or model", async () => {
+		const currentProfile = {
+			id: "pass-id",
+			apiProvider: providerIdentifiers.zooPass,
+			zooPassModelId: "new-model",
+			zooSessionToken: "old-token",
+		}
+		mockSecrets.get.mockResolvedValue(
+			JSON.stringify({
+				currentApiConfigName: "Anthropic",
+				apiConfigs: {
+					"Renamed Pass": currentProfile,
+					Anthropic: { id: "other-id", apiProvider: providerIdentifiers.anthropic },
+				},
+			}),
+		)
+
+		await providerSettingsManager.clearZooProfileToken("missing-id")
+		await providerSettingsManager.clearZooProfileToken("other-id")
+		await providerSettingsManager.clearZooProfileToken(currentProfile.id)
+
+		expect(mockSecrets.store).toHaveBeenCalledTimes(1)
+		const saved = JSON.parse(String(mockSecrets.store.mock.calls[0][1]))
+		expect(saved).toMatchObject({
+			currentApiConfigName: "Anthropic",
+			apiConfigs: {
+				"Renamed Pass": {
+					id: currentProfile.id,
+					apiProvider: currentProfile.apiProvider,
+					zooPassModelId: "new-model",
+				},
+			},
+		})
+		expect(saved.apiConfigs["Renamed Pass"]).not.toHaveProperty("zooSessionToken")
 	})
 
 	describe("initialize", () => {
@@ -713,13 +819,31 @@ describe("ProviderSettingsManager", () => {
 			},
 		)
 
+		it.each([undefined, "auto", "on", "off"] as const)(
+			"round-trips LiteLLM reasoning preservation %s through profile storage",
+			async (litellmPreserveReasoning) => {
+				const configuration: ProviderSettings = {
+					apiProvider: providerIdentifiers.litellm,
+					litellmModelId: "custom-alias",
+					litellmPreserveReasoning,
+				}
+				await providerSettingsManager.saveConfig("litellm", configuration)
+				const serializedProfiles: string = mockSecrets.store.mock.calls.at(-1)![1]
+				mockSecrets.get.mockResolvedValue(serializedProfiles)
+				const reloaded = new ProviderSettingsManager(mockContext)
+				const profile = await reloaded.getProfile({ name: "litellm" })
+				expect(profile.litellmPreserveReasoning).toBe(litellmPreserveReasoning)
+			},
+		)
+
 		it.each([true, false, undefined])(
-			"round-trips OpenAI-compatible reasoning settings through profile storage when enabled is %s",
+			"round-trips OpenAI-compatible reasoning and Responses settings through profile storage when enabled is %s",
 			async (enableReasoningEffort) => {
 				const configuration: ProviderSettings = {
 					apiProvider: providerIdentifiers.openai,
 					openAiModelId: "custom-model",
 					enableReasoningEffort,
+					openAiUseResponsesApi: enableReasoningEffort,
 					reasoningEffort: "low",
 					openAiCustomModelInfo: { ...openAiModelInfoSaneDefaults, reasoningEffort: "max" },
 				}
@@ -730,6 +854,7 @@ describe("ProviderSettingsManager", () => {
 				const reloadedManager = new ProviderSettingsManager(mockContext)
 				const profile = await reloadedManager.getProfile({ name: "compatible" })
 
+				expect(profile.openAiUseResponsesApi).toBe(enableReasoningEffort)
 				expect(profile.enableReasoningEffort).toBe(enableReasoningEffort)
 				expect(profile.reasoningEffort).toBe("low")
 				expect(profile.openAiCustomModelInfo).toEqual(configuration.openAiCustomModelInfo)
@@ -1114,49 +1239,56 @@ describe("ProviderSettingsManager", () => {
 			expect(storedConfig.apiConfigs.unknownProvider.id).toBe("removed-id")
 		})
 
-		it("should preserve retired providers and their fields including legacy provider-specific keys during initialize", async () => {
-			const configWithRetiredProvider = {
-				currentApiConfigName: "retiredProvider",
-				apiConfigs: {
-					retiredProvider: {
-						id: "retired-id",
-						apiProvider: retiredProviderIdentifiers.groq,
-						apiKey: "legacy-key",
-						apiModelId: "legacy-model",
-						openAiBaseUrl: "https://legacy.example/v1",
-						modelMaxTokens: 1024,
-						// Legacy provider-specific field no longer in schema
-						groqApiKey: "legacy-groq-key",
+		it.each([retiredProviderIdentifiers.groq, retiredProviderIdentifiers.geminiCli])(
+			"preserves retired provider %s and its legacy fields during initialize",
+			async (apiProvider) => {
+				const configWithRetiredProvider = {
+					currentApiConfigName: "retiredProvider",
+					apiConfigs: {
+						retiredProvider: {
+							id: "retired-id",
+							apiProvider,
+							apiKey: "legacy-key",
+							apiModelId: "legacy-model",
+							openAiBaseUrl: "https://legacy.example/v1",
+							modelMaxTokens: 1024,
+							// Legacy provider-specific field no longer in schema
+							groqApiKey: "legacy-groq-key",
+							geminiCliOAuthPath: "/legacy/oauth_creds.json",
+							geminiCliProjectId: "legacy-project",
+						},
 					},
-				},
-				migrations: {
-					rateLimitSecondsMigrated: false,
-					openAiHeadersMigrated: true,
-					consecutiveMistakeLimitMigrated: true,
-					todoListEnabledMigrated: true,
-					claudeCodeLegacySettingsMigrated: true,
-				},
-			}
+					migrations: {
+						rateLimitSecondsMigrated: false,
+						openAiHeadersMigrated: true,
+						consecutiveMistakeLimitMigrated: true,
+						todoListEnabledMigrated: true,
+						claudeCodeLegacySettingsMigrated: true,
+					},
+				}
 
-			mockGlobalState.get.mockResolvedValue(0)
-			mockSecrets.get.mockResolvedValue(JSON.stringify(configWithRetiredProvider))
+				mockGlobalState.get.mockResolvedValue(0)
+				mockSecrets.get.mockResolvedValue(JSON.stringify(configWithRetiredProvider))
 
-			await providerSettingsManager.initialize()
+				await providerSettingsManager.initialize()
 
-			const storeCalls = mockSecrets.store.mock.calls
-			expect(storeCalls.length).toBeGreaterThan(0)
-			const finalStoredConfigJson = storeCalls[storeCalls.length - 1][1]
-			const storedConfig = JSON.parse(finalStoredConfigJson)
+				const storeCalls = mockSecrets.store.mock.calls
+				expect(storeCalls.length).toBeGreaterThan(0)
+				const finalStoredConfigJson = storeCalls[storeCalls.length - 1][1]
+				const storedConfig = JSON.parse(finalStoredConfigJson)
 
-			expect(storedConfig.apiConfigs.retiredProvider).toBeDefined()
-			expect(storedConfig.apiConfigs.retiredProvider.apiProvider).toBe("groq")
-			expect(storedConfig.apiConfigs.retiredProvider.apiKey).toBe("legacy-key")
-			expect(storedConfig.apiConfigs.retiredProvider.apiModelId).toBe("legacy-model")
-			expect(storedConfig.apiConfigs.retiredProvider.openAiBaseUrl).toBe("https://legacy.example/v1")
-			expect(storedConfig.apiConfigs.retiredProvider.modelMaxTokens).toBe(1024)
-			// Verify legacy provider-specific field is preserved via passthrough
-			expect(storedConfig.apiConfigs.retiredProvider.groqApiKey).toBe("legacy-groq-key")
-		})
+				expect(storedConfig.apiConfigs.retiredProvider).toBeDefined()
+				expect(storedConfig.apiConfigs.retiredProvider.apiProvider).toBe(apiProvider)
+				expect(storedConfig.apiConfigs.retiredProvider.apiKey).toBe("legacy-key")
+				expect(storedConfig.apiConfigs.retiredProvider.apiModelId).toBe("legacy-model")
+				expect(storedConfig.apiConfigs.retiredProvider.openAiBaseUrl).toBe("https://legacy.example/v1")
+				expect(storedConfig.apiConfigs.retiredProvider.modelMaxTokens).toBe(1024)
+				// Verify legacy provider-specific field is preserved via passthrough
+				expect(storedConfig.apiConfigs.retiredProvider.groqApiKey).toBe("legacy-groq-key")
+				expect(storedConfig.apiConfigs.retiredProvider.geminiCliOAuthPath).toBe("/legacy/oauth_creds.json")
+				expect(storedConfig.apiConfigs.retiredProvider.geminiCliProjectId).toBe("legacy-project")
+			},
+		)
 
 		it("should sanitize invalid providers and remove non-object profiles during load", async () => {
 			const invalidConfig = {
@@ -1349,6 +1481,41 @@ describe("ProviderSettingsManager", () => {
 
 			// Should have called delete with the correct config key
 			expect(mockSecrets.delete).toHaveBeenCalledWith("roo_cline_config_api_config")
+		})
+	})
+
+	describe("GetModeConfigIds", () => {
+		const profilesWithModes = (modeApiConfigs?: Record<string, string>) =>
+			JSON.stringify({
+				currentApiConfigName: "default",
+				apiConfigs: { default: { id: "default" } },
+				modeApiConfigs,
+				migrations: { rateLimitSecondsMigrated: true },
+			})
+
+		it("returns a copy of the stored mode map", async () => {
+			mockSecrets.get.mockResolvedValue(profilesWithModes({ code: "code-id", architect: "architect-id" }))
+
+			const ids = await providerSettingsManager.getModeConfigIds()
+			ids.code = "changed"
+
+			expect(ids).toEqual({ code: "changed", architect: "architect-id" })
+			await expect(providerSettingsManager.getModeConfigIds()).resolves.toEqual({
+				code: "code-id",
+				architect: "architect-id",
+			})
+		})
+
+		it("returns an empty map when none is stored", async () => {
+			mockSecrets.get.mockResolvedValue(profilesWithModes(undefined))
+
+			await expect(providerSettingsManager.getModeConfigIds()).resolves.toEqual({})
+		})
+
+		it("should throw error if secrets storage fails", async () => {
+			mockSecrets.get.mockRejectedValue(new Error("Storage failed"))
+
+			await expect(providerSettingsManager.getModeConfigIds()).rejects.toThrow("Failed to get mode configs")
 		})
 	})
 

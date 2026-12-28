@@ -1,10 +1,11 @@
-import { useQuery } from "@tanstack/react-query"
+import { replaceEqualDeep, useQuery } from "@tanstack/react-query"
 
 import {
 	allRouterModelsProvider,
 	RouterModelsMessageType,
 	type RouterModels,
 	type ExtensionMessage,
+	providerIdentifiers,
 } from "@roo-code/types"
 
 import { vscode } from "@src/utils/vscode"
@@ -14,8 +15,14 @@ type UseRouterModelsOptions = {
 	enabled?: boolean // gate fetching entirely
 }
 
+let nextRouterRequest = 0
+
 export const fetchRouterModels = async (provider?: string, signal?: AbortSignal) =>
 	new Promise<RouterModels>((resolve, reject) => {
+		const requestId =
+			!provider || provider === providerIdentifiers.zooPass || provider === providerIdentifiers.zooGateway
+				? `router-models-${++nextRouterRequest}`
+				: undefined
 		const cleanup = () => {
 			signal?.removeEventListener("abort", onAbort)
 			if (typeof window !== "undefined") {
@@ -41,7 +48,7 @@ export const fetchRouterModels = async (provider?: string, signal?: AbortSignal)
 				const msgProvider = message?.values?.provider as string | undefined
 
 				// Verify response matches request
-				if (provider !== msgProvider) {
+				if (provider !== msgProvider || (requestId && message.requestId !== requestId)) {
 					// Not our response; ignore and wait for the matching one
 					return
 				}
@@ -65,9 +72,13 @@ export const fetchRouterModels = async (provider?: string, signal?: AbortSignal)
 		signal?.addEventListener("abort", onAbort, { once: true })
 		window.addEventListener("message", handler)
 		if (provider) {
-			vscode.postMessage({ type: RouterModelsMessageType.requestRouterModels, values: { provider } })
+			vscode.postMessage({
+				type: RouterModelsMessageType.requestRouterModels,
+				values: { provider },
+				...(requestId && { requestId }),
+			})
 		} else {
-			vscode.postMessage({ type: RouterModelsMessageType.requestRouterModels })
+			vscode.postMessage({ type: RouterModelsMessageType.requestRouterModels, requestId })
 		}
 	})
 
@@ -77,5 +88,16 @@ export const useRouterModels = (opts: UseRouterModelsOptions = {}) => {
 		queryKey: [RouterModelsMessageType.routerModels, provider || allRouterModelsProvider],
 		queryFn: ({ signal }) => fetchRouterModels(provider, signal),
 		enabled: opts.enabled !== false,
+		// Structural sharing copies into `{}`, where an own "__proto__" model ID would swap the
+		// copy's prototype instead of becoming a key, so skip sharing for such catalogs.
+		structuralSharing: (oldData, newData) =>
+			hasOwnProtoModelId(newData) ? newData : replaceEqualDeep(oldData, newData),
 	})
 }
+
+const hasOwnProtoModelId = (data: unknown): boolean =>
+	typeof data === "object" &&
+	data !== null &&
+	Object.values(data).some(
+		(models) => typeof models === "object" && models !== null && Object.hasOwn(models, "__proto__"),
+	)

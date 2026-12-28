@@ -6,7 +6,9 @@
 	},
 	"confirmation": {
 		"reset_state": "Sei sicuro di voler reimpostare tutti gli stati e l'archiviazione segreta nell'estensione? Questa azione non può essere annullata.",
-		"delete_config_profile": "Sei sicuro di voler eliminare questo profilo di configurazione?"
+		"delete_config_profile": "Sei sicuro di voler eliminare questo profilo di configurazione?",
+		"requesty_deep_link": "Attivare le credenziali Requesty da un link esterno?",
+		"requesty_deep_link_detail": "Questo sostituirà il provider attivo. Le richieste successive possono inviare il contenuto della conversazione e dell'area di lavoro a:\n{{url}}\n\nContinua solo se hai richiesto queste credenziali e consideri affidabile questa destinazione."
 	},
 	"errors": {
 		"invalid_data_uri": "Formato URI dati non valido",
@@ -40,8 +42,6 @@
 		"delete_api_config": "Errore durante l'eliminazione della configurazione API",
 		"list_api_config": "Errore durante l'ottenimento dell'elenco delle configurazioni API",
 		"update_server_timeout": "Errore durante l'aggiornamento del timeout del server",
-		"hmr_not_running": "Il server di sviluppo locale non è in esecuzione, l'HMR non funzionerà. Esegui 'npm run dev' prima di avviare l'estensione per abilitare l'HMR.",
-		"hmr_probe_timeout": "Il server di sviluppo locale non ha risposto entro 5 secondi. Verrà usata l’interfaccia compilata dell’estensione senza HMR.",
 		"retrieve_current_mode": "Errore durante il recupero della modalità corrente dallo stato.",
 		"custom_storage_path_unusable": "Il percorso di archiviazione personalizzato \"{{path}}\" non è utilizzabile, verrà utilizzato il percorso predefinito",
 		"cannot_access_path": "Impossibile accedere al percorso {{path}}: {{error}}",
@@ -50,6 +50,8 @@
 		"mistake_limit_guidance": "Questo può indicare un fallimento nel processo di pensiero del modello o l'incapacità di utilizzare correttamente uno strumento, che può essere mitigato con la guida dell'utente (ad es. \"Prova a suddividere l'attività in passaggi più piccoli\").",
 		"violated_organization_allowlist": "Impossibile eseguire l'attività: il profilo corrente non è compatibile con le impostazioni della tua organizzazione",
 		"condense_failed": "Impossibile condensare il contesto",
+		"condense_failed_with_reason": "Impossibile condensare il contesto: {{reason}}",
+		"condense_task_unavailable": "L’attività selezionata non è più disponibile",
 		"condense_not_enough_messages": "Non ci sono abbastanza messaggi per condensare il contesto",
 		"condensed_recently": "Il contesto è stato condensato di recente; questo tentativo viene saltato",
 		"condense_handler_invalid": "Il gestore API per condensare il contesto non è valido",
@@ -114,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Impossibile importare la cronologia di Roo Code: {{error}}"
+		"rooHistoryImport": "Impossibile importare la cronologia di Roo Code: {{error}}",
+		"invalid_requesty_url": "L'URL di base di Requesty non è valido"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Il ripristino del checkpoint non è riuscito e l'attività è ferma. Vuoi riavviarla?",
@@ -122,10 +125,10 @@
 	},
 	"warnings": {
 		"no_terminal_content": "Nessun contenuto del terminale selezionato",
-		"auto_import_failed": "Importazione automatica delle impostazioni ZooCode fallita: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "Nessuna cronologia di attività Roo Code trovata da importare da {{domain}}.",
 			"alreadyImported_one": "La cronologia di {{count}} attività Roo Code è già stata importata in Zoo Code.",
+			"alreadyImported_many": "Tutte le {{count}} cronologie di attività Roo Code sono già state importate in Zoo Code.",
 			"alreadyImported_other": "Tutte le {{count}} cronologie di attività Roo Code sono già state importate in Zoo Code."
 		}
 	},
@@ -134,7 +137,6 @@
 		"custom_storage_path_set": "Percorso di archiviazione personalizzato impostato: {{path}}",
 		"default_storage_path": "Tornato al percorso di archiviazione predefinito",
 		"settings_imported": "Impostazioni importate con successo.",
-		"auto_import_success": "Impostazioni ZooCode importate automaticamente da {{filename}}",
 		"image_copied_to_clipboard": "URI dati dell'immagine copiato negli appunti",
 		"image_saved": "Immagine salvata in {{path}}",
 		"mode_exported": "Modalità '{{mode}}' esportata con successo",
@@ -144,11 +146,13 @@
 		},
 		"rooHistoryImport": {
 			"success_one": "Importata {{count}} cronologia di attività Roo Code in Zoo Code.",
+			"success_many": "Importate {{count}} cronologie di attività Roo Code in Zoo Code.",
 			"success_other": "Importate {{count}} cronologie di attività Roo Code in Zoo Code."
 		}
 	},
 	"answers": {
-		"yes": "Sì"
+		"yes": "Sì",
+		"activate_requesty": "Attiva Requesty"
 	},
 	"buttons": {
 		"learn_more": "Scopri di più"
@@ -215,7 +219,10 @@
 			"session_expired": "Sessione Zoo Code scaduta. Accedi di nuovo per continuare a usare Zoo Gateway.",
 			"out_of_credits": "Zoo Gateway: crediti insufficienti. Aggiungi crediti per continuare.",
 			"account_unavailable": "Zoo Gateway: il tuo account non è attualmente disponibile. Contatta l'assistenza.",
-			"budget_exceeded": "Zoo Gateway: budget di utilizzo raggiunto. Attendi il reset o ricarica."
+			"budget_exceeded": "Zoo Gateway: budget di utilizzo raggiunto. Attendi il reset o ricarica.",
+			"zoo_pass_required": "Zoo Pass non è attivo su questo account. Abbonati dalla dashboard di Zoo Code per usarlo.",
+			"zoo_pass_payment_failed": "Zoo Pass: il tuo ultimo pagamento non è andato a buon fine. Aggiorna la carta per continuare a usarlo.",
+			"zoo_pass_paused": "Zoo Pass è in pausa finché fai parte di un team. I modelli del tuo team sono disponibili tramite Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Connesso con successo! Ora puoi usare Zoo Code come fornitore AI.",
@@ -224,7 +231,8 @@
 		"buttons": {
 			"sign_in": "Accedi",
 			"add_credits": "Aggiungi crediti",
-			"contact_support": "Contatta l'assistenza"
+			"contact_support": "Contatta l'assistenza",
+			"open_zoo_pass": "Apri Zoo Pass"
 		}
 	},
 	"codeActions": {

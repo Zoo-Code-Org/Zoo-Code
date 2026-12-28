@@ -77,7 +77,6 @@ const OPENROUTER_SCOPE: ModelCacheScope = { urlScoped: false, keyScoped: false, 
 const LITELLM_SCOPE: ModelCacheScope = { urlScoped: true, keyScoped: true, authScoped: false }
 const REQUESTY_SCOPE: ModelCacheScope = { urlScoped: true, keyScoped: true, authScoped: false }
 const NANOGPT_SCOPE: ModelCacheScope = { urlScoped: false, keyScoped: true, authScoped: false }
-const IOINTELLIGENCE_SCOPE: ModelCacheScope = { urlScoped: false, keyScoped: true, authScoped: false }
 const ZOO_SCOPE: ModelCacheScope = { urlScoped: true, keyScoped: true, authScoped: true }
 const MOONSHOT_SCOPE: ModelCacheScope = { urlScoped: true, keyScoped: true, authScoped: false }
 
@@ -85,7 +84,6 @@ const openRouterHandler = makeHandler(OPENROUTER_SCOPE, vi.fn())
 const zooGatewayHandler = makeHandler(ZOO_SCOPE, vi.fn())
 
 const DUMMY_REQUESTY_KEY = "requesty-key-for-testing"
-const DUMMY_IOINTELLIGENCE_KEY = "io-intelligence-key-for-testing"
 
 describe("getModels with new GetModelsOptions", () => {
 	beforeEach(() => {
@@ -225,24 +223,6 @@ describe("getModels with new GetModelsOptions", () => {
 		const handler = makeHandler(NANOGPT_SCOPE, fetchModels)
 
 		const options = { provider: providerIdentifiers.nanogpt, apiKey: "nanogpt-key" } as const
-		const result = await getModels(options, handler)
-
-		expect(fetchModels).toHaveBeenCalledWith(options, expect.any(AbortSignal))
-		expect(result).toEqual(mockModels)
-	})
-
-	it("dispatches IO Intelligence with an optional API key", async () => {
-		const mockModels = {
-			"meta-llama/Llama-3.3-70B-Instruct": {
-				maxTokens: 8192,
-				contextWindow: 128000,
-				supportsPromptCache: false,
-			},
-		}
-		const fetchModels = vi.fn().mockResolvedValue(mockModels)
-		const handler = makeHandler(IOINTELLIGENCE_SCOPE, fetchModels)
-
-		const options = { provider: providerIdentifiers.ioIntelligence, apiKey: DUMMY_IOINTELLIGENCE_KEY } as const
 		const result = await getModels(options, handler)
 
 		expect(fetchModels).toHaveBeenCalledWith(options, expect.any(AbortSignal))
@@ -1258,33 +1238,6 @@ describe("NanoGPT key-scoped cache isolation", () => {
 	})
 })
 
-describe("IO Intelligence key-scoped cache isolation", () => {
-	const ioIntelligenceModels = {
-		"meta-llama/Llama-3.3-70B-Instruct": { maxTokens: 8_192, contextWindow: 128_000, supportsPromptCache: false },
-	}
-
-	let handler: ApiHandler
-
-	beforeEach(() => {
-		vi.clearAllMocks()
-		handler = makeHandler(IOINTELLIGENCE_SCOPE, vi.fn().mockResolvedValue(ioIntelligenceModels))
-	})
-
-	it("separates public, key A, and key B cache identities without exposing raw keys", async () => {
-		const mockCache = vi.mocked(new (vi.mocked(NodeCache))())
-		mockCache.get.mockReturnValue(undefined)
-
-		await getModels({ provider: providerIdentifiers.ioIntelligence }, handler)
-		await getModels({ provider: providerIdentifiers.ioIntelligence, apiKey: "ionet-key-a" }, handler)
-		await getModels({ provider: providerIdentifiers.ioIntelligence, apiKey: "ionet-key-b" }, handler)
-
-		const cacheKeys = mockCache.set.mock.calls.map(([key]) => key as string)
-		expect(new Set(cacheKeys).size).toBe(3)
-		expect(cacheKeys).toContain("io-intelligence")
-		expect(cacheKeys.every((key) => !key.includes("ionet-key-a") && !key.includes("ionet-key-b"))).toBe(true)
-	})
-})
-
 describe("compound cache key derivation across scoping dimensions", () => {
 	// Exercises every branch of getCacheKey via the public getModels() entry point.
 	// litellm is url-scoped AND key-scoped; openrouter is neither, so it hits the bare
@@ -1873,4 +1826,52 @@ it("ignores the caller signal on the auth-scoped bypass without entering the fli
 	} finally {
 		boundSpy.mockRestore()
 	}
+})
+
+// A load must not reuse a catalog request that started before the server mutation.
+it.each([false, true])("fresh flush follows an older flight (failure=%s)", async (failure) => {
+	const { flushModels, refreshModels } = await import("../modelCache")
+	let resolveOld!: (models: ModelRecord) => void
+	let rejectOld!: (error: Error) => void
+	const old = new Promise<ModelRecord>((resolve, reject) => {
+		resolveOld = resolve
+		rejectOld = reject
+	})
+	const fetch = vi
+		.fn()
+		.mockReturnValueOnce(old)
+		.mockResolvedValueOnce({ fresh: { contextWindow: 8192, supportsPromptCache: false } })
+	const handler = makeHandler(LITELLM_SCOPE, fetch)
+	const options = { provider: providerIdentifiers.litellm, baseUrl: `http://fresh-${failure}:4000` } as const
+	const first = refreshModels(options, handler)
+	const flush = flushModels(options, handler, true, true)
+	expect(fetch).toHaveBeenCalledTimes(1)
+	if (failure) rejectOld(new Error("old discovery failed"))
+	else resolveOld({ stale: { contextWindow: 1024, supportsPromptCache: false } })
+	await Promise.all([first, flush])
+	expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it("aborts the fresh fetch when the flush caller cancels", async () => {
+	const { flushModels } = await import("../modelCache")
+	const controller = new AbortController()
+	let fetchSignal: AbortSignal | undefined
+	const fetch = vi.fn((_options: GetModelsOptions, signal?: AbortSignal) => {
+		fetchSignal = signal
+		return new Promise<ModelRecord>((_resolve, reject) => {
+			signal?.addEventListener("abort", () => reject(signal.reason), { once: true })
+		})
+	})
+	const handler = makeHandler(LITELLM_SCOPE, fetch)
+	const options = {
+		provider: providerIdentifiers.litellm,
+		baseUrl: "http://cancel-fresh-flush:4000",
+		signal: controller.signal,
+	}
+	const flush = flushModels(options, handler, true, true)
+	const outcome = expect(flush).rejects.toMatchObject({ name: "AbortError" })
+	expect(fetchSignal?.aborted).toBe(false)
+	controller.abort()
+	await outcome
+	expect(fetchSignal?.aborted).toBe(true)
 })

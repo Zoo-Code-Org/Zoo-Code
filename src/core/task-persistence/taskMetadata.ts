@@ -4,7 +4,6 @@ import getFolderSize from "get-folder-size"
 import type { ClineMessage, HistoryItem } from "@roo-code/types"
 
 import { combineApiRequests } from "../../shared/combineApiRequests"
-import { combineCommandSequences } from "../../shared/combineCommandSequences"
 import { getApiMetrics } from "../../shared/getApiMetrics"
 import { findLastIndex } from "../../shared/array"
 import { getTaskDirectoryPath } from "../../utils/storage"
@@ -23,6 +22,10 @@ export type TaskMetadataOptions = {
 	mode?: string
 	/** Provider profile name for the task (sticky profile feature) */
 	apiConfigName?: string
+	attachedMcpToolNames?: string[]
+	mcpToolSelectionEpoch?: number
+	mcpToolSelectionMessageIndex?: number
+	mcpToolSelectionCursorEpoch?: number
 	/** Initial status for the task (e.g., "active" for child tasks) */
 	initialStatus?: "active" | "delegated" | "completed" | "interrupted"
 }
@@ -38,6 +41,10 @@ export async function taskMetadata({
 	mode,
 	apiConfigName,
 	initialStatus,
+	attachedMcpToolNames,
+	mcpToolSelectionEpoch,
+	mcpToolSelectionMessageIndex,
+	mcpToolSelectionCursorEpoch,
 }: TaskMetadataOptions) {
 	const taskDir = await getTaskDirectoryPath(globalStoragePath, id)
 
@@ -72,7 +79,17 @@ export async function taskMetadata({
 
 		timestamp = lastRelevantMessage.ts
 
-		tokenUsage = getApiMetrics(combineApiRequests(combineCommandSequences(messages.slice(1))))
+		// Metrics never consume command/file bodies. Do not rebuild potentially
+		// hundreds of MB of consolidated output on every history save.
+		const metricMessages = messages.filter(
+			(message, index) =>
+				index > 0 &&
+				message.type === "say" &&
+				(message.say === "api_req_started" ||
+					message.say === "api_req_finished" ||
+					message.say === "condense_context"),
+		)
+		tokenUsage = getApiMetrics(combineApiRequests(metricMessages))
 
 		// Get task directory size
 		const cachedSize = taskSizeCache.get<number>(taskDir)
@@ -112,6 +129,10 @@ export async function taskMetadata({
 		mode,
 		...(typeof apiConfigName === "string" && apiConfigName.length > 0 ? { apiConfigName } : {}),
 		...(initialStatus && { status: initialStatus }),
+		...(attachedMcpToolNames !== undefined && { attachedMcpToolNames }),
+		...(mcpToolSelectionEpoch !== undefined && { mcpToolSelectionEpoch }),
+		...(mcpToolSelectionMessageIndex !== undefined && { mcpToolSelectionMessageIndex }),
+		...(mcpToolSelectionCursorEpoch !== undefined && { mcpToolSelectionCursorEpoch }),
 	}
 
 	return { historyItem, tokenUsage }

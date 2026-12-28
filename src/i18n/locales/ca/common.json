@@ -10,7 +10,9 @@
 	},
 	"confirmation": {
 		"reset_state": "Estàs segur que vols restablir tots els estats i emmagatzematge secret a l'extensió? Això no es pot desfer.",
-		"delete_config_profile": "Estàs segur que vols eliminar aquest perfil de configuració?"
+		"delete_config_profile": "Estàs segur que vols eliminar aquest perfil de configuració?",
+		"requesty_deep_link": "Vols activar credencials de Requesty des d'un enllaç extern?",
+		"requesty_deep_link_detail": "Això substituirà el proveïdor actiu. Les sol·licituds següents poden enviar el contingut de la teva conversa i espai de treball a:\n{{url}}\n\nContinua només si has sol·licitat aquestes credencials i confies en aquest destí."
 	},
 	"errors": {
 		"invalid_data_uri": "Format d'URI de dades no vàlid",
@@ -44,8 +46,6 @@
 		"delete_api_config": "Ha fallat l'eliminació de la configuració de l'API",
 		"list_api_config": "Ha fallat l'obtenció de la llista de configuracions de l'API",
 		"update_server_timeout": "Ha fallat l'actualització del temps d'espera del servidor",
-		"hmr_not_running": "El servidor de desenvolupament local no està executant-se, l'HMR no funcionarà. Si us plau, executa 'npm run dev' abans de llançar l'extensió per habilitar l'HMR.",
-		"hmr_probe_timeout": "El servidor de desenvolupament local no ha respost en 5 segons. Es farà servir la interfície compilada de l’extensió sense HMR.",
 		"retrieve_current_mode": "Error en recuperar el mode actual de l'estat.",
 		"custom_storage_path_unusable": "La ruta d'emmagatzematge personalitzada \"{{path}}\" no és utilitzable, s'utilitzarà la ruta predeterminada",
 		"cannot_access_path": "No es pot accedir a la ruta {{path}}: {{error}}",
@@ -54,6 +54,8 @@
 		"mistake_limit_guidance": "Això pot indicar un error en el procés de pensament del model o la incapacitat d'utilitzar una eina correctament, que es pot mitigar amb orientació de l'usuari (p. ex. \"Prova de dividir la tasca en passos més petits\").",
 		"violated_organization_allowlist": "Ha fallat l'execució de la tasca: el perfil actual no és compatible amb la configuració de la teva organització",
 		"condense_failed": "Ha fallat la condensació del context",
+		"condense_failed_with_reason": "Ha fallat la condensació del context: {{reason}}",
+		"condense_task_unavailable": "La tasca seleccionada ja no està disponible",
 		"condense_not_enough_messages": "No hi ha prou missatges per condensar el context",
 		"condensed_recently": "El context s'ha condensat recentment; s'omet aquest intent",
 		"condense_handler_invalid": "El gestor de l'API per condensar el context no és vàlid",
@@ -118,7 +120,8 @@
 		"manual_url_auth_failed": "Autenticació manual per URL ha fallat",
 		"manual_url_auth_error": "Autenticació fallida",
 		"mode_import_failed": "Ha fallat la importació del mode: {{error}}",
-		"rooHistoryImport": "No s'ha pogut importar l'historial de Roo Code: {{error}}"
+		"rooHistoryImport": "No s'ha pogut importar l'historial de Roo Code: {{error}}",
+		"invalid_requesty_url": "La configuració de l'URL base de Requesty no és vàlida"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Ha fallat la restauració del punt de control i la tasca està aturada. Vols reiniciar-la?",
@@ -126,10 +129,10 @@
 	},
 	"warnings": {
 		"no_terminal_content": "No s'ha seleccionat contingut de terminal",
-		"auto_import_failed": "Ha fallat la importació automàtica de la configuració de ZooCode: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "No s'ha trobat historial de tasques de Roo Code per importar de {{domain}}.",
 			"alreadyImported_one": "Tot l'historial de tasca de Roo Code ({{count}}) ja s'ha importat a Zoo Code.",
+			"alreadyImported_many": "Tots els {{count}} historials de tasques de Roo Code ja s'han importat a Zoo Code.",
 			"alreadyImported_other": "Tots els {{count}} historials de tasques de Roo Code ja s'han importat a Zoo Code."
 		}
 	},
@@ -138,7 +141,6 @@
 		"custom_storage_path_set": "Ruta d'emmagatzematge personalitzada establerta: {{path}}",
 		"default_storage_path": "S'ha reprès l'ús de la ruta d'emmagatzematge predeterminada",
 		"settings_imported": "Configuració importada correctament.",
-		"auto_import_success": "Configuració de ZooCode importada automàticament des de {{filename}}",
 		"image_copied_to_clipboard": "URI de dades de la imatge copiada al portapapers",
 		"image_saved": "Imatge desada a {{path}}",
 		"mode_exported": "Mode '{{mode}}' exportat correctament",
@@ -148,11 +150,13 @@
 		},
 		"rooHistoryImport": {
 			"success_one": "S'ha importat {{count}} historial de tasca de Roo Code a Zoo Code.",
+			"success_many": "S'han importat {{count}} historials de tasques de Roo Code a Zoo Code.",
 			"success_other": "S'han importat {{count}} historials de tasques de Roo Code a Zoo Code."
 		}
 	},
 	"answers": {
-		"yes": "Sí"
+		"yes": "Sí",
+		"activate_requesty": "Activa Requesty"
 	},
 	"buttons": {
 		"learn_more": "Més informació"
@@ -215,7 +219,10 @@
 			"session_expired": "Sessió de Zoo Code caducada. Torna a iniciar sessió per continuar utilitzant Zoo Gateway.",
 			"out_of_credits": "Zoo Gateway: crèdits insuficients. Afegeix crèdits per continuar.",
 			"account_unavailable": "Zoo Gateway: el teu compte no està disponible. Contacta amb el suport.",
-			"budget_exceeded": "Zoo Gateway: pressupost d'ús assolit. Espera que es restableixi o afegeix crèdits."
+			"budget_exceeded": "Zoo Gateway: pressupost d'ús assolit. Espera que es restableixi o afegeix crèdits.",
+			"zoo_pass_required": "Zoo Pass no està actiu en aquest compte. Subscriu-t'hi des del tauler de Zoo Code per utilitzar-lo.",
+			"zoo_pass_payment_failed": "Zoo Pass: el teu darrer pagament no s'ha completat. Actualitza la targeta per continuar utilitzant-lo.",
+			"zoo_pass_paused": "Zoo Pass està en pausa mentre formes part d'un equip. Els models del teu equip estan disponibles a través de Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Connectat correctament! Ara podeu utilitzar Zoo Code com a proveïdor d'IA.",
@@ -224,7 +231,8 @@
 		"buttons": {
 			"sign_in": "Inicia sessió",
 			"add_credits": "Afegeix crèdits",
-			"contact_support": "Contacta amb el suport"
+			"contact_support": "Contacta amb el suport",
+			"open_zoo_pass": "Obre Zoo Pass"
 		}
 	},
 	"codeActions": {

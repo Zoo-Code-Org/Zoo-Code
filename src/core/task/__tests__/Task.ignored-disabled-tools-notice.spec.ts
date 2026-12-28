@@ -105,7 +105,6 @@ vi.mock("delay", () => ({
 type StartTaskAccess = {
 	startTask: (task?: string, images?: string[]) => Promise<void>
 	resumeTaskFromHistory: () => Promise<void>
-	getEnabledMcpToolsCount: () => Promise<{ enabledToolCount: number; enabledServerCount: number }>
 	getSavedClineMessages: () => Promise<ClineMessage[]>
 	getSavedApiConversationHistory: () => Promise<ApiMessage[]>
 	initiateTaskLoop: (userContent: unknown[]) => Promise<void>
@@ -129,6 +128,7 @@ function createMockProvider(disabledTools: string[] | undefined): ClineProvider 
 			globalStorageUri: { fsPath: "/test/storage" },
 		},
 		getState: vi.fn().mockResolvedValue(providerState),
+		getSkillsManager: vi.fn(),
 		log: vi.fn(),
 		on: vi.fn(),
 		off: vi.fn(),
@@ -169,10 +169,6 @@ async function startTaskWithDisabledTools(disabledTools: string[] | undefined, p
 		info: modelInfo,
 	})
 	const taskAccess = getStartTaskAccess(task)
-	vi.spyOn(taskAccess, "getEnabledMcpToolsCount").mockResolvedValue({
-		enabledToolCount: 0,
-		enabledServerCount: 0,
-	})
 	vi.spyOn(taskAccess, "initiateTaskLoop").mockResolvedValue(undefined)
 
 	await taskAccess.startTask("example task")
@@ -200,12 +196,10 @@ async function startTaskWithFailingStateRead() {
 		startTask: false,
 	})
 
+	// Mention expansion also reads the state. This test covers the notice read only.
+	vi.spyOn(task, "userInputContent").mockResolvedValue([])
 	const saySpy = vi.spyOn(task, "say").mockResolvedValue(undefined)
 	const taskAccess = getStartTaskAccess(task)
-	vi.spyOn(taskAccess, "getEnabledMcpToolsCount").mockResolvedValue({
-		enabledToolCount: 0,
-		enabledServerCount: 0,
-	})
 	const initiateLoopSpy = vi.spyOn(taskAccess, "initiateTaskLoop").mockResolvedValue(undefined)
 
 	await taskAccess.startTask("example task")

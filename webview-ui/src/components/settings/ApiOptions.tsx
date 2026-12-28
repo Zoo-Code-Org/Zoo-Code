@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from "react"
 import { convertHeadersToObject } from "./utils/headers"
 import { useDebounce } from "react-use"
-import { VSCodeLink, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
+import { VSCodeLink, VSCodeTextField, VSCodeDropdown, VSCodeOption } from "@vscode/webview-ui-toolkit/react"
 import { ExternalLinkIcon } from "@radix-ui/react-icons"
 
 import {
@@ -86,9 +86,9 @@ import {
 	VercelAiGateway,
 	OpenCodeGo,
 	Kenari,
-	IOIntelligence,
 	NanoGPT,
 	ZooGateway,
+	ZooPass,
 	MiniMax,
 	Mimo,
 } from "./providers"
@@ -105,6 +105,7 @@ import { RateLimitSecondsControl } from "./RateLimitSecondsControl"
 import { ConsecutiveMistakeLimitControl } from "./ConsecutiveMistakeLimitControl"
 import { ToolRepetitionLimitControl } from "./ToolRepetitionLimitControl"
 import { BedrockCustomArn } from "./providers/BedrockCustomArn"
+import { BedrockRequestModel } from "./providers/Bedrock"
 import { buildDocLink } from "@src/utils/docLinks"
 import { BookOpenText } from "lucide-react"
 
@@ -298,21 +299,14 @@ const ApiOptions = ({
 			return
 		}
 
-		// Zoo Gateway renders its own auth-state error inline (sign-in card in
-		// ZooGateway.tsx) so it can react to zooCodeIsAuthenticated changes
-		// without re-running this effect or threading auth state through validation.
-		if (apiConfiguration.apiProvider === providerIdentifiers.zooGateway) {
-			setErrorMessage(undefined)
-			return
-		}
-
 		const apiValidationResult = validateApiConfigurationExcludingModelErrors(
 			apiConfiguration,
+			t,
 			routerModels,
 			organizationAllowList,
 		)
 		setErrorMessage(apiValidationResult)
-	}, [apiConfiguration, routerModels, organizationAllowList, setErrorMessage, isRetiredSelectedProvider])
+	}, [apiConfiguration, t, routerModels, organizationAllowList, setErrorMessage, isRetiredSelectedProvider])
 
 	const onProviderChange = useCallback(
 		(value: ProviderName) => {
@@ -347,8 +341,8 @@ const ApiOptions = ({
 				// newly selected provider).
 				//
 				// Note: We only validate providers with static model lists.
-				const staticModels = MODELS_BY_PROVIDER[provider]
-				if (!staticModels) {
+				const hasStaticModels = !!MODELS_BY_PROVIDER[provider]
+				if (!hasStaticModels) {
 					return
 				}
 
@@ -357,6 +351,7 @@ const ApiOptions = ({
 					return
 				}
 
+				const staticModels = getStaticModelsForProvider(provider, undefined, apiConfiguration)
 				const filteredModels = filterModels(staticModels, provider, organizationAllowList)
 				const isValidModel = !!filteredModels && Object.prototype.hasOwnProperty.call(filteredModels, modelId)
 				if (!isValidModel) {
@@ -378,8 +373,8 @@ const ApiOptions = ({
 	)
 
 	const modelValidationError = useMemo(() => {
-		return getModelValidationError(apiConfiguration, routerModels, organizationAllowList)
-	}, [apiConfiguration, routerModels, organizationAllowList])
+		return getModelValidationError(apiConfiguration, t, routerModels, organizationAllowList)
+	}, [apiConfiguration, t, routerModels, organizationAllowList])
 
 	const docs = useMemo(() => {
 		const provider = PROVIDERS.find(({ value }) => value === selectedProvider)
@@ -434,6 +429,12 @@ const ApiOptions = ({
 				options.unshift(openRouterOption)
 			}
 		}
+
+		const pinned = [providerIdentifiers.zooGateway, providerIdentifiers.zooPass].flatMap((value) => {
+			const index = options.findIndex((option) => option.value === value)
+			return index >= 0 ? options.splice(index, 1) : []
+		})
+		options.unshift(...pinned)
 
 		return options
 	}, [organizationAllowList, apiConfiguration.apiProvider, fromWelcomeView])
@@ -709,17 +710,6 @@ const ApiOptions = ({
 						/>
 					)}
 
-					{selectedProvider === providerIdentifiers.ioIntelligence && (
-						<IOIntelligence
-							apiConfiguration={apiConfiguration}
-							setApiConfigurationField={setApiConfigurationField}
-							routerModels={routerModels}
-							organizationAllowList={organizationAllowList}
-							modelValidationError={modelValidationError}
-							simplifySettings={fromWelcomeView}
-						/>
-					)}
-
 					{selectedProvider === providerIdentifiers.nanogpt && (
 						<NanoGPT
 							apiConfiguration={apiConfiguration}
@@ -733,6 +723,17 @@ const ApiOptions = ({
 
 					{selectedProvider === providerIdentifiers.zooGateway && (
 						<ZooGateway
+							apiConfiguration={apiConfiguration}
+							setApiConfigurationField={setApiConfigurationField}
+							routerModels={routerModels}
+							organizationAllowList={organizationAllowList}
+							modelValidationError={modelValidationError}
+							simplifySettings={fromWelcomeView}
+						/>
+					)}
+
+					{selectedProvider === providerIdentifiers.zooPass && (
+						<ZooPass
 							apiConfiguration={apiConfiguration}
 							setApiConfigurationField={setApiConfigurationField}
 							routerModels={routerModels}
@@ -777,6 +778,7 @@ const ApiOptions = ({
 									activeSelectedProvider,
 									t("settings:labels.useCustomArn"),
 									apiConfiguration,
+									routerModels,
 								)}
 								modelIdKey="apiModelId"
 								serviceName={getProviderServiceConfig(activeSelectedProvider).serviceName}
@@ -802,7 +804,11 @@ const ApiOptions = ({
 								<BedrockCustomArn
 									apiConfiguration={apiConfiguration}
 									setApiConfigurationField={setApiConfigurationField}
+									organizationAllowList={organizationAllowList}
 								/>
+							)}
+							{selectedProvider === providerIdentifiers.bedrock && (
+								<BedrockRequestModel apiConfiguration={apiConfiguration} />
 							)}
 						</>
 					)}
@@ -902,6 +908,28 @@ const ApiOptions = ({
 											{t("settings:providers.poeBaseUrl")}
 										</label>
 									</VSCodeTextField>
+								)}
+								{selectedProvider === providerIdentifiers.litellm && (
+									<div>
+										<label htmlFor="litellm-preserve-reasoning" className="block font-medium mb-1">
+											{t("settings:providers.litellmPreserveReasoning.label")}
+										</label>
+										<VSCodeDropdown
+											id="litellm-preserve-reasoning"
+											aria-label={t("settings:providers.litellmPreserveReasoning.label")}
+											value={apiConfiguration.litellmPreserveReasoning ?? "auto"}
+											onChange={handleInputChange("litellmPreserveReasoning")}
+											className="w-full">
+											{(["auto", "on", "off"] as const).map((value) => (
+												<VSCodeOption key={value} value={value}>
+													{t(`settings:providers.litellmPreserveReasoning.${value}`)}
+												</VSCodeOption>
+											))}
+										</VSCodeDropdown>
+										<div className="text-sm text-vscode-descriptionForeground mt-1">
+											{t("settings:providers.litellmPreserveReasoning.description")}
+										</div>
+									</div>
 								)}
 								{selectedProvider === providerIdentifiers.openrouter &&
 									openRouterModelProviders &&

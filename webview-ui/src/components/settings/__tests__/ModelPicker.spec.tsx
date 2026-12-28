@@ -1,19 +1,20 @@
 // npx vitest src/components/settings/__tests__/ModelPicker.spec.tsx
 
-import { screen, fireEvent, renderWithExtensionState } from "@/utils/test-utils"
+import { screen, fireEvent, within, renderWithExtensionState } from "@/utils/test-utils"
 import { act, type ReactNode } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { type Mock } from "vitest"
 
 import {
 	bedrockDefaultModelId,
-	ioIntelligenceDefaultModelId,
 	litellmDefaultModelId,
 	type ModelInfo,
 	type ProviderSettings,
 	type RouterModels,
 	providerIdentifiers,
 } from "@roo-code/types"
+
+import { useExtensionState } from "@src/context/ExtensionStateContext"
 
 import { ModelPicker } from "../ModelPicker"
 import {
@@ -22,6 +23,7 @@ import {
 	toBedrockModelId,
 } from "../utils/providerModelConfig"
 import { useRouterModels } from "@src/components/ui/hooks/useRouterModels"
+import { renderTranslated } from "@src/i18n/__tests__/renderTranslated"
 
 type SetApiConfigurationField = <K extends keyof ProviderSettings>(
 	field: K,
@@ -287,6 +289,27 @@ describe("ModelPicker", () => {
 		})
 	})
 
+	describe("translated automaticFetch hint", () => {
+		it("links to the service and does not recommend a model", async () => {
+			// TranslationProvider reads only `language` from the mocked extension state.
+			vi.mocked(useExtensionState).mockReturnValue({ language: "en" } as ReturnType<typeof useExtensionState>)
+
+			await act(async () => {
+				renderTranslated(<ModelPicker {...defaultProps} />, { queryClient })
+			})
+
+			const hint = screen.getByTestId("automatic-fetch-hint")
+			expect(hint.textContent).toBe(
+				`The extension automatically fetches the latest list of models available on ${defaultProps.serviceName}.`,
+			)
+			expect(within(hint).getAllByRole("link")).toHaveLength(1)
+			expect(within(hint).getByRole("link", { name: defaultProps.serviceName })).toHaveAttribute(
+				"href",
+				defaultProps.serviceUrl,
+			)
+		})
+	})
+
 	describe("LiteLLM custom model selection", () => {
 		const litellmModels: Record<string, ModelInfo> = {
 			"gpt-4o-mini": { description: "LiteLLM proxy model", ...modelInfo },
@@ -369,86 +392,6 @@ describe("ModelPicker", () => {
 
 			expect(screen.getByTestId("model-picker-button")).toHaveTextContent(customModelId)
 			expect(screen.getByTestId("model-picker-button")).not.toHaveTextContent(litellmDefaultModelId)
-		})
-	})
-
-	describe("IO Intelligence custom model selection", () => {
-		const ioIntelligenceModels: Record<string, ModelInfo> = {
-			"meta-llama/Llama-3.3-70B-Instruct": { description: "Catalog model", ...modelInfo },
-		}
-
-		const renderIOIntelligencePicker = (apiConfiguration: ProviderSettings, setField: SetApiConfigurationField) =>
-			renderWithExtensionState(
-				<ModelPicker
-					apiConfiguration={apiConfiguration}
-					defaultModelId={ioIntelligenceDefaultModelId}
-					models={ioIntelligenceModels}
-					modelIdKey="ioIntelligenceModelId"
-					serviceName="IO Intelligence"
-					serviceUrl="https://io.net/intelligence"
-					setApiConfigurationField={setField}
-					organizationAllowList={{ allowAll: true, providers: {} }}
-				/>,
-				{ queryClient },
-			)
-
-		beforeEach(() => {
-			mockUseRouterModels.mockReturnValue(createRouterModelsResult({ "io-intelligence": ioIntelligenceModels }))
-		})
-
-		it("keeps a custom model ID in the picker instead of reverting to the default", async () => {
-			// The stored id is what the handler sends requests with, so the picker
-			// must keep displaying it even though the fetched catalog lacks it.
-			const customModelId = "custom-org/custom-model"
-			let apiConfiguration: ProviderSettings = { apiProvider: providerIdentifiers.ioIntelligence }
-			const setField = vi.fn(function <K extends keyof ProviderSettings>(field: K, value: ProviderSettings[K]) {
-				apiConfiguration = { ...apiConfiguration, [field]: value }
-			})
-
-			const { rerender } = await act(async () => {
-				return renderIOIntelligencePicker(apiConfiguration, setField)
-			})
-
-			expect(screen.getByTestId("model-picker-button")).toHaveTextContent(ioIntelligenceDefaultModelId)
-
-			await act(async () => {
-				fireEvent.click(screen.getByTestId("model-picker-button"))
-			})
-			await act(async () => {
-				vi.advanceTimersByTime(100)
-			})
-			await act(async () => {
-				fireEvent.input(screen.getByTestId("model-input"), { target: { value: customModelId } })
-			})
-			await act(async () => {
-				vi.advanceTimersByTime(100)
-			})
-			await act(async () => {
-				fireEvent.click(screen.getByTestId("use-custom-model"))
-			})
-			await act(async () => {
-				vi.advanceTimersByTime(100)
-			})
-
-			expect(setField).toHaveBeenCalledWith("ioIntelligenceModelId", customModelId)
-
-			await act(async () => {
-				rerender(
-					<ModelPicker
-						apiConfiguration={apiConfiguration}
-						defaultModelId={ioIntelligenceDefaultModelId}
-						models={ioIntelligenceModels}
-						modelIdKey="ioIntelligenceModelId"
-						serviceName="IO Intelligence"
-						serviceUrl="https://io.net/intelligence"
-						setApiConfigurationField={setField}
-						organizationAllowList={{ allowAll: true, providers: {} }}
-					/>,
-				)
-			})
-
-			expect(screen.getByTestId("model-picker-button")).toHaveTextContent(customModelId)
-			expect(screen.getByTestId("model-picker-button")).not.toHaveTextContent(ioIntelligenceDefaultModelId)
 		})
 	})
 

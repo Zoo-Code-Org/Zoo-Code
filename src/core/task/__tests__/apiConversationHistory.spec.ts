@@ -14,6 +14,23 @@ describe("prepareApiConversationMessage", () => {
 		vi.useRealTimers()
 	})
 
+	it("creates a fresh identity for each user turn", () => {
+		const api = {
+			createMessage: vi.fn<ApiHandler["createMessage"]>(),
+			getModel: vi.fn<ApiHandler["getModel"]>(),
+			countTokens: vi.fn<ApiHandler["countTokens"]>(),
+			getModelCacheScope: vi.fn<ApiHandler["getModelCacheScope"]>(),
+		}
+		const options = { api, apiConfiguration: {}, apiConversationHistory: [] }
+		const first = prepareApiConversationMessage({ ...options, message: { role: "user", content: "first" } })
+		const second = prepareApiConversationMessage({ ...options, message: { role: "user", content: "second" } })
+		expect(first.ts).toBe(Date.now())
+		expect(second.ts).toBe(Date.now())
+		expect(first.messageId).toMatch(/^[0-9a-f-]{36}$/)
+		expect(second.messageId).toMatch(/^[0-9a-f-]{36}$/)
+		expect(second.messageId).not.toBe(first.messageId)
+	})
+
 	it("prepends Anthropic thinking blocks with thought signatures", () => {
 		const result = prepareApiConversationMessage({
 			message: { role: "assistant", content: "answer" },
@@ -134,6 +151,30 @@ describe("prepareApiConversationMessage", () => {
 		expect(result.content).toEqual([
 			{ type: "text", text: "answer" },
 			{ type: "thoughtSignature", thoughtSignature: "signature-1" },
+		])
+	})
+
+	it("stores the origin of a thought signature when the handler reports one", () => {
+		const api = {
+			getThoughtSignature: () => "signature-1",
+			getThoughtSignatureOrigin: () => "litellm|http://localhost:4000|gemini-3-pro",
+		}
+
+		const result = prepareApiConversationMessage({
+			message: { role: "assistant", content: "answer" },
+			// prepareApiConversationMessage reads only the thought signature hooks of the handler.
+			api: api as unknown as ApiHandler,
+			apiConfiguration: { apiProvider: providerIdentifiers.litellm, litellmModelId: "gemini-3-pro" },
+			apiConversationHistory: [],
+		})
+
+		expect(result.content).toEqual([
+			{ type: "text", text: "answer" },
+			{
+				type: "thoughtSignature",
+				thoughtSignature: "signature-1",
+				origin: "litellm|http://localhost:4000|gemini-3-pro",
+			},
 		])
 	})
 

@@ -36,6 +36,7 @@ export const toolNames = [
 	"list_files",
 	"use_mcp_tool",
 	"access_mcp_resource",
+	"mcp_load",
 	"ask_followup_question",
 	"attempt_completion",
 	"switch_mode",
@@ -45,6 +46,7 @@ export const toolNames = [
 	"run_slash_command",
 	"skill",
 	"generate_image",
+	// Kept so saved disabledTools and usage stats that name it still parse.
 	"custom_tool",
 	"invalid_tool_call",
 ] as const

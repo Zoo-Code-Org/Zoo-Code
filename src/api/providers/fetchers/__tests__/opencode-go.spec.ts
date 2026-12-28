@@ -273,10 +273,12 @@ describe("Opencode Go Fetchers", () => {
 				"deepseek-v4-pro",
 				"deepseek-v4-flash",
 				"deepseek-v4.1-flash",
+				"deepseek-v4.1-flash-fast",
 				"deepseek-v4-flash-vision-exp",
 				"qwen3.7-max",
 				"qwen3.8-max",
 				"qwen3.8-flash",
+				"qwen4-max",
 				"qwen3.7-plus",
 				"qwen3.6-plus",
 				"qwen3.5-plus",
@@ -356,7 +358,7 @@ describe("Opencode Go Fetchers", () => {
 			expect(info.maxTokens).toBe(384_000)
 			expect(info.supportsPromptCache).toBe(true)
 			expect(info.supportsMaxTokens).toBe(true)
-			expect(info.supportsReasoningEffort).toEqual(["disable", "low", "medium", "high", "xhigh"])
+			expect(info.supportsReasoningEffort).toEqual(["disable", "low", "medium", "high", "xhigh", "max"])
 			expect(info.supportsImages).toBe(true)
 			expect(info.inputPrice).toBe(0.3)
 			expect(info.outputPrice).toBe(1.2)

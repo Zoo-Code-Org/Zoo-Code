@@ -14,11 +14,13 @@ import {
 	type ProviderName,
 	isProviderName,
 	isRetiredProvider,
+	providerIdentifiers,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { Mode, modes } from "../../shared/modes"
 import { buildApiHandler } from "../../api"
+import { hasManagedZooCodeSession } from "../../services/zoo-code-auth"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
 
@@ -80,7 +82,10 @@ export class ProviderSettingsManager {
 
 	private readonly context: ExtensionContext
 
-	constructor(context: ExtensionContext) {
+	constructor(
+		context: ExtensionContext,
+		private readonly onImport?: (modeConfigIds: Record<string, string>) => void,
+	) {
 		this.context = context
 
 		// TODO: We really shouldn't have async methods in the constructor.
@@ -415,13 +420,23 @@ export class ProviderSettingsManager {
 	 * Save a config with the given name.
 	 * Preserves the ID from the input 'config' object if it exists,
 	 * otherwise generates a new one (for creation scenarios).
+	 * When ifAbsent is set, return the existing profile ID without updating that profile.
 	 */
-	public async saveConfig(name: string, config: ProviderSettingsWithId): Promise<string> {
+	public async saveConfig(
+		name: string,
+		config: ProviderSettingsWithId,
+		options: { ifAbsent?: boolean } = {},
+	): Promise<string> {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
 				// Preserve the existing ID if this is an update to an existing config.
-				const existingId = providerProfiles.apiConfigs[name]?.id
+				const existing = Object.hasOwn(providerProfiles.apiConfigs, name)
+					? providerProfiles.apiConfigs[name]
+					: undefined
+				if (options.ifAbsent && existing) return existing.id || ""
+
+				const existingId = existing?.id
 				const id = config.id || existingId || this.generateId()
 				const normalizedConfig = downgradeLegacyRooConfig(config as Record<string, unknown>)
 					.config as ProviderSettingsWithId
@@ -434,6 +449,14 @@ export class ProviderSettingsManager {
 					typeof normalizedConfig.apiProvider === "string" && isRetiredProvider(normalizedConfig.apiProvider)
 						? providerSettingsWithIdSchema.passthrough().parse(normalizedConfig)
 						: discriminatedProviderSettingsWithIdSchema.parse(normalizedConfig)
+				if (
+					(filteredConfig.apiProvider === providerIdentifiers.zooGateway ||
+						filteredConfig.apiProvider === providerIdentifiers.zooPass) &&
+					filteredConfig.zooSessionToken &&
+					(await hasManagedZooCodeSession())
+				) {
+					delete filteredConfig.zooSessionToken
+				}
 				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
 				await this.store(providerProfiles)
 				return id
@@ -441,6 +464,26 @@ export class ProviderSettingsManager {
 		} catch (error) {
 			throw new Error(`Failed to save config: ${error}`)
 		}
+	}
+
+	/** Remove only the session token from the current saved profile. */
+	public async clearZooProfileToken(profileId: string): Promise<void> {
+		await this.lock(async () => {
+			const profiles = await this.load()
+			let changed = false
+			for (const profile of Object.values(profiles.apiConfigs)) {
+				if (
+					profile.id === profileId &&
+					profile.zooSessionToken &&
+					(profile.apiProvider === providerIdentifiers.zooGateway ||
+						profile.apiProvider === providerIdentifiers.zooPass)
+				) {
+					delete profile.zooSessionToken
+					changed = true
+				}
+			}
+			if (changed) await this.store(profiles)
+		})
 	}
 
 	public async getProfile(
@@ -574,6 +617,21 @@ export class ProviderSettingsManager {
 		}
 	}
 
+	/**
+	 * Get a copy of the persisted mode -> API config ID map. The map is shared by every VS Code
+	 * window, so callers that need a stable view must keep their own copy.
+	 */
+	public async getModeConfigIds(): Promise<Record<string, string>> {
+		try {
+			return await this.lock(async () => {
+				const { modeApiConfigs } = await this.load()
+				return { ...modeApiConfigs }
+			})
+		} catch (error) {
+			throw new Error(`Failed to get mode configs: ${error}`)
+		}
+	}
+
 	public async export() {
 		try {
 			return await this.lock(async () => {
@@ -638,7 +696,10 @@ export class ProviderSettingsManager {
 
 	public async import(providerProfiles: ProviderProfiles) {
 		try {
-			return await this.lock(() => this.store(providerProfiles))
+			await this.lock(async () => {
+				await this.store(providerProfiles)
+				this.onImport?.({ ...providerProfiles.modeApiConfigs })
+			})
 		} catch (error) {
 			throw new Error(`Failed to import provider profiles: ${error}`)
 		}

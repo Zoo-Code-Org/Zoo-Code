@@ -7,7 +7,7 @@
 		"invalidJsonArgument": "Zoo가 유효하지 않은 JSON 인자로 {{toolName}}을(를) 사용하려고 했습니다. 다시 시도 중...",
 		"refresh_after_disable": "비활성화 후 MCP 연결 새로 고침 실패",
 		"refresh_after_enable": "활성화 후 MCP 연결 새로 고침 실패",
-		"disconnect_servers_partial": "{{count}}개의 MCP 서버 연결 해제 실패. 자세한 내용은 출력을 확인하세요.",
+		"disconnect_servers_partial_other": "{{count}}개의 MCP 서버 연결 해제 실패. 자세한 내용은 출력을 확인하세요.",
 		"toolNotFound": "도구 '{{toolName}}'이(가) 서버 '{{serverName}}'에 존재하지 않습니다. 사용 가능한 도구: {{availableTools}}",
 		"serverNotFound": "MCP 서버 '{{serverName}}'이(가) 구성되지 않았습니다. 사용 가능한 서버: {{availableServers}}",
 		"toolDisabled": "서버 '{{serverName}}'의 도구 '{{toolName}}'이(가) 비활성화되었습니다. 사용 가능한 활성화된 도구: {{availableTools}}"
@@ -38,6 +38,7 @@
 			"authenticateButton": "인증",
 			"cancelled": "OAuth 인증이 취소되었습니다",
 			"timedOut": "OAuth 인증 시간이 초과되었습니다",
+			"retriesExhausted": "\"{{name}}\"의 OAuth 로그인이 반복된 재시도 후 실패했습니다. 서버에 다시 연결하여 다시 로그인하세요.",
 			"connected": "OAuth 인증 후 MCP 서버 \"{{name}}\"가 성공적으로 연결되었습니다."
 		}
 	}

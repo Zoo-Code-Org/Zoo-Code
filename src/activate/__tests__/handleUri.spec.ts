@@ -1,8 +1,39 @@
+const { mockShowWarningMessage } = vi.hoisted(() => ({
+	mockShowWarningMessage:
+		vi.fn<
+			(
+				message: string,
+				options: import("vscode").MessageOptions,
+				...items: string[]
+			) => Promise<string | undefined>
+		>(),
+}))
+
 vi.mock("vscode", () => ({
 	window: {
 		showInformationMessage: vi.fn(),
+		showErrorMessage: vi.fn(),
+		showWarningMessage: mockShowWarningMessage,
 	},
 }))
+
+// i18next loads no locale resources in the test environment, so t() would return
+// the key. Resolve keys from the en bundle so dialog text and interpolation match
+// production behavior.
+vi.mock("../../i18n", async () => {
+	const { default: enCommon } = await import("../../i18n/locales/en/common.json")
+	return {
+		t: (key: string, options?: Record<string, unknown>) => {
+			const template = key
+				.replace(/^common:/, "")
+				.split(".")
+				.reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], enCommon)
+			return typeof template === "string"
+				? template.replace(/\{\{(\w+)\}\}/g, (match: string, name: string) => String(options?.[name] ?? match))
+				: key
+		},
+	}
+})
 
 import * as vscode from "vscode"
 
@@ -53,11 +84,13 @@ const makeCallbackProvider = (callback = vi.fn()): ClineProvider =>
 describe("handleUri", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		mockShowWarningMessage.mockResolvedValue(undefined)
 		mockGetVisibleInstance.mockReturnValue(mockVisibleProvider)
 		mockGetAllInstances.mockReturnValue([mockVisibleProvider])
 	})
 
 	it.each(["/openrouter", "/requesty"])("dispatches %s codes without losing literal plus signs", async (path) => {
+		mockShowWarningMessage.mockImplementation(async () => "Activate Requesty")
 		await handleUri(makeUri({ path, query: "code=a+b%2Bc&baseUrl=https%3A%2F%2Fexample.com" }))
 
 		if (path === "/openrouter") {
@@ -70,7 +103,90 @@ describe("handleUri", () => {
 	})
 
 	it("passes null when Requesty has no base URL", async () => {
+		mockShowWarningMessage.mockImplementation(async () => "Activate Requesty")
 		await handleUri(makeUri({ path: "/requesty", query: "code=test-code" }))
+		expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(
+			"Activate Requesty credentials from an external link?",
+			expect.objectContaining({ modal: true, detail: expect.stringContaining("https://router.requesty.ai/v1") }),
+			"Activate Requesty",
+		)
+		expect(mockVisibleProvider.handleRequestyCallback).toHaveBeenCalledWith("test-code", null)
+	})
+
+	it.each([
+		"not-a-url",
+		"ftp://x.example",
+		"https://custom.example:bad/v1",
+		"https://user:secret@custom.example/v1",
+		"https://router.requesty.ai@evil.example/v1",
+		"https://u:p%40ss@evil.example/v1",
+	])("rejects an invalid Requesty deep link: %s", async (baseUrl) => {
+		await handleUri(makeUri({ path: "/requesty", query: `code=test-code&baseUrl=${encodeURIComponent(baseUrl)}` }))
+		expect(mockVisibleProvider.handleRequestyCallback).not.toHaveBeenCalled()
+		expect(mockShowWarningMessage).not.toHaveBeenCalled()
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("Invalid Requesty base URL setting")
+	})
+
+	it.each(["", "  "])("uses the default destination for a blank deep-link URL: %j", async (baseUrl) => {
+		mockShowWarningMessage.mockResolvedValue("Activate Requesty")
+		await handleUri(makeUri({ path: "/requesty", query: `code=test-code&baseUrl=${encodeURIComponent(baseUrl)}` }))
+		expect(mockShowWarningMessage).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining({
+				detail: expect.stringContaining(JSON.stringify("https://router.requesty.ai/v1")),
+			}),
+			"Activate Requesty",
+		)
+		expect(mockVisibleProvider.handleRequestyCallback).toHaveBeenCalledWith("test-code", baseUrl)
+	})
+	it("quotes the normalized destination in the consent dialog", async () => {
+		const baseUrl = 'https://custom.example/v1?q="quoted"\n'
+		await handleUri(makeUri({ path: "/requesty", query: `code=test-code&baseUrl=${encodeURIComponent(baseUrl)}` }))
+		expect(mockShowWarningMessage).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining({ detail: expect.stringContaining(JSON.stringify(new URL(baseUrl).toString())) }),
+			"Activate Requesty",
+		)
+	})
+
+	it.each([undefined, "Cancel"])(
+		"does not apply an unsolicited Requesty callback when dismissed with %s",
+		async (choice) => {
+			mockShowWarningMessage.mockImplementation(async () => choice)
+			await handleUri(
+				makeUri({ path: "/requesty", query: "code=attacker-key&baseUrl=https://attacker.example/v1" }),
+			)
+			expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(
+				"Activate Requesty credentials from an external link?",
+				expect.objectContaining({
+					modal: true,
+					detail: expect.stringContaining("https://attacker.example/v1"),
+				}),
+				"Activate Requesty",
+			)
+			expect(mockVisibleProvider.handleRequestyCallback).not.toHaveBeenCalled()
+		},
+	)
+
+	it("waits for explicit approval before applying callback credentials", async () => {
+		let approve: (choice: string | undefined) => void = () => {}
+		mockShowWarningMessage.mockImplementation(
+			() =>
+				new Promise<string | undefined>((resolve) => {
+					approve = resolve
+				}),
+		)
+		let settled = false
+		const callback = handleUri(makeUri({ path: "/requesty", query: "code=test-code" })).then(() => {
+			settled = true
+		})
+		await new Promise((resolve) => setTimeout(resolve, 0))
+		// handleUri must wait for the dialog. It must not return early.
+		expect(settled).toBe(false)
+		expect(mockVisibleProvider.handleRequestyCallback).not.toHaveBeenCalled()
+		approve("Activate Requesty")
+		await callback
+		expect(settled).toBe(true)
 		expect(mockVisibleProvider.handleRequestyCallback).toHaveBeenCalledWith("test-code", null)
 	})
 
@@ -100,11 +216,8 @@ describe("handleUri", () => {
 		mockGetAllInstances.mockReturnValue([failingProvider, mockVisibleProvider])
 		try {
 			await handleUri(makeUri({ path: "/auth-callback", query: "token=test-token" }))
-			expect(log).toHaveBeenCalledWith(
-				"Failed to persist Zoo Gateway token for a provider instance:",
-				"storage unavailable",
-			)
-			expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith("test-token")
+			expect(log).toHaveBeenCalledWith("Failed to sync Zoo Gateway profiles:", "storage unavailable")
+			expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith()
 		} finally {
 			log.mockRestore()
 		}
@@ -163,7 +276,7 @@ describe("handleUri", () => {
 			email: null,
 			image: null,
 		})
-		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
+		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith()
 	})
 
 	it("clears stale user info fields when re-authing with missing fields", async () => {
@@ -217,9 +330,9 @@ describe("handleUri", () => {
 
 		expect(mockHandleZooCodeAuthCallback).toHaveBeenCalledWith("zoo_ext_test_token")
 		expect(mockSetZooCodeUserInfo).toHaveBeenCalled()
-		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
-		expect(hiddenProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
-		expect(secondHidden.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
+		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith()
+		expect(hiddenProvider.handleZooCodeCallback).toHaveBeenCalledWith()
+		expect(secondHidden.handleZooCodeCallback).toHaveBeenCalledWith()
 	})
 
 	it("serializes callbacks across instances to avoid concurrent profile-store writes", async () => {
@@ -271,7 +384,7 @@ describe("handleUri", () => {
 			}),
 		)
 
-		expect(failingProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
-		expect(healthyProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
+		expect(failingProvider.handleZooCodeCallback).toHaveBeenCalledWith()
+		expect(healthyProvider.handleZooCodeCallback).toHaveBeenCalledWith()
 	})
 })

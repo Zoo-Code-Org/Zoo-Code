@@ -10,7 +10,7 @@ export const requestLmStudioModels = (baseUrl?: string) =>
 		values: typeof baseUrl === "string" ? { baseUrl } : undefined,
 	})
 
-const getLmStudioModels = async (baseUrl?: string) =>
+const getLmStudioModels = async () =>
 	new Promise<ModelRecord>((resolve, reject) => {
 		const cleanup = () => {
 			window.removeEventListener("message", handler)
@@ -24,12 +24,12 @@ const getLmStudioModels = async (baseUrl?: string) =>
 		const handler = (event: MessageEvent) => {
 			const message: ExtensionMessage = event.data
 
-			if (message.type === LmStudioModelsMessageType.lmStudioModels) {
+			if (message.type === LmStudioModelsMessageType.lmStudioModels && !message.lmStudioModelsPreview) {
 				clearTimeout(timeout)
 				cleanup()
 
 				if (message.lmStudioModels) {
-					resolve(message.lmStudioModels)
+					resolve({ ...message.lmStudioModelAliases, ...message.lmStudioModels })
 				} else {
 					reject(new Error("No LMStudio models in response"))
 				}
@@ -37,11 +37,11 @@ const getLmStudioModels = async (baseUrl?: string) =>
 		}
 
 		window.addEventListener("message", handler)
-		requestLmStudioModels(baseUrl)
+		requestLmStudioModels()
 	})
 
 export const useLmStudioModels = (modelId?: string) =>
 	useQuery({
-		queryKey: ["lmStudioModels"],
+		queryKey: ["lmStudioModels", modelId],
 		queryFn: () => (modelId ? getLmStudioModels() : {}),
 	})

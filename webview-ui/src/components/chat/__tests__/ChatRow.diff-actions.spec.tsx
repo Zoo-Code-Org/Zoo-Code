@@ -2,6 +2,12 @@ import React from "react"
 import { fireEvent, renderWithExtensionState, screen } from "@/utils/test-utils"
 import type { ClineMessage } from "@roo-code/types"
 import { ChatRowContent } from "../ChatRow"
+// Narrow test: markdown content is not asserted, so MarkdownBlock's heavy
+// pipeline (react-markdown, katex, shiki, mermaid) is stubbed with a
+// plain-text stand-in. Full rendering tests live in ChatView.spec.tsx.
+vi.mock("../../common/MarkdownBlock", () => ({
+	default: ({ markdown }: { markdown?: string }) => <div data-testid="stub-markdown">{markdown}</div>,
+}))
 
 const mockPostMessage = vi.fn()
 
@@ -12,8 +18,8 @@ vi.mock("@src/utils/vscode", () => ({
 }))
 
 // Mock i18n
-vi.mock("react-i18next", () => ({
-	useTranslation: () => ({
+vi.mock("@src/i18n/TranslationContext", () => ({
+	useAppTranslation: () => ({
 		t: (key: string) => {
 			const map: Record<string, string> = {
 				"chat:fileOperations.wantsToEdit": "Roo wants to edit this file",
@@ -24,8 +30,10 @@ vi.mock("react-i18next", () => ({
 			return map[key] || key
 		},
 	}),
+}))
+
+vi.mock("react-i18next", () => ({
 	Trans: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
-	initReactI18next: { type: "3rdParty", init: () => {} },
 }))
 
 // Mock CodeBlock (avoid ESM/highlighter costs)
