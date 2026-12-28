@@ -411,6 +411,44 @@ describe("buildManifest", () => {
 		)
 	})
 
+	it("escapes control characters in over-cap diagnostic paths while preserving billedFiles", () => {
+		const rawPath = "packages/telemetry/src/bad\n::error::injected\r\t\u0007.ts"
+		const escapedPath = "packages/telemetry/src/bad\\n::error::injected\\r\\t\\x07.ts"
+		const overCap = Array.from({ length: MAX_CHANGED_LINES + 1 }, (_, index) => `call(${index})`).join("\n")
+		const stderrChunks = []
+		const stderrWrite = process.stderr.write
+		process.stderr.write = (chunk) => {
+			stderrChunks.push(String(chunk))
+			return true
+		}
+		let failure
+		try {
+			buildManifest(
+				[{ status: "A", path: rawPath }],
+				() => overCap,
+				() => "",
+			)
+			throw new Error("buildManifest accepted a package over the changed-line cap")
+		} catch (error) {
+			failure = error
+		} finally {
+			process.stderr.write = stderrWrite
+		}
+
+		const printed = stderrChunks.join("")
+		assert.ok(printed.includes(`\t${MAX_CHANGED_LINES + 1}\t${escapedPath}`), `unescaped breakdown: ${printed}`)
+		assert.ok(!printed.includes("\n::error::injected"), `raw newline leaked into stderr: ${printed}`)
+		assert.ok(
+			failure.message.includes(`Largest contributors: ${escapedPath} (${MAX_CHANGED_LINES + 1}).`),
+			`unescaped message: ${failure.message}`,
+		)
+		assert.ok(
+			!failure.message.includes("\n::error::injected"),
+			`raw newline leaked into message: ${failure.message}`,
+		)
+		assert.deepEqual(failure.billedFiles, [{ path: rawPath, lines: MAX_CHANGED_LINES + 1 }])
+	})
+
 	it("prints no breakdown while a billed package stays under the changed-line cap", () => {
 		const source = Array.from({ length: 40 }, (_, index) => `call(${index})`).join("\n")
 		const chunks = []

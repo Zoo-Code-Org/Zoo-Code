@@ -261,6 +261,14 @@ export function buildManifest(entries, readSource, diffForPath) {
 		packages.set(packageConfig.id, packageEntry)
 	}
 
+	const formatLogPath = (filePath) =>
+		String(filePath).replace(/[\u0000-\u001f\u007f]/g, (char) => {
+			if (char === "\n") return "\\n"
+			if (char === "\r") return "\\r"
+			if (char === "\t") return "\\t"
+			return `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`
+		})
+
 	for (const packageEntry of packages.values()) {
 		if (packageEntry.changedExecutableLines <= MAX_CHANGED_LINES) continue
 
@@ -273,7 +281,7 @@ export function buildManifest(entries, readSource, diffForPath) {
 			)
 		const largest = billedFiles
 			.slice(0, 3)
-			.map((file) => `${file.path} (${file.lines})`)
+			.map((file) => `${formatLogPath(file.path)} (${file.lines})`)
 			.join(", ")
 
 		// The over-cap head prints no file list otherwise: this throw aborts before main() reaches the
@@ -287,7 +295,7 @@ export function buildManifest(entries, readSource, diffForPath) {
 			`${packageEntry.id} bills ${packageEntry.changedExecutableLines} changed executable lines in ` +
 				`${billedFiles.length} file(s), over the ${MAX_CHANGED_LINES}-line limit:`,
 		)
-		for (const file of billedFiles) console.error(`\t${file.lines}\t${file.path}`)
+		for (const file of billedFiles) console.error(`\t${file.lines}\t${formatLogPath(file.path)}`)
 
 		const failure = new Error(
 			`${packageEntry.id} has ${packageEntry.changedExecutableLines} changed executable lines (limit ${MAX_CHANGED_LINES}). ` +
