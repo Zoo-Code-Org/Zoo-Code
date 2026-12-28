@@ -16,9 +16,10 @@ describe("API - resumeTask", () => {
 			viewLaunched: true,
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem }),
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
-			createTaskWithHistoryItem: vi.fn(async (_item: unknown, options?: { beforeReplace?: () => void }) =>
-				options?.beforeReplace?.(),
-			),
+			createTaskWithHistoryItem: vi.fn(async (_item: unknown, options?: { beforeReplace?: () => void }) => {
+				options?.beforeReplace?.()
+				return { abort: false, abandoned: false }
+			}),
 		})
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
 		const api = new API(outputChannel, sidebar as unknown as ClineProvider, makeClineProviderFactory())
@@ -35,6 +36,22 @@ describe("API - resumeTask", () => {
 			type: "action",
 			action: "chatButtonClicked",
 		})
+	})
+})
+
+describe("API - resumeTask of a task that never runs", () => {
+	it.each([{ abort: true }, { abandoned: true }])("reports it to a remote session only (%o)", async (stopped) => {
+		const sidebar = Object.assign(Object.create(ClineProvider.prototype) as ClineProvider, {
+			on: vi.fn(),
+			viewLaunched: true,
+			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: { id: "task-1" } }),
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			createTaskWithHistoryItem: vi.fn().mockResolvedValue({ abort: false, abandoned: false, ...stopped }),
+		})
+		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+		const api = new API(outputChannel, sidebar as unknown as ClineProvider, makeClineProviderFactory())
+		await expect(api.resumeTask("task-1", { beforeReplace: vi.fn() })).rejects.toThrow("stopped before it resumed")
+		await expect(api.resumeTask("task-1")).resolves.toBeUndefined()
 	})
 })
 

@@ -35,6 +35,12 @@ type PrivateClineProviderMethods = {
 
 const privateClineProvider = ClineProvider.prototype as unknown as PrivateClineProviderMethods
 
+const signIn = vi.hoisted(() => ({ signedOut: false }))
+vi.mock("../services/zoo-code-auth", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../services/zoo-code-auth")>()),
+	resolveZooGatewaySessionToken: (profileToken?: string) => (signIn.signedOut ? undefined : profileToken),
+}))
+
 // Mock Task class used by ClineProvider to avoid heavy startup
 vi.mock("../core/task/Task", () => {
 	class TaskStub {
@@ -869,6 +875,7 @@ describe("Single-open-task invariant", () => {
 		it.each([
 			{ when: "the session ended", picked: undefined, opened: false, own: "saved", kept: "before" },
 			{ when: "the session ended", picked: undefined, opened: false, own: undefined, kept: "before" },
+			{ when: "the user signed out", signedOut: true, opened: false, own: "saved", kept: "before" },
 			// The task's own profile is used instead of its mode's, so there is only one profile to put back.
 			{
 				when: "the session ended",
@@ -900,6 +907,7 @@ describe("Single-open-task invariant", () => {
 			},
 		])("leaves the IDE on profile $kept when $when during a resume that set its own ($own)", async (testCase) => {
 			const { picked, model, opened, inUndo, undoFails, heldUp, own, ofMode = "saved", kept } = testCase
+			signIn.signedOut = Boolean(testCase.signedOut)
 			if (heldUp) vi.useFakeTimers()
 			let finishSlowChange = () => {}
 			const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
@@ -915,7 +923,7 @@ describe("Single-open-task invariant", () => {
 			let storedName = "before"
 			// Settings given to an API start are in use without being saved in the profile.
 			const inUse = { apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId: "never saved" }
-			let settings: ProviderSettings = { ...inUse, zooSessionToken: "signed out since" }
+			let settings: ProviderSettings = { ...inUse, zooSessionToken: "profile token" }
 			Object.assign(provider, {
 				evictCurrentTask: vi.fn(async () => void registry.remove("open")),
 				postStateToWebview: vi.fn(),
@@ -990,7 +998,9 @@ describe("Single-open-task invariant", () => {
 			expect(values.currentApiConfigName).toBe(kept)
 			expect(storedName).toBe(kept)
 			expect(settings).toMatchObject(kept === "before" ? inUse : { zooGatewayModelId: model ?? kept })
-			expect(settings).not.toHaveProperty("zooSessionToken")
+			// Settings that come back without it would sign out a user whose profile holds the only token.
+			const keepsToken = kept === "before" && !testCase.signedOut
+			expect(settings.zooSessionToken).toBe(keepsToken ? "profile token" : undefined)
 			if (undoFails) expect(provider.log).toHaveBeenCalledWith(expect.stringContaining(undoFails))
 		})
 

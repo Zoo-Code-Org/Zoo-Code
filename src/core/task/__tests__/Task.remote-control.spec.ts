@@ -245,6 +245,21 @@ describe("remote commands on a real task", () => {
 			expect(task.messageQueueService.isEmpty()).toBe(true)
 		})
 
+		it("comes after a reply when its edit is saved after that reply", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			const { id } = task.messageQueueService.messages[0]
+			const token = task.messageQueueService.beginEdit(id)!
+			const asked = task.ask("command", "ls", false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+			// Both before the prompt reads the reply.
+			task.handleWebviewAskResponse("messageResponse", "my reply", [], userSegments("my reply"))
+			expect(task.messageQueueService.commitEdit(id, token, "edited", [], userSegments("edited"))).toBe(true)
+			expect((await asked).text).toBe("my reply")
+			expect(task.messageQueueService.messages).toMatchObject([{ text: "edited" }])
+		})
+
 		it("never approves a command prompt that was already open", async () => {
 			const task = buildTask()
 			await attachQueue(task)

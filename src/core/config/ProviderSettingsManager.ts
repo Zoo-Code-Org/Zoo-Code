@@ -421,11 +421,13 @@ export class ProviderSettingsManager {
 	 * Preserves the ID from the input 'config' object if it exists,
 	 * otherwise generates a new one (for creation scenarios).
 	 * When ifAbsent is set, return the existing profile ID without updating that profile.
+	 * When over is set, replace only that earlier save, and leave a newer one from another window or tab alone. A save
+	 * can drop keys, so only the stored ones are compared.
 	 */
 	public async saveConfig(
 		name: string,
 		config: ProviderSettingsWithId,
-		options: { ifAbsent?: boolean } = {},
+		options: { ifAbsent?: boolean; over?: ProviderSettingsWithId } = {},
 	): Promise<string> {
 		try {
 			return await this.lock(async () => {
@@ -435,6 +437,8 @@ export class ProviderSettingsManager {
 					? providerProfiles.apiConfigs[name]
 					: undefined
 				if (options.ifAbsent && existing) return existing.id || ""
+				const { over } = options
+				if (over && !(existing && deepEqual({ ...over, ...existing }, over))) return existing?.id || ""
 
 				const existingId = existing?.id
 				const id = config.id || existingId || this.generateId()

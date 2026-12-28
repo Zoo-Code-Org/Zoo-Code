@@ -798,9 +798,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		// Another provider would end the session, with the open task already closed.
 		const options = { beforeReplace, onlyProvider: providerIdentifiers.zooGateway }
 		await this.refreshChatOnFailure(this.api.resumeTask(taskId, options))
-		if (this.provider.getCurrentTask()?.taskId !== taskId) {
-			throw new Error("The task was closed in the IDE before it resumed")
-		}
 	}
 
 	/** Same start as the chat box, so the task keeps the usual mistake and repetition limits. */

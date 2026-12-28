@@ -2686,9 +2686,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.askResponseText = text
 		this.askResponseImages = images
 		this.askResponseSegments = segments
-		// A queued message that answers the ask was sent before the ones behind it.
-		const { messages } = this.messageQueueService
-		this.sentBeforeAnswer = this.messageQueueService.isAnsweringAsk() ? [] : messages.filter(({ remote }) => remote)
+		this.sentBeforeAnswer = this.messageQueueService.remoteSentBeforeAnswer()
 
 		// Create a checkpoint whenever the user sends a message.
 		// Use allowEmpty=true to ensure a checkpoint is recorded even if there are no file changes.

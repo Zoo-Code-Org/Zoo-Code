@@ -596,6 +596,8 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect(setModeConfig).not.toHaveBeenCalled()
 				expect(saveConfig).toHaveBeenCalledTimes(2)
 				expect(saveConfig.mock.calls[1][1]).toMatchObject({ openRouterModelId: "openai/gpt-4" })
+				// Only over its own save, so one from another window in the meantime stays.
+				expect(saveConfig.mock.calls[1][2]).toEqual({ over: saveConfig.mock.calls[0][1] })
 				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 			})
 

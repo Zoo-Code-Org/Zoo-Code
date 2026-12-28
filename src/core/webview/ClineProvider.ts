@@ -109,6 +109,7 @@ import { resolveDefaultSaveUri, saveLastExportPath } from "../../utils/export"
 import { getTheme } from "../../integrations/theme/getTheme"
 import WorkspaceTracker from "../../integrations/workspace/WorkspaceTracker"
 
+import { resolveZooGatewaySessionToken } from "../../services/zoo-code-auth"
 import { McpHub } from "../../services/mcp/McpHub"
 import { McpServerManager } from "../../services/mcp/McpServerManager"
 import {
@@ -1523,6 +1524,7 @@ export class ClineProvider
 		// transition so both callers cannot observe the same previous registry
 		// state and schedule distinct Task instances for one history item.
 		// Fail forward so one rejected restoration does not poison the queue.
+		// A refused restore is undone before the caller hears of it, or its next action could start on that mode or profile.
 		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
 			ClineProvider,
 			[() => Promise<Task>],
@@ -1533,7 +1535,6 @@ export class ClineProvider
 			try {
 				return await restore.call(this, historyItem, options, undo)
 			} catch (error) {
-				// Before the caller hears of it, or its next action could start on the mode or profile being undone.
 				for (const step of undo) await step().catch((e) => this.log(`Could not undo a refused restore: ${e}`))
 				throw error
 			}
@@ -1619,14 +1620,15 @@ export class ClineProvider
 				if (!profile) return
 				if (!profile.apiProvider) throw new Error("it has no provider")
 				const previous = { name: this.contextProxy.getValue("currentApiConfigName") ?? "default" }
-				// The settings in use can differ from the ones saved in that profile. The token stays out: a sign-out
-				// can be what ended the session, and must not be undone.
-				const { zooSessionToken: _token, ...settings } = this.contextProxy.getProviderSettings()
+				// These can differ from the ones saved in that profile.
+				const settings = this.contextProxy.getProviderSettings()
 				const saves = this.appliedProfileSaves
 				const assertInUse = () => {
 					const isInUse = this.contextProxy.getValue("currentApiConfigName") === name
 					if (isSuperseded() || !isInUse || saves !== this.appliedProfileSaves)
 						throw new Error("another task, profile or model is in use")
+					// A sign-out can be what ended the session, and must not be undone.
+					if (!resolveZooGatewaySessionToken(settings.zooSessionToken)) delete settings.zooSessionToken
 				}
 				const undoing = { ...base, settings, beforeApply: assertInUse, runToCompletion: true }
 				undo.push(() => this.activateProviderProfile(previous, undoing))
@@ -2113,8 +2115,8 @@ export class ClineProvider
 		targetTask: Task | null | undefined = this.getCurrentTask(),
 		guard?: QueuedChangeGuard,
 	) {
+		// `keepProfile` is read once: a lock lifted during the switch must not activate a profile that was never checked.
 		return this.enqueueProviderProfileMutation(async (signal) => {
-			// Read once: a lock lifted during the switch must not activate a profile that was never checked.
 			let keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 			let assertAllowed: ((profile?: ProviderSettings) => void) | undefined
 			if (guard) {
@@ -2409,7 +2411,8 @@ export class ClineProvider
 	 * so a stale webview snapshot cannot overwrite newer profile settings.
 	 * A `null` patch value clears the key. Resolves false when the update failed;
 	 * the user has already been shown why.
-	 * Rejects without a notice when `guard.beforeApply` throws.
+	 * Rejects without a notice when `guard.beforeApply` throws. A change that is refused after it was saved was never
+	 * activated, so only the saved profile is put back.
 	 */
 	async updateProfileModel(
 		name: string,
@@ -2418,6 +2421,7 @@ export class ClineProvider
 		guard?: QueuedChangeGuard,
 	): Promise<boolean> {
 		let partialState = false
+		// Stays set when the guard throws.
 		let refused = false
 		const openTaskId = guard?.expectedCurrentTaskId
 
@@ -2481,7 +2485,6 @@ export class ClineProvider
 
 					if (signal.aborted) return
 
-					// Stays set when the guard throws.
 					refused = true
 					guard?.beforeApply()
 					refused = false
@@ -2494,8 +2497,7 @@ export class ClineProvider
 						// Saving and activating are separate writes. Put the previous profile back so
 						// storage, context settings, and the task do not disagree about the model.
 						try {
-							// A refused change was saved but never activated, so the saved profile is all there is to undo.
-							if (refused) await this.providerSettingsManager.saveConfig(name, previous)
+							if (refused) await this.providerSettingsManager.saveConfig(name, previous, { over: merged })
 							else await this.persistProviderProfile(name, previous, true, signal, openTaskId)
 						} catch (restoreError) {
 							partialState = true

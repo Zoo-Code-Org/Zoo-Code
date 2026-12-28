@@ -1994,9 +1994,9 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
-	it("reports a resume as failed when the user closed the task before it was ready", async () => {
+	it("reports a resume as failed when the user stopped the task before it was ready", async () => {
 		useLiveTask()
-		api.resumeTask.mockImplementationOnce(async () => void provider.getCurrentTask.mockReturnValue(undefined))
+		api.resumeTask.mockRejectedValueOnce(new Error("The task was stopped before it resumed"))
 		const bridge = await activateEligibleBridge()
 		client.getCommands.mockResolvedValueOnce({
 			ok: true,
@@ -2008,7 +2008,7 @@ describe("ZooRemoteControlBridge", () => {
 			commandId: "r",
 			status: "failed",
 			errorCode: "execution_failed",
-			message: "The task was closed in the IDE before it resumed",
+			message: "The task was stopped before it resumed",
 		})
 		bridge.dispose()
 	})
