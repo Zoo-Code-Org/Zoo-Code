@@ -80,6 +80,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private consentToken: string | undefined
 	/** The token the active session was started with; offline presence goes only to that account. */
 	private activeToken: string | undefined
+	private offlineNotice?: Promise<void>
 	/**
 	 * The message list the dashboard's copy was built from. A rewind, an edit, a reopened task and a
 	 * switch to another task all install a new list, which makes a snapshot due. Undefined when one is
@@ -411,7 +412,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private async deactivate({ notifyOffline }: { notifyOffline: boolean }): Promise<void> {
-		if (!this.active) return
+		// A shutdown still waits for the notice of a session that just ended.
+		if (!this.active) return this.offlineNotice
 
 		this.endLifecycle()
 		this.active = false
@@ -423,10 +425,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.announcedTaskId = undefined
 		this.publishAvailabilityToWebview()
 
-		if (notifyOffline) {
-			// Always try offline presence while a session token remains (even if provider changed).
-			await this.publishPresence(false, { force: true })
-		}
+		// Always try offline presence while a session token remains (even if provider changed).
+		if (notifyOffline) await (this.offlineNotice = this.publishPresence(false, { force: true }))
 
 		this.log("[ZooRemoteControl] disabled")
 	}
