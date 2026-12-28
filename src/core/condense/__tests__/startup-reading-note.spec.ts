@@ -1,3 +1,4 @@
+import * as foldedContext from "../foldedFileContext"
 import Anthropic from "@anthropic-ai/sdk"
 import * as fs from "fs"
 import * as fileSystem from "fs/promises"
@@ -200,6 +201,9 @@ describe("startup-reading note", () => {
 	})
 
 	it.each(["failed", "empty", "skipped"])("%s condensation adds no note", async (outcome) => {
+		const fold = vi
+			.spyOn(foldedContext, "generateFoldedFileContext")
+			.mockResolvedValue({ content: "", sections: [], filesProcessed: 0, filesSkipped: 1, characterCount: 0 })
 		const provider = createProvider(outcome === "empty" ? " \n " : summaryText)
 		if (outcome === "failed") {
 			provider.createMessage.mockImplementation(() =>
@@ -215,10 +219,14 @@ describe("startup-reading note", () => {
 			isAutomaticTrigger: true,
 			environmentDetails: collect,
 			messages,
+			filesReadByRoo: ["sample.ts"],
+			cwd: process.cwd(),
 			apiHandler: provider.apiHandler,
 			systemPrompt: "Current mode instructions",
 			taskId: "startup-reading",
 		})
+		expect(fold).not.toHaveBeenCalled()
+		fold.mockRestore()
 		expect(collect).not.toHaveBeenCalled()
 		expect(result.messages).toEqual(messages)
 		expect(result.error).toBeTruthy()

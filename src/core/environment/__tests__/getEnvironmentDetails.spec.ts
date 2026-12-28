@@ -239,16 +239,32 @@ describe("getEnvironmentDetails", () => {
 				typeof TerminalRegistry.getTerminals
 			>)
 			mockCline.didEditFile = true
-			vi.mocked(pWaitFor).mockImplementationOnce(async () => {
-				Object.assign(mockCline, { [flag]: true })
+			let release!: () => void
+			const waiting = new Promise<void>((resolve) => {
+				release = resolve
 			})
-			expect(await getEnvironmentDetails(mockCline as Task, true)).toEqual([])
+			vi.mocked(pWaitFor).mockReturnValueOnce(waiting)
+			const pending = getEnvironmentDetails(mockCline as Task, true)
+			await vi.waitFor(() => expect(pWaitFor).toHaveBeenCalledOnce())
+			expect(TerminalRegistry.getUnretrievedOutput).not.toHaveBeenCalled()
+			Object.assign(mockCline, { [flag]: true })
+			release()
+			expect(await pending).toEqual([])
 			expect(pWaitFor).toHaveBeenCalledOnce()
 			expect(TerminalRegistry.getUnretrievedOutput).not.toHaveBeenCalled()
 			expect(mockCline.fileContextTracker?.getAndClearRecentlyModifiedFiles).not.toHaveBeenCalled()
 			expect(mockCline.didEditFile).toBe(true)
 		},
 	)
+	it("keeps unread output if ownership changes during the workspace scan", async () => {
+		vi.mocked(listFiles).mockImplementationOnce(async () => {
+			Object.assign(mockCline, { abandoned: true })
+			return [[], false]
+		})
+		expect(await getEnvironmentDetails(mockCline as Task, true)).toEqual([])
+		expect(listFiles).toHaveBeenCalledOnce()
+		expect(mockCline.fileContextTracker?.getAndClearRecentlyModifiedFiles).not.toHaveBeenCalled()
+	})
 	it("should include file details when includeFileDetails is true", async () => {
 		const result = await readEnvironmentText(mockCline as Task, true)
 		expect(result).toContain("# Current Workspace Directory")

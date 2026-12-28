@@ -89,86 +89,9 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 		}).catch(() => {})
 	}
 
-	// A resumed task owns pending output if the old task was cancelled during an await.
-	if (cline.abort || cline.abandoned) return []
-	// Reset, this lets us know when to wait for saved files to update terminals.
-	cline.didEditFile = false
-
-	// Waiting for updated diagnostics lets terminal output be the most
-	// up-to-date possible.
-	let terminalDetails = ""
-
-	if (busyTerminals.length > 0) {
-		// Terminals are cool, let's retrieve their output.
-		details += "\n\n# Actively Running Terminals"
-
-		for (const busyTerminal of busyTerminals) {
-			const cwd = busyTerminal.getCurrentWorkingDirectory()
-			const terminalContext = `\n### Working Directory: \`${cwd}\`\n### Original command: \`${busyTerminal.getLastCommand()}\``
-			details += `\n## Terminal ${busyTerminal.id} (Active)${terminalContext}`
-			const newOutput = TerminalRegistry.getUnretrievedOutput(busyTerminal.id)
-			if (newOutput) {
-				if (!terminalDetails) terminalDetails += "\n\n# Terminal Output"
-				terminalDetails += `\n## Terminal ${busyTerminal.id}${terminalContext}`
-				terminalDetails += `\n### New Output\n${Terminal.compressTerminalOutput(newOutput)}`
-			}
-		}
-	}
-
-	// First check if any inactive terminals in this task have completed
-	// processes with output.
-	const terminalsWithOutput = inactiveTerminals.filter((terminal) => {
-		const completedProcesses = terminal.getProcessesWithOutput()
-		return completedProcesses.length > 0
-	})
-
-	// Only add the header if there are terminals with output.
-	if (terminalsWithOutput.length > 0) {
-		let completedOutput = ""
-
-		// Process each terminal with output.
-		for (const inactiveTerminal of terminalsWithOutput) {
-			const terminalOutputs: string[] = []
-
-			// Get output from completed processes queue.
-			const completedProcesses = inactiveTerminal.getProcessesWithOutput()
-
-			for (const process of completedProcesses) {
-				let output = process.getUnretrievedOutput()
-
-				if (output) {
-					output = Terminal.compressTerminalOutput(output)
-					terminalOutputs.push(`Command: \`${process.command}\`\n${output}`)
-				}
-			}
-
-			// Clean the queue after retrieving output.
-			inactiveTerminal.cleanCompletedProcessQueue()
-
-			// Add this terminal's outputs to the details.
-			if (terminalOutputs.length > 0) {
-				const cwd = inactiveTerminal.getCurrentWorkingDirectory()
-				completedOutput += `\n## Terminal ${inactiveTerminal.id} (Inactive)\n### Working Directory: \`${cwd}\``
-				for (const output of terminalOutputs) completedOutput += `\n### New Output\n${output}`
-			}
-		}
-		if (completedOutput)
-			terminalDetails += `\n\n# Inactive Terminals with Completed Process Output${completedOutput}`
-	}
-
-	// Add recently modified files section.
-	const recentlyModifiedFiles = cline.fileContextTracker.getAndClearRecentlyModifiedFiles()
-
-	if (recentlyModifiedFiles.length > 0) {
-		observations +=
-			"\n\n# Recently Modified Files\nThese files have been modified since you last accessed them (file was just edited so you may need to re-read it before editing):\n" +
-			recentlyModifiedFiles.join("\n")
-	}
-
-	if (terminalDetails) {
-		observations += terminalDetails
-	}
-
+	// Collect asynchronous workspace state before consuming one-shot observations.
+	const editorDetails = details
+	details = ""
 	// Get settings for time and cost display
 	const { includeCurrentTime = true, includeCurrentCost = true, maxGitStatusFiles = 0 } = state ?? {}
 
@@ -255,6 +178,89 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 		workspaceSnapshot = formatEnvironmentBlock("workspace_snapshot", workspaceDetails.trim())
 	}
 
+	const modeAndWorkspace = details
+	details = editorDetails
+	// A resumed task owns pending output if the old task was cancelled during an await.
+	if (cline.abort || cline.abandoned) return []
+	// Reset, this lets us know when to wait for saved files to update terminals.
+	cline.didEditFile = false
+
+	// Waiting for updated diagnostics lets terminal output be the most
+	// up-to-date possible.
+	let terminalDetails = ""
+
+	if (busyTerminals.length > 0) {
+		// Terminals are cool, let's retrieve their output.
+		details += "\n\n# Actively Running Terminals"
+
+		for (const busyTerminal of busyTerminals) {
+			const cwd = busyTerminal.getCurrentWorkingDirectory()
+			const terminalContext = `\n### Working Directory: \`${cwd}\`\n### Original command: \`${busyTerminal.getLastCommand()}\``
+			details += `\n## Terminal ${busyTerminal.id} (Active)${terminalContext}`
+			const newOutput = TerminalRegistry.getUnretrievedOutput(busyTerminal.id)
+			if (newOutput) {
+				if (!terminalDetails) terminalDetails += "\n\n# Terminal Output"
+				terminalDetails += `\n## Terminal ${busyTerminal.id}${terminalContext}`
+				terminalDetails += `\n### New Output\n${Terminal.compressTerminalOutput(newOutput)}`
+			}
+		}
+	}
+
+	// First check if any inactive terminals in this task have completed
+	// processes with output.
+	const terminalsWithOutput = inactiveTerminals.filter((terminal) => {
+		const completedProcesses = terminal.getProcessesWithOutput()
+		return completedProcesses.length > 0
+	})
+
+	// Only add the header if there are terminals with output.
+	if (terminalsWithOutput.length > 0) {
+		let completedOutput = ""
+
+		// Process each terminal with output.
+		for (const inactiveTerminal of terminalsWithOutput) {
+			const terminalOutputs: string[] = []
+
+			// Get output from completed processes queue.
+			const completedProcesses = inactiveTerminal.getProcessesWithOutput()
+
+			for (const process of completedProcesses) {
+				let output = process.getUnretrievedOutput()
+
+				if (output) {
+					output = Terminal.compressTerminalOutput(output)
+					terminalOutputs.push(`Command: \`${process.command}\`\n${output}`)
+				}
+			}
+
+			// Clean the queue after retrieving output.
+			inactiveTerminal.cleanCompletedProcessQueue()
+
+			// Add this terminal's outputs to the details.
+			if (terminalOutputs.length > 0) {
+				const cwd = inactiveTerminal.getCurrentWorkingDirectory()
+				completedOutput += `\n## Terminal ${inactiveTerminal.id} (Inactive)\n### Working Directory: \`${cwd}\``
+				for (const output of terminalOutputs) completedOutput += `\n### New Output\n${output}`
+			}
+		}
+		if (completedOutput)
+			terminalDetails += `\n\n# Inactive Terminals with Completed Process Output${completedOutput}`
+	}
+
+	// Add recently modified files section.
+	const recentlyModifiedFiles = cline.fileContextTracker.getAndClearRecentlyModifiedFiles()
+
+	if (recentlyModifiedFiles.length > 0) {
+		observations +=
+			"\n\n# Recently Modified Files\nThese files have been modified since you last accessed them (file was just edited so you may need to re-read it before editing):\n" +
+			recentlyModifiedFiles.join("\n")
+	}
+
+	if (terminalDetails) {
+		observations += terminalDetails
+	}
+
+	details += modeAndWorkspace
 	const todoListEnabled =
 		state && typeof state.apiConfiguration?.todoListEnabled === "boolean"
 			? state.apiConfiguration.todoListEnabled
