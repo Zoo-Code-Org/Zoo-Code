@@ -20,6 +20,12 @@
 \* It checks both auto-approval modes because stop replies use the same rule.
 \* The TLC gate took less than 10 seconds.
 
+\* Review #2771 P2 adds a read failure after a provider stop.
+\* Expect DrainFailure to resend an early stop without approval and lose usage.
+\* Fixed passed in 98 states. All eight fault configurations failed in an 8-second run.
+\* The OpenRouter SDK tests reproduced both lost stops on 9799b80ce5.
+\* The fixed tests also cover explicit cancellation and the saved cache-write count.
+
 EXTENDS Naturals, Sequences
 
 CONSTANTS Mode, MaxStops
@@ -41,14 +47,19 @@ Queue ==
     /\ queued' = TRUE
     /\ UNCHANGED <<phase, early, rows, resends, approvals, turns>>
 
-Stop(first, usage, tool) ==
+Stop(first, usage, tool, drain) ==
     /\ phase = "run"
     /\ Len(rows) < MaxStops
     /\ ~(first /\ tool)
     /\ early' = first
-    /\ rows' = Append(rows, [reported |-> usage, tool |-> tool,
-                              saved |-> usage /\ Mode # "unfixed" /\ ~(Mode = "first_chunk" /\ first)])
-    /\ phase' = IF tool /\ Mode # "tool_retry" THEN "recover" ELSE IF Mode = "unfixed" THEN "run" ELSE "ask"
+    /\ LET lostStop == Mode = "drain_failure" /\ first /\ drain = "read_error"
+       IN /\ rows' = Append(rows, [reported |-> usage /\ drain # "cancel", tool |-> tool,
+                                    saved |-> usage /\ drain # "cancel" /\ Mode # "unfixed" /\ ~lostStop
+                                                   /\ ~(Mode = "first_chunk" /\ first)])
+          /\ phase' = CASE drain = "cancel" -> "end"
+                        [] tool /\ Mode # "tool_retry" -> "recover"
+                        [] Mode = "unfixed" \/ lostStop -> "run"
+                        [] OTHER -> "ask"
     /\ resends' = IF phase' = "run" THEN resends + 1 ELSE resends
     /\ UNCHANGED <<queued, approvals, turns>>
 
@@ -79,7 +90,8 @@ Recover ==
 
 Next ==
     \/ Queue
-    \/ \E first, usage, tool \in BOOLEAN : Stop(first, usage, tool)
+    \/ \E first, usage, tool \in BOOLEAN, drain \in {"done", "read_error", "cancel"} :
+           Stop(first, usage, tool, drain)
     \/ \E answer \in {"yes", "no", "message", "cancel", "reload"} : Reply(answer)
     \/ ConsumeQueue
     \/ Recover

@@ -1,5 +1,6 @@
 import { OpenRouterHandler } from "../openrouter"
 import { StreamStopError, matchChatCompletionsStreamStop } from "../utils/stream-stop-error"
+import { makeCreateMessageMetadata } from "../../../test-utils/api"
 import { sseResponse } from "../../../test-utils/stream"
 import type { ApiStreamChunk } from "../../../api/transform/stream"
 
@@ -42,10 +43,31 @@ async function collectUntilStop(stream: AsyncIterable<ApiStreamChunk>): Promise<
 	return { chunks, caught }
 }
 
-function openRouterStream(body: string): AsyncIterable<ApiStreamChunk> {
-	mockFetch.mockResolvedValueOnce(sseResponse(body))
+function openRouterStream(body: string | Response, abortSignal?: AbortSignal): AsyncIterable<ApiStreamChunk> {
+	mockFetch.mockResolvedValueOnce(typeof body === "string" ? sseResponse(body) : body)
 	const handler = new OpenRouterHandler({ openRouterApiKey: "test-api-key", openRouterModelId: modelId })
-	return handler.createMessage("", [{ role: "user", content: "Reply with exactly: Hello." }])
+	return handler.createMessage(
+		"",
+		[{ role: "user", content: "Reply with exactly: Hello." }],
+		abortSignal && makeCreateMessageMetadata({ abortSignal }),
+	)
+}
+
+function interruptedSse(events: unknown[], readError: () => unknown): Response {
+	let nextEvent = 0
+	const body = new ReadableStream<Uint8Array>(
+		{
+			pull(controller) {
+				if (nextEvent === events.length) {
+					controller.error(readError())
+					return
+				}
+				controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(events[nextEvent++])}\n\n`))
+			},
+		},
+		{ highWaterMark: 0 },
+	)
+	return new Response(body, { headers: { "content-type": "text/event-stream" } })
 }
 
 describe("OpenRouterHandler stream stop reasons (issue 2769)", () => {
@@ -125,6 +147,44 @@ describe("OpenRouterHandler stream stop reasons (issue 2769)", () => {
 		expect(chunks).toEqual([])
 		expect(caught).toBeInstanceOf(StreamStopError)
 		expect((caught as StreamStopError).usage).toBeUndefined()
+	})
+
+	it.each([
+		{ reason: "content_filter", receivedUsage: false },
+		{ reason: "refusal", receivedUsage: true },
+	])("keeps a $reason stop when the next SSE read fails", async ({ reason, receivedUsage }) => {
+		const stop = { ...header, choices: [{ index: 0, delta: {}, finish_reason: reason }] }
+		const readError = new Error("Connection closed before the stream ended")
+		const response = interruptedSse(receivedUsage ? [stop, usageChunk] : [stop], () => readError)
+		const { chunks, caught } = await collectUntilStop(openRouterStream(response))
+
+		expect(chunks).toEqual([])
+		expect(caught).toBeInstanceOf(StreamStopError)
+		expect(caught).toMatchObject({
+			stopReason: reason,
+			cause: readError,
+			usage: receivedUsage
+				? expect.objectContaining({ inputTokens: 1234, outputTokens: 5, cacheWriteTokens: 30, totalCost: 0.01 })
+				: undefined,
+		})
+	})
+
+	it("preserves a read error before any provider stop", async () => {
+		await expect(
+			openRouterStream("data: {invalid JSON}\n\n")[Symbol.asyncIterator]().next(),
+		).rejects.toBeInstanceOf(SyntaxError)
+	})
+
+	it("reports explicit cancellation while draining a stopped response", async () => {
+		const abort = new AbortController()
+		const response = interruptedSse([stopChunk], () => {
+			abort.abort()
+			return abort.signal.reason
+		})
+		const { chunks, caught } = await collectUntilStop(openRouterStream(response, abort.signal))
+
+		expect(chunks).toEqual([])
+		expect(caught).toMatchObject({ name: "AbortError", message: "The openrouter request was aborted" })
 	})
 
 	it("keeps usage when it arrives in the stop chunk itself", async () => {
