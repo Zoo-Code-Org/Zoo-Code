@@ -67,23 +67,17 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 	}
 
 	// Get task-specific and background terminals.
-	const busyTerminals = [
+	const cooling = [
 		...TerminalRegistry.getTerminals(true, cline.taskId),
 		...TerminalRegistry.getBackgroundTerminals(true),
 	]
-
-	const inactiveTerminals = [
-		...TerminalRegistry.getTerminals(false, cline.taskId),
-		...TerminalRegistry.getBackgroundTerminals(false),
-	]
-
-	if (busyTerminals.length > 0) {
+	if (cooling.length > 0) {
 		if (cline.didEditFile) {
 			await delay(300) // Delay after saving file to let terminals catch up.
 		}
 
 		// Wait for terminals to cool down.
-		await pWaitFor(() => busyTerminals.every((t) => !TerminalRegistry.isProcessHot(t.id)), {
+		await pWaitFor(() => cooling.every((t) => !TerminalRegistry.isProcessHot(t.id)), {
 			interval: 100,
 			timeout: 5_000,
 		}).catch(() => {})
@@ -187,6 +181,17 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 
 	// Waiting for updated diagnostics lets terminal output be the most
 	// up-to-date possible.
+	// An idle terminal may have been reassigned while the workspace scan ran.
+	const busyTerminals = [
+		...TerminalRegistry.getTerminals(true, cline.taskId),
+		...TerminalRegistry.getBackgroundTerminals(true),
+	]
+
+	const inactiveTerminals = [
+		...TerminalRegistry.getTerminals(false, cline.taskId),
+		...TerminalRegistry.getBackgroundTerminals(false),
+	]
+
 	let terminalDetails = ""
 
 	if (busyTerminals.length > 0) {

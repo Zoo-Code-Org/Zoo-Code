@@ -256,15 +256,38 @@ describe("getEnvironmentDetails", () => {
 			expect(mockCline.didEditFile).toBe(true)
 		},
 	)
-	it("keeps unread output if ownership changes during the workspace scan", async () => {
-		vi.mocked(listFiles).mockImplementationOnce(async () => {
-			Object.assign(mockCline, { abandoned: true })
-			return [[], false]
-		})
-		expect(await getEnvironmentDetails(mockCline as Task, true)).toEqual([])
-		expect(listFiles).toHaveBeenCalledOnce()
-		expect(mockCline.fileContextTracker?.getAndClearRecentlyModifiedFiles).not.toHaveBeenCalled()
-	})
+	it.each(["abandon", "reassign"])(
+		"preserves unread terminal output after %s during the workspace scan",
+		async (event) => {
+			const terminal = {
+				id: 12,
+				getLastCommand: vi.fn(() => "other task"),
+				getCurrentWorkingDirectory: () => mockCwd,
+			}
+			let owned = true
+			vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
+				busy && owned ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
+			)
+			mockCline.didEditFile = true
+			vi.mocked(listFiles).mockImplementationOnce(async () => {
+				expect(mockCline.didEditFile).toBe(true)
+				expect(TerminalRegistry.getUnretrievedOutput).not.toHaveBeenCalled()
+				if (event === "abandon") Object.assign(mockCline, { abandoned: true })
+				else owned = false
+				return [[], false]
+			})
+			const result = await getEnvironmentDetails(mockCline as Task, true)
+			expect(listFiles).toHaveBeenCalledOnce()
+			expect(pWaitFor).toHaveBeenCalledOnce()
+			expect(terminal.getLastCommand).not.toHaveBeenCalled()
+			expect(TerminalRegistry.getUnretrievedOutput).not.toHaveBeenCalled()
+			expect(mockCline.didEditFile).toBe(event === "abandon")
+			if (event === "abandon") {
+				expect(result).toEqual([])
+				expect(mockCline.fileContextTracker?.getAndClearRecentlyModifiedFiles).not.toHaveBeenCalled()
+			} else expect(result.length).toBeGreaterThan(0)
+		},
+	)
 	it("should include file details when includeFileDetails is true", async () => {
 		const result = await readEnvironmentText(mockCline as Task, true)
 		expect(result).toContain("# Current Workspace Directory")
