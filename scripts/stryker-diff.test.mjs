@@ -35,6 +35,7 @@ import {
 	readStackedMap,
 	reinstallFailureDetail,
 	summarizeReinstallFailure,
+	summarizeSelectionFailure,
 	dependencyManifestDrift,
 	alignExecutionTree,
 	resolveCiInvocation,
@@ -605,6 +606,21 @@ describe("stacked unit base resolution", () => {
 			assert.ok(summary.includes("src/package.json, pnpm-lock.yaml"))
 			assert.ok(summary.includes("pnpm install exited 1"))
 			assert.equal(warnings.length, 1)
+
+			fs.writeFileSync(summaryPath, "")
+			summarizeSelectionFailure(
+				{ stackedOn: 7, baseSha: "1".repeat(40), diffHead: "2".repeat(40) },
+				new Error("core changes 501 executable lines (limit 500)"),
+			)
+			const selectionSummary = fs.readFileSync(summaryPath, "utf8")
+			assert.ok(selectionSummary.includes("Stacked unit: measured against the head of parent PR #7"))
+			assert.ok(
+				selectionSummary.includes(
+					`node scripts/stryker-diff.mjs ci --base ${"1".repeat(40)} --head ${"2".repeat(40)}`,
+				),
+			)
+			assert.ok(selectionSummary.includes("501 executable lines"))
+			assert.equal(warnings.length, 2)
 		} finally {
 			console.warn = warn
 			if (previous === undefined) delete process.env.GITHUB_STEP_SUMMARY
@@ -798,6 +814,10 @@ describe("stacked unit base resolution", () => {
 			assert.equal(
 				fs.readFileSync(path.join(repository, "packages/core/src/unit2.ts"), "utf8").replace(/\r/g, ""),
 				"export const unit2 = () => 2\n",
+			)
+			assert.equal(
+				fs.readFileSync(path.join(repository, "packages/core/src/unrelated.ts"), "utf8").replace(/\r/g, ""),
+				"export const unrelated = () => 1\n",
 			)
 			// Aligning again is a no-op.
 			assert.equal(alignExecutionTree(repository, invocation.diffHead), false)

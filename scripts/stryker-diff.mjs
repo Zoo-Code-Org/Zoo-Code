@@ -935,6 +935,14 @@ export function summarizeReinstallFailure(invocation, driftedManifests, error) {
 	)
 }
 
+export function summarizeSelectionFailure(invocation, error) {
+	appendSummary(
+		[],
+		[`Diff selection failed before mutation testing ran: ${error.message}`],
+		{ stackedOn: invocation.stackedOn, baseSha: invocation.baseSha, headSha: invocation.diffHead },
+	)
+}
+
 export function evaluateReport(report, packageEntry) {
 	const counts = mutantCounts(report)
 	const advisories = []
@@ -1187,10 +1195,17 @@ function main() {
 	}
 
 	const reportRoot = path.resolve(repoRoot, argument("--reports") ?? "reports/mutation")
-	const manifest = {
-		...selectFromGit(repoRoot, invocation.baseSha, invocation.diffHead, {
+	let selection
+	try {
+		selection = selectFromGit(repoRoot, invocation.baseSha, invocation.diffHead, {
 			preserveBase: Boolean(invocation.stackedOn),
-		}),
+		})
+	} catch (error) {
+		summarizeSelectionFailure(invocation, error)
+		throw error
+	}
+	const manifest = {
+		...selection,
 		stackedOn: invocation.stackedOn,
 	}
 	if (manifest.packages.length === 0) {
