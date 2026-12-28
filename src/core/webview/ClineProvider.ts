@@ -1620,7 +1620,6 @@ export class ClineProvider
 				if (!profile) return
 				if (!profile.apiProvider) throw new Error("it has no provider")
 				const previous = { name: this.contextProxy.getValue("currentApiConfigName") ?? "default" }
-				// These can differ from the ones saved in that profile.
 				const settings = this.contextProxy.getProviderSettings()
 				const saves = this.appliedProfileSaves
 				const assertInUse = () => {
@@ -2680,6 +2679,8 @@ export class ClineProvider
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
+		// It timed out while it waited for its turn, so the store must not name a profile that is never applied.
+		if (signal?.aborted) return
 		options?.beforeApply?.()
 		const { name, id, ...saved } = await this.providerSettingsManager.activateProfile(args)
 		const providerSettings = options?.settings ?? saved

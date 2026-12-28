@@ -971,6 +971,26 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		})
 	})
 
+	test("a profile change that timed out while it waited does not change the stored profile later", async () => {
+		vi.useFakeTimers()
+		try {
+			const activateProfile = vi.mocked(provider["providerSettingsManager"].activateProfile)
+			activateProfile.mockClear()
+			let finishSlowChange!: () => void
+			const slowChange = new Promise<void>((resolve) => (finishSlowChange = resolve))
+			const slow = provider["enqueueProviderProfileMutation"](() => slowChange, { runToCompletion: true })
+			const late = provider.activateProviderProfile({ name: "test-config" })
+			const timeouts = Promise.all([slow, late].map((change) => expect(change).rejects.toThrow("timed out")))
+			await vi.advanceTimersByTimeAsync(60_000)
+			await timeouts
+			finishSlowChange()
+			await vi.advanceTimersByTimeAsync(100)
+			expect(activateProfile).not.toHaveBeenCalled()
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
 	test("a start on a shared subtask is not refused over its parent, which closed when it delegated", async () => {
 		const parent = new Task({ ...defaultTaskOptions })
 		Object.assign(parent, {

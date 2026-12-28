@@ -12,6 +12,8 @@
 \* Review: 0 covered, 1 added (PR 2014, CodeRabbit: provider change between the check and the activation), 2 gap.
 \* The gaps are another task that the user opens during the switch, and the profile name that the store keeps after
 \* a refusal. ClineProvider.sticky-mode.spec.ts tests them.
+\* Scope: the setting lockApiConfigAcrossModes is off, which is its default. handleModeSwitch reads it once at the
+\* start. When it is on, every switch keeps the current profile, so UsesMatch does not apply. The same spec tests it.
 \* Findings about this file: 2 (the first check refused "missing", which the code lets pass; the settings were in this file).
 \* Not modeled: the organization allow-list. The same two checks read it.
 \* Configs: RemoteModeProfile.cfg must pass. Must fail: .None (no check) and .Once (only the first check), on StaysOnRequired.
