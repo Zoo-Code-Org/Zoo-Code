@@ -157,6 +157,15 @@ describe("TerminalRegistry", () => {
 			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "live", "vscode")
 			if (!(first instanceof Terminal)) throw new Error("Expected a VS Code terminal")
 			vi.spyOn(first, "getProcessesWithOutput").mockReturnValue([new TerminalProcess(first)])
+			const active = ["busy", "running"].map((flag) => {
+				const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+				terminal.taskId = flag
+				vi.spyOn(terminal, "getProcessesWithOutput").mockReturnValue([new TerminalProcess(terminal)])
+				terminal.busy = flag === "busy"
+				terminal.running = flag === "running"
+				TerminalRegistry.releaseTerminalsForTask(flag)
+				return terminal
+			})
 			const count = TerminalRegistry["maxIdleCaptures"]
 			const retired = []
 			for (let i = 0; i < count + 1; i++) {
@@ -168,7 +177,8 @@ describe("TerminalRegistry", () => {
 				TerminalRegistry.releaseTerminalsForTask(owner)
 			}
 			expect(TerminalRegistry.getTerminals(false, "live")).toContain(first)
-			expect(TerminalRegistry.getBackgroundTerminals(false)).toEqual(retired.slice(1))
+			expect(TerminalRegistry.getBackgroundTerminals(true)).toContain(active[0])
+			expect(TerminalRegistry.getBackgroundTerminals(false)).toEqual([active[1], ...retired.slice(1)])
 			expect(TerminalRegistry.getBackgroundTerminals(false, String(count))).toEqual([retired.at(-1)])
 			expect(retired[0].terminal.dispose).not.toHaveBeenCalled()
 		})

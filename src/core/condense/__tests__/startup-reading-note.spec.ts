@@ -217,13 +217,13 @@ describe("startup-reading note", () => {
 		const collect = vi.fn(async () => [environmentDetails])
 		const result = await summarizeConversation({
 			isAutomaticTrigger: true,
-			environmentDetails: collect,
 			messages,
 			filesReadByRoo: ["sample.ts"],
 			cwd: process.cwd(),
 			apiHandler: provider.apiHandler,
 			systemPrompt: "Current mode instructions",
 			taskId: "startup-reading",
+			environmentDetails: collect,
 		})
 		expect(fold).not.toHaveBeenCalled()
 		fold.mockRestore()

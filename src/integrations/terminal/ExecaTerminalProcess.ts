@@ -150,7 +150,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		}
 
 		this.terminal.setActiveStream(undefined)
-		this.emitRemainingBufferIfListening()
+		this.emitRemainingBufferIfListening(true)
 		this.stopHotTimer()
 		this.emit("completed", this.fullOutput)
 		this.emit("continue")
@@ -253,12 +253,14 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		return output.slice(0, index)
 	}
 
-	private emitRemainingBufferIfListening() {
+	private emitRemainingBufferIfListening(completed = false) {
 		if (!this.isListening) {
 			return
 		}
 
-		const output = this.getUnretrievedOutput()
+		// Once the stream ends, no further newline can arrive.
+		const output = completed ? this.fullOutput.slice(this.lastRetrievedIndex) : this.getUnretrievedOutput()
+		if (completed) this.lastRetrievedIndex = this.fullOutput.length
 
 		if (output !== "") {
 			this.emit("line", output)

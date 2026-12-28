@@ -62,6 +62,17 @@ describe("ExecaTerminalProcess", () => {
 		clearAllMocks()
 	})
 
+	it("drains the listening tail before completion even while the terminal is busy", () => {
+		mockTerminal.process = terminalProcess
+		mockTerminal.busy = true
+		terminalProcess["fullOutput"] = "tail"
+		const line = vi.fn()
+		terminalProcess.on("line", line)
+		terminalProcess["emitRemainingBufferIfListening"](true)
+		expect(line).toHaveBeenCalledWith("tail")
+		expect(terminalProcess.hasUnretrievedOutput()).toBe(false)
+	})
+
 	it("retains a final partial line while running and drains it exactly once when idle", () => {
 		mockTerminal.process = terminalProcess
 		mockTerminal.busy = true
@@ -69,7 +80,7 @@ describe("ExecaTerminalProcess", () => {
 		expect(terminalProcess.getUnretrievedOutput()).toBe("line\n")
 		expect(terminalProcess.hasUnretrievedOutput()).toBe(true)
 		expect(terminalProcess.getUnretrievedOutput()).toBe("")
-		mockTerminal.busy = false
+		mockTerminal.process = new ExecaTerminalProcess(mockTerminal)
 		expect(terminalProcess.getUnretrievedOutput()).toBe("unterminated")
 		expect(terminalProcess.hasUnretrievedOutput()).toBe(false)
 		expect(terminalProcess.getUnretrievedOutput()).toBe("")
