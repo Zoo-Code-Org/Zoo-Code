@@ -14,6 +14,11 @@ const idle: RunStateFields = {
 	isInitialized: false,
 	isStreaming: false,
 	didFinishAbortingStream: false,
+	isWaitingForFirstChunk: false,
+	didRejectTool: false,
+	didAlreadyUseTool: false,
+	didToolFailInCurrentTurn: false,
+	didCompleteReadingStream: false,
 }
 
 function drive(events: RunEvent[]): RunState {
@@ -29,6 +34,7 @@ function drive(events: RunEvent[]): RunState {
 describe("projectRunState", () => {
 	it("keeps each field value in its own slot", () => {
 		const fields: RunStateFields = {
+			...idle,
 			abort: true,
 			abandoned: false,
 			abortReason: "user_cancelled",
