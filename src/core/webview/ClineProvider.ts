@@ -1750,7 +1750,15 @@ export class ClineProvider
 		const secondary = message.invoke === "secondaryButtonClick"
 		const terminalStopOnly = this.awaitingTranscriptHydration
 		const deadline = Date.now() + 5000
-		if (!webview || this._disposed || (this.awaitingTranscriptHydration && !secondary))
+		const task = this.getCurrentTask()
+		const prompt = task?.clineMessages.at(-1)
+		const stoppingCommand =
+			secondary &&
+			prompt?.type === "ask" &&
+			prompt.ask === "command_output" &&
+			!prompt.isAnswered &&
+			!!task?.terminalProcesses.size
+		if (!webview || this._disposed || (terminalStopOnly && !stoppingCommand))
 			throw new Error("Chat is synchronizing. Retry after the transcript reloads.")
 		const requestId = crypto.randomUUID()
 		let listener: vscode.Disposable | undefined
@@ -3113,8 +3121,13 @@ export class ClineProvider
 		}
 	}
 
-	async postClineMessagesSync() {
+	async postClineMessagesSync(needsInitialState = false) {
 		if (this._disposed || this.awaitingTranscriptHydration || !this.supportsClineMessagesDelta) return
+		// A new renderer may receive a delta queued for its predecessor before launch.
+		if (needsInitialState) {
+			await this.postStateToWebview()
+			return
+		}
 		// Read the current transcript without awaiting unrelated settings or
 		// history. Only a regular state post can advance settings delivery.
 		const owner = this.getCurrentTask()

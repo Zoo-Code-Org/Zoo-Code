@@ -389,7 +389,7 @@ describe("ChatView approval button behavior", () => {
 					messageTs: 2,
 					terminalOperation: "abort",
 				})
-				expect(screen.queryByText("chat:killCommand.title")).toBeNull()
+				expect(button).toBeEnabled()
 				expect(vscode.postMessage).not.toHaveBeenCalledWith(
 					expect.objectContaining({ type: "terminalOperation" }),
 				)

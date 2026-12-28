@@ -1322,6 +1322,22 @@ describe("incremental transcript integration", () => {
 		expect(startupMessages()).toEqual([launch, heartbeat, heartbeat, heartbeat])
 	})
 
+	it("requests settings as well as history when the first delivery is an old renderer delta", () => {
+		const post = vi.spyOn(vscode, "postMessage")
+		render(
+			<ExtensionStateContextProvider>
+				<Transcript />
+			</ExtensionStateContextProvider>,
+		)
+		receive({
+			type: "state",
+			state: { currentTaskId: "a", clineMessagesSeq: 8 },
+			clineMessagesDelta: { taskId: "a", baseSeq: 7, baseLength: 1, length: 1, updates: [] },
+		})
+		expect(post).toHaveBeenCalledWith({ type: "requestClineMessagesSync", needsInitialState: true })
+		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 9, clineMessages: [] } })
+		expect(screen.getByTestId("transcript").textContent).toBe("a:")
+	})
 	it("negotiates support, appends, recovers a gap and rejects background updates", () => {
 		vi.useFakeTimers()
 		const post = vi.spyOn(vscode, "postMessage")

@@ -783,6 +783,10 @@ describe("webviewMessageHandler - transcript recovery", () => {
 		await webviewMessageHandler(provider, abort)
 		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
 		task.clineMessages[0].isAnswered = false
+		task.terminalProcesses.clear()
+		await webviewMessageHandler(provider, abort)
+		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
+		task.terminalProcesses.set("running", {})
 		await webviewMessageHandler(provider, abort)
 		expect(task.handleTerminalOperation).toHaveBeenCalledExactlyOnceWith("abort")
 	})
@@ -805,6 +809,22 @@ describe("webviewMessageHandler - transcript recovery", () => {
 		expect(provider.hydrateWebviewTranscript).toHaveBeenCalledExactlyOnceWith(17)
 	})
 
+	it.each([
+		["old", 7, 0],
+		["current", 6, 0],
+		["current", 7, 1],
+	] as const)("limits timer cleanup to task %s and prompt %i", async (taskId, messageTs, count) => {
+		const cancelAutoApprovalTimeout = vi.fn()
+		const task = {
+			taskId: "current",
+			clineMessages: [{ ts: 7, type: "ask" as const, ask: "followup" as const }],
+			cancelAutoApprovalTimeout,
+		}
+		vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValueOnce(task)
+		await webviewMessageHandler(mockClineProvider, { type: "cancelAutoApproval", taskId, messageTs })
+		expect(cancelAutoApprovalTimeout).toHaveBeenCalledTimes(count)
+	})
+
 	it("requests a full snapshot when the webview cannot apply an update", async () => {
 		const post = vi.mocked(mockClineProvider.postClineMessagesSync)
 		post.mockClear()
@@ -817,7 +837,7 @@ describe("webviewMessageHandler - transcript recovery", () => {
 		const completed = vi.fn()
 		const request = webviewMessageHandler(mockClineProvider, { type: "requestClineMessagesSync" }).then(completed)
 		try {
-			expect(post).toHaveBeenCalledExactlyOnceWith()
+			expect(post).toHaveBeenCalledExactlyOnceWith(undefined)
 			await Promise.resolve()
 			expect(completed).not.toHaveBeenCalled()
 		} finally {

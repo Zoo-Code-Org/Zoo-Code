@@ -47,6 +47,7 @@ import {
 
 export interface ExtensionStateContextType extends ExtensionState {
 	clineMessagesSyncNeeded?: boolean
+	interruptedFollowUp?: { taskId?: string; ts: number }
 	historyPreviewCollapsed?: boolean // Add the new state property
 	didHydrateState: boolean
 	showWelcome: boolean
@@ -346,7 +347,9 @@ export const ExtensionStateContextProvider: React.FC<{
 	const currentTaskIdRef = useRef(initialState?.currentTaskId)
 	const clineMessagesSeqRef = useRef(initialState?.clineMessagesSeq)
 
-	const [state, setState] = useState<ExtensionState & { clineMessagesSyncNeeded?: boolean }>(() => {
+	const [state, setState] = useState<
+		ExtensionState & { clineMessagesSyncNeeded?: boolean; interruptedFollowUp?: { taskId?: string; ts: number } }
+	>(() => {
 		const mergedState = mergeExtensionState(createInitialExtensionState(), initialState ?? {})
 		for (const clineMessage of mergedState.clineMessages) {
 			messageCache.intern(clineMessage)
@@ -490,6 +493,10 @@ export const ExtensionStateContextProvider: React.FC<{
 					}
 					setState((prevState) => ({
 						...mergeExtensionState(prevState, newState),
+						interruptedFollowUp:
+							rejectedDelta && prevState.clineMessages.at(-1)?.ask === "followup"
+								? { taskId: prevState.currentTaskId, ts: prevState.clineMessages.at(-1)!.ts }
+								: prevState.interruptedFollowUp,
 						clineMessagesSyncNeeded:
 							rejectedDelta ||
 							(newState.clineMessages !== undefined && !staleMessages
@@ -500,7 +507,7 @@ export const ExtensionStateContextProvider: React.FC<{
 					if (newState.apiConfiguration !== undefined || !rejectedDelta) {
 						setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
 					}
-					setDidHydrateState(true)
+					if (!rejectedDelta) setDidHydrateState(true)
 					recordDiagnosticsHydration(true)
 					// Update alwaysAllowFollowupQuestions if present in state message
 					if ((newState as any).alwaysAllowFollowupQuestions !== undefined) {
@@ -695,10 +702,15 @@ export const ExtensionStateContextProvider: React.FC<{
 
 	useEffect(() => {
 		if (!state.clineMessagesSyncNeeded) return
-		vscode.postMessage({ type: "requestClineMessagesSync" })
-		const timer = setInterval(() => vscode.postMessage({ type: "requestClineMessagesSync" }), 2000)
+		const request = () =>
+			vscode.postMessage({
+				type: "requestClineMessagesSync",
+				...(!didHydrateState && { needsInitialState: true }),
+			})
+		request()
+		const timer = setInterval(request, 2000)
 		return () => clearInterval(timer)
-	}, [state.clineMessagesSyncNeeded])
+	}, [state.clineMessagesSyncNeeded, didHydrateState])
 
 	// Apply the configurable chat font size as a CSS variable. When unset, the
 	// override is removed so the UI falls back to VS Code's `--vscode-font-size`.

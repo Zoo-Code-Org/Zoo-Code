@@ -27,6 +27,7 @@ vi.mock("@src/i18n/TranslationContext", () => ({
 
 // Test-specific extension state context that only provides the values needed by FollowUpSuggest
 interface TestExtensionState {
+	interruptedFollowUp?: { taskId?: string; ts: number }
 	clineMessagesSyncNeeded?: boolean
 	autoApprovalEnabled: boolean
 	alwaysAllowFollowupQuestions: boolean
@@ -103,12 +104,18 @@ describe("FollowUpSuggest", () => {
 		expect(mockOnSuggestionClick).not.toHaveBeenCalled()
 	})
 	it("does not restart the host-cancelled timer on repair of the same question", () => {
-		const view = (sync: boolean, ts: number) => (
-			<TestExtensionStateProvider value={{ ...defaultTestState, clineMessagesSyncNeeded: sync }}>
+		const view = (sync: boolean, ts: number, repaired = false) => (
+			<TestExtensionStateProvider
+				value={{
+					...defaultTestState,
+					clineMessagesSyncNeeded: sync,
+					interruptedFollowUp: sync || repaired ? { ts: 1 } : undefined,
+				}}>
 				<TooltipProvider>
 					<FollowUpSuggest
 						suggestions={mockSuggestions}
 						onSuggestionClick={mockOnSuggestionClick}
+						key={String(repaired) + ts}
 						ts={ts}
 						onCancelAutoApproval={mockOnCancelAutoApproval}
 					/>
@@ -121,10 +128,10 @@ describe("FollowUpSuggest", () => {
 		rerender(view(true, 1))
 		expect(mockOnCancelAutoApproval).toHaveBeenCalledTimes(1)
 		expect(container.querySelector(".lucide-clipboard-copy")).toBeNull()
-		rerender(view(false, 1))
+		rerender(view(false, 1, true))
 		expect(screen.queryByText(/Selecting in/)).toBeNull()
 		expect(screen.getAllByRole("button")[0]).toBeEnabled()
-		rerender(view(false, 2))
+		rerender(view(false, 2, true))
 		expect(screen.getByText(/Selecting in 3s/)).toBeInTheDocument()
 	})
 	it("should display countdown timer when auto-approval is enabled", () => {

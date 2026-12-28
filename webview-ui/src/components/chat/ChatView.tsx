@@ -1016,7 +1016,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								taskId: currentTaskId,
 								messageTs: lastMessage.ts,
 							})
-							clearApprovalButtons()
+							// Keep Kill available if the host rejects a late reply.
 							return
 						}
 						vscode.postMessage({
@@ -1078,7 +1078,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		},
 		[
 			canKillDuringSync,
-			clearApprovalButtons,
 			currentTaskId,
 			lastMessage,
 			clineMessagesSyncNeeded,
@@ -1601,9 +1600,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	// Cancel backend auto-approval timeout when FollowUpSuggest's countdown effect cleans up.
 	// This is called when auto-approve is toggled off, a suggestion is clicked, or the component unmounts.
-	const handleFollowUpUnmount = useCallback(() => {
-		vscode.postMessage({ type: "cancelAutoApproval" })
-	}, [])
+	const handleFollowUpUnmount = useCallback(
+		(messageTs: number) => {
+			if (currentTaskId) vscode.postMessage({ type: "cancelAutoApproval", taskId: currentTaskId, messageTs })
+		},
+		[currentTaskId],
+	)
 
 	const handleScrollToBottomAndResetCheckpointCursor = useCallback(() => {
 		checkpointJumpCursorRef.current = null

@@ -624,7 +624,7 @@ export const webviewMessageHandler = async (
 
 	switch (message.type) {
 		case "requestClineMessagesSync":
-			await provider.postClineMessagesSync()
+			await provider.postClineMessagesSync(message.needsInitialState)
 			break
 		case "themeFixtureProbeResponse":
 			if (process.env.ROO_CODE_THEME_FIXTURE_PROBE === "1" && message.requestId && message.themeFixture) {
@@ -2314,10 +2314,23 @@ export const webviewMessageHandler = async (
 		case "cancelTask":
 			await provider.cancelTask()
 			break
-		case "cancelAutoApproval":
-			// Cancel any pending auto-approval timeout for the current task
-			provider.getCurrentTask()?.cancelAutoApprovalTimeout()
+		case "cancelAutoApproval": {
+			const task = provider.getCurrentTask()
+			if (!task) break
+			if (message.messageTs !== undefined) {
+				const prompt = task.clineMessages.at(-1)
+				if (
+					!message.taskId ||
+					task.taskId !== message.taskId ||
+					prompt?.ts !== message.messageTs ||
+					prompt.ask !== "followup" ||
+					prompt.isAnswered
+				)
+					break
+			}
+			task.cancelAutoApprovalTimeout()
 			break
+		}
 		case "openCustomModesSettings": {
 			const customModesFilePath = await provider.customModesManager.getCustomModesFilePath()
 

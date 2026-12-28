@@ -3866,9 +3866,53 @@ describe("ClineProvider", () => {
 		expect(mockPostMessage.mock.calls[1][0]).toMatchObject({ type: "state", state: { soundEnabled: true } })
 	})
 
-	test.each([true, false])(
+	test("repairs a missing launch state through full state delivery", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		provider.beginWebviewTranscriptSession(true)
+		await provider.hydrateWebviewTranscript()
+		const post = vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+		await provider.postClineMessagesSync(true)
+		expect(post).toHaveBeenCalledOnce()
+	})
+	test.each(["primaryButtonClick", "sendMessage", "secondaryButtonClick"] as const)(
+		"rejects %s without a targeted stop during launch",
+		async (invoke) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			provider.beginWebviewTranscriptSession(true)
+			mockPostMessage.mockClear()
+			await expect(provider.postMessageToWebview({ type: "invoke", invoke })).rejects.toThrow("Retry")
+			expect(mockPostMessage).not.toHaveBeenCalled()
+		},
+	)
+
+	test("expires a missing renderer reply and disposes the listener", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.hydrateWebviewTranscript(provider.beginWebviewTranscriptSession(true))
+		vi.useFakeTimers()
+		try {
+			const dispose = vi.fn()
+			let reply!: (message: object) => void
+			mockWebviewView.webview.onDidReceiveMessage.mockImplementationOnce((receive: typeof reply) => {
+				reply = receive
+				return { dispose }
+			})
+			mockPostMessage.mockClear().mockResolvedValue(true)
+			const pending = provider.postMessageToWebview({ type: "invoke", invoke: "sendMessage" })
+			const { requestId, invokeExpiresAt } = mockPostMessage.mock.calls[0][0]
+			const failure = expect(pending).rejects.toThrow("did not acknowledge")
+			vi.setSystemTime(invokeExpiresAt + 1)
+			reply({ type: "chatInvokeResult", requestId, transcriptSyncNeeded: false })
+			await vi.advanceTimersByTimeAsync(5000)
+			await failure
+			expect(dispose).toHaveBeenCalledOnce()
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+	test.each(["match", "stale", "exited"])(
 		"ties the API stop to the visible command during recovery (matches=%s)",
-		async (matches) => {
+		async (target) => {
+			const matches = target === "match"
 			await provider.resolveWebviewView(mockWebviewView)
 			const task = new Task(defaultTaskOptions)
 			vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
@@ -3888,13 +3932,14 @@ describe("ClineProvider", () => {
 			mockWebviewView.webview.onDidReceiveMessage.mockImplementationOnce((receive: (reply: object) => void) => {
 				mockPostMessage.mockImplementationOnce(
 					async ({ requestId, terminalStopOnly, invokeExpiresAt }: ExtensionMessage) => {
+						if (target === "exited") task.terminalProcesses.clear()
 						expect(terminalStopOnly).toBe(true)
 						expect(invokeExpiresAt).toBeGreaterThan(Date.now())
 						receive({
 							type: "chatInvokeResult",
 							requestId,
 							taskId: "active",
-							messageTs: matches ? 7 : 6,
+							messageTs: target === "stale" ? 6 : 7,
 							terminalOperation: "abort",
 						})
 						return true

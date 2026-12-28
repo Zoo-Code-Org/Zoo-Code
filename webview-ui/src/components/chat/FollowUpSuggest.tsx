@@ -15,7 +15,7 @@ interface FollowUpSuggestProps {
 	suggestions?: SuggestionItem[]
 	onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent) => void
 	ts: number
-	onCancelAutoApproval?: () => void
+	onCancelAutoApproval?: (messageTs: number) => void
 	isAnswered?: boolean
 	isFollowUpAutoApprovalPaused?: boolean
 }
@@ -28,9 +28,15 @@ export const FollowUpSuggest = ({
 	isAnswered = false,
 	isFollowUpAutoApprovalPaused = false,
 }: FollowUpSuggestProps) => {
-	const { clineMessagesSyncNeeded, autoApprovalEnabled, alwaysAllowFollowupQuestions, followupAutoApproveTimeoutMs } =
-		useExtensionState()
-	const [cancelledAt, setCancelledAt] = useState<number>()
+	const {
+		interruptedFollowUp,
+		currentTaskId,
+		clineMessagesSyncNeeded,
+		autoApprovalEnabled,
+		alwaysAllowFollowupQuestions,
+		followupAutoApproveTimeoutMs,
+	} = useExtensionState()
+	const interrupted = interruptedFollowUp?.ts === ts && interruptedFollowUp.taskId === currentTaskId
 	const [countdown, setCountdown] = useState<number | null>(null)
 	const [suggestionSelected, setSuggestionSelected] = useState(false)
 	const { t } = useAppTranslation()
@@ -48,9 +54,9 @@ export const FollowUpSuggest = ({
 		// Only start countdown if auto-approval is enabled for follow-up questions and no suggestion has been selected
 		// Also stop countdown if the question has been answered or auto-approval is paused (user is typing)
 		// The host cancels its own timer once repair begins. Only a new question can re-arm it.
-		if (clineMessagesSyncNeeded) setCancelledAt(ts)
+
 		if (
-			cancelledAt !== ts &&
+			!interrupted &&
 			autoApprovalEnabled &&
 			alwaysAllowFollowupQuestions &&
 			visibleSuggestions.length > 0 &&
@@ -84,14 +90,14 @@ export const FollowUpSuggest = ({
 				clearInterval(intervalId)
 				// Notify parent component that this component is unmounting
 				// so it can clear any related timeouts
-				onCancelAutoApproval?.()
+				onCancelAutoApproval?.(ts)
 			}
 		} else {
 			setCountdown(null)
 		}
 	}, [
 		ts,
-		cancelledAt,
+		interrupted,
 		autoApprovalEnabled,
 		alwaysAllowFollowupQuestions,
 		visibleSuggestions,
@@ -104,19 +110,20 @@ export const FollowUpSuggest = ({
 	])
 	const handleSuggestionClick = useCallback(
 		(suggestion: SuggestionItem, event: React.MouseEvent) => {
+			if (clineMessagesSyncNeeded) return
 			// Mark a suggestion as selected if it's not a shift-click (which just copies to input)
 			if (!event.shiftKey) {
 				setSuggestionSelected(true)
 				// Also notify parent component to cancel auto-approval timeout
 				// This prevents race conditions between visual countdown and actual timeout
-				onCancelAutoApproval?.()
+				onCancelAutoApproval?.(ts)
 			}
 
 			// Pass the suggestion object to the parent component
 			// The parent component will handle mode switching if needed
 			onSuggestionClick?.(suggestion, event)
 		},
-		[onSuggestionClick, onCancelAutoApproval],
+		[onSuggestionClick, onCancelAutoApproval, ts, clineMessagesSyncNeeded],
 	)
 
 	// Don't render if there are no visible suggestions or no click handler.
@@ -167,7 +174,7 @@ export const FollowUpSuggest = ({
 										e.stopPropagation()
 										// Cancel the auto-approve timer when edit button is clicked
 										setSuggestionSelected(true)
-										onCancelAutoApproval?.()
+										onCancelAutoApproval?.(ts)
 										// Simulate shift-click by directly calling the handler with shiftKey=true.
 										onSuggestionClick?.(suggestion, { ...e, shiftKey: true })
 									}}>
