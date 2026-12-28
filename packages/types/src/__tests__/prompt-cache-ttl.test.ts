@@ -9,6 +9,7 @@ import {
 	vercelAiGatewayDefaultModelId,
 	VERCEL_AI_GATEWAY_PROMPT_CACHING_MODELS,
 } from "../providers/vercel-ai-gateway.js"
+import { zooGatewayDefaultModelId } from "../providers/zoo-gateway.js"
 import {
 	DEFAULT_PROMPT_CACHE_TTL,
 	modelInfoSchema,
@@ -98,5 +99,6 @@ describe("prompt cache TTL capability catalog", () => {
 		// capability data, which ADR-0006 maps to "5m only" (invariant I2).
 		expect(openRouterDefaultModelInfo.promptCacheTtlSupport).toBeUndefined()
 		expect(VERCEL_AI_GATEWAY_PROMPT_CACHING_MODELS.has(vercelAiGatewayDefaultModelId)).toBe(true)
+		expect(VERCEL_AI_GATEWAY_PROMPT_CACHING_MODELS.has(zooGatewayDefaultModelId)).toBe(true)
 	})
 })

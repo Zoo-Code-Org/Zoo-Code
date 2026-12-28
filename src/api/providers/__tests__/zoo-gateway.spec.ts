@@ -34,7 +34,7 @@ import { zooGatewayDefaultModelId, ZOO_GATEWAY_DEFAULT_TEMPERATURE } from "@roo-
 import { ZooGatewayHandler, classifyGatewayApiError, toGatewayStreamError } from "../zoo-gateway"
 import { ApiHandlerOptions } from "../../../shared/api"
 import { Package } from "../../../shared/package"
-import { clearZooCodeToken } from "../../../services/zoo-code-auth"
+import { clearZooCodeToken, getZooCodeBaseUrl } from "../../../services/zoo-code-auth"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import { clearAllMocks } from "../../../test-utils/reset"
 
@@ -96,6 +96,7 @@ vitest.mock("../../../services/zoo-code-auth", () => ({
 	clearZooCodeToken: vitest.fn(async () => {
 		mockSessionCleared.value = true
 		mockGetCachedZooCodeToken.mockReturnValue(undefined)
+		return true
 	}),
 }))
 
@@ -106,8 +107,9 @@ vitest.mock("../../transform/caching/vercel-ai-gateway", () => ({
 const mockCreate = vitest.fn()
 
 function mockOpenAIClient() {
-	vitest.mocked(OpenAI).mockImplementation(function () {
+	vitest.mocked(OpenAI).mockImplementation(function (options) {
 		return {
+			baseURL: options?.baseURL,
 			chat: {
 				completions: {
 					create: mockCreate,
@@ -142,6 +144,7 @@ describe("ZooGatewayHandler", () => {
 			})
 		vitest.mocked(getModelsFromCache).mockReset().mockReturnValue(undefined)
 		mockSessionCleared.value = false
+		vitest.mocked(getZooCodeBaseUrl).mockReturnValue("https://www.zoocode.dev")
 		mockGetCachedZooCodeToken.mockReturnValue(undefined)
 		mockCreate.mockClear()
 		showErrorMessage.mockReset()
@@ -190,15 +193,14 @@ describe("ZooGatewayHandler", () => {
 			)
 		})
 
-		it("initializes OpenAI with Zoo enrichment headers and session token", () => {
-			const handler = new ZooGatewayHandler({
-				...mockOptions,
-				zooGatewayBaseUrl: "https://staging.zoocode.dev/api/gateway/v1",
-			})
+		it("initializes OpenAI with Zoo enrichment headers for the configured staging backend", () => {
+			vitest.mocked(getZooCodeBaseUrl).mockReturnValue("https://staging.zoocode.dev")
+			const handler = new ZooGatewayHandler(mockOptions)
 
 			expect(handler).toBeInstanceOf(ZooGatewayHandler)
 			expect(OpenAI).toHaveBeenCalledWith({
 				baseURL: "https://staging.zoocode.dev/api/gateway/v1",
+				fetchOptions: { redirect: "manual" },
 				apiKey: mockOptions.zooSessionToken,
 				defaultHeaders: expect.objectContaining({
 					"HTTP-Referer": "https://github.com/Zoo-Code-Org/Zoo-Code",
@@ -219,6 +221,18 @@ describe("ZooGatewayHandler", () => {
 				}),
 			)
 		})
+	})
+
+	it("ignores a legacy profile URL when constructing the authenticated client", () => {
+		mockGetCachedZooCodeToken.mockReturnValue("zoo_ext_cached_token")
+		const legacyProfile = { ...mockOptions, zooGatewayBaseUrl: "https://other.example/api/gateway/v1" }
+		new ZooGatewayHandler(legacyProfile)
+		expect(OpenAI).toHaveBeenCalledWith(
+			expect.objectContaining({
+				baseURL: "https://www.zoocode.dev/api/gateway/v1",
+				apiKey: "zoo_ext_cached_token",
+			}),
+		)
 	})
 
 	describe("fetchModel", () => {
@@ -894,12 +908,43 @@ describe("ZooGatewayHandler", () => {
 			showErrorMessage.mockResolvedValueOnce("common:zooAuth.buttons.sign_in")
 
 			await expect(drainCreateMessage(handler)).rejects.toThrow()
-			expect(clearZooCodeToken).toHaveBeenCalledTimes(1)
+			expect(clearZooCodeToken).toHaveBeenCalledExactlyOnceWith(
+				mockOptions.zooSessionToken,
+				mockOptions.zooSessionToken,
+			)
 			expect(showErrorMessage).toHaveBeenCalledWith(
 				"common:zooAuth.errors.session_expired",
 				"common:zooAuth.buttons.sign_in",
 			)
 			expect(openExternal).toHaveBeenCalledTimes(1)
+		})
+
+		it("preserves the Zoo session when a custom authorization header gets a 401", async () => {
+			const handler = new ZooGatewayHandler({
+				...mockOptions,
+				openAiHeaders: { authorization: "Bearer custom-token" },
+			})
+			mockCreate.mockRejectedValueOnce(makeApiError(401))
+
+			await expect(drainCreateMessage(handler)).rejects.toThrow()
+			expect(clearZooCodeToken).not.toHaveBeenCalled()
+			expect(showErrorMessage).not.toHaveBeenCalled()
+		})
+
+		it("uses the replacement session for a non-streaming request and clears only that credential", async () => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			mockGetCachedZooCodeToken.mockReturnValue("replacement-session")
+			mockCreate.mockRejectedValueOnce(makeApiError(401))
+
+			await expect(handler.completePrompt("Test")).rejects.toThrow()
+			expect(mockCreate).toHaveBeenCalledWith(
+				expect.objectContaining({ stream: false }),
+				expect.objectContaining({ headers: { Authorization: "Bearer replacement-session" } }),
+			)
+			expect(clearZooCodeToken).toHaveBeenCalledExactlyOnceWith(
+				"replacement-session",
+				mockOptions.zooSessionToken,
+			)
 		})
 
 		it("does not open a URL on 401 when the user dismisses the prompt", async () => {
@@ -910,7 +955,10 @@ describe("ZooGatewayHandler", () => {
 			showErrorMessage.mockResolvedValueOnce(undefined)
 
 			await expect(drainCreateMessage(handler)).rejects.toThrow()
-			expect(clearZooCodeToken).toHaveBeenCalledTimes(1)
+			expect(clearZooCodeToken).toHaveBeenCalledExactlyOnceWith(
+				mockOptions.zooSessionToken,
+				mockOptions.zooSessionToken,
+			)
 			expect(openExternal).not.toHaveBeenCalled()
 		})
 
@@ -1227,7 +1275,7 @@ describe("ZooGatewayHandler", () => {
 			expect(handler.getModel().info.inputPrice).toBe(0)
 		})
 
-		it("force-refreshes before negative-caching when shared catalog is stale", async () => {
+		it("does not repeat a live catalog lookup when the model is absent", async () => {
 			const { getModels, refreshModels } = await import("../fetchers/modelCache")
 			vitest.mocked(getModels).mockResolvedValueOnce({
 				"anthropic/claude-sonnet-4": {
@@ -1239,16 +1287,6 @@ describe("ZooGatewayHandler", () => {
 					outputPrice: 15,
 				},
 			})
-			vitest.mocked(refreshModels).mockResolvedValueOnce({
-				"alibaba/qwen3.8-max": {
-					maxTokens: 65536,
-					contextWindow: 1_000_000,
-					supportsImages: true,
-					supportsPromptCache: true,
-					inputPrice: 0.222,
-					outputPrice: 0.667,
-				},
-			})
 
 			const handler = new ZooGatewayHandler({
 				...mockOptions,
@@ -1258,9 +1296,8 @@ describe("ZooGatewayHandler", () => {
 			await handler.ensureModelFetched()
 
 			expect(getModels).toHaveBeenCalled()
-			expect(refreshModels).toHaveBeenCalled()
-			expect(handler.getModel().info.inputPrice).toBe(0.222)
-			expect(handler.getModel().info.outputPrice).toBe(0.667)
+			expect(refreshModels).not.toHaveBeenCalled()
+			expect(handler.getModel().info.inputPrice).toBe(0)
 
 			vitest.mocked(getModels).mockClear()
 			vitest.mocked(refreshModels).mockClear()

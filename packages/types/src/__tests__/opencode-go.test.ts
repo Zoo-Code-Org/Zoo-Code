@@ -15,6 +15,7 @@ import { reasoningEffortsExtended } from "../model.js"
 
 describe("opencode-go registry", () => {
 	const anthropicFormatModels = [
+		"qwen4-max",
 		"qwen3.8-max",
 		"qwen3.8-flash",
 		"qwen3.7-max",
@@ -39,6 +40,7 @@ describe("opencode-go registry", () => {
 		"deepseek-v4-pro",
 		"deepseek-v4-flash",
 		"deepseek-v4.1-flash",
+		"deepseek-v4.1-flash-fast",
 		"omen-alpha",
 		"grok-4.5",
 	]
@@ -113,6 +115,26 @@ describe("opencode-go registry", () => {
 				cacheWritesPrice: 2.5,
 			})
 			expect(info?.preserveReasoning).toBeUndefined()
+		})
+
+		it("exposes Qwen4 Max capabilities and Go pricing", () => {
+			const info = getOpencodeGoModelInfo("qwen4-max")
+			expect(info).toMatchObject({
+				maxTokens: 262_144,
+				contextWindow: 1_000_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				inputPrice: 1.5,
+				outputPrice: 4.5,
+				cacheReadsPrice: 0.075,
+				cacheWritesPrice: 1.875,
+			})
+			expect(info?.supportsReasoningBinary).toBeUndefined()
+			expect(info?.supportsReasoningBudget).toBeUndefined()
+			expect(info?.preserveReasoning).toBeUndefined()
+			// The gateway routes Qwen4 Max through the Anthropic Messages wire format.
+			expect(isOpencodeGoAnthropicFormatModel("qwen4-max")).toBe(true)
 		})
 
 		it("glm-5.3 exposes its native context, pricing, and always-on reasoning levels", () => {
@@ -317,9 +339,27 @@ describe("opencode-go registry", () => {
 					supportsPromptCache: true,
 					supportsMaxTokens: true,
 					supportsReasoningEffort: ["disable", "low", "medium", "high", "xhigh", "max"],
+					preserveReasoning: true,
+					reasoningEffort: "high",
 					inputPrice: 0.3,
 					outputPrice: 1.2,
 					cacheReadsPrice: 0.006,
+				},
+			},
+			{
+				id: "deepseek-v4.1-flash-fast",
+				expected: {
+					maxTokens: 384_000,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsMaxTokens: true,
+					supportsReasoningEffort: ["disable", "low", "medium", "high", "xhigh", "max"],
+					preserveReasoning: true,
+					reasoningEffort: "high",
+					inputPrice: 0.6,
+					outputPrice: 2.4,
+					cacheReadsPrice: 0.012,
 				},
 			},
 			{

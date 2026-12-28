@@ -3071,7 +3071,7 @@ describe("Task persistence", () => {
 				)
 				if (change === "cancel") task.requestAbort(false)
 				else if (change === "dispose") task.requestDispose()
-				else if (change === "abandon") task.requestAbandon()
+				else if (change === "abandon") task.requestAbort(true)
 				else task.cancellationGeneration++
 
 				const newerHistory: typeof task.apiConversationHistory = [{ role: "user", content: "new continuation" }]

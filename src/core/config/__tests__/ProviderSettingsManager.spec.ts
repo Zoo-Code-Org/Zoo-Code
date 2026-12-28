@@ -12,6 +12,7 @@ import {
 import { clearAllMocks } from "../../../test-utils/reset"
 import { makeExtensionContext } from "../../../test-utils/vscode"
 
+import { hasManagedZooCodeSession } from "../../../services/zoo-code-auth"
 import { ProviderSettingsManager, ProviderProfiles } from "../ProviderSettingsManager"
 
 // `export()` builds an API handler per profile to read model capabilities. Mock
@@ -21,6 +22,10 @@ import { ProviderSettingsManager, ProviderProfiles } from "../ProviderSettingsMa
 // Vitest's singleFork pool).
 // Every handler export() builds, so tests can check each temporary one is released. A test can
 // set `failGetModel` to make reading model info throw.
+vi.mock("../../../services/zoo-code-auth", () => ({
+	hasManagedZooCodeSession: vi.fn().mockResolvedValue(false),
+}))
+
 const builtHandlers = vi.hoisted(() =>
 	Object.assign([] as Array<{ apiProvider?: string; dispose: ReturnType<typeof vi.fn> }>, { failGetModel: false }),
 )
@@ -87,6 +92,107 @@ describe("ProviderSettingsManager", () => {
 		mockGlobalState.update.mockResolvedValue(undefined)
 
 		providerSettingsManager = new ProviderSettingsManager(mockContext)
+	})
+
+	it.each([false, true])("keeps a profile token only for legacy sessions (managed: %s)", async (managed) => {
+		vi.mocked(hasManagedZooCodeSession).mockResolvedValueOnce(managed)
+		await providerSettingsManager.saveConfig("Pass", {
+			apiProvider: providerIdentifiers.zooPass,
+			zooSessionToken: "legacy-token",
+		})
+
+		const saved = JSON.parse(String(mockSecrets.store.mock.calls[0][1]))
+		expect(saved.apiConfigs.Pass.zooSessionToken).toBe(managed ? undefined : "legacy-token")
+	})
+
+	it("creates the default Gateway profile when the name is available", async () => {
+		const id = await providerSettingsManager.saveConfig(
+			"Zoo Gateway",
+			{ apiProvider: providerIdentifiers.zooGateway },
+			{ ifAbsent: true },
+		)
+		expect(id).toBeTruthy()
+		expect(mockSecrets.store).toHaveBeenCalledTimes(1)
+		expect(JSON.parse(String(mockSecrets.store.mock.calls[0][1]))).toMatchObject({
+			apiConfigs: { "Zoo Gateway": { id, apiProvider: providerIdentifiers.zooGateway } },
+		})
+	})
+
+	it("clears Zoo tokens from all matching entries when imported profiles share an ID", async () => {
+		mockSecrets.get.mockResolvedValue(
+			JSON.stringify({
+				currentApiConfigName: "Pass",
+				apiConfigs: {
+					Pass: { id: "duplicate", apiProvider: providerIdentifiers.zooPass, zooSessionToken: "pass" },
+					Gateway: {
+						id: "duplicate",
+						apiProvider: providerIdentifiers.zooGateway,
+						zooSessionToken: "gateway",
+					},
+				},
+			}),
+		)
+		await providerSettingsManager.clearZooProfileToken("duplicate")
+		expect(mockSecrets.store).toHaveBeenCalledTimes(1)
+		const saved = JSON.parse(String(mockSecrets.store.mock.calls[0][1]))
+		expect(saved.apiConfigs.Pass).not.toHaveProperty("zooSessionToken")
+		expect(saved.apiConfigs.Gateway).not.toHaveProperty("zooSessionToken")
+	})
+
+	it("preserves a Pass profile that claims the Gateway seed name before the write", async () => {
+		mockSecrets.get.mockResolvedValue(
+			JSON.stringify({
+				currentApiConfigName: "Zoo Gateway",
+				apiConfigs: { "Zoo Gateway": { id: "pass-id", apiProvider: providerIdentifiers.zooPass } },
+			}),
+		)
+
+		await expect(
+			providerSettingsManager.saveConfig(
+				"Zoo Gateway",
+				{ apiProvider: providerIdentifiers.zooGateway },
+				{
+					ifAbsent: true,
+				},
+			),
+		).resolves.toBe("pass-id")
+		expect(mockSecrets.store).not.toHaveBeenCalled()
+	})
+
+	it("clears the Zoo token from the latest saved profile without changing selection or model", async () => {
+		const currentProfile = {
+			id: "pass-id",
+			apiProvider: providerIdentifiers.zooPass,
+			zooPassModelId: "new-model",
+			zooSessionToken: "old-token",
+		}
+		mockSecrets.get.mockResolvedValue(
+			JSON.stringify({
+				currentApiConfigName: "Anthropic",
+				apiConfigs: {
+					"Renamed Pass": currentProfile,
+					Anthropic: { id: "other-id", apiProvider: providerIdentifiers.anthropic },
+				},
+			}),
+		)
+
+		await providerSettingsManager.clearZooProfileToken("missing-id")
+		await providerSettingsManager.clearZooProfileToken("other-id")
+		await providerSettingsManager.clearZooProfileToken(currentProfile.id)
+
+		expect(mockSecrets.store).toHaveBeenCalledTimes(1)
+		const saved = JSON.parse(String(mockSecrets.store.mock.calls[0][1]))
+		expect(saved).toMatchObject({
+			currentApiConfigName: "Anthropic",
+			apiConfigs: {
+				"Renamed Pass": {
+					id: currentProfile.id,
+					apiProvider: currentProfile.apiProvider,
+					zooPassModelId: "new-model",
+				},
+			},
+		})
+		expect(saved.apiConfigs["Renamed Pass"]).not.toHaveProperty("zooSessionToken")
 	})
 
 	describe("initialize", () => {

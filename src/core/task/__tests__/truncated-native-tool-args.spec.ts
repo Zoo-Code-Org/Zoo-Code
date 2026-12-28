@@ -11,7 +11,7 @@
  *
  * presentAssistantMessage.ts (~line 443) is supposed to short-circuit exactly
  * this case with a structured tool_result instead of executing the tool - but
- * its guard is `isKnownTool && !block.nativeArgs && !customTool`. With
+ * its guard is `isKnownTool && !block.nativeArgs`. With
  * nativeArgs still populated, the guard never fired and the truncated content
  * would be passed straight to write_to_file's execution path.
  *
@@ -47,13 +47,12 @@ describe("Truncated native tool-call args on finalize failure (issue #1221)", ()
 
 	/**
 	 * Simulates the short-circuit guard from presentAssistantMessage.ts (~line
-	 * 443): `isKnownTool && !block.nativeArgs && !customTool`. Returns true when
+	 * 443): `isKnownTool && !block.nativeArgs`. Returns true when
 	 * the tool call would be blocked (a structured tool_result emitted, no
 	 * execution), false when it would proceed to execution.
 	 */
-	function wouldBeBlocked(block: ToolUse, customTool: unknown = undefined): boolean {
-		const isKnownTool = isValidToolName(String(block.name))
-		return Boolean(isKnownTool && !block.nativeArgs && !customTool)
+	function wouldBeBlocked(block: ToolUse): boolean {
+		return isValidToolName(String(block.name)) && !block.nativeArgs
 	}
 
 	it("clears nativeArgs so a truncated write_to_file call is blocked instead of executed", () => {

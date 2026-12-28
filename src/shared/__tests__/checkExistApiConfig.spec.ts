@@ -161,6 +161,28 @@ describe("checkExistKey", () => {
 		expect(checkExistKey(config, true)).toBe(true)
 	})
 
+	it("uses Zoo Code session authentication for Zoo Pass", () => {
+		expect(
+			checkExistKey({ apiProvider: providerIdentifiers.zooPass, zooPassModelId: "anthropic/claude-sonnet-4" }),
+		).toBe(false)
+		expect(
+			checkExistKey(
+				{
+					apiProvider: providerIdentifiers.zooPass,
+					zooPassModelId: "anthropic/claude-sonnet-4",
+					zooSessionToken: "zoo_ext_test_token",
+				},
+				false,
+			),
+		).toBe(true)
+		expect(
+			checkExistKey(
+				{ apiProvider: providerIdentifiers.zooPass, zooPassModelId: "anthropic/claude-sonnet-4" },
+				true,
+			),
+		).toBe(true)
+	})
+
 	it("should ignore zooCodeIsAuthenticated for non-zoo-gateway providers", () => {
 		const config: ProviderSettings = {
 			apiProvider: providerIdentifiers.openrouter,

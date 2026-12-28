@@ -15,12 +15,14 @@ function encodePowerShellCommand(script: string): string {
 }
 
 async function runPowerShell(script: string): Promise<ProcessResult> {
-	return runProcess("powershell", [
-		"-NoProfile",
-		"-NonInteractive",
-		"-EncodedCommand",
-		encodePowerShellCommand(script),
-	])
+	// Require a drive-qualified SystemRoot so executable lookup never depends on the workspace.
+	const systemRoot = process.env.SystemRoot
+	if (!systemRoot || !/^[a-z]:[\\/]/i.test(systemRoot)) {
+		throw new Error("Windows ZIP extraction requires an absolute SystemRoot")
+	}
+
+	const executable = path.win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	return runProcess(executable, ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShellCommand(script)])
 }
 
 export function runProcess(executable: string, args: string[], timeoutMs = 30_000): Promise<ProcessResult> {

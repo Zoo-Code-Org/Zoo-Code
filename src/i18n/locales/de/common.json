@@ -42,8 +42,6 @@
 		"delete_api_config": "Fehler beim Löschen der API-Konfiguration",
 		"list_api_config": "Fehler beim Abrufen der API-Konfigurationsliste",
 		"update_server_timeout": "Fehler beim Aktualisieren des Server-Timeouts",
-		"hmr_not_running": "Der lokale Entwicklungsserver läuft nicht, HMR wird nicht funktionieren. Bitte führen Sie 'npm run dev' vor dem Start der Erweiterung aus, um HMR zu aktivieren.",
-		"hmr_probe_timeout": "Der lokale Entwicklungsserver hat nicht innerhalb von 5 Sekunden geantwortet. Die erstellte Erweiterungsoberfläche wird ohne HMR verwendet.",
 		"retrieve_current_mode": "Fehler beim Abrufen des aktuellen Modus aus dem Zustand.",
 		"custom_storage_path_unusable": "Benutzerdefinierter Speicherpfad \"{{path}}\" ist nicht verwendbar, Standardpfad wird verwendet",
 		"cannot_access_path": "Zugriff auf Pfad {{path}} nicht möglich: {{error}}",
@@ -118,7 +116,8 @@
 		"manual_url_missing_params": "Ungültige Callback-URL: erforderliche Parameter (code und state) fehlen",
 		"manual_url_auth_failed": "Manuelle URL-Authentifizierung fehlgeschlagen",
 		"manual_url_auth_error": "Authentifizierung fehlgeschlagen",
-		"rooHistoryImport": "Fehler beim Importieren des Roo Code-Verlaufs: {{error}}"
+		"rooHistoryImport": "Fehler beim Importieren des Roo Code-Verlaufs: {{error}}",
+		"invalid_requesty_url": "Ungültige Einstellung für die Requesty-Basis-URL"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Das Wiederherstellen des Checkpoints ist fehlgeschlagen und die Aufgabe wurde angehalten. Möchtest du sie neu starten?",
@@ -126,7 +125,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "Kein Terminal-Inhalt ausgewählt",
-		"auto_import_failed": "Fehler beim automatischen Import der ZooCode-Einstellungen: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "Es wurde kein Roo Code-Aufgabenverlauf zum Importieren von {{domain}} gefunden.",
 			"alreadyImported_one": "Der {{count}} Roo Code-Aufgabenverlauf wurde bereits in Zoo Code importiert.",
@@ -138,7 +136,6 @@
 		"custom_storage_path_set": "Benutzerdefinierter Speicherpfad festgelegt: {{path}}",
 		"default_storage_path": "Auf Standardspeicherpfad zurückgesetzt",
 		"settings_imported": "Einstellungen erfolgreich importiert.",
-		"auto_import_success": "ZooCode-Einstellungen automatisch importiert aus {{filename}}",
 		"image_copied_to_clipboard": "Bild-Daten-URI in die Zwischenablage kopiert",
 		"image_saved": "Bild gespeichert unter {{path}}",
 		"mode_exported": "Modus '{{mode}}' erfolgreich exportiert",
@@ -215,7 +212,10 @@
 			"session_expired": "Zoo Code-Sitzung abgelaufen. Bitte melde dich erneut an, um Zoo Gateway weiter zu nutzen.",
 			"out_of_credits": "Zoo Gateway: Unzureichendes Guthaben. Füge Guthaben hinzu, um fortzufahren.",
 			"account_unavailable": "Zoo Gateway: Dein Konto ist derzeit nicht verfügbar. Bitte kontaktiere den Support.",
-			"budget_exceeded": "Zoo Gateway: Nutzungsbudget erreicht. Warte auf das Zurücksetzen oder lade auf."
+			"budget_exceeded": "Zoo Gateway: Nutzungsbudget erreicht. Warte auf das Zurücksetzen oder lade auf.",
+			"zoo_pass_required": "Zoo Pass ist für dieses Konto nicht aktiv. Abonniere ihn in deinem Zoo Code-Dashboard, um ihn zu nutzen.",
+			"zoo_pass_payment_failed": "Zoo Pass: Deine letzte Zahlung ist fehlgeschlagen. Aktualisiere deine Karte, um ihn weiter zu nutzen.",
+			"zoo_pass_paused": "Zoo Pass ist pausiert, solange du in einem Team bist. Die Modelle deines Teams sind über Zoo Gateway verfügbar."
 		},
 		"info": {
 			"connected": "Zoo Code: Erfolgreich verbunden! Du kannst Zoo Code jetzt als KI-Anbieter verwenden.",
@@ -224,7 +224,8 @@
 		"buttons": {
 			"sign_in": "Anmelden",
 			"add_credits": "Guthaben hinzufügen",
-			"contact_support": "Support kontaktieren"
+			"contact_support": "Support kontaktieren",
+			"open_zoo_pass": "Zoo Pass öffnen"
 		}
 	},
 	"codeActions": {

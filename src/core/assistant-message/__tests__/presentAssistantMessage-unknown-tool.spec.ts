@@ -71,7 +71,7 @@ describe("presentAssistantMessage - Unknown Tool Handling", () => {
 						// read here changes validation behavior and fails tests.
 						customModes: [{ slug: "poison", name: "Poison", roleDefinition: "", groups: [] }],
 						disabledTools: ["new_task"],
-						experiments: { customTools: true },
+						experiments: { imageGeneration: true },
 					}),
 				}),
 			},

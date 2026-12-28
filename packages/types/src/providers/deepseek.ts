@@ -19,6 +19,7 @@ export const deepSeekDefaultModelId: DeepSeekModelId = "deepseek-flash"
 
 export const deepSeekModels = {
 	"deepseek-flash": {
+		displayName: "DeepSeek V4.1 Flash 1214",
 		maxTokens: 384_000,
 		contextWindow: 1_000_000,
 		supportsImages: true,
@@ -31,7 +32,7 @@ export const deepSeekModels = {
 		outputPrice: 1.2,
 		cacheWritesPrice: 0.3,
 		cacheReadsPrice: 0.006,
-		description: `DeepSeek-V4.1-Flash is DeepSeek's fast multimodal model with image understanding. It supports thinking and non-thinking modes, JSON output, tool calls, chat prefix completion (beta), and FIM completion (beta) in non-thinking mode.`,
+		description: `DeepSeek-V4.1-Flash-1214 is DeepSeek's fast multimodal model with image understanding and stronger agentic capabilities, including parallel tool calls and long-horizon tasks. It supports thinking and non-thinking modes, JSON output, tool calls, chat prefix completion (beta), and FIM completion (beta) in non-thinking mode.`,
 	},
 	"deepseek-v4-flash": {
 		maxTokens: 384_000,
@@ -46,7 +47,7 @@ export const deepSeekModels = {
 		outputPrice: 1.2,
 		cacheWritesPrice: 0.3,
 		cacheReadsPrice: 0.006,
-		description: `Legacy model name routed to the latest DeepSeek Flash model, which supports image input. Use deepseek-flash for new configurations.`,
+		description: `Legacy model name retired in the DeepSeek-V4.1-Flash-1214 release. Requests are served by DeepSeek-V4.1-Flash-1214 and billed at the Flash price. Use deepseek-flash for new configurations.`,
 	},
 	"deepseek-v4-pro": {
 		displayName: "DeepSeek V4 Pro 0813",
@@ -78,7 +79,7 @@ export const deepSeekModels = {
 		outputPrice: 1.2,
 		cacheWritesPrice: 0.3,
 		cacheReadsPrice: 0.006,
-		description: `Legacy model name routed to the latest DeepSeek Flash model, which supports image input. Use deepseek-flash for new configurations.`,
+		description: `Legacy model name retired in the DeepSeek-V4.1-Flash-1214 release. Requests are served by DeepSeek-V4.1-Flash-1214 and billed at the Flash price. Use deepseek-flash for new configurations.`,
 	},
 } as const satisfies Record<string, ModelInfo>
 

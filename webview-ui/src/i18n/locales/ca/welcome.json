@@ -12,7 +12,7 @@
 	},
 	"telemetry": {
 		"helpImprove": "Ajuda a millorar Zoo Code",
-		"helpImproveMessage": "Zoo Code recopila dades d'errors i ús, vinculades a un identificador d'instal·lació, per ajudar-nos a corregir errors i millorar l'extensió. Aquesta telemetria no recopila el teu codi ni les teves indicacions. Pots desactivar-la a <settingsLink>configuració</settingsLink>.",
+		"helpImproveMessage": "Zoo Code recopila dades d'errors i ús, vinculades a un identificador d'instal·lació, per ajudar-nos a corregir errors i millorar l'extensió. Aquesta telemetria no recopila el teu codi ni les teves indicacions. La telemetria es manté desactivada fins que no l'acceptis. Pots canviar-ho en qualsevol moment a <settingsLink>configuració</settingsLink>.",
 		"accept": "Accepta",
 		"decline": "Rebutja"
 	},

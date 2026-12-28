@@ -34,23 +34,6 @@ const wasmPlugin = (): Plugin => ({
 	},
 })
 
-const persistPortPlugin = (): Plugin => ({
-	name: "write-port-to-file",
-	configureServer(viteDevServer) {
-		viteDevServer?.httpServer?.once("listening", () => {
-			const address = viteDevServer?.httpServer?.address()
-			const port = address && typeof address === "object" ? address.port : null
-
-			if (port) {
-				fs.writeFileSync(resolve(__dirname, "..", ".vite-port"), port.toString())
-				console.log(`[Vite Plugin] Server started on port ${port}`)
-			} else {
-				console.warn("[Vite Plugin] Could not determine server port")
-			}
-		})
-	},
-})
-
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
 	const outDir = "../src/webview-ui/build"
@@ -75,7 +58,6 @@ export default defineConfig(({ mode }) => {
 			},
 		}),
 		tailwindcss(),
-		persistPortPlugin(),
 		wasmPlugin(),
 		sourcemapPlugin(),
 	]
@@ -114,19 +96,6 @@ export default defineConfig(({ mode }) => {
 						return "assets/[name][extname]"
 					},
 				},
-			},
-		},
-		server: {
-			hmr: true,
-			host: "127.0.0.1",
-			port: 5173,
-			ws: {
-				protocol: "ws",
-			},
-			cors: {
-				origin: "*",
-				methods: "*",
-				allowedHeaders: "*",
 			},
 		},
 		define,
