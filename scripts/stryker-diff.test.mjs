@@ -353,10 +353,10 @@ describe("buildManifest", () => {
 		try {
 			buildManifest(
 				[
-					{ status: "A", path: "packages/telemetry/src/large.ts" },
-					{ status: "A", path: "packages/telemetry/src/small.ts" },
+					{ status: "A", path: "packages/telemetry/src/a-small.ts" },
+					{ status: "A", path: "packages/telemetry/src/z-large.ts" },
 				],
-				(filePath) => (filePath.endsWith("large.ts") ? overCap : underCap),
+				(filePath) => (filePath.endsWith("z-large.ts") ? overCap : underCap),
 				() => "",
 			)
 			throw new Error("buildManifest accepted a package over the changed-line cap")
@@ -368,8 +368,8 @@ describe("buildManifest", () => {
 		}
 
 		const printed = stderrChunks.join("")
-		const largeLine = `${MAX_CHANGED_LINES + 1}\tpackages/telemetry/src/large.ts`
-		const smallLine = `120\tpackages/telemetry/src/small.ts`
+		const largeLine = `${MAX_CHANGED_LINES + 1}\tpackages/telemetry/src/z-large.ts`
+		const smallLine = `120\tpackages/telemetry/src/a-small.ts`
 		assert.ok(
 			printed.includes(
 				`telemetry bills ${total} changed executable lines in 2 file(s), over the ${MAX_CHANGED_LINES}-line limit:`,
@@ -387,11 +387,11 @@ describe("buildManifest", () => {
 			`the failure sentence lost the count: ${failure.message}`,
 		)
 		assert.ok(
-			failure.message.includes(`packages/telemetry/src/large.ts (${MAX_CHANGED_LINES + 1})`),
+			failure.message.includes(`packages/telemetry/src/z-large.ts (${MAX_CHANGED_LINES + 1})`),
 			`the failure sentence does not name the largest contributor: ${failure.message}`,
 		)
 		assert.ok(
-			failure.message.indexOf("large.ts") < failure.message.indexOf("small.ts"),
+			failure.message.indexOf("z-large.ts") < failure.message.indexOf("a-small.ts"),
 			"the failure sentence must name the contributors in the order they cost",
 		)
 		assert.match(failure.message, /split the PR or obtain a maintainer-reviewed narrow exclusion/i)
@@ -404,8 +404,8 @@ describe("buildManifest", () => {
 		assert.deepEqual(
 			failure.billedFiles.map((file) => [file.path, file.lines]),
 			[
-				["packages/telemetry/src/large.ts", MAX_CHANGED_LINES + 1],
-				["packages/telemetry/src/small.ts", 120],
+				["packages/telemetry/src/z-large.ts", MAX_CHANGED_LINES + 1],
+				["packages/telemetry/src/a-small.ts", 120],
 			],
 			"the structured list on the error must match the printed one",
 		)
