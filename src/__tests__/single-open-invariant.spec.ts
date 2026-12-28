@@ -818,7 +818,13 @@ describe("Single-open-task invariant", () => {
 
 		it.each([
 			{ when: "the session ended", picked: undefined, opened: false, kept: "architect" },
-			{ when: "the user picked another mode", picked: "debug", opened: false, kept: "debug" },
+			{ when: "the user picked another mode", picked: ["debug"], opened: false, kept: "debug" },
+			{
+				when: "the user picked another mode and came back",
+				picked: ["debug", "code"],
+				opened: false,
+				kept: "code",
+			},
 			// The user's new task started in the restored mode, so the IDE stays in it.
 			{ when: "the user opened a task", picked: undefined, opened: true, kept: "code" },
 		])("leaves the IDE in $kept mode when $when during a resume that set its own", async (testCase) => {
@@ -829,13 +835,19 @@ describe("Single-open-task invariant", () => {
 			Object.assign(provider, {
 				evictCurrentTask: vi.fn().mockResolvedValue(undefined),
 				contextProxy: { ...provider.contextProxy, getValue: vi.fn(() => mode) },
+				// Keeps the profile out of the mode switches below.
+				context: { workspaceState: { get: () => true } },
+				providerProfileMutationQueue: Promise.resolve(),
+				modeSwitches: 0,
+				emit: vi.fn(),
+				postStateToWebview: vi.fn(),
 				updateGlobalState: vi.fn(async (key: string, value: unknown) => {
 					if (key === "mode") mode = value
 				}),
 			})
 			vi.mocked(provider.getState).mockImplementationOnce(async () => {
 				expect(mode).toBe("code")
-				mode = picked ?? mode
+				for (const picks of picked ?? []) await provider.handleModeSwitch(picks, null)
 				if (opened) registry.push({ taskId: "newer", instanceId: "newer-1" } as unknown as Task)
 				else sessionOn = false
 				return { apiConfiguration: {}, experiments: {} } as Awaited<ReturnType<ClineProvider["getState"]>>

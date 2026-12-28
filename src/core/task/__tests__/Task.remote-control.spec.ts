@@ -249,13 +249,24 @@ describe("remote commands on a real task", () => {
 				(task: Task) => toRemoteHostTask(task).submitMessage("use the trash instead"),
 				"messageResponse",
 			],
+			[
+				"a reply typed in the IDE",
+				(task: Task) =>
+					task.handleWebviewAskResponse(
+						"messageResponse",
+						"use the trash instead",
+						[],
+						userSegments("use the trash instead"),
+					),
+				"messageResponse",
+			],
 		] as const)("goes before %s, in the order they were sent", async (_name, decide, response) => {
 			const task = buildTask()
 			await attachQueue(task)
 			await sendWhileBusy(task)
 			const image = "data:image/png;base64,AAAA"
-			task.messageQueueService.addMessage("see @/a.ts", [image], userSegments("see @/a.ts"), { remote: true })
 			task.messageQueueService.addMessage("typed in the IDE")
+			task.messageQueueService.addMessage("see @/a.ts", [image], userSegments("see @/a.ts"), { remote: true })
 			const asked = task.ask("command", "rm -rf data", false)
 			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
 
@@ -270,6 +281,19 @@ describe("remote commands on a real task", () => {
 			expect(joinSegments(answer.segments ?? [])).toBe(answer.text)
 			expect(answer.segments).toContainEqual({ text: "see @/a.ts", source: "user" })
 			expect(task.messageQueueService.messages).toMatchObject([{ text: "typed in the IDE" }])
+		})
+
+		it("stays queued when a retry prompt gets text, which that prompt does not read", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			const asked = task.ask("api_req_failed", "{}", false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+
+			toRemoteHostTask(task).approveAsk({ text: "retry now" })
+
+			await expect(asked).resolves.toMatchObject({ response: "yesButtonClicked", text: "" })
+			expect(task.messageQueueService.messages).toMatchObject([{ text }, { text: "retry now", remote: true }])
 		})
 
 		it("stays queued behind a reply that arrived before it", async () => {

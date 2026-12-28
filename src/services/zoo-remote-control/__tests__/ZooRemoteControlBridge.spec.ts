@@ -181,9 +181,9 @@ describe("ZooRemoteControlBridge", () => {
 						],
 			taskStatus: options?.pendingAskTs === undefined ? TaskStatus.Running : TaskStatus.Interactive,
 			hasPendingAsk: () => options?.pendingAskTs !== undefined,
-			handleWebviewAskResponse: api.sendMessage,
-			emit: vi.fn(),
-			messageQueueService: { addMessage: queueMessage, takeRemote: () => [] },
+			handleWebviewAskResponse: vi.fn(),
+			submitUserMessage: api.sendMessage,
+			messageQueueService: { addMessage: queueMessage },
 		}
 		provider.getCurrentTask.mockReturnValue(task)
 		return task
@@ -1370,7 +1370,9 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = await activateEligibleBridge()
 		await vi.advanceTimersByTimeAsync(2_000)
 
-		expect(api.sendMessage).toHaveBeenCalledWith("messageResponse", "option a", [], userSegments("option a"))
+		expect(api.sendMessage).toHaveBeenCalledWith("option a", undefined, undefined, undefined, [
+			{ text: "option a", source: "user" },
+		])
 		expect(provider.handleModeSwitch).toHaveBeenCalledWith("architect", undefined, {
 			expectedCurrentTaskId: "task-1",
 			beforeApply: expect.any(Function),

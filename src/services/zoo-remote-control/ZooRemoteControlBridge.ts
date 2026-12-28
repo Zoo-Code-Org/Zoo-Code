@@ -14,6 +14,7 @@ import {
 	projectClineMessagesForSnapshot,
 	readTaskMode,
 	remoteMessageKey,
+	remotePollsToSkip,
 	requeueRemoteEventsKeepingNewest,
 	resolveRemoteMessageAction,
 	setZooRemoteControlAvailable,
@@ -38,8 +39,6 @@ import { toRemoteHostTask } from "./remoteHostTask"
 
 const PRESENCE_INTERVAL_MS = 15_000
 const COMMAND_POLL_INTERVAL_MS = 2_000
-/** The longest the server can space polls out, so a Stop or Abort still arrives soon. */
-const COMMAND_POLL_MAX_INTERVAL_MS = 10_000
 const EVENT_FLUSH_INTERVAL_MS = 100
 const PARTIAL_EVENT_MIN_INTERVAL_MS = 75
 const EVENT_BATCH_MAX_CHARS = 1_500_000
@@ -761,7 +760,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 			const outcome = await this.applyHttpResult(result)
 			if (outcome !== "success" || !result.body) return
-			this.commandPollsToSkip = pollsToSkip(result.body.nextPollMs)
+			this.commandPollsToSkip = remotePollsToSkip(result.body.nextPollMs, COMMAND_POLL_INTERVAL_MS)
 
 			for (const commandId of result.body.invalidCommandIds ?? []) {
 				// Not awaited: a slow answer here must not hold back a Stop that came with it.
@@ -800,6 +799,34 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 	}
 
+	private async resumeTask(taskId: string, beforeReplace: () => void): Promise<void> {
+		// Another provider would end the session, with the open task already closed.
+		const options = { beforeReplace, onlyProvider: providerIdentifiers.zooGateway }
+		await this.refreshChatOnFailure(this.api.resumeTask(taskId, options))
+		if (this.provider.getCurrentTask()?.taskId !== taskId) {
+			throw new Error("The task was closed in the IDE before it resumed")
+		}
+	}
+
+	/** Same start as the chat box, so the task keeps the usual mistake and repetition limits. */
+	private async startTask(text: string, beforeReplace: () => void, epoch: number): Promise<void> {
+		// Reset before the task runs: it can ask something then, and a reset would disable the buttons of that ask.
+		const task = await this.refreshChatOnFailure(
+			this.provider.createTask(text, undefined, undefined, {
+				segments: userSegments(text),
+				beforeReplace,
+				beforeRun: (task) => this.resetChat(task),
+			}),
+		)
+		// The user no longer wants it, so it is not shared, and the dashboard learns that it never ran.
+		if (task.abort || task.abandoned) throw new Error("The task was closed in the IDE before it ran")
+		// The session may have ended while the task started; a late start must not share it again.
+		if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return
+		// The user started this task from the dashboard, so it belongs to the session.
+		this.consentTask(task.taskId)
+		void this.flushEvents()
+	}
+
 	private async executeCommand(command: ZooRemoteCommand, epoch: number): Promise<void> {
 		await executeRemoteCommand({
 			command,
@@ -823,38 +850,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					return task ? toRemoteHostTask(task) : undefined
 				},
 				cancelCurrentTask: (beforeStop) => this.api.cancelCurrentTask(beforeStop),
-				resumeTask: async (taskId, beforeReplace) => {
-					// Another provider would end the session, with the open task already closed.
-					const options = { beforeReplace, onlyProvider: providerIdentifiers.zooGateway }
-					await this.refreshChatOnFailure(this.api.resumeTask(taskId, options))
-					if (this.provider.getCurrentTask()?.taskId !== taskId) {
-						throw new Error("The task was closed in the IDE before it resumed")
-					}
-				},
-				startNewTask: async (text, beforeReplace) => {
-					// Same start as the chat box, so the task keeps the usual mistake and repetition limits.
-					const task = await this.refreshChatOnFailure(
-						this.provider.createTask(text, undefined, undefined, {
-							segments: userSegments(text),
-							beforeReplace,
-							// Once the task runs it can ask something, and a reset would disable the buttons of that ask.
-							beforeRun: (task) => this.resetChat(task),
-						}),
-					)
-					// The user no longer wants it, so it is not shared, and the dashboard learns that it never ran.
-					if (task.abort || task.abandoned) throw new Error("The task was closed in the IDE before it ran")
-					// The session may have ended while the task started; a late start must not share it again.
-					if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return
-					// The user started this task from the dashboard, so it belongs to the session.
-					this.consentTask(task.taskId)
-					void this.flushEvents()
-				},
+				resumeTask: (taskId, beforeReplace) => this.resumeTask(taskId, beforeReplace),
+				startNewTask: (text, beforeReplace) => this.startTask(text, beforeReplace, epoch),
 				endRemoteSession: () => this.setSessionActive(false),
 			},
 		})
 	}
-}
-
-function pollsToSkip(nextPollMs = COMMAND_POLL_INTERVAL_MS) {
-	return Math.max(0, Math.round(Math.min(nextPollMs, COMMAND_POLL_MAX_INTERVAL_MS) / COMMAND_POLL_INTERVAL_MS) - 1)
 }

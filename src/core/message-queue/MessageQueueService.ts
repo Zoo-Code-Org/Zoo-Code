@@ -124,10 +124,11 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		return message
 	}
 
-	/** Takes the remote messages at the front of the queue, up to the first local one. */
-	public takeRemote(): QueuedMessage[] {
-		const message = this.nextUnclaimed()?.remote && this.dequeueMessage()
-		return message ? [message, ...this.takeRemote()] : []
+	/** Takes those of `sent` that are still queued and free. */
+	public takeRemote(sent: QueuedMessage[] = []): QueuedMessage[] {
+		const taken = sent.filter((m) => this._messages.includes(m) && !this.claimedMessageIds.has(m.id))
+		taken.forEach(({ id }) => this.removeMessage(id))
+		return taken
 	}
 
 	/**

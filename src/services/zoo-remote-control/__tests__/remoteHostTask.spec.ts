@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { CloudService } from "@roo-code/cloud"
-import { providerIdentifiers, RooCodeEventName, type OrganizationAllowList } from "@roo-code/types"
+import { providerIdentifiers, type OrganizationAllowList } from "@roo-code/types"
 
 import type { Task } from "../../../core/task/Task"
 import { userSegments } from "../../../shared/mentionSegments"
@@ -26,9 +26,9 @@ function setup({ pendingAsk = false, running = false, ask = "followup", abort = 
 		hasPendingAsk: () => pendingAsk,
 		terminalProcesses: new Map(running ? [["command", {}]] : []),
 		handleWebviewAskResponse: vi.fn(),
-		emit: vi.fn(),
 		handleTerminalOperation: vi.fn().mockResolvedValue(undefined),
-		messageQueueService: { addMessage: vi.fn(), takeRemote: () => [] },
+		submitUserMessage: vi.fn().mockResolvedValue(undefined),
+		messageQueueService: { addMessage: vi.fn() },
 	}
 	return { task, host: toRemoteHostTask(task as unknown as Task) }
 }
@@ -80,13 +80,13 @@ describe("toRemoteHostTask", () => {
 		const text = "look at @/src/index.ts"
 		const waiting = setup({ pendingAsk: true })
 		await waiting.host.submitMessage(text)
-		expect(waiting.task.handleWebviewAskResponse).toHaveBeenCalledExactlyOnceWith(
-			"messageResponse",
+		expect(waiting.task.submitUserMessage).toHaveBeenCalledExactlyOnceWith(
 			text,
-			[],
+			undefined,
+			undefined,
+			undefined,
 			userSegments(text),
 		)
-		expect(waiting.task.emit).toHaveBeenCalledExactlyOnceWith(RooCodeEventName.TaskUserMessage, "task-1")
 		expect(waiting.task.messageQueueService.addMessage).not.toHaveBeenCalled()
 
 		const busy = setup({ pendingAsk: false })
@@ -97,7 +97,7 @@ describe("toRemoteHostTask", () => {
 			userSegments(text),
 			{ remote: true },
 		)
-		expect(busy.task.handleWebviewAskResponse).not.toHaveBeenCalled()
+		expect(busy.task.submitUserMessage).not.toHaveBeenCalled()
 	})
 
 	it.each(["api_req_failed", "auto_approval_max_req_reached"])(
@@ -105,8 +105,23 @@ describe("toRemoteHostTask", () => {
 		async (ask) => {
 			const { task, host } = setup({ pendingAsk: true, ask })
 			await host.submitMessage("try the other file")
-			expect(task.handleWebviewAskResponse).not.toHaveBeenCalled()
+			expect(task.submitUserMessage).not.toHaveBeenCalled()
 			expect(task.messageQueueService.addMessage).toHaveBeenCalledOnce()
+		},
+	)
+
+	it.each(["api_req_failed", "auto_approval_max_req_reached"])(
+		"presses the button at an %s prompt and queues the text sent with it",
+		(ask) => {
+			const { task, host } = setup({ pendingAsk: true, ask })
+			host.approveAsk({ text: "retry with the other file" })
+			expect(task.handleWebviewAskResponse).toHaveBeenCalledExactlyOnceWith("yesButtonClicked", "", [], [])
+			expect(task.messageQueueService.addMessage).toHaveBeenCalledExactlyOnceWith(
+				"retry with the other file",
+				undefined,
+				userSegments("retry with the other file"),
+				{ remote: true },
+			)
 		},
 	)
 
@@ -114,14 +129,14 @@ describe("toRemoteHostTask", () => {
 		const { task, host } = setup({ pendingAsk: true, ask: "api_req_failed" })
 		task.clineMessages.unshift({ ts: 42, type: "ask", ask: "followup" })
 		await host.submitMessage("try the other file")
-		expect(task.handleWebviewAskResponse).not.toHaveBeenCalled()
+		expect(task.submitUserMessage).not.toHaveBeenCalled()
 		expect(task.messageQueueService.addMessage).toHaveBeenCalledOnce()
 	})
 
 	it.each([{ abort: true }, { abandoned: true }])("refuses a message for a stopping task (%o)", async (stopping) => {
 		const { task, host } = setup(stopping)
 		await expect(host.submitMessage("hi")).rejects.toThrow("The task is stopping")
-		expect(task.handleWebviewAskResponse).not.toHaveBeenCalled()
+		expect(task.submitUserMessage).not.toHaveBeenCalled()
 		expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
 	})
 })

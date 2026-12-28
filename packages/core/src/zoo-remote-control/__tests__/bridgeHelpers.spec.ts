@@ -70,6 +70,7 @@ import {
 	resolveRemoteMessageAction,
 	blockingAskTimestamp,
 	partitionRemoteCommands,
+	remotePollsToSkip,
 	nextZooRemoteEventSeq,
 	isRemoteRetryableStatus,
 	chunkRemoteEvents,
@@ -106,10 +107,22 @@ describe("bridgeHelpers", () => {
 
 	it("reads how soon to poll again, and ignores a value that is not a number", () => {
 		expect(partitionRemoteCommands({ commands: [], nextPollMs: 6_000 })?.nextPollMs).toBe(6_000)
-		expect(partitionRemoteCommands({ commands: [], nextPollMs: "6000" })).toEqual({
+		expect(partitionRemoteCommands({ commands: [], nextPollMs: "6000" })).toStrictEqual({
 			commands: [],
 			invalidCommandIds: [],
 		})
+	})
+
+	it.each([
+		[undefined, 0],
+		[0, 0],
+		[-5_000, 0],
+		[2_000, 0],
+		[6_000, 2],
+		[10_000, 4],
+		[3_600_000, 4],
+	])("turns a wait of %s ms into %i skipped polls, and never waits longer than 10 seconds", (nextPollMs, skipped) => {
+		expect(remotePollsToSkip(nextPollMs, 2_000)).toBe(skipped)
 	})
 
 	it("acks overflow past the batch limit as failed instead of running it late", () => {

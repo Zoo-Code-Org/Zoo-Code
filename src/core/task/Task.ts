@@ -145,7 +145,7 @@ import {
 	checkpointRestore,
 	checkpointDiff,
 } from "../checkpoints"
-import { joinSegments, normalizeSegments, trimSegments } from "../../shared/mentionSegments"
+import { generatedSegments, joinSegments, normalizeSegments, trimSegments } from "../../shared/mentionSegments"
 import { expandUserMentions, wrapUserMessage } from "../mentions/processUserContentMentions"
 import { getMessagesSinceLastSummary, summarizeConversation, getEffectiveApiHistory } from "../condense"
 import { MessageQueueService } from "../message-queue/MessageQueueService"
@@ -507,6 +507,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	// Ask
 	private askResponse?: ClineAskResponse
+	private sentBeforeAnswer?: QueuedMessage[]
 	private askResponseText?: string
 	private askResponseImages?: string[]
 	private askResponseSegments?: MentionSegment[]
@@ -1465,19 +1466,21 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	/**
-	 * Sends a waiting remote message along with an approval ask that the user or the approval settings
-	 * decided. It could not decide the ask itself, and otherwise the agent would not see it until the
-	 * next ask that takes a plain message.
+	 * Sends the remote messages that were waiting when the answer to an ask arrived along with that answer. They
+	 * could not decide the ask themselves, and were sent first, so they go before the text of the answer.
 	 */
-	private attachRemoteMessageToDecision(): void {
-		const hasFeedback = Boolean(this.askResponseText || this.askResponseImages?.length)
-		if (hasFeedback || this.pendingAutoDenyDetail || this.blanketDeniedCommandThisTurn) return
-		const message = this.messageQueueService.nextUnclaimed()
-		if (!message?.remote) return
-		this.askResponseText = message.text
-		this.askResponseImages = message.images
-		this.askResponseSegments = message.segments
-		this.messageQueueService.removeMessage(message.id)
+	private addWaitingMessages(): void {
+		const { askResponseText: text = "", askResponseImages: images = [], askResponseSegments: segments } = this
+		const isAuto = !text && images.length === 0 && (this.pendingAutoDenyDetail || this.blanketDeniedCommandThisTurn)
+		// An object response is data, such as the permissions for a batch of files.
+		if (isAuto || this.askResponse === "objectResponse") return
+		const waiting = this.messageQueueService.takeRemote(this.sentBeforeAnswer)
+		if (waiting.length === 0) return
+		const all = [...waiting, { text, images, segments }]
+		const parts = all.flatMap((m) => [...generatedSegments("\n\n"), ...normalizeSegments(m.text, m.segments)])
+		this.askResponseSegments = trimSegments(parts)
+		this.askResponseText = joinSegments(this.askResponseSegments)
+		this.askResponseImages = all.flatMap((m) => m.images ?? [])
 	}
 
 	/**
@@ -2521,7 +2524,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				throw new AskIgnoredError("superseded")
 			}
 
-			if (isApprovalAsk) this.attachRemoteMessageToDecision()
+			// Only when the agent reads the text of this answer. Otherwise the messages stay queued.
+			if (isApprovalAsk || (this.askResponse === "messageResponse" && !needsButton)) this.addWaitingMessages()
 
 			const result = {
 				response: this.askResponse!,
@@ -2570,6 +2574,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.askResponseText = text
 		this.askResponseImages = images
 		this.askResponseSegments = segments
+		// A queued message that answers the ask was sent before the ones behind it.
+		const { messages } = this.messageQueueService
+		this.sentBeforeAnswer = this.messageQueueService.isAnsweringAsk() ? [] : messages.filter(({ remote }) => remote)
 
 		// Create a checkpoint whenever the user sends a message.
 		// Use allowEmpty=true to ensure a checkpoint is recorded even if there are no file changes.

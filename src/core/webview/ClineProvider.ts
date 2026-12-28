@@ -320,6 +320,7 @@ export class ClineProvider
 	private lmStudioPreparation = new WeakMap<Task, AbortController>()
 	/** Counts the profile and model changes applied, so that an undo leaves a newer one alone. */
 	private appliedProfileSaves = 0
+	private modeSwitches = 0
 	private static readonly delegationTransitionLocks = new Map<string, Promise<void>>()
 	private cancelledDelegationChildIds = new Set<string>()
 	private _workspaceTracker?: WorkspaceTracker // workSpaceTracker read-only for access outside this class
@@ -1651,8 +1652,11 @@ export class ClineProvider
 			assertStillWanted()
 			const previousMode = this.contextProxy.getValue("mode")
 			// Not over a mode the user picked in the meantime, or one that a task they opened has taken over.
+			const switches = this.modeSwitches
 			undo.push(async () => {
-				if (isSuperseded() || this.contextProxy.getValue("mode") !== historyItem.mode) return
+				const isInUse =
+					this.contextProxy.getValue("mode") === historyItem.mode && switches === this.modeSwitches
+				if (isSuperseded() || !isInUse) return
 				await this.updateGlobalState("mode", previousMode)
 			})
 			await this.updateGlobalState("mode", historyItem.mode)
@@ -2215,6 +2219,7 @@ export class ClineProvider
 		}
 
 		this.assertTaskStillOpen(expectedCurrentTaskId)
+		this.modeSwitches += 1
 		await this.updateGlobalState("mode", newMode)
 
 		this.emit(RooCodeEventName.ModeChanged, newMode)
