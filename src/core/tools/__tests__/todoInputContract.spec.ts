@@ -116,6 +116,26 @@ describe("native TODO calls", () => {
 		expect(state.todoList).toBe(initial)
 		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("not applied"))
 	})
+	it("preserves a rewind completed while the acceptance is being published", async () => {
+		const { state, task, callbacks } = fixture()
+		const previous = state.todoList
+		let release!: () => void
+		const wait = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		state.say.mockImplementationOnce(async (say, text) => {
+			state.clineMessages.push({ type: "say", say, text, ts: 2 })
+			await wait
+		})
+		const pending = updateTodoListTool.execute({ todos: "[ ] old update" }, task, callbacks)
+		await vi.waitFor(() => expect(state.say).toHaveBeenCalledOnce())
+		state.clineMessages = []
+		state.todoList = previous
+		release()
+		await pending
+		expect(state.todoList).toBe(previous)
+		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("rewound"))
+	})
 	it("reports approval failure without claiming a successful update", async () => {
 		const { state, task, callbacks } = fixture()
 		const failure = new Error("approval could not be saved")

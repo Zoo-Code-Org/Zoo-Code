@@ -1752,6 +1752,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return readTaskMessages({ taskId: this.taskId, globalStoragePath: this.globalStoragePath })
 	}
 
+	// Order disk writes before any storage-path lookup can yield. Metadata runs outside this queue.
+	private pendingTranscriptWrite?: Promise<void>
 	private messageSaveSequence = 0
 	private persistedMessageSequence = 0
 	private async addToClineMessages(message: ClineMessage) {
@@ -1911,15 +1913,33 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		pending?: ClineMessage,
 	): Promise<boolean> {
 		const revision = ++this.messageSaveSequence
+		const history = this.clineMessages
 		// The storage merge may already contain a newer row than our caller saw.
 		let messages: ClineMessage[]
 		try {
-			messages = await saveTaskMessages({
-				messages: snapshotHistory(pending ? [...this.clineMessages, pending] : this.clineMessages),
-				taskId: this.taskId,
-				globalStoragePath: this.globalStoragePath,
-				merge,
-			})
+			const snapshot = snapshotHistory(pending ? [...history, pending] : history)
+			const persist = async () => {
+				if (history !== this.clineMessages || (pending && (this.abort || this.abandoned)))
+					throw new Error("History replaced while saving messages")
+				return saveTaskMessages({
+					messages: snapshot,
+					taskId: this.taskId,
+					globalStoragePath: this.globalStoragePath,
+					merge,
+				})
+			}
+			const writing = this.pendingTranscriptWrite ? this.pendingTranscriptWrite.then(persist) : persist()
+			const settled = writing.then(
+				() => {},
+				() => {},
+			)
+			this.pendingTranscriptWrite = settled
+			try {
+				messages = await writing
+			} finally {
+				if (this.pendingTranscriptWrite === settled) this.pendingTranscriptWrite = undefined
+			}
+
 			this.persistedMessageSequence = Math.max(this.persistedMessageSequence, revision)
 		} catch (error) {
 			console.error("Failed to save Roo messages:", error)

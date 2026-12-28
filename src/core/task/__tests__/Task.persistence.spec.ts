@@ -896,14 +896,15 @@ describe("Task persistence", () => {
 				legacy.nested.chunks.push("second")
 				const second = save()
 				legacy.nested.chunks.push("after both calls")
+				expect(snapshots).toHaveLength(kind === "UI" ? 1 : 2)
+				gate.resolve()
+				expect(await Promise.all([first, second])).toEqual([true, true])
 				expect(snapshots).toHaveLength(2)
 				expect(snapshots[0]).toEqual([expect.objectContaining({ legacy: { nested: { chunks: ["initial"] } } })])
 				expect(snapshots[1]).toEqual([
 					expect.objectContaining({ legacy: { nested: { chunks: ["initial", "second"] } } }),
 				])
 				expect(snapshots[0]).not.toBe(snapshots[1])
-				gate.resolve()
-				expect(await Promise.all([first, second])).toEqual([true, true])
 				expect(mock).toHaveBeenNthCalledWith(1, expect.objectContaining({ merge: true }))
 				expect(mock).toHaveBeenNthCalledWith(2, expect.objectContaining({ merge: true }))
 			} finally {
@@ -1685,6 +1686,47 @@ describe("Task persistence", () => {
 			await task["saveClineMessages"]()
 			expect(mockTaskMetadata).toHaveBeenCalledWith(expect.objectContaining({ messages: [older, newer] }))
 			expect(task.clineMessages).toEqual([older])
+		})
+		it("orders an approved row before a later rewind and skips proposals queued behind it", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test",
+				startTask: false,
+			})
+			const old = { ts: 1, type: "say", say: "text", text: "original" } as const
+			const approval = {
+				ts: 2,
+				type: "say",
+				say: "user_edit_todos",
+				text: '{"tool":"updateTodoList","todos":[]}',
+			} as const
+			task.clineMessages = [old]
+			let resume!: () => void
+			const gate = new Promise<void>((resolve) => {
+				resume = resolve
+			})
+			const writes: string[][] = []
+			mockSaveTaskMessages.mockClear()
+			mockSaveTaskMessages
+				.mockImplementationOnce(async ({ messages }) => {
+					await gate
+					writes.push(messages.map((m: ClineMessage) => m.say ?? ""))
+					return messages
+				})
+				.mockImplementationOnce(async ({ messages }) => {
+					writes.push(messages.map((m: ClineMessage) => m.say ?? ""))
+					return messages
+				})
+			const first = task["saveClineMessages"](true, false, approval)
+			const second = task["saveClineMessages"](true, false, approval)
+			const reset = task.overwriteClineMessages([old])
+			expect(mockSaveTaskMessages).toHaveBeenCalledOnce()
+			resume()
+			await Promise.all([first, reset])
+			expect(await second).toBe(false)
+			expect(writes).toEqual([["text", "user_edit_todos"], ["text"]])
+			expect(task.clineMessages).toEqual([expect.objectContaining(old)])
 		})
 		it("keeps a late metadata read from publishing a superseded snapshot", async () => {
 			const updateTaskHistory = vi.mocked(mockProvider.updateTaskHistory)

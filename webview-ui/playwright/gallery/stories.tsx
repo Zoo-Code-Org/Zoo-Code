@@ -404,6 +404,40 @@ export const stories: Record<string, Story> = {
 			</AppProviders>
 		)
 	},
+	"checklist-proposals": async () => {
+		const [{ AppProviders }, { ChatRowContent }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/ChatRow"),
+		])
+		return (
+			<AppProviders>
+				<div className="w-[360px] p-3 bg-vscode-editor-background text-vscode-foreground">
+					{[[{ id: "a", content: "Check the new task", status: "pending" }], []].map((proposedTodos, i) => {
+						const message: import("@roo-code/types").ClineMessage = {
+							type: "ask",
+							ask: "tool",
+							ts: i + 1,
+							text: JSON.stringify({ tool: "updateTodoList", proposedTodos }),
+						}
+						return (
+							<ChatRowContent
+								key={message.ts}
+								message={message}
+								isExpanded={false}
+								isLast={false}
+								isStreaming={false}
+								onToggleExpand={() => undefined}
+								onSuggestionClick={() => undefined}
+								onBatchFileResponse={() => undefined}
+								onFollowUpUnmount={() => undefined}
+								isFollowUpAnswered={false}
+							/>
+						)
+					})}
+				</div>
+			</AppProviders>
+		)
+	},
 	"dynamic-tools-status": async () => {
 		const [{ AppProviders }, { DynamicToolsStatus }] = await Promise.all([
 			import("../AppProviders"),

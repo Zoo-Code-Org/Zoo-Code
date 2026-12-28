@@ -69,6 +69,12 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 					...(!isTodoListChanged && { acceptedUnchanged: true }),
 				}),
 			)
+			// say() persists the row and awaits webview publication. A rewind during
+			// that second await has already restored the checklist for the new history.
+			if (task.clineMessages !== proposedHistory) {
+				pushToolResult("The conversation was rewound. Use the checklist from the restored history.")
+				return
+			}
 			await setTodoListForTask(task, normalizedTodos)
 			task.consecutiveMistakeCount = 0
 
