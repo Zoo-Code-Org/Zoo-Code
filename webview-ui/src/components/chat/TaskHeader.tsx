@@ -74,8 +74,6 @@ const TaskHeader = ({
 	const textContainerRef = useRef<HTMLDivElement>(null)
 	const textRef = useRef<HTMLDivElement>(null)
 	const contextWindow = model?.contextWindow
-	// The chip renders only while the selected model reports a window; the `?? 0`s
-	// below are type plumbing inside this gate and are never displayed.
 	const hasContextWindow = typeof contextWindow === "number" && contextWindow > 0
 
 	// Calculate maxTokens (reserved for output) once for reuse in percentage and tooltip
@@ -229,8 +227,7 @@ const TaskHeader = ({
 							{hasContextWindow && (
 								<StandardTooltip
 									content={(() => {
-										const availableSpace =
-											(contextWindow ?? 0) - (contextTokens || 0) - reservedForOutput
+										const availableSpace = contextWindow - (contextTokens || 0) - reservedForOutput
 
 										return (
 											<Table className="text-base ml-1.5">
@@ -241,7 +238,7 @@ const TaskHeader = ({
 														</TableCell>
 														<TableCell className="text-right text-[0.9em] font-mono">
 															{formatLargeNumber(contextTokens || 0, t)} /{" "}
-															{formatLargeNumber(contextWindow ?? 0, t)}
+															{formatLargeNumber(contextWindow, t)}
 														</TableCell>
 													</TableRow>
 													{reservedForOutput > 0 && (
@@ -274,7 +271,7 @@ const TaskHeader = ({
 										{(() => {
 											// Calculate percentage of available input space used
 											// Available input space = context window - reserved for output
-											const availableInputSpace = (contextWindow ?? 0) - reservedForOutput
+											const availableInputSpace = contextWindow - reservedForOutput
 											const percentage =
 												availableInputSpace > 0
 													? Math.round(((contextTokens || 0) / availableInputSpace) * 100)
@@ -328,11 +325,11 @@ const TaskHeader = ({
 							)}
 						</div>
 						<div
-							className="flex items-center gap-1 ml-8 w-60 min-w-[120px] shrink"
+							className="flex items-center justify-end gap-1 ml-8 w-60 min-w-[120px] shrink"
 							onClick={(e) => e.stopPropagation()}>
 							{hasContextWindow && (
 								<ContextWindowProgress
-									contextWindow={contextWindow ?? 0}
+									contextWindow={contextWindow}
 									contextTokens={contextTokens || 0}
 									maxTokens={maxTokens ?? undefined}
 								/>
@@ -378,25 +375,25 @@ const TaskHeader = ({
 						<div className="pt-3 mt-2 -mx-2.5 px-2.5 border-t border-vscode-sideBar-background">
 							<table className="w-full text-sm">
 								<tbody>
-									{hasContextWindow && (
-										<tr>
-											<th
-												className="font-medium text-left align-top w-1 whitespace-nowrap pr-3 h-[24px]"
-												data-testid="context-window-label">
-												{t("chat:task.contextWindow")}
-											</th>
-											<td className="font-light align-top">
-												<div className={`max-w-md -mt-1.5 flex flex-nowrap gap-1`}>
+									<tr>
+										<th
+											className="font-medium text-left align-top w-1 whitespace-nowrap pr-3 h-[24px]"
+											data-testid={hasContextWindow ? "context-window-label" : undefined}>
+											{hasContextWindow && t("chat:task.contextWindow")}
+										</th>
+										<td className="font-light align-top">
+											<div className="max-w-md -mt-1.5 flex flex-nowrap gap-1">
+												{hasContextWindow && (
 													<ContextWindowProgress
-														contextWindow={contextWindow ?? 0}
+														contextWindow={contextWindow}
 														contextTokens={contextTokens || 0}
 														maxTokens={maxTokens ?? undefined}
 													/>
-													{condenseButton}
-												</div>
-											</td>
-										</tr>
-									)}
+												)}
+												{condenseButton}
+											</div>
+										</td>
+									</tr>
 
 									<tr>
 										<th className="font-medium text-left align-top w-1 whitespace-nowrap pr-3 h-[24px]">
