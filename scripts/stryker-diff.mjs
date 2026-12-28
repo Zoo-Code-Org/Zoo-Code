@@ -936,11 +936,11 @@ export function summarizeReinstallFailure(invocation, driftedManifests, error) {
 }
 
 export function summarizeSelectionFailure(invocation, error) {
-	appendSummary(
-		[],
-		[`Diff selection failed before mutation testing ran: ${error.message}`],
-		{ stackedOn: invocation.stackedOn, baseSha: invocation.baseSha, headSha: invocation.diffHead },
-	)
+	appendSummary([], [`Diff selection failed before mutation testing ran: ${error.message}`], {
+		stackedOn: invocation.stackedOn,
+		baseSha: invocation.baseSha,
+		headSha: invocation.diffHead,
+	})
 }
 
 export function evaluateReport(report, packageEntry) {
