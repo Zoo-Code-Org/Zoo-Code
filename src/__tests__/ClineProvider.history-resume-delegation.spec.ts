@@ -1144,11 +1144,13 @@ describe("History resume delegation - parent metadata transitions", () => {
 		vi.mocked(readTaskMessages).mockResolvedValue([])
 		vi.mocked(readApiMessages).mockResolvedValue([])
 
-		await ClineProvider.prototype.reopenParentFromDelegation.call(provider, {
-			parentTaskId: "parent-rpd02",
-			childTaskId: "child-rpd02",
-			completionResultSummary: "Child done without being current",
-		})
+		await expect(
+			ClineProvider.prototype.reopenParentFromDelegation.call(provider, {
+				parentTaskId: "parent-rpd02",
+				childTaskId: "child-rpd02",
+				completionResultSummary: "Child done without being current",
+			}),
+		).rejects.toThrow("Completing task is no longer current")
 
 		expect(removeClineFromStack).not.toHaveBeenCalled()
 
@@ -1626,7 +1628,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 				getTaskWithId: vi.fn().mockResolvedValue({ historyItem }),
 				emit: vi.fn(),
 				log: logSpy,
-				getCurrentTask: vi.fn(() => null),
+				getCurrentTask: vi.fn().mockReturnValue({ taskId: "child-guard" }),
 				removeClineFromStack: vi.fn(),
 				createTaskWithHistoryItem: vi.fn(),
 				taskHistoryStore: { atomicUpdatePair, get: vi.fn() },
@@ -1666,7 +1668,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			}),
 			emit: vi.fn(),
 			log: logSpy,
-			getCurrentTask: vi.fn(() => null),
+			getCurrentTask: vi.fn().mockReturnValue({ taskId: "child-guard" }),
 			removeClineFromStack: vi.fn(),
 			createTaskWithHistoryItem: vi.fn(),
 			taskHistoryStore: { atomicUpdatePair, get: vi.fn() },
@@ -1699,7 +1701,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 				getTaskWithId: vi.fn().mockResolvedValue({ historyItem }),
 				emit: vi.fn(),
 				log: logSpy,
-				getCurrentTask: vi.fn(() => null),
+				getCurrentTask: vi.fn().mockReturnValue({ taskId: "child-guard" }),
 				removeClineFromStack: vi.fn(),
 				createTaskWithHistoryItem: vi.fn(),
 				taskHistoryStore: { atomicUpdatePair, get: vi.fn() },
