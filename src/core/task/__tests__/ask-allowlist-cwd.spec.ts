@@ -127,6 +127,7 @@ type ProviderStub = {
 function buildTask(provider: ProviderStub, taskCwd: string) {
 	const task = Object.create(Task.prototype) as Task
 	setAbortLatch(task, false)
+	task.markInitialized()
 	task["clineMessages"] = []
 	task["askResponse"] = undefined
 	task["askResponseText"] = undefined
