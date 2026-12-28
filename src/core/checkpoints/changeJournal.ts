@@ -90,6 +90,15 @@ function withTaskLock<T>(key: string, run: () => Promise<T>): Promise<T> {
  */
 const pendingAncestorSyncs = new Map<string, string[]>()
 
+/**
+ * Per-journal paths whose ancestor directory chain has been synced at least
+ * once in this process. Because `pendingAncestorSyncs` is in-memory, a fresh
+ * process cannot tell whether a pre-existing journal directory was already
+ * synced by an earlier process before a crash; confirming once per path per
+ * process closes that restart gap on POSIX.
+ */
+const ancestorSyncConfirmed = new Set<string>()
+
 /** True when a parsed JSON value is a valid diffStats object. */
 function isDiffStatsShaped(value: unknown): value is { additions: number; deletions: number } {
 	if (!value || typeof value !== "object") {
@@ -208,16 +217,33 @@ export async function appendChanges(
 	}
 	const filePath = journalPath(globalStorageDir, taskId)
 	return withTaskLock(filePath, async () => {
+		for (const entry of entries) {
+			if (!isEntryShaped(entry)) {
+				throw new Error(`Refusing to append a malformed change journal entry to ${filePath}`)
+			}
+		}
+		const payload = entries.map((entry) => JSON.stringify(entry) + "\n").join("")
 		const dir = path.dirname(filePath)
 		// Node reports the first directory it created, which is what tells this
 		// append that a new entry needs syncing into the level above. Keep the
 		// pending ancestors until every sync succeeds so a failed rename or
-		// sync cannot drop the obligation on retry (POSIX only).
+		// sync cannot drop the obligation on retry. On the first append for a
+		// path in this process, enqueue ancestors even when mkdir reports no
+		// new directory, so a prior process crashing before ancestor sync
+		// completed cannot leave the directory entry unsynced (POSIX only).
 		const createdDir = await fs.mkdir(dir, { recursive: true })
-		if (process.platform !== "win32" && createdDir) {
-			const ancestors = createdAncestors(dir, globalStorageDir)
-			if (ancestors.length > 0) {
-				pendingAncestorSyncs.set(filePath, ancestors)
+		if (process.platform !== "win32") {
+			if (createdDir) {
+				const ancestors = createdAncestors(dir, globalStorageDir)
+				if (ancestors.length > 0) {
+					pendingAncestorSyncs.set(filePath, ancestors)
+					ancestorSyncConfirmed.delete(filePath)
+				}
+			} else if (!pendingAncestorSyncs.has(filePath) && !ancestorSyncConfirmed.has(filePath)) {
+				const ancestors = createdAncestors(dir, globalStorageDir)
+				if (ancestors.length > 0) {
+					pendingAncestorSyncs.set(filePath, ancestors)
+				}
 			}
 		}
 		let content = ""
@@ -270,8 +296,11 @@ export async function appendChanges(
 			if (unterminated) {
 				content = content + "\n"
 			}
+		} else {
+			// Normalize blank-only content (e.g. "\n", whitespace, or BOM-only
+			// "\uFEFF") so it cannot prefix the first serialized JSON record.
+			content = ""
 		}
-		const payload = entries.map((entry) => JSON.stringify(entry) + "\n").join("")
 		const tmpPath = path.join(dir, `${JOURNAL_FILENAME}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`)
 		const data = Buffer.from(content + payload)
 		try {
@@ -334,6 +363,7 @@ export async function appendChanges(
 							syncedCount++
 						}
 						pendingAncestorSyncs.delete(filePath)
+						ancestorSyncConfirmed.add(filePath)
 					} catch (syncError) {
 						if (syncedCount > 0) {
 							pendingAncestorSyncs.set(filePath, pending.slice(syncedCount))

@@ -446,6 +446,96 @@ describe("changeJournal", () => {
 			expect(result.map((e) => e.checkpointId)).toEqual(["first", "second"])
 		})
 
+		it("syncs ancestor directories after a simulated process restart (POSIX)", async () => {
+			const platformDesc = Object.getOwnPropertyDescriptor(process, "platform")
+			Object.defineProperty(process, "platform", { value: "linux", configurable: true })
+			const filePath = journalPath(tmpRoot, taskId)
+			const dirPath = path.dirname(filePath)
+			const parentPath = path.dirname(dirPath)
+			const tasksPath = path.dirname(parentPath)
+			const aboveRootPath = path.dirname(tmpRoot)
+			const realOpen = fs.open
+			const events: string[] = []
+			const labelFor = (opened: string): string | null =>
+				opened === dirPath
+					? "dir"
+					: opened === parentPath
+						? "parent"
+						: opened === tasksPath
+							? "tasks"
+							: opened === tmpRoot
+								? "root"
+								: opened === aboveRootPath
+									? "aboveRoot"
+									: null
+			const openSpy = vi.spyOn(fs, "open").mockImplementation(async (pathish, flags) => {
+				const openAs = realOpen as (p: string | URL, f?: string) => Promise<fs.FileHandle>
+				const p = typeof pathish === "string" ? pathish : String(pathish)
+				const label = flags === "r" ? labelFor(p) : null
+				if (label) {
+					return {
+						sync: async () => {
+							events.push(`sync:${label}`)
+						},
+						close: async () => {
+							events.push(`close:${label}`)
+						},
+					} as unknown as fs.FileHandle
+				}
+				return openAs(p, flags as string | undefined)
+			})
+			try {
+				// Simulate a previous process that created checkpoints and crashed
+				// before rename succeeded: directory exists, journal file is absent.
+				await fs.mkdir(dirPath, { recursive: true })
+				vi.resetModules()
+				const restartedAfterPreRenameCrash = await import("../changeJournal")
+				await restartedAfterPreRenameCrash.appendChanges(tmpRoot, taskId, [
+					entry({ checkpointId: "after-crash" }),
+				])
+				expect(events).toEqual([
+					"sync:dir",
+					"close:dir",
+					"sync:root",
+					"close:root",
+					"sync:tasks",
+					"close:tasks",
+					"sync:parent",
+					"close:parent",
+				])
+				expect(events).not.toContain("sync:aboveRoot")
+
+				// Simulate a second restart where the journal file already exists
+				// (e.g. crash after rename but before ancestor sync finished).
+				events.length = 0
+				vi.resetModules()
+				const restartedAfterPostRenameCrash = await import("../changeJournal")
+				await restartedAfterPostRenameCrash.appendChanges(tmpRoot, taskId, [
+					entry({ checkpointId: "second-restart" }),
+				])
+				expect(events).toEqual([
+					"sync:dir",
+					"close:dir",
+					"sync:root",
+					"close:root",
+					"sync:tasks",
+					"close:tasks",
+					"sync:parent",
+					"close:parent",
+				])
+
+				// Subsequent appends in the same process sync only the journal dir.
+				events.length = 0
+				await restartedAfterPostRenameCrash.appendChanges(tmpRoot, taskId, [entry({ checkpointId: "steady" })])
+				expect(events).toEqual(["sync:dir", "close:dir"])
+			} finally {
+				openSpy.mockRestore()
+				if (platformDesc) Object.defineProperty(process, "platform", platformDesc)
+			}
+			const result = await loadChanges(tmpRoot, taskId)
+			expect(result.map((e) => e.checkpointId)).toEqual(["after-crash", "second-restart", "steady"])
+		})
+
 		it("rejects blank-suffixed corrupt journals consistently with loadChanges", async () => {
 			const filePath = journalPath(tmpRoot, taskId)
 			await fs.mkdir(path.dirname(filePath), { recursive: true })
@@ -465,6 +555,18 @@ describe("changeJournal", () => {
 			await expect(loadChanges(tmpRoot, taskId)).resolves.toEqual([])
 			await appendChange(tmpRoot, taskId, entry({ checkpointId: "fresh" }))
 			expect((await loadChanges(tmpRoot, taskId)).map((e) => e.checkpointId)).toEqual(["fresh"])
+		})
+
+		it("normalizes a BOM-only journal before appending so the first record stays loadable", async () => {
+			const filePath = journalPath(tmpRoot, taskId)
+			await fs.mkdir(path.dirname(filePath), { recursive: true })
+			await fs.writeFile(filePath, "\uFEFF", "utf8")
+			await expect(loadChanges(tmpRoot, taskId)).resolves.toEqual([])
+
+			const first = entry({ checkpointId: "after-bom" })
+			await appendChange(tmpRoot, taskId, first)
+			expect(await fs.readFile(filePath, "utf8")).toBe(JSON.stringify(first) + "\n")
+			expect(await loadChanges(tmpRoot, taskId)).toEqual([first])
 		})
 
 		it("closes the temp-file handle when its sync fails, on every platform", async () => {
@@ -1331,34 +1433,38 @@ describe("changeJournal", () => {
 	})
 
 	describe("behavior probed against the 2026-11-25 review findings", () => {
-		it("loadChanges rejects invalid diffStats and accepts numeric diffStats completely", async () => {
-			await fs.mkdir(path.dirname(journalPath(tmpRoot, taskId)), { recursive: true })
-			const invalidAdditions = JSON.stringify({
-				path: "src/a.ts",
-				operation: "create",
-				checkpointId: "s1",
-				diffStats: { additions: "5", deletions: 2 },
-			})
-			await fs.writeFile(journalPath(tmpRoot, taskId), invalidAdditions + "\n")
-			await expect(loadChanges(tmpRoot, taskId)).rejects.toThrow(/Malformed change journal entry at line 1/)
-
-			const invalidDeletions = JSON.stringify({
-				path: "src/a.ts",
-				operation: "create",
-				checkpointId: "s1",
-				diffStats: { additions: 5, deletions: "2" },
-			})
-			await fs.writeFile(journalPath(tmpRoot, taskId), invalidDeletions + "\n")
-			await expect(loadChanges(tmpRoot, taskId)).rejects.toThrow(/Malformed change journal entry at line 1/)
-
-			const nullStats = JSON.stringify({
-				path: "src/a.ts",
-				operation: "create",
-				checkpointId: "s1",
-				diffStats: null,
-			})
-			await fs.writeFile(journalPath(tmpRoot, taskId), nullStats + "\n")
-			await expect(loadChanges(tmpRoot, taskId)).rejects.toThrow(/Malformed change journal entry at line 1/)
+		it("loadChanges and appendChanges reject invalid diffStats and accept numeric diffStats completely", async () => {
+			const filePath = journalPath(tmpRoot, taskId)
+			await fs.mkdir(path.dirname(filePath), { recursive: true })
+			const invalidTails = [
+				JSON.stringify({
+					path: "src/a.ts",
+					operation: "create",
+					checkpointId: "s1",
+					diffStats: { additions: "5", deletions: 2 },
+				}) + "\n",
+				JSON.stringify({
+					path: "src/a.ts",
+					operation: "create",
+					checkpointId: "s1",
+					diffStats: { additions: 5, deletions: "2" },
+				}) + "\n",
+				JSON.stringify({
+					path: "src/a.ts",
+					operation: "create",
+					checkpointId: "s1",
+					diffStats: null,
+				}) + "\n",
+				'{"path":"src/a.ts","operation":"create","checkpointId":"s1","diffStats":{"additions":1e999,"deletions":2}}\n',
+			]
+			for (const tail of invalidTails) {
+				await fs.writeFile(filePath, tail)
+				await expect(loadChanges(tmpRoot, taskId)).rejects.toThrow(/Malformed change journal entry at line 1/)
+				await expect(appendChange(tmpRoot, taskId, entry({ checkpointId: "after" }))).rejects.toThrow(
+					/final record is not a complete entry/,
+				)
+				expect(await fs.readFile(filePath, "utf8")).toBe(tail)
+			}
 
 			const validEntry: ChangeJournalEntry = {
 				path: "src/a.ts",
@@ -1366,9 +1472,49 @@ describe("changeJournal", () => {
 				checkpointId: "s1",
 				diffStats: { additions: 5, deletions: 2 },
 			}
-			await fs.writeFile(journalPath(tmpRoot, taskId), JSON.stringify(validEntry) + "\n")
+			await fs.writeFile(filePath, JSON.stringify(validEntry) + "\n")
 			const result = await loadChanges(tmpRoot, taskId)
 			expect(result).toEqual([validEntry])
+		})
+
+		it("appendChanges rejects incoming entries with non-finite or invalid diffStats without touching disk", async () => {
+			const invalidEntries = [
+				entry({ checkpointId: "nan", diffStats: { additions: NaN, deletions: 2 } }),
+				entry({ checkpointId: "inf", diffStats: { additions: Infinity, deletions: 2 } }),
+				entry({ checkpointId: "neg-inf", diffStats: { additions: -Infinity, deletions: 2 } }),
+				entry({
+					checkpointId: "str",
+					diffStats: { additions: "5" as unknown as number, deletions: 2 },
+				}),
+				entry({
+					checkpointId: "null-stats",
+					diffStats: null as unknown as ChangeJournalEntry["diffStats"],
+				}),
+			]
+
+			// Fresh (non-existent) journal: neither the file nor its directory is created.
+			const freshTaskId = "invalid-incoming-fresh"
+			const freshPath = journalPath(tmpRoot, freshTaskId)
+			for (const bad of invalidEntries) {
+				await expect(appendChanges(tmpRoot, freshTaskId, [bad])).rejects.toThrow(
+					/Refusing to append a malformed change journal entry/,
+				)
+			}
+			await expect(fs.stat(path.dirname(freshPath))).rejects.toMatchObject({ code: "ENOENT" })
+
+			// Existing valid journal: bytes remain untouched and no temp file is left behind.
+			const validEntry = entry({ checkpointId: "kept", diffStats: { additions: 1, deletions: 0 } })
+			await appendChange(tmpRoot, taskId, validEntry)
+			const filePath = journalPath(tmpRoot, taskId)
+			const before = await fs.readFile(filePath, "utf8")
+			for (const bad of invalidEntries) {
+				await expect(appendChanges(tmpRoot, taskId, [entry({ checkpointId: "ok" }), bad])).rejects.toThrow(
+					/Refusing to append a malformed change journal entry/,
+				)
+				expect(await fs.readFile(filePath, "utf8")).toBe(before)
+				const leftovers = (await fs.readdir(path.dirname(filePath))).filter((name) => name.endsWith(".tmp"))
+				expect(leftovers).toEqual([])
+			}
 		})
 
 		it("treats a blank line as corrupt at the tail and rejects append without mutating the file", async () => {

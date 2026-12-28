@@ -14,9 +14,9 @@
 \* Invariant PreRenameFailureUnchanged: the journal contains only entries that completed rename.
 \* Modes: AsWritten (fixed), BlindDelete, ThenOnly, DropPendingSync, CorruptPreRename.
 \* Expected before run: AsWritten holds; each sabotage mode violates its target invariant.
-\* Result: AsWritten (ChangeJournalQueue.cfg) passes (302 generated, 283 distinct, exit 0).
-\* Result: BlindDelete violates NoConcurrentRuns (26 generated, 23 distinct, exit 12).
-\* Result: ThenOnly violates NoStrandedWaiter (15 generated, 13 distinct, exit 12).
+\* Result: AsWritten (ChangeJournalQueue.cfg) passes (569 generated, 494 distinct, exit 0).
+\* Result: BlindDelete violates NoConcurrentRuns (30 generated, 27 distinct, exit 12).
+\* Result: ThenOnly violates NoStrandedWaiter (16 generated, 14 distinct, exit 12).
 \* Result: DropPendingSync violates ResolvedHasSyncedAncestors (63 generated, 50 distinct, exit 12).
 \* Result: CorruptPreRename violates PreRenameFailureUnchanged (6 generated, 6 distinct, exit 12).
 \* Review ratchet (PR 2707): covered 1 (PRRT_kwDOSK-bwM68J7TF), added 1 (PRRT_kwDOSK-bwM68MQJh),
@@ -34,9 +34,10 @@ Calls == 1..MaxCalls
 \* snap: journal entries read by each call. journal: visible entries. renamed: entries past rename.
 \* resolved: entries that returned success. dirExists: directory exists on disk.
 \* pendingSync: persistent ancestor sync obligation. created: per-attempt mkdir creation flag.
+\* confirmedSync: per-process flag marking ancestor syncs confirmed for this path.
 \* ancSynced: ancestor directory entry was durably synced.
-VARIABLES st, pred, slot, snap, journal, renamed, resolved, dirExists, pendingSync, created, ancSynced
-vars == <<st, pred, slot, snap, journal, renamed, resolved, dirExists, pendingSync, created, ancSynced>>
+VARIABLES st, pred, slot, snap, journal, renamed, resolved, dirExists, pendingSync, confirmedSync, created, ancSynced
+vars == <<st, pred, slot, snap, journal, renamed, resolved, dirExists, pendingSync, confirmedSync, created, ancSynced>>
 
 ActiveCalls == {i \in Calls : st[i] \in {"read", "write", "sync"}}
 
@@ -64,6 +65,7 @@ Init ==
     /\ resolved = {}
     /\ dirExists = FALSE
     /\ pendingSync = FALSE
+    /\ confirmedSync = FALSE
     /\ created = [i \in Calls |-> FALSE]
     /\ ancSynced = FALSE
 
@@ -74,14 +76,17 @@ Enqueue(i) ==
     /\ pred' = [pred EXCEPT ![i] = slot]
     /\ slot' = i
     /\ st' = [st EXCEPT ![i] = IF slot = 0 THEN "read" ELSE "wait"]
-    /\ UNCHANGED <<snap, journal, renamed, resolved, dirExists, pendingSync, created, ancSynced>>
+    /\ UNCHANGED <<snap, journal, renamed, resolved, dirExists, pendingSync, confirmedSync, created, ancSynced>>
 
 \* Run mkdir and read the current journal snapshot before write.
+\* On POSIX AsWritten, enqueue ancestors when mkdir created the directory or when
+\* this process has not yet confirmed ancestor syncs for this path.
 ReadAndMkdir(i) ==
     /\ st[i] = "read"
     /\ dirExists' = TRUE
     /\ pendingSync' = IF Mode = "DropPendingSync" THEN pendingSync
-                      ELSE pendingSync \/ ~dirExists
+                      ELSE pendingSync \/ ~dirExists \/ ~confirmedSync
+    /\ confirmedSync' = IF ~dirExists THEN FALSE ELSE confirmedSync
     /\ created' = [created EXCEPT ![i] = ~dirExists]
     /\ snap' = [snap EXCEPT ![i] = journal]
     /\ st' = [st EXCEPT ![i] = "write"]
@@ -93,7 +98,7 @@ Rename(i) ==
     /\ journal' = snap[i] \cup {i}
     /\ renamed' = renamed \cup {i}
     /\ st' = [st EXCEPT ![i] = "sync"]
-    /\ UNCHANGED <<pred, slot, snap, resolved, dirExists, pendingSync, created, ancSynced>>
+    /\ UNCHANGED <<pred, slot, snap, resolved, dirExists, pendingSync, confirmedSync, created, ancSynced>>
 
 \* Pre-rename failure leaves journal unchanged unless CorruptPreRename mutates it.
 FailPreRename(i) ==
@@ -102,7 +107,7 @@ FailPreRename(i) ==
     /\ st' = NextStFor(st, i, "failed")
     /\ slot' = NextSlot(i)
     /\ created' = [created EXCEPT ![i] = FALSE]
-    /\ UNCHANGED <<pred, snap, renamed, resolved, dirExists, pendingSync, ancSynced>>
+    /\ UNCHANGED <<pred, snap, renamed, resolved, dirExists, pendingSync, confirmedSync, ancSynced>>
 
 \* Post-rename directory sync succeeds, clearing pending ancestor obligation.
 SyncOk(i) ==
@@ -110,6 +115,7 @@ SyncOk(i) ==
     /\ ancSynced' = IF Mode = "DropPendingSync" THEN ancSynced \/ created[i]
                     ELSE ancSynced \/ pendingSync
     /\ pendingSync' = IF Mode = "DropPendingSync" THEN pendingSync ELSE FALSE
+    /\ confirmedSync' = IF Mode = "DropPendingSync" THEN confirmedSync ELSE TRUE
     /\ resolved' = resolved \cup {i}
     /\ st' = NextStFor(st, i, "done")
     /\ slot' = NextSlot(i)
@@ -122,10 +128,20 @@ FailPostRenameSync(i) ==
     /\ st' = NextStFor(st, i, "failed")
     /\ slot' = NextSlot(i)
     /\ created' = [created EXCEPT ![i] = FALSE]
-    /\ UNCHANGED <<pred, snap, journal, renamed, resolved, dirExists, pendingSync, ancSynced>>
+    /\ UNCHANGED <<pred, snap, journal, renamed, resolved, dirExists, pendingSync, confirmedSync, ancSynced>>
+
+\* Simulate a process restart when idle: in-memory sync tracking is lost, disk state stays.
+Restart ==
+    /\ ActiveCalls = {}
+    /\ \A c \in Calls : st[c] # "wait"
+    /\ pendingSync \/ confirmedSync
+    /\ pendingSync' = FALSE
+    /\ confirmedSync' = FALSE
+    /\ UNCHANGED <<st, pred, slot, snap, journal, renamed, resolved, dirExists, created, ancSynced>>
 
 Next ==
-    \E i \in Calls :
+    \/ Restart
+    \/ \E i \in Calls :
         \/ Enqueue(i)
         \/ ReadAndMkdir(i)
         \/ Rename(i)
@@ -145,6 +161,7 @@ TypeOK ==
     /\ resolved \subseteq Calls
     /\ dirExists \in BOOLEAN
     /\ pendingSync \in BOOLEAN
+    /\ confirmedSync \in BOOLEAN
     /\ created \in [Calls -> BOOLEAN]
     /\ ancSynced \in BOOLEAN
 
