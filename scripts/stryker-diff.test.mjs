@@ -34,6 +34,8 @@ import {
 	parseStackedMap,
 	readStackedMap,
 	reinstallFailureDetail,
+	runReinstallOrSummarize,
+	runSelectionOrSummarize,
 	summarizeReinstallFailure,
 	summarizeSelectionFailure,
 	dependencyManifestDrift,
@@ -612,6 +614,66 @@ describe("stacked unit base resolution", () => {
 				{ stackedOn: 7, baseSha: "1".repeat(40), diffHead: "2".repeat(40) },
 				new Error("core changes 501 executable lines (limit 500)"),
 			)
+			const selectionSummary = fs.readFileSync(summaryPath, "utf8")
+			assert.ok(selectionSummary.includes("Stacked unit: measured against the head of parent PR #7"))
+			assert.ok(
+				selectionSummary.includes(
+					`node scripts/stryker-diff.mjs ci --base ${"1".repeat(40)} --head ${"2".repeat(40)}`,
+				),
+			)
+			assert.ok(selectionSummary.includes("501 executable lines"))
+			assert.equal(warnings.length, 2)
+		} finally {
+			console.warn = warn
+			if (previous === undefined) delete process.env.GITHUB_STEP_SUMMARY
+			else process.env.GITHUB_STEP_SUMMARY = previous
+			fs.rmSync(directory, { recursive: true, force: true })
+		}
+	})
+
+	it("summarizes and rethrows reinstall and selection failures from the gate wrappers", () => {
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "gate-wrapper-summary-"))
+		const summaryPath = path.join(directory, "step-summary.md")
+		const previous = process.env.GITHUB_STEP_SUMMARY
+		process.env.GITHUB_STEP_SUMMARY = summaryPath
+		const warnings = []
+		const warn = console.warn
+		console.warn = (message) => warnings.push(message)
+		const invocation = { stackedOn: 7, baseSha: "1".repeat(40), diffHead: "2".repeat(40) }
+		try {
+			const reinstallError = new Error("pnpm install exited 1")
+			assert.throws(
+				() =>
+					runReinstallOrSummarize(directory, invocation, ["src/package.json", "pnpm-lock.yaml"], () => {
+						throw reinstallError
+					}),
+				(error) => error === reinstallError,
+			)
+			const reinstallSummary = fs.readFileSync(summaryPath, "utf8")
+			assert.ok(reinstallSummary.includes("Stacked unit: measured against the head of parent PR #7"))
+			assert.ok(
+				reinstallSummary.includes(
+					`node scripts/stryker-diff.mjs ci --base ${"1".repeat(40)} --head ${"2".repeat(40)}`,
+				),
+			)
+			assert.ok(reinstallSummary.includes("src/package.json, pnpm-lock.yaml"))
+			assert.ok(reinstallSummary.includes("pnpm install exited 1"))
+			assert.equal(warnings.length, 1)
+
+			fs.writeFileSync(summaryPath, "")
+			const selectionError = new Error("core changes 501 executable lines (limit 500)")
+			let receivedOptions
+			assert.throws(
+				() =>
+					runSelectionOrSummarize(directory, invocation, (_root, baseSha, headSha, options) => {
+						assert.equal(baseSha, invocation.baseSha)
+						assert.equal(headSha, invocation.diffHead)
+						receivedOptions = options
+						throw selectionError
+					}),
+				(error) => error === selectionError,
+			)
+			assert.deepEqual(receivedOptions, { preserveBase: true })
 			const selectionSummary = fs.readFileSync(summaryPath, "utf8")
 			assert.ok(selectionSummary.includes("Stacked unit: measured against the head of parent PR #7"))
 			assert.ok(

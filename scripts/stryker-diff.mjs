@@ -943,6 +943,31 @@ export function summarizeSelectionFailure(invocation, error) {
 	})
 }
 
+export function runReinstallOrSummarize(
+	repoRoot,
+	invocation,
+	driftedManifests,
+	reinstall = reinstallAlignedDependencies,
+) {
+	try {
+		return reinstall(repoRoot, driftedManifests)
+	} catch (error) {
+		summarizeReinstallFailure(invocation, driftedManifests, error)
+		throw error
+	}
+}
+
+export function runSelectionOrSummarize(repoRoot, invocation, select = selectFromGit) {
+	try {
+		return select(repoRoot, invocation.baseSha, invocation.diffHead, {
+			preserveBase: Boolean(invocation.stackedOn),
+		})
+	} catch (error) {
+		summarizeSelectionFailure(invocation, error)
+		throw error
+	}
+}
+
 export function evaluateReport(report, packageEntry) {
 	const counts = mutantCounts(report)
 	const advisories = []
@@ -1185,27 +1210,16 @@ function main() {
 		)
 		const driftedManifests = dependencyManifestDrift(repoRoot, headSha, invocation.diffHead)
 		if (driftedManifests.length > 0) {
-			try {
-				reinstallAlignedDependencies(repoRoot, driftedManifests)
-			} catch (error) {
-				summarizeReinstallFailure(invocation, driftedManifests, error)
-				throw error
-			}
+			runReinstallOrSummarize(repoRoot, invocation, driftedManifests)
 		}
 	}
 
 	const reportRoot = path.resolve(repoRoot, argument("--reports") ?? "reports/mutation")
-	let selection
-	try {
-		selection = selectFromGit(repoRoot, invocation.baseSha, invocation.diffHead, {
-			preserveBase: Boolean(invocation.stackedOn),
-		})
-	} catch (error) {
-		summarizeSelectionFailure(invocation, error)
-		throw error
-	}
+	const selection = runSelectionOrSummarize(repoRoot, invocation)
 	const manifest = {
 		...selection,
+		baseSha: selection.baseSha ?? invocation.baseSha,
+		headSha: selection.headSha ?? invocation.diffHead,
 		stackedOn: invocation.stackedOn,
 	}
 	if (manifest.packages.length === 0) {
