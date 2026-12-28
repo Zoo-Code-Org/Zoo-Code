@@ -76,7 +76,11 @@ vi.mock("@roo/array", () => ({
 }))
 
 // Create a variable to hold the mock model info for useSelectedModel
-let mockModelInfo: { contextWindow: number; maxTokens: number } | undefined = undefined
+let mockModelInfo: { contextWindow: number; maxTokens: number; supportsPromptCache?: boolean } | undefined = {
+	contextWindow: 1000,
+	maxTokens: 200,
+	supportsPromptCache: true,
+}
 
 // Mock useSelectedModel hook
 vi.mock("@/components/ui/hooks/useSelectedModel", () => ({
@@ -482,6 +486,36 @@ describe("TaskHeader", () => {
 			renderTaskHeader({ contextTokens: 250 })
 
 			expect(screen.getByText("25%")).toBeInTheDocument()
+		})
+	})
+	describe("Context window chip availability", () => {
+		const expand = () => fireEvent.click(screen.getByText("Test task"))
+
+		it("hides the context-window chip when the selected model has no info", () => {
+			mockModelInfo = undefined
+			renderTaskHeader()
+
+			// Collapsed: no window value and no percentage chip.
+			expect(screen.queryByTestId("context-window-size")).not.toBeInTheDocument()
+			expect(screen.queryByText("chat:task.contextWindow")).not.toBeInTheDocument()
+
+			// Expanded: no "Context Window" row at all.
+			expand()
+			expect(screen.queryByText("chat:task.contextWindow")).not.toBeInTheDocument()
+			expect(screen.queryByTestId("context-window-size")).not.toBeInTheDocument()
+
+			// Cost is independent of model info and must stay visible.
+			expect(screen.getByText("$0.05")).toBeInTheDocument()
+		})
+
+		it("shows the context-window chip with the model's real window when info is available", () => {
+			mockModelInfo = { contextWindow: 1000, maxTokens: 200, supportsPromptCache: true }
+			mockMaxOutputTokens = 200
+			renderTaskHeader()
+
+			expand()
+			expect(screen.getByText("chat:task.contextWindow")).toBeInTheDocument()
+			expect(screen.getByTestId("context-window-size")).toHaveTextContent(/1\.0/)
 		})
 	})
 })
