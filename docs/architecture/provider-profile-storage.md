@@ -146,11 +146,11 @@ The API adapter leaves that handoff to the common path. Direct profile selection
 Task publication and reset share the [task admission contract](./task-lifecycle-target-architecture.md#task-admission-contract-3112).
 All publication entries use shared-context admission before parent locks. Nested installations call private bodies.
 Closing a view starts its current task abort before the shared admission drain.
-The creation callback marks late installations aborted before publication. Final provider teardown still waits for the drain.
+The creation callback marks late installations aborted before publication. Final provider teardown drains the captured task even if reset removed it from the registry.
 A stalled peer can delay final provider teardown, but it cannot keep the closing view's current task running.
 Confirmed reset belongs to the settings context and continues if its initiating view closes.
 Task publication keeps its view lifetime check. Aborted tasks skip provider preparation before I/O starts.
-Reset clears task views sharing that context through the existing eviction path.
+After the empty record is acknowledged, reset requests abort in every matching current task. It then clears task views through the existing serial eviction path.
 Eviction records an active delegated child as interrupted and keeps the parent link.
 If that write fails, a notification tells the user to reopen the child and finish or cancel it.
 Reset still clears the other views. Another reset cannot retry interruption for a task already removed. Cancellation restoration checks the exact Task instance after admission.
@@ -270,3 +270,5 @@ Watcher publications and caller writes after a returned snapshot are outside thi
 A read already in flight can return its earlier result to its original caller. It cannot refill an invalidated cache or start a stale global-state write.
 The local Memento value changes when update is called. The acknowledgement can finish later.
 This rule covers one manager in one extension host. [VS Code maintainer explanation](https://github.com/microsoft/vscode/issues/137132).
+
+A rejected return from a stale or stopped task throws `AskIgnoredError`. It does not clear the saved completion. If the parent still awaits the child, that action remains available for replay after the child is reopened. This change governs view authority; it does not change existing file-error handling.

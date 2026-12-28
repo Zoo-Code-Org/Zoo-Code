@@ -570,9 +570,10 @@ The order is admission, parent transition, then leaf owners. No parent holder ca
 Queued publications reject a disposed provider. The creation callback aborts admitted tasks that finish construction after their view closes.
 Disposal starts the current task abort before it waits for shared admission. The existing task abort promise owns that cleanup.
 Late profile updates retain their settings snapshot but cannot create an API handler after task disposal starts.
-Final provider teardown still waits for admitted installations and their task cleanup. Delegation checks the current parent instance before removal.
+Final provider teardown also drains the captured task after admission, even if queued reset removed it from the registry. Delegation checks the current parent instance before removal.
 The common preparation entry rejects aborted or abandoned tasks before it starts provider I/O.
-Parent return rejects when its completing child is no longer current or runnable.
+Parent return rejects stale or stopped view authority with `AskIgnoredError`. Both completion callers keep the saved action for replay. A live, current child can still return normally.
+After an acknowledged reset, all matching current tasks receive abort requests before any eviction wait. Eviction and interruption writes retain their serial order.
 Existing lifecycle reducers retain the persisted transition checks. Failed-history fallback stays unchanged.
 
 Reset can wait for earlier admitted I/O; no new deadline is added.
@@ -589,8 +590,8 @@ The task retains its checked pair through handoff. Organization policy is read a
 
 ### Model and source evidence
 
-`TaskAdmission` owns publication, reset, view teardown and admission/parent lock order. Its base has 1518 states;
-all 15 fault configurations fail. Its lock case has two actors and one parent owner.
+`TaskAdmission` owns publication, reset, view teardown and admission/parent lock order. Its base has 1425 states;
+all 19 fault configurations fail. Its lock case has two actors and one parent owner.
 It does not prove scheduler progress, general deadlock freedom, history deletion versus restore,
 or peer-window task cancellation. Bounded disposal checks cover abort, preparation and drain order.
 `TaskApiLifetime` checks API allocation after disposal. Cleanup I/O progress remains a gap.

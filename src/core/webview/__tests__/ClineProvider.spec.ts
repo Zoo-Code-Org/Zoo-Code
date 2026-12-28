@@ -313,6 +313,7 @@ vi.mock("../../task/Task", () => ({
 		return {
 			api: undefined,
 			abortTask: vi.fn(),
+			requestAbort: vi.fn<Task["requestAbort"]>(),
 			run: vi.fn().mockResolvedValue(undefined),
 			dispose: vi.fn().mockResolvedValue(undefined),
 			handleWebviewAskResponse: vi.fn(),
@@ -481,6 +482,7 @@ describe("ClineProvider", () => {
 			const task: any = {
 				api: undefined,
 				abortTask: vi.fn(),
+				requestAbort: vi.fn<Task["requestAbort"]>(),
 				run: vi.fn().mockResolvedValue(undefined),
 				dispose: vi.fn().mockResolvedValue(undefined),
 				handleWebviewAskResponse: vi.fn(),
@@ -4104,25 +4106,35 @@ describe("ClineProvider", () => {
 				shutdownComplete = true
 			})
 			.catch(() => {})
-		await vi.waitFor(() => expect(currentTask.abortTask).toHaveBeenCalledTimes(2))
-		expect(currentTask.dispose).not.toHaveBeenCalled()
-		expect(remainingTask.abortTask).not.toHaveBeenCalled()
+		try {
+			await vi.waitFor(() => expect(currentTask.abortTask).toHaveBeenCalledTimes(1))
+			expect(currentTask.dispose).not.toHaveBeenCalled()
+			expect(remainingTask.abortTask).not.toHaveBeenCalled()
 
-		resolveCurrentAbort()
-		await vi.waitFor(() => expect(currentTask.dispose).toHaveBeenCalledOnce())
-		expect(remainingTask.abortTask).not.toHaveBeenCalled()
+			resolveCurrentAbort()
+			await vi.waitFor(() => expect(currentTask.dispose).toHaveBeenCalledOnce())
+			expect(remainingTask.abortTask).not.toHaveBeenCalled()
 
-		resolveCurrentCleanup()
-		await vi.waitFor(() => expect(remainingTask.abortTask).toHaveBeenCalledOnce())
-		expect(remainingTask.dispose).not.toHaveBeenCalled()
+			resolveCurrentCleanup()
+			await vi.waitFor(() => expect(remainingTask.abortTask).toHaveBeenCalledOnce())
+			expect(remainingTask.dispose).not.toHaveBeenCalled()
 
-		resolveRemainingAbort()
-		await vi.waitFor(() => expect(remainingTask.dispose).toHaveBeenCalledOnce())
+			resolveRemainingAbort()
+			await vi.waitFor(() => expect(remainingTask.dispose).toHaveBeenCalledOnce())
 
-		expect(shutdownComplete).toBe(false)
-		resolveRemainingCleanup()
-		await shutdown
-		expect(shutdownComplete).toBe(true)
+			expect(shutdownComplete).toBe(false)
+			resolveRemainingCleanup()
+			await shutdown
+			expect(shutdownComplete).toBe(true)
+			expect(currentTask.abortTask).toHaveBeenCalledTimes(2)
+			expect(currentTask.dispose).toHaveBeenCalledTimes(2)
+		} finally {
+			resolveCurrentAbort()
+			resolveCurrentCleanup()
+			resolveRemainingAbort()
+			resolveRemainingCleanup()
+			await shutdown
+		}
 	})
 
 	test("dispose continues draining tasks after cleanup rejects", async () => {
@@ -4148,7 +4160,7 @@ describe("ClineProvider", () => {
 
 		await expect(provider.dispose()).resolves.toBeUndefined()
 
-		expect(currentTask.dispose).toHaveBeenCalledOnce()
+		expect(currentTask.dispose).toHaveBeenCalledTimes(2)
 		expect(remainingTask.dispose).toHaveBeenCalledOnce()
 		expect(logSpy).toHaveBeenCalledWith(
 			"[ClineProvider#dispose] Task cleanup failed for current-task.current-instance: cleanup failed",
@@ -4178,7 +4190,7 @@ describe("ClineProvider", () => {
 		await expect(provider.dispose()).resolves.toBeUndefined()
 
 		expect(currentTask.abortTask).toHaveBeenCalledTimes(2)
-		expect(currentTask.dispose).toHaveBeenCalledOnce()
+		expect(currentTask.dispose).toHaveBeenCalledTimes(2)
 		expect(remainingTask.abortTask).toHaveBeenCalledOnce()
 		expect(remainingTask.dispose).toHaveBeenCalledOnce()
 	})
@@ -10110,10 +10122,11 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						await creating
 						const result = await following
 						if (next === "delegate" || next === "return") {
-							if (next === "delegate") {
-								expect("error" in result).toBe(true)
-								if ("error" in result) expect(result.error).toBeInstanceOf(Error)
-							} else expect(result).toEqual({ value: false })
+							expect("error" in result).toBe(true)
+							if ("error" in result)
+								expect(result.error).toMatchObject({
+									message: expect.stringContaining("no longer current"),
+								})
 							expect(provider.getCurrentTask()?.taskId).toBe("first-start")
 						} else {
 							expect("value" in result).toBe(true)
@@ -10419,6 +10432,252 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				},
 			)
 
+			it("accepts the current child before reading its parent", async () => {
+				const { task } = await setupIncumbent()
+				const read = vi
+					.spyOn(provider, "getTaskWithId")
+					.mockRejectedValueOnce(new Error("parent read boundary"))
+				await expect(
+					provider.reopenParentFromDelegation({
+						parentTaskId: "accepted-parent",
+						childTaskId: task.taskId,
+						originTask: task,
+						completionResultSummary: "done",
+					}),
+				).rejects.toThrow("parent read boundary")
+				expect(read).toHaveBeenCalledExactlyOnceWith("accepted-parent")
+			})
+
+			it.each(["tool", "replay"] as const)(
+				"keeps the saved completion when navigation wins against %s return",
+				async (caller) => {
+					const { task: child } = await setupIncumbent()
+					const { CloudService } = await import("@roo-code/cloud")
+					const cloud = vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
+					const { Task: RealTask } =
+						await vi.importActual<typeof import("../../task/Task")>("../../task/Task")
+					const { attemptCompletionTool } = await import("../../tools/AttemptCompletionTool")
+					const { AskIgnoredError } = await import("../../task/AskIgnoredError")
+					const action = {
+						kind: "finish_subtask" as const,
+						actionId: "saved-completion",
+						approvalText: "Finish child",
+						parentTaskId: "completion-parent",
+						result: "Saved result",
+					}
+					Object.assign(child, {
+						parentTaskId: action.parentTaskId,
+						pendingAction: action,
+						providerRef: { deref: () => provider },
+						ask: vi.fn().mockResolvedValue({ response: "yesButtonClicked" }),
+						waitForCurrentAssistantMessagePersistence: vi.fn().mockResolvedValue(true),
+						clearPendingActionAfterDurableResult:
+							RealTask.prototype["clearPendingActionAfterDurableResult"].bind(child),
+					})
+					await provider.taskHistoryStore.initialized
+					const history = { number: 1, ts: 1, task: "completion", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+					provider.taskHistoryStore["cache"].set(action.parentTaskId, {
+						...history,
+						id: action.parentTaskId,
+						status: "delegated",
+						awaitingChildId: child.taskId,
+						delegatedToId: child.taskId,
+					})
+					provider.taskHistoryStore["cache"].set(child.taskId, {
+						...history,
+						id: child.taskId,
+						status: "active",
+						parentTaskId: action.parentTaskId,
+						pendingAction: action,
+					})
+					let release = () => {}
+					let entered = () => {}
+					const gate = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+						entered()
+						await gate
+						return []
+					})
+					const clear = vi.spyOn(provider, "clearPendingTaskAction")
+					const reopen = vi.spyOn(provider, "reopenParentFromDelegation")
+					const navigating = provider.createTask("navigation", undefined, undefined, {
+						taskId: "completion-navigation",
+						startTask: false,
+					})
+					let returning: Promise<unknown> | undefined
+					try {
+						await started
+						returning = (
+							caller === "tool"
+								? attemptCompletionTool["delegateToParent"](
+										child,
+										action.result,
+										provider,
+										action.actionId,
+										async () => true,
+										vi.fn(),
+									)
+								: RealTask.prototype["resumePendingTaskAction"].call(child, action)
+						).catch((error: unknown) => error)
+						await flushMacrotasks()
+						expect(reopen).toHaveBeenCalledOnce()
+						expect(provider.getCurrentTask()).toBe(child)
+						release()
+						const root = await navigating
+						const result = await returning
+						expect(clear).not.toHaveBeenCalled()
+						expect(result).toBeInstanceOf(AskIgnoredError)
+						expect(provider.taskHistoryStore.get(child.taskId)?.pendingAction).toEqual(action)
+						expect(provider.taskHistoryStore.get(action.parentTaskId)?.awaitingChildId).toBe(child.taskId)
+						expect(provider.getCurrentTask()).toBe(root)
+					} finally {
+						release()
+						await Promise.allSettled([navigating, ...(returning ? [returning] : [])])
+						cloud.mockRestore()
+					}
+				},
+			)
+
+			it.each(["resolve", "reject"] as const)(
+				"drains a captured task removed by queued reset (%s)",
+				async (outcome) => {
+					const { task } = await setupIncumbent()
+					const { CloudService } = await import("@roo-code/cloud")
+					const cloud = vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
+					const peer = new ClineProvider(
+						mockContext,
+						mockOutputChannel,
+						"editor",
+						provider.contextProxy,
+						new WebviewFocusTracker(),
+					)
+					vi.spyOn(peer, "postStateToWebview").mockResolvedValue(undefined)
+					let release = () => {}
+					let entered = () => {}
+					let finishCleanup = () => {}
+					let failCleanup = (_error: Error) => {}
+					const gate = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					const started = new Promise<void>((resolve) => {
+						entered = resolve
+					})
+					const cleanup = new Promise<void>((resolve, reject) => {
+						finishCleanup = resolve
+						failCleanup = reject
+					})
+					task.dispose = vi.fn<Task["dispose"]>(() => cleanup)
+					task.abortTask = vi.fn<Task["abortTask"]>(async () => {
+						void task.dispose().catch(() => {})
+					})
+					vi.spyOn(peer.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+						entered()
+						await gate
+						return []
+					})
+					const creating = peer.createTask("earlier", undefined, undefined, {
+						taskId: "drain-peer",
+						startTask: false,
+					})
+					const teardown = vi.spyOn(provider.customModesManager, "dispose")
+					let resetting: Promise<void> | undefined
+					let closing: Promise<void> | undefined
+					let settled = false
+					try {
+						await started
+						vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(
+							t("common:answers.yes") as never,
+						)
+						resetting = peer.resetState()
+						await flushMacrotasks()
+						closing = provider.dispose().finally(() => {
+							settled = true
+						})
+						release()
+						await creating
+						await resetting
+						await flushMacrotasks()
+						expect(provider.getCurrentTask()).toBeUndefined()
+						expect(settled).toBe(false)
+						expect(teardown).not.toHaveBeenCalled()
+						if (outcome === "reject") failCleanup(new Error("cleanup failed"))
+						else finishCleanup()
+						await closing
+						expect(teardown).toHaveBeenCalledOnce()
+					} finally {
+						release()
+						finishCleanup()
+						await Promise.allSettled([
+							creating,
+							...(resetting ? [resetting] : []),
+							...(closing ? [closing] : []),
+						])
+						await provider.dispose()
+						await peer.dispose()
+						cloud.mockRestore()
+					}
+				},
+			)
+
+			it("requests abort in every view before waiting for the first eviction", async () => {
+				const { CloudService } = await import("@roo-code/cloud")
+				const cloud = vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
+				const { Task: RealTask } = await vi.importActual<typeof import("../../task/Task")>("../../task/Task")
+				function makeRealTask(options: TaskOptions) {
+					return new RealTask(options)
+				}
+				vi.mocked(Task).mockImplementationOnce(makeRealTask).mockImplementationOnce(makeRealTask)
+				const { task: first } = await setupIncumbent()
+				const peer = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					provider.contextProxy,
+					new WebviewFocusTracker(),
+				)
+				vi.spyOn(peer, "postStateToWebview").mockResolvedValue(undefined)
+				const later = await peer.createTask("later", undefined, undefined, {
+					taskId: "later-reset-task",
+					startTask: false,
+				})
+				let release = () => {}
+				let entered = () => {}
+				const gate = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				const started = new Promise<void>((resolve) => {
+					entered = resolve
+				})
+				const abort = vi.spyOn(first, "abortTask").mockImplementation(async () => {
+					entered()
+					await gate
+				})
+				vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(t("common:answers.yes") as never)
+				const resetting = peer.resetState()
+				try {
+					await started
+					expect(later.abort).toBe(true)
+					expect(later.abandoned).toBe(true)
+					expect(peer.getCurrentTask()).toBe(later)
+					release()
+					await resetting
+					expect(peer.getCurrentTask()).toBeUndefined()
+				} finally {
+					release()
+					await Promise.allSettled([resetting])
+					abort.mockRestore()
+					await first.dispose()
+					await later.dispose()
+					await peer.dispose()
+					cloud.mockRestore()
+				}
+			})
+
 			it.each([false, true])("resets matching views (interruption failure: %s)", async (failure) => {
 				await setupIncumbent()
 				const { CloudService } = await import("@roo-code/cloud")
@@ -10527,6 +10786,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 							"A child task stopped. Its saved status could not update. Reopen it to finish or cancel it.",
 						)
 					expect(foreign.getCurrentTask()).toBe(foreignTask)
+					expect(foreignTask.requestAbort).not.toHaveBeenCalled()
 					expect(peer.postStateToWebview).toHaveBeenCalled()
 					expect(foreign.postStateToWebview).not.toHaveBeenCalled()
 					expect(peer["localModeConfigIds"].size).toBe(0)
@@ -10728,7 +10988,8 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						} finally {
 							releaseRead()
 						}
-						await expect(returning).resolves.toBe(outcome === "return")
+						if (outcome === "return") await expect(returning).resolves.toBe(true)
+						else await expect(returning).rejects.toThrow("Completing task is no longer current")
 						if (following) {
 							await following
 							expect(provider.getCurrentTask()?.taskId).toBe("following-root")

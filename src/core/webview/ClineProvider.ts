@@ -1076,9 +1076,13 @@ export class ClineProvider
 		// hold the event loop after the provider is torn down.
 		this.taskScheduler.cancelQueued()
 		const currentTask = this.getCurrentTask()
-		if (currentTask) void this.drainTaskDisposal(currentTask, () => currentTask.abortTask(true))
+		const currentAbort = currentTask
+			? this.drainTaskDisposal(currentTask, () => currentTask.abortTask(true))
+			: undefined
 		// Finish an admitted installation before teardown removes its task. New admissions reject disposal.
 		await ClineProvider.taskAdmissions.get(this.contextProxy)
+		if (currentAbort) await currentAbort
+		if (currentTask) await this.drainTaskDisposal(currentTask)
 
 		// Clear all tasks from the stack. The first pop goes through evictCurrentTask()
 		// so an active delegated child is marked interrupted before the extension shuts down,
@@ -3855,6 +3859,9 @@ export class ClineProvider
 				if (!(error instanceof ProviderSettingsResetCleanupError)) throw error
 				cleanupError = error
 			}
+			for (const provider of ClineProvider.getAllInstances()) {
+				if (provider.contextProxy === this.contextProxy) provider.getCurrentTask()?.requestAbort(true)
+			}
 			await ClineProvider.broadcastTelemetryState()
 		})
 
@@ -5243,13 +5250,14 @@ export class ClineProvider
 		const { parentTaskId, childTaskId, completionResultSummary, pendingActionId } = params
 		return this.runDelegationTransition(parentTaskId, async () => {
 			const currentChild = this.getCurrentTask()
-			// A false result retires the action in callers. A replacement can own that same action.
-			if (currentChild?.taskId === childTaskId && currentChild !== originTask) {
+			// Losing view authority must not retire a saved completion that can still be replayed.
+			if (
+				currentChild !== originTask ||
+				currentChild?.taskId !== childTaskId ||
+				currentChild.abort ||
+				currentChild.abandoned
+			) {
 				throw new AskIgnoredError("Completing task is no longer current")
-			}
-			if (!currentChild || currentChild.taskId !== childTaskId || currentChild.abort || currentChild.abandoned) {
-				this.log(`[reopenParentFromDelegation] Aborting: child ${childTaskId} is no longer current`)
-				return false
 			}
 			const globalStoragePath = this.contextProxy.globalStorageUri.fsPath
 
