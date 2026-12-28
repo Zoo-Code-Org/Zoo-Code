@@ -1,39 +1,39 @@
 ---- MODULE ProviderAbortErrors ----
-\* Subsystem: the shared abort, timeout and error helpers the provider catches report.
+\* Subsystem: shared abort, timeout, and error helpers that provider catches report.
 \* Owner PRs: #2800 (u0 of #2799) and #2627 (U0b of #2486). One module for both.
-
-\* Source: createAbortError, createTimeoutError, handleOpenAIRequestError, getRequestTimeoutMs.
-\* Sink: the contract error the provider catch reports to the caller (kind, phase, cause).
-
-\* The classifier verdict, the HTTP status value and "failure in hand" are oracles.
-\* Builder and report are two stages; a dropped builder field fails CauseKeptWhenAttributed.
-
-\* F1 A report reaches the caller without its phase or cause. -> ReportKeepsPhaseAndCause.
+\* Source: createAbortError, createTimeoutError, getRequestTimeoutMs (on main), and
+\* handleOpenAIRequestError (added by #2800, not on main yet).
+\* Sink: the contract error that the provider catch reports (kind, phase, cause).
+\* Oracles: classifier verdict, HTTP status value, and whether a failure is in hand.
+\* Builder and report are two stages; a dropped field fails its stage invariant.
+\* F1 A report drops its phase or cause. -> ReportKeepsPhaseAndCause.
 \* F2 An HTTP failure loses its identity to a racing abort. -> HttpIdentitySurvivesRacingAbort.
-
-\* F3 A deadline report names a phase other than the seeing path. -> PhaseNamedPerCallSite.
-\* F4 A deadline report discards the cause or invents one. -> CauseKeptWhenAttributed.
-
+\* F3 A deadline report names the wrong phase. -> PhaseNamedPerCallSite.
+\* F4 A deadline report drops the cause or invents one. -> CauseKeptWhenAttributed.
 \* F5 Two modules assemble the same timeout report. -> SingleHome.
-\* Modeled: two deadline paths that name a phase, the kept cause, the racing HTTP status,
-
-\* the phase-less export. Input rule: causeIn names a cause only when a failure is in hand.
-\* EXPECTED (before the run): base is clean over a small state space; I do NOT expect a new
-
-\* failure. A clean base run is data, not a miss.
-\* Configs: ProviderAbortErrors.cfg (Variant = Fixed via the MC FixedMode, all six invariants)
-\* must pass. Must fail: DropCause.cfg, PhaselessDuplicate.cfg, LoseHttpIdentity.cfg,
-\* CauseSwapped.cfg, one target invariant each.
-\* Adjacency: StreamReadCancellation covers Task-side reads; this module covers the catch report.
-
-\* Ratchet: #2801 terminal-status finding added to HttpIdentitySurvivesRacingAbort.
-\* Round 2026-12-13 (#2962): added 2 (timeout report yields to a settled HTTP status; two
-\* opaque cause identities with a swap control); the Fixed default moved to the MC module.
-\* Totals: covered 0, added 4, gap 0.
-\* Cost: about 10 agent minutes. FOUND: base passes (232 states); CauseSwapped, DropCause,
-\* PhaselessDuplicate and LoseHttpIdentity violate their named invariant (73, 73, 28, 63 states).
-
-\* Gate: check.sh on main carries -noGenerateSpecTE (bot 2fc6e59c22); ran the pre-bot invocation.
+\* Modeled: two phase-naming deadline paths, kept cause, racing HTTP status, and the
+\* phaseless export. Input rule: causeIn names a cause only when a failure is in hand.
+\* Fixed is the target state: on main, abort-signal.ts still exports phaseless
+\* createTimeoutError(providerName) (friendli.ts, lm-studio.ts, qwen-code.ts, and
+\* thoughtSignatureDrain.ts call it). PR #2627 removes that duplicate.
+\* EXPECTED (before the run): base is clean over a small state space; I do not expect
+\* a new failure. A clean base run is data, not a miss.
+\* Configs: ProviderAbortErrors.cfg (Variant = Fixed via MC FixedMode, all six invariants)
+\* must pass. Must fail: CauseSwapped, DropCause, DropReportCause, LoseHttpIdentity,
+\* PhaselessDuplicate, and WrongPhase (one target invariant each).
+\* Adjacency: StreamReadCancellation covers Task reads; this module covers catch reports.
+\* Ratchet: #2801 added 1 (terminal HTTP status in HttpIdentitySurvivesRacingAbort).
+\* Round 2026-12-13 (#2962): added 2 (timeout yields to settled HTTP status; two opaque
+\* cause identities with a swap control). Moving Fixed to MC was a layout fix.
+\* Round 2026-12-23 (#3164): fixed 6 spec findings (source origin, Fixed target state and
+\* #2627, header block join, ratchet total, two sabotage variants, exact TLC command).
+\* Totals: covered 0, added 3, gap 0 (plus 6 spec findings in #3164).
+\* Cost: about 10 agent minutes. FOUND: base passes (232 distinct, 667 generated, depth 8).
+\* Variants fail target invariant (distinct/gen/depth): CauseSwapped 73/144/5, DropCause
+\* 73/144/5, DropReportCause 130/291/6, LoseHttpIdentity 63/112/4, PhaselessDuplicate
+\* 28/40/4, WrongPhase 67/127/5.
+\* Gate: TLA_JAR=<jar> ./check.sh ProviderAbortErrors (runs per config:
+\* java -XX:+UseParallelGC -cp <jar> tlc2.TLC -noGenerateSpecTE -metadir <tmp> -config <cfg> ProviderAbortErrorsMC.tla).
 EXTENDS Naturals
 
 CONSTANTS Sites, Variant
@@ -75,9 +75,12 @@ SeeDeadline(path) ==
                 repCause, httpArrived, abortFired, httpAtReport>>
 
 \* The call site names the phase of the path that saw the deadline (#2627 rule).
+\* WrongPhase picks the other phase to test PhaseNamedPerCallSite.
 NamePhase ==
   /\ deadlineAt # "none"
-  /\ named' = PhaseOf(deadlineAt)
+  /\ named' = IF Variant = "WrongPhase"
+              THEN (IF deadlineAt = "catalog" THEN "completion request" ELSE "model discovery")
+              ELSE PhaseOf(deadlineAt)
   /\ UNCHANGED <<deadlineAt, hadCause, causeIn, home, builtPhase, builtCause, repKind,
                 repPhase, repCause, httpArrived, abortFired, httpAtReport>>
 
@@ -107,8 +110,8 @@ BuildTimeout ==
   /\ UNCHANGED <<deadlineAt, hadCause, causeIn, named, repKind, repPhase, repCause,
                 httpArrived, abortFired, httpAtReport>>
 
-\* The phase-less duplicate from abort-signal.ts: no phase argument, no cause argument.
-\* Reachable only when the export comes back (PhaselessDuplicate).
+\* The phase-less duplicate in abort-signal.ts (#2627 removes it): no phase or cause.
+\* Modeled only under PhaselessDuplicate; Fixed is the target state after #2627.
 
 BuildPhaseless ==
   /\ Variant = "PhaselessDuplicate"
@@ -150,7 +153,7 @@ ReportRace ==
                 httpArrived, abortFired>>
 
 \* The catch reports the deadline as a timeout error, keeping the builder's fields.
-\* A settled HTTP status beats the pending timeout report; the snapshot records arrival.
+\* DropReportCause drops builtCause to test ReportKeepsPhaseAndCause.
 ReportTimeout ==
   /\ deadlineAt # "none"
   /\ home # "none"
@@ -158,7 +161,7 @@ ReportTimeout ==
   /\ ~httpArrived
   /\ repKind' = "timeout"
   /\ repPhase' = builtPhase
-  /\ repCause' = builtCause
+  /\ repCause' = IF Variant = "DropReportCause" THEN "none" ELSE builtCause
   /\ httpAtReport' = httpArrived
   /\ UNCHANGED <<deadlineAt, hadCause, causeIn, named, home, builtPhase, builtCause,
                 httpArrived, abortFired>>
