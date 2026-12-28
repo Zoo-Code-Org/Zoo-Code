@@ -500,6 +500,17 @@ describe("buildManifest", () => {
 			),
 			`unexpected breakdown header: ${printed}`,
 		)
+		const expectedRows = [
+			"\t210\tpackages/telemetry/src/a-first.ts",
+			"\t180\tpackages/telemetry/src/b-second.ts",
+			"\t120\tpackages/telemetry/src/c-third.ts",
+			"\t10\tpackages/telemetry/src/d-fourth.ts",
+		]
+		assert.deepEqual(
+			printed.trimEnd().split("\n").slice(1),
+			expectedRows,
+			`unexpected stderr breakdown rows: ${printed}`,
+		)
 		assert.ok(
 			failure.message.includes(
 				"Largest contributors: packages/telemetry/src/a-first.ts (210), " +
