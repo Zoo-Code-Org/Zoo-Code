@@ -835,7 +835,7 @@ export async function executeCommandInTerminal(
 			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}`,
 		]
 	} else {
-		const preview = interceptor?.getPreview() || latestCompressedOutput
+		const preview = exitDetails ? latestCompressedOutput : interceptor?.getPreview() || latestCompressedOutput
 		return [
 			false,
 			[

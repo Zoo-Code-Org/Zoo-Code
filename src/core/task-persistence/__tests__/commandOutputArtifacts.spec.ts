@@ -57,6 +57,8 @@ describe("task command output references", () => {
 		const file = path.join(directory, name)
 		await fs.writeFile(file, "preserved")
 		expect(await listCommandOutputs(directory)).toEqual([])
+		expect(releaseClosedCapture("bad.ready")).toBe(false)
+		expect(releaseClosedCapture("cmd-124." + (process.pid + 1) + ".ready")).toBe(false)
 		expect(releaseClosedCapture(file)).toBe(true)
 		expect(await listCommandOutputs(directory)).toEqual([name])
 		const id = await registerCommandOutput(directory, { file, move: true })

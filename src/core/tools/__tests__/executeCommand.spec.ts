@@ -16,9 +16,9 @@ import { registerCommandOutput } from "../../task-persistence/commandOutputArtif
 vitest.mock("../../../utils/storage", () => ({
 	getTaskDirectoryPath: vitest.fn().mockResolvedValue("/storage/tasks/test-task"),
 }))
-vitest.mock("../../task-persistence/commandOutputArtifacts", () => ({
+vitest.mock("../../task-persistence/commandOutputArtifacts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../task-persistence/commandOutputArtifacts")>()),
 	registerCommandOutput: vitest.fn(),
-	releaseClosedCapture: vitest.fn(() => false),
 }))
 const filesystemMocks = vitest.hoisted(() => ({
 	rename: vitest.fn().mockResolvedValue(undefined),
@@ -639,7 +639,8 @@ describe("executeCommand", () => {
 			)
 			mockTerminal.runCommand.mockImplementation((_command: string, events: RooTerminalCallbacks) => {
 				events.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
-				finish = Promise.resolve(events.onCompleted("visible", mockProcess))
+				void events.onLine("incomplete", mockProcess)
+				finish = Promise.resolve(events.onCompleted("final snapshot", mockProcess))
 				return mockProcess
 			})
 			const execution = executeCommandInTerminal(mockTask, {
@@ -653,6 +654,8 @@ describe("executeCommand", () => {
 			expect(registerCommandOutput).toHaveBeenCalledOnce()
 			const [, answer] = await execution
 			expect(answer).toContain("Output is being saved")
+			expect(answer).toContain("final snapshot")
+			expect(answer).not.toContain("incomplete")
 			expect(answer).not.toContain("Artifact ID:")
 			publish("output-7")
 			await finish
