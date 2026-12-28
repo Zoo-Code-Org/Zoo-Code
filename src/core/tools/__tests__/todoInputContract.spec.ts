@@ -1,3 +1,4 @@
+import { getLatestTodo } from "../../../shared/todo"
 import type { ClineMessage, TodoItem } from "@roo-code/types"
 import type { Task } from "../../task/Task"
 import type { ToolCallbacks } from "../BaseTool"
@@ -236,6 +237,17 @@ describe("native TODO calls", () => {
 		)
 		restoreTodoListForTask(task)
 		expect(task.todoList?.[0]?.id).toBe("existing")
+	})
+	it("distinguishes an accepted empty list from a missing checklist in a delegated task", () => {
+		const seed = fixture().state.todoList
+		const cleared = {
+			type: "say",
+			say: "user_edit_todos",
+			ts: 1,
+			text: JSON.stringify({ tool: "updateTodoList", todos: [] }),
+		} as const
+		expect(getLatestTodo([cleared], 1, seed)).toEqual(seed)
+		expect(getLatestTodo([cleared], 2, seed)).toEqual([])
 	})
 	it("requires approval before an intentional empty replacement", async () => {
 		const { state, task, callbacks } = fixture()

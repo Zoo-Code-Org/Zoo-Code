@@ -75,3 +75,48 @@ describe("ChatRow - denied commands", () => {
 		expect(screen.getByTestId("command-execution")).toHaveAttribute("data-denied", "false")
 	})
 })
+
+vi.mock("../TodoChangeDisplay", () => ({
+	TodoChangeDisplay: ({
+		previousTodos,
+		newTodos,
+	}: React.ComponentProps<typeof import("../TodoChangeDisplay").TodoChangeDisplay>) => (
+		<div data-testid="checklist">{JSON.stringify([previousTodos, newTodos])}</div>
+	),
+}))
+
+it.each(["proposedTodos", "todos"])("renders %s against the last accepted list", (key) => {
+	const item = { id: "a", content: "original", status: "pending" }
+	const proposal = { ...item, content: "replacement" }
+	const tool = "updateTodoList"
+	const message = {
+		type: "ask" as const,
+		ask: "tool" as const,
+		ts: 3,
+		text: JSON.stringify({ tool, [key]: [proposal] }),
+	}
+	renderWithExtensionState(
+		<ChatRowContent
+			message={message}
+			isExpanded={false}
+			isLast={false}
+			isStreaming={false}
+			onToggleExpand={vi.fn()}
+			onSuggestionClick={vi.fn()}
+			onBatchFileResponse={vi.fn()}
+			onFollowUpUnmount={vi.fn()}
+			isFollowUpAnswered={false}
+		/>,
+		{
+			state: {
+				clineMessages: [
+					{ type: "say", say: "user_edit_todos", ts: 1, text: JSON.stringify({ tool, todos: [item] }) },
+					{ ...message, ts: 2, autoApprovalDecision: "deny", text: JSON.stringify({ tool, todos: [] }) },
+					message,
+					{ type: "say", say: "user_edit_todos", ts: 4, text: JSON.stringify({ tool, todos: [] }) },
+				],
+			},
+		},
+	)
+	expect(screen.getByTestId("checklist").textContent).toBe(JSON.stringify([[item], [proposal]]))
+})

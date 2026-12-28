@@ -200,6 +200,7 @@ export const ChatRowContent = ({
 		mode,
 		apiConfiguration,
 		clineMessages,
+		currentTaskTodos,
 		currentTaskItem,
 		enableCheckpoints,
 		timeFormat,
@@ -585,7 +586,7 @@ export const ChatRowContent = ({
 				}
 				const todos = proposal.proposedTodos ?? proposal.todos ?? []
 				// Get previous todos from the latest todos in the task context
-				const previousTodos = getLatestTodo(clineMessages.filter((row) => row.ts < message.ts))
+				const previousTodos = getLatestTodo(clineMessages, message.ts, currentTaskTodos)
 
 				return <TodoChangeDisplay previousTodos={previousTodos} newTodos={todos} />
 			}
