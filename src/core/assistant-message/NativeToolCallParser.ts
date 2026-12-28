@@ -72,11 +72,11 @@ export class NativeToolCallParser {
 		return `${encode(id)}::${encode(name)}`
 	}
 
-	// Raw chunk tracking state (keyed by index from one API stream)
+	// Raw chunk tracking state (keyed by provider slot, or by call id/name when no slot arrives)
 	private static rawChunkTrackersByScope = new WeakMap<
 		object,
 		Map<
-			number,
+			string,
 			{
 				id?: string
 				name: string
@@ -135,7 +135,7 @@ export class NativeToolCallParser {
 	 */
 	public static processRawChunk(
 		chunk: {
-			index: number
+			index?: number
 			id?: string
 			name?: string
 			arguments?: string
@@ -146,10 +146,15 @@ export class NativeToolCallParser {
 		const { index, id, name, arguments: args } = chunk
 		const rawChunkTracker = this.getRawChunkTracker(scope)
 
-		let tracked = rawChunkTracker.get(index)
+		// Key the tracker by the provider slot when one arrives. An absent
+		// slot keys by call id and name, so argument-only deltas before
+		// either arrives buffer under one pending slot and no two
+		// index-less calls alias each other (LIFE-GAP-008).
+		const trackerKey = index !== undefined ? `slot:${index}` : id ? `id:${id}` : `pending${name ? `:${name}` : ""}`
+		let tracked = rawChunkTracker.get(trackerKey)
 
-		// Create the tracker on first sight of this index, independent of whether
-		// an id has arrived yet. Keying the lifecycle by index (not id) ensures any
+		// Create the tracker on first sight of this slot, independent of whether
+		// an id has arrived yet. Keying the lifecycle by slot (not id) ensures any
 		// `arguments` that stream before the id is known are buffered rather than dropped.
 		if (!tracked) {
 			tracked = {
@@ -159,7 +164,7 @@ export class NativeToolCallParser {
 				hasStarted: false,
 				deltaBuffer: [],
 			}
-			rawChunkTracker.set(index, tracked)
+			rawChunkTracker.set(trackerKey, tracked)
 		}
 
 		// Record id and name as they arrive (they may come in separate chunks).

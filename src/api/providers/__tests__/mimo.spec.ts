@@ -148,7 +148,7 @@ describe("MimoHandler", () => {
 			expect(result).toHaveLength(1)
 			const msg = result[0] as any
 			expect(msg.tool_calls).toHaveLength(1)
-			expect(msg.tool_calls[0].id).toBe("call_123")
+			expect(msg.tool_calls[0].id).toBe("call__123")
 			expect(msg.tool_calls[0].function.name).toBe("read_file")
 			expect(msg.tool_calls[0].function.arguments).toBe('{"path":"README.md"}')
 		})
@@ -228,7 +228,7 @@ describe("MimoHandler", () => {
 			const result = convert(messages)
 			const msg = result[0] as any
 			expect(msg.role).toBe("tool")
-			expect(msg.tool_call_id).toBe("call_123")
+			expect(msg.tool_call_id).toBe("call__123")
 			expect(msg.content).toBe("File contents here")
 		})
 
@@ -356,7 +356,7 @@ describe("MimoHandler", () => {
 			expect((result[1] as any).tool_calls).toHaveLength(1)
 			// tool result
 			expect(result[2].role).toBe("tool")
-			expect((result[2] as any).tool_call_id).toBe("call_1")
+			expect((result[2] as any).tool_call_id).toBe("call__1")
 		})
 	})
 
@@ -577,7 +577,7 @@ describe("MimoHandler", () => {
 
 			const toolChunks = chunks.filter((c) => c.type === "tool_call_partial")
 			expect(toolChunks).toHaveLength(2)
-			expect(toolChunks[0].id).toBe("call_abc")
+			expect(toolChunks[0].id).toBe("call__abc")
 			expect(toolChunks[0].name).toBe("read_file")
 			expect(toolChunks[0].arguments).toBe('{"path')
 			expect(toolChunks[1].arguments).toBe('":"test.ts"}')
@@ -674,7 +674,7 @@ describe("MimoHandler", () => {
 			expect(params.messages[2].reasoning_content).toBeUndefined()
 			expect(params.messages[2].tool_calls).toHaveLength(1)
 			expect(params.messages[3].role).toBe("tool")
-			expect(params.messages[3].tool_call_id).toBe("call_1")
+			expect(params.messages[3].tool_call_id).toBe("call__1")
 		})
 
 		it("should not include tools param when no tools provided", async () => {

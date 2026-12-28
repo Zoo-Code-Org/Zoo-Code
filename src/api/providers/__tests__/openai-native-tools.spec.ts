@@ -312,16 +312,16 @@ describe("OpenAiNativeHandler MCP tool schema handling", () => {
 		const chunks = (await collectStream(stream)).filter((chunk) => chunk.type === "tool_call_partial")
 
 		expect(chunks.length).toBe(2)
+		// No slot arrives on these deltas. The chunk carries no index,
+		// so two calls cannot alias onto slot 0 (LIFE-GAP-008).
 		expect(chunks[0]).toEqual({
 			type: "tool_call_partial",
-			index: 0,
 			id: "call_123", // Should be filled from pendingToolCallId
 			name: "read_file", // Should be filled from pendingToolCallName
 			arguments: '{"path":',
 		})
 		expect(chunks[1]).toEqual({
 			type: "tool_call_partial",
-			index: 0,
 			id: "call_123",
 			name: "read_file",
 			arguments: '"/tmp/test.txt"}',

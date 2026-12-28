@@ -99,14 +99,29 @@ export async function* processResponsesApiStream(
 		) {
 			const callId = event.call_id || event.tool_call_id || event.id || event.item_id
 			const name = event.name || event.function_name
-			if (typeof callId === "string" && callId.length > 0 && typeof name === "string" && name.length > 0) {
-				streamedCallIds.add(callId)
-				yield {
-					type: "tool_call_partial",
-					index: event.index ?? 0,
-					id: callId,
-					name,
-					arguments: typeof event.delta === "string" ? event.delta : "",
+			// Deltas with at least one identity half stay live: the parser
+			// buffers them until both halves arrive. A delta with neither
+			// id nor name stays dropped: no slot can attribute it safely.
+			// An absent slot stays absent, so concurrent calls never
+			// alias onto index 0 (LIFE-GAP-008).
+			if (typeof event.delta === "string") {
+				const hasId = typeof callId === "string" && callId.length > 0
+				const hasName = typeof name === "string" && name.length > 0
+				// Mark streamed only when the partial carries both halves
+				// of the identity. A nameless delta buffers in the parser;
+				// the done event still supplies the full call for it.
+				if (hasId && hasName) {
+					streamedCallIds.add(callId)
+				}
+				if (hasId || hasName) {
+					const slot = typeof event.index === "number" ? event.index : event.output_index
+					yield {
+						type: "tool_call_partial",
+						...(typeof slot === "number" ? { index: slot } : {}),
+						...(hasId ? { id: callId } : {}),
+						...(hasName ? { name } : {}),
+						arguments: event.delta,
+					}
 				}
 			}
 			continue
