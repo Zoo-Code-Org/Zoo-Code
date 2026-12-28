@@ -366,6 +366,24 @@ describe("getEnvironmentDetails", () => {
 		expect(vi.mocked(pWaitFor)).toHaveBeenCalled()
 	})
 
+	it("reads an idle attached process exactly once after cooling", async () => {
+		const process = {
+			command: "build",
+			hasUnretrievedOutput: vi.fn(() => true),
+			getUnretrievedOutput: vi.fn(() => "late bytes"),
+		}
+		const terminal = {
+			id: 31,
+			process,
+			getProcessesWithOutput: () => [],
+			getCurrentWorkingDirectory: () => mockCwd,
+			cleanCompletedProcessQueue: vi.fn(),
+		}
+		;(TerminalRegistry.getTerminals as Mock).mockImplementation((busy: boolean) => (busy ? [] : [terminal]))
+		const result = await readEnvironmentText(mockCline as Task, true)
+		expect(result).toContain("late bytes")
+		expect(process.getUnretrievedOutput).toHaveBeenCalledOnce()
+	})
 	it("should include inactive terminals with output", async () => {
 		const mockProcess = {
 			command: "npm build",

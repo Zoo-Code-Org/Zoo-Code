@@ -69,7 +69,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 	// Get task-specific and background terminals.
 	const cooling = [
 		...TerminalRegistry.getTerminals(true, cline.taskId),
-		...TerminalRegistry.getBackgroundTerminals(true),
+		...TerminalRegistry.getBackgroundTerminals(true, cline.taskId),
 	]
 	if (cooling.length > 0) {
 		if (cline.didEditFile) {
@@ -184,12 +184,12 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 	// An idle terminal may have been reassigned while the workspace scan ran.
 	const busyTerminals = [
 		...TerminalRegistry.getTerminals(true, cline.taskId),
-		...TerminalRegistry.getBackgroundTerminals(true),
+		...TerminalRegistry.getBackgroundTerminals(true, cline.taskId),
 	]
 
 	const inactiveTerminals = [
 		...TerminalRegistry.getTerminals(false, cline.taskId),
-		...TerminalRegistry.getBackgroundTerminals(false),
+		...TerminalRegistry.getBackgroundTerminals(false, cline.taskId),
 	]
 
 	let terminalDetails = ""
@@ -215,7 +215,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 	// processes with output.
 	const terminalsWithOutput = inactiveTerminals.filter((terminal) => {
 		const completedProcesses = terminal.getProcessesWithOutput()
-		return completedProcesses.length > 0
+		return completedProcesses.length > 0 || terminal.process?.hasUnretrievedOutput()
 	})
 
 	// Only add the header if there are terminals with output.
@@ -228,6 +228,9 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 
 			// Get output from completed processes queue.
 			const completedProcesses = inactiveTerminal.getProcessesWithOutput()
+			const attached = inactiveTerminal.process
+			if (attached?.hasUnretrievedOutput() && !completedProcesses.includes(attached))
+				completedProcesses.push(attached)
 
 			for (const process of completedProcesses) {
 				let output = process.getUnretrievedOutput()

@@ -19,6 +19,12 @@ import { ShellIntegrationManager } from "./ShellIntegrationManager"
 
 export class TerminalRegistry {
 	private static terminals: RooTerminal[] = []
+	// Releasing a terminal clears its scheduling owner, not the owner of unread output.
+	private static readonly releasedOwner = new WeakMap<RooTerminal, string>()
+
+	private static hasPendingOutput(terminal: RooTerminal) {
+		return terminal.process?.hasUnretrievedOutput() || terminal.getProcessesWithOutput().length > 0
+	}
 	private static nextTerminalId = 1
 	private static disposables: vscode.Disposable[] = []
 	private static isInitialized = false
@@ -255,7 +261,9 @@ export class TerminalRegistry {
 					return false
 				}
 
-				return arePathsEqual(vscode.Uri.file(cwd).fsPath, terminalCwd)
+				if (!arePathsEqual(vscode.Uri.file(cwd).fsPath, terminalCwd)) return false
+				const owner = t.taskId ?? this.releasedOwner.get(t)
+				return owner === taskId || !this.hasPendingOutput(t)
 			})
 		}
 
@@ -264,6 +272,7 @@ export class TerminalRegistry {
 			terminal = this.createTerminal(cwd, provider)
 		}
 
+		this.releasedOwner.delete(terminal)
 		terminal.taskId = taskId
 
 		return terminal
@@ -319,13 +328,15 @@ export class TerminalRegistry {
 	 * @param busy Whether to get busy or non-busy terminals
 	 * @returns Array of Terminal objects
 	 */
-	public static getBackgroundTerminals(busy?: boolean): RooTerminal[] {
+	public static getBackgroundTerminals(busy?: boolean, reader?: string): RooTerminal[] {
 		return this.getAllTerminals().filter((t) => {
 			// Only get background terminals (taskId undefined).
 			if (t.taskId !== undefined) {
 				return false
 			}
 
+			const owner = this.releasedOwner.get(t)
+			if (reader !== undefined && owner !== undefined && owner !== reader) return false
 			// If busy is undefined, return all background terminals.
 			if (busy === undefined) {
 				return t.getProcessesWithOutput().length > 0 || t.process?.hasUnretrievedOutput()
@@ -383,6 +394,7 @@ export class TerminalRegistry {
 					}
 				}
 
+				this.releasedOwner.set(terminal, taskId)
 				terminal.taskId = undefined
 			}
 		})

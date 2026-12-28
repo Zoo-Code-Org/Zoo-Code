@@ -140,6 +140,19 @@ describe("TerminalRegistry", () => {
 	})
 
 	describe("getOrCreateTerminal", () => {
+		it.each([true, false])("keeps queued output with its task during transfer (released=%s)", async (released) => {
+			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "owner", "vscode")
+			if (!(first instanceof Terminal)) throw new Error("Expected a VS Code terminal")
+			const pending = vi.spyOn(first, "getProcessesWithOutput").mockReturnValue([new TerminalProcess(first)])
+			if (released) TerminalRegistry.releaseTerminalsForTask("owner")
+			const other = await TerminalRegistry.getOrCreateTerminal("/test/path", "successor", "vscode")
+			expect(other).not.toBe(first)
+			expect(TerminalRegistry.getBackgroundTerminals(false, "successor")).not.toContain(first)
+			expect(TerminalRegistry.getBackgroundTerminals(false, "owner").includes(first)).toBe(released)
+			pending.mockReturnValue([])
+			expect(await TerminalRegistry.getOrCreateTerminal("/test/path", "third", "vscode")).toBe(first)
+		})
+
 		it("reuses an idle VS Code terminal when the selected profile is unchanged", async () => {
 			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
 			const second = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
