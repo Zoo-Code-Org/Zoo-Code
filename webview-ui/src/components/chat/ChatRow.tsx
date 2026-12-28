@@ -27,7 +27,7 @@ import { formatPathTooltip } from "@src/utils/formatPathTooltip"
 
 import { ToolUseBlock, ToolUseBlockHeader } from "../common/ToolUseBlock"
 import UpdateTodoListToolBlock from "./UpdateTodoListToolBlock"
-import { getLatestTodo } from "@roo/todo"
+import { getLatestTodo, isTodoAcknowledgment } from "@roo/todo"
 import { TodoChangeDisplay } from "./TodoChangeDisplay"
 import CodeAccordion from "../common/CodeAccordion"
 import MarkdownBlock from "../common/MarkdownBlock"
@@ -1464,8 +1464,7 @@ export const ChatRowContent = ({
 					return <CodebaseSearchResultsDisplay results={results} />
 				case "user_edit_todos":
 					// Unedited acceptance already has a visible proposal. Older rows represent user edits.
-					if (safeJsonParse<{ acceptedUnchanged?: boolean }>(message.text)?.acceptedUnchanged === true)
-						return null
+					if (isTodoAcknowledgment(message)) return null
 					return <UpdateTodoListToolBlock userEdited onChange={() => {}} />
 				case "tool" as any:
 					// Handle say tool messages

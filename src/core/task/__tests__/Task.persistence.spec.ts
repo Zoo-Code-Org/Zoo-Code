@@ -1686,6 +1686,37 @@ describe("Task persistence", () => {
 			expect(mockTaskMetadata).toHaveBeenCalledWith(expect.objectContaining({ messages: [older, newer] }))
 			expect(task.clineMessages).toEqual([older])
 		})
+		it("keeps a late metadata read from publishing a superseded snapshot", async () => {
+			const updateTaskHistory = vi.fn().mockResolvedValue([])
+			const provider = { ...mockProvider, updateTaskHistory }
+			const task = new Task({ provider, apiConfiguration: mockApiConfig, task: "test task", startTask: false })
+			let resume!: () => void
+			let entered!: () => void
+			const started = new Promise<void>((r) => {
+				entered = r
+			})
+			const gate = new Promise<void>((r) => {
+				resume = r
+			})
+			const older = { ts: 1, type: "say", say: "text", text: "old" } as const
+			const newer = { ...older, ts: 2, text: "latest" }
+			mockSaveTaskMessages.mockResolvedValueOnce([older]).mockResolvedValueOnce([older, newer])
+			const metadata = await mockTaskMetadata()
+			mockTaskMetadata.mockImplementationOnce(async () => {
+				entered()
+				await gate
+				return metadata
+			})
+			task.clineMessages = [older]
+			const first = task["saveClineMessages"]()
+			await started
+			task.clineMessages.push(newer)
+			await task["saveClineMessages"]()
+			expect(updateTaskHistory).toHaveBeenCalledOnce()
+			resume()
+			await first
+			expect(updateTaskHistory).toHaveBeenCalledOnce()
+		})
 		it("uses authoritative replacement for explicit UI history overwrites", async () => {
 			const task = new Task({
 				provider: mockProvider,

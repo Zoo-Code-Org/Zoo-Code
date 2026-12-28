@@ -1,5 +1,15 @@
 import type { ClineMessage, TodoItem } from "@roo-code/types"
 
+/** Accepted proposals are part of persisted history but have their own visible ask. */
+export function isTodoAcknowledgment(message: ClineMessage): boolean {
+	if (message.type !== "say" || message.say !== "user_edit_todos" || !message.text) return false
+	try {
+		return JSON.parse(message.text)?.acceptedUnchanged === true
+	} catch {
+		return false
+	}
+}
+
 export function getLatestTodo(
 	clineMessages: readonly ClineMessage[],
 	before = Infinity,

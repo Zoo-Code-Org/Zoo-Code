@@ -103,6 +103,19 @@ describe("native TODO calls", () => {
 		expect(resumed.todoList).toEqual(task.todoList)
 		expect(callbacks.handleError).not.toHaveBeenCalled()
 	})
+	it("does not apply a proposal removed by a rewind while approval was pending", async () => {
+		const { state, task, callbacks } = fixture()
+		const initial = state.todoList
+		callbacks.askApproval.mockImplementationOnce(async (_ask, text) => {
+			state.clineMessages.push({ type: "ask", ask: "tool", ts: 4, text })
+			state.clineMessages = state.clineMessages.slice(0, -1)
+			return true
+		})
+		await updateTodoListTool.execute({ todos: "[ ] superseded" }, task, callbacks)
+		expect(state.say).not.toHaveBeenCalled()
+		expect(state.todoList).toBe(initial)
+		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("not applied"))
+	})
 	it("reports approval failure without claiming a successful update", async () => {
 		const { state, task, callbacks } = fixture()
 		const failure = new Error("approval could not be saved")

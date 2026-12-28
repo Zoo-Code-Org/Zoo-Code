@@ -39,6 +39,7 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 			})
 
 			if (pendingTodos.has(task)) throw new Error("A checklist approval is already pending for this task.")
+			const proposedHistory = task.clineMessages
 			pendingTodos.set(task, cloneDeep(normalizedTodos))
 			let approvedTodoList: TodoItem[] | undefined
 			try {
@@ -51,6 +52,11 @@ export class UpdateTodoListTool extends BaseTool<"update_todo_list"> {
 				return
 			}
 
+			// A rewind can remove the approval row before askApproval resolves.
+			if (task.clineMessages !== proposedHistory || task.abort === true || task.abandoned === true) {
+				pushToolResult("The task changed during approval. The proposed checklist was not applied.")
+				return
+			}
 			const isTodoListChanged = JSON.stringify(normalizedTodos) !== JSON.stringify(approvedTodoList)
 			if (isTodoListChanged) normalizedTodos = approvedTodoList
 			// A final ask is still only a proposal. Keep a separate accepted record so a

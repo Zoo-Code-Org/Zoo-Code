@@ -1752,6 +1752,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return readTaskMessages({ taskId: this.taskId, globalStoragePath: this.globalStoragePath })
 	}
 
+	private messageSaveSequence = 0
+	private persistedMessageSequence = 0
 	private async addToClineMessages(message: ClineMessage) {
 		message.messageId ??= crypto.randomUUID()
 		// A saved checklist is replayed on reopen. Don't expose acceptance to
@@ -1908,6 +1910,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		requireMetadataPersistence = false,
 		pending?: ClineMessage,
 	): Promise<boolean> {
+		const revision = ++this.messageSaveSequence
 		// The storage merge may already contain a newer row than our caller saw.
 		let messages: ClineMessage[]
 		try {
@@ -1917,6 +1920,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				globalStoragePath: this.globalStoragePath,
 				merge,
 			})
+			this.persistedMessageSequence = Math.max(this.persistedMessageSequence, revision)
 		} catch (error) {
 			console.error("Failed to save Roo messages:", error)
 			return false
@@ -1944,6 +1948,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				mcpToolSelectionCursorEpoch: this.mcpToolSelection.cursorEpoch,
 			})
 
+			// A slower metadata read must not republish an older saved checklist.
+			if (revision < this.persistedMessageSequence) {
+				if (requireMetadataPersistence) throw new Error("Task history changed while saving metadata")
+				return true
+			}
 			// Emit token/tool usage updates using debounced function
 			// The debounce with maxWait ensures:
 			// - Immediate first emit (leading: true)
