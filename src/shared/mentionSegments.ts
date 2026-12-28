@@ -15,6 +15,11 @@ export const userSegments = (text: string): MentionSegment[] => (text ? [{ text,
 
 export const generatedSegments = (text: string): MentionSegment[] => (text ? [{ text, source: "generated" }] : [])
 
+/** True when the text trims to empty and no image stands in for it. */
+export const isEmptyQueuedMessage = (message: { text?: string; segments?: unknown; images?: string[] }): boolean =>
+	joinSegments(trimSegments(normalizeSegments(message.text ?? "", message.segments))).length === 0 &&
+	(message.images?.length ?? 0) === 0
+
 /** Drops empty parts and joins neighbors that have the same source. */
 const merge = (segments: MentionSegment[]): MentionSegment[] => {
 	const result: MentionSegment[] = []
