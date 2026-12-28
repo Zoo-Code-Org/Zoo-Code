@@ -47,11 +47,11 @@ Zoo Code parte de los cimientos creados por Roo Code y continúa ampliándolos c
 - **Flujos de terminal y edición más fiables** — correcciones para la finalización prematura del terminal, las condiciones de carrera del estado de las tareas, la gestión del contexto, la edición de diff y el uso de herramientas específicas de cada proveedor.
 - **Más control sobre tu espacio de trabajo** — gestión de reglas, restricciones de MCP por modo, controles de rutas multirraíz, opciones de razonamiento de modelos y acciones para revisar los cambios al completar una tarea.
 
-## Novedades de Zoo Code v3.102.0
+## Novedades de Zoo Code v3.104.0
 
-- 🤖 Nuevos modelos: Usa GPT-6.3 Astra en los proveedores OpenAI y OpenAI - ChatGPT Plus/Pro (Codex). Se añade MiniMax M4 con una ventana de contexto de 1M. Se añade Claude Fable 5.2 en el proveedor Anthropic.
-- 💻 Inline Terminal: Elige la shell que usa el Inline Terminal en Ajustes → Features → Terminal. Un valor vacío recurre a la shell predeterminada de VS Code.
-- 🧰 Herramientas MCP: Zoo Code ordena las herramientas MCP según la tarea actual y solo envía las mejores coincidencias cuando un servidor expone muchas herramientas. Las selecciones ordenadas persisten entre turnos.
+- 🤖 Nuevos modelos: Se añaden Gemini Helium en los proveedores Gemini y Vertex AI, DeepSeek V4.1 Flash 1214, y Claude Mythos 5.2 con Qwen4 Max en OpenCode Go.
+- 🧹 Eliminaciones importantes: Zoo Code elimina la interfaz de línea de comandos, el experimento de herramientas personalizadas, el proxy de depuración integrado, la importación automática de ajustes al inicio y la recarga en caliente del webview local.
+- 🛡️ Correcciones de seguridad y fiabilidad: Los parámetros MCP del marketplace, la búsqueda de commits de Git y la síntesis de voz en Linux ahora resisten la inyección. Zoo Code conserva la salida intercalada de comandos y MCP y mantiene la compatibilidad con los endpoints de Databricks.
 
 ## ¿Qué puede hacer Zoo Code por TI?
 

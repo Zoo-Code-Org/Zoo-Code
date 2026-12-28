@@ -52,7 +52,9 @@ vi.mock("../../../services/skills/SkillsManager", () => ({
 vi.mock("@roo-code/telemetry", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@roo-code/telemetry")>()),
 	TelemetryService: {
+		hasInstance: vi.fn().mockReturnValue(true),
 		instance: {
+			isTelemetryEnabled: vi.fn().mockReturnValue(false),
 			setProvider: vi.fn(),
 			captureTaskCreated: vi.fn(),
 			captureTaskRestarted: vi.fn(),

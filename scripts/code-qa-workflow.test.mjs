@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
+import process from "node:process"
 import { describe, it } from "node:test"
 import { fileURLToPath } from "node:url"
+import { register } from "tsx/cjs/api"
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const workflow = fs.readFileSync(path.join(repositoryRoot, ".github/workflows/code-qa.yml"), "utf8")
@@ -204,4 +206,95 @@ it("runs the runner contract and strict-environment integration tests in CI", ()
 	}
 	assert.match(workflowStep("Validate Code QA workflow"), /run: pnpm test:code-qa-ci\s*$/)
 	assert.doesNotMatch(workflowStep("Validate Code QA workflow"), /if:|continue-on-error/)
+})
+
+describe("draft pull request runner use", () => {
+	const heavyJobs = {
+		"code-qa": ["compile", "build-vsix", "unit-test"],
+		e2e: ["e2e-mock"],
+		"visual-regression": ["webview-visual", "extension-host-visual"],
+		codeql: ["analyze"],
+	}
+
+	for (const [name, jobs] of Object.entries(heavyJobs)) {
+		it(`${name} skips heavy jobs for drafts and runs them when the PR is ready`, () => {
+			const config = fs.readFileSync(path.join(repositoryRoot, `.github/workflows/${name}.yml`), "utf8")
+			const events = config.split("\nconcurrency:")[0]
+			assert.match(events, /^ {4}pull_request:\n {8}types: \[opened, reopened, ready_for_review, synchronize\]$/m)
+			assert.doesNotMatch(events, /^ {8}paths(?:-ignore)?:/m)
+			if (name !== "codeql") {
+				assert.match(events, /^ {4}merge_group:$/m)
+			}
+
+			for (const job of jobs) {
+				const body = config.match(new RegExp(`^    ${job}:\\n((?:^ {8,}.*\\n|^\\n)*)`, "m"))?.[1]
+				assert.ok(body, `missing job: ${job}`)
+				const guard = body.match(/^ {8}if: (.+)$/m)?.[1]
+				assert.equal(
+					guard,
+					job === "build-vsix"
+						? "github.event_name == 'pull_request' && github.event.pull_request.draft == false"
+						: "github.event_name != 'pull_request' || github.event.pull_request.draft == false",
+					job,
+				)
+			}
+		})
+	}
+})
+
+describe("Extension Host visual test plan", () => {
+	it("uses the fast plan only for pull requests and runs the step on merge groups", () => {
+		const config = fs.readFileSync(path.join(repositoryRoot, ".github/workflows/visual-regression.yml"), "utf8")
+		assert.match(config, /^ {4}merge_group:\n {8}types: \[checks_requested\]$/m)
+		const job = config.split("\n    extension-host-visual:\n")[1]
+		assert.ok(job, "missing extension-host-visual job")
+		assert.match(
+			job,
+			/^ {8}if: github\.event_name != 'pull_request' \|\| github\.event\.pull_request\.draft == false$/m,
+		)
+
+		const step = job.match(/^ {12}- name: Run Extension Host visual tests\n((?:^ {14,}.*\n)*)/m)?.[1]
+		assert.equal(
+			step,
+			[
+				"              env:",
+				"                  VISUAL_PR_FAST: ${{ github.event_name == 'pull_request' && '1' || '' }}",
+				"              run: xvfb-run -a pnpm --filter @roo-code/vscode-e2e test:visual:electron",
+				"",
+			].join("\n"),
+		)
+	})
+
+	for (const [label, ci, flag, workers, visualRepeats, heartbeat] of [
+		["full CI", "1", "", 2, 3, { fullyParallel: true, dependencies: ["visual"] }],
+		["pull request CI", "1", "1", 1, 1, undefined],
+		["local", "", "", 1, 1, { fullyParallel: false, dependencies: [] }],
+	]) {
+		it(`loads the expected projects and workers for ${label}`, () => {
+			const { CI, VISUAL_PR_FAST } = process.env
+			const loader = register({ namespace: `extension-host-visual-${label}` })
+			try {
+				process.env.CI = ci
+				process.env.VISUAL_PR_FAST = flag
+				const config = loader.require(
+					"../apps/vscode-e2e/playwright-electron.config.ts",
+					import.meta.url,
+				).default
+				assert.equal(config.workers, workers)
+				assert.equal(config.fullyParallel, false)
+				assert.deepEqual(config.projects, [
+					{ name: "visual", testMatch: "electron.visual.ts", repeatEach: visualRepeats, workers: 1 },
+					...(heartbeat
+						? [{ name: "heartbeat", testMatch: "heartbeat.electron.ts", repeatEach: 1, ...heartbeat }]
+						: []),
+				])
+			} finally {
+				loader.unregister()
+				if (CI === undefined) delete process.env.CI
+				else process.env.CI = CI
+				if (VISUAL_PR_FAST === undefined) delete process.env.VISUAL_PR_FAST
+				else process.env.VISUAL_PR_FAST = VISUAL_PR_FAST
+			}
+		})
+	}
 })

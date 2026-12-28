@@ -3,6 +3,7 @@
 import type { Mock } from "vitest"
 
 import { RooIgnoreController } from "../RooIgnoreController"
+import os from "os"
 import * as path from "path"
 import * as fs from "fs/promises"
 import { fileExistsAtPath } from "../../../utils/fs"
@@ -32,7 +33,7 @@ vi.mock("vscode", () => {
 })
 
 describe("RooIgnoreController Security Tests", () => {
-	const TEST_CWD = "/test/path"
+	const TEST_CWD = __dirname
 	let controller: RooIgnoreController
 	let mockFileExists: Mock<typeof fileExistsAtPath>
 	let mockReadFile: Mock<typeof fs.readFile>
@@ -200,6 +201,88 @@ describe("RooIgnoreController Security Tests", () => {
 			// Edge case: path that would be ignored if inside cwd
 			expect(controller.validateAccess("/other/path/secrets/keys.json")).toBe(true)
 		})
+	})
+
+	describe("Symlinked workspace paths", () => {
+		const disk = () => vi.importActual<typeof fs>("fs/promises")
+		let temp: string
+		let root: string
+		let alias: string
+		let outside: string
+		let linkedController: RooIgnoreController
+
+		beforeEach(async () => {
+			const realFs = await disk()
+			temp = await realFs.realpath(await realFs.mkdtemp(path.join(os.tmpdir(), "zoo-rooignore-")))
+			root = path.join(temp, "workspace")
+			alias = path.join(temp, "alias")
+			outside = path.join(temp, "workspace-other")
+			await realFs.mkdir(path.join(root, "secrets"), { recursive: true })
+			await realFs.mkdir(outside)
+			await realFs.writeFile(path.join(root, "secrets", "data.txt"), "private fixture")
+			await realFs.writeFile(path.join(root, "public.txt"), "public fixture")
+			await realFs.writeFile(path.join(outside, "public.txt"), "outside fixture")
+			await realFs.symlink(root, alias, "junction")
+			linkedController = new RooIgnoreController(alias)
+			await linkedController.initialize()
+		})
+
+		afterEach(async () => {
+			linkedController?.dispose()
+			if (temp) {
+				await (await disk()).rm(temp, { recursive: true, force: true })
+			}
+		})
+
+		it("applies exclusions to relative paths and both absolute workspace names", () => {
+			const ignored = path.join("secrets", "data.txt")
+			const allowed = ["public.txt", path.join(outside, "public.txt"), "new/sub/file.txt"]
+			expect(
+				linkedController.filterPaths([
+					ignored,
+					path.join(alias, ignored),
+					path.join(root, ignored),
+					...allowed,
+				]),
+			).toEqual(allowed)
+			expect(linkedController.validateCommand(`cat ${ignored}`)).toBe(ignored)
+			expect(linkedController.validateCommand("cat public.txt")).toBeUndefined()
+		})
+
+		it("enforces both the name of a workspace link and its resolved target", async () => {
+			const realFs = await disk()
+			await realFs.symlink(outside, path.join(root, "private"), "junction")
+			await realFs.symlink(path.join(root, "secrets"), path.join(root, "linked"), "junction")
+			expect(linkedController.validateAccess("private/public.txt")).toBe(false)
+			expect(linkedController.validateAccess("linked/data.txt")).toBe(false)
+			expect(linkedController.validateAccess("linked/new/sub/file.txt")).toBe(false)
+			expect(linkedController.validateAccess(path.join(root, "private", "public.txt"))).toBe(false)
+		})
+
+		it("denies paths it cannot resolve safely", async () => {
+			const realFs = await disk()
+			await realFs.symlink(path.join(temp, "missing"), path.join(root, "dangling"), "junction")
+			expect(linkedController.validateAccess("dangling/file.txt")).toBe(false)
+			expect(linkedController.validateAccess("public.txt/child.txt")).toBe(true)
+			expect(linkedController.validateCommand(`grep ${"a".repeat(300)} public.txt`)).toBeUndefined()
+			expect(linkedController.validateCommand("grep \\.env public.txt")).toBeUndefined()
+			expect(linkedController.validateAccess(".")).toBe(true)
+		})
+
+		it.skipIf(process.platform === "win32")(
+			"resolves a link with parent components to the file it opens",
+			async () => {
+				const realFs = await disk()
+				await realFs.mkdir(path.join(root, "sub", "inner"), { recursive: true })
+				await realFs.writeFile(path.join(root, "sub", "secret.txt"), "ignored fixture")
+				await realFs.writeFile(path.join(root, "secret.txt"), "allowed fixture")
+				await realFs.symlink("sub/inner", path.join(root, "d"), "junction")
+				await realFs.symlink("d/../secret.txt", path.join(root, "notes"))
+				mockReadFile.mockResolvedValue("sub/secret.txt")
+				await linkedController.initialize()
+				expect(linkedController.validateAccess("notes")).toBe(false)
+			},
+		)
 	})
 
 	describe("Comprehensive path handling", () => {

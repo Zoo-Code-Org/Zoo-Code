@@ -165,6 +165,7 @@ const getCommandsMap = ({
 				providerSettingsManager: visibleProvider.providerSettingsManager,
 				contextProxy: visibleProvider.contextProxy,
 				customModesManager: visibleProvider.customModesManager,
+				onTelemetryChanged: () => ClineProvider.broadcastTelemetryState(),
 				provider: visibleProvider,
 			},
 			filePath,
