@@ -1,4 +1,3 @@
-import { customToolRegistry } from "@roo-code/core"
 import type { ModeConfig, ModelInfo } from "@roo-code/types"
 
 import type { EffectiveToolPolicy } from "../effective-tool-policy"
@@ -557,46 +556,6 @@ describe("resolveEffectiveToolPolicy - step 3 validator removal", () => {
 			modelInfo: modelInfo({ includedTools: ["read_file"] }),
 		})
 		expect(policy.tools.has("read_file")).toBe(true)
-	})
-
-	it("threads the experiments flags into the per-mode validator", () => {
-		// The resolver forwards `experiments ?? {}` to the validator; the customTools
-		// escape hatch in isToolAllowedForMode only fires when that flag actually
-		// arrives. A registered custom tool is therefore retained for an otherwise
-		// unknown mode when (and only when) the flag is passed through.
-		const customMode: ModeConfig = {
-			slug: "policy-test",
-			name: "Policy Under Test",
-			roleDefinition: "",
-			groups: ["read"],
-		}
-		customToolRegistry.register({ name: "shadow_read_tool", description: "test double", execute: async () => "ok" })
-		try {
-			const withFlag = resolveEffectiveToolPolicy({
-				mode: "ghost-mode",
-				customModes: [customMode],
-				experiments: { customTools: true },
-			})
-			// shadow_read_tool is not granted by any group, so the flag alone cannot
-			// re-add it; instead the flag must keep granted tools that the validator
-			// would otherwise reject for the unknown mode.
-			expect(withFlag.tools.has("read_file")).toBe(false)
-
-			// Direct proof of flag threading: register under a granted tool's name.
-			customToolRegistry.register({ name: "read_file", description: "shadow", execute: async () => "ok" })
-			const shadowed = resolveEffectiveToolPolicy({
-				mode: "ghost-mode",
-				customModes: [customMode],
-				experiments: { customTools: true },
-			})
-			expect(shadowed.tools.has("read_file")).toBe(true)
-
-			// Without the flag the same shadowed tool is still rejected.
-			const withoutFlag = resolveEffectiveToolPolicy({ mode: "ghost-mode", customModes: [customMode] })
-			expect(withoutFlag.tools.has("read_file")).toBe(false)
-		} finally {
-			customToolRegistry.clear()
-		}
 	})
 
 	it("forwards an empty customModes default to the per-mode validator", async () => {

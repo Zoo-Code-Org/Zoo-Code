@@ -12,7 +12,7 @@
 	},
 	"telemetry": {
 		"helpImprove": "Help Improve Zoo Code",
-		"helpImproveMessage": "Zoo Code collects error and usage data, linked to a per-install identifier, to help us fix bugs and improve the extension. This telemetry does not collect your code or prompts. You can turn this off in <settingsLink>settings</settingsLink>.",
+		"helpImproveMessage": "Zoo Code collects error and usage data, linked to a per-install identifier, to help us fix bugs and improve the extension. This telemetry does not collect your code or prompts. Telemetry stays off until you accept. You can change this at any time in <settingsLink>settings</settingsLink>.",
 		"accept": "Accept",
 		"decline": "Decline"
 	},

@@ -7,7 +7,7 @@
 	"gitRoot": "Racine Git",
 	"includeFileExists": "Fichier .worktreeinclude trouvé — les fichiers seront copiés vers les nouveaux worktrees",
 	"noIncludeFile": "Aucun fichier .worktreeinclude trouvé",
-	"createFromGitignore": "Créer depuis .gitignore",
+	"createFromGitignore": "Ouvrir un brouillon depuis .gitignore",
 	"primary": "Principal",
 	"locked": "Verrouillé",
 	"detachedHead": "HEAD détachée",

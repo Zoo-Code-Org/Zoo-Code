@@ -42,8 +42,6 @@
 		"delete_api_config": "Gagal menghapus konfigurasi api",
 		"list_api_config": "Gagal mendapatkan daftar konfigurasi api",
 		"update_server_timeout": "Gagal memperbarui timeout server",
-		"hmr_not_running": "Server pengembangan lokal tidak berjalan, HMR tidak akan bekerja. Silakan jalankan 'npm run dev' sebelum meluncurkan ekstensi untuk mengaktifkan HMR.",
-		"hmr_probe_timeout": "Server pengembangan lokal tidak merespons dalam 5 detik. Menggunakan UI ekstensi yang telah dibangun tanpa HMR.",
 		"retrieve_current_mode": "Error: gagal mengambil mode saat ini dari state.",
 		"custom_storage_path_unusable": "Path penyimpanan kustom \"{{path}}\" tidak dapat digunakan, akan menggunakan path default",
 		"cannot_access_path": "Tidak dapat mengakses path {{path}}: {{error}}",
@@ -118,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Gagal mengimpor riwayat Roo Code: {{error}}"
+		"rooHistoryImport": "Gagal mengimpor riwayat Roo Code: {{error}}",
+		"invalid_requesty_url": "Pengaturan URL dasar Requesty tidak valid"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Pemulihan checkpoint gagal dan tugas dihentikan. Mau memulainya ulang?",
@@ -126,7 +125,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "Tidak ada konten terminal yang dipilih",
-		"auto_import_failed": "Gagal mengimpor pengaturan ZooCode secara otomatis: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "Tidak ada riwayat tugas Roo Code yang ditemukan untuk diimpor dari {{domain}}.",
 			"alreadyImported_other": "Semua {{count}} riwayat tugas Roo Code sudah diimpor ke Zoo Code."
@@ -137,7 +135,6 @@
 		"custom_storage_path_set": "Path penyimpanan kustom diatur: {{path}}",
 		"default_storage_path": "Kembali menggunakan path penyimpanan default",
 		"settings_imported": "Pengaturan berhasil diimpor.",
-		"auto_import_success": "Pengaturan ZooCode berhasil diimpor secara otomatis dari {{filename}}",
 		"image_copied_to_clipboard": "Data URI gambar disalin ke clipboard",
 		"image_saved": "Gambar disimpan ke {{path}}",
 		"mode_exported": "Mode '{{mode}}' berhasil diekspor",
@@ -218,7 +215,10 @@
 			"session_expired": "Sesi Zoo Code kedaluwarsa. Silakan masuk lagi untuk melanjutkan menggunakan Zoo Gateway.",
 			"out_of_credits": "Zoo Gateway: kredit tidak cukup. Tambahkan kredit untuk melanjutkan.",
 			"account_unavailable": "Zoo Gateway: akun Anda sedang tidak tersedia. Silakan hubungi dukungan.",
-			"budget_exceeded": "Zoo Gateway: anggaran penggunaan tercapai. Tunggu reset anggaran atau isi ulang."
+			"budget_exceeded": "Zoo Gateway: anggaran penggunaan tercapai. Tunggu reset anggaran atau isi ulang.",
+			"zoo_pass_required": "Zoo Pass tidak aktif di akun ini. Berlangganan dari dasbor Zoo Code Anda untuk menggunakannya.",
+			"zoo_pass_payment_failed": "Zoo Pass: pembayaran terakhir Anda tidak berhasil. Perbarui kartu Anda untuk terus menggunakannya.",
+			"zoo_pass_paused": "Zoo Pass dijeda selama Anda berada di tim. Model tim Anda tersedia melalui Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Berhasil terhubung! Kamu sekarang bisa menggunakan Zoo Code sebagai penyedia AI.",
@@ -227,7 +227,8 @@
 		"buttons": {
 			"sign_in": "Masuk",
 			"add_credits": "Tambah Kredit",
-			"contact_support": "Hubungi Dukungan"
+			"contact_support": "Hubungi Dukungan",
+			"open_zoo_pass": "Buka Zoo Pass"
 		}
 	},
 	"codeActions": {

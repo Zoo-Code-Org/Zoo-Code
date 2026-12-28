@@ -1,5 +1,6 @@
 import fs from "fs/promises"
 import { readFileSync } from "fs"
+import { createServer, request, type Server } from "node:http"
 import os from "os"
 import path from "path"
 
@@ -9,7 +10,7 @@ import { glob } from "glob"
 
 const packageRoot = path.resolve(__dirname, "../..")
 const repositoryRoot = path.resolve(packageRoot, "../..")
-export const extensionDevelopmentPath = path.join(repositoryRoot, "src")
+export const extensionDevelopmentPath = process.env.ROO_CODE_E2E_EXTENSION_PATH ?? path.join(repositoryRoot, "src")
 const extensionTestsPath = path.join(packageRoot, "out", "visual", "sceneController")
 const packageJson = JSON.parse(readFileSync(path.join(packageRoot, "package.json"), "utf8")) as {
 	devDependencies: Record<string, string>
@@ -18,6 +19,7 @@ export const vscodeVersion = packageJson.devDependencies["@types/vscode"]
 
 const CHAT_PROMPT = "electron-visual-smoke: render a deterministic completion"
 export const CHAT_RESULT = "Electron visual smoke response rendered inside the real VS Code webview."
+export const LM_STUDIO_ALIAS = "custom-lm-studio-instance"
 
 export interface VisualScenario {
 	name: string
@@ -26,6 +28,7 @@ export interface VisualScenario {
 	landmark: string
 	webviewSnapshot?: string
 	startMock?: boolean
+	lmStudioModelId?: string
 }
 
 interface RunningScene {
@@ -33,6 +36,7 @@ interface RunningScene {
 	donePath: string
 	logPath: string
 	mock?: InstanceType<typeof LLMock>
+	lmStudioServer?: Server
 	page: Page
 	temporaryRoot: string
 	userDataPath: string
@@ -79,6 +83,50 @@ async function stopTracing(app: ElectronApplication, testInfo: TestInfo) {
 		.catch(() => undefined)
 }
 
+// Serve a native catalog and let aimock stream the OpenAI-compatible chat fixture.
+function createLmStudioServer(aimockUrl: string): Server {
+	return createServer((incoming, outgoing) => {
+		if (incoming.method === "GET" && incoming.url === "/api/v1/models") {
+			outgoing.writeHead(200, { "Content-Type": "application/json" }).end(
+				JSON.stringify({
+					models: [
+						{
+							type: "llm",
+							key: "catalog-model",
+							max_context_length: 32768,
+							loaded_instances: [{ id: LM_STUDIO_ALIAS, config: { context_length: 8192 } }],
+						},
+					],
+				}),
+			)
+			return
+		}
+		if (incoming.method !== "POST" || incoming.url !== "/v1/chat/completions") {
+			outgoing.writeHead(404).end()
+			return
+		}
+
+		const upstream = request(
+			new URL(incoming.url, aimockUrl),
+			{ method: incoming.method, headers: incoming.headers },
+			(response) => {
+				outgoing.writeHead(response.statusCode ?? 502, response.headers)
+				response.pipe(outgoing)
+			},
+		)
+		upstream.on("error", () => outgoing.destroy())
+		outgoing.on("close", () => upstream.destroy())
+		incoming.pipe(upstream)
+	})
+}
+
+async function stopLmStudioServer(server?: Server): Promise<void> {
+	if (!server?.listening) return
+	const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+	server.closeAllConnections()
+	await closed
+}
+
 export async function startScene(
 	vscodeExecutablePath: string,
 	scenario: VisualScenario,
@@ -94,6 +142,8 @@ export async function startScene(
 
 	let app: ElectronApplication | undefined
 	let mock: InstanceType<typeof LLMock> | undefined
+	let lmStudioServer: Server | undefined
+	let lmStudioUrl: string | undefined
 	let page: Page | undefined
 	try {
 		// Settle all directory operations before failure cleanup removes their parent.
@@ -105,10 +155,13 @@ export async function startScene(
 		for (const result of directories) {
 			if (result.status === "rejected") throw result.reason
 		}
-		if (scenario.startMock) {
+		if (scenario.startMock || scenario.lmStudioModelId) {
 			mock = new LLMock({ port: 0 })
 			mock.addFixture({
-				match: { userMessage: CHAT_PROMPT },
+				match: {
+					userMessage: CHAT_PROMPT,
+					...(scenario.lmStudioModelId && { model: scenario.lmStudioModelId }),
+				},
 				response: {
 					toolCalls: [
 						{
@@ -120,6 +173,17 @@ export async function startScene(
 				},
 			})
 			await mock.start()
+			if (scenario.lmStudioModelId) {
+				const server = createLmStudioServer(mock.url)
+				lmStudioServer = server
+				await new Promise<void>((resolve, reject) => {
+					server.once("error", reject)
+					server.listen(0, "127.0.0.1", resolve)
+				})
+				const address = server.address()
+				if (!address || typeof address === "string") throw new Error("LM Studio fixture has no TCP address")
+				lmStudioUrl = `http://127.0.0.1:${address.port}`
+			}
 		}
 
 		app = await _electron.launch({
@@ -140,6 +204,8 @@ export async function startScene(
 			env: {
 				...process.env,
 				AIMOCK_URL: mock?.url ?? "",
+				ROO_CODE_VISUAL_LM_STUDIO_URL: lmStudioUrl ?? "",
+				ROO_CODE_VISUAL_LM_STUDIO_MODEL: scenario.lmStudioModelId ?? "",
 				ROO_CODE_VISUAL_CHAT_PROMPT: CHAT_PROMPT,
 				ROO_CODE_VISUAL_CHAT_RESULT: CHAT_RESULT,
 				ROO_CODE_VISUAL_DONE_PATH: donePath,
@@ -162,13 +228,24 @@ export async function startScene(
 		})
 		const ready = await waitForJson(readyPath)
 		expect(ready).toMatchObject({ landmark: scenario.landmark, scene: scenario.scene, themeId: scenario.themeId })
-		return { app, donePath, logPath, mock, page, temporaryRoot, userDataPath, taskIds: ready.taskIds }
+		return {
+			app,
+			donePath,
+			logPath,
+			mock,
+			lmStudioServer,
+			page,
+			temporaryRoot,
+			userDataPath,
+			taskIds: ready.taskIds,
+		}
 	} catch (error) {
 		if (page) await page.screenshot({ path: testInfo.outputPath("workbench.png") }).catch(() => undefined)
 		await attachLogs(userDataPath, logPath, testInfo).catch(() => undefined)
 		await fs.writeFile(donePath, "done\n", "utf8").catch(() => undefined)
 		if (app) await stopTracing(app, testInfo)
 		await app?.close().catch(() => undefined)
+		await stopLmStudioServer(lmStudioServer)
 		await mock?.stop().catch(() => undefined)
 		await fs.rm(temporaryRoot, { recursive: true, force: true })
 		if (error instanceof Error) throw error
@@ -185,6 +262,7 @@ export async function stopScene(scene: RunningScene, testInfo: TestInfo) {
 	await fs.writeFile(scene.donePath, "done\n", "utf8").catch(() => undefined)
 	await stopTracing(scene.app, testInfo)
 	await scene.app.close().catch(() => undefined)
+	await stopLmStudioServer(scene.lmStudioServer)
 	await scene.mock?.stop().catch(() => undefined)
 	await fs.rm(scene.temporaryRoot, { recursive: true, force: true })
 }

@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "Đã mở bản nháp. Kiểm tra các mẫu, sau đó dùng Lưu thành để lưu {{path}}.",
+	"includeDraftFailed": "Không thể mở bản nháp danh sách tệp worktree: {{error}}"
 }

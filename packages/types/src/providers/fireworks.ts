@@ -27,6 +27,7 @@ export type FireworksModelId =
 	| "accounts/fireworks/models/deepseek-v4-pro"
 	| "accounts/fireworks/models/deepseek-v4-pro-0813"
 	| "accounts/fireworks/models/deepseek-v4-flash-vision-exp"
+	| "accounts/fireworks/models/deepseek-v4p1-flash-1214"
 	| "accounts/fireworks/models/glm-4p5"
 	| "accounts/fireworks/models/glm-4p5-air"
 	| "accounts/fireworks/models/glm-4p6"
@@ -302,6 +303,19 @@ export const fireworksModels = {
 		cacheReadsPrice: 0.007,
 		description:
 			"DeepSeek V4 Flash Vision Exp is an experimental multimodal model with text and image input, function calling, and long-context support.",
+	},
+	"accounts/fireworks/models/deepseek-v4p1-flash-1214": {
+		displayName: "DeepSeek V4.1 Flash 1214",
+		maxTokens: 384_000,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		inputPrice: 0.15,
+		outputPrice: 0.6,
+		cacheReadsPrice: 0.003,
+		description:
+			"DeepSeek V4.1 Flash 1214 is DeepSeek's updated Flash checkpoint with stronger agentic capabilities and parallel tool calls for long-horizon coding and computer-use agents, with text and image input.",
 	},
 	"accounts/fireworks/models/kimi-k2p7-code": {
 		maxTokens: 16384,

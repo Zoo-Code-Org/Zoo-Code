@@ -98,6 +98,16 @@ describe("invalid or incomplete file targets ask the user", () => {
 		{ name: "no targets", fileTargets: [] },
 		{ name: "a relative target", fileTargets: [{ absolutePath: "docs/notes.md", isOutsideWorkspace: false }] },
 		{ name: "an empty target", fileTargets: [{ absolutePath: "", isOutsideWorkspace: false }] },
+		{
+			name: "a relative requested path",
+			fileTargets: [
+				{
+					absolutePath: `${CWD}/docs/notes.md`,
+					requestedAbsolutePath: "docs/notes.md",
+					isOutsideWorkspace: false,
+				},
+			],
+		},
 		{ name: "more targets than named files", fileTargets: [inside("docs/notes.md"), inside("docs/other.md")] },
 	])("asks for $name", async ({ fileTargets }) => {
 		expect(await approval(message, permissive, fileTargets)).toEqual({ decision: "ask" })

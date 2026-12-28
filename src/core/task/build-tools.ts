@@ -1,12 +1,11 @@
-import path from "path"
-
 import type OpenAI from "openai"
 
 import type { ProviderSettings, ModeConfig, ModelInfo } from "@roo-code/types"
-import { customToolRegistry, formatNative } from "@roo-code/core"
+import { resolveMcpDynamicLoadSettings, type McpDynamicLoadSettings } from "@roo-code/types"
 
 import type { ClineProvider } from "../webview/ClineProvider"
-import { getRooDirectoriesForCwd } from "../../services/roo-config/index.js"
+import type { Task } from "./Task"
+import { getMcpToolCatalog } from "../prompts/tools/native-tools/mcp_server"
 import { getModeBySlug, defaultModeSlug } from "../../shared/modes"
 
 import { getNativeTools, getMcpServerTools } from "../prompts/tools/native-tools"
@@ -17,6 +16,9 @@ import {
 } from "../prompts/tools/filter-tools-for-mode"
 
 interface BuildToolsOptions {
+	task?: Pick<Task, "attachedMcpToolNames" | "initializeAttachedMcpTools" | "mcpToolStatus">
+	/** The resolved values from ClineProvider.getState. Absent values use the defaults. */
+	mcpDynamicLoad?: McpDynamicLoadSettings
 	provider: ClineProvider
 	cwd: string
 	mode: string | undefined
@@ -59,6 +61,12 @@ function getToolName(tool: OpenAI.Chat.ChatCompletionTool): string {
 	return (tool as OpenAI.Chat.ChatCompletionFunctionTool).function.name
 }
 
+/** Spec: McpToolOrder.tla. A catalog reorder keeps the order, and an append keeps the sent prefix. */
+function inAttachOrder(tools: OpenAI.Chat.ChatCompletionTool[], attached: Iterable<string>) {
+	const byName = new Map(tools.map((tool) => [getToolName(tool), tool]))
+	return [...attached].flatMap((name) => byName.get(name) ?? [])
+}
+
 /**
  * Builds the complete tools array for native protocol requests.
  * Combines native tools and MCP tools, filtered by mode restrictions.
@@ -91,6 +99,9 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		includeAllToolsWithRestrictions,
 	} = options
 
+	// Take the build order before the first await.
+	const reportMcpToolStatus = options.task?.mcpToolStatus.begin()
+
 	const mcpHub = provider.getMcpHub()
 
 	// Get CodeIndexManager for feature checking.
@@ -104,17 +115,32 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		modelInfo,
 	}
 
+	// Resolve mode config to get allowedMcpServers for MCP server filtering.
+	const modeConfig = getModeBySlug(mode ?? defaultModeSlug, customModes)
+	const allowedMcpServers = modeConfig?.allowedMcpServers
+
+	// Filter MCP tools based on mode restrictions and the effective tool policy:
+	// the same disabledTools/modelInfo the native filter consumes also gate the
+	// dynamic mcp--* declarations, which all represent use_mcp_tool.
+	const mcpTools = getMcpServerTools(mcpHub, allowedMcpServers)
+	let filteredMcpTools = filterMcpToolsForMode(mcpTools, mode, customModes, experiments, {
+		disabledTools,
+		modelInfo,
+	})
+	const mcpDynamicLoad = options.mcpDynamicLoad ?? resolveMcpDynamicLoadSettings({})
+	const searchTurns = mcpDynamicLoad["mcp.dynamicLoad.searchTurns"]
+	const totalScoped = filteredMcpTools.length
+	const gated =
+		options.task !== undefined && searchTurns > 0 && totalScoped > mcpDynamicLoad["mcp.dynamicLoad.threshold"]
+
 	// Check if the model supports images for read_file tool description.
 	const supportsImages = modelInfo?.supportsImages ?? false
 
 	// Build native tools with dynamic read_file tool based on settings.
 	const nativeTools = getNativeTools({
 		supportsImages,
+		mcpLoad: gated,
 	})
-
-	// Resolve mode config to get allowedMcpServers for MCP server filtering.
-	const modeConfig = getModeBySlug(mode ?? defaultModeSlug, customModes)
-	const allowedMcpServers = modeConfig?.allowedMcpServers
 
 	// Filter native tools based on mode restrictions. The allowlist is forwarded so the
 	// access_mcp_resource availability check only considers resources from allowed servers;
@@ -130,36 +156,34 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		allowedMcpServers,
 	)
 
-	// Filter MCP tools based on mode restrictions and the effective tool policy:
-	// the same disabledTools/modelInfo the native filter consumes also gate the
-	// dynamic mcp--* declarations, which all represent use_mcp_tool.
-	const mcpTools = getMcpServerTools(mcpHub, allowedMcpServers)
-	const filteredMcpTools = filterMcpToolsForMode(mcpTools, mode, customModes, experiments, {
-		disabledTools,
-		modelInfo,
-	})
-
-	// Add custom tools if they are available and the experiment is enabled.
-	let nativeCustomTools: OpenAI.Chat.ChatCompletionFunctionTool[] = []
-
-	if (experiments?.customTools) {
-		const toolDirs = getRooDirectoriesForCwd(cwd).map((dir) => path.join(dir, "tools"))
-		await customToolRegistry.loadFromDirectoriesIfStale(toolDirs)
-		const customTools = customToolRegistry.getAllSerialized()
-
-		if (customTools.length > 0) {
-			nativeCustomTools = customTools.map(formatNative)
-		}
+	let advertisedMcpTools = mcpTools
+	if (options.task && gated) {
+		const scopedNames = new Set(filteredMcpTools.map(getToolName))
+		const scopedTools = getMcpToolCatalog(mcpHub, allowedMcpServers)
+			.filter(({ name }) => scopedNames.has(name))
+			.map(({ serverName, tool }) => ({ serverName, toolName: tool.name, description: tool.description ?? "" }))
+		await options.task.initializeAttachedMcpTools(scopedTools, {
+			initialK: mcpDynamicLoad["mcp.dynamicLoad.initialK"],
+			searchTurns,
+		})
+		// This gate limits advertised definitions. Existing execution authorization
+		// still decides whether a requested tool call is permitted.
+		const attached = options.task.attachedMcpToolNames
+		filteredMcpTools = inAttachOrder(filteredMcpTools, attached)
+		// Gemini also receives only attached MCP definitions, not the full catalog.
+		advertisedMcpTools = inAttachOrder(mcpTools, attached)
 	}
+	const partial = gated && filteredMcpTools.length < totalScoped
+	reportMcpToolStatus?.(partial ? { attachedToolNames: filteredMcpTools.map(getToolName), totalScoped } : null, gated)
 
 	// Combine filtered tools (for backward compatibility and for allowedFunctionNames)
-	const filteredTools = [...filteredNativeTools, ...filteredMcpTools, ...nativeCustomTools]
+	const filteredTools = [...filteredNativeTools, ...filteredMcpTools]
 
 	// If includeAllToolsWithRestrictions is true, return ALL tools but provide
 	// allowed names based on mode filtering
 	if (includeAllToolsWithRestrictions) {
-		// Combine ALL tools (unfiltered native + all MCP + custom)
-		const allTools = [...nativeTools, ...mcpTools, ...nativeCustomTools]
+		// Combine ALL tools (unfiltered native + all MCP)
+		const allTools = [...nativeTools, ...advertisedMcpTools]
 
 		// Extract names of tools that are allowed based on mode filtering.
 		// Resolve any alias names to canonical names to ensure consistency with allTools

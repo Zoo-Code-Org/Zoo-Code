@@ -12,6 +12,7 @@ const { mockShowWarningMessage } = vi.hoisted(() => ({
 vi.mock("vscode", () => ({
 	window: {
 		showInformationMessage: vi.fn(),
+		showErrorMessage: vi.fn(),
 		showWarningMessage: mockShowWarningMessage,
 	},
 }))
@@ -72,7 +73,6 @@ vi.mock("../../services/zoo-code-auth", () => ({
 }))
 
 import { handleUri } from "../handleUri"
-import { toRequestyServiceUrl } from "../../shared/utils/requesty"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
 
 const makeUri = (uri: Pick<vscode.Uri, "path" | "query">): vscode.Uri => uri as vscode.Uri
@@ -113,41 +113,40 @@ describe("handleUri", () => {
 		expect(mockVisibleProvider.handleRequestyCallback).toHaveBeenCalledWith("test-code", null)
 	})
 
-	it.each(["not-a-url", "ftp://x.example", ""])(
-		"shows the resolved destination for invalid baseUrl %s and passes the raw value",
-		async (baseUrl) => {
-			const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-			mockShowWarningMessage.mockImplementation(async () => "Activate Requesty")
-			try {
-				await handleUri(
-					makeUri({ path: "/requesty", query: `code=test-code&baseUrl=${encodeURIComponent(baseUrl)}` }),
-				)
-			} finally {
-				warn.mockRestore()
-			}
-			// The dialog shows what toRequestyServiceUrl resolves (the default on fallback),
-			// while the callback receives the raw value for consumers to resolve again.
-			expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(
-				"Activate Requesty credentials from an external link?",
-				expect.objectContaining({
-					modal: true,
-					detail: expect.stringContaining(JSON.stringify(toRequestyServiceUrl(baseUrl))),
-				}),
-				"Activate Requesty",
-			)
-			expect(mockVisibleProvider.handleRequestyCallback).toHaveBeenCalledWith("test-code", baseUrl)
-		},
-	)
-
 	it.each([
-		["https://router.requesty.ai@evil.example/v1", ["router.requesty.ai"]],
-		["https://u:p%40ss@evil.example/v1", ["u:", "p%40ss", "p@ss"]],
-	])("shows only the real host when the baseUrl %s has user info", async (baseUrl, hidden) => {
-		mockShowWarningMessage.mockImplementation(async () => undefined)
-		await handleUri(makeUri({ path: "/requesty", query: `code=k&baseUrl=${encodeURIComponent(baseUrl)}` }))
-		const options = mockShowWarningMessage.mock.calls[0][1]
-		expect(options.detail).toContain('"https://evil.example/v1"')
-		for (const text of hidden) expect(options.detail).not.toContain(text)
+		"not-a-url",
+		"ftp://x.example",
+		"https://custom.example:bad/v1",
+		"https://user:secret@custom.example/v1",
+		"https://router.requesty.ai@evil.example/v1",
+		"https://u:p%40ss@evil.example/v1",
+	])("rejects an invalid Requesty deep link: %s", async (baseUrl) => {
+		await handleUri(makeUri({ path: "/requesty", query: `code=test-code&baseUrl=${encodeURIComponent(baseUrl)}` }))
+		expect(mockVisibleProvider.handleRequestyCallback).not.toHaveBeenCalled()
+		expect(mockShowWarningMessage).not.toHaveBeenCalled()
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("Invalid Requesty base URL setting")
+	})
+
+	it.each(["", "  "])("uses the default destination for a blank deep-link URL: %j", async (baseUrl) => {
+		mockShowWarningMessage.mockResolvedValue("Activate Requesty")
+		await handleUri(makeUri({ path: "/requesty", query: `code=test-code&baseUrl=${encodeURIComponent(baseUrl)}` }))
+		expect(mockShowWarningMessage).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining({
+				detail: expect.stringContaining(JSON.stringify("https://router.requesty.ai/v1")),
+			}),
+			"Activate Requesty",
+		)
+		expect(mockVisibleProvider.handleRequestyCallback).toHaveBeenCalledWith("test-code", baseUrl)
+	})
+	it("quotes the normalized destination in the consent dialog", async () => {
+		const baseUrl = 'https://custom.example/v1?q="quoted"\n'
+		await handleUri(makeUri({ path: "/requesty", query: `code=test-code&baseUrl=${encodeURIComponent(baseUrl)}` }))
+		expect(mockShowWarningMessage).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining({ detail: expect.stringContaining(JSON.stringify(new URL(baseUrl).toString())) }),
+			"Activate Requesty",
+		)
 	})
 
 	it.each([undefined, "Cancel"])(
@@ -217,11 +216,8 @@ describe("handleUri", () => {
 		mockGetAllInstances.mockReturnValue([failingProvider, mockVisibleProvider])
 		try {
 			await handleUri(makeUri({ path: "/auth-callback", query: "token=test-token" }))
-			expect(log).toHaveBeenCalledWith(
-				"Failed to persist Zoo Gateway token for a provider instance:",
-				"storage unavailable",
-			)
-			expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith("test-token")
+			expect(log).toHaveBeenCalledWith("Failed to sync Zoo Gateway profiles:", "storage unavailable")
+			expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith()
 		} finally {
 			log.mockRestore()
 		}
@@ -280,7 +276,7 @@ describe("handleUri", () => {
 			email: null,
 			image: null,
 		})
-		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
+		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith()
 	})
 
 	it("clears stale user info fields when re-authing with missing fields", async () => {
@@ -334,9 +330,9 @@ describe("handleUri", () => {
 
 		expect(mockHandleZooCodeAuthCallback).toHaveBeenCalledWith("zoo_ext_test_token")
 		expect(mockSetZooCodeUserInfo).toHaveBeenCalled()
-		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
-		expect(hiddenProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
-		expect(secondHidden.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
+		expect(mockVisibleProvider.handleZooCodeCallback).toHaveBeenCalledWith()
+		expect(hiddenProvider.handleZooCodeCallback).toHaveBeenCalledWith()
+		expect(secondHidden.handleZooCodeCallback).toHaveBeenCalledWith()
 	})
 
 	it("serializes callbacks across instances to avoid concurrent profile-store writes", async () => {
@@ -388,7 +384,7 @@ describe("handleUri", () => {
 			}),
 		)
 
-		expect(failingProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
-		expect(healthyProvider.handleZooCodeCallback).toHaveBeenCalledWith("zoo_ext_test_token")
+		expect(failingProvider.handleZooCodeCallback).toHaveBeenCalledWith()
+		expect(healthyProvider.handleZooCodeCallback).toHaveBeenCalledWith()
 	})
 })

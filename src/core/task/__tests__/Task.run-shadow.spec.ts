@@ -45,7 +45,28 @@ describe("Task run-state write helpers", () => {
 		expect(task.runRejections).toEqual([])
 	})
 
-	it("sets the field and drives the event for each stream and phase helper", () => {
+	it("reads initialization before start, during the run, and after completion", () => {
+		expect(task.isInitialized).toBe(false)
+
+		task.markInitialized()
+		expect(task.isInitialized).toBe(true)
+
+		task.markAskStarted({ tag: "completion", askTs: 1 })
+		task.markAskSettled(1)
+		task.markCompletionAccepted(1)
+		expect(task.runState.phase).toBe("completed")
+		expect(task.isInitialized).toBe(true)
+	})
+
+	it.each(["running", "completed"] as const)("reads initialization from the %s phase directly", (phase) => {
+		expect(task.isInitialized).toBe(false)
+
+		task.runState = { ...task.runState, phase }
+
+		expect(task.isInitialized).toBe(true)
+	})
+
+	it("sets the field and drives the event for each stream helper", () => {
 		task.markInitialized()
 		task.markStreamStarted()
 		task.markStreamCleanupFinished()
@@ -120,6 +141,29 @@ describe("Task run-state write helpers", () => {
 		expect(task.runRejections).toEqual([])
 	})
 
+	const abandonmentActions = ["abort", "abortAndAbandon", "abandon"] as const
+	const abandonmentSequences = abandonmentActions.flatMap((first) =>
+		abandonmentActions.flatMap((second) => abandonmentActions.map((third) => [[first, second, third]] as const)),
+	)
+
+	it.each(abandonmentSequences)("reads the abandoned latch after %j", (sequence) => {
+		let aborted = false
+		let abandoned = false
+		for (const action of sequence) {
+			if (action === "abandon") {
+				task.requestAbandon()
+				abandoned ||= aborted
+			} else {
+				task.requestAbort(action === "abortAndAbandon")
+				aborted = true
+				abandoned ||= action === "abortAndAbandon"
+			}
+
+			expect(task.abandoned).toBe(abandoned)
+			expect(task.runState.latches.abandoned).toBe(abandoned)
+		}
+	})
+
 	it("requestDispose sets abort and the disposed latch", () => {
 		task.requestDispose()
 
@@ -141,10 +185,10 @@ describe("Task run-state write helpers", () => {
 		expect(task.runRejections).toEqual([])
 	})
 
-	it("keeps the field write and records the event when the kernel rejects it", () => {
+	it("keeps the abandoned read false when the kernel rejects the event", () => {
 		task.requestAbandon()
 
-		expect(task.abandoned).toBe(true)
+		expect(task.abandoned).toBe(false)
 		expect(task.runState.latches.abandoned).toBe(false)
 		expect(task.runRejections).toEqual([{ event: { tag: "abandonRequested" }, state: initialRunState }])
 	})
@@ -219,15 +263,59 @@ describe("Task run-state divergence report", () => {
 		expect(divergenceMetrics()).toHaveLength(1)
 	})
 
-	it("reports a rejection and an abandoned mismatch when abandon comes before abort", () => {
+	it.each([
+		{ label: "abort with abandonment", abandonOnAbort: true },
+		{ label: "abandon after abort", abandonOnAbort: false },
+	])("reports no divergence for $label", ({ abandonOnAbort }) => {
+		const task = makeTask(vscode.ExtensionMode.Test)
+
+		task.requestAbort(abandonOnAbort)
+		if (!abandonOnAbort) {
+			task.requestAbandon()
+		} else {
+			task.requestAbort(false)
+		}
+
+		expect(task.abandoned).toBe(true)
+		expect(divergenceWarnings()).toEqual([])
+		expect(divergenceMetrics()).toEqual([])
+	})
+
+	it("reports a rejection and independent mismatch when abandon comes before abort", () => {
 		const task = makeTask(vscode.ExtensionMode.Test)
 
 		task.requestAbandon()
 
 		const reports = divergenceWarnings().map(([, report]: unknown[]) => report)
-		expect(reports).toHaveLength(2)
-		expect(reports).toContainEqual(expect.objectContaining({ kind: "rejection", mismatched: [] }))
-		expect(reports).toContainEqual(expect.objectContaining({ kind: "mismatch", mismatched: ["abandoned"] }))
+		expect(reports).toEqual([
+			expect.objectContaining({ kind: "rejection", mismatched: [] }),
+			expect.objectContaining({ kind: "mismatch", mismatched: ["abandoned"] }),
+		])
+	})
+
+	it.each([false, true])("compares abandonment after a rejected request and abort(%s)", (abandonOnAbort) => {
+		const task = makeTask(vscode.ExtensionMode.Test)
+
+		task.requestAbandon()
+		const reportsBeforeAbort = divergenceWarnings().length
+
+		task.requestAbort(abandonOnAbort)
+
+		expect(task.abandoned).toBe(abandonOnAbort)
+		const reportsAfterAbort = divergenceWarnings()
+			.slice(reportsBeforeAbort)
+			.map(([, report]: unknown[]) => report)
+		expect(reportsAfterAbort).toEqual(
+			abandonOnAbort
+				? []
+				: [
+						expect.objectContaining({
+							kind: "mismatch",
+							event: { tag: "abortRequested", abandoned: false },
+							mismatched: ["abandoned"],
+						}),
+					],
+		)
 	})
 
 	it("stays silent for a production build on the stable channel", () => {

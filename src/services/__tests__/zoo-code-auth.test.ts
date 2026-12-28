@@ -159,6 +159,50 @@ describe("zoo-code-auth", () => {
 	})
 
 	describe("clearZooCodeToken", () => {
+		it("preserves a replacement session when an earlier request returns 401", async () => {
+			await initZooCodeAuth(mockContext)
+			await setZooCodeToken("old-token")
+			const signIn = setZooCodeToken("new-token")
+			const lateRejection = clearZooCodeToken("old-token", "old-token")
+
+			await signIn
+			await expect(lateRejection).resolves.toBe(false)
+			expect(getCachedZooCodeToken()).toBe("new-token")
+			await expect(clearZooCodeToken("new-token")).resolves.toBe(true)
+			expect(getCachedZooCodeToken()).toBe("")
+		})
+
+		it("preserves a token written by another window before its change event arrives", async () => {
+			await initZooCodeAuth(mockContext)
+			await setZooCodeToken("old-token")
+			await mockSecrets.store("zoo-code-session-token", "replacement-token")
+
+			await expect(clearZooCodeToken("old-token", "old-token")).resolves.toBe(false)
+			expect(resolveZooGatewaySessionToken()).toBe("replacement-token")
+			await expect(mockSecrets.get("zoo-code-session-token")).resolves.toBe("replacement-token")
+		})
+
+		it("preserves a replacement token if startup verification rejects the earlier session", async () => {
+			await mockSecrets.store("zoo-code-session-token", "old-token")
+			mockFetch.mockImplementationOnce(async () => {
+				await mockSecrets.store("zoo-code-session-token", "new-token")
+				return { ok: false, status: 401 }
+			})
+
+			await initZooCodeAuth(mockContext)
+
+			expect(resolveZooGatewaySessionToken()).toBe("new-token")
+			await expect(mockSecrets.get("zoo-code-session-token")).resolves.toBe("new-token")
+		})
+
+		it("blocks a leftover profile token after a restart", async () => {
+			await initZooCodeAuth(mockContext)
+			await clearZooCodeToken()
+			await initZooCodeAuth(mockContext)
+
+			expect(resolveZooGatewaySessionToken("leftover-token")).toBeUndefined()
+		})
+
 		it("clears the cached token", async () => {
 			await initZooCodeAuth(mockContext)
 			await setZooCodeToken("zoo_ext_test_token")
@@ -357,6 +401,19 @@ describe("zoo-code-auth", () => {
 	})
 
 	describe("disconnectZooCode", () => {
+		it("keeps a replacement sign-in made while the old session is being revoked", async () => {
+			await initZooCodeAuth(mockContext)
+			await setZooCodeToken("old-token")
+			mockFetch.mockImplementationOnce(async () => {
+				await setZooCodeToken("new-token")
+				return { ok: true }
+			})
+
+			await disconnectZooCode()
+
+			expect(resolveZooGatewaySessionToken()).toBe("new-token")
+		})
+
 		it("revokes the current token and clears cached auth state", async () => {
 			await initZooCodeAuth(mockContext)
 			await setZooCodeToken("zoo_ext_real_token")

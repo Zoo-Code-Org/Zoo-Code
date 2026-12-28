@@ -49,6 +49,8 @@ import {
 	getZAiModels,
 	mainlandZAiDefaultModelId,
 	providerIdentifiers,
+	zooGatewayDefaultModelId,
+	zooPassDefaultModelId,
 	retiredProviderIdentifiers,
 } from "@roo-code/types"
 
@@ -121,9 +123,67 @@ describe("useSelectedModel", () => {
 		[providerIdentifiers.unbound, "unboundModelId"],
 		[providerIdentifiers.vercelAiGateway, "vercelAiGatewayModelId"],
 		[providerIdentifiers.opencodeGo, "opencodeGoModelId"],
+		[providerIdentifiers.zooPass, "zooPassModelId"],
 		[providerIdentifiers.zooGateway, "zooGatewayModelId"],
 	] as const
 	const configuredModelInfo: ModelInfo = { contextWindow: 1, supportsPromptCache: false }
+
+	describe.each([
+		["Zoo Gateway", providerIdentifiers.zooGateway, "zooGatewayModelId", zooGatewayDefaultModelId],
+		["Zoo Pass", providerIdentifiers.zooPass, "zooPassModelId", zooPassDefaultModelId],
+	] as const)("%s model selection", (_name, provider, modelIdKey, defaultModelId) => {
+		beforeEach(() => {
+			mockUseOpenRouterModelProviders.mockReturnValue(createOpenRouterModelProvidersResult({}))
+		})
+
+		it.each([
+			["lists other models", { [provider]: { "vendor/available": configuredModelInfo } }, {}],
+			["is empty", {}, {}],
+			["fails to load", undefined, { isError: true }],
+			["is still loading", undefined, { isLoading: true }],
+		])("keeps the configured model when the catalog %s", (_case, data, state) => {
+			mockUseRouterModels.mockReturnValue(createRouterModelsResult(data, state))
+
+			const { result } = renderHook(
+				() => useSelectedModel({ apiProvider: provider, [modelIdKey]: "vendor/unavailable" }),
+				{ wrapper: createWrapper() },
+			)
+
+			expect(result.current.id).toBe("vendor/unavailable")
+			expect(result.current.info).toBeUndefined()
+		})
+
+		it("has no model information for an unlisted ID that is also an object property", () => {
+			mockUseRouterModels.mockReturnValue(
+				createRouterModelsResult({ [provider]: { "vendor/available": configuredModelInfo } }),
+			)
+
+			const { result } = renderHook(() => useSelectedModel({ apiProvider: provider, [modelIdKey]: "toString" }), {
+				wrapper: createWrapper(),
+			})
+
+			expect(result.current.id).toBe("toString")
+			expect(result.current.info).toBeUndefined()
+		})
+
+		it.each([undefined, ""])("uses the provider default when the model setting is %j", (modelId) => {
+			const otherProviderInfo: ModelInfo = { contextWindow: 2, supportsPromptCache: true }
+			mockUseRouterModels.mockReturnValue(
+				createRouterModelsResult({
+					[providerIdentifiers.zooGateway]: { [defaultModelId]: otherProviderInfo },
+					[providerIdentifiers.zooPass]: { [defaultModelId]: otherProviderInfo },
+					[provider]: { [defaultModelId]: configuredModelInfo },
+				}),
+			)
+
+			const { result } = renderHook(() => useSelectedModel({ apiProvider: provider, [modelIdKey]: modelId }), {
+				wrapper: createWrapper(),
+			})
+
+			expect(result.current.id).toBe(defaultModelId)
+			expect(result.current.info).toEqual(configuredModelInfo)
+		})
+	})
 
 	describe("OpenAI Native model selection", () => {
 		beforeEach(() => {
@@ -2478,7 +2538,7 @@ describe("useSelectedModel", () => {
 					requesty: {},
 					litellm: {},
 					moonshot: {
-						"kimi-k2-0905-preview": routerModelInfo,
+						[moonshotDefaultModelId]: routerModelInfo,
 					},
 				},
 				isLoading: false,

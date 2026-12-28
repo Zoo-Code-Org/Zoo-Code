@@ -1,3 +1,4 @@
+import { getMcpToolCatalog, resolveMcpToolFromCatalog } from "../prompts/tools/native-tools/mcp_server"
 import { markToolRejected } from "../task/toolExecutionContext"
 import { DispatchState, transitionDispatch } from "../task/dispatchState"
 import { serializeError } from "serialize-error"
@@ -6,7 +7,6 @@ import { Anthropic } from "@anthropic-ai/sdk"
 import type { ToolName, ClineAsk, ToolProgressStatus } from "@roo-code/types"
 import { TelemetryEventName } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
-import { customToolRegistry } from "@roo-code/core"
 
 import { t } from "../../i18n"
 
@@ -37,6 +37,7 @@ import { newTaskTool } from "../tools/NewTaskTool"
 import { updateTodoListTool } from "../tools/UpdateTodoListTool"
 import { runSlashCommandTool } from "../tools/RunSlashCommandTool"
 import { skillTool } from "../tools/SkillTool"
+import { mcpLoadTool } from "../tools/McpLoadTool"
 import { generateImageTool } from "../tools/GenerateImageTool"
 import { applyDiffTool as applyDiffToolClass } from "../tools/ApplyDiffTool"
 import { isValidToolName, validateToolUse } from "../tools/validateToolUse"
@@ -51,20 +52,16 @@ import { sanitizeToolUseId } from "../../utils/tool-id"
  * Never returns the raw name unless it is a known static tool, so an
  * arbitrary model-supplied string can never become a `toolsUsed` property key.
  */
-export function toTelemetryToolName(
-	toolName: string,
-	isCustomTool: boolean,
-	experiments?: Record<string, boolean>,
-): ToolName {
-	if (isCustomTool) {
-		return "custom_tool"
+export function toTelemetryToolName(toolName: string): ToolName {
+	if (toolName === "mcp_load") {
+		return toolName
 	}
 
 	if (toolName.startsWith("mcp_")) {
 		return "use_mcp_tool"
 	}
 
-	if (isValidToolName(toolName, experiments)) {
+	if (isValidToolName(toolName)) {
 		return toolName
 	}
 
@@ -323,6 +320,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 			// We need the original name to find the actual MCP connection
 			const mcpHub = cline.providerRef.deref()?.getMcpHub()
 			let resolvedServerName = mcpBlock.serverName
+			let resolvedToolName = mcpBlock.toolName
 			if (mcpHub) {
 				const originalName = mcpHub.findServerNameBySanitizedName(mcpBlock.serverName)
 				if (originalName) {
@@ -330,6 +328,27 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				}
 			}
 
+			// Use the enabled, mode-scoped catalog that builds declarations. Canonical
+			// collisions keep the same first entry at declaration and dispatch.
+			if (mcpHub && mcpBlock.name.length === 64) {
+				const mode = await cline.getTaskMode()
+				const allowedServers = getModeBySlug(
+					mode ?? defaultModeSlug,
+					policySnapshot.customModes,
+				)?.allowedMcpServers
+				const catalog = getMcpToolCatalog(mcpHub, allowedServers)
+				const resolved = resolveMcpToolFromCatalog(catalog, mcpBlock.name)
+				if (resolved) {
+					resolvedServerName = resolved.serverName
+					resolvedToolName = resolved.tool.name
+				} else {
+					if (!mcpBlock.partial) {
+						pushToolResult(formatResponse.toolError("MCP tool is unavailable in the current catalog."))
+						cline.recordToolError("use_mcp_tool", "MCP tool is unavailable in the current catalog.")
+					}
+					break
+				}
+			}
 			// Execute the MCP tool using the same handler as use_mcp_tool
 			// Create a synthetic ToolUse block that the useMcpToolTool can handle
 			const syntheticToolUse: ToolUse<"use_mcp_tool"> = {
@@ -338,13 +357,13 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				name: "use_mcp_tool",
 				params: {
 					server_name: resolvedServerName,
-					tool_name: mcpBlock.toolName,
+					tool_name: resolvedToolName,
 					arguments: JSON.stringify(mcpBlock.arguments),
 				},
 				partial: mcpBlock.partial,
 				nativeArgs: {
 					server_name: resolvedServerName,
-					tool_name: mcpBlock.toolName,
+					tool_name: resolvedToolName,
 					arguments: mcpBlock.arguments,
 				},
 			}
@@ -505,6 +524,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						return `[${block.name} for '${block.params.server_name}']`
 					case "access_mcp_resource":
 						return `[${block.name} for '${block.params.server_name}']`
+					case "mcp_load":
+						return `[${block.name} for '${block.params.query}']`
 					case "ask_followup_question":
 						return `[${block.name} for '${block.params.question}']`
 					case "attempt_completion":
@@ -562,16 +583,15 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 			// This avoids executing an invalid tool_use block and prevents duplicate/fragmented
 			// error reporting.
 			if (!block.partial) {
-				const customTool = stateExperiments?.customTools ? customToolRegistry.get(block.name) : undefined
-				const isKnownTool = isValidToolName(String(block.name), stateExperiments)
-				if (isKnownTool && !block.nativeArgs && !customTool) {
+				const isKnownTool = isValidToolName(String(block.name))
+				if (isKnownTool && !block.nativeArgs) {
 					const errorMessage =
 						`Invalid tool call for '${block.name}': missing nativeArgs. ` +
 						`This usually means the model streamed invalid or incomplete arguments and the call could not be finalized.`
 
 					cline.consecutiveMistakeCount++
 					try {
-						cline.recordToolError(toTelemetryToolName(block.name, false, stateExperiments), errorMessage)
+						cline.recordToolError(toTelemetryToolName(block.name), errorMessage)
 					} catch {
 						// Best-effort only
 					}
@@ -754,8 +774,6 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				const { resolveToolAlias } = await import("../prompts/tools/filter-tools-for-mode")
 				const includedTools = rawIncludedTools?.map((tool) => resolveToolAlias(tool))
 
-				const isCustomTool = Boolean(stateExperiments?.customTools && customToolRegistry.has(block.name))
-
 				try {
 					// Build requirements through the shared policy module so every entry that
 					// carries disabling weight — non-protocol disabled tools, and every excluded
@@ -791,10 +809,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 
 					// Record a safe failure key. Never key telemetry on the raw,
 					// model-controlled tool name.
-					cline.recordToolError(
-						toTelemetryToolName(block.name, isCustomTool, stateExperiments),
-						error.message,
-					)
+					cline.recordToolError(toTelemetryToolName(block.name), error.message)
 
 					break
 				}
@@ -804,7 +819,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				// usage, or the attempt would be double-counted. Usage reaches
 				// telemetry as a per-task toolsUsed breakdown on Task Completed
 				// (flushTelemetryInstallment), never as one event per tool call.
-				const recordName = toTelemetryToolName(block.name, isCustomTool, stateExperiments)
+				const recordName = toTelemetryToolName(block.name)
 				cline.recordToolUsage(recordName)
 
 				// Track legacy format usage for read_file tool (for migration monitoring).
@@ -1006,6 +1021,14 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						toolCallId,
 					})
 					break
+				case "mcp_load":
+					await mcpLoadTool.handle(cline, block as ToolUse<"mcp_load">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+						toolCallId,
+					})
+					break
 				case "ask_followup_question":
 					await askFollowupQuestionTool.handle(cline, block as ToolUse<"ask_followup_question">, {
 						askApproval,
@@ -1073,7 +1096,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					})
 					break
 				default: {
-					// Handle unknown/invalid tool names OR custom tools
+					// Handle unknown/invalid tool names
 					// This is critical for native tool calling where every tool_use MUST have a tool_result
 
 					// CRITICAL: Don't process partial blocks for unknown tools - just let them stream in.
@@ -1083,47 +1106,6 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						break
 					}
 
-					const customTool = stateExperiments?.customTools ? customToolRegistry.get(block.name) : undefined
-
-					if (customTool) {
-						try {
-							let customToolArgs
-
-							if (customTool.parameters) {
-								try {
-									customToolArgs = customTool.parameters.parse(block.nativeArgs || block.params || {})
-								} catch (parseParamsError) {
-									const message = `Custom tool "${block.name}" argument validation failed: ${parseParamsError.message}`
-									console.error(message)
-									cline.consecutiveMistakeCount++
-									await cline.say("error", message)
-									pushToolResult(formatResponse.toolError(message))
-									break
-								}
-							}
-
-							const result = await customTool.execute(customToolArgs, {
-								mode: taskMode,
-								task: cline,
-							})
-
-							console.log(
-								`${customTool.name}.execute(): ${JSON.stringify(customToolArgs)} -> ${JSON.stringify(result)}`,
-							)
-
-							pushToolResult(result)
-							cline.consecutiveMistakeCount = 0
-						} catch (executionError: any) {
-							cline.consecutiveMistakeCount++
-							// Record custom tool error with static name
-							cline.recordToolError("custom_tool", executionError.message)
-							await handleError(`executing custom tool "${block.name}"`, executionError)
-						}
-
-						break
-					}
-
-					// Not a custom tool - handle as unknown tool error
 					const errorMessage = `Unknown tool "${block.name}". This tool does not exist. Please use one of the available tools.`
 					cline.consecutiveMistakeCount++
 					cline.recordToolError("invalid_tool_call", errorMessage)

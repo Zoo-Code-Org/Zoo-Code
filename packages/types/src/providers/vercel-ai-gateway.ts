@@ -23,6 +23,7 @@ export const VERCEL_AI_GATEWAY_PROMPT_CACHING_MODELS = new Set([
 	"anthropic/claude-fable-5.1",
 	"anthropic/claude-fable-5",
 	"anthropic/claude-sonnet-4",
+	"anthropic/claude-sonnet-4.5",
 	"anthropic/claude-sonnet-4.6",
 	"anthropic/claude-sonnet-5",
 	"anthropic/claude-sonnet-5.5",

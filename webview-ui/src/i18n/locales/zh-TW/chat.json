@@ -351,12 +351,11 @@
 		"title": "Zoo Code {{version}} 已發布",
 		"support": "請在 <githubLink>GitHub</githubLink> 上為 Zoo Code 加星支持我們。",
 		"release": {
-			"heading": "Zoo Code v3.100.0 新功能",
-			"highlight0": "💬 長對話：儲存大型對話歷史時佔用的記憶體大幅減少。大型串流工具參數和長記錄依然保持回應流暢。",
+			"heading": "Zoo Code v3.104.0 新功能",
+			"highlight0": "🤖 新模型：Gemini 和 Vertex AI 提供商新增 Gemini Helium 和 DeepSeek V4.1 Flash 1214，OpenCode Go 新增 Claude Mythos 5.2 與 Qwen4 Max。",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 模型：使用具備 1M 上下文視窗的 Z.AI GLM-5.4。原生 OpenAI 上可依部署名稱指定 Azure AI Foundry 模型。Bedrock 新增 Amazon Ergo 1.0。",
-			"highlight2": "🔧 工具呼叫：Bedrock 與 Gemini 代理工具呼叫中的供應商推理保持完整。",
-			"highlight3": "🛠️ 修正：上下文視窗欄位清空後仍可編輯。"
+			"highlight1": "🧹 功能移除：Zoo Code 移除了命令行介面、自訂工具實驗、內建除錯代理、啟動時自動匯入設定，以及本地 webview 熱重載。",
+			"highlight2": "🛡️ 安全性與可靠性修復：Marketplace MCP 參數、Git 提交搜尋和 Linux 文字轉語音現已抵禦注入攻擊。Zoo Code 會保留交錯的命令與 MCP 輸出，並保持與 Databricks 端點的相容。"
 		}
 	},
 	"reasoning": {
@@ -461,12 +460,8 @@
 			"confirm": "刪除"
 		}
 	},
-	"tooManyTools": {
-		"title": "啟用的工具過多",
-		"toolsPart_other": "{{count}} 個工具",
-		"serversPart_other": "{{count}} 個 MCP 伺服器",
-		"messageTemplate": "您已啟用 {{tools}}（透過 {{servers}}）。這麼多的工具可能會混淆模型並導致錯誤。請嘗試保持在 {{threshold}} 以下。",
-		"openMcpSettings": "開啟 MCP 設定"
+	"dynamicToolsStatus": {
+		"summary": "本回合附加的 MCP 工具：{{attached}} / {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "已忽略被停用的工具",

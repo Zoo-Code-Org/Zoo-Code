@@ -1,0 +1,75 @@
+name: Promote evaluation baseline
+
+on:
+    workflow_dispatch:
+        inputs:
+            evaluation_run_id:
+                description: Reviewed successful Coding task evaluations run ID
+                required: true
+                type: string
+            evaluation_run_attempt:
+                description: Reviewed run attempt
+                required: true
+                type: string
+            release_tag:
+                description: Published stable release tag for the evaluated commit
+                required: true
+                type: string
+            kind:
+                description: Baseline pointers to update after PR review
+                required: true
+                type: choice
+                options: [product, measurement, both]
+
+permissions:
+    contents: read
+
+concurrency:
+    group: agent-evals-promotion
+    cancel-in-progress: false
+
+jobs:
+    promote:
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 15
+        # Configure required maintainer reviewers and main-only deployments.
+        environment: agent-evals-baseline-promotion
+        permissions:
+            contents: read
+            actions: read
+        steps:
+            - name: Checkout trusted promotion code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+            - name: Setup Node.js and pnpm
+              uses: ./.github/actions/setup-node-pnpm
+              with:
+                  install-args: "--frozen-lockfile"
+            - name: Prepare baseline promotion proposal
+              id: prepare
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  EVALUATION_RUN_ID: ${{ inputs.evaluation_run_id }}
+                  EVALUATION_RUN_ATTEMPT: ${{ inputs.evaluation_run_attempt }}
+                  RELEASE_TAG: ${{ inputs.release_tag }}
+                  BASELINE_KIND: ${{ inputs.kind }}
+                  PROMOTION_OUT: ${{ runner.temp }}/baseline-proposal
+              run: node --import tsx scripts/agent-evals/promote-baseline.mts
+            - name: Upload approved baseline proposal
+              id: proposal
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: agent-evals-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: ${{ runner.temp }}/baseline-proposal/proposal.json
+                  if-no-files-found: error
+                  retention-days: 90
+            - name: Ask Zoomote to open the baseline PR
+              if: ${{ success() && steps.proposal.outcome == 'success' }}
+              env:
+                  DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+                  PROPOSAL_DIGEST: ${{ steps.prepare.outputs.proposal_digest }}
+                  BASELINE_RECORD_ID: ${{ steps.prepare.outputs.record_id }}
+              run: node --import tsx scripts/agent-evals/notify-baseline.mts

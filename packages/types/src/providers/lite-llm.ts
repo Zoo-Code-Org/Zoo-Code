@@ -70,6 +70,7 @@ export const LITELLM_PRESERVE_REASONING_MODEL_IDS = [
 	"minimax-m2.7",
 	"minimax-m2.7-highspeed",
 	"minimax-m3",
+	"minimax-m4",
 
 	// opencode-go.ts
 	"qwen3.6-plus",
