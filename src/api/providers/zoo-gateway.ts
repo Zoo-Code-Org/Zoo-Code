@@ -141,13 +141,17 @@ async function surfaceGatewayApiError(
 	error: unknown,
 	requestToken: string | undefined,
 	profileToken?: string,
+	signal?: AbortSignal,
 ): Promise<void> {
 	const action = classifyGatewayApiError(error)
+	// A cancel hides the notifications. The rejected session must still go, or the next task uses it again.
+	if (signal?.aborted && action.kind !== "sign_in") return
 
 	switch (action.kind) {
 		case "sign_in": {
 			// Wipe before sign-in so the callback rebinds against an empty slot.
 			if (!requestToken || !(await clearZooCodeToken(requestToken, profileToken))) return
+			if (signal?.aborted) return
 			const clicked = await vscode.window.showErrorMessage(
 				t("common:zooAuth.errors.session_expired"),
 				t("common:zooAuth.buttons.sign_in"),
@@ -295,21 +299,19 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		requestToken: string | undefined,
 		signal?: AbortSignal,
 	): Promise<void> {
-		if (!signal?.aborted) {
-			try {
-				// The notification can wait for the user. A cancel or timeout must still settle at once.
-				await settleOnAbort(
-					surfaceGatewayApiError(error, requestToken, this.options.zooSessionToken),
-					signal,
-					this.service.name,
+		try {
+			// The notification can wait for the user. A cancel or timeout must still settle at once.
+			await settleOnAbort(
+				surfaceGatewayApiError(error, requestToken, this.options.zooSessionToken, signal),
+				signal,
+				this.service.name,
+			)
+		} catch (surfaceError) {
+			if (!signal?.aborted) {
+				console.error(
+					`Failed to surface ${this.service.name} error:`,
+					surfaceError instanceof Error ? surfaceError.message : surfaceError,
 				)
-			} catch (surfaceError) {
-				if (!signal?.aborted) {
-					console.error(
-						`Failed to surface ${this.service.name} error:`,
-						surfaceError instanceof Error ? surfaceError.message : surfaceError,
-					)
-				}
 			}
 		}
 		if (signal?.aborted) throw createAbortError(this.service.name)
@@ -394,6 +396,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 					// Emit raw tool call chunks - NativeToolCallParser handles state management
 					if (delta?.tool_calls) {
 						for (const toolCall of delta.tool_calls) {
+							if (signal?.aborted) throw createAbortError(this.service.name)
 							yield {
 								type: "tool_call_partial",
 								index: toolCall.index,

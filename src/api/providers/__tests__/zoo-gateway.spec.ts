@@ -584,6 +584,60 @@ describe("ZooGatewayHandler", () => {
 			await expect(pending).rejects.toMatchObject(abortError)
 		})
 
+		it("drops the other tool calls of a chunk after the abort", async () => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			const caller = new AbortController()
+			const tool_calls = ["first", "second"].map((id, index) => ({ index, id, function: { name: "read_file" } }))
+			mockCreate.mockImplementation(async () => asyncStreamFrom([{ choices: [{ delta: { tool_calls } }] }]))
+			const answer = handler.createMessage("", [], { taskId: "task", abortSignal: caller.signal })
+
+			await expect(answer.next()).resolves.toMatchObject({ value: { type: "tool_call_partial", id: "first" } })
+			caller.abort()
+
+			await expect(answer.next()).rejects.toMatchObject(abortError)
+		})
+
+		it("clears a rejected session without a sign-in prompt when aborted during the clear", async () => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			const caller = new AbortController()
+			let finishClear: (cleared: boolean) => void = () => {}
+			vitest
+				.mocked(clearZooCodeToken)
+				.mockImplementationOnce(() => new Promise((resolve) => (finishClear = resolve)))
+			mockCreate.mockRejectedValue(makeApiError(401))
+
+			const pending = collectStream(handler.createMessage("", [], { taskId: "task", abortSignal: caller.signal }))
+			await vitest.waitFor(() => expect(clearZooCodeToken).toHaveBeenCalled())
+			caller.abort()
+			await expect(pending).rejects.toMatchObject(abortError)
+			finishClear(true)
+			await new Promise((resolve) => setImmediate(resolve))
+
+			expect(showErrorMessage).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			[401, 1],
+			[402, 0],
+		])("handles a %i that arrives just before the abort without a notification", async (status, clears) => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			const caller = new AbortController()
+			let rejectCompletion: (reason: unknown) => void = () => {}
+			const completion = new Promise((_resolve, reject) => (rejectCompletion = reject))
+			mockCreate.mockImplementation(() => completion)
+
+			const pending = collectStream(handler.createMessage("", [], { taskId: "task", abortSignal: caller.signal }))
+			await vitest.waitFor(() => expect(mockCreate).toHaveBeenCalled())
+			// This callback runs after the handler's race settles with the API error but before it resumes.
+			completion.catch(() => caller.abort())
+			rejectCompletion(makeApiError(status))
+
+			await expect(pending).rejects.toMatchObject(abortError)
+			await new Promise((resolve) => setImmediate(resolve))
+			expect(clearZooCodeToken).toHaveBeenCalledTimes(clears)
+			expect(showErrorMessage).not.toHaveBeenCalled()
+		})
+
 		it("detaches from the caller signal after the answer ends", async () => {
 			const handler = new ZooGatewayHandler(mockOptions)
 			const caller = new AbortController()
