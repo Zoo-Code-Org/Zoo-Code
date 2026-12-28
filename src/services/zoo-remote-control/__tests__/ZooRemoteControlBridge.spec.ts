@@ -1478,6 +1478,24 @@ describe("ZooRemoteControlBridge", () => {
 		expect(vi.getTimerCount()).toBe(0)
 	})
 
+	it("waits at shutdown for the offline notice of a session that is already ending", async () => {
+		useLiveTask()
+		const bridge = await activateEligibleBridge()
+		let finish!: (result: { ok: boolean; status: number }) => void
+		client.postPresence.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+		void bridge.setSessionActive(false)
+		await vi.advanceTimersByTimeAsync(0)
+		expect(bridge.isActive()).toBe(false)
+
+		const stopped = vi.fn()
+		const shutdown = bridge.shutdown().then(stopped)
+		await vi.advanceTimersByTimeAsync(0)
+		expect(stopped).not.toHaveBeenCalled()
+		finish({ ok: true, status: 200 })
+		await shutdown
+		expect(stopped).toHaveBeenCalledOnce()
+	})
+
 	it("publishes the new mode once it is stored", async () => {
 		const bridge = await activateEligibleBridge()
 		const state = { mode: "code", customModes: [], apiConfiguration: {} }
