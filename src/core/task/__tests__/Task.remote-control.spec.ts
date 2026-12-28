@@ -1,6 +1,6 @@
 import { executeRemoteCommand, type ZooRemoteCommand } from "@roo-code/core"
 
-import type { ClineMessage } from "@roo-code/types"
+import { providerIdentifiers, type ClineMessage } from "@roo-code/types"
 
 import { Task } from "../Task"
 import { setAbortLatch } from "../../../test-utils/run-state"
@@ -23,6 +23,8 @@ function buildTask() {
 	Object.assign(fields(task), {
 		taskId: "task-1",
 		clineMessages,
+		apiConfiguration: { apiProvider: providerIdentifiers.zooGateway },
+		runRejections: [],
 		askResponse: undefined,
 		askResponseText: undefined,
 		askResponseImages: undefined,
@@ -37,6 +39,7 @@ function buildTask() {
 		emit: vi.fn(),
 		providerRef: { deref: () => provider },
 	})
+	task.markInitialized()
 	return task
 }
 
