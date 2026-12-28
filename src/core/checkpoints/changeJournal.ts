@@ -83,14 +83,39 @@ function withTaskLock<T>(key: string, run: () => Promise<T>): Promise<T> {
 	return next
 }
 
+/**
+ * Per-journal ancestor directories whose creation has not yet been synced
+ * durably. Entries remain until every sync succeeds, so a failed rename or
+ * sync keeps the obligation pending for the next append.
+ */
+const pendingAncestorSyncs = new Map<string, string[]>()
+
+/** True when a parsed JSON value is a valid diffStats object. */
+function isDiffStatsShaped(value: unknown): value is { additions: number; deletions: number } {
+	if (!value || typeof value !== "object") {
+		return false
+	}
+	const stats = value as { additions?: unknown; deletions?: unknown }
+	return (
+		typeof stats.additions === "number" &&
+		Number.isFinite(stats.additions) &&
+		typeof stats.deletions === "number" &&
+		Number.isFinite(stats.deletions)
+	)
+}
+
 /** True when a parsed JSON value is a complete journal record. */
 function isEntryShaped(value: unknown): value is ChangeJournalEntry {
+	if (!value || typeof value !== "object") {
+		return false
+	}
+	const entry = value as Partial<ChangeJournalEntry>
 	return (
-		!!value &&
-		typeof value === "object" &&
-		typeof (value as ChangeJournalEntry).path === "string" &&
-		typeof (value as ChangeJournalEntry).checkpointId === "string" &&
-		["create", "update", "delete"].includes((value as ChangeJournalEntry).operation)
+		typeof entry.path === "string" &&
+		typeof entry.checkpointId === "string" &&
+		typeof entry.operation === "string" &&
+		["create", "update", "delete"].includes(entry.operation) &&
+		(entry.diffStats === undefined || isDiffStatsShaped(entry.diffStats))
 	)
 }
 
@@ -185,8 +210,16 @@ export async function appendChanges(
 	return withTaskLock(filePath, async () => {
 		const dir = path.dirname(filePath)
 		// Node reports the first directory it created, which is what tells this
-		// append that a new entry needs syncing into the level above.
+		// append that a new entry needs syncing into the level above. Keep the
+		// pending ancestors until every sync succeeds so a failed rename or
+		// sync cannot drop the obligation on retry (POSIX only).
 		const createdDir = await fs.mkdir(dir, { recursive: true })
+		if (process.platform !== "win32" && createdDir) {
+			const ancestors = createdAncestors(dir, globalStorageDir)
+			if (ancestors.length > 0) {
+				pendingAncestorSyncs.set(filePath, ancestors)
+			}
+		}
 		let content = ""
 		try {
 			content = await fs.readFile(filePath, "utf8")
@@ -214,23 +247,25 @@ export async function appendChanges(
 		// the append, reporting an incomplete history as valid. Reject the
 		// append in both cases; torn-tail repair is a separately verified
 		// recovery operation, not a side effect of the next write.
-		if (content) {
+		// Align with loadChanges: blank-only journals are treated as empty,
+		// while any non-blank journal must end with a complete, entry-shaped
+		// final record (including blank lines after existing content such as
+		// "good\n\n" or "null\n\n", which loadChanges rejects as corrupt).
+		if (content.trim()) {
 			const unterminated = !content.endsWith("\n")
 			const body = unterminated ? content : content.slice(0, -1)
 			const cut = body.lastIndexOf("\n") + 1
 			const tailText = body.slice(cut)
-			if (tailText !== "") {
-				let tail: unknown
-				try {
-					tail = JSON.parse(tailText)
-				} catch {
-					tail = undefined
-				}
-				if (!isEntryShaped(tail)) {
-					throw new Error(
-						`Cannot append to change journal ${filePath}: ${unterminated ? "unterminated " : ""}final record is not a complete entry (torn-tail recovery requires explicit repair)`,
-					)
-				}
+			let tail: unknown
+			try {
+				tail = JSON.parse(tailText)
+			} catch {
+				tail = undefined
+			}
+			if (!isEntryShaped(tail)) {
+				throw new Error(
+					`Cannot append to change journal ${filePath}: ${unterminated ? "unterminated " : ""}final record is not a complete entry (torn-tail recovery requires explicit repair)`,
+				)
 			}
 			if (unterminated) {
 				content = content + "\n"
@@ -283,21 +318,34 @@ export async function appendChanges(
 				// sync failure means reduced crash durability, not a lost
 				// update (see syncDirectory).
 				await syncDirectory(dir, "after journal rename")
-				if (createdDir) {
+				const pending = pendingAncestorSyncs.get(filePath)
+				if (pending) {
 					// The recursive mkdir may have created more than the
 					// journal directory, and every new entry lives in the
 					// directory above it: syncing only the journal
 					// directory can still lose the whole chain, journal
 					// included. Outermost first, so no entry ever points
 					// at a directory whose own entry was never persisted.
-					for (const ancestor of createdAncestors(dir, globalStorageDir)) {
-						await syncDirectory(ancestor, "after creating the journal directory")
+					// Keep any unsynced levels pending if a sync throws.
+					let syncedCount = 0
+					try {
+						for (const ancestor of pending) {
+							await syncDirectory(ancestor, "after creating the journal directory")
+							syncedCount++
+						}
+						pendingAncestorSyncs.delete(filePath)
+					} catch (syncError) {
+						if (syncedCount > 0) {
+							pendingAncestorSyncs.set(filePath, pending.slice(syncedCount))
+						}
+						throw syncError
 					}
 				}
 			}
 		} catch (error) {
-			// Best-effort cleanup: the rename never completed, so the journal
-			// still holds the previous complete content; drop the temp file.
+			// Best-effort cleanup: drop any leftover temp file. If the failure
+			// happened before rename, the previous complete journal remains;
+			// after rename, the new journal is already visible and rm is a no-op.
 			await fs.rm(tmpPath, { force: true }).catch(() => {})
 			throw error
 		}
