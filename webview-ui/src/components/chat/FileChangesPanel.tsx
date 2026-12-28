@@ -86,6 +86,12 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const [finalContentByPath, setFinalContentByPath] = useState<Record<string, string | null>>({})
 	// Match each disk response to the exact expansion that requested it.
 	const pendingPathsRef = useRef(new Map<string, string>())
+	const refreshAfterRead = useRef(new Set<string>())
+	const requestPreview = useCallback((key: string) => {
+		const requestId = crypto.randomUUID()
+		pendingPathsRef.current.set(key, requestId)
+		vscode.postMessage({ type: "readFileContent", text: key, requestId })
+	}, [])
 	// The extension omits `originalContent` from the messages it posts; it is requested when a row is expanded.
 	const [originalContentByKey, setOriginalContentByKey] = useState<Record<string, string | null>>({})
 	// In-flight requests, keyed by task and message. Deliberately not reset with the caches below: a request cannot
@@ -98,6 +104,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 
 	useEffect(() => {
 		pendingPathsRef.current.clear()
+		refreshAfterRead.current.clear()
 		setExpandedPaths(new Set())
 		setFinalContentByPath({})
 	}, [taskId])
@@ -148,8 +155,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		const discarded: string[] = []
 		for (const [key, old] of previous) {
 			const entries = active.get(key)
-			if (
-				!refresh &&
+			const sameRow =
 				entries &&
 				old.length === entries.length &&
 				entries.every(
@@ -158,11 +164,18 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 						entry.diff === old[i].diff &&
 						entry.originalContent === old[i].originalContent,
 				)
-			) {
+			if (!refresh && sameRow) {
 				unchanged.add(key)
 				continue
 			}
-			pendingPathsRef.current.delete(key)
+			// Coalesce request revisions while the host is reading the same open row.
+			if (sameRow && pendingPathsRef.current.has(key)) {
+				refreshAfterRead.current.add(key)
+				unchanged.add(key)
+			} else {
+				refreshAfterRead.current.delete(key)
+				pendingPathsRef.current.delete(key)
+			}
 			discarded.push(key)
 		}
 		if (discarded.length)
@@ -173,11 +186,9 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			})
 		for (const key of active.keys()) {
 			if (unchanged.has(key)) continue
-			const requestId = crypto.randomUUID()
-			pendingPathsRef.current.set(key, requestId)
-			vscode.postMessage({ type: "readFileContent", text: key, requestId })
+			requestPreview(key)
 		}
-	}, [byPath, expandedPaths, taskId, revision, panelExpanded])
+	}, [byPath, expandedPaths, taskId, revision, panelExpanded, requestPreview])
 
 	// Aggregate total lines added/removed across all files for the panel header
 	const totalStats = useMemo(() => {
@@ -235,6 +246,10 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			if (message.type === "fileContent" && message.fileContent?.path != null) {
 				const fc = message.fileContent
 				if (!message.requestId || pendingPathsRef.current.get(fc.path) !== message.requestId) return
+				if (refreshAfterRead.current.delete(fc.path)) {
+					requestPreview(fc.path)
+					return
+				}
 				pendingPathsRef.current.delete(fc.path)
 				setFinalContentByPath((prev) => ({ ...prev, [fc.path]: fc.content ?? null }))
 			} else if (message.type === "originalContent" && message.originalContentInfo) {
@@ -248,7 +263,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		}
 		window.addEventListener("message", handler)
 		return () => window.removeEventListener("message", handler)
-	}, [taskId])
+	}, [taskId, requestPreview])
 
 	if (fileChanges.length === 0) return null
 

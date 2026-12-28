@@ -505,21 +505,26 @@ describe("FileChangesPanel", () => {
 			const { rerender } = renderPanel([edit], "task-A")
 			expandRow()
 			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "before\n" } })
-			const renderRequest = (text: string) =>
+			const renderRequest = (text: string, offset = 1) =>
 				rerender(
 					<TranslationProvider>
 						<FileChangesPanel
 							taskId="task-A"
-							clineMessages={[edit, { ts: TS + 1, type: "say", say: "api_req_started", text }]}
+							clineMessages={[edit, { ts: TS + offset, type: "say", say: "api_req_started", text }]}
 						/>
 					</TranslationProvider>,
 				)
 			renderRequest("start")
+			renderRequest("next", 2)
+			renderRequest("another", 3)
 			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "outdated" } })
+			expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("outdated")
+			expect(requestsOfType("readFileContent")).toHaveLength(3)
 			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "after\n" } })
-			renderRequest("streaming")
+			renderRequest("streaming", 3)
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+after")
-			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			expect(requestsOfType("readFileContent")).toHaveLength(3)
 		})
 		it("ignores uncorrelated replies and replies to closed rows", () => {
 			renderPanel([createEditWithOriginal({ originalContent: "base\n", diff: "recorded patch" })], "task-A")
