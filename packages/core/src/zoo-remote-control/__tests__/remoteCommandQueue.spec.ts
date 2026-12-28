@@ -51,6 +51,13 @@ describe("RemoteCommandQueue", () => {
 		expect(ran).toEqual(["a", "b", "c"])
 	})
 
+	it("keeps nothing of the commands that have run", async () => {
+		add("a")
+		add("b")
+		await settle()
+		expect(await (queue as unknown as { done: Promise<unknown> }).done).toBeUndefined()
+	})
+
 	it("ignores a second delivery while the first waits or runs, and takes it afterwards", async () => {
 		const first = deferred()
 		add("a", "message", first.promise)

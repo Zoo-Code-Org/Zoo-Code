@@ -2687,11 +2687,12 @@ export class ClineProvider
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
 
 		if (!skipCurrentTaskRebuild) {
-			const listApiConfig = await this.providerSettingsManager.listConfig()
+			let listApiConfig: ProviderSettingsEntry[]
 			try {
+				listApiConfig = await this.providerSettingsManager.listConfig()
 				options?.beforeApply?.(providerSettings)
 			} catch (error) {
-				// The profile store already names the refused profile, and an export would carry that name.
+				// The profile store already names the profile that is not applied, and an export would carry that name.
 				const kept = this.contextProxy.getValue("currentApiConfigName") ?? "default"
 				await this.providerSettingsManager.activateProfile({ name: kept }).catch((restoreError) => {
 					this.log(`Failed to keep profile '${kept}' active: ${restoreError}`)

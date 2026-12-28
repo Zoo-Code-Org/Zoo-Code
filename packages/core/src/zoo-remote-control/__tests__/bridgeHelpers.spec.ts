@@ -119,6 +119,8 @@ describe("bridgeHelpers", () => {
 		[-5_000, 0],
 		[2_000, 0],
 		[6_000, 2],
+		[2_100, 1],
+		[2_900, 1],
 		[10_000, 4],
 		[3_600_000, 4],
 	])("turns a wait of %s ms into %i skipped polls, and never waits longer than 10 seconds", (nextPollMs, skipped) => {

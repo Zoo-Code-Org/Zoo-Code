@@ -2,7 +2,7 @@
 
 import * as vscode from "vscode"
 
-import { GLOBAL_STATE_KEYS, SECRET_STATE_KEYS, GLOBAL_SECRET_KEYS } from "@roo-code/types"
+import { GLOBAL_STATE_KEYS, SECRET_STATE_KEYS, GLOBAL_SECRET_KEYS, type RooCodeSettings } from "@roo-code/types"
 
 import { clearAllMocks } from "../../../test-utils/reset"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
@@ -1093,6 +1093,15 @@ describe("ContextProxy", () => {
 			expect(settings.apiProvider).toBeUndefined()
 			// Other settings should still be present
 			expect(settings.apiModelId).toBe("some-model")
+		})
+
+		it("reads the given values instead of the stored ones, and sanitizes them too", async () => {
+			await proxy.setValues({ apiProvider: providerIdentifiers.anthropic, apiModelId: "stored" })
+			const given = { apiProvider: "invalid-removed-provider", apiModelId: "given" } as unknown as RooCodeSettings
+			const settings = proxy.getProviderSettings(given)
+			expect(settings.apiProvider).toBeUndefined()
+			expect(settings.apiModelId).toBe("given")
+			expect(proxy.getProviderSettings().apiModelId).toBe("stored")
 		})
 
 		it("should preserve retired apiProvider and provider fields", async () => {

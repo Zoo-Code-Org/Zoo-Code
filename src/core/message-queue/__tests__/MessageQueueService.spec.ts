@@ -12,6 +12,34 @@ describe("MessageQueueService claims", () => {
 		expect(queue.messages).toEqual([first, second])
 	})
 
+	it("names the message the next consumer would take, without taking it", () => {
+		const queue = new MessageQueueService()
+		expect(queue.nextUnclaimed()).toBeUndefined()
+		const first = queue.addMessage("first")!
+		const second = queue.addMessage("second")!
+
+		expect(queue.nextUnclaimed()).toEqual(first)
+		expect(queue.claimNextMessage()).toEqual(first)
+		expect(queue.nextUnclaimed()).toEqual(second)
+		queue.claimNextMessage()
+		expect(queue.nextUnclaimed()).toBeUndefined()
+	})
+
+	it("takes only the sent messages that are still queued and free", () => {
+		const queue = new MessageQueueService()
+		const add = (text: string) => queue.addMessage(text, undefined, undefined, { remote: true })!
+		const sent = ["free", "in an editor", "removed", "also free"].map(add)
+		const later = add("sent later")
+		const token = queue.beginEdit(sent[1].id)!
+		queue.removeMessage(sent[2].id)
+
+		expect(queue.takeRemote()).toEqual([])
+		expect(queue.takeRemote(sent)).toEqual([sent[0], sent[3]])
+		expect(queue.messages).toEqual([sent[1], later])
+		expect(queue.commitEdit(sent[1].id, token, "edited")).toBe(true)
+		expect(queue.messages[0]).toMatchObject({ text: "edited" })
+	})
+
 	it("clears claim state when a message is removed or the queue is disposed", () => {
 		const queue = new MessageQueueService()
 		const message = queue.addMessage("feedback")!

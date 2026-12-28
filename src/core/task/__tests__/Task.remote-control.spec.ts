@@ -225,6 +225,26 @@ describe("remote commands on a real task", () => {
 			expect(task.messageQueueService.isEmpty()).toBe(true)
 		})
 
+		it("stays queued while the user edits it, and goes along with the first decision after that", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			const { id } = task.messageQueueService.messages[0]
+			const token = task.messageQueueService.beginEdit(id)!
+
+			const first = task.ask("command", "ls", false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+			task.approveAsk()
+			expect((await first).text ?? "").toBe("")
+
+			expect(task.messageQueueService.commitEdit(id, token, "edited", [], userSegments("edited"))).toBe(true)
+			const second = task.ask("command", "pwd", false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+			task.approveAsk()
+			await expect(second).resolves.toMatchObject({ response: "yesButtonClicked", text: "edited" })
+			expect(task.messageQueueService.isEmpty()).toBe(true)
+		})
+
 		it("never approves a command prompt that was already open", async () => {
 			const task = buildTask()
 			await attachQueue(task)

@@ -586,6 +586,49 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it.each([
+		["start_task", { text: "go" }, () => provider.createTask],
+		["resume_task", undefined, () => api.resumeTask],
+	] as const)(
+		"does not close a shared task that opens while a %s waits behind a slow command",
+		async (type, payload, change) => {
+			useLiveTask()
+			let finishSlow!: () => void
+			provider.handleModeSwitch.mockImplementationOnce(
+				() => new Promise<void>((resolve) => (finishSlow = resolve)),
+			)
+			const applied = vi.fn()
+			change().mockImplementation(async (...args: unknown[]) => {
+				// The provider's own tests cover that it makes this call before it closes anything.
+				;(args[args.length - 1] as { beforeReplace: () => void }).beforeReplace()
+				applied()
+			})
+			client.getCommands.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: {
+					commands: [
+						{ commandId: "slow", type: "switch_mode", payload: { mode: "architect" } },
+						{ commandId: "waits", type, payload, taskId: "task-1" },
+					],
+				},
+			})
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(2_000)
+			provider.emit(RooCodeEventName.TaskDelegated, "task-1", "task-2")
+			useLiveTask({ taskId: "task-2" })
+			finishSlow()
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(change()).toHaveBeenCalledTimes(1)
+			expect(applied).not.toHaveBeenCalled()
+			expect(client.ackCommand).toHaveBeenCalledWith(
+				expect.objectContaining({ commandId: "waits", status: "failed", errorCode: "task_mismatch" }),
+			)
+			bridge.dispose()
+		},
+	)
+
 	it("reports a failed model switch to the dashboard instead of acking it", async () => {
 		sessionActive = true
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")

@@ -934,6 +934,41 @@ describe("executeRemoteCommand", () => {
 		expect(await run(undefined, "opened-by-user")).toEqual(refused)
 	})
 
+	it.each([
+		{ type: "start_task" as const, payload: { text: "go" } },
+		{ type: "resume_task" as const, taskId: "t2" },
+	])("goes by the task that was open when the batch of $type arrived, not when its turn comes", async (command) => {
+		const run = async (arrived: string | undefined, atItsTurn: string) => {
+			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+			const arrival = { openTaskId: arrived }
+			let open = atItsTurn
+			const replace = async (_target: string, beforeReplace: () => void) => {
+				beforeReplace()
+				open = `${open} replaced`
+			}
+			const host = makeHost({
+				getCurrentTask: () => liveTask({ taskId: open }),
+				startNewTask: replace,
+				resumeTask: replace,
+			})
+			for (const commandId of ["first", "second"]) {
+				await executeRemoteCommand({
+					command: { commandId, ...command },
+					epoch: 1,
+					client: { ackCommand },
+					host,
+					arrival,
+				})
+			}
+			return [open, ...ackCommand.mock.calls.map(([ack]) => ack.errorCode ?? ack.status)]
+		}
+
+		// The second command of the batch may replace the task that the first one opened.
+		expect(await run("t1", "t1")).toEqual(["t1 replaced replaced", "acked", "acked"])
+		expect(await run("t1", "opened-by-user")).toEqual(["opened-by-user", "task_mismatch", "task_mismatch"])
+		expect(await run(undefined, "opened-by-user")).toEqual(["opened-by-user", "task_mismatch", "task_mismatch"])
+	})
+
 	describe.each([
 		{ type: "switch_mode" as const, payload: { mode: "code" } },
 		{ type: "switch_model" as const, payload: { modelId: "m1" } },

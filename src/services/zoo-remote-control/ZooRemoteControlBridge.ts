@@ -4,6 +4,7 @@ import {
 	chunkRemoteEvents,
 	currentStatusEventType,
 	executeRemoteCommand,
+	refuseInvalidCommands,
 	RemoteCommandQueue,
 	type ZooRemoteHandledCommands,
 	generateZooRemoteInstanceId,
@@ -23,7 +24,7 @@ import {
 	workspaceNicknameFromFsPath,
 	ZooRemoteControlClient,
 	ZooRemoteServerWait,
-	type ZooRemoteCommand,
+	type ZooRemoteCommandDelivery,
 	type ZooRemoteEvent,
 } from "@roo-code/core"
 import { providerIdentifiers, RooCodeEventName, TaskStatus, type ClineMessage, type RooCodeAPI } from "@roo-code/types"
@@ -759,15 +760,12 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			if (!this.isLifecycleCurrent(epoch) || outcome !== "success" || !result.body) return
 			this.commandPollsToSkip = remotePollsToSkip(result.body.nextPollMs, COMMAND_POLL_INTERVAL_MS)
 
-			for (const commandId of result.body.invalidCommandIds ?? []) {
-				// Not awaited: a slow answer here must not hold back a Stop that came with it.
-				const refusal = { commandId, status: "failed", errorCode: "invalid_command" } as const
-				void this.client.ackCommand(refusal).catch(() => {})
-			}
+			refuseInvalidCommands(this.client, result.body.invalidCommandIds)
 
+			const arrival = { openTaskId: this.provider.getCurrentTask()?.taskId }
 			const isCurrent = () => this.isLifecycleCurrent(epoch)
 			for (const command of result.body.commands) {
-				this.commandQueue.enqueue(command, isCurrent, () => this.executeCommand(command, epoch))
+				this.commandQueue.enqueue(command, isCurrent, () => this.executeCommand({ command, epoch, arrival }))
 			}
 		} finally {
 			if (this.commandPollEpoch === epoch) this.commandPollEpoch = undefined
@@ -824,10 +822,9 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		void this.flushEvents()
 	}
 
-	private async executeCommand(command: ZooRemoteCommand, epoch: number): Promise<void> {
+	private async executeCommand(delivery: ZooRemoteCommandDelivery): Promise<void> {
 		await executeRemoteCommand({
-			command,
-			epoch,
+			...delivery,
 			client: this.client,
 			handledCommands: this.handledCommands,
 			host: {
@@ -848,7 +845,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				},
 				cancelCurrentTask: (beforeStop) => this.api.cancelCurrentTask(beforeStop),
 				resumeTask: (taskId, beforeReplace) => this.resumeTask(taskId, beforeReplace),
-				startNewTask: (text, beforeReplace) => this.startTask(text, beforeReplace, epoch),
+				startNewTask: (text, beforeReplace) => this.startTask(text, beforeReplace, delivery.epoch),
 				endRemoteSession: () => this.setSessionActive(false),
 			},
 		})

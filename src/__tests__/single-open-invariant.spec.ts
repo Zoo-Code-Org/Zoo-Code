@@ -889,7 +889,8 @@ describe("Single-open-task invariant", () => {
 				own: "saved",
 				kept: "saved",
 			},
-			{ when: "the undo failed", opened: false, undoFails: true, own: "saved", kept: "saved" },
+			{ when: "the undo failed", opened: false, undoFails: "disk full", own: "saved", kept: "saved" },
+			{ when: "the undo failed halfway", opened: false, undoFails: "list lost", own: "saved", kept: "saved" },
 		])("leaves the IDE on profile $kept when $when during a resume that set its own ($own)", async (testCase) => {
 			const { picked, model, opened, inUndo, undoFails, own, ofMode = "saved", kept } = testCase
 			const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
@@ -921,11 +922,15 @@ describe("Single-open-task invariant", () => {
 				providerSettingsManager: {
 					saveConfig: async (name: string) => name,
 					getProfile: async () => profiles[1],
-					listConfig: async () => profiles,
+					listConfig: async () => {
+						if (undoFails === "list lost" && storedName === "before" && !sessionOn)
+							throw new Error(undoFails)
+						return profiles
+					},
 					activateProfile: async ({ name }: { name: string }) => {
 						// Slow like a real store, so an undo that is not waited for would still be running.
 						await new Promise((resolve) => setTimeout(resolve, 5))
-						if (undoFails && name === "before") throw new Error("disk full")
+						if (undoFails === "disk full" && name === "before") throw new Error(undoFails)
 						storedName = name
 						if (inUndo && name === "before") registry.push(newer)
 						return profiles.find((profile) => profile.name === name)
@@ -961,7 +966,7 @@ describe("Single-open-task invariant", () => {
 			expect(storedName).toBe(kept)
 			expect(settings).toMatchObject(kept === "before" ? inUse : { zooGatewayModelId: model ?? kept })
 			expect(settings).not.toHaveProperty("zooSessionToken")
-			if (undoFails) expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("disk full"))
+			if (undoFails) expect(provider.log).toHaveBeenCalledWith(expect.stringContaining(undoFails))
 		})
 
 		it("keeps the profile in use when the task's own loses its provider before it is loaded", async () => {

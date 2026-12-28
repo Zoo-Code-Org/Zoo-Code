@@ -48,6 +48,7 @@ export class RemoteCommandQueue {
 				clearTimeout(timer)
 			}
 		}
-		this.done = Promise.all([earlier, run()])
+		// Without the results: each would hold the one before it for as long as the session runs.
+		this.done = Promise.all([earlier, run()]).then(() => undefined)
 	}
 }

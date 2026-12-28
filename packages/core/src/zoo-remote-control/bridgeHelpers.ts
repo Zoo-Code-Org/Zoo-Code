@@ -97,9 +97,9 @@ export function requeueRemoteEventsKeepingNewest(
 /** The longest the server can space polls out, so a Stop or Abort still arrives soon. */
 const COMMAND_POLL_MAX_INTERVAL_MS = 10_000
 
-/** How many polls of a timer that runs every `intervalMs` to leave out, so the next one comes after `nextPollMs`. */
+/** How many polls of a timer that runs every `intervalMs` to leave out, so the next one starts at least `nextPollMs` after this one. */
 export function remotePollsToSkip(nextPollMs = 0, intervalMs: number) {
-	return Math.max(0, Math.round(Math.min(nextPollMs, COMMAND_POLL_MAX_INTERVAL_MS) / intervalMs) - 1)
+	return Math.max(0, Math.ceil(Math.min(nextPollMs, COMMAND_POLL_MAX_INTERVAL_MS) / intervalMs) - 1)
 }
 
 export function partialFlushDecision(
