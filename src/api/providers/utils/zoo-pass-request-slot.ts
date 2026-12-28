@@ -1,16 +1,14 @@
-import { createAbortError, throwIfAborted } from "./abort-signal"
-
 const waiting = new Set<() => void>()
 let active = false
 
 /** Zoo Pass requests share one slot in the extension host, even when the session changes. */
 export async function acquireZooPassRequestSlot(signal?: AbortSignal): Promise<() => void> {
-	throwIfAborted(signal)
+	signal?.throwIfAborted()
 	if (active) {
 		await new Promise<void>((resolve, reject) => {
 			const cancel = () => {
 				waiting.delete(grant)
-				reject(createAbortError("Zoo Pass"))
+				reject(signal?.reason)
 			}
 			const grant = () => {
 				waiting.delete(grant)

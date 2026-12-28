@@ -37,6 +37,7 @@ import {
 	createAbortError,
 	hasUsableTimeout,
 	isRequestAborted,
+	isTimeoutAbort,
 	mergeAbortSignalAndTimeout,
 	mergeAbortSignals,
 	rejectOnAbort,
@@ -401,6 +402,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 					// Emit raw tool call chunks - NativeToolCallParser handles state management
 					if (delta?.tool_calls) {
 						for (const toolCall of delta.tool_calls) {
+							signal?.throwIfAborted()
 							yield {
 								type: "tool_call_partial",
 								index: toolCall.index,
@@ -412,6 +414,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 					}
 
 					if (chunk.usage) {
+						signal?.throwIfAborted()
 						const usage = chunk.usage as ZooGatewayUsage
 						yield {
 							type: "usage",
@@ -515,6 +518,9 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 					: await pendingCompletion
 			} catch (error) {
 				if (error instanceof ZooGatewaySessionChangedError) throw error
+				if (this.service.providerId === providerIdentifiers.zooPass && isTimeoutAbort(requestAbortSignal)) {
+					requestAbortSignal?.throwIfAborted()
+				}
 				// A cancel or timeout is not a gateway failure: do not show a gateway error for it.
 				if (requestAbortSignal?.aborted) {
 					throw createAbortError(this.service.name)

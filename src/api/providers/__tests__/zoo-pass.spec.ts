@@ -120,6 +120,75 @@ describe("ZooPassHandler", () => {
 		}
 	})
 
+	it.each([
+		{ delivered: ["text"], next: "first tool fragment" },
+		{ delivered: ["text", "tool_call_partial"], next: "second tool fragment" },
+		{ delivered: ["text", "tool_call_partial", "tool_call_partial"], next: "usage" },
+	])("stops before $next when cancelled within an SDK chunk", async ({ delivered }) => {
+		getZooGatewayModels.mockResolvedValue({})
+		const chunk = {
+			choices: [
+				{
+					delta: {
+						content: "text",
+						tool_calls: [
+							{ index: 0, id: "first", function: { name: "read_file", arguments: "{}" } },
+							{ index: 1, id: "second", function: { name: "read_file", arguments: "{}" } },
+						],
+					},
+				},
+			],
+			usage: { prompt_tokens: 1, completion_tokens: 1 },
+		}
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			sseResponse(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`),
+		)
+		const controller = new AbortController()
+		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
+		const stream = handler.createMessage("prompt", [], { taskId: "test-task", abortSignal: controller.signal })
+		try {
+			for (const type of delivered) {
+				await expect(stream.next()).resolves.toMatchObject({ value: { type }, done: false })
+			}
+			controller.abort()
+			await expect(stream.next()).rejects.toMatchObject({ name: "AbortError" })
+		} finally {
+			controller.abort()
+			await stream.return(undefined)
+		}
+	})
+
+	it.each(["stream", "completion"] as const)("reports a queued %s deadline as a timeout", async (kind) => {
+		getZooGatewayModels.mockResolvedValue({})
+		const acquire = vi.spyOn(requestSlot, "acquireZooPassRequestSlot")
+		const fetch = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () =>
+				sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n'),
+			)
+		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
+		const owner = handler.createMessage("owner", [])
+		await owner.next()
+		try {
+			const queued =
+				kind === "stream"
+					? collectStream(
+							handler.createMessage("queued", [], {
+								taskId: "test-task",
+								abortSignal: AbortSignal.timeout(100),
+							}),
+						)
+					: handler.completePrompt("queued", { timeoutMs: 100 })
+			void queued.catch(() => {})
+			await expect.poll(() => acquire.mock.calls.length).toBe(2)
+			await expect(queued).rejects.toMatchObject({ name: "TimeoutError" })
+			expect(fetch).toHaveBeenCalledTimes(1)
+		} finally {
+			await owner.return(undefined)
+		}
+		await expect(collectStream(handler.createMessage("next", []))).resolves.toHaveLength(1)
+	})
+
 	it("cancels a queued request without sending it or blocking the next request", async () => {
 		getZooGatewayModels.mockResolvedValue({})
 		const acquire = vi.spyOn(requestSlot, "acquireZooPassRequestSlot")
