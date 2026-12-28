@@ -7,6 +7,7 @@ import delay from "delay"
 import { DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { makePosition, makeRange, makeTextDocument, makeTextEditor, makeUri } from "../../../test-utils/vscode"
+import { getPathComparisonKey } from "../../../utils/path"
 
 // Mock delay
 vi.mock("delay", () => ({
@@ -1258,6 +1259,109 @@ describe("DiffViewProvider", () => {
 			expect(mockTask.say).not.toHaveBeenCalled()
 		})
 
+		it("reports overlapping saves with differently cased paths once on Windows", async () => {
+			const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("win32")
+			const mockDelay = vi.mocked(delay)
+			const releases: Array<() => void> = []
+			mockDelay.mockClear()
+			mockDelay.mockImplementation(
+				() =>
+					new Promise<void>((resolve) => {
+						releases.push(resolve)
+					}),
+			)
+			mockTask.say.mockClear()
+			vi.mocked(vscode.languages.getDiagnostics).mockClear()
+
+			const diag: vscode.Diagnostic = {
+				severity: vscode.DiagnosticSeverity.Error,
+				range: new vscode.Range(0, 0, 0, 1),
+				message: "case-overlap-problem",
+			}
+			const postDiagnostics: [vscode.Uri, vscode.Diagnostic[]][] = [[makeUri(`${mockCwd}/Test.ts`), [diag]]]
+			vi.mocked(vscode.languages.getDiagnostics)
+				.mockReturnValueOnce([])
+				.mockReturnValueOnce([])
+				.mockReturnValue(postDiagnostics)
+
+			try {
+				await diffViewProvider.saveDirectly("test.ts", "first", true, true, 100)
+				await diffViewProvider.saveDirectly("Test.ts", "second", true, true, 100)
+				expect(releases).toHaveLength(2)
+				expect(diffViewProvider["pendingSaveReports"].size).toBe(1)
+
+				releases.forEach((release) => release())
+				await new Promise((resolve) => setTimeout(resolve, 0))
+
+				expect(vscode.languages.getDiagnostics).toHaveBeenCalledTimes(3)
+				expect(mockTask.say).toHaveBeenCalledTimes(1)
+				expect(mockTask.say.mock.calls[0]?.[0]).toBe("error")
+				expect(mockTask.say.mock.calls[0]?.[1]).toContain("case-overlap-problem")
+				expect(diffViewProvider["pendingSaveReports"].size).toBe(0)
+			} finally {
+				releases.forEach((release) => release())
+				mockDelay.mockImplementation(() => Promise.resolve())
+				vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() => [])
+				platformSpy.mockRestore()
+			}
+		})
+
+		it("keeps overlapping saves with differently cased paths separate on case-sensitive platforms", async () => {
+			const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("linux")
+			const mockDelay = vi.mocked(delay)
+			const releases: Array<() => void> = []
+			mockDelay.mockClear()
+			mockDelay.mockImplementation(
+				() =>
+					new Promise<void>((resolve) => {
+						releases.push(resolve)
+					}),
+			)
+			mockTask.say.mockClear()
+			vi.mocked(vscode.languages.getDiagnostics).mockClear()
+
+			const lowerDiag: vscode.Diagnostic = {
+				severity: vscode.DiagnosticSeverity.Error,
+				range: new vscode.Range(0, 0, 0, 1),
+				message: "lower-case-problem",
+			}
+			const upperDiag: vscode.Diagnostic = {
+				severity: vscode.DiagnosticSeverity.Error,
+				range: new vscode.Range(0, 0, 0, 1),
+				message: "upper-case-problem",
+			}
+			const postDiagnostics: [vscode.Uri, vscode.Diagnostic[]][] = [
+				[makeUri(`${mockCwd}/test.ts`), [lowerDiag]],
+				[makeUri(`${mockCwd}/Test.ts`), [upperDiag]],
+			]
+			vi.mocked(vscode.languages.getDiagnostics)
+				.mockReturnValueOnce([])
+				.mockReturnValueOnce([])
+				.mockReturnValue(postDiagnostics)
+
+			try {
+				await diffViewProvider.saveDirectly("test.ts", "first", true, true, 100)
+				await diffViewProvider.saveDirectly("Test.ts", "second", true, true, 100)
+				expect(releases).toHaveLength(2)
+				expect(diffViewProvider["pendingSaveReports"].size).toBe(2)
+
+				releases.forEach((release) => release())
+				await new Promise((resolve) => setTimeout(resolve, 0))
+
+				expect(vscode.languages.getDiagnostics).toHaveBeenCalledTimes(4)
+				expect(mockTask.say).toHaveBeenCalledTimes(2)
+				const messages = mockTask.say.mock.calls.map((call) => String(call[1]))
+				expect(messages.some((text) => text.includes("lower-case-problem"))).toBe(true)
+				expect(messages.some((text) => text.includes("upper-case-problem"))).toBe(true)
+				expect(diffViewProvider["pendingSaveReports"].size).toBe(0)
+			} finally {
+				releases.forEach((release) => release())
+				mockDelay.mockImplementation(() => Promise.resolve())
+				vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() => [])
+				platformSpy.mockRestore()
+			}
+		})
+
 		it("attributes diagnostics to the saved file when the URI casing differs (Windows)", async () => {
 			const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("win32")
 			vi.mocked(vscode.languages.getDiagnostics).mockClear()
@@ -1468,7 +1572,8 @@ describe("DiffViewProvider", () => {
 				await diffViewProvider.saveDirectly("test.ts", "content C", true, true, 100)
 				await tick()
 				expect(gates).toHaveLength(3)
-				const generationC = diffViewProvider["pendingSaveReports"].get(`${mockCwd}/test.ts`)?.generation
+				const pathKey = getPathComparisonKey(`${mockCwd}/test.ts`)
+				const generationC = diffViewProvider["pendingSaveReports"].get(pathKey)?.generation
 				if (typeof generationC !== "number") {
 					throw new Error(`expected a numeric generation for the newest save, got ${String(generationC)}`)
 				}
@@ -1477,7 +1582,7 @@ describe("DiffViewProvider", () => {
 				gates[0]()
 				await tick()
 				expect(mockTask.say).toHaveBeenCalledTimes(1)
-				expect(diffViewProvider["pendingSaveReports"].get(`${mockCwd}/test.ts`)?.generation).toBe(generationC)
+				expect(diffViewProvider["pendingSaveReports"].get(pathKey)?.generation).toBe(generationC)
 
 				// C owns the report and delivers it.
 				tailProblem = makeProblem("boom C")
@@ -1508,7 +1613,7 @@ describe("DiffViewProvider", () => {
 			vi.mocked(vscode.languages.getDiagnostics).mockClear()
 			vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() => [])
 			const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
-			const pathKey = `${mockCwd}/test.ts`
+			const pathKey = getPathComparisonKey(`${mockCwd}/test.ts`)
 
 			try {
 				await diffViewProvider.saveDirectly("test.ts", "first", true, true, 0)

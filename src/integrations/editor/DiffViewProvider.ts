@@ -14,7 +14,7 @@ import {
 } from "@roo-code/types"
 
 import { createDirectoriesForFile } from "../../utils/fs"
-import { arePathsEqual, getReadablePath } from "../../utils/path"
+import { arePathsEqual, getPathComparisonKey, getReadablePath } from "../../utils/path"
 import { formatResponse } from "../../core/prompts/responses"
 import { diagnosticsToProblemsString, getNewDiagnostics } from "../diagnostics"
 import { Task } from "../../core/task/Task"
@@ -71,11 +71,13 @@ export class DiffViewProvider {
 	// its file operations can still reach the tail start after that point, and a tail that
 	// begins after disposal would emit into a dead task and keep its providers alive.
 	private tailsDisposed = false
-	// Report ownership across overlapping saves of one path. saveDirectly registers the
-	// newest save together with the earliest baseline of the saves it supersedes, and only
-	// the tail whose generation is still current may report. Without it, two saves that
-	// both finish before the LSP answers each diff the same later problem and the user
-	// gets one error row per save - the older one blaming a write that was clean.
+	// Report ownership across overlapping saves of one path, keyed by
+	// getPathComparisonKey so ownership matches arePathsEqual's platform casing rules.
+	// saveDirectly registers the newest save together with the earliest baseline of the
+	// saves it supersedes, and only the tail whose generation is still current may report.
+	// Without it, two saves that both finish before the LSP answers each diff the same
+	// later problem and the user gets one error row per save - the older one blaming a
+	// write that was clean.
 	private readonly pendingSaveReports = new Map<
 		string,
 		{ baseline: [vscode.Uri, vscode.Diagnostic[]][]; generation: number }
@@ -1240,11 +1242,12 @@ export class DiffViewProvider {
 			// earliest baseline of the saves it supersedes: the problem an earlier save
 			// exposed is still reported, but by the tail that describes the newest revision
 			// and exactly once instead of once per save.
-			const pendingReport = this.pendingSaveReports.get(absolutePath)
+			const reportKey = getPathComparisonKey(absolutePath)
+			const pendingReport = this.pendingSaveReports.get(reportKey)
 			const reportBaseline = pendingReport?.baseline ?? preDiagnostics
 			this.postSaveReportSequence += 1
 			const reportGeneration = this.postSaveReportSequence
-			this.pendingSaveReports.set(absolutePath, {
+			this.pendingSaveReports.set(reportKey, {
 				baseline: reportBaseline,
 				generation: reportGeneration,
 			})
@@ -1315,6 +1318,7 @@ export class DiffViewProvider {
 			// completes, so in a multi-file write sequence (e.g. apply_patch)
 			// a later file's problems must not be attributed to this relPath.
 			const savedFilePath = path.resolve(this.cwd, relPath)
+			const reportKey = getPathComparisonKey(savedFilePath)
 			// A newer save of this path owns the report. Reading the workspace snapshot here
 			// would read it after that newer write and re-report its problems against the
 			// save this tail describes, so the superseded tail stops before any diagnostics
@@ -1322,7 +1326,7 @@ export class DiffViewProvider {
 			// after the last ownership recheck, below: releasing it here would leave nothing to
 			// compare against after the awaits, and this run could then delete a newer save's
 			// entry on its way out.
-			if (this.reportOwnershipLost(savedFilePath, saveGeneration)) {
+			if (this.reportOwnershipLost(reportKey, saveGeneration)) {
 				return
 			}
 			// arePathsEqual: case-insensitive on Windows, where a relPath whose
@@ -1347,7 +1351,7 @@ export class DiffViewProvider {
 			// still returns normally. A newer save of the same path can register inside it as
 			// well, so ownership is re-checked alongside the signal: a run that this save no
 			// longer describes must not pay for the formatting pass below.
-			if (controller.signal.aborted || this.reportOwnershipLost(savedFilePath, saveGeneration)) {
+			if (controller.signal.aborted || this.reportOwnershipLost(reportKey, saveGeneration)) {
 				return
 			}
 
@@ -1365,10 +1369,10 @@ export class DiffViewProvider {
 			// save's claim. The emit below persists an error row into the task, so it must not
 			// start once the caller is gone: say() would otherwise be dropped or land in a task
 			// the user already left.
-			if (controller.signal.aborted || this.reportOwnershipLost(savedFilePath, saveGeneration)) {
+			if (controller.signal.aborted || this.reportOwnershipLost(reportKey, saveGeneration)) {
 				return
 			}
-			this.pendingSaveReports.delete(savedFilePath)
+			this.pendingSaveReports.delete(reportKey)
 
 			if (newProblems.length > 0) {
 				// This tail runs writeDelayMs after saveDirectly resolved, so the task has usually
@@ -1403,8 +1407,8 @@ export class DiffViewProvider {
 	 * entry is already gone because that newer run reported and released it. Both mean
 	 * this tail must stop before it formats or emits anything.
 	 */
-	private reportOwnershipLost(savedFilePath: string, saveGeneration: number): boolean {
-		return this.pendingSaveReports.get(savedFilePath)?.generation !== saveGeneration
+	private reportOwnershipLost(reportKey: string, saveGeneration: number): boolean {
+		return this.pendingSaveReports.get(reportKey)?.generation !== saveGeneration
 	}
 
 	/**
