@@ -262,12 +262,14 @@ export function buildManifest(entries, readSource, diffForPath) {
 	}
 
 	const formatLogPath = (filePath) =>
-		String(filePath).replace(/[\u0000-\u001f\u007f]/g, (char) => {
-			if (char === "\n") return "\\n"
-			if (char === "\r") return "\\r"
-			if (char === "\t") return "\\t"
-			return `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`
-		})
+		String(filePath)
+			.replace(/[\u0000-\u001f\u007f]/g, (char) => {
+				if (char === "\n") return "\\n"
+				if (char === "\r") return "\\r"
+				if (char === "\t") return "\\t"
+				return `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`
+			})
+			.replaceAll("##[", "##\\[")
 
 	for (const packageEntry of packages.values()) {
 		if (packageEntry.changedExecutableLines <= MAX_CHANGED_LINES) continue

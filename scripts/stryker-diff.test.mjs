@@ -411,9 +411,9 @@ describe("buildManifest", () => {
 		)
 	})
 
-	it("escapes control characters in over-cap diagnostic paths while preserving billedFiles", () => {
-		const rawPath = "packages/telemetry/src/bad\n::error::injected\r\t\u0007.ts"
-		const escapedPath = "packages/telemetry/src/bad\\n::error::injected\\r\\t\\x07.ts"
+	it("escapes control characters and legacy workflow markers in over-cap diagnostic paths while preserving billedFiles", () => {
+		const rawPath = "packages/telemetry/src/##[warning]bad\n::error::injected\r\t\u0007.ts"
+		const escapedPath = "packages/telemetry/src/##\\[warning]bad\\n::error::injected\\r\\t\\x07.ts"
 		const overCap = Array.from({ length: MAX_CHANGED_LINES + 1 }, (_, index) => `call(${index})`).join("\n")
 		const stderrChunks = []
 		const stderrWrite = process.stderr.write
@@ -438,6 +438,7 @@ describe("buildManifest", () => {
 		const printed = stderrChunks.join("")
 		assert.ok(printed.includes(`\t${MAX_CHANGED_LINES + 1}\t${escapedPath}`), `unescaped breakdown: ${printed}`)
 		assert.ok(!printed.includes("\n::error::injected"), `raw newline leaked into stderr: ${printed}`)
+		assert.ok(!printed.includes("##[warning]"), `raw workflow marker leaked into stderr: ${printed}`)
 		assert.ok(
 			failure.message.includes(`Largest contributors: ${escapedPath} (${MAX_CHANGED_LINES + 1}).`),
 			`unescaped message: ${failure.message}`,
@@ -445,6 +446,10 @@ describe("buildManifest", () => {
 		assert.ok(
 			!failure.message.includes("\n::error::injected"),
 			`raw newline leaked into message: ${failure.message}`,
+		)
+		assert.ok(
+			!failure.message.includes("##[warning]"),
+			`raw workflow marker leaked into message: ${failure.message}`,
 		)
 		assert.deepEqual(failure.billedFiles, [{ path: rawPath, lines: MAX_CHANGED_LINES + 1 }])
 	})
