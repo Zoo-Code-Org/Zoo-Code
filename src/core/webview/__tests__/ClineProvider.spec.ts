@@ -3900,23 +3900,40 @@ describe("ClineProvider", () => {
 			provider.postMessageToWebview({ type: "invoke", invoke: "sendMessage", text: "once" }),
 		).resolves.toBeUndefined()
 	})
-	test("allows a streaming stop only for the task that was bound during launch", async () => {
-		await provider.resolveWebviewView(mockWebviewView)
-		const owner = new Task(defaultTaskOptions)
-		owner.isStreaming = true
-		vi.spyOn(provider, "getCurrentTask").mockReturnValue(owner)
-		const stop = vi.spyOn(provider, "cancelTask").mockResolvedValue(undefined)
-		provider.beginWebviewTranscriptSession(true)
-		mockWebviewView.webview.onDidReceiveMessage.mockImplementationOnce((receive: (value: object) => void) => {
-			mockPostMessage.mockImplementationOnce(async ({ requestId }: ExtensionMessage) => {
-				receive({ type: "chatInvokeResult", requestId, cancelStreaming: true, taskId: owner.taskId })
-				return true
-			})
-			return { dispose: vi.fn() }
-		})
-		await provider.postMessageToWebview({ type: "invoke", invoke: "secondaryButtonClick" })
-		expect(stop).toHaveBeenCalledOnce()
-	})
+	test.each([false, true])(
+		"allows the task-bound stop while preparing or streaming (streaming=%s)",
+		async (streaming) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			vi.useFakeTimers()
+			try {
+				const owner = new Task(defaultTaskOptions)
+				owner.isStreaming = streaming
+				owner.clineMessages = [{ type: "say", say: "api_req_started", ts: 4, text: "{}" }]
+				vi.spyOn(provider, "getCurrentTask").mockReturnValue(owner)
+				const stop = vi.spyOn(provider, "cancelTask").mockResolvedValue(undefined)
+				provider.beginWebviewTranscriptSession(true)
+				mockWebviewView.webview.onDidReceiveMessage.mockImplementationOnce(
+					(receive: (value: object) => void) => {
+						mockPostMessage.mockImplementationOnce(async ({ requestId }: ExtensionMessage) => {
+							vi.setSystemTime(Date.now() + 5100)
+							receive({
+								type: "chatInvokeResult",
+								requestId,
+								cancelStreaming: true,
+								taskId: owner.taskId,
+							})
+							return true
+						})
+						return { dispose: vi.fn() }
+					},
+				)
+				await provider.postMessageToWebview({ type: "invoke", invoke: "secondaryButtonClick" })
+				expect(stop).toHaveBeenCalledOnce()
+			} finally {
+				vi.useRealTimers()
+			}
+		},
+	)
 	test("expires a missing renderer reply and disposes the listener", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 		await provider.hydrateWebviewTranscript(provider.beginWebviewTranscriptSession(true))

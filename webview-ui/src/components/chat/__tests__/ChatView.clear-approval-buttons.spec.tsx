@@ -208,30 +208,41 @@ describe("ChatView approval button behavior", () => {
 		] as const
 		const queued = () => vi.mocked(vscode.postMessage).mock.calls.find(([m]) => m.type === "queueMessage")?.[0]
 
-		it("keeps a drafted message during recovery through both enqueue actions", async () => {
-			const ref = React.createRef<ChatViewRef>()
-			renderWithExtensionState(<ChatView ref={ref} {...defaultProps} />)
-			await act(async () => hydrateState(streaming()))
-			const input = await screen.findByRole("textbox")
-			fireEvent.input(input, { target: { value: "pending" } })
-			const enqueue = await screen.findByRole("button", { name: "chat:enqueueMessage" })
-			act(() => {
-				window.dispatchEvent(
-					new MessageEvent("message", {
-						data: {
-							type: "state",
-							state: { currentTaskId: "active", clineMessagesSeq: 3 },
-							clineMessagesDelta: { taskId: "active", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
-						},
-					}),
-				)
-			})
-			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
-			fireEvent.click(enqueue)
-			act(() => ref.current?.acceptInput())
-			expect(input).toHaveValue("pending")
-			expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "queueMessage" }))
-		})
+		it.each([streaming(), askMessages("command_output")].map((history) => ({ history })))(
+			"retains the draft through queue and direct submission during recovery ($history.1.type)",
+			async ({ history }) => {
+				const ref = React.createRef<ChatViewRef>()
+				renderWithExtensionState(<ChatView ref={ref} {...defaultProps} />)
+				await act(async () => hydrateState(history))
+				const input = await screen.findByRole("textbox")
+				fireEvent.input(input, { target: { value: "pending" } })
+				const enqueue = history.at(-1)?.ask
+					? undefined
+					: await screen.findByRole("button", { name: "chat:enqueueMessage" })
+				act(() => {
+					window.dispatchEvent(
+						new MessageEvent("message", {
+							data: {
+								type: "state",
+								state: { currentTaskId: "active", clineMessagesSeq: 3 },
+								clineMessagesDelta: {
+									taskId: "active",
+									baseSeq: 2,
+									baseLength: 1,
+									length: 1,
+									updates: [],
+								},
+							},
+						}),
+					)
+				})
+				expect(vscode.postMessage).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+				if (enqueue) fireEvent.click(enqueue)
+				act(() => ref.current?.acceptInput())
+				expect(input).toHaveValue("pending")
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "queueMessage" }))
+			},
+		)
 		it.each(fills)("the enqueue button sends $label text with its source", async ({ fill, value, source }) => {
 			renderChatView()
 			await act(async () => hydrateState(streaming()))

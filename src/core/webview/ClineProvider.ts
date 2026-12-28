@@ -1752,13 +1752,19 @@ export class ClineProvider
 		const deadline = Date.now() + 5000
 		const task = this.getCurrentTask()
 		const prompt = task?.clineMessages.at(-1)
+		// Stream setup posts api_req_started before the provider iterator exists.
+		const canStopStream = () =>
+			task &&
+			!task.abort &&
+			!task.abandoned &&
+			(task.isStreaming || task.isWaitingForFirstChunk || task.clineMessages.at(-1)?.say === "api_req_started")
 		const stoppingCommand =
 			secondary &&
 			prompt?.type === "ask" &&
 			prompt.ask === "command_output" &&
 			!prompt.isAnswered &&
 			!!task?.terminalProcesses.size
-		if (!webview || this._disposed || (terminalStopOnly && !stoppingCommand && !(secondary && task?.isStreaming)))
+		if (!webview || this._disposed || (terminalStopOnly && !stoppingCommand && !(secondary && canStopStream())))
 			throw new Error("Chat is synchronizing. Retry after the transcript reloads.")
 		const requestId = crypto.randomUUID()
 		let listener: vscode.Disposable | undefined
@@ -1766,7 +1772,11 @@ export class ClineProvider
 		try {
 			await new Promise<void>((resolve, reject) => {
 				listener = webview.onDidReceiveMessage((reply: WebviewMessage) => {
-					if (reply.type !== "chatInvokeResult" || reply.requestId !== requestId || Date.now() >= deadline)
+					if (
+						reply.type !== "chatInvokeResult" ||
+						reply.requestId !== requestId ||
+						(Date.now() >= deadline && !reply.cancelStreaming)
+					)
 						return
 					// Only the renderer knows which action the caller actually saw.
 					if (secondary && reply.terminalOperation === "abort") {
@@ -1796,7 +1806,7 @@ export class ClineProvider
 						task &&
 						task === this.getCurrentTask() &&
 						task.taskId === reply.taskId &&
-						task.isStreaming &&
+						canStopStream() &&
 						!this._disposed &&
 						webview === this.view?.webview
 					) {
