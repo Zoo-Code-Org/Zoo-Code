@@ -18,6 +18,7 @@
 \* Expected and result: this text change does not alter identity projection. No new runtime finding is expected.
 \* Follow-up privacy line wrapping: gap. Layout has no runtime state. Only whitespace changed.
 \* Incremental review: privacy punctuation is a prose gap. Replacing two em-dashes does not change the data flow.
+\* See TelemetryConsent for the consent that controls the same host and webview sinks.
 EXTENDS Naturals
 CONSTANTS HashHost, HashWebview, PerCall, MaxCalls
 VARIABLES host, webview, calls, aggregate, events

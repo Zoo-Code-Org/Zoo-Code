@@ -764,18 +764,42 @@ describe("Model Validation Functions", () => {
 			{
 				label: "a loaded catalog without the ID",
 				catalog: { "zai-org/GLM-5.2": {}, "zai-org/GLM-5.1": {} },
-				flagged: true,
+				expected: "settings:validation.modelAvailability modelId=deepseek-ai/DeepSeek-V3.2",
 			},
-			{ label: "an empty catalog", catalog: {}, flagged: false },
-		])("handles a static-only Friendli ID with $label", ({ catalog, flagged }) => {
+			{ label: "a catalog with one other model", catalog: { "zai-org/GLM-5.2": {} }, expected: undefined },
+			{ label: "an empty catalog", catalog: {}, expected: undefined },
+		])("handles a static-only Friendli ID with $label", ({ catalog, expected }) => {
 			const config: ProviderSettings = {
 				apiProvider: providerIdentifiers.friendli,
 				apiModelId: "deepseek-ai/DeepSeek-V3.2",
 			}
 			const routerModels = { ...mockRouterModels, friendli: catalog } as RouterModels
 
-			const result = getModelValidationError(config, t, routerModels, allowAllOrganization)
-			expect(result?.startsWith("settings:validation.modelAvailability") ?? false).toBe(flagged)
+			expect(getModelValidationError(config, t, routerModels, allowAllOrganization)).toBe(expected)
+		})
+	})
+
+	describe.each([
+		["Zoo Gateway", providerIdentifiers.zooGateway, "zooGatewayModelId"],
+		["Zoo Pass", providerIdentifiers.zooPass, "zooPassModelId"],
+	] as const)("%s model availability", (_name, provider, modelIdKey) => {
+		it.each([
+			{
+				label: "a catalog with one other model",
+				catalog: { "vendor/available": {} },
+				expected: "settings:validation.modelAvailability modelId=vendor/configured",
+			},
+			{
+				label: "a catalog that lists only that model",
+				catalog: { "vendor/configured": {} },
+				expected: undefined,
+			},
+			{ label: "an empty catalog", catalog: {}, expected: undefined },
+		])("handles a configured model with $label", ({ catalog, expected }) => {
+			const config: ProviderSettings = { apiProvider: provider, [modelIdKey]: "vendor/configured" }
+			const routerModels = { ...mockRouterModels, [provider]: catalog } as RouterModels
+
+			expect(getModelValidationError(config, t, routerModels, allowAllOrganization)).toBe(expected)
 		})
 	})
 

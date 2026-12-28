@@ -157,7 +157,16 @@ import { detachOnAbort } from "../../api/providers/utils/abort-signal"
 import { getApiRequestTimeout } from "../../api/providers/utils/timeout-config"
 import { shouldAddUserMessageToHistory } from "./messageCounting"
 import { type TaskExecutionContext } from "./providerHandoff"
-import { abort, abortReason, initialRunState, type Ask, type RunEvent, type RunState } from "./run-state/runState"
+import {
+	abandoned,
+	abort,
+	abortReason,
+	initialRunState,
+	isInitialized,
+	type Ask,
+	type RunEvent,
+	type RunState,
+} from "./run-state/runState"
 import { applyRunEvent, type RunRejection } from "./run-state/runStateShadow"
 import {
 	divergenceKey,
@@ -456,10 +465,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	interactiveAsk?: ClineMessage
 
 	didFinishAbortingStream = false
-	abandoned = false
-	isInitialized = false
 
 	runState: RunState = initialRunState
+	private shadowAbandoned = false
 	readonly runRejections: RunRejection[] = []
 	private readonly divergenceCheckEnabled: boolean
 	private readonly reportedDivergences = new Set<string>()
@@ -3610,7 +3618,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	markInitialized(): void {
-		this.isInitialized = true
 		this.driveRunEvent({ tag: "initialized" })
 	}
 
@@ -3641,6 +3648,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.driveRunEvent({ tag: "completionAccepted", askTs })
 	}
 
+	get isInitialized(): boolean {
+		return isInitialized(this.runState)
+	}
+
+	get abandoned(): boolean {
+		return abandoned(this.runState)
+	}
+
 	get abort(): boolean {
 		return abort(this.runState)
 	}
@@ -3654,9 +3669,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	requestAbort(isAbandoned: boolean): void {
-		if (isAbandoned) {
-			this.abandoned = true
-		}
 		// The S4a write guard compares this counter with the value a queued write
 		// captured when it started, so every cancellation must advance it and it
 		// must never go backwards. Main moved the abort flag into the run-state
@@ -3668,7 +3680,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	requestAbandon(): void {
-		this.abandoned = true
 		this.driveRunEvent({ tag: "abandonRequested" })
 	}
 
@@ -3685,9 +3696,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.runState = state
 
 		if (this.divergenceCheckEnabled) {
+			// Keep the legacy write rule for the prerelease comparison.
+			this.shadowAbandoned ||=
+				event.tag === "abandonRequested" || (event.tag === "abortRequested" && event.abandoned)
 			const fields = {
 				abort: this.abort,
-				abandoned: this.abandoned,
+				abandoned: this.shadowAbandoned,
 				abortReason: this.abortReason,
 				isInitialized: this.isInitialized,
 				isStreaming: this.isStreaming,
@@ -4172,7 +4186,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			})
 			if (shouldAddUserMessage && !currentItem.userTurnSaved) {
 				await this.addToApiConversationHistory({ role: "user", content: finalUserContent })
-				this.messageCounts.user++
+				this.recordMessageCount("user")
 			}
 
 			// Since we sent off a placeholder api_req_started message to update the
@@ -5249,7 +5263,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						{ api: requestApi, apiConfiguration: requestApiConfiguration },
 					)
 
-					this.messageCounts.assistant++
+					this.recordMessageCount("assistant")
 				}
 
 				// Present any partial blocks that were just completed.
@@ -5390,7 +5404,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								role: "assistant",
 								content: [{ type: "text", text: "Failure: I did not provide a response." }],
 							})
-							this.messageCounts.assistant++
+							this.recordMessageCount("assistant")
 							return false
 						}
 					}
@@ -6534,20 +6548,28 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return getApiMetrics(this.combineMessages(this.clineMessages.slice(1)))
 	}
 
-	public recordToolUsage(toolName: ToolName) {
-		if (!this.toolUsage[toolName]) {
-			this.toolUsage[toolName] = { attempts: 0, failures: 0 }
+	private recordMessageCount(role: keyof typeof this.messageCounts): void {
+		this.messageCounts[role]++
+		if (!TelemetryService.hasInstance() || !TelemetryService.instance.isTelemetryEnabled()) {
+			this.telemetryMessageCountsBaseline[role]++
 		}
+	}
 
-		this.toolUsage[toolName].attempts++
+	private recordToolCount(toolName: ToolName, key: "attempts" | "failures"): void {
+		const total = (this.toolUsage[toolName] ??= { attempts: 0, failures: 0 })
+		total[key]++
+		if (!TelemetryService.hasInstance() || !TelemetryService.instance.isTelemetryEnabled()) {
+			const baseline = (this.telemetryToolUsageBaseline[toolName] ??= { attempts: 0, failures: 0 })
+			baseline[key]++
+		}
+	}
+
+	public recordToolUsage(toolName: ToolName) {
+		this.recordToolCount(toolName, "attempts")
 	}
 
 	public recordToolError(toolName: ToolName, error?: string) {
-		if (!this.toolUsage[toolName]) {
-			this.toolUsage[toolName] = { attempts: 0, failures: 0 }
-		}
-
-		this.toolUsage[toolName].failures++
+		this.recordToolCount(toolName, "failures")
 
 		if (error) {
 			this.emit(RooCodeEventName.TaskToolFailed, this.taskId, toolName, error)

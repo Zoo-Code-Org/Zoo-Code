@@ -142,6 +142,38 @@ const InitialStateTestComponent = () => {
 
 describe("ExtensionStateContext", () => {
 	afterEach(() => vi.restoreAllMocks())
+	it("keeps chat visible after a consent update for a configured provider", () => {
+		function View() {
+			const { showWelcome, telemetrySetting } = useExtensionState()
+			return <div>{showWelcome ? "Welcome" : `Chat: ${telemetrySetting}`}</div>
+		}
+
+		render(
+			<ExtensionStateContextProvider>
+				<View />
+			</ExtensionStateContextProvider>,
+		)
+
+		const postState = (state: Partial<ExtensionState>) => {
+			const message: ExtensionMessage = { type: "state", state }
+			act(() => window.dispatchEvent(new MessageEvent("message", { data: message })))
+		}
+		const apiConfiguration: ProviderSettings = {
+			apiProvider: providerIdentifiers.anthropic,
+			apiKey: "test-key",
+		}
+
+		postState({ apiConfiguration, telemetrySetting: "enabled", vscodeTelemetryEnabled: true })
+		expect(screen.getByText("Chat: enabled")).toBeInTheDocument()
+
+		postState({ apiConfiguration, telemetrySetting: "disabled", vscodeTelemetryEnabled: false })
+		expect(screen.getByText("Chat: disabled")).toBeInTheDocument()
+		expect(screen.queryByText("Welcome")).not.toBeInTheDocument()
+
+		postState({ apiConfiguration: {}, telemetrySetting: "unset" })
+		expect(screen.getByText("Welcome")).toBeInTheDocument()
+	})
+
 	it.each([
 		["the item matches the pinned task id and no item is loaded yet", "task-a", undefined, "task-a", true],
 		["the item belongs to another task", "task-a", undefined, "task-b", false],

@@ -334,9 +334,12 @@ function validateDynamicProviderModelId(
 		return t("settings:validation.modelId")
 	}
 
-	const models = routerModels?.[provider]
+	const modelIds = Object.keys(routerModels?.[provider] ?? {})
+	// An account can have access to only one Zoo Gateway or Zoo Pass model, so one entry is a complete catalog.
+	const isZooProvider = provider === providerIdentifiers.zooGateway || provider === providerIdentifiers.zooPass
+	const minimumCatalogSize = isZooProvider ? 1 : 2
 
-	if (models && Object.keys(models).length > 1 && !Object.keys(models).includes(modelId)) {
+	if (modelIds.length >= minimumCatalogSize && !modelIds.includes(modelId)) {
 		return t("settings:validation.modelAvailability", { modelId })
 	}
 
