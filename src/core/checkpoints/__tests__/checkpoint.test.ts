@@ -80,6 +80,7 @@ describe("Checkpoint functionality", () => {
 			postMessageToWebview: vi.fn(),
 			postStateToWebview: vi.fn(),
 			cancelTask: vi.fn(),
+			getCurrentTask: () => mockTask,
 		}
 
 		// Create mock task
@@ -253,43 +254,61 @@ describe("Checkpoint functionality", () => {
 			expect(mockTask.overwriteClineMessages).toHaveBeenCalledWith(mockTask.clineMessages.slice(0, 2))
 		})
 
-		it("uses the API cutoff established before the filesystem restore", async () => {
-			mockTask.clineMessages[2] = {
-				ts: 3,
-				type: "say",
-				say: "user_feedback",
-				messageId: "selected",
-				text: "Message 3",
-			}
-			const precedingApiAtSameTimestamp = { ts: 3, role: "user", content: "Earlier API turn" }
-			mockTask.apiConversationHistory.splice(2, 0, precedingApiAtSameTimestamp)
-			mockTask.apiConversationHistory[3] = { ...mockTask.apiConversationHistory[3], ts: 4, messageId: "selected" }
-			const retainedApi = mockTask.apiConversationHistory.slice(0, 3)
-			let finishRestore!: () => void
-			const restorePending = new Promise<void>((resolve) => {
-				finishRestore = resolve
-			})
-			mockCheckpointService.restoreCheckpoint.mockReturnValueOnce(restorePending)
+		it.each(["unchanged", "replaced row", "switched task"])(
+			"checks the API cutoff after restore (%s)",
+			async (scenario) => {
+				mockTask.clineMessages[2] = {
+					ts: 3,
+					type: "say",
+					say: "user_feedback",
+					messageId: "selected",
+					text: "Message 3",
+				}
+				const precedingApiAtSameTimestamp = { ts: 3, role: "user", content: "Earlier API turn" }
+				mockTask.apiConversationHistory.splice(2, 0, precedingApiAtSameTimestamp)
+				mockTask.apiConversationHistory[3] = {
+					...mockTask.apiConversationHistory[3],
+					ts: 4,
+					messageId: "selected",
+				}
+				const retainedApi = mockTask.apiConversationHistory.slice(0, 3)
+				let finishRestore!: () => void
+				const restorePending = new Promise<void>((resolve) => {
+					finishRestore = resolve
+				})
+				mockCheckpointService.restoreCheckpoint.mockReturnValueOnce(restorePending)
 
-			const restoration = checkpointRestore(mockTask, {
-				ts: 3,
-				messageId: "selected",
-				commitHash: RESTORE_HASH,
-				mode: "restore",
-				operation: "delete",
-			})
+				const restoration = checkpointRestore(mockTask, {
+					ts: 3,
+					messageId: "selected",
+					commitHash: RESTORE_HASH,
+					mode: "restore",
+					operation: "delete",
+				})
 
-			await vi.waitFor(() => expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(RESTORE_HASH))
-			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
-			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+				await vi.waitFor(() =>
+					expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledWith(RESTORE_HASH),
+				)
+				expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+				expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
 
-			mockTask.apiConversationHistory[3] = { ts: 4, role: "user", content: "Changed during restore" }
-			finishRestore()
-			await restoration
+				if (scenario === "replaced row")
+					mockTask.apiConversationHistory[3] = { ts: 4, role: "user", content: "Changed during restore" }
+				if (scenario === "switched task") mockProvider.getCurrentTask = () => ({ ...mockTask })
+				finishRestore()
+				if (scenario !== "unchanged") {
+					await expect(restoration).rejects.toThrow("The task changed during workspace restore")
+					expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+					expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+					expect(mockProvider.cancelTask).not.toHaveBeenCalled()
+					return
+				}
+				await restoration
 
-			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledExactlyOnceWith(RESTORE_HASH)
-			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith(retainedApi)
-		})
+				expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledExactlyOnceWith(RESTORE_HASH)
+				expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith(retainedApi)
+			},
+		)
 
 		it("does not restore files when a legacy API cutoff cannot be identified", async () => {
 			mockTask.clineMessages[1] = {
