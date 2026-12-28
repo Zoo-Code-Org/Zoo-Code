@@ -1377,6 +1377,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				}
 			},
 			isIgnorableBetweenTargets: (msg) => {
+				// Rate-limit waits are already filtered above. Keep visible reasoning as a boundary.
 				if (msg.type !== "say" || msg.say !== "api_req_started") return false
 				const request = safeJsonParse<ClineApiReqInfo>(msg.text)
 				return !request?.cancelReason && !request?.streamingFailedMessage

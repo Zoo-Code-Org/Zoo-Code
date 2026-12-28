@@ -521,6 +521,7 @@ describe("ChatView - Tool Batching Tests", () => {
 		await waitFor(() => {
 			const reads = mockVirtuosoState.lastData.filter((message) => message.say === "tool")
 			expect(reads.map(({ ts }) => ts)).toEqual([2, 7, 9, 11])
+			expect(JSON.parse(reads[0].text ?? "{}").tool).toBe("readCommandOutput")
 			expect(JSON.parse(reads[0].text ?? "{}").batchCommandOutputReads).toEqual([
 				{ readStart: 0, readEnd: 5300, totalBytes: 12000 },
 				{ readStart: 0, readEnd: 5400, totalBytes: 12000, searchPattern: "warning", matchCount: 3 },
@@ -530,6 +531,35 @@ describe("ChatView - Tool Batching Tests", () => {
 			).toEqual([2, 6, 7, 8, 9, 10, 11])
 		})
 	})
+
+	it.each([
+		{ say: "reasoning", partial: false, expected: [2, 3, 4] },
+		{ say: "api_req_rate_limit_wait", partial: true, expected: [2] },
+		{ say: "api_req_rate_limit_wait", partial: false, expected: [2] },
+	])(
+		"groups across filtered waits and preserves reasoning ($say, partial=$partial)",
+		async ({ say, partial, expected }) => {
+			renderChatView()
+			const text = JSON.stringify({ tool: "readCommandOutput", totalBytes: 12 })
+			mockPostMessage({
+				clineMessages: [
+					{ type: "say", say: "task", ts: 1, text: "Initial task" },
+					{ type: "say", say: "tool", ts: 2, text },
+					{
+						type: "say",
+						say,
+						ts: 3,
+						partial,
+						text: say === "reasoning" ? "Planning" : JSON.stringify({ seconds: 3 }),
+					},
+					{ type: "say", say: "tool", ts: 4, text },
+				],
+			})
+			await waitFor(() =>
+				expect(mockVirtuosoState.lastData.filter((row) => row.ts >= 2).map((row) => row.ts)).toEqual(expected),
+			)
+		},
+	)
 
 	it.each(["user_cancelled", "streaming_failed"] as const)(
 		"keeps a %s API request visible between output reads when it has no message",
