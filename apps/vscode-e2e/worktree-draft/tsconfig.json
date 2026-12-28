@@ -1,0 +1,7 @@
+{
+	"extends": "../tsconfig.esm.json",
+	"compilerOptions": {
+		"incremental": false
+	},
+	"include": ["index.ts", "../../../src/core/webview/worktree/includeDraft.ts"]
+}

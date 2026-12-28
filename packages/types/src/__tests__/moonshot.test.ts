@@ -54,19 +54,79 @@ describe("moonshot registry", () => {
 			expect(info.defaultTemperature).toBe(1.0)
 			expect(info.inputPrice).toBe(3.0)
 			expect(info.outputPrice).toBe(15.0)
-			expect(info.cacheWritesPrice).toBe(0)
+			expect(info.cacheWritesPrice).toBe(3.0)
+			expect(info.cacheWritesPrice1h).toBe(6.0)
 			expect(info.cacheReadsPrice).toBe(0.3)
+		})
+	})
+
+	describe("kimi-k3.1-pro", () => {
+		it("exposes the flagship 1M context, TTL cache pricing, and always-on reasoning", () => {
+			const info = moonshotModels["kimi-k3.1-pro"]
+			expect(info).toBeDefined()
+			expect(info.maxTokens).toBe(131_072)
+			expect(info.contextWindow).toBe(1_048_576)
+			expect(info.supportsImages).toBe(true)
+			expect(info.supportsPromptCache).toBe(true)
+			expect(info.supportsReasoningEffort).toEqual(["low", "high", "max"])
+			expect(info.reasoningEffort).toBe("max")
+			expect(info.preserveReasoning).toBe(true)
+			expect(info.defaultTemperature).toBe(1.0)
+			expect(info.inputPrice).toBe(2.0)
+			expect(info.outputPrice).toBe(10.0)
+			expect(info.cacheWritesPrice).toBe(2.0)
+			expect(info.cacheWritesPrice1h).toBe(4.0)
+			expect(info.cacheReadsPrice).toBe(0.2)
+		})
+	})
+
+	describe("kimi-k3.1-pro-highspeed", () => {
+		it("prices the high-speed variant at 2x the standard rates with the same cache-read price", () => {
+			const info = moonshotModels["kimi-k3.1-pro-highspeed"]
+			expect(info).toBeDefined()
+			expect(info.maxTokens).toBe(131_072)
+			expect(info.contextWindow).toBe(1_048_576)
+			expect(info.supportsImages).toBe(true)
+			expect(info.supportsPromptCache).toBe(true)
+			expect(info.supportsReasoningEffort).toEqual(["low", "high", "max"])
+			expect(info.reasoningEffort).toBe("max")
+			expect(info.preserveReasoning).toBe(true)
+			expect(info.defaultTemperature).toBe(1.0)
+			expect(info.inputPrice).toBe(4.0)
+			expect(info.outputPrice).toBe(20.0)
+			expect(info.cacheWritesPrice).toBe(4.0)
+			expect(info.cacheWritesPrice1h).toBe(8.0)
+			expect(info.cacheReadsPrice).toBe(0.2)
 		})
 	})
 
 	describe("defaults", () => {
 		it("the default model id is a curated registry entry", () => {
-			expect(moonshotDefaultModelId).toBe("kimi-k2-0905-preview")
+			expect(moonshotDefaultModelId).toBe("kimi-k3.1-pro")
 			expect(moonshotModels[moonshotDefaultModelId]).toBeDefined()
 		})
 
 		it("exposes a deterministic default temperature", () => {
 			expect(MOONSHOT_DEFAULT_TEMPERATURE).toBe(0.6)
+		})
+	})
+
+	describe("kimi-k2 retirement", () => {
+		const k2ModelIds = Object.keys(moonshotModels).filter((id) => id.startsWith("kimi-k2"))
+
+		it("marks every K2-series entry as deprecated ahead of Moonshot's end-of-December 2026 retirement", () => {
+			expect(k2ModelIds.length).toBeGreaterThan(0)
+			for (const id of k2ModelIds) {
+				const info = moonshotModels[id as keyof typeof moonshotModels] as ModelInfo
+				expect(info.deprecated).toBe(true)
+			}
+		})
+
+		it("keeps K3-series entries selectable", () => {
+			for (const id of Object.keys(moonshotModels).filter((id) => id.startsWith("kimi-k3"))) {
+				const info = moonshotModels[id as keyof typeof moonshotModels] as ModelInfo
+				expect(info.deprecated).toBeFalsy()
+			}
 		})
 	})
 })

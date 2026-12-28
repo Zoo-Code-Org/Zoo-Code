@@ -483,7 +483,7 @@ describe.each([false, true])("mcp_load (all definitions: %s)", (includeAllToolsW
 			const saves = vi.mocked(task["saveClineMessages"]).mock.calls.length
 			const getState = vi.spyOn(provider, "getState")
 			if (cancel === "abort") task.requestAbort(false)
-			else task.requestAbandon()
+			else task.requestAbort(true)
 			expect(await task.loadMcpTools("send a slack message")).toBeUndefined()
 			expect(getState).not.toHaveBeenCalled()
 			expect(task.attachedMcpToolNames).not.toContain("mcp--catalog--slack_send")

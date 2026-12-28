@@ -183,6 +183,8 @@ export interface ExtensionMessage {
 	bedrockModels?: BedrockCatalogEntry[]
 	ollamaModels?: ModelRecord
 	lmStudioModels?: ModelRecord
+	lmStudioModelAliases?: ModelRecord
+	lmStudioModelsPreview?: boolean
 	vsCodeLmModels?: {
 		vendor?: string
 		family?: string
@@ -924,7 +926,6 @@ export interface WebviewMessage {
 	worktreeCreateNewBranch?: boolean
 	worktreeForce?: boolean
 	worktreeNewWindow?: boolean
-	worktreeIncludeContent?: string
 }
 
 export interface WebviewThemeFixture {
@@ -1032,7 +1033,11 @@ export interface ClineSayTool {
 	diffStats?: { added: number; removed: number }
 	regex?: string
 	filePattern?: string
+	// For switchMode / newTask: the mode the UI shows.
 	mode?: string
+	// For newTask: the target mode's slug, so the approval check can tell a
+	// same-mode delegation from a cross-mode one without parsing the name.
+	modeSlug?: string
 	reason?: string
 	isOutsideWorkspace?: boolean
 	isProtected?: boolean

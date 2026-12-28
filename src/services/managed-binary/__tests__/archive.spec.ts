@@ -16,6 +16,8 @@ import {
 vi.mock("child_process", () => ({ spawn: vi.fn() }))
 
 const mockSpawn = vi.mocked(spawn)
+const systemRoot = "D:\\Windows"
+const systemPowerShell = "D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 
 function decodePowerShellCommand(args: readonly string[]): string {
 	const encodedCommandIndex = args.indexOf("-EncodedCommand")
@@ -32,7 +34,11 @@ function createChild() {
 }
 
 describe("managed binary archive utilities", () => {
-	beforeEach(() => mockSpawn.mockReset())
+	beforeEach(() => {
+		mockSpawn.mockReset()
+		vi.stubEnv("SystemRoot", systemRoot)
+	})
+	afterEach(() => vi.unstubAllEnvs())
 
 	it("runs processes without a shell and returns their output", async () => {
 		const child = createChild()
@@ -102,7 +108,7 @@ describe("managed binary archive utilities", () => {
 
 		if (process.platform === "win32") {
 			expect(mockSpawn).toHaveBeenCalledWith(
-				"powershell",
+				systemPowerShell,
 				["-NoProfile", "-NonInteractive", "-EncodedCommand", expect.any(String)],
 				expect.objectContaining({ shell: false }),
 			)
@@ -125,7 +131,8 @@ describe("managed binary archive utilities", () => {
 			child.emit("close", 0)
 			await extraction
 
-			const args = mockSpawn.mock.calls[0][1]
+			const [executable, args] = mockSpawn.mock.calls[0]
+			expect(executable).toBe(systemPowerShell)
 			expect(args).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand", expect.any(String)])
 			const script = decodePowerShellCommand(args)
 			expect(script).toContain("$archivePath = 'C:\\Roo''s files\\archive.zip'")
@@ -136,6 +143,24 @@ describe("managed binary archive utilities", () => {
 			if (originalPlatform) Object.defineProperty(process, "platform", originalPlatform)
 		}
 	})
+
+	it.each([undefined, "Windows", "C:Windows", "\\Windows"])(
+		"does not start PowerShell with SystemRoot %s",
+		async (invalidRoot) => {
+			vi.stubEnv("SystemRoot", invalidRoot)
+			const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")
+			Object.defineProperty(process, "platform", { value: "win32", configurable: true })
+			try {
+				await expect(extractZipArchive("archive.zip", "output")).rejects.toThrow(/absolute SystemRoot/)
+				await expect(
+					extractSingleFileZipArchive("archive.zip", "output", "binary.exe", "Tool"),
+				).rejects.toThrow(/absolute SystemRoot/)
+				expect(mockSpawn).not.toHaveBeenCalled()
+			} finally {
+				if (originalPlatform) Object.defineProperty(process, "platform", originalPlatform)
+			}
+		},
+	)
 
 	it("validates a single-file tar.xz layout before extraction", async () => {
 		const listing = createChild()
@@ -192,7 +217,8 @@ describe("managed binary archive utilities", () => {
 			child.emit("close", 0)
 			await extraction
 
-			const args = mockSpawn.mock.calls[0][1]
+			const [executable, args] = mockSpawn.mock.calls[0]
+			expect(executable).toBe(systemPowerShell)
 			const script = decodePowerShellCommand(args)
 			expect(script).toContain("$entries.Count -ne 1")
 			expect(script).toContain("$archivePath = 'C:\\archive.zip'")

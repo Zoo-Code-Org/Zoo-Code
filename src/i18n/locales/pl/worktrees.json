@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "Otwarto szkic. Sprawdź wzorce, a następnie użyj Zapisz jako, aby zapisać {{path}}.",
+	"includeDraftFailed": "Nie można otworzyć szkicu pliku dołączania worktree: {{error}}"
 }

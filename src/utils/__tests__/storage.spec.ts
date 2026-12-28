@@ -1,4 +1,5 @@
 import * as vscode from "vscode"
+import * as path from "path"
 import { makeWorkspaceConfiguration } from "../../test-utils/vscode"
 
 vi.mock("fs/promises", async () => {
@@ -153,5 +154,58 @@ describe("getStorageBasePath - customStoragePath", () => {
 
 		expect(result).toBe(defaultPath)
 		expect(showErrorSpy).toHaveBeenCalledTimes(1)
+	})
+})
+
+describe("getTaskDirectoryPath", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it.each(["", ".", "..", "nested/task", "nested\\task", "C:task", "task.", "NUL.txt"])(
+		"rejects an unsafe task directory name (%j) before creating the task directory",
+		async (taskId) => {
+			vi.spyOn(vscode.workspace, "getConfiguration").mockReturnValue(makeWorkspaceConfiguration({}))
+			const { mkdir } = await import("fs/promises")
+			const { getTaskDirectoryPath } = await import("../storage")
+
+			await expect(getTaskDirectoryPath("/test/global-storage", taskId)).rejects.toThrow("Invalid task ID")
+			expect(mkdir).not.toHaveBeenCalled()
+		},
+	)
+
+	it.each(["1750000000000", "019766e8-0000-7000-8000-000000000000", "custom-task.1"])(
+		"creates task %s under the configured storage root",
+		async (taskId) => {
+			const customPath = "/test/storage/path"
+			vi.spyOn(vscode.workspace, "getConfiguration").mockReturnValue(
+				makeWorkspaceConfiguration({ customStoragePath: customPath }),
+			)
+			const { mkdir } = await import("fs/promises")
+			const { getTaskDirectoryPath } = await import("../storage")
+			const target = path.resolve(customPath, "tasks", taskId)
+
+			await expect(getTaskDirectoryPath("/test/global-storage", taskId)).resolves.toBe(target)
+			expect(mkdir).toHaveBeenCalledWith(target, { recursive: true })
+		},
+	)
+})
+
+describe("task storage ID validation", () => {
+	it.each(["task ", ".. ", "a\u001fb", "a*b", "CON", "COM1", "LPT1", "NUL.txt", "C:task"])(
+		"rejects the portable filename hazard %j",
+		async (id) => {
+			const { isValidTaskStorageId } = await import("../taskStoragePath")
+			expect(isValidTaskStorageId(id)).toBe(false)
+		},
+	)
+
+	it.each(["console", "com10", "custom-task.1", "1750000000000"])("accepts %j", async (id) => {
+		const { isValidTaskStorageId } = await import("../taskStoragePath")
+		expect(isValidTaskStorageId(id)).toBe(true)
 	})
 })

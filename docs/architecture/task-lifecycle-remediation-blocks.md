@@ -44,11 +44,11 @@ The P1 block specifications live in [Task lifecycle persisted ownership and gene
 
 ## P3: Schema, path, and vocabulary
 
-| Block           | GAP | 1-SP increment                                                               | Production/model/test mapping                                                  | Depends on | Acceptance                                                                               |
-| --------------- | --- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------- | ---------------------------------------------------------------------------------------- |
-| LIFE-BLK-P3-013 | 013 | Publish the canonical persisted-status owner and copied-union inventory.     | `historyItemSchema`, task metadata, Task, CLI/history reader; typecheck/tests. | None       | Every copy is listed with replacement/static-ratchet criteria.                           |
-| LIFE-BLK-P3-018 | 018 | Define normal-read validation and quarantine outcomes for malformed history. | `readTaskFile`, reconciliation, shared Zod schema; fixtures.                   | None       | Missing/invalid/legacy records have distinct expected outcomes and test fixtures.        |
-| LIFE-BLK-P3-019 | 019 | Inventory every task-ID-to-path entry and one shared safe-ID contract.       | store paths, imports, deletion, checkpoints; traversal tests.                  | P3-018     | All path constructors are mapped and separator/traversal acceptance tests are specified. |
+| Block           | GAP | 1-SP increment                                                               | Production/model/test mapping                                 | Depends on | Acceptance                                                                               |
+| --------------- | --- | ---------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------- |
+| LIFE-BLK-P3-013 | 013 | Publish the canonical persisted-status owner and copied-union inventory.     | `historyItemSchema`, task metadata, Task; typecheck/tests.    | None       | Every copy is listed with replacement/static-ratchet criteria.                           |
+| LIFE-BLK-P3-018 | 018 | Define normal-read validation and quarantine outcomes for malformed history. | `readTaskFile`, reconciliation, shared Zod schema; fixtures.  | None       | Missing/invalid/legacy records have distinct expected outcomes and test fixtures.        |
+| LIFE-BLK-P3-019 | 019 | Inventory every task-ID-to-path entry and one shared safe-ID contract.       | store paths, imports, deletion, checkpoints; traversal tests. | P3-018     | All path constructors are mapped and separator/traversal acceptance tests are specified. |
 
 ## P4: Request, stream, and tool identity
 

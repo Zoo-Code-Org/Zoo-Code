@@ -1,9 +1,12 @@
 ---- MODULE RequestyDialogHost ----
-\* Models the destination text in the consent dialog (handleUri, case "/requesty").
+\* Retrospective model of destination text in handleUri consent (case "/requesty").
+\* PR #3041 now rejects userinfo before the dialog. Fixed keeps the old text projection
+\* as an overapproximation. RequestyDestination models the current rejection guard.
+\* PR #3041 review: stale source metadata was one gap; this header is corrected.
 \* Failure: the dialog shows a trusted name before the host that the request uses.
 \* Invariant: ShownHostIsRequestHost. Example: https://router.requesty.ai@evil.example/v1.
 \* Result: Raw fails with user "requesty" and host "evil". Fixed holds in 6 states.
-\* The Fixed variant removes the user name and password. It is true by construction.
+\* Fixed projects only the host. It does not model the current parser or dialog reachability.
 \* The Raw variant is a sabotage check for the removed fix. The code no longer has it.
 \* Not modeled: the path, the port, and how the user reads the text.
 \* Cost: TLC runs in under 1 second. Agent time is not measured.

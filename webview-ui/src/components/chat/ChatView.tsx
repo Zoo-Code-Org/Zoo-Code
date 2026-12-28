@@ -71,6 +71,7 @@ import { QueuedMessages } from "./QueuedMessages"
 import { WorktreeSelector } from "./WorktreeSelector"
 import FileChangesPanel from "./FileChangesPanel"
 import { useScrollLifecycle } from "@src/hooks/useScrollLifecycle"
+import { useEventCallback } from "@src/hooks/useEventCallback"
 import { isMessageForCurrentTask, useManualCondenseWait } from "./hooks/useManualCondenseWait"
 
 export interface ChatViewProps {
@@ -695,7 +696,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	 * @param text - The message text to send
 	 * @param images - Array of image data URLs to send with the message
 	 */
-	const handleSendMessage = useCallback(
+	const handleSendMessage = useEventCallback(
 		(text: string, images: string[], segmentsOverride?: MentionSegment[]) => {
 			text = text.trim()
 			const segments = segmentsOverride ? trimSegments(segmentsOverride) : segmentsFor(text)
@@ -783,37 +784,25 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				handleChatReset()
 			}
 		},
-		[
-			handleChatReset,
-			markFollowUpAsAnswered,
-			sendingDisabled,
-			isStreaming,
-			messageQueue.length,
-			apiConfiguration.apiProvider,
-			segmentsFor,
-			postDraft,
-		], // messagesRef and clineAskRef are stable
 	)
+	const sendCurrentInput = useEventCallback(() => handleSendMessage(inputValue, selectedImages))
 
-	const handleSetChatBoxMessage = useCallback(
-		(text: string, images: string[], inserted?: MentionSegment[]) => {
-			// Segments that are missing or do not match the text are all generated.
-			const insertedSegments = normalizeSegments(text, inserted)
-			if (inputValue === "") {
-				segmentsRef.current = insertedSegments
-				setInputValue(text)
-			} else {
-				segmentsRef.current = [
-					...(segmentsRef.current ?? userSegments(inputValue)),
-					...generatedSegments(" "),
-					...insertedSegments,
-				]
-				setInputValue(inputValue + " " + text)
-			}
-			setSelectedImages([...selectedImages, ...images])
-		},
-		[inputValue, selectedImages],
-	)
+	const handleSetChatBoxMessage = useEventCallback((text: string, images: string[], inserted?: MentionSegment[]) => {
+		// Segments that are missing or do not match the text are all generated.
+		const insertedSegments = normalizeSegments(text, inserted)
+		if (inputValue === "") {
+			segmentsRef.current = insertedSegments
+			setInputValue(text)
+		} else {
+			segmentsRef.current = [
+				...(segmentsRef.current ?? userSegments(inputValue)),
+				...generatedSegments(" "),
+				...insertedSegments,
+			]
+			setInputValue(inputValue + " " + text)
+		}
+		setSelectedImages((existingImages) => appendImages(existingImages, images, MAX_IMAGES_PER_MESSAGE))
+	})
 
 	const startNewTask = useCallback(() => {
 		setShowRetiredProviderWarning(false)
@@ -878,104 +867,94 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// This logic depends on the useEffect[messages] above to set clineAsk,
 	// after which buttons are shown and we then send an askResponse to the
 	// extension.
-	const handlePrimaryButtonClick = useCallback(
-		(text?: string, images?: string[]) => {
-			// Mark that user has responded
-			userRespondedRef.current = true
+	const handlePrimaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
+		// Mark that user has responded
+		userRespondedRef.current = true
 
-			const trimmedInput = text?.trim()
+		const trimmedInput = text?.trim()
 
-			switch (clineAsk) {
-				case "api_req_failed":
-				case "command":
-				case "tool":
-				case "use_mcp_server":
-				case "mistake_limit_reached":
+		switch (clineAsk) {
+			case "api_req_failed":
+			case "command":
+			case "tool":
+			case "use_mcp_server":
+			case "mistake_limit_reached":
+				// Only send text/images if they exist
+				if (trimmedInput || (images && images.length > 0)) {
+					postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
+				} else {
+					vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
+				}
+				break
+			case "resume_task":
+				// For completed subtasks (tasks with a parentTaskId and a completion_result),
+				// start a new task instead of resuming since the subtask is done
+				const isCompletedSubtaskForClick =
+					currentTaskItem?.parentTaskId &&
+					messagesRef.current.some(
+						(msg) => msg.ask === "completion_result" || msg.say === "completion_result",
+					)
+				if (isCompletedSubtaskForClick) {
+					startNewTask()
+				} else {
 					// Only send text/images if they exist
 					if (trimmedInput || (images && images.length > 0)) {
 						postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
 					} else {
 						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
 					}
-					break
-				case "resume_task":
-					// For completed subtasks (tasks with a parentTaskId and a completion_result),
-					// start a new task instead of resuming since the subtask is done
-					const isCompletedSubtaskForClick =
-						currentTaskItem?.parentTaskId &&
-						messagesRef.current.some(
-							(msg) => msg.ask === "completion_result" || msg.say === "completion_result",
-						)
-					if (isCompletedSubtaskForClick) {
-						startNewTask()
-					} else {
-						// Only send text/images if they exist
-						if (trimmedInput || (images && images.length > 0)) {
-							postDraft(
-								{ type: "askResponse", askResponse: "yesButtonClicked" },
-								trimmedInput ?? "",
-								images,
-							)
-						} else {
-							vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
-						}
-					}
-					break
-				case "completion_result":
-					startNewTask()
-					break
-				case "resume_completed_task":
-					// Waiting for feedback, but we can just present a new task button
-					startNewTask()
-					break
-				case "command_output":
-					vscode.postMessage({ type: "terminalOperation", terminalOperation: "continue" })
-					break
-			}
+				}
+				break
+			case "completion_result":
+				startNewTask()
+				break
+			case "resume_completed_task":
+				// Waiting for feedback, but we can just present a new task button
+				startNewTask()
+				break
+			case "command_output":
+				vscode.postMessage({ type: "terminalOperation", terminalOperation: "continue" })
+				break
+		}
 
-			clearApprovalButtons()
-		},
-		[clineAsk, startNewTask, currentTaskItem?.parentTaskId, clearApprovalButtons, postDraft],
-	)
+		clearApprovalButtons()
+	})
 
-	const handleSecondaryButtonClick = useCallback(
-		(text?: string, images?: string[]) => {
-			// Mark that user has responded
-			userRespondedRef.current = true
+	const handleSecondaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
+		// Mark that user has responded
+		userRespondedRef.current = true
 
-			const trimmedInput = text?.trim()
+		const trimmedInput = text?.trim()
 
-			if (isStreaming) {
-				vscode.postMessage({ type: "cancelTask" })
-				setDidClickCancel(true)
-				return
-			}
+		if (isStreaming) {
+			vscode.postMessage({ type: "cancelTask" })
+			setDidClickCancel(true)
+			return
+		}
 
-			switch (clineAsk) {
-				case "api_req_failed":
-				case "mistake_limit_reached":
-				case "resume_task":
-					startNewTask()
-					break
-				case "command":
-				case "tool":
-				case "use_mcp_server":
-					// Only send text/images if they exist
-					if (trimmedInput || (images && images.length > 0)) {
-						postDraft({ type: "askResponse", askResponse: "noButtonClicked" }, trimmedInput ?? "", images)
-					} else {
-						// Responds to the API with a "This operation failed" and lets it try again
-						vscode.postMessage({ type: "askResponse", askResponse: "noButtonClicked" })
-					}
-					break
-				case "command_output":
-					vscode.postMessage({ type: "terminalOperation", terminalOperation: "abort" })
-					break
-			}
-			clearApprovalButtons()
-		},
-		[clineAsk, startNewTask, isStreaming, setDidClickCancel, clearApprovalButtons, postDraft],
-	)
+		switch (clineAsk) {
+			case "api_req_failed":
+			case "mistake_limit_reached":
+			case "resume_task":
+				startNewTask()
+				break
+			case "command":
+			case "tool":
+			case "use_mcp_server":
+				// Only send text/images if they exist
+				if (trimmedInput || (images && images.length > 0)) {
+					postDraft({ type: "askResponse", askResponse: "noButtonClicked" }, trimmedInput ?? "", images)
+				} else {
+					// Responds to the API with a "This operation failed" and lets it try again
+					vscode.postMessage({ type: "askResponse", askResponse: "noButtonClicked" })
+				}
+				break
+			case "command_output":
+				vscode.postMessage({ type: "terminalOperation", terminalOperation: "abort" })
+				break
+		}
+		clearApprovalButtons()
+	})
 
 	const { info: model } = useSelectedModel(apiConfiguration)
 
@@ -1580,7 +1559,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		handleScrollToBottomClick()
 	}, [handleScrollToBottomClick])
 
-	const handleScrollToLatestCheckpoint = useCallback(() => {
+	const handleScrollToLatestCheckpoint = useEventCallback(() => {
 		if (checkpointIndices.length === 0) {
 			return
 		}
@@ -1596,7 +1575,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			align: "center",
 			behavior: "smooth",
 		})
-	}, [checkpointIndices, enterUserBrowsingHistory])
+	})
 
 	const itemContent = useCallback(
 		(index: number, messageOrGroup: ClineMessage) => {
@@ -1975,7 +1954,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				placeholderText={placeholderText}
 				selectedImages={selectedImages}
 				setSelectedImages={setSelectedImages}
-				onSend={() => handleSendMessage(inputValue, selectedImages)}
+				onSend={sendCurrentInput}
 				onSelectImages={selectImages}
 				shouldDisableImages={shouldDisableImages}
 				onHeightChange={() => {

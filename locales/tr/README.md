@@ -47,11 +47,11 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 - **Daha güvenilir terminal ve düzenleme iş akışları** — terminalin erken tamamlanması, görev durumu yarış koşulları, bağlam yönetimi, diff düzenleme ve sağlayıcıya özel araç kullanımı için düzeltmeler.
 - **Çalışma alanın üzerinde daha fazla kontrol** — kural yönetimi, mod başına MCP kısıtlamaları, çok köklü yol denetimleri, model reasoning seçenekleri ve tamamlanan değişiklikleri inceleme eylemleri.
 
-## Zoo Code v3.102.0'deki yenilikler
+## Zoo Code v3.104.0'deki yenilikler
 
-- 🤖 Yeni modeller: OpenAI ve OpenAI - ChatGPT Plus/Pro (Codex) sağlayıcılarında GPT-6.3 Astra'yı kullan. 1M bağlam penceresiyle MiniMax M4 eklendi. Anthropic sağlayıcısına Claude Fable 5.2 eklendi.
-- 💻 Inline Terminal: Ayarlar → Features → Terminal bölümünden Inline Terminal'ın kullanacağı kabuğu seç. Boş değer, VS Code'un varsayılan kabuğuna döner.
-- 🧰 MCP araçları: Zoo Code, MCP araçlarını geçerli göreve göre sıralar ve bir sunucu çok araç sunuyorsa yalnızca en iyi eşleşmeleri gönderir. Sıralanmış seçimler turlar arasında korunur.
+- 🤖 Yeni modeller: Gemini ve Vertex AI sağlayıcılarına Gemini Helium, DeepSeek V4.1 Flash 1214; OpenCode Go'ya da Qwen4 Max ile birlikte Claude Mythos 5.2 eklendi.
+- 🧹 Kaldırılan özellikler: Zoo Code; komut satırı arayüzünü, özel araç deneyini, yerleşik hata ayıklama proxy'sini, başlangıçta ayarların otomatik içe aktarılmasını ve yerel webview hot reload özelliğini kaldırır.
+- 🛡️ Güvenlik ve güvenilirlik düzeltmeleri: Marketplace MCP parametreleri, Git commit araması ve Linux metin okuma artık enjeksiyona karşı dirençli. Zoo Code, komut ve MCP çıktılarının iç içe geçmiş halini korur ve Databricks uç noktalarıyla uyumluluğu sürdürür.
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?
 
@@ -109,7 +109,7 @@ Aktif geliştirme için VSCode'un yerleşik hata ayıklama özelliğini kullanı
 
 VSCode'da `F5` tuşuna basın (veya **Çalıştır** → **Hata Ayıklamayı Başlat**'a gidin). Bu, Zoo Code uzantısının çalıştığı yeni bir VSCode penceresi açacaktır.
 
-- Web görünümündeki değişiklikler anında görünecektir.
+- Web görünümünün derlemesi tamamlandığında değişiklikleri görmek için **Developer: Reload Webviews** komutunu çalıştırın.
 - Çekirdek uzantıdaki değişiklikler de otomatik olarak sıcak yeniden yüklenecektir.
 
 ### Otomatik VSIX Kurulumu

@@ -12,6 +12,7 @@ import { safeWriteJson } from "../../utils/safeWriteJson"
 import { deleteJsonFile, recoverMissingJsonFile } from "../../utils/jsonFileRecovery"
 import { getErrorCode, readFileWithMissingRetry } from "./readFileWithMissingRetry"
 import { getStorageBasePath } from "../../utils/storage"
+import { isValidTaskStorageId, resolveTaskStoragePath } from "../../utils/taskStoragePath"
 import { assertValidTransition, settleRejectedCreateSubtaskAction, type HistoryItemStatus } from "./taskLifecycle"
 import { computeHistoryDelta, DeltaRejectedError, mergeHistoryDelta } from "./taskStoreConcurrency"
 
@@ -350,7 +351,9 @@ export class TaskHistoryStore {
 			}
 
 			// Filter out hidden and reserved names
-			const taskDirNames = dirEntries.filter((name) => !name.startsWith("_") && !name.startsWith("."))
+			const taskDirNames = dirEntries.filter(
+				(name) => !name.startsWith("_") && !name.startsWith(".") && isValidTaskStorageId(name),
+			)
 
 			const onDiskIds = new Set(taskDirNames)
 			const cacheIds = new Set(this.cache.keys())
@@ -826,12 +829,12 @@ export class TaskHistoryStore {
 			const tasksDir = await this.getTasksDir()
 
 			for (const item of taskHistoryEntries) {
-				if (!item.id) {
+				if (!isValidTaskStorageId(item?.id)) {
 					continue
 				}
 
 				// Check if task directory exists on disk
-				const taskDir = path.join(tasksDir, item.id)
+				const taskDir = resolveTaskStoragePath(tasksDir, item.id)
 
 				try {
 					await fs.access(taskDir)
@@ -918,7 +921,7 @@ export class TaskHistoryStore {
 		try {
 			const raw = await readFileWithMissingRetry(filePath)
 			const item: HistoryItem = JSON.parse(raw)
-			return item.id ? item : null
+			return item.id === taskId ? item : null
 		} catch {
 			return null
 		}
@@ -1324,6 +1327,6 @@ export class TaskHistoryStore {
 	 */
 	private async getTaskFilePath(taskId: string): Promise<string> {
 		const tasksDir = await this.getTasksDir()
-		return path.join(tasksDir, taskId, GlobalFileNames.historyItem)
+		return path.join(resolveTaskStoragePath(tasksDir, taskId), GlobalFileNames.historyItem)
 	}
 }

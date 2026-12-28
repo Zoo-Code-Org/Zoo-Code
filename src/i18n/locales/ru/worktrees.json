@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "Черновик открыт. Проверьте шаблоны и используйте «Сохранить как», чтобы сохранить {{path}}.",
+	"includeDraftFailed": "Не удалось открыть черновик включения файлов worktree: {{error}}"
 }

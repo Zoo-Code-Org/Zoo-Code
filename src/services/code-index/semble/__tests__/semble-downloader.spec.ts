@@ -542,6 +542,7 @@ describe("semble-downloader", () => {
 			const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")
 			const originalArch = Object.getOwnPropertyDescriptor(process, "arch")
 
+			vi.stubEnv("SystemRoot", "D:\\Windows")
 			Object.defineProperty(process, "platform", { value: "win32", configurable: true })
 			Object.defineProperty(process, "arch", { value: "x64", configurable: true })
 
@@ -558,13 +559,14 @@ describe("semble-downloader", () => {
 				expect(result).toBe(path.join("/storage", "semble", "semble.exe"))
 				// Should call PowerShell for zip extraction
 				expect(spawn).toHaveBeenCalledWith(
-					"powershell",
+					"D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
 					["-NoProfile", "-NonInteractive", "-EncodedCommand", expect.any(String)],
 					expect.any(Object),
 				)
 				// Should NOT call chmod on windows
 				expect(fs.chmod).not.toHaveBeenCalled()
 			} finally {
+				vi.unstubAllEnvs()
 				if (originalPlatform) Object.defineProperty(process, "platform", originalPlatform)
 				if (originalArch) Object.defineProperty(process, "arch", originalArch)
 			}

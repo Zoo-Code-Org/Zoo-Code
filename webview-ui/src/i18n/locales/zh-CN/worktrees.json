@@ -7,7 +7,7 @@
 	"gitRoot": "Git 根目录",
 	"includeFileExists": "已找到 .worktreeinclude 文件 — 文件将复制到新 worktrees",
 	"noIncludeFile": "未找到 .worktreeinclude 文件",
-	"createFromGitignore": "从 .gitignore 创建",
+	"createFromGitignore": "从 .gitignore 打开草稿",
 	"primary": "主",
 	"locked": "已锁定",
 	"detachedHead": "Detached HEAD",

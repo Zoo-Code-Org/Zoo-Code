@@ -14,7 +14,7 @@ vi.mock("@src/utils/vscode", () => ({
 
 vi.mock("@roo/package", () => ({
 	Package: {
-		version: "3.102.0",
+		version: "3.104.0",
 	},
 }))
 
@@ -32,14 +32,14 @@ vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
 		t: (key: string, options?: { version?: string }) => {
 			const translations: Record<string, string> = {
-				"chat:announcement.release.heading": "What is new in Zoo Code v3.102.0",
+				"chat:announcement.release.heading": "What is new in Zoo Code v3.104.0",
 				"chat:announcement.release.highlight0":
-					"🤖 New models: Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1M context window. Add Claude Fable 5.2 on the Anthropic provider.",
+					"🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go.",
 				"chat:announcement.release.highlight0Url": "https://docs.zoocode.dev/",
 				"chat:announcement.release.highlight1":
-					"💻 Inline Terminal: Choose the shell the Inline Terminal uses in Settings → Features → Terminal. An empty value falls back to the VS Code default shell.",
+					"🧹 Breaking removals: Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload.",
 				"chat:announcement.release.highlight2":
-					"🧰 MCP tools: Zoo Code ranks MCP tools against the current task and sends only the best matches when a server exposes many tools. Ranked selections persist across turns.",
+					"🛡️ Security and reliability fixes: Marketplace MCP parameters, Git commit search, and Linux text-to-speech now resist injection. Zoo Code preserves interleaved command and MCP output and keeps Databricks endpoints compatible.",
 			}
 
 			if (key === "chat:announcement.title") {
@@ -55,21 +55,21 @@ describe("Announcement", () => {
 	it("renders the announcement title and highlights", () => {
 		render(<Announcement hideAnnouncement={vi.fn()} />)
 
-		expect(screen.getByText("Zoo Code 3.102.0 Released")).toBeInTheDocument()
-		expect(screen.getByText("What is new in Zoo Code v3.102.0")).toBeInTheDocument()
+		expect(screen.getByText("Zoo Code 3.104.0 Released")).toBeInTheDocument()
+		expect(screen.getByText("What is new in Zoo Code v3.104.0")).toBeInTheDocument()
 		const modelsHighlight = screen.getAllByRole("listitem")[0]
 		expect(modelsHighlight).toHaveTextContent(
-			"🤖 New models: Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1M context window. Add Claude Fable 5.2 on the Anthropic provider.",
+			"🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go.",
 		)
 		expect(modelsHighlight).toHaveTextContent("https://docs.zoocode.dev/")
 		expect(
 			screen.getByText(
-				"💻 Inline Terminal: Choose the shell the Inline Terminal uses in Settings → Features → Terminal. An empty value falls back to the VS Code default shell.",
+				"🧹 Breaking removals: Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload.",
 			),
 		).toBeInTheDocument()
 		expect(
 			screen.getByText(
-				"🧰 MCP tools: Zoo Code ranks MCP tools against the current task and sends only the best matches when a server exposes many tools. Ranked selections persist across turns.",
+				"🛡️ Security and reliability fixes: Marketplace MCP parameters, Git commit search, and Linux text-to-speech now resist injection. Zoo Code preserves interleaved command and MCP output and keeps Databricks endpoints compatible.",
 			),
 		).toBeInTheDocument()
 	})
@@ -81,7 +81,7 @@ describe("Announcement", () => {
 		expect(screen.getByRole("list")).toHaveClass("list-none", "p-0")
 		expect(highlights).toHaveLength(3)
 		expect(highlights[0]).toHaveTextContent(
-			"🤖 New models: Use GPT-6.3 Astra on the OpenAI and OpenAI - ChatGPT Plus/Pro (Codex) providers. Add MiniMax M4 with a 1M context window. Add Claude Fable 5.2 on the Anthropic provider.https://docs.zoocode.dev/",
+			"🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go.https://docs.zoocode.dev/",
 		)
 	})
 

@@ -52,6 +52,26 @@ describe("TaskHistoryStore", () => {
 		await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
 	})
 
+	it.each(["", ".", "..", "../escape", "nested\\escape"])(
+		"keeps an unsafe ID (%j) out of every storage entry point",
+		async (id) => {
+			await store.initialize()
+			const outside = path.join(tmpDir, GlobalFileNames.historyItem)
+			const tasksRootRecord = path.join(tmpDir, "tasks", GlobalFileNames.historyItem)
+			await fs.writeFile(outside, "outside sentinel")
+			await fs.writeFile(tasksRootRecord, "root sentinel")
+
+			await expect(store.upsert(makeHistoryItem({ id }))).rejects.toThrow("Invalid task ID")
+			await store.delete(id)
+			await store.deleteMany([id])
+			await store.invalidate(id)
+
+			expect(await fs.readFile(outside, "utf8")).toBe("outside sentinel")
+			expect(await fs.readFile(tasksRootRecord, "utf8")).toBe("root sentinel")
+			expect(store.get(id)).toBeUndefined()
+		},
+	)
+
 	describe("initialize()", () => {
 		it("initializes from empty state (no index, no task dirs)", async () => {
 			await store.initialize()
@@ -335,7 +355,7 @@ describe("TaskHistoryStore", () => {
 	})
 
 	describe("migrateFromGlobalState()", () => {
-		it("writes history_item.json for tasks with existing directories", async () => {
+		it("migrates only safe IDs with existing task directories", async () => {
 			await store.initialize()
 
 			const tasksDir = path.join(tmpDir, "tasks")
@@ -348,6 +368,7 @@ describe("TaskHistoryStore", () => {
 				makeHistoryItem({ id: "legacy-1", task: "Legacy task 1" }),
 				makeHistoryItem({ id: "legacy-2", task: "Legacy task 2" }),
 				makeHistoryItem({ id: "legacy-orphan", task: "Orphaned task" }), // No directory
+				makeHistoryItem({ id: "." }), // The storage root is not a task directory
 			]
 
 			await store.migrateFromGlobalState(items)
@@ -356,6 +377,10 @@ describe("TaskHistoryStore", () => {
 			expect(store.get("legacy-1")).toBeDefined()
 			expect(store.get("legacy-2")).toBeDefined()
 			expect(store.get("legacy-orphan")).toBeUndefined()
+			expect(store.get(".")).toBeUndefined()
+			await expect(fs.stat(path.join(tasksDir, GlobalFileNames.historyItem))).rejects.toMatchObject({
+				code: "ENOENT",
+			})
 		})
 
 		it("does not overwrite existing per-task files", async () => {
@@ -444,6 +469,19 @@ describe("TaskHistoryStore", () => {
 	})
 
 	describe("invalidate()", () => {
+		it("rejects a history record whose ID differs from its directory", async () => {
+			await store.initialize()
+			const item = makeHistoryItem({ id: "directory-id" })
+			await store.upsert(item)
+			const filePath = path.join(tmpDir, "tasks", item.id, GlobalFileNames.historyItem)
+			await fs.writeFile(filePath, JSON.stringify({ ...item, id: "record-id" }))
+
+			await store.invalidate(item.id)
+
+			expect(store.get("directory-id")).toBeUndefined()
+			expect(store.get("record-id")).toBeUndefined()
+		})
+
 		it("re-reads a task from disk", async () => {
 			await store.initialize()
 

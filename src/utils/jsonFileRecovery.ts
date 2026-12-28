@@ -212,19 +212,22 @@ export async function recoverInterruptedReplacement(
 		).filter((entry): entry is { backupPath: string; mtimeMs: number } => entry !== null)
 		if (backupStats.length > 0) {
 			backupStats.sort((a, b) => b.mtimeMs - a.mtimeMs)
-			if (backupStats.length > 1 && backupStats[1].mtimeMs === backupStats[0].mtimeMs) {
+			// The length guard guarantees a first entry. Keep the second entry optional.
+			const newestBackup = backupStats[0]!
+			const nextBackup = backupStats[1]
+			if (nextBackup && nextBackup.mtimeMs === newestBackup.mtimeMs) {
 				// mtime is the only recency signal here, and an exact tie carries none: the
 				// winner would be the order readdir happened to list the two in, and the
 				// loser is unlinked below. Refuse, as recovery already refuses a backup it
 				// cannot stat.
 				throw new AmbiguousBackupRecencyError(
 					absoluteFilePath,
-					backupStats[0].mtimeMs,
-					backupStats[0].backupPath,
-					backupStats[1].backupPath,
+					newestBackup.mtimeMs,
+					newestBackup.backupPath,
+					nextBackup.backupPath,
 				)
 			}
-			const newestBackupPath = backupStats[0].backupPath
+			const newestBackupPath = newestBackup.backupPath
 			try {
 				await fs.rename(newestBackupPath, absoluteFilePath)
 				restoredFrom = newestBackupPath

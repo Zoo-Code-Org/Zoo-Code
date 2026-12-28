@@ -1,5 +1,4 @@
 export * from "./api.js"
-export * from "./cli.js"
 export * from "./cloud.js"
 export * from "./codebase-index.js"
 export * from "./context-management.js"

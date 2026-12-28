@@ -61,10 +61,6 @@
 				"monocart-reporter"
 			]
 		},
-		"apps/cli": {
-			"project": ["src/**/*.ts!", "src/**/*.tsx!"],
-			"ignoreDependencies": ["@vscode/ripgrep"]
-		},
 		"apps/vscode-nightly": {
 			"ignore": ["esbuild.mjs"]
 		},
@@ -75,9 +71,6 @@
 			"project": ["src/**/*.ts!", "!src/roomodes-schema.ts!"]
 		},
 		"packages/core": {
-			"project": ["src/**/*.ts!"]
-		},
-		"packages/vscode-shim": {
 			"project": ["src/**/*.ts!"]
 		},
 		"packages/cloud": {
