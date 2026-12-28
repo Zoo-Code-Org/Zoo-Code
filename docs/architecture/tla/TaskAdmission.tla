@@ -36,6 +36,10 @@ EXTENDS Naturals, Sequences, FiniteSets
    The reset source test requires the peer post and rejects a foreign-context post. *)
 (* CR6504161466 result: base1492 passes; all9 faults fail, including the2 origin faults.
    Ratchet: added1, covered0, gap2 (pending-action error handling and persisted runtime identity). *)
+(* CR pre-merge regression evidence, PR3112: expect reset to invalidate every matching view before publication.
+   ResetClearsSharedViews covers abstract cleanup scope. Cache payloads and in-flight reads remain a source gap. *)
+(* Source replay: loaded peer cache survives reset on2b3f33d435. Peer mappings recapture and foreign state stays intact.
+   Ratchet for this finding: covered1 (scope), gap1 (cache binding). No state variable is added. *)
 CONSTANT Fault
 Jobs == {"a", "b", "reset"}
 Entities == Jobs \cup {"child"}

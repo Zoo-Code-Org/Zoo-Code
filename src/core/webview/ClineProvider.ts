@@ -3866,6 +3866,7 @@ export class ClineProvider
 		}
 		await this.customModesManager.resetCustomModes()
 		for (const provider of providers) {
+			provider.customModesManager.clearCache()
 			while (provider.getCurrentTask()) await provider.removeClineFromStack()
 		}
 		await Promise.all(providers.map((provider) => provider.postStateToWebview()))

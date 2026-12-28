@@ -571,6 +571,7 @@ describe("ClineProvider", () => {
 			updateCustomMode: vi.fn().mockResolvedValue(undefined),
 			getCustomModes: vi.fn().mockResolvedValue([]),
 			resetCustomModes: vi.fn().mockResolvedValue(undefined),
+			clearCache: vi.fn(),
 			dispose: vi.fn(),
 		}
 
@@ -10200,6 +10201,19 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						taskId: "foreign-loaded",
 						startTask: false,
 					})
+					peer["localModeConfigIds"].set("code", "old-peer-profile")
+					peer["initialModeConfigIds"] = Promise.resolve({ code: "old-peer-profile" })
+					foreign["localModeConfigIds"].set("code", "foreign-profile")
+					foreign["initialModeConfigIds"] = Promise.resolve({ code: "foreign-profile" })
+					const recapture = vi.spyOn(peer.providerSettingsManager, "getModeConfigIds").mockResolvedValue({})
+					const cachedModes = [{ slug: "old-mode", name: "Old mode", roleDefinition: "Old role", groups: [] }]
+					for (const view of [peer, foreign]) {
+						view.customModesManager["cachedModes"] = cachedModes
+						view.customModesManager["cachedAt"] = Date.now()
+					}
+					// Keep real cache reads. Only the file-loading boundary returns the reset contents.
+					peer.customModesManager["loadModesFromFile"] = vi.fn(async () => [])
+					expect(await peer.customModesManager.getCustomModes()).toEqual(cachedModes)
 					vi.mocked(vscode.window.showInformationMessage).mockResolvedValueOnce(
 						t("common:answers.yes") as never,
 					)
@@ -10209,6 +10223,14 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					expect(foreign.getCurrentTask()).toBe(foreignTask)
 					expect(peer.postStateToWebview).toHaveBeenCalled()
 					expect(foreign.postStateToWebview).not.toHaveBeenCalled()
+					expect(peer["localModeConfigIds"].size).toBe(0)
+					expect(recapture).toHaveBeenCalledOnce()
+					expect(await peer["initialModeConfigIds"]).toEqual({})
+					expect(peer.customModesManager["cachedModes"]).toBeNull()
+					expect(await peer.customModesManager.getCustomModes()).toEqual([])
+					expect(foreign["localModeConfigIds"].get("code")).toBe("foreign-profile")
+					expect(await foreign["initialModeConfigIds"]).toEqual({ code: "foreign-profile" })
+					expect(await foreign.customModesManager.getCustomModes()).toEqual(cachedModes)
 				} finally {
 					await peer.dispose()
 					await foreign.dispose()
