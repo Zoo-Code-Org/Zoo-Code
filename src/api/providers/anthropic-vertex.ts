@@ -18,7 +18,11 @@ import { addCacheBreakpoints } from "../transform/caching/vertex"
 import { cacheControl, resolveCacheTtl } from "../transform/caching/ttl"
 import { getModelParams } from "../transform/model-params"
 import { filterNonAnthropicBlocks } from "../transform/anthropic-filter"
-import { getAnthropicProviderReasoning } from "../transform/reasoning"
+import {
+	getAnthropicProviderReasoning,
+	THINKING_BINDING_CONTROLS_BETA,
+	usesThinkingBindingControls,
+} from "../transform/reasoning"
 import {
 	convertOpenAIToolsToAnthropic,
 	convertOpenAIToolChoiceToAnthropic,
@@ -27,7 +31,7 @@ import {
 import { BaseProvider } from "./base-provider"
 import { bridgeExternalAbortSignal, hasUsableTimeout, toSdkTimeoutMs } from "./utils/abort-signal"
 import { NOT_PROVIDED } from "./constants"
-import { parseVertexJsonCredentials } from "./utils/vertex-credentials"
+import { logVertexCredentialFallback, parseVertexJsonCredentials } from "./utils/vertex-credentials"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 
 // https://docs.anthropic.com/en/api/claude-on-vertex-ai
@@ -45,6 +49,9 @@ export class AnthropicVertexHandler extends BaseProvider implements SingleComple
 		const region = this.options.vertexRegion ?? "us-east5"
 
 		const parsedVertexCredentials = parseVertexJsonCredentials(this.options.vertexJsonCredentials)
+		if (this.options.vertexJsonCredentials?.trim() && !parsedVertexCredentials) {
+			logVertexCredentialFallback(Boolean(this.options.vertexKeyFile), true)
+		}
 
 		if (parsedVertexCredentials) {
 			this.client = new AnthropicVertex({
@@ -310,6 +317,10 @@ export class AnthropicVertexHandler extends BaseProvider implements SingleComple
 			betas.push("context-1m-2025-08-07")
 		}
 
+		if (usesThinkingBindingControls(id)) {
+			betas.push(THINKING_BINDING_CONTROLS_BETA)
+		}
+
 		// The `:thinking` suffix indicates that the model is a "Hybrid"
 		// reasoning model and that reasoning is required to be enabled.
 		// The actual model ID honored by Anthropic's API does not have this
@@ -331,6 +342,7 @@ export class AnthropicVertexHandler extends BaseProvider implements SingleComple
 				temperature,
 				maxTokens = ANTHROPIC_DEFAULT_MAX_TOKENS,
 				reasoning: thinking,
+				betas,
 			} = this.getModel()
 			const { supportsPromptCache } = info
 
@@ -358,6 +370,9 @@ export class AnthropicVertexHandler extends BaseProvider implements SingleComple
 
 			// Build request options with abortSignal and/or timeout handling
 			const requestOptions: Anthropic.RequestOptions = {}
+			if (betas?.length) {
+				requestOptions.headers = { "anthropic-beta": betas.join(",") }
+			}
 			if (options?.abortSignal) {
 				requestOptions.signal = options.abortSignal
 			}

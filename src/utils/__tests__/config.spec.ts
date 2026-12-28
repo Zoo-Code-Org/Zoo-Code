@@ -159,6 +159,31 @@ describe("injectVariables", () => {
 		})
 	})
 
+	it("keeps punctuation and dollar sequences in workspace paths literal", async () => {
+		const workspacePath = '/work/He said "hello" $&'
+		const config = {
+			command: "mcp-server",
+			args: ["--root", "${workspaceFolder}"],
+			env: { "${workspaceFolder}": "${workspaceFolder}/data" },
+		}
+
+		expect(await injectVariables(config, { workspaceFolder: workspacePath })).toEqual({
+			command: "mcp-server",
+			args: ["--root", workspacePath],
+			env: { "${workspaceFolder}": workspacePath + "/data" },
+		})
+		expect(config.args).toEqual(["--root", "${workspaceFolder}"])
+	})
+
+	it("keeps quotes and newlines in nested variable values and fallbacks", async () => {
+		const value = 'first "line"\nsecond line'
+		const config = { nested: [{ present: "${env:DEFINED}", missing: "${env:MISSING}" }] }
+
+		expect(await injectVariables(config, { env: { DEFINED: value } }, value)).toEqual({
+			nested: [{ present: value, missing: value }],
+		})
+	})
+
 	it("should handle complex Windows paths in nested objects", async () => {
 		const config = {
 			servers: {

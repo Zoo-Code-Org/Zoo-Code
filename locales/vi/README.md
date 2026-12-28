@@ -46,11 +46,11 @@ Zoo Code phát triển trên nền tảng do Roo Code tạo ra và tiếp tục 
 - **Workflow terminal và chỉnh sửa đáng tin cậy hơn** — sửa lỗi terminal hoàn tất quá sớm, xung đột trạng thái tác vụ, quản lý ngữ cảnh, chỉnh sửa diff và sử dụng công cụ riêng của từng provider.
 - **Kiểm soát workspace tốt hơn** — quản lý quy tắc, giới hạn MCP theo từng chế độ, kiểm soát đường dẫn multi-root, tùy chọn reasoning của model và thao tác xem lại thay đổi khi hoàn tất.
 
-## Điểm mới trong Zoo Code v3.100.0
+## Điểm mới trong Zoo Code v3.104.0
 
-- 💬 Trò chuyện dài: Lưu lịch sử hội thoại lớn với bộ nhớ ít hơn nhiều. Đối số công cụ dạng stream lớn và bản ghi dài vẫn phản hồi nhanh.
-- 🔌 Mô hình và nhà cung cấp: Dùng Z.AI GLM-5.4 với cửa sổ ngữ cảnh 1M. Truy cập các mô hình Azure AI Foundry theo tên triển khai trên OpenAI gốc. Thêm Amazon Ergo 1.0 trên Bedrock.
-- 🛠️ Sửa lỗi: Suy luận của nhà cung cấp vẫn nguyên vẹn qua các lệnh gọi công cụ Bedrock và proxy Gemini. Trường cửa sổ ngữ cảnh vẫn chỉnh sửa được khi bị xóa.
+- 🤖 Mô hình mới: Thêm Gemini Helium trên các nhà cung cấp Gemini và Vertex AI, DeepSeek V4.1 Flash 1214, và Claude Mythos 5.2 cùng Qwen4 Max trên OpenCode Go.
+- 🧹 Loại bỏ quan trọng: Zoo Code loại bỏ giao diện dòng lệnh, thử nghiệm công cụ tùy chỉnh, proxy gỡ lỗi tích hợp, tự động nhập cài đặt khi khởi động và hot reload webview cục bộ.
+- 🛡️ Sửa lỗi bảo mật và độ tin cậy: Tham số MCP từ marketplace, tìm kiếm commit Git và chuyển văn bản thành giọng nói trên Linux giờ đã chống được chèn mã. Zoo Code giữ nguyên đầu ra lệnh và MCP đan xen và giữ tương thích với endpoint Databricks.
 
 ## Zoo Code có thể làm gì cho BẠN?
 
@@ -108,7 +108,7 @@ Có một số cách để chạy phần mở rộng Zoo Code:
 
 Nhấn `F5` (hoặc vào **Run** → **Start Debugging**) trong VSCode. Thao tác này sẽ mở một cửa sổ VSCode mới với phần mở rộng Zoo Code đang chạy.
 
-- Các thay đổi đối với webview sẽ xuất hiện ngay lập tức.
+- Sau khi bản dựng webview hoàn tất, chạy **Developer: Reload Webviews** để xem các thay đổi.
 - Các thay đổi đối với phần mở rộng cốt lõi cũng sẽ tự động được tải lại nóng.
 
 ### Cài đặt VSIX tự động

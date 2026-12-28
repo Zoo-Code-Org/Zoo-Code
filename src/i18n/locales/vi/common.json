@@ -42,8 +42,6 @@
 		"delete_api_config": "Không thể xóa cấu hình API",
 		"list_api_config": "Không thể lấy danh sách cấu hình API",
 		"update_server_timeout": "Không thể cập nhật thời gian chờ máy chủ",
-		"hmr_not_running": "Máy chủ phát triển cục bộ không chạy, HMR sẽ không hoạt động. Vui lòng chạy 'npm run dev' trước khi khởi chạy tiện ích mở rộng để bật HMR.",
-		"hmr_probe_timeout": "Máy chủ phát triển cục bộ không phản hồi trong 5 giây. Sử dụng giao diện tiện ích mở rộng đã dựng mà không có HMR.",
 		"retrieve_current_mode": "Lỗi không thể truy xuất chế độ hiện tại từ trạng thái.",
 		"custom_storage_path_unusable": "Đường dẫn lưu trữ tùy chỉnh \"{{path}}\" không thể sử dụng được, sẽ sử dụng đường dẫn mặc định",
 		"cannot_access_path": "Không thể truy cập đường dẫn {{path}}: {{error}}",
@@ -118,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Không thể nhập lịch sử Roo Code: {{error}}"
+		"rooHistoryImport": "Không thể nhập lịch sử Roo Code: {{error}}",
+		"invalid_requesty_url": "Cài đặt URL cơ sở Requesty không hợp lệ"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Khôi phục điểm kiểm tra thất bại và tác vụ đã dừng. Bạn muốn khởi động lại tác vụ không?",
@@ -126,7 +125,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "Không có nội dung terminal được chọn",
-		"auto_import_failed": "Không thể tự động nhập cài đặt ZooCode: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "Không tìm thấy lịch sử nhiệm vụ Roo Code nào để nhập từ {{domain}}.",
 			"alreadyImported_other": "Tất cả {{count}} lịch sử nhiệm vụ Roo Code đã được nhập vào Zoo Code."
@@ -137,7 +135,6 @@
 		"custom_storage_path_set": "Đã thiết lập đường dẫn lưu trữ tùy chỉnh: {{path}}",
 		"default_storage_path": "Đã quay lại sử dụng đường dẫn lưu trữ mặc định",
 		"settings_imported": "Cài đặt đã được nhập thành công.",
-		"auto_import_success": "Cài đặt ZooCode đã được tự động nhập từ {{filename}}",
 		"image_copied_to_clipboard": "URI dữ liệu hình ảnh đã được sao chép vào clipboard",
 		"image_saved": "Hình ảnh đã được lưu vào {{path}}",
 		"mode_exported": "Chế độ '{{mode}}' đã được xuất thành công",
@@ -229,7 +226,10 @@
 			"session_expired": "Phiên Zoo Code đã hết hạn. Vui lòng đăng nhập lại để tiếp tục sử dụng Zoo Gateway.",
 			"out_of_credits": "Zoo Gateway: không đủ tín dụng. Thêm tín dụng để tiếp tục.",
 			"account_unavailable": "Zoo Gateway: tài khoản của bạn hiện không khả dụng. Vui lòng liên hệ hỗ trợ.",
-			"budget_exceeded": "Zoo Gateway: đã đạt ngân sách sử dụng. Chờ đặt lại ngân sách hoặc nạp thêm."
+			"budget_exceeded": "Zoo Gateway: đã đạt ngân sách sử dụng. Chờ đặt lại ngân sách hoặc nạp thêm.",
+			"zoo_pass_required": "Zoo Pass chưa được kích hoạt trên tài khoản này. Hãy đăng ký từ bảng điều khiển Zoo Code để sử dụng.",
+			"zoo_pass_payment_failed": "Zoo Pass: lần thanh toán gần nhất của bạn không thành công. Hãy cập nhật thẻ để tiếp tục sử dụng.",
+			"zoo_pass_paused": "Zoo Pass bị tạm dừng khi bạn ở trong một nhóm. Các mô hình của nhóm bạn có sẵn qua Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Kết nối thành công! Bạn có thể sử dụng Zoo Code làm nhà cung cấp AI.",
@@ -238,7 +238,8 @@
 		"buttons": {
 			"sign_in": "Đăng nhập",
 			"add_credits": "Thêm tín dụng",
-			"contact_support": "Liên hệ hỗ trợ"
+			"contact_support": "Liên hệ hỗ trợ",
+			"open_zoo_pass": "Mở Zoo Pass"
 		}
 	},
 	"codeActions": {

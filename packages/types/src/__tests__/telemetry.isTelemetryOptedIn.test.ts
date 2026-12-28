@@ -11,11 +11,11 @@ describe("isTelemetryOptedIn", () => {
 		expect(isTelemetryOptedIn("disabled")).toBe(false)
 	})
 
-	it("returns true for 'unset' (disclosed opt-out default applies)", () => {
-		expect(isTelemetryOptedIn("unset")).toBe(true)
+	it("returns false for 'unset' (no events before the user opts in)", () => {
+		expect(isTelemetryOptedIn("unset")).toBe(false)
 	})
 
-	it("returns true for undefined (treated the same as unset)", () => {
-		expect(isTelemetryOptedIn(undefined)).toBe(true)
+	it("returns false for undefined (treated the same as unset)", () => {
+		expect(isTelemetryOptedIn(undefined)).toBe(false)
 	})
 })

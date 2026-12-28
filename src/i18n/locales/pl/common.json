@@ -42,8 +42,6 @@
 		"delete_api_config": "Nie udało się usunąć konfiguracji API",
 		"list_api_config": "Nie udało się pobrać listy konfiguracji API",
 		"update_server_timeout": "Nie udało się zaktualizować limitu czasu serwera",
-		"hmr_not_running": "Lokalny serwer deweloperski nie jest uruchomiony, HMR nie będzie działać. Uruchom 'npm run dev' przed uruchomieniem rozszerzenia, aby włączyć HMR.",
-		"hmr_probe_timeout": "Lokalny serwer deweloperski nie odpowiedział w ciągu 5 sekund. Używany jest zbudowany interfejs rozszerzenia bez HMR.",
 		"retrieve_current_mode": "Błąd podczas pobierania bieżącego trybu ze stanu.",
 		"custom_storage_path_unusable": "Niestandardowa ścieżka przechowywania \"{{path}}\" nie jest użyteczna, zostanie użyta domyślna ścieżka",
 		"cannot_access_path": "Nie można uzyskać dostępu do ścieżki {{path}}: {{error}}",
@@ -118,7 +116,8 @@
 			"unexpectedStreamError": "Unexpected error processing response stream",
 			"completionError": "OpenAI Codex completion error: {{message}}"
 		},
-		"rooHistoryImport": "Nie udało się zaimportować historii Roo Code: {{error}}"
+		"rooHistoryImport": "Nie udało się zaimportować historii Roo Code: {{error}}",
+		"invalid_requesty_url": "Nieprawidłowe ustawienie bazowego adresu URL Requesty"
 	},
 	"checkpoints": {
 		"restart_after_restore_failure": "Przywracanie punktu kontrolnego nie powiodło się i zadanie jest zatrzymane. Chcesz je uruchomić ponownie?",
@@ -126,7 +125,6 @@
 	},
 	"warnings": {
 		"no_terminal_content": "Nie wybrano zawartości terminala",
-		"auto_import_failed": "Nie udało się automatycznie zaimportować ustawień ZooCode: {{error}}",
 		"rooHistoryImport": {
 			"nothingFound": "Nie znaleziono historii zadań Roo Code do zaimportowania z {{domain}}.",
 			"alreadyImported_one": "{{count}} historia zadań Roo Code została już zaimportowana do Zoo Code.",
@@ -140,7 +138,6 @@
 		"custom_storage_path_set": "Ustawiono niestandardową ścieżkę przechowywania: {{path}}",
 		"default_storage_path": "Wznowiono używanie domyślnej ścieżki przechowywania",
 		"settings_imported": "Ustawienia zaimportowane pomyślnie.",
-		"auto_import_success": "Ustawienia ZooCode zostały automatycznie zaimportowane z {{filename}}",
 		"image_copied_to_clipboard": "URI danych obrazu skopiowane do schowka",
 		"image_saved": "Obraz zapisany w {{path}}",
 		"mode_exported": "Tryb '{{mode}}' pomyślnie wyeksportowany",
@@ -224,7 +221,10 @@
 			"session_expired": "Sesja Zoo Code wygasła. Zaloguj się ponownie, aby kontynuować korzystanie z Zoo Gateway.",
 			"out_of_credits": "Zoo Gateway: niewystarczające środki. Doładuj, aby kontynuować.",
 			"account_unavailable": "Zoo Gateway: Twoje konto jest obecnie niedostępne. Skontaktuj się z pomocą techniczną.",
-			"budget_exceeded": "Zoo Gateway: osiągnięto budżet użycia. Poczekaj na reset lub doładuj."
+			"budget_exceeded": "Zoo Gateway: osiągnięto budżet użycia. Poczekaj na reset lub doładuj.",
+			"zoo_pass_required": "Zoo Pass nie jest aktywny na tym koncie. Zasubskrybuj go w panelu Zoo Code, aby z niego korzystać.",
+			"zoo_pass_payment_failed": "Zoo Pass: ostatnia płatność nie powiodła się. Zaktualizuj kartę, aby dalej z niego korzystać.",
+			"zoo_pass_paused": "Zoo Pass jest wstrzymany, dopóki należysz do zespołu. Modele Twojego zespołu są dostępne przez Zoo Gateway."
 		},
 		"info": {
 			"connected": "Zoo Code: Połączono pomyślnie! Możesz teraz używać Zoo Code jako dostawcy AI.",
@@ -233,7 +233,8 @@
 		"buttons": {
 			"sign_in": "Zaloguj się",
 			"add_credits": "Doładuj",
-			"contact_support": "Kontakt z pomocą"
+			"contact_support": "Kontakt z pomocą",
+			"open_zoo_pass": "Otwórz Zoo Pass"
 		}
 	},
 	"codeActions": {

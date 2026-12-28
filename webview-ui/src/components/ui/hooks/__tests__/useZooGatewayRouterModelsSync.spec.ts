@@ -7,7 +7,7 @@ import { createTestQueryClient } from "@/utils/test-utils"
 import { renderHook, waitFor } from "@testing-library/react"
 import type { Mock } from "vitest"
 
-import type { ModelInfo, RouterModels } from "@roo-code/types"
+import { providerIdentifiers, type ModelInfo, type RouterModels } from "@roo-code/types"
 
 import { useZooGatewayRouterModelsSync } from "../useZooGatewayRouterModelsSync"
 import { fetchRouterModels } from "../useRouterModels"
@@ -26,7 +26,8 @@ const modelInfo: ModelInfo = {
 	supportsPromptCache: false,
 }
 
-const zooModels = { "anthropic/claude-sonnet-4": modelInfo }
+const gatewayModels = { "anthropic/claude-sonnet-4": modelInfo }
+const passModels = { "zai/glm-5.3-flash": modelInfo }
 
 // Test fixtures intentionally carry a single provider key; RouterModels requires
 // every provider key, so cast through unknown for these partial literals.
@@ -46,7 +47,11 @@ const makeQueryClient = () => createTestQueryClient()
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mockFetchRouterModels.mockResolvedValue(asRouterModels({ "zoo-gateway": zooModels }))
+	mockFetchRouterModels.mockImplementation(async (provider) =>
+		provider === providerIdentifiers.zooPass
+			? asRouterModels({ "zoo-pass": passModels })
+			: asRouterModels({ "zoo-gateway": gatewayModels }),
+	)
 })
 
 describe("useZooGatewayRouterModelsSync", () => {
@@ -61,14 +66,17 @@ describe("useZooGatewayRouterModelsSync", () => {
 		expect(mockFetchRouterModels).not.toHaveBeenCalled()
 	})
 
-	it("fetches zoo-gateway models on the zooGatewayCredentialsReady message when authenticated", async () => {
+	it("fetches both Zoo provider catalogs on the credentials-ready message when authenticated", async () => {
 		setAuthenticated(true)
 		const queryClient = makeQueryClient()
 
 		renderSyncHook(queryClient)
 		window.dispatchEvent(new MessageEvent("message", { data: { type: "zooGatewayCredentialsReady" } }))
 
-		await waitFor(() => expect(mockFetchRouterModels).toHaveBeenCalledWith("zoo-gateway"))
+		await waitFor(() => {
+			expect(mockFetchRouterModels).toHaveBeenCalledWith("zoo-gateway")
+			expect(mockFetchRouterModels).toHaveBeenCalledWith("zoo-pass")
+		})
 	})
 
 	it("fetches once on the false -> true authentication transition", async () => {
@@ -81,12 +89,20 @@ describe("useZooGatewayRouterModelsSync", () => {
 		setAuthenticated(true)
 		rerender()
 
-		await waitFor(() => expect(mockFetchRouterModels).toHaveBeenCalledTimes(1))
+		await waitFor(() => {
+			expect(mockFetchRouterModels.mock.calls).toEqual(expect.arrayContaining([["zoo-gateway"], ["zoo-pass"]]))
+			expect(mockFetchRouterModels).toHaveBeenCalledTimes(2)
+			expect(queryClient.getQueryData(["routerModels", "zoo-gateway"])).toEqual({
+				"zoo-gateway": gatewayModels,
+			})
+			expect(queryClient.getQueryData(["routerModels", "zoo-pass"])).toEqual({ "zoo-pass": passModels })
+		})
 	})
 
 	it("merges into the routerModels cache without clobbering other providers", async () => {
 		setAuthenticated(true)
 		const queryClient = makeQueryClient()
+		queryClient.setQueryData(["routerModels", "zoo-pass"], asRouterModels({ "zoo-pass": {} }))
 		const existingOpenrouter = { "openai/gpt-4": modelInfo }
 		queryClient.setQueryData(["routerModels", "all"], asRouterModels({ openrouter: existingOpenrouter }))
 
@@ -95,23 +111,28 @@ describe("useZooGatewayRouterModelsSync", () => {
 
 		await waitFor(() => {
 			const cached = queryClient.getQueryData<RouterModels>(["routerModels", "all"])
-			expect(cached?.["zoo-gateway"]).toEqual(zooModels)
+			expect(cached?.["zoo-gateway"]).toEqual(gatewayModels)
+			expect(cached?.["zoo-pass"]).toEqual(passModels)
 			expect(cached?.openrouter).toEqual(existingOpenrouter)
+			expect(queryClient.getQueryData(["routerModels", "zoo-pass"])).toEqual({ "zoo-pass": passModels })
 		})
 	})
 
-	it("does not overwrite the cache when the fetch returns no zoo-gateway models", async () => {
+	it("clears the previous Gateway catalog when the replacement account has no models", async () => {
 		setAuthenticated(true)
 		mockFetchRouterModels.mockResolvedValue(asRouterModels({ "zoo-gateway": {} }))
 		const queryClient = makeQueryClient()
-		queryClient.setQueryData(["routerModels", "all"], asRouterModels({ openrouter: { "openai/gpt-4": modelInfo } }))
+		queryClient.setQueryData(
+			["routerModels", "all"],
+			asRouterModels({ openrouter: { "openai/gpt-4": modelInfo }, "zoo-gateway": gatewayModels }),
+		)
 
 		renderSyncHook(queryClient)
 		window.dispatchEvent(new MessageEvent("message", { data: { type: "zooGatewayCredentialsReady" } }))
 
 		await waitFor(() => expect(mockFetchRouterModels).toHaveBeenCalled())
 		const cached = queryClient.getQueryData<RouterModels>(["routerModels", "all"])
-		expect(cached?.["zoo-gateway"]).toBeUndefined()
+		expect(cached?.["zoo-gateway"]).toEqual({})
 		// The whole cache must survive an empty result, not just the zoo-gateway key.
 		expect(cached?.openrouter).toEqual({ "openai/gpt-4": modelInfo })
 	})

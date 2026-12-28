@@ -17,6 +17,8 @@ export type ToolResponse = string | Array<Anthropic.TextBlockParam | Anthropic.I
 export type ApprovalFileTarget = {
 	/** Absolute path in the platform's native spelling, exactly as the tool accesses it. */
 	absolutePath: string
+	/** Requested absolute path when an alias can change which write rule applies. */
+	requestedAbsolutePath?: string
 	isOutsideWorkspace: boolean
 }
 
@@ -158,6 +160,7 @@ export type NativeToolArgs = {
 	switch_mode: { mode_slug: string; reason: string }
 	update_todo_list: { todos: string }
 	use_mcp_tool: { server_name: string; tool_name: string; arguments?: Record<string, unknown> }
+	mcp_load: { query: string }
 	write_to_file: { path: string; content: string }
 	// Add more tools as they are migrated to native protocol
 }
@@ -229,7 +232,7 @@ export const TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
 		tools: ["execute_command", "read_command_output"],
 	},
 	mcp: {
-		tools: ["use_mcp_tool", "access_mcp_resource"],
+		tools: ["use_mcp_tool", "access_mcp_resource", "mcp_load"],
 	},
 	modes: {
 		tools: ["switch_mode", "new_task"],

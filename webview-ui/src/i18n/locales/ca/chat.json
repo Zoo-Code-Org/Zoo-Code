@@ -335,12 +335,11 @@
 		"title": "S'ha publicat Zoo Code {{version}}",
 		"support": "Dona suport a Zoo Code fent-nos una estrella a <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novetats de Zoo Code v3.100.0",
-			"highlight0": "💬 Xats llargs: Desa historials de conversa grans amb molta menys memòria. Els arguments d'eines en streaming grans i les transcripcions llargues es mantenen àgils.",
+			"heading": "Novetats de Zoo Code v3.104.0",
+			"highlight0": "🤖 Nous models: Afegeix Gemini Helium als proveïdors Gemini i Vertex AI, DeepSeek V4.1 Flash 1214, i Claude Mythos 5.2 amb Qwen4 Max a OpenCode Go.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🔌 Models: Utilitza Z.AI GLM-5.4 amb una finestra de context d'1M. Adreça els models d'Azure AI Foundry pel nom de desplegament a l'OpenAI natiu. Afegeix Amazon Ergo 1.0 a Bedrock.",
-			"highlight2": "🔧 Crides d'eines: El raonament del proveïdor es manté intacte a través de les crides d'eines de Bedrock i del proxy de Gemini.",
-			"highlight3": "🛠️ Correccions: El camp de la finestra de context es manté editable quan l'esborres."
+			"highlight1": "🧹 Eliminacions importants: Zoo Code elimina la interfície de línia d'ordres, l'experiment d'eines personalitzades, el servidor intermediari de depuració integrat, la importació automàtica d'ajustos en iniciar i la recàrrega en calent del webview local.",
+			"highlight2": "🛡️ Correccions de seguretat i fiabilitat: Els paràmetres MCP del marketplace, la cerca de commits de Git i la text-to-speech de Linux ara resisteixen la injecció. Zoo Code preserva la sortida intercalada d'ordres i MCP i manté la compatibilitat dels endpoints de Databricks."
 		}
 	},
 	"costs": {
@@ -480,16 +479,8 @@
 			"confirm": "Elimina"
 		}
 	},
-	"tooManyTools": {
-		"title": "Massa eines habilitades",
-		"toolsPart_one": "{{count}} eina",
-		"toolsPart_many": "{{count}} eines",
-		"toolsPart_other": "{{count}} eines",
-		"serversPart_one": "{{count}} servidor MCP",
-		"serversPart_many": "{{count}} servidors MCP",
-		"serversPart_other": "{{count}} servidors MCP",
-		"messageTemplate": "Tens {{tools}} habilitades via {{servers}}. Un nombre tant alt pot confondre el model i portar a errors. Intenta mantenir-lo per sota de {{threshold}}.",
-		"openMcpSettings": "Obrir configuració de MCP"
+	"dynamicToolsStatus": {
+		"summary": "Eines MCP adjuntes en aquest torn: {{attached}} de {{total}}"
 	},
 	"ignoredDisabledTools": {
 		"title": "Eina desactivada ignorada",

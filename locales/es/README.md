@@ -47,11 +47,11 @@ Zoo Code parte de los cimientos creados por Roo Code y continúa ampliándolos c
 - **Flujos de terminal y edición más fiables** — correcciones para la finalización prematura del terminal, las condiciones de carrera del estado de las tareas, la gestión del contexto, la edición de diff y el uso de herramientas específicas de cada proveedor.
 - **Más control sobre tu espacio de trabajo** — gestión de reglas, restricciones de MCP por modo, controles de rutas multirraíz, opciones de razonamiento de modelos y acciones para revisar los cambios al completar una tarea.
 
-## Novedades de Zoo Code v3.100.0
+## Novedades de Zoo Code v3.104.0
 
-- 💬 Chats largos: Guarda historiales de conversación grandes con mucha menos memoria. Los argumentos de herramientas en streaming grandes y las transcripciones largas siguen siendo ágiles.
-- 🔌 Modelos y proveedores: Usa Z.AI GLM-5.4 con una ventana de contexto de 1M. Dirige los modelos de Azure AI Foundry por nombre de implementación en OpenAI nativo. Se añadió Amazon Ergo 1.0 en Bedrock.
-- 🛠️ Correcciones: El razonamiento del proveedor se mantiene intacto a través de las llamadas a herramientas de Bedrock y del proxy de Gemini. El campo de ventana de contexto sigue siendo editable cuando lo borras.
+- 🤖 Nuevos modelos: Se añaden Gemini Helium en los proveedores Gemini y Vertex AI, DeepSeek V4.1 Flash 1214, y Claude Mythos 5.2 con Qwen4 Max en OpenCode Go.
+- 🧹 Eliminaciones importantes: Zoo Code elimina la interfaz de línea de comandos, el experimento de herramientas personalizadas, el proxy de depuración integrado, la importación automática de ajustes al inicio y la recarga en caliente del webview local.
+- 🛡️ Correcciones de seguridad y fiabilidad: Los parámetros MCP del marketplace, la búsqueda de commits de Git y la síntesis de voz en Linux ahora resisten la inyección. Zoo Code conserva la salida intercalada de comandos y MCP y mantiene la compatibilidad con los endpoints de Databricks.
 
 ## ¿Qué puede hacer Zoo Code por TI?
 
@@ -109,7 +109,7 @@ Para el desarrollo activo, utiliza la depuración integrada de VSCode:
 
 Presiona `F5` (o ve a **Ejecutar** → **Iniciar depuración**) en VSCode. Esto abrirá una nueva ventana de VSCode con la extensión Zoo Code en ejecución.
 
-- Los cambios en la vista web aparecerán inmediatamente.
+- Cuando termine la compilación de la vista web, ejecuta **Developer: Reload Webviews** para ver los cambios.
 - Los cambios en la extensión principal también se recargarán automáticamente.
 
 ### Instalación automatizada de VSIX

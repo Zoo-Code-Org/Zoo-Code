@@ -747,17 +747,15 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 		const { id: modelId, format, temperature, reasoningEffort, maxTokens } = await this.resolveModel()
 
 		if (format === "anthropic") {
+			const requestedMaxTokens =
+				this.options.includeMaxTokens === true
+					? this.options.modelMaxTokens || maxTokens || 16_384
+					: (maxTokens ?? 16_384)
 			try {
 				const message = await this.anthropicClient.messages.create({
 					model: modelId,
-					// Honour the same includeMaxTokens/modelMaxTokens override
-					// logic as the streaming path so non-streaming completions
-					// respect the user's max-output slider instead of always
-					// falling back to the model default.
-					max_tokens:
-						this.options.includeMaxTokens === true
-							? this.options.modelMaxTokens || maxTokens || 16_384
-							: (maxTokens ?? 16_384),
+					// Keep single completions within the Anthropic SDK's non-streaming limit.
+					max_tokens: Math.min(requestedMaxTokens, 16_384),
 					temperature: this.supportsTemperature(modelId) ? (temperature ?? 1.0) : undefined,
 					messages: [{ role: "user", content: prompt }],
 					stream: false,

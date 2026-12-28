@@ -2,6 +2,8 @@ import { ANTHROPIC_API_PROTOCOL, OPENAI_API_PROTOCOL, providerIdentifiers, provi
 import {
 	DEFAULT_OPEN_AI_INCLUDE_MAX_TOKENS,
 	getApiProtocol,
+	getModelId,
+	MODELS_BY_PROVIDER,
 	OPEN_AI_CODEX_SERVICE_TIER_KEY,
 	parseOpenAiExtraBody,
 	PROVIDER_SETTINGS_KEYS,
@@ -9,6 +11,7 @@ import {
 	providerSettingsSchemaDiscriminated,
 } from "../provider-settings.js"
 import { OpenAiCodexServiceTier, OpenAiServiceTier } from "../model.js"
+import { zooPassDefaultModelId, zooPassDefaultModelInfo } from "../providers/zoo-pass.js"
 import { providerDefinitionList } from "../providers/index.js"
 
 describe("provider settings discriminated union", () => {
@@ -295,4 +298,37 @@ describe("getApiProtocol", () => {
 			expect(getApiProtocol(providerIdentifiers.vertex, "ClAuDe-InStAnT")).toBe(ANTHROPIC_API_PROTOCOL)
 		})
 	})
+})
+
+describe("Zoo Pass provider settings", () => {
+	it("uses live discovery and has model information before sign-in", () => {
+		expect(MODELS_BY_PROVIDER[providerIdentifiers.zooPass]).toEqual({
+			id: "zoo-pass",
+			label: "Zoo Pass",
+			models: [],
+		})
+		expect(zooPassDefaultModelId).toBe("zai/glm-5.3-flash")
+		expect(zooPassDefaultModelInfo).toMatchObject({
+			maxTokens: 131000,
+			contextWindow: 1000000,
+			supportsImages: true,
+			supportsPromptCache: true,
+			description: "GLM 5.3 Flash, included with Zoo Pass.",
+		})
+	})
+
+	it.each([providerSettingsSchema, providerSettingsSchemaDiscriminated])(
+		"preserves valid Zoo Pass profile settings and rejects an invalid model",
+		(schema) => {
+			const profile = {
+				apiProvider: providerIdentifiers.zooPass,
+				zooPassModelId: "zai/glm-5.3-flash",
+				zooSessionToken: "session",
+			}
+			const parsed = schema.parse(profile)
+			expect(parsed).toEqual(profile)
+			expect(getModelId(parsed)).toBe(profile.zooPassModelId)
+			expect(schema.safeParse({ ...profile, zooPassModelId: 42 }).success).toBe(false)
+		},
+	)
 })

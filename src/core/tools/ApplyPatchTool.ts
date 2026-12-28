@@ -1,10 +1,11 @@
 import fs from "fs/promises"
+import { lstatSync, realpathSync, unlinkSync } from "fs"
 import path from "path"
 
 import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { getReadablePath } from "../../utils/path"
-import { isPathOutsideWorkspace } from "../../utils/pathUtils"
+import { isPathOutsideWorkspace, isResolvedDirectoryOutsideWorkspace } from "../../utils/pathUtils"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
@@ -238,42 +239,66 @@ export class ApplyPatchTool extends BaseTool<"apply_patch"> {
 	): Promise<void> {
 		const { askApproval, pushToolResult } = callbacks
 
-		// Check if file exists
-		const fileExists = await fileExistsAtPath(absolutePath)
-		if (!fileExists) {
-			task.consecutiveMistakeCount++
-			task.recordToolError("apply_patch")
-			const errorMessage = `File not found: ${relPath}. Cannot delete a non-existent file.`
-			await task.say("error", errorMessage)
-			pushToolResult(formatResponse.toolError(errorMessage))
+		// unlink follows directory links but removes the final entry itself.
+		const requestedParent = path.dirname(absolutePath)
+		const parent = realpathSync.native(requestedParent)
+		const parentStat = lstatSync(parent, { bigint: true })
+		const target = path.join(parent, path.basename(absolutePath))
+		lstatSync(target)
+		if (!parentStat.isDirectory()) {
+			throw new Error("The deletion parent is not a directory.")
+		}
+
+		if (!task.rooIgnoreController?.validateAccess(target)) {
+			await task.say("rooignore_error", relPath)
+			pushToolResult(formatResponse.rooIgnoreError(relPath))
 			return
 		}
 
-		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
-
-		const sharedMessageProps: ClineSayTool = {
-			tool: "appliedDiff",
-			path: getReadablePath(task.cwd, relPath),
-			diff: `File will be deleted: ${relPath}`,
-			isOutsideWorkspace,
-		}
-
+		const resolvedCwd = realpathSync.native(task.cwd)
+		const resolvedRelativeTarget = path.relative(resolvedCwd, target)
+		const isProtected =
+			isWriteProtected || Boolean(task.rooProtectedController?.isWriteProtected(resolvedRelativeTarget))
+		const isOutsideWorkspace = isResolvedDirectoryOutsideWorkspace(parent)
+		const displayPath = isOutsideWorkspace ? target : getReadablePath(resolvedCwd, target)
 		const completeMessage = JSON.stringify({
-			...sharedMessageProps,
-			content: `Delete file: ${relPath}`,
-			isProtected: isWriteProtected,
+			tool: "appliedDiff",
+			path: displayPath,
+			diff: `File will be deleted: ${displayPath}`,
+			content: `Delete file: ${displayPath}`,
+			isOutsideWorkspace,
+			isProtected,
 		} satisfies ClineSayTool)
 
-		const didApprove = await askApproval("tool", completeMessage, undefined, isWriteProtected)
+		const didApprove = await askApproval("tool", completeMessage, undefined, isProtected, {
+			fileTargets: [
+				{
+					absolutePath: target,
+					...(absolutePath === target ? {} : { requestedAbsolutePath: absolutePath }),
+					isOutsideWorkspace,
+				},
+			],
+		})
 
 		if (!didApprove) {
 			pushToolResult("Delete operation was rejected by the user.")
 			return
 		}
 
-		// Delete the file
 		try {
-			await fs.unlink(absolutePath)
+			// Verify the same parent after approval, with no async gap before unlink.
+			const currentParent = lstatSync(parent, { bigint: true })
+			if (
+				realpathSync.native(requestedParent) !== parent ||
+				realpathSync.native(parent) !== parent ||
+				!currentParent.isDirectory() ||
+				currentParent.dev !== parentStat.dev ||
+				currentParent.ino !== parentStat.ino ||
+				(!isOutsideWorkspace && isResolvedDirectoryOutsideWorkspace(parent))
+			) {
+				throw new Error("The deletion parent changed during approval. Request the deletion again.")
+			}
+			unlinkSync(target)
 		} catch (error) {
 			const errorMessage = `Failed to delete file '${relPath}': ${error instanceof Error ? error.message : String(error)}`
 			await task.say("error", errorMessage)

@@ -46,11 +46,11 @@ Zoo Code builds on the foundation created by Roo Code and continues to expand it
 - **More dependable terminal and editing workflows** — fixes for premature terminal completion, task-state races, context management, diff editing, and provider-specific tool use.
 - **More control over your workspace** — rules management, per-mode MCP restrictions, multi-root path controls, model reasoning options, and completion change review actions.
 
-## What is new in Zoo Code v3.100.0
+## What is new in Zoo Code v3.104.0
 
-- 💬 Stable long conversations: Save large histories with far less memory. Big streamed tool arguments and long transcripts stay responsive.
-- 🔌 Models and providers: Use Z.AI GLM-5.4 with a 1M context window. Address Azure AI Foundry models by deployment name on native OpenAI. Add Amazon Ergo 1.0 in Bedrock.
-- 🛠️ Fixes: Keep provider reasoning intact through Bedrock and Gemini proxy tool calls. Keep the context window field editable when cleared.
+- 🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go.
+- 🧹 Breaking removals: Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload.
+- 🛡️ Security and reliability fixes: Marketplace MCP parameters, Git commit search, and Linux text-to-speech now resist injection. Zoo Code preserves interleaved command and MCP output and keeps Databricks endpoints compatible.
 
 <details>
   <summary>🌐 Available languages</summary>
@@ -101,6 +101,19 @@ Zoo Code adapts to how you work:
 Learn more: [Using Modes](https://docs.zoocode.dev/basic-usage/using-modes) •
 [Custom Modes](https://docs.zoocode.dev/advanced-usage/custom-modes)
 
+## Dynamic MCP Tool Loading
+
+When a mode can use many MCP tools, Zoo Code sends only the tools that best match the task. The model can call `mcp_load` to attach more tools.
+
+To turn off dynamic tool loading, set **Search turns** to `0`. Change these settings in **Settings > MCP Servers > Dynamic tool loading**. Each setting shows its help text there.
+
+| Setting                                               | Default |
+| ----------------------------------------------------- | ------- |
+| Search turns (`mcp.dynamicLoad.searchTurns`)          | 7       |
+| Tool threshold (`mcp.dynamicLoad.threshold`)          | 50      |
+| Initial tools (`mcp.dynamicLoad.initialK`)            | 30      |
+| Tools per `mcp_load` call (`mcp.dynamicLoad.searchK`) | 10      |
+
 ## Resources
 
 - **[Documentation](https://docs.zoocode.dev):** The official guide to
@@ -141,7 +154,8 @@ For active development, use VSCode's built-in debugging:
 Press `F5` (or go to **Run** → **Start Debugging**) in VSCode. This will open a
 new VSCode window with the Zoo Code extension running.
 
-- Changes to the webview will appear immediately.
+- The webview builds on save. After the build finishes, run **Developer: Reload Webviews** in the Extension Development Host.
+
 - Changes to the core extension will also hot reload automatically.
 
 ### Automated VSIX Installation

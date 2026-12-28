@@ -1,57 +1,43 @@
 export const REQUESTY_BASE_URL = "https://router.requesty.ai/v1"
 
-type URLType = "router" | "app" | "api"
-
-/**
- * Replaces the service type in the URL (router -> app/api) and removes version suffix for non-router services
- * @param baseUrl The base URL to transform
- * @param type The service type to use
- * @returns The transformed URL
- */
-const replaceCname = (baseUrl: string, type: URLType): string => {
-	if (type === "router") {
-		return baseUrl
-	}
-
-	// Parse the URL to safely replace the subdomain
-	try {
-		const url = new URL(baseUrl)
-		// Replace 'router' in the hostname with the service type
-		if (url.hostname.includes("router")) {
-			url.hostname = url.hostname.replace("router", type)
-		}
-		// Remove '/v1' from the pathname for non-router services
-		if (url.pathname.endsWith("/v1")) {
-			url.pathname = url.pathname.slice(0, -3)
-		}
-		return url.toString()
-	} catch {
-		// Fallback to simple string replacement if URL parsing fails
-		return baseUrl.replace("router", type).replace("/v1", "")
+/** URL validation errors never include the supplied URL or credentials. */
+export class InvalidRequestyUrlError extends Error {
+	constructor() {
+		super("Invalid Requesty base URL setting")
+		this.name = "InvalidRequestyUrlError"
 	}
 }
 
-/**
- * Converts a base URL to a Requesty service URL with proper validation and fallback
- * @param baseUrl Optional custom base URL. Falls back to default if invalid or not provided
- * @param service The service type (router, app, or api). Defaults to 'router'
- * @returns A valid Requesty service URL
- */
-export const toRequestyServiceUrl = (baseUrl?: string | null, service: URLType = "router"): string => {
-	// Handle null, undefined, empty string, or non-string values
-	const urlToUse = baseUrl && typeof baseUrl === "string" && baseUrl.trim() ? baseUrl.trim() : REQUESTY_BASE_URL
+type URLType = "router" | "app" | "api"
 
+const REQUESTY_SERVICE_HOSTS = {
+	app: "app.requesty.ai",
+	api: "api.requesty.ai",
+}
+
+/** Resolve a Requesty service URL. Only an absent or blank URL uses the default. */
+export const toRequestyServiceUrl = (baseUrl?: string | null, service: URLType = "router"): string => {
+	if (baseUrl != null && typeof baseUrl !== "string") throw new InvalidRequestyUrlError()
+	let url: URL
 	try {
-		// Validate the URL first
-		const validatedUrl = new URL(urlToUse).toString()
-		// Apply service type transformation
-		return replaceCname(validatedUrl, service)
+		url = new URL(baseUrl?.trim() || REQUESTY_BASE_URL)
 	} catch {
-		// If the provided baseUrl is invalid, fall back to the default
-		if (baseUrl && baseUrl !== REQUESTY_BASE_URL) {
-			// Do not log the value. An untrusted deep-link URL can embed credentials.
-			console.warn("Invalid base URL provided, falling back to default")
-		}
-		return replaceCname(REQUESTY_BASE_URL, service)
+		// Do not include the supplied URL: it can contain credentials.
+		throw new InvalidRequestyUrlError()
 	}
+	if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
+		throw new InvalidRequestyUrlError()
+	}
+
+	if (service !== "router") {
+		// Only the official HTTPS router can map to another origin. Custom origins can receive API keys.
+		if (url.protocol === "https:" && url.host === "router.requesty.ai") {
+			url.hostname = REQUESTY_SERVICE_HOSTS[service]
+		}
+		if (url.pathname.endsWith("/v1")) {
+			url.pathname = url.pathname.slice(0, -3)
+		}
+	}
+
+	return url.toString()
 }

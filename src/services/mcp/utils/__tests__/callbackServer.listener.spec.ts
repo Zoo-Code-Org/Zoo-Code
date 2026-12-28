@@ -77,3 +77,18 @@ describe("startCallbackServer with a real listener", () => {
 		}
 	})
 })
+
+describe("stopCallbackServer with an unused socket", () => {
+	it("stops when a client holds a connection and sends no request", async () => {
+		const { server, port, result, cancel } = await startCallbackServer(0, STATE)
+		const cancelled = result.catch(() => {})
+		const client = await connectClient(port)
+		try {
+			await stopCallbackServer(server, cancel)
+			expect(server.listening).toBe(false)
+		} finally {
+			client.destroy()
+			await cancelled
+		}
+	}, 5000)
+})

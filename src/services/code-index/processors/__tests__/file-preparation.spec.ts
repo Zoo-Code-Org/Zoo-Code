@@ -1,9 +1,8 @@
 import { createHash } from "crypto"
 import path from "path"
-import { FileType, Uri } from "vscode"
 import { v5 as uuidv5 } from "uuid"
 import type { CodeBlock, ICodeParser, IEmbedder } from "../../interfaces"
-import { MAX_FILE_SIZE_BYTES, QDRANT_CODE_BLOCK_NAMESPACE } from "../../constants"
+import { QDRANT_CODE_BLOCK_NAMESPACE } from "../../constants"
 import { FilePreparation } from "../file-preparation"
 import type { FilePreparationDependencies } from "../file-preparation-dependencies"
 
@@ -47,14 +46,9 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 					.mockReturnValue(true),
 			},
 			ignoreInstance: { ignores: vi.fn<(path: string) => boolean>().mockReturnValue(false) },
-			fileSystem: {
-				stat: vi
-					.fn<FilePreparationDependencies["fileSystem"]["stat"]>()
-					.mockResolvedValue({ type: FileType.File, ctime: 0, mtime: 0, size: 100 }),
-				readFile: vi
-					.fn<FilePreparationDependencies["fileSystem"]["readFile"]>()
-					.mockResolvedValue(Buffer.from(content)),
-			},
+			readFile: vi
+				.fn<FilePreparationDependencies["readFile"]>()
+				.mockResolvedValue({ content: Buffer.from(content) }),
 			cacheManager: { getHash: vi.fn<FilePreparationDependencies["cacheManager"]["getHash"]>() },
 			parser: { parseFile: vi.fn<ICodeParser["parseFile"]>().mockResolvedValue([{ ...block }]) },
 			embedder: {
@@ -77,8 +71,7 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 			})
 			expect(dependencies.ignoreController.validateAccess).not.toHaveBeenCalled()
 			expect(dependencies.ignoreInstance.ignores).not.toHaveBeenCalled()
-			expect(dependencies.fileSystem.stat).not.toHaveBeenCalled()
-			expect(dependencies.fileSystem.readFile).not.toHaveBeenCalled()
+			expect(dependencies.readFile).not.toHaveBeenCalled()
 			expect(dependencies.cacheManager.getHash).not.toHaveBeenCalled()
 			expect(dependencies.parser.parseFile).not.toHaveBeenCalled()
 			expect(dependencies.embedder.createEmbeddings).not.toHaveBeenCalled()
@@ -100,27 +93,21 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 		} else {
 			expect(dependencies.ignoreInstance.ignores).toHaveBeenCalledWith(relativeFilePath)
 		}
-		expect(dependencies.fileSystem.stat).not.toHaveBeenCalled()
-		expect(dependencies.fileSystem.readFile).not.toHaveBeenCalled()
+		expect(dependencies.readFile).not.toHaveBeenCalled()
 		expect(dependencies.cacheManager.getHash).not.toHaveBeenCalled()
 		expect(dependencies.parser.parseFile).not.toHaveBeenCalled()
 		expect(dependencies.embedder.createEmbeddings).not.toHaveBeenCalled()
 	})
 
-	it("skips oversized files without reading them", async () => {
+	it("does not parse or embed a file rejected by the shared reader", async () => {
 		const dependencies = setup()
-		dependencies.fileSystem.stat.mockResolvedValue({
-			type: FileType.File,
-			ctime: 0,
-			mtime: 0,
-			size: MAX_FILE_SIZE_BYTES + 1,
-		})
+		const reason = "File is not a regular file at its workspace path"
+		dependencies.readFile.mockResolvedValue({ reason })
 		expect(await new FilePreparation(dependencies).prepareFile(filePath)).toEqual({
 			path: filePath,
 			status: "skipped",
-			reason: "File is too large",
+			reason,
 		})
-		expect(dependencies.fileSystem.readFile).not.toHaveBeenCalled()
 		expect(dependencies.cacheManager.getHash).not.toHaveBeenCalled()
 		expect(dependencies.parser.parseFile).not.toHaveBeenCalled()
 		expect(dependencies.embedder.createEmbeddings).not.toHaveBeenCalled()
@@ -166,14 +153,8 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 		expect(dependencies.parser.parseFile).toHaveBeenCalledWith(filePath, { content, fileHash: hash })
 	})
 
-	it("preserves normalized paths, stable IDs and embedding order at the size limit", async () => {
+	it("preserves normalized paths, stable IDs and embedding order", async () => {
 		const dependencies = setup()
-		dependencies.fileSystem.stat.mockResolvedValue({
-			type: FileType.File,
-			ctime: 0,
-			mtime: 0,
-			size: MAX_FILE_SIZE_BYTES,
-		})
 		dependencies.parser.parseFile.mockResolvedValue([
 			{ ...block, file_path: "src/../src/file.ts" },
 			{ ...block, start_line: 8, end_line: 10, content: "second" },
@@ -202,8 +183,7 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 				},
 			],
 		})
-		expect(dependencies.fileSystem.stat).toHaveBeenCalledWith(Uri.file(filePath))
-		expect(dependencies.fileSystem.readFile).toHaveBeenCalledWith(Uri.file(filePath))
+		expect(dependencies.readFile).toHaveBeenCalledWith("/workspace", filePath)
 		expect(dependencies.parser.parseFile).toHaveBeenCalledWith(filePath, { content, fileHash: hash })
 		expect(dependencies.embedder.createEmbeddings).toHaveBeenCalledWith([content, "second"])
 	})
@@ -215,10 +195,8 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 		expect(dependencies.ignoreController.validateAccess.mock.contexts[0]).toBe(dependencies.ignoreController)
 		expect(dependencies.ignoreInstance.ignores).toHaveBeenCalledOnce()
 		expect(dependencies.ignoreInstance.ignores.mock.contexts[0]).toBe(dependencies.ignoreInstance)
-		expect(dependencies.fileSystem.stat).toHaveBeenCalledOnce()
-		expect(dependencies.fileSystem.stat.mock.contexts[0]).toBe(dependencies.fileSystem)
-		expect(dependencies.fileSystem.readFile).toHaveBeenCalledOnce()
-		expect(dependencies.fileSystem.readFile.mock.contexts[0]).toBe(dependencies.fileSystem)
+		expect(dependencies.readFile).toHaveBeenCalledOnce()
+		expect(dependencies.readFile.mock.contexts[0]).toBe(dependencies)
 		expect(dependencies.cacheManager.getHash).toHaveBeenCalledOnce()
 		expect(dependencies.cacheManager.getHash.mock.contexts[0]).toBe(dependencies.cacheManager)
 		expect(dependencies.parser.parseFile).toHaveBeenCalledOnce()
@@ -265,7 +243,7 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 				expect(fileContent.byteOffset).toBeGreaterThan(0)
 				expect(fileContent.byteLength).toBeLessThan(backing.byteLength)
 			}
-			dependencies.fileSystem.readFile.mockResolvedValue(fileContent)
+			dependencies.readFile.mockResolvedValue({ content: fileContent })
 			dependencies.parser.parseFile.mockResolvedValue([])
 			// Hash the literal expected text, not the input bytes or the production decoder's output.
 			const expectedHash = createHash("sha256").update(expectedContent).digest("hex")
@@ -295,7 +273,7 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 		})
 	})
 
-	it.each(["access", "ignore", "stat", "read", "cache", "parse", "embed"])(
+	it.each(["access", "ignore", "read", "cache", "parse", "embed"])(
 		"returns the original %s error as a local error",
 		async (stage) => {
 			const dependencies = setup()
@@ -305,8 +283,7 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 			}
 			if (stage === "access") dependencies.ignoreController.validateAccess.mockImplementation(fail)
 			if (stage === "ignore") dependencies.ignoreInstance.ignores.mockImplementation(fail)
-			if (stage === "stat") dependencies.fileSystem.stat.mockRejectedValue(error)
-			if (stage === "read") dependencies.fileSystem.readFile.mockRejectedValue(error)
+			if (stage === "read") dependencies.readFile.mockRejectedValue(error)
 			if (stage === "cache") dependencies.cacheManager.getHash.mockImplementation(fail)
 			if (stage === "parse") dependencies.parser.parseFile.mockRejectedValue(error)
 			if (stage === "embed") dependencies.embedder.createEmbeddings.mockRejectedValue(error)
@@ -346,7 +323,7 @@ describe.each(["posix", "win32"] as const)("FilePreparation (%s paths)", (platfo
 
 	it("does not wrap non-Error rejections", async () => {
 		const dependencies = setup()
-		dependencies.fileSystem.readFile.mockRejectedValue("read failed")
+		dependencies.readFile.mockRejectedValue("read failed")
 		expect(await new FilePreparation(dependencies).prepareFile(filePath)).toEqual({
 			path: filePath,
 			status: "local_error",

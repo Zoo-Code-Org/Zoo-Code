@@ -34,6 +34,7 @@ export * from "./kimi-code.js"
 export * from "./zai.js"
 export * from "./minimax.js"
 export * from "./mimo.js"
+export * from "./zoo-pass.js"
 export * from "./zoo-gateway.js"
 
 export type { ProviderDefinition } from "./common.js"
@@ -71,6 +72,7 @@ import { vertexProviderDefinition } from "./vertex.js"
 import { githubCopilotProviderDefinition, vsCodeLmProviderDefinition } from "./vscode-lm.js"
 import { xaiProviderDefinition } from "./xai.js"
 import { zaiProviderDefinition } from "./zai.js"
+import { zooPassProviderDefinition } from "./zoo-pass.js"
 import { zooGatewayProviderDefinition } from "./zoo-gateway.js"
 
 import type { ProviderDefinition } from "./common.js"
@@ -109,6 +111,7 @@ export const providerDefinitionList = [
 	opencodeGoProviderDefinition,
 	kenariProviderDefinition,
 	nanoGptProviderDefinition,
+	zooPassProviderDefinition,
 	zooGatewayProviderDefinition,
 	basetenProviderDefinition,
 ] as const satisfies readonly ProviderDefinition[]

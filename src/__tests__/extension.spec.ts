@@ -3,7 +3,12 @@
 import type * as vscode from "vscode"
 import type { WebviewMessage } from "@roo-code/types"
 
-import { makeCompositeDisposable, makeEventEmitter, makeExtensionContext } from "../test-utils/vscode"
+import {
+	makeCompositeDisposable,
+	makeEventEmitter,
+	makeExtensionContext,
+	makeWorkspaceConfiguration,
+} from "../test-utils/vscode"
 
 vi.mock("vscode", () => ({
 	Disposable: { from: (...subscriptions: vscode.Disposable[]) => makeCompositeDisposable(...subscriptions) },
@@ -203,12 +208,12 @@ vi.mock("../services/mdm/MdmService", () => ({
 	},
 }))
 
-vi.mock("../utils/migrateSettings", () => ({
-	migrateSettings: vi.fn().mockResolvedValue(undefined),
+vi.mock("../core/config/importExport", () => ({
+	importSettingsFromPath: vi.fn().mockResolvedValue({ success: true }),
 }))
 
-vi.mock("../utils/autoImportSettings", () => ({
-	autoImportSettings: vi.fn().mockResolvedValue(undefined),
+vi.mock("../utils/migrateSettings", () => ({
+	migrateSettings: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock("../extension/api", () => ({
@@ -259,6 +264,7 @@ vi.mock("../core/webview/ClineProvider", async () => {
 				// Static method used by extension.ts
 				getVisibleInstance: vi.fn().mockReturnValue(mockInstance),
 				getAllInstances: vi.fn().mockReturnValue([]),
+				broadcastTelemetryState: vi.fn().mockResolvedValue(undefined),
 				sideBarId: "zoo-code.SidebarProvider",
 			},
 		),
@@ -287,12 +293,11 @@ describe("extension.ts", () => {
 	let rejectingCommandListKeys: Set<string>
 	let settingsUpdatedHandler: ((data: Record<string, never>) => void | Promise<void>) | undefined
 
-	// Partial double: activate() reads only extensionPath, globalState, subscriptions and
-	// extensionMode. The mode defaults to Production, where the proxy registers nothing.
-	const createMockContext = (extensionMode: number = 1) =>
+	// Partial double: activate() reads extensionPath, globalState, and subscriptions.
+	const createMockContext = () =>
 		({
 			extensionPath: "/test/path",
-			extensionMode,
+			extensionMode: 1,
 			globalState: {
 				get: vi.fn((key: string) => globalStateValues.get(key)),
 				// Stateful, so a later read sees what an earlier write stored, and
@@ -316,6 +321,46 @@ describe("extension.ts", () => {
 
 		settingsUpdatedHandler = undefined
 	})
+
+	it.each(["user", "workspace"] as const)(
+		"ignores a legacy auto-import path in %s settings during activation",
+		{ timeout: activationTestTimeout },
+		async (scope) => {
+			const vscode = await import("vscode")
+			const { importSettingsFromPath } = await import("../core/config/importExport")
+			const { registerCommands } = await import("../activate")
+			const { activate } = await import("../extension")
+			const fs = await import("node:fs/promises")
+			const path = await import("node:path")
+			const os = await import("node:os")
+			const directory = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-auto-import-regression-"))
+			const settingsPath = path.join(directory, "settings.json")
+
+			const config = makeWorkspaceConfiguration({ autoImportSettingsPath: settingsPath })
+			vi.mocked(config.inspect).mockImplementation((key: string) => ({
+				key,
+				globalValue: key === "autoImportSettingsPath" && scope === "user" ? settingsPath : undefined,
+				workspaceValue: key === "autoImportSettingsPath" && scope === "workspace" ? settingsPath : undefined,
+			}))
+			const getConfiguration = vi.mocked(vscode.workspace.getConfiguration)
+			const previousGetConfiguration = getConfiguration.getMockImplementation()
+
+			try {
+				await fs.writeFile(settingsPath, JSON.stringify({ globalSettings: { alwaysAllowWrite: true } }))
+				getConfiguration.mockReturnValue(config)
+				await activate(mockContext)
+
+				expect(registerCommands).toHaveBeenCalled()
+				expect(importSettingsFromPath).not.toHaveBeenCalled()
+				expect(config.get).not.toHaveBeenCalledWith("autoImportSettingsPath")
+				expect(config.inspect).not.toHaveBeenCalledWith("autoImportSettingsPath")
+			} finally {
+				if (previousGetConfiguration) getConfiguration.mockImplementation(previousGetConfiguration)
+				else getConfiguration.mockReset()
+				await fs.rm(directory, { recursive: true, force: true })
+			}
+		},
+	)
 
 	test(
 		"shares the extension-owned focus tracker with the sidebar and code actions and disposes its listeners",
@@ -358,6 +403,55 @@ describe("extension.ts", () => {
 			tracker.dispose()
 			messages.fire({ type: "webviewDidFocus" })
 			expect(tracker.getLastActiveProvider()).toBeUndefined()
+		},
+	)
+
+	it.each(["user", "workspace"] as const)(
+		"ignores legacy debug proxy settings from %s configuration during development activation",
+		{ timeout: activationTestTimeout },
+		async (scope) => {
+			const vscode = await import("vscode")
+			const { registerCommands } = await import("../activate")
+			const { activate } = await import("../extension")
+			const legacySettings: Record<string, unknown> = {
+				"debugProxy.enabled": true,
+				"debugProxy.serverUrl": "http://untrusted-proxy.invalid:8888",
+				"debugProxy.tlsInsecure": true,
+			}
+			const config = makeWorkspaceConfiguration(legacySettings)
+			vi.mocked(config.inspect).mockImplementation((key: string) => ({
+				key,
+				globalValue: scope === "user" ? legacySettings[key] : undefined,
+				workspaceValue: scope === "workspace" ? legacySettings[key] : undefined,
+			}))
+			const getConfiguration = vi.mocked(vscode.workspace.getConfiguration)
+			const previousGetConfiguration = getConfiguration.getMockImplementation()
+			const originalFetch = globalThis.fetch
+			const networkEnvironment = {
+				NODE_TLS_REJECT_UNAUTHORIZED: "1",
+				GLOBAL_AGENT_HTTP_PROXY: "http://operator-proxy.invalid:3128",
+				GLOBAL_AGENT_HTTPS_PROXY: "http://operator-proxy.invalid:3128",
+				GLOBAL_AGENT_NO_PROXY: "localhost",
+			}
+			for (const [key, value] of Object.entries(networkEnvironment)) vi.stubEnv(key, value)
+
+			try {
+				getConfiguration.mockReturnValue(config)
+				await activate({ ...mockContext, extensionMode: vscode.ExtensionMode.Development })
+
+				expect(registerCommands).toHaveBeenCalled()
+				expect(globalThis.fetch).toBe(originalFetch)
+				for (const [key, value] of Object.entries(networkEnvironment)) expect(process.env[key]).toBe(value)
+				for (const key of Object.keys(legacySettings)) {
+					expect(config.get).not.toHaveBeenCalledWith(key)
+					expect(config.inspect).not.toHaveBeenCalledWith(key)
+				}
+			} finally {
+				if (previousGetConfiguration) getConfiguration.mockImplementation(previousGetConfiguration)
+				else getConfiguration.mockReset()
+				globalThis.fetch = originalFetch
+				vi.unstubAllEnvs()
+			}
 		},
 	)
 
@@ -631,7 +725,7 @@ describe("extension.ts", () => {
 		) {
 			const { globalValue, workspaceValue, deniedGlobalValue, gate = false } = scope
 			vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-				// Key-scoped so proxy/other activation reads still see no value.
+				// Return a value only for settings used by this test.
 				get: vi.fn((key: string) => {
 					if (key === "workspaceCommandListsEnabled") {
 						return gate
@@ -817,10 +911,8 @@ describe("extension.ts", () => {
 
 		test("releases the subscriptions registered before the seed when seeding rejects activation", async () => {
 			// The host disposes `context.subscriptions` only through the deactivation
-			// path, and it may skip that path after a failed activation. Development mode
-			// makes the proxy register its configuration listener and its TLS/fetch
-			// restore disposable before the seed runs, so both are dangling unless this
-			// path releases them.
+			// path, and it may skip that path after a failed activation. Register two
+			// disposables during migration to check defensive cleanup on failure.
 			const vscode = await import("vscode")
 			setConfigScope(vscode, { globalValue: ["git"], deniedGlobalValue: ["docker"] })
 			rejectingCommandListKeys.add("deniedCommands")
@@ -829,8 +921,7 @@ describe("extension.ts", () => {
 			shutdown.mockImplementation(() => Promise.resolve())
 			// Local context, so the list holds only this activation's registrations and
 			// the assertion below cannot pass on an entry an earlier test pushed.
-			// ExtensionMode.Development is 2 in the module double above.
-			const context = createMockContext(2)
+			const context = createMockContext()
 			// Record every registration and count its `dispose` calls, so the assertion
 			// below can tell a real disposal from a splice that only empties the list.
 			// Non-enumerable, because a visible `push` would make the list compare
@@ -858,15 +949,19 @@ describe("extension.ts", () => {
 					return push(...entries)
 				},
 			})
+			const { migrateSettings } = await import("../utils/migrateSettings")
+			vi.mocked(migrateSettings).mockImplementationOnce(async (activationContext) => {
+				activationContext.subscriptions.push({ dispose: vi.fn() }, { dispose: vi.fn() })
+			})
 			try {
 				const { activate } = await import("../extension")
 				await expect(activate(context)).rejects.toThrow("seed state write failed")
 
-				// Both proxy entries were registered and then released, and the channel's
+				// Both migration entries were registered and then released, and the channel's
 				// own entry stays for the host, which disposes it on deactivation.
 				const channel = vi.mocked(vscode.window.createOutputChannel)("Test Output")
 				expect(context.subscriptions).toEqual([channel])
-				// The two proxy entries were disposed, not just removed from the list: a
+				// The two migration entries were disposed, not just removed from the list: a
 				// teardown that only splices would leave every count at zero. The literal
 				// pair keeps the assertion from passing on an empty released set.
 				const released = pushedEntries.filter((entry) => !context.subscriptions.includes(entry))
@@ -1140,6 +1235,25 @@ describe("extension.ts", () => {
 			expect(vscode.env.onDidChangeTelemetryEnabled).toHaveBeenCalledWith(expect.any(Function))
 		})
 
+		test.each([
+			["unset", false],
+			[undefined, false],
+			["disabled", false],
+			["enabled", true],
+		] as const)("applies stored consent %s during activation", async (setting, enabled) => {
+			const { TelemetryService } = await import("@roo-code/telemetry")
+			const { ContextProxy } = await import("../core/config/ContextProxy")
+			const proxy = await ContextProxy.getInstance(mockContext)
+			vi.mocked(proxy.getGlobalState).mockReturnValue(setting)
+			const update = vi.mocked(TelemetryService.instance.updateTelemetryState)
+			update.mockClear()
+
+			const { activate } = await import("../extension")
+			await activate(mockContext)
+
+			expect(update).toHaveBeenCalledExactlyOnceWith(enabled)
+		})
+
 		test("re-evaluates telemetry state from stored settings when VS Code's global toggle changes", async () => {
 			const vscode = await import("vscode")
 			const { TelemetryService } = await import("@roo-code/telemetry")
@@ -1223,17 +1337,12 @@ describe("extension.ts", () => {
 			const { activate } = await import("../extension")
 			await activate(mockContext)
 
-			const visibleInstance = (
-				ClineProvider as unknown as {
-					getVisibleInstance(): { postStateToWebviewWithoutClineMessages: ReturnType<typeof vi.fn> }
-				}
-			).getVisibleInstance()
-			vi.mocked(visibleInstance.postStateToWebviewWithoutClineMessages).mockClear()
+			vi.mocked(ClineProvider.broadcastTelemetryState).mockClear()
 
 			const onDidChangeHandler = vi.mocked(vscode.env.onDidChangeTelemetryEnabled).mock.calls[0][0]
 			onDidChangeHandler(undefined as never)
 
-			expect(visibleInstance.postStateToWebviewWithoutClineMessages).toHaveBeenCalled()
+			expect(ClineProvider.broadcastTelemetryState).toHaveBeenCalledOnce()
 		})
 	})
 

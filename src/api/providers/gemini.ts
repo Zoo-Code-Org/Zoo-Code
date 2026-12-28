@@ -26,7 +26,7 @@ import { getModelParams } from "../transform/model-params"
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { BaseProvider } from "./base-provider"
 import { NOT_PROVIDED } from "./constants"
-import { parseVertexJsonCredentials } from "./utils/vertex-credentials"
+import { logVertexCredentialFallback, parseVertexJsonCredentials } from "./utils/vertex-credentials"
 import {
 	createAbortError,
 	hasUsableTimeout,
@@ -251,15 +251,18 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 		const location = this.options.vertexRegion ?? NOT_PROVIDED
 		const apiKey = this.options.geminiApiKey ?? NOT_PROVIDED
 
-		const parsedVertexCredentials = parseVertexJsonCredentials(this.options.vertexJsonCredentials)
+		const serviceAccountCredentials = parseVertexJsonCredentials(this.options.vertexJsonCredentials)
+		if (this.options.vertexJsonCredentials?.trim() && !serviceAccountCredentials) {
+			logVertexCredentialFallback(Boolean(this.options.vertexKeyFile), Boolean(isVertex))
+		}
 
-		this.client = parsedVertexCredentials
+		this.client = serviceAccountCredentials
 			? new GoogleGenAI({
 					vertexai: true,
 					project,
 					location,
 					googleAuthOptions: {
-						credentials: parsedVertexCredentials,
+						credentials: serviceAccountCredentials,
 					},
 				})
 			: this.options.vertexKeyFile
@@ -271,7 +274,7 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 					})
 				: isVertex
 					? new GoogleGenAI({ vertexai: true, project, location })
-					: new GoogleGenAI({ apiKey })
+					: new GoogleGenAI({ apiKey, vertexai: false })
 	}
 
 	async *createMessage(

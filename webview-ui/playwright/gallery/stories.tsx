@@ -1,4 +1,4 @@
-import React, { useState } from "react"
+import React, { useState, useEffect } from "react"
 
 type StoryProps = Record<string, unknown>
 type Story = (props: StoryProps) => React.ReactNode | Promise<React.ReactNode>
@@ -12,6 +12,78 @@ const mermaidGantt = `gantt
     Ship release :active, release, after scope, 3d`
 
 export const stories: Record<string, Story> = {
+	"requesty-invalid-settings": async ({ invalid = true }) => {
+		const [{ AppProviders }, { Requesty }, { providerIdentifiers }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/settings/providers/Requesty"),
+			import("@roo-code/types"),
+		])
+		const apiConfiguration: import("@roo-code/types").ProviderSettings = {
+			apiProvider: providerIdentifiers.requesty,
+			requestyBaseUrl: invalid === true ? "https://" : undefined,
+		}
+		return (
+			<AppProviders initialState={{ apiConfiguration }}>
+				<div className="w-[480px] max-w-full p-4 flex flex-col gap-3 bg-vscode-editor-background text-vscode-foreground">
+					<Requesty
+						apiConfiguration={apiConfiguration}
+						setApiConfigurationField={() => undefined}
+						refetchRouterModels={() => undefined}
+						organizationAllowList={{ allowAll: true, providers: {} }}
+						uriScheme="vscode"
+					/>
+				</div>
+			</AppProviders>
+		)
+	},
+
+	"worktree-include-draft": async () => {
+		const [{ AppProviders }, { WorktreesView }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/worktrees/WorktreesView"),
+		])
+		function Scene() {
+			useEffect(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "worktreeList",
+							worktrees: [],
+							isGitRepo: true,
+							isMultiRoot: false,
+							isSubfolder: false,
+							gitRootPath: "/workspace",
+						},
+					}),
+				)
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "worktreeIncludeStatus",
+							worktreeIncludeStatus: {
+								exists: false,
+								hasGitignore: true,
+								gitignoreContent: "node_modules\n.env",
+							},
+						},
+					}),
+				)
+			}, [])
+			return (
+				<div
+					data-testid="worktree-draft-story"
+					className="w-[380px] h-[520px] bg-vscode-editor-background text-vscode-foreground">
+					<WorktreesView />
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Scene />
+			</AppProviders>
+		)
+	},
+
 	"bedrock-routing": async ({ global = false, customArn = false }) => {
 		const [{ AppProviders }, { default: ApiOptions }, { providerIdentifiers }] = await Promise.all([
 			import("../AppProviders"),
@@ -278,9 +350,9 @@ export const stories: Record<string, Story> = {
 			await import("@/components/settings/__tests__/AutoApproveSettings.visual.fixture")
 		return <AutoApproveSettingsStory />
 	},
-	"chat-text-area": async () => {
+	"chat-text-area": async (props) => {
 		const { ChatTextAreaStory } = await import("@/components/chat/__tests__/ChatTextArea.visual.fixture")
-		return <ChatTextAreaStory />
+		return <ChatTextAreaStory zooPass={props?.zooPass === true} />
 	},
 	"history-empty": async () => {
 		const [{ AppProviders }, { default: HistoryView }] = await Promise.all([
@@ -328,6 +400,54 @@ export const stories: Record<string, Story> = {
 				}}>
 				<div className="h-[640px] w-[480px] max-w-full bg-vscode-editor-background">
 					<HistoryView onDone={() => undefined} />
+				</div>
+			</AppProviders>
+		)
+	},
+	"dynamic-tools-status": async () => {
+		const [{ AppProviders }, { DynamicToolsStatus }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/DynamicToolsStatus"),
+		])
+		const mcpToolStatus: import("@roo-code/types").McpToolStatus = {
+			attachedToolNames: [
+				"mcp--github--create_pull_request",
+				"mcp--github--list_issues",
+				"mcp--analytics_warehouse--query_monthly_active_users_by_region_and_plan",
+			],
+			totalScoped: 305,
+		}
+		return (
+			<AppProviders initialState={{ mcpToolStatus }}>
+				<div className="w-[360px] py-1 bg-vscode-editor-background">
+					<DynamicToolsStatus />
+				</div>
+			</AppProviders>
+		)
+	},
+	"error-row-details": async () => {
+		const [{ AppProviders }, { default: ErrorRow }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/ErrorRow"),
+		])
+		// A deterministic, long error body so the dialog has enough content to
+		// exercise its bounded height and the scrollable details area.
+		const errorDetails = [
+			"An unexpected error occurred while processing the request.",
+			"StatusCodeError: 500 - upstream request failed after 3 retries",
+			"    at ApiClient.send (webview://src/api.ts:42:19)",
+			"    at processRequest (webview://src/task.ts:108:7)",
+			"    at async runTask (webview://src/main.ts:17:3)",
+			"The provider returned an empty stream before any content was emitted.",
+		].join("\n")
+		return (
+			<AppProviders initialState={{ version: "1.0.0" }}>
+				<div className="p-4 bg-vscode-editor-background">
+					<ErrorRow
+						type="api_failure"
+						message="The model returned an error while processing the request."
+						errorDetails={errorDetails}
+					/>
 				</div>
 			</AppProviders>
 		)
@@ -609,6 +729,30 @@ export const stories: Record<string, Story> = {
 		const { ExperimentalSettingsStory } =
 			await import("@/components/settings/__tests__/ExperimentalSettings.visual.fixture")
 		return <ExperimentalSettingsStory />
+	},
+	"mcp-dynamic-load-settings": async () => {
+		const [{ AppProviders }, { McpDynamicLoadSettings }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/mcp/McpDynamicLoadSettings"),
+		])
+		function Settings() {
+			const [values, setValues] = useState({})
+			return (
+				<div
+					className="w-[480px] max-w-full p-4 bg-vscode-editor-background text-vscode-foreground"
+					data-testid="mcp-dynamic-load-settings-story">
+					<McpDynamicLoadSettings
+						values={values}
+						setValue={(key, value) => setValues((previous) => ({ ...previous, [key]: value }))}
+					/>
+				</div>
+			)
+		}
+		return (
+			<AppProviders>
+				<Settings />
+			</AppProviders>
+		)
 	},
 	"ui-settings-long-locale": async () => {
 		const { UISettingsStory } = await import("@/components/settings/__tests__/UISettings.visual.fixture")

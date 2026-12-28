@@ -40,6 +40,8 @@ vitest.mock("../fetchers/modelCache", () => ({
 			"glm-5.1": { ...opencodeGoModels["glm-5.1"] },
 			// Anthropic-format model used to exercise the /v1/messages path.
 			"qwen3.7-max": { ...opencodeGoModels["qwen3.7-max"] },
+			"qwen3.8-max": { ...opencodeGoModels["qwen3.8-max"] },
+			"qwen4-max": { ...opencodeGoModels["qwen4-max"] },
 			// Responses-format models (Zoo-Code-Org/Zoo-Code#1431 and issue #1979).
 			"gpt-5.6-luna": { ...opencodeGoModels["gpt-5.6-luna"] },
 			"gpt-6-luna": { ...opencodeGoModels["gpt-6-luna"] },
@@ -52,6 +54,8 @@ vitest.mock("../fetchers/modelCache", () => ({
 		return Promise.resolve({
 			"glm-5.1": { ...opencodeGoModels["glm-5.1"] },
 			"qwen3.7-max": { ...opencodeGoModels["qwen3.7-max"] },
+			"qwen3.8-max": { ...opencodeGoModels["qwen3.8-max"] },
+			"qwen4-max": { ...opencodeGoModels["qwen4-max"] },
 			"gpt-5.6-luna": { ...opencodeGoModels["gpt-5.6-luna"] },
 			"gpt-6-luna": { ...opencodeGoModels["gpt-6-luna"] },
 			"grok-4.6": { ...opencodeGoModels["grok-4.6"] },
@@ -694,39 +698,53 @@ describe("OpencodeGoHandler", () => {
 				model: "qwen3.7-max",
 				stream: false,
 				messages: [{ role: "user", content: "ping" }],
-				// qwen3.7-max maxTokens (65_536) clamped to 20% of its 1M
-				// context window (200_000) => 65_536. includeMaxTokens is off,
-				// so the model default is used.
-				max_tokens: 65_536,
+				max_tokens: 16_384,
 			})
 			expect(mockCreate).not.toHaveBeenCalled()
 		})
 
-		it("completePrompt honors includeMaxTokens/modelMaxTokens override for max_tokens", async () => {
-			mockAnthropicCreate.mockResolvedValue({
-				content: [{ type: "text", text: "ok" }],
-			})
+		it.each(
+			["qwen3.7-max", "qwen3.8-max", "qwen4-max"].flatMap((modelId) =>
+				[
+					{ includeMaxTokens: false, modelMaxTokens: undefined, expected: 16_384 },
+					{ includeMaxTokens: true, modelMaxTokens: undefined, expected: 16_384 },
+					{ includeMaxTokens: true, modelMaxTokens: 2048, expected: 2048 },
+					{ includeMaxTokens: true, modelMaxTokens: 16_384, expected: 16_384 },
+					{ includeMaxTokens: true, modelMaxTokens: 16_385, expected: 16_384 },
+					{ includeMaxTokens: true, modelMaxTokens: 262_144, expected: 16_384 },
+				].map((settings) => ({ modelId, ...settings })),
+			),
+		)(
+			"uses $expected tokens for $modelId single completions with slider value $modelMaxTokens",
+			async ({ modelId, expected, ...settings }) => {
+				mockAnthropicCreate.mockResolvedValue({ content: [{ type: "text", text: "ok" }] })
+				const handler = new OpencodeGoHandler({ ...anthropicOptions, ...settings, opencodeGoModelId: modelId })
 
+				expect(await handler.completePrompt("ping")).toBe("ok")
+				expect(mockAnthropicCreate.mock.calls[0][0]).toMatchObject({
+					model: modelId,
+					max_tokens: expected,
+					stream: false,
+				})
+			},
+		)
+
+		it.each([
+			{ includeMaxTokens: false, modelMaxTokens: undefined, expected: 200_000 },
+			{ includeMaxTokens: true, modelMaxTokens: 262_144, expected: 262_144 },
+		])("uses $expected tokens for Qwen4 Max streaming", async ({ expected, ...settings }) => {
 			const handler = new OpencodeGoHandler({
 				...anthropicOptions,
-				includeMaxTokens: true,
-				modelMaxTokens: 2048,
-			})
-			await handler.completePrompt("ping")
-			const callArgs = mockAnthropicCreate.mock.calls[0][0] as Record<string, unknown>
-			expect(callArgs.max_tokens).toBe(2048)
-		})
-
-		it("completePrompt falls back to the model max_tokens when includeMaxTokens is on but modelMaxTokens is unset", async () => {
-			mockAnthropicCreate.mockResolvedValue({
-				content: [{ type: "text", text: "ok" }],
+				opencodeGoModelId: "qwen4-max",
+				...settings,
 			})
 
-			const handler = new OpencodeGoHandler({ ...anthropicOptions, includeMaxTokens: true })
-			await handler.completePrompt("ping")
-			const callArgs = mockAnthropicCreate.mock.calls[0][0] as Record<string, unknown>
-			// qwen3.7-max maxTokens (65_536) clamped to 20% of 1M context => 65_536.
-			expect(callArgs.max_tokens).toBe(65_536)
+			await collectStream(handler.createMessage("sys", [{ role: "user", content: "Hi" }]))
+			expect(mockAnthropicCreate.mock.calls[0][0]).toMatchObject({
+				model: "qwen4-max",
+				max_tokens: expected,
+				stream: true,
+			})
 		})
 
 		it("completePrompt sends the per-instance session ID via the Anthropic client default headers", async () => {
