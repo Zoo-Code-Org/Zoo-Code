@@ -41,6 +41,7 @@ import {
 	throwIfAborted,
 	toSdkTimeoutMs,
 } from "./utils/abort-signal"
+import { acquireZooPassRequestSlot } from "./utils/zoo-pass-request-slot"
 
 // Zoo Gateway and Zoo Pass share sign-in, request shape and streaming; they differ in endpoint,
 // the settings field that holds the model, and the name shown in errors.
@@ -331,51 +332,73 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 			parallel_tool_calls: metadata?.parallelToolCalls ?? true,
 		}
 
+		const zooPass = this.service.providerId === providerIdentifiers.zooPass
+		const signal = zooPass ? metadata?.abortSignal : undefined
 		try {
-			const completion = await this.client.chat.completions.create(body, {
-				headers: requestHeaders,
-			})
+			const release = zooPass && requestToken ? await acquireZooPassRequestSlot(requestToken, signal) : undefined
+			let detachCancellation: (() => void) | undefined
+			try {
+				throwIfAborted(signal)
+				const completion = await this.client.chat.completions.create(body, {
+					headers: requestHeaders,
+					signal,
+				})
 
-			for await (const chunk of completion) {
-				// Once the gateway starts streaming the HTTP status is already 200, so it
-				// reports upstream failures (e.g. provider rate limits) as an in-band error
-				// chunk. Surface it so the user sees the real reason instead of an empty reply.
-				if ("error" in chunk && chunk.error) {
-					throw toGatewayStreamError(chunk.error)
-				}
-
-				const delta = chunk.choices[0]?.delta
-				if (delta?.content) {
-					yield {
-						type: "text",
-						text: delta.content,
+				const iterator = completion[Symbol.asyncIterator]()
+				if (signal && release) {
+					// A consumer can stop pulling after cancellation. Close the SDK iterator even then.
+					const close = () => {
+						void Promise.resolve(iterator.return?.()).then(release, release)
 					}
+					signal.addEventListener("abort", close, { once: true })
+					detachCancellation = () => signal.removeEventListener("abort", close)
+					if (signal.aborted) close()
 				}
 
-				// Emit raw tool call chunks - NativeToolCallParser handles state management
-				if (delta?.tool_calls) {
-					for (const toolCall of delta.tool_calls) {
+				for await (const chunk of { [Symbol.asyncIterator]: () => iterator }) {
+					// Once the gateway starts streaming the HTTP status is already 200, so it
+					// reports upstream failures (e.g. provider rate limits) as an in-band error
+					// chunk. Surface it so the user sees the real reason instead of an empty reply.
+					if ("error" in chunk && chunk.error) {
+						throw toGatewayStreamError(chunk.error)
+					}
+
+					const delta = chunk.choices[0]?.delta
+					if (delta?.content) {
 						yield {
-							type: "tool_call_partial",
-							index: toolCall.index,
-							id: toolCall.id,
-							name: toolCall.function?.name,
-							arguments: toolCall.function?.arguments,
+							type: "text",
+							text: delta.content,
+						}
+					}
+
+					// Emit raw tool call chunks - NativeToolCallParser handles state management
+					if (delta?.tool_calls) {
+						for (const toolCall of delta.tool_calls) {
+							yield {
+								type: "tool_call_partial",
+								index: toolCall.index,
+								id: toolCall.id,
+								name: toolCall.function?.name,
+								arguments: toolCall.function?.arguments,
+							}
+						}
+					}
+
+					if (chunk.usage) {
+						const usage = chunk.usage as ZooGatewayUsage
+						yield {
+							type: "usage",
+							inputTokens: usage.prompt_tokens || 0,
+							outputTokens: usage.completion_tokens || 0,
+							cacheWriteTokens: usage.cache_creation_input_tokens || undefined,
+							cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || undefined,
+							totalCost: usage.cost ?? 0,
 						}
 					}
 				}
-
-				if (chunk.usage) {
-					const usage = chunk.usage as ZooGatewayUsage
-					yield {
-						type: "usage",
-						inputTokens: usage.prompt_tokens || 0,
-						outputTokens: usage.completion_tokens || 0,
-						cacheWriteTokens: usage.cache_creation_input_tokens || undefined,
-						cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || undefined,
-						totalCost: usage.cost ?? 0,
-					}
-				}
+			} finally {
+				detachCancellation?.()
+				release?.()
 			}
 		} catch (error) {
 			try {
@@ -438,7 +461,18 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 
 			let response: OpenAI.Chat.ChatCompletion
 			try {
-				const pendingCompletion = this.client.chat.completions.create(requestOptions, createOptions)
+				const release =
+					this.service.providerId === providerIdentifiers.zooPass && requestToken
+						? await acquireZooPassRequestSlot(requestToken, requestAbortSignal)
+						: undefined
+				const pendingCompletion = (async () => {
+					try {
+						throwIfAborted(requestAbortSignal)
+						return await this.client.chat.completions.create(requestOptions, createOptions)
+					} finally {
+						release?.()
+					}
+				})()
 				// Race the completion against the signal: the SDK does not observe the signal while it
 				// sleeps between retries, so awaiting the SDK call alone can outlive the cancel.
 				response = requestAbortSignal

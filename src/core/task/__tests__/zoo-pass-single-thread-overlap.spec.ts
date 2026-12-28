@@ -23,6 +23,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { buildApiHandler, type ApiHandlerCreateMessageMetadata, type ModelCacheScope } from "../../../api"
 import type { ApiStreamChunk } from "../../../api/transform/stream"
+import * as requestSlot from "../../../api/providers/utils/zoo-pass-request-slot"
 import { ZooPassHandler } from "../../../api/providers/zoo-pass"
 import { Task } from "../Task"
 import { ClineProvider } from "../../webview/ClineProvider"
@@ -656,12 +657,9 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 		})
 	})
 	describe("Zoo Pass HTTP overlap", () => {
-		it.each([
-			{ overlap: "short", behavior: "recovers within the SDK" },
-			{ overlap: "sustained", behavior: "waits for Retry and resumes the task" },
-		])(
-			"$behavior after a $overlap title overlap",
-			async ({ overlap }) => {
+		it.each([false, true])(
+			"waits for the title request with auto-condense set to %s",
+			async (autoCondenseContext) => {
 				mockApiConfig = {
 					apiProvider: providerIdentifiers.zooPass,
 					zooSessionToken: "zoo_ext_test_token",
@@ -671,19 +669,20 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 				) {
 					return this.getModel()
 				})
+				const acquire = vi.spyOn(requestSlot, "acquireZooPassRequestSlot")
 				let releaseTitle!: () => void
 				const titleHold = new Promise<void>((resolve) => {
 					releaseTitle = resolve
 				})
+				const requests: string[] = []
 				let titleActive = false
-				let busyRequests = 0
-				let successfulRequests = 0
 				vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
 					if (!String(url).endsWith("/api/zoo-pass/v1/chat/completions")) {
 						throw new Error(`Unexpected URL: ${String(url)}`)
 					}
 					const body: { stream?: boolean } = JSON.parse(String(init?.body))
 					if (body.stream === false) {
+						requests.push("title")
 						titleActive = true
 						await titleHold
 						titleActive = false
@@ -692,19 +691,25 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 						})
 					}
 					if (titleActive) {
-						busyRequests++
-						if (overlap === "short") {
-							releaseTitle()
-						}
+						requests.push("overlap")
 						return Response.json(
 							{ error: { message: "concurrency limit exceeded" } },
 							{ status: 429, headers: { "retry-after-ms": "1" } },
 						)
 					}
-					successfulRequests++
+					requests.push("stream")
 					return sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n')
 				})
-				const task = await createTask({ autoApprovalEnabled: false, autoCondenseContext: false })
+
+				const task = await createTask({
+					autoApprovalEnabled: false,
+					autoCondenseContext,
+					autoCondenseContextPercent: 25,
+				})
+				task.apiConversationHistory = historyWithTurns(6)
+				vi.spyOn(task, "getTokenUsage").mockReturnValue(usageOf(task.api.getModel().info.contextWindow))
+				const ask = vi.spyOn(task, "ask")
+				const say = vi.spyOn(task, "say")
 				const history = vi.spyOn(mockProvider["taskHistoryStore"], "get").mockReturnValue(undefined)
 				mockProvider["taskCreationCallback"](task)
 				history.mockReturnValue({
@@ -716,38 +721,24 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 					tokensOut: 0,
 					totalCost: 0,
 				})
-				const aborted = vi.fn()
-				task.on(RooCodeEventName.TaskAborted, aborted)
 				fireTitleTrigger(task)
 
 				try {
 					await waitForGateway(() => titleActive)
-					if (overlap === "short") {
-						expect(await collectAttempt(task)).toContainEqual({ type: "text", text: "answer" })
-						expect(busyRequests).toBe(1)
-						expect(successfulRequests).toBe(1)
-						expect(aborted).not.toHaveBeenCalled()
-					} else {
-						const ask = vi.spyOn(task, "ask")
-						const run = task.recursivelyMakeClineRequests([{ type: "text", text: TITLE_PROMPT }])
-						void run.catch(() => {})
-						await waitForGateway(() => ask.mock.calls.some(([kind]) => kind === "api_req_failed"))
-						expect(busyRequests).toBe(3)
-						expect(successfulRequests).toBe(0)
-						expect(aborted).not.toHaveBeenCalled()
-						releaseTitle()
-						await waitForGateway(() => !titleActive)
-						task.handleWebviewAskResponse("yesButtonClicked")
-						await waitForGateway(() => successfulRequests > 0)
-						expect(aborted).not.toHaveBeenCalled()
-						await task.abortTask()
-						await run.catch(() => {})
-					}
+					const run = collectAttempt(task)
+					void run.catch(() => {})
+					await waitForGateway(() => acquire.mock.calls.length >= 2)
+					expect(requests).toEqual(["title"])
+
+					releaseTitle()
+					expect(await run).toContainEqual({ type: "text", text: "answer" })
+					expect(requests).toEqual(autoCondenseContext ? ["title", "stream", "stream"] : ["title", "stream"])
+					expect(ask).not.toHaveBeenCalledWith("api_req_failed", expect.anything())
+					expect(say).not.toHaveBeenCalledWith("condense_context_error", expect.anything())
 				} finally {
 					releaseTitle()
 				}
 			},
-			10000,
 		)
 	})
 })
