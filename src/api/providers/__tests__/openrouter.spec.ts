@@ -1400,8 +1400,9 @@ describe("OpenRouterHandler", () => {
 				}
 			}
 		})
-		// The between-chunks test above aborts after a chunk exists. These three cover the
-		// two paths before the first chunk: the lookup race and the pre-abort guard.
+		// The between-chunks test above aborts after a chunk exists. These tests cover the
+		// paths before the first chunk (pre-abort guard, lookup race, pending create, and
+		// deferred lookup accept) plus SDK-originated aborts without a caller signal.
 
 		it("fails fast without calling the API when the caller signal is already aborted", async () => {
 			// The guard runs before model discovery, so neither the lookup nor the SDK request
@@ -1527,9 +1528,10 @@ describe("OpenRouterHandler", () => {
 				value: { completions: { create: mockCreate } },
 			})
 
+			let generator: ReturnType<OpenRouterHandler["createMessage"]> | undefined
 			try {
 				const handler = new OpenRouterHandler(mockOptions)
-				const generator = handler.createMessage("test system prompt", [], {
+				generator = handler.createMessage("test system prompt", [], {
 					taskId: "lookup-accept-task",
 					abortSignal: controller.signal,
 				})
@@ -1547,6 +1549,145 @@ describe("OpenRouterHandler", () => {
 				expect(forwarded).not.toBe(controller.signal)
 				expect(forwarded.aborted).toBe(false)
 			} finally {
+				await generator?.return(undefined)
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("rejects with AbortError while chat.completions.create is still pending", async () => {
+			let resolveCreate: (value: unknown) => void = () => {}
+			const createDeferred = new Promise<unknown>((resolve) => {
+				resolveCreate = resolve
+			})
+			let markCreateStarted: () => void = () => {}
+			const createStarted = new Promise<void>((resolve) => {
+				markCreateStarted = resolve
+			})
+
+			const controller = new AbortController()
+			const mockCreate = vitest.fn().mockImplementation(() => {
+				markCreateStarted()
+				return createDeferred
+			})
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			let generator: ReturnType<OpenRouterHandler["createMessage"]> | undefined
+			try {
+				const handler = new OpenRouterHandler(mockOptions)
+				generator = handler.createMessage("test system prompt", [], {
+					taskId: "create-abort-task",
+					abortSignal: controller.signal,
+				})
+				const firstNext = generator.next()
+
+				await createStarted
+				controller.abort()
+
+				let rejection: unknown
+				try {
+					await firstNext
+				} catch (error) {
+					rejection = error
+				}
+				expect(rejection).toBeInstanceOf(Error)
+				expect((rejection as Error).name).toBe("AbortError")
+				expect((rejection as Error).message).toBe(`The ${providerIdentifiers.openrouter} request was aborted`)
+				expect(rejection).not.toBeInstanceOf(ApiProviderError)
+				expect(mockCaptureException).not.toHaveBeenCalled()
+				expect(mockCreate).toHaveBeenCalledTimes(1)
+
+				resolveCreate(asyncStreamFrom([]))
+				const settled = await generator.next()
+				expect(settled.done).toBe(true)
+			} finally {
+				resolveCreate(asyncStreamFrom([]))
+				await generator?.return(undefined)
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("normalizes SDK APIUserAbortError thrown during create without a caller abort signal", async () => {
+			const sdkAbortError = Object.assign(new Error("Request was aborted."), { name: "APIUserAbortError" })
+			const mockCreate = vitest.fn().mockRejectedValue(sdkAbortError)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			let generator: ReturnType<OpenRouterHandler["createMessage"]> | undefined
+			try {
+				const handler = new OpenRouterHandler(mockOptions)
+				generator = handler.createMessage("test system prompt", [], {
+					taskId: "sdk-create-abort-task",
+				})
+
+				let rejection: unknown
+				try {
+					await generator.next()
+				} catch (error) {
+					rejection = error
+				}
+				expect(rejection).toBeInstanceOf(Error)
+				expect((rejection as Error).name).toBe("AbortError")
+				expect((rejection as Error).message).toBe(`The ${providerIdentifiers.openrouter} request was aborted`)
+				expect(rejection).not.toBeInstanceOf(ApiProviderError)
+				expect(mockCaptureException).not.toHaveBeenCalled()
+			} finally {
+				await generator?.return(undefined)
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("normalizes SDK APIUserAbortError thrown mid-stream without a caller abort signal", async () => {
+			const sdkAbortError = Object.assign(new Error("Request was aborted."), { name: "APIUserAbortError" })
+			const mockStream = (async function* () {
+				yield { id: "sdk-stream-abort-1", choices: [{ delta: { content: "first" }, index: 0 }] }
+				throw sdkAbortError
+			})()
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			let generator: ReturnType<OpenRouterHandler["createMessage"]> | undefined
+			try {
+				const handler = new OpenRouterHandler(mockOptions)
+				generator = handler.createMessage("test system prompt", [], {
+					taskId: "sdk-stream-abort-task",
+				})
+
+				const first = await generator.next()
+				expect(first.value).toEqual({ type: "text", text: "first" })
+
+				let rejection: unknown
+				try {
+					await generator.next()
+				} catch (error) {
+					rejection = error
+				}
+				expect(rejection).toBeInstanceOf(Error)
+				expect((rejection as Error).name).toBe("AbortError")
+				expect((rejection as Error).message).toBe(`The ${providerIdentifiers.openrouter} request was aborted`)
+				expect(rejection).not.toBeInstanceOf(ApiProviderError)
+				expect(mockCaptureException).not.toHaveBeenCalled()
+			} finally {
+				await generator?.return(undefined)
 				if (originalChat) {
 					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
 				}
