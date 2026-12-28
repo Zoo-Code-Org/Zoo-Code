@@ -23,7 +23,8 @@ vi.mock("openai", () => ({
 			},
 		}
 	}),
-	// Named export consumed by the provider for abort-error normalization
+	// Named exports consumed by the provider for abort- and timeout-error normalization
+	APIConnectionTimeoutError: class extends Error {},
 	APIUserAbortError: class extends Error {},
 }))
 

@@ -16,7 +16,8 @@ const mockCreate = vi.fn()
 
 // Mock OpenAI module
 vi.mock("openai", () => ({
-	// Named export consumed by the provider for abort-error normalization
+	// Named exports consumed by the provider for abort- and timeout-error normalization
+	APIConnectionTimeoutError: class extends Error {},
 	APIUserAbortError: class extends Error {
 		// Faithful to the SDK class: the real error carries the abort message, and the
 		// timeout classification in handleOpenAIRequestError keys off it.
@@ -411,6 +412,96 @@ describe("BaseOpenAiCompatibleProvider", () => {
 			expect(sdkSignal?.aborted).toBe(true)
 		})
 
+		it("should reject a pending createMessage create() with AbortError when the caller aborts", async () => {
+			const controller = new AbortController()
+			let markRequestSent: (() => void) | undefined
+			const requestSent = new Promise<void>((resolve) => {
+				markRequestSent = resolve
+			})
+			let releaseCreate = () => {}
+			const pendingCreate = new Promise<never>((resolve) => {
+				// Released in finally so a failing assertion never leaves a dangling promise.
+				releaseCreate = () => resolve(undefined as never)
+			})
+			mockCreate.mockImplementationOnce(() => {
+				markRequestSent?.()
+				// Ignore the signal on purpose (simulates the SDK sleeping during a retry backoff).
+				return pendingCreate
+			})
+
+			const generator = handler.createMessage("system prompt", [], {
+				taskId: "test-task",
+				abortSignal: controller.signal,
+			})
+			const iteration = generator.next()
+			let settled = false
+			let outcome: unknown
+			void iteration.then(
+				() => {
+					settled = true
+					outcome = "resolved"
+				},
+				(error: unknown) => {
+					settled = true
+					outcome = error
+				},
+			)
+			try {
+				await requestSent
+				controller.abort()
+				await vi.waitFor(() => expect(settled).toBe(true), { timeout: 250, interval: 10 })
+				expect(outcome).toBeInstanceOf(Error)
+				expect((outcome as Error).name).toBe("AbortError")
+				expect((outcome as Error).message).toBe("The TestProvider request was aborted")
+			} finally {
+				releaseCreate()
+				await iteration.catch(() => {})
+			}
+		})
+
+		it.each(["success", "create error", "iteration error", "early return"] as const)(
+			"should detach the exact caller abort listener from createMessage after %s",
+			async (exit) => {
+				const controller = new AbortController()
+				const add = vi.spyOn(controller.signal, "addEventListener")
+				const remove = vi.spyOn(controller.signal, "removeEventListener")
+
+				if (exit === "create error") {
+					mockCreate.mockRejectedValueOnce(new Error("boom"))
+				} else if (exit === "iteration error") {
+					mockCreate.mockImplementationOnce(async function* () {
+						yield { choices: [{ delta: { content: "partial" } }] }
+						throw new Error("stream broke")
+					})
+				} else {
+					mockCreate.mockImplementationOnce(() =>
+						asyncStreamFrom([
+							{ choices: [{ delta: { content: "first" } }] },
+							{ choices: [{ delta: { content: "second" } }] },
+						]),
+					)
+				}
+
+				const generator = handler.createMessage("system prompt", [], {
+					taskId: "test-task",
+					abortSignal: controller.signal,
+				})
+
+				if (exit === "early return") {
+					await generator.next()
+					await generator.return(undefined)
+				} else if (exit === "success") {
+					await collectStream(generator)
+				} else {
+					await expect(collectStream(generator)).rejects.toThrow()
+				}
+
+				expect(add).toHaveBeenCalledOnce()
+				expect(remove).toHaveBeenCalledOnce()
+				expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0]?.[1])
+			},
+		)
+
 		it("should reject before issuing any request when the abort signal is already aborted", async () => {
 			const controller = new AbortController()
 			controller.abort()
@@ -785,6 +876,29 @@ describe("BaseOpenAiCompatibleProvider", () => {
 				expect(signal).not.toBe(callerSignal)
 			}
 		})
+
+		it.each(["success", "error"] as const)(
+			"should detach the exact caller abort listener from completePrompt after %s",
+			async (exit) => {
+				const controller = new AbortController()
+				const add = vi.spyOn(controller.signal, "addEventListener")
+				const remove = vi.spyOn(controller.signal, "removeEventListener")
+
+				if (exit === "error") {
+					mockCreate.mockRejectedValueOnce(new Error("boom"))
+					await expect(
+						handler.completePrompt("test prompt", { abortSignal: controller.signal }),
+					).rejects.toThrow()
+				} else {
+					mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })
+					await handler.completePrompt("test prompt", { abortSignal: controller.signal })
+				}
+
+				expect(add).toHaveBeenCalledOnce()
+				expect(remove).toHaveBeenCalledOnce()
+				expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0]?.[1])
+			},
+		)
 
 		it("should cap an oversized completePrompt timeoutMs before handing it to the SDK", async () => {
 			mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "response" } }] })

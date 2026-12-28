@@ -51,7 +51,7 @@ import {
 	toSdkTimeoutMs,
 	mergeAbortSignalAndTimeout,
 	throwIfAborted,
-	rejectOnAbort,
+	settleOnAbort,
 	isTimeoutAbort,
 } from "./utils/abort-signal"
 import { RequestConfigBuilder } from "./config-builder/request-config-builder"
@@ -294,15 +294,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			try {
 				try {
 					const requestConfig = this.buildChatRequestConfig(isAzureAiInference, metadata, bridge.signal)
-					// The SDK can sleep through a 429 backoff without observing the signal: settle the
-					// creation against the forwarded signal so a stop raises the contract error instead
-					// of waiting out the backoff. The signal stays on the forwarded request so the
-					// transport cancels.
-					// Promise.resolve so the race below settles a stream or retry-pending create.
-					const create = Promise.resolve(this.client.chat.completions.create(requestOptions, requestConfig))
-					stream = bridge.signal
-						? await rejectOnAbort(create, bridge.signal, this.providerName)
-						: await create
+					stream = await this.createWithAbort(
+						this.client.chat.completions.create(requestOptions, requestConfig),
+						bridge.signal,
+					)
 				} catch (error) {
 					throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 				}
@@ -430,15 +425,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 						metadata,
 						bridge.signal,
 					)
-					// The SDK can sleep through a 429 backoff without observing the signal: settle the
-					// creation against the forwarded signal so a stop raises the contract error instead
-					// of waiting out the backoff. The signal stays on the forwarded request so the
-					// transport cancels.
-					// Promise.resolve so the race below settles a stream or retry-pending create.
-					const create = Promise.resolve(this.client.chat.completions.create(requestOptions, requestConfig))
-					response = bridge.signal
-						? await rejectOnAbort(create, bridge.signal, this.providerName)
-						: await create
+					response = await this.createWithAbort(
+						this.client.chat.completions.create(requestOptions, requestConfig),
+						bridge.signal,
+					)
 				} catch (error) {
 					throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 				}
@@ -658,13 +648,8 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 				// The SDK clears its own fetch timer once the headers arrive and then reads the body, so the
 				// deadline only stays armed if it is forwarded as this request's signal.
 				const requestSignal = mergeAbortSignalAndTimeout(options?.abortSignal, options?.timeoutMs)
-				let response
-				// The transport can reject with a terminal HTTP status while the race is still pending:
-				// capture it so a stop landing mid-read cannot replace the status with the abort contract.
-				let terminalError: unknown
-				try {
-					// Promise.resolve so the race and probe below attach to a thenable.
-					const create = Promise.resolve(
+				const response = await this.createPromptWithAbort(
+					() =>
 						this.client.responses.create(
 							{ ...body, stream: false },
 							{
@@ -674,27 +659,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 									: {}),
 							},
 						),
-					)
-					void create.catch((error: unknown) => {
-						if (hasNumericHttpStatus(error)) terminalError = error
-					})
-					// The SDK sleeps between retries without observing the merged signal: race the call so
-					// a deadline still settles the prompt while a 429 backoff is pending (chat-path parity).
-					response = requestSignal
-						? await rejectOnAbort(create, requestSignal, this.providerName)
-						: await create
-				} catch (error) {
-					// Only an abort or a deadline is normalized here. A native abort raised while the
-					// Responses body is read reaches the caller as the provider's contract error, as the
-					// Chat Completions branch below does; any other failure is wrapped once, by the outer catch.
-					if (isRequestAborted(error, options?.abortSignal) || isTimeoutAbort(requestSignal)) {
-						// A terminal HTTP status the transport already rejected with keeps its identity:
-						// backoff and the UI read the top-level status, not a cancellation.
-						if (terminalError !== undefined) throw terminalError
-						throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
-					}
-					throw error
-				}
+					options?.abortSignal,
+					requestSignal,
+					false,
+				)
 				// A cancellation that lands while the response is in flight must not be reported as
 				// completed work: the chat branch discards its answer the same way, so the parsed text
 				// and usage are dropped and the abort contract is raised instead.
@@ -736,36 +704,18 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			const requestSignal = mergeAbortSignalAndTimeout(options?.abortSignal, options?.timeoutMs)
 			const bridge = bridgeExternalAbortSignal(requestSignal)
 			const requestConfig = this.buildCompletePromptRequestConfig(isAzureAiInference, options, bridge.signal)
-			// The transport can reject with a terminal HTTP status while the race is still pending:
-			// capture it so a stop landing mid-read cannot replace the status with the abort contract.
-			let terminalError: unknown
 			let response
 			try {
-				// Promise.resolve so the race and probe below attach to a thenable.
-				const create = Promise.resolve(this.client.chat.completions.create(requestOptions, requestConfig))
-				void create.catch((error: unknown) => {
-					if (hasNumericHttpStatus(error)) terminalError = error
-				})
-				// The SDK sleeps between retries and does not observe the merged signal: race the call so
-				// a deadline still settles the prompt while a 429 backoff is pending.
-				response = requestSignal ? await rejectOnAbort(create, requestSignal, this.providerName) : await create
-			} catch (error) {
-				if (
-					terminalError !== undefined &&
-					(isRequestAborted(error, options?.abortSignal) || isTimeoutAbort(requestSignal))
-				) {
-					// A terminal HTTP status the transport already rejected with keeps its identity
-					// when the caller stopped in the same tick: backoff reads the top-level status,
-					// and the race's abort error would otherwise mask it.
-					throw terminalError
-				}
-				throw handleOpenAIRequestError(error, this.providerName, options?.abortSignal, requestSignal)
+				response = await this.createPromptWithAbort(
+					() => this.client.chat.completions.create(requestOptions, requestConfig),
+					options?.abortSignal,
+					requestSignal,
+					true,
+				)
 			} finally {
 				bridge.dispose()
 			}
 
-			// A cancellation that lands while the response is in flight must not be reported as a
-			// completed prompt: the answer is discarded and the abort contract is raised instead.
 			// A cancellation that lands while the response is in flight must not be reported as a
 			// completed prompt: the answer is discarded and the abort contract is raised instead.
 			if (options?.abortSignal?.aborted) {
@@ -903,15 +853,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			try {
 				try {
 					const requestConfig = this.buildChatRequestConfig(methodIsAzureAiInference, metadata, bridge.signal)
-					// The SDK can sleep through a 429 backoff without observing the signal: settle the
-					// creation against the forwarded signal so a stop raises the contract error instead
-					// of waiting out the backoff. The signal stays on the forwarded request so the
-					// transport cancels.
-					// Promise.resolve so the race below settles a stream or retry-pending create.
-					const create = Promise.resolve(this.client.chat.completions.create(requestOptions, requestConfig))
-					stream = bridge.signal
-						? await rejectOnAbort(create, bridge.signal, this.providerName)
-						: await create
+					stream = await this.createWithAbort(
+						this.client.chat.completions.create(requestOptions, requestConfig),
+						bridge.signal,
+					)
 				} catch (error) {
 					throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 				}
@@ -962,15 +907,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			try {
 				try {
 					const requestConfig = this.buildChatRequestConfig(methodIsAzureAiInference, metadata, bridge.signal)
-					// The SDK can sleep through a 429 backoff without observing the signal: settle the
-					// creation against the forwarded signal so a stop raises the contract error instead
-					// of waiting out the backoff. The signal stays on the forwarded request so the
-					// transport cancels.
-					// Promise.resolve so the race below settles a stream or retry-pending create.
-					const create = Promise.resolve(this.client.chat.completions.create(requestOptions, requestConfig))
-					response = bridge.signal
-						? await rejectOnAbort(create, bridge.signal, this.providerName)
-						: await create
+					response = await this.createWithAbort(
+						this.client.chat.completions.create(requestOptions, requestConfig),
+						bridge.signal,
+					)
 				} catch (error) {
 					throw handleOpenAIRequestError(error, this.providerName, metadata?.abortSignal)
 				}
@@ -1010,6 +950,46 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			} finally {
 				bridge.dispose()
 			}
+		}
+	}
+
+	/**
+	 * Await a request creation call while racing it against `signal`.
+	 * The SDK can sleep through a 429 backoff without observing the signal, so racing
+	 * lets a stop raise the abort contract instead of waiting out the backoff.
+	 * Normalizes thenables via `Promise.resolve` before calling `settleOnAbort`.
+	 */
+	private createWithAbort<T>(pending: PromiseLike<T>, signal?: AbortSignal): Promise<T> {
+		return settleOnAbort(Promise.resolve(pending), signal, this.providerName)
+	}
+
+	/**
+	 * Await a completion request while racing it against `requestSignal`.
+	 * Preserves a terminal HTTP status when the transport rejects with one in the
+	 * same tick as a caller abort or deadline expiration.
+	 */
+	private async createPromptWithAbort<T>(
+		createRequest: () => PromiseLike<T>,
+		abortSignal: AbortSignal | undefined,
+		requestSignal: AbortSignal | undefined,
+		normalizeAllErrors: boolean,
+	): Promise<T> {
+		let terminalError: unknown
+		try {
+			const create = Promise.resolve(createRequest())
+			void create.catch((error: unknown) => {
+				if (hasNumericHttpStatus(error)) terminalError = error
+			})
+			return await settleOnAbort(create, requestSignal, this.providerName)
+		} catch (error) {
+			const isAbortOrTimeout = isRequestAborted(error, abortSignal) || isTimeoutAbort(requestSignal)
+			if (terminalError !== undefined && isAbortOrTimeout) {
+				throw terminalError
+			}
+			if (normalizeAllErrors || isAbortOrTimeout) {
+				throw handleOpenAIRequestError(error, this.providerName, abortSignal, requestSignal)
+			}
+			throw error
 		}
 	}
 

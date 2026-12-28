@@ -7,6 +7,7 @@ vi.mock("openai", () => {
 		// The provider normalizes an aborted request out of an APIUserAbortError, so the mock has to
 		// export the class: without it the module under test destructures undefined and every abort
 		// row here would throw before it reaches the handler.
+		APIConnectionTimeoutError: class extends Error {},
 		APIUserAbortError: class extends Error {},
 		default: vi.fn().mockImplementation(function () {
 			return {

@@ -72,7 +72,7 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 
 		if (isThinkingModel) {
 			// Create the stream with our custom thinking parameter
-			return this.createStreamWithThinking(systemPrompt, messages, metadata, requestOptions)
+			return this.createStreamWithThinking(systemPrompt, messages, metadata)
 		}
 
 		// For non-thinking models, use the default behavior
@@ -81,16 +81,11 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 
 	/**
 	 * Creates a stream with explicit thinking control for GLM thinking-capable models.
-	 *
-	 * `requestOptions` carries the shared per-request abort signal (and any request
-	 * options the base class forwards), so the caller's cancellation reaches this
-	 * route's SDK call.
 	 */
 	private createStreamWithThinking(
 		systemPrompt: string,
 		messages: Anthropic.Messages.MessageParam[],
 		metadata?: ApiHandlerCreateMessageMetadata,
-		requestOptions?: OpenAI.RequestOptions,
 	) {
 		const { id: model, info } = this.getModel()
 		const { reasoningEffort, useReasoning } = this.getReasoningSettings(info)
@@ -128,12 +123,9 @@ export class ZAiHandler extends BaseOpenAiCompatibleProvider<string> {
 		}
 
 		try {
-			// Forward request options only when present so a no-signal call keeps a single
-			// argument; the shared abort signal rides along as the second argument otherwise.
-			const streamingParams = params as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming
-			return requestOptions
-				? this.client.chat.completions.create(streamingParams, requestOptions)
-				: this.client.chat.completions.create(streamingParams)
+			return this.client.chat.completions.create(
+				params as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming,
+			)
 		} catch (error) {
 			throw handleOpenAIError(error, this.providerName)
 		}

@@ -15,6 +15,7 @@ vitest.mock("openai", () => {
 	const mockConstructor = vitest.fn()
 	return {
 		__esModule: true,
+		APIConnectionTimeoutError: class extends Error {},
 		APIUserAbortError: class extends Error {},
 		default: mockConstructor.mockImplementation(function () {
 			return { chat: { completions: { create: mockCreate } } }
@@ -348,5 +349,185 @@ describe("OpenAiHandler cancellation", () => {
 				expectAbortContract(failure)
 			})
 		})
+	})
+
+	describe("pending create: caller abort settles without waiting for the SDK", () => {
+		const raceCreate = async (start: (signal: AbortSignal) => Promise<unknown>, controller: AbortController) => {
+			let markStarted = () => {}
+			const started = new Promise<void>((resolve) => {
+				markStarted = resolve
+			})
+			let releaseCreate = () => {}
+			const pendingCreate = new Promise<never>((resolve) => {
+				releaseCreate = () => resolve(undefined as never)
+			})
+			mockCreate.mockImplementationOnce(() => {
+				markStarted()
+				// Ignore the signal on purpose (simulates the SDK sleeping during a retry backoff).
+				return pendingCreate
+			})
+
+			const pending = start(controller.signal)
+			let settled = false
+			let outcome: unknown
+			void pending.then(
+				() => {
+					settled = true
+					outcome = "resolved"
+				},
+				(error: unknown) => {
+					settled = true
+					outcome = error
+				},
+			)
+			try {
+				await started
+				controller.abort()
+				await vi.waitFor(() => expect(settled).toBe(true), { timeout: 250, interval: 10 })
+				expectAbortContract(outcome)
+			} finally {
+				releaseCreate()
+				await pending.catch(() => {})
+			}
+		}
+
+		it.each([
+			{ label: "standard streaming", makeHandler: standardHandler },
+			{ label: "standard non-streaming", makeHandler: standardNonStreamingHandler },
+			{ label: "O-series streaming", makeHandler: () => oSeriesHandler(true) },
+			{ label: "O-series non-streaming", makeHandler: () => oSeriesHandler(false) },
+		])("settles createMessage next() with AbortError on $label", async ({ makeHandler }) => {
+			const controller = new AbortController()
+			await raceCreate(
+				(signal) =>
+					makeHandler()
+						.createMessage("system prompt", [], makeCreateMessageMetadata({ abortSignal: signal }))
+						.next(),
+				controller,
+			)
+		})
+
+		it("settles completePrompt (Chat Completions) with AbortError while create is pending", async () => {
+			const controller = new AbortController()
+			await raceCreate(
+				(signal) => standardNonStreamingHandler().completePrompt("prompt", { abortSignal: signal }),
+				controller,
+			)
+		})
+	})
+
+	describe("bridge listener cleanup", () => {
+		const createMessageRoutes = [
+			{ label: "standard streaming", streaming: true, makeHandler: standardHandler },
+			{ label: "standard non-streaming", streaming: false, makeHandler: standardNonStreamingHandler },
+			{ label: "O-series streaming", streaming: true, makeHandler: () => oSeriesHandler(true) },
+			{ label: "O-series non-streaming", streaming: false, makeHandler: () => oSeriesHandler(false) },
+		]
+
+		const exits = ["success", "create error", "early return"] as const
+
+		describe.each(createMessageRoutes)("$label", ({ streaming, makeHandler }) => {
+			it.each(exits)("detaches the exact caller abort listener after %s", async (exit) => {
+				const controller = new AbortController()
+				const add = vi.spyOn(controller.signal, "addEventListener")
+				const remove = vi.spyOn(controller.signal, "removeEventListener")
+
+				if (exit === "create error") {
+					mockCreate.mockRejectedValueOnce(new Error("boom"))
+				} else if (streaming) {
+					mockCreate.mockImplementationOnce(() =>
+						asyncStreamFrom([
+							{ choices: [{ delta: { content: "first" }, index: 0 }] },
+							{ choices: [{ delta: { content: "second" }, index: 0 }] },
+						]),
+					)
+				} else {
+					mockCreate.mockResolvedValueOnce(
+						nonStreamingResponse({ content: "answer", tool_calls: [toolCall(0, "call_1")] }),
+					)
+				}
+
+				const generator = makeHandler().createMessage(
+					"system prompt",
+					[],
+					makeCreateMessageMetadata({ abortSignal: controller.signal }),
+				)
+
+				if (exit === "early return") {
+					await generator.next()
+					await generator.return(undefined)
+				} else if (exit === "success") {
+					while (!(await generator.next()).done) {
+						// consume
+					}
+				} else {
+					await expect(async () => {
+						while (!(await generator.next()).done) {
+							// consume
+						}
+					}).rejects.toThrow()
+				}
+
+				// createMessage bridges the caller signal once; the race attaches to bridge.signal.
+				expect(add).toHaveBeenCalledOnce()
+				expect(remove).toHaveBeenCalledOnce()
+				expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0]?.[1])
+			})
+
+			if (streaming) {
+				it("detaches the exact caller abort listener after an iteration error", async () => {
+					const controller = new AbortController()
+					const add = vi.spyOn(controller.signal, "addEventListener")
+					const remove = vi.spyOn(controller.signal, "removeEventListener")
+
+					mockCreate.mockImplementationOnce(async function* () {
+						yield { choices: [{ delta: { content: "partial" }, index: 0 }] }
+						throw new Error("stream broke")
+					})
+
+					const generator = makeHandler().createMessage(
+						"system prompt",
+						[],
+						makeCreateMessageMetadata({ abortSignal: controller.signal }),
+					)
+					await expect(async () => {
+						while (!(await generator.next()).done) {
+							// consume
+						}
+					}).rejects.toThrow()
+
+					expect(add).toHaveBeenCalledOnce()
+					expect(remove).toHaveBeenCalledOnce()
+					expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0]?.[1])
+				})
+			}
+		})
+
+		it.each(["success", "create error"] as const)(
+			"detaches the exact caller abort listener from completePrompt after %s",
+			async (exit) => {
+				const controller = new AbortController()
+				const add = vi.spyOn(controller.signal, "addEventListener")
+				const remove = vi.spyOn(controller.signal, "removeEventListener")
+
+				if (exit === "create error") {
+					mockCreate.mockRejectedValueOnce(new Error("boom"))
+					await expect(
+						standardNonStreamingHandler().completePrompt("prompt", { abortSignal: controller.signal }),
+					).rejects.toThrow()
+				} else {
+					mockCreate.mockResolvedValueOnce(nonStreamingResponse({ content: "answer" }))
+					await standardNonStreamingHandler().completePrompt("prompt", { abortSignal: controller.signal })
+				}
+
+				// Both bridgeExternalAbortSignal and settleOnAbort subscribe to requestSignal
+				// (which is controller.signal when no timeoutMs is set), and both must detach.
+				const added = add.mock.calls.filter(([event]) => event === "abort").map(([, listener]) => listener)
+				const removed = remove.mock.calls.filter(([event]) => event === "abort").map(([, listener]) => listener)
+				expect(added).toHaveLength(2)
+				expect(removed).toHaveLength(2)
+				expect(new Set(removed)).toEqual(new Set(added))
+			},
+		)
 	})
 })

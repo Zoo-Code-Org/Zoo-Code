@@ -24,10 +24,14 @@ const { mockOpenAIConstructor, mockCreate } = vitest.hoisted(() => ({
 // The abort error class must stay the real one: error-handler classifies it with
 // instanceof, so a stand-in would make the timeout assertion pass for the wrong reason.
 vitest.mock("openai", async (importOriginal) => {
-	const actual = (await importOriginal()) as { APIUserAbortError: new () => Error }
+	const actual = (await importOriginal()) as {
+		APIUserAbortError: new () => Error
+		APIConnectionTimeoutError: new () => Error
+	}
 	return {
 		__esModule: true,
 		APIUserAbortError: actual.APIUserAbortError,
+		APIConnectionTimeoutError: actual.APIConnectionTimeoutError,
 		default: vitest.fn().mockImplementation(function (config) {
 			mockOpenAIConstructor(config)
 			return {

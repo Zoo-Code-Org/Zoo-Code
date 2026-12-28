@@ -32,6 +32,7 @@ vi.mock("openai", () => ({
 	// main tip 18861b2e3572, CI ubuntu and local Windows agreeing exactly). Ten sibling
 	// provider specs already stub the export; this mock joins them rather than bending
 	// production error handling around a test double.
+	APIConnectionTimeoutError: class extends Error {},
 	APIUserAbortError: class extends Error {},
 	default: vi.fn(function () {
 		return {

@@ -45,8 +45,10 @@ vitest.mock("openai", () => {
 	const mockConstructor = vitest.fn()
 	const mockAzureConstructor = vitest.fn()
 	const APIUserAbortError = class extends Error {}
+	const APIConnectionTimeoutError = class extends Error {}
 	return {
 		__esModule: true,
+		APIConnectionTimeoutError,
 		APIUserAbortError,
 		default: mockConstructor.mockImplementation(function (options: { baseURL: string }) {
 			return {
@@ -3819,6 +3821,47 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 			expect((failure as Error).name).toBe("TimeoutError")
 		} finally {
 			releaseParked()
+		}
+	})
+
+	it("settles the Responses completePrompt with AbortError while create is pending", async () => {
+		const handler = new OpenAiHandler(baseOptions)
+		const controller = new AbortController()
+		let markStarted = () => {}
+		const started = new Promise<void>((resolve) => {
+			markStarted = resolve
+		})
+		let releaseParked = () => {}
+		const parkedGate = new Promise<never>((resolve) => {
+			releaseParked = () => resolve(undefined as never)
+		})
+		mockResponsesCreate.mockImplementationOnce(() => {
+			markStarted()
+			// Ignore the signal on purpose (simulates the SDK sleeping during a retry backoff).
+			return parkedGate
+		})
+		const pending = handler.completePrompt("prompt", { abortSignal: controller.signal })
+		let settled = false
+		let outcome: unknown
+		void pending.then(
+			() => {
+				settled = true
+				outcome = "resolved"
+			},
+			(error: unknown) => {
+				settled = true
+				outcome = error
+			},
+		)
+		try {
+			await started
+			controller.abort()
+			await vi.waitFor(() => expect(settled).toBe(true), { timeout: 250, interval: 10 })
+			expect(outcome).toBeInstanceOf(Error)
+			expect((outcome as Error).name).toBe("AbortError")
+		} finally {
+			releaseParked()
+			await pending.catch(() => {})
 		}
 	})
 
