@@ -18,15 +18,10 @@ export function getRequestTimeoutMs(timeoutMs?: number): number | undefined {
  * Fresh error for a per-request deadline elapsing in a given phase.
  *
  * Distinct from the abort contract error on purpose: a timeout is not a user
- * cancellation, and callers treat the two differently. This is the only place the
- * timeout error is built: `abort-signal.ts` used to carry a second, phase-less
- * definition, so callers of the two modules assembled the same report from
- * different code.
+ * cancellation, and callers treat the two differently. This function is the only
+ * place that builds a timeout error, so all callers produce the same error shape.
  *
- * `cause` carries the failure a deadline was detected through - a stalled response
- * body, an SDK rejection raised after the timer fired - so the report keeps both
- * the deadline that elapsed and what the request was waiting on. It is left unset
- * when the caller has no underlying failure to report.
+ * `cause` is optional and holds the error seen at the catch.
  */
 export function createTimeoutError(
 	providerName: string,
