@@ -35,7 +35,6 @@ import { getConfiguredZooServiceBaseUrl, getZooGatewayModels } from "./fetchers/
 import {
 	bridgeExternalAbortSignal,
 	createAbortError,
-	createTimeoutError,
 	hasUsableTimeout,
 	isRequestAborted,
 	mergeAbortSignalAndTimeout,
@@ -44,6 +43,7 @@ import {
 	throwIfAborted,
 	toSdkTimeoutMs,
 } from "./utils/abort-signal"
+import { createTimeoutError } from "./utils/request-timeout"
 import { acquireZooPassRequestSlot } from "./utils/zoo-pass-request-slot"
 
 // Zoo Gateway and Zoo Pass share sign-in, request shape and streaming; they differ in endpoint,
@@ -348,7 +348,10 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		const resetIdleTimer = () => {
 			if (!idleController) return
 			clearTimeout(idleTimer)
-			idleTimer = setTimeout(() => idleController.abort(createTimeoutError("Zoo Pass stream")), this.timeoutMs)
+			idleTimer = setTimeout(
+				() => idleController.abort(createTimeoutError("Zoo Pass stream", "completion request")),
+				this.timeoutMs,
+			)
 		}
 		try {
 			const release =
