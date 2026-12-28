@@ -339,6 +339,11 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 
 				if (lastUsage) {
 					yield this.processUsageMetrics(lastUsage, info)
+					// Re-check after resuming from the final yield: aborting while suspended
+					// here would otherwise return { done: true } instead of AbortError.
+					if (requestSignal.aborted) {
+						throw createAbortError(this.providerName)
+					}
 				}
 			} catch (error) {
 				// Normalize abort-driven stream failures (SDK abort or timeout errors) to a

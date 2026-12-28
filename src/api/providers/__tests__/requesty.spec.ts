@@ -1278,6 +1278,37 @@ describe("RequestyHandler", () => {
 			})
 		})
 
+		it("rejects with AbortError when aborted while suspended at the final usage yield", async () => {
+			const handler = new RequestyHandler(mockOptions)
+			const controller = new AbortController()
+			mockCreate.mockImplementationOnce(async () => {
+				return asyncStreamFrom([
+					{ id: "1", choices: [{ delta: { content: "hello" } }] },
+					{
+						id: "2",
+						choices: [],
+						usage: { prompt_tokens: 10, completion_tokens: 5 },
+					},
+				])
+			})
+
+			const metadata = makeCreateMessageMetadata({ abortSignal: controller.signal })
+			const generator = handler.createMessage("sys", [{ role: "user", content: "hi" }], metadata)
+
+			const first = await generator.next()
+			expect(first.value).toEqual({ type: "text", text: "hello" })
+
+			const usage = await generator.next()
+			expect(usage.value?.type).toBe("usage")
+
+			controller.abort()
+
+			await expect(generator.next()).rejects.toMatchObject({
+				name: "AbortError",
+				message: "The Requesty request was aborted",
+			})
+		})
+
 		it("rethrows non-abort creation errors from createMessage", async () => {
 			const handler = new RequestyHandler(mockOptions)
 			mockCreate.mockImplementationOnce(async () => {
@@ -1331,6 +1362,34 @@ describe("RequestyHandler", () => {
 
 			// The failure path must clean up just like the success path: the exact registered
 			// listener is removed even when the request rejects without any abort firing.
+			expect(addSpy).toHaveBeenCalledTimes(1)
+			const registeredListener = addSpy.mock.calls[0]?.[1] as EventListener | undefined
+			expect(typeof registeredListener).toBe("function")
+			expect(removeSpy).toHaveBeenCalledWith("abort", registeredListener)
+			addSpy.mockRestore()
+			removeSpy.mockRestore()
+		})
+
+		it("removes the external abort listener when the generator is closed early", async () => {
+			const handler = new RequestyHandler(mockOptions)
+			const controller = new AbortController()
+			const addSpy = vi.spyOn(controller.signal, "addEventListener")
+			const removeSpy = vi.spyOn(controller.signal, "removeEventListener")
+			mockCreate.mockImplementationOnce(async () => {
+				return asyncStreamFrom([
+					{ id: "1", choices: [{ delta: { content: "first" } }] },
+					{ id: "2", choices: [{ delta: { content: "second" } }] },
+				])
+			})
+
+			const metadata = makeCreateMessageMetadata({ abortSignal: controller.signal })
+			const generator = handler.createMessage("sys", [{ role: "user", content: "hi" }], metadata)
+
+			const first = await generator.next()
+			expect(first.value).toEqual({ type: "text", text: "first" })
+			await generator.return(undefined)
+
+			// Early consumer close must detach the exact abort listener that was registered.
 			expect(addSpy).toHaveBeenCalledTimes(1)
 			const registeredListener = addSpy.mock.calls[0]?.[1] as EventListener | undefined
 			expect(typeof registeredListener).toBe("function")
