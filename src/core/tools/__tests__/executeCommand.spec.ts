@@ -21,6 +21,7 @@ vitest.mock("../../task-persistence/commandOutputArtifacts", () => ({
 }))
 const filesystemMocks = vitest.hoisted(() => ({
 	rename: vitest.fn().mockResolvedValue(undefined),
+	unlink: vitest.fn().mockResolvedValue(undefined),
 	access: vitest.fn(),
 	copyFile: vitest.fn().mockResolvedValue(undefined),
 	link: vitest.fn().mockResolvedValue(undefined),
@@ -181,9 +182,10 @@ describe("executeCommand", () => {
 			expect(result).not.toContain("Artifact ID:")
 			expect(registerCommandOutput).not.toHaveBeenCalled()
 		})
-		it.each([false, true])(
+		it.each([false, true, "both"])(
 			"only advertises a published fallback if registration fails (rename failed=%s)",
 			async (failed) => {
+				if (failed === "both") vitest.mocked(fs.link).mockRejectedValueOnce(new Error("link failed"))
 				if (failed) vitest.mocked(fs.rename).mockRejectedValueOnce(new Error("rename failed"))
 				mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
 				const file = path.join("/storage", "cmd-123.45.ready")
@@ -203,10 +205,10 @@ describe("executeCommand", () => {
 					terminalShellIntegrationDisabled: false,
 				})
 				expect(registerCommandOutput).toHaveBeenCalledWith(path.dirname(file), { file, move: true })
-				expect(fs.unlink).not.toHaveBeenCalledWith(file)
+				expect(fs.unlink).toHaveBeenCalledTimes(failed === true ? 1 : 0)
 				expect(fs.copyFile).not.toHaveBeenCalled()
 				expect(fs.rename).toHaveBeenCalledWith(file, file.replace(".ready", ".fallback"))
-				if (failed) {
+				if (failed === "both") {
 					expect(result).not.toContain("Artifact ID:")
 					expect(result).toContain("could not be published")
 				} else expect(result).toContain("Artifact ID: cmd-123.45.fallback")
@@ -661,13 +663,13 @@ describe("executeCommand", () => {
 			await finished
 			expect((await execution)[1]).toContain("Artifact ID: output-9")
 		})
-		it("does not publish a prefix when the final snapshot disagrees with the stream", async () => {
+		it.each(["different ending", "capt", "replaced", ""])("rejects divergent snapshot %s", async (snapshot) => {
 			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((text) => text)
 			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
 			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize")
 			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
 				void callbacks.onLine("captured", mockProcess)
-				void callbacks.onCompleted("different ending", mockProcess)
+				void callbacks.onCompleted(snapshot, mockProcess)
 				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
 				return mockProcess
 			})
@@ -681,7 +683,7 @@ describe("executeCommand", () => {
 			await vitest.waitFor(() =>
 				expect(mockTask.say).toHaveBeenCalledWith(
 					"command_output",
-					"different ending",
+					snapshot,
 					undefined,
 					false,
 					undefined,

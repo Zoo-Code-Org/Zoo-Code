@@ -628,7 +628,9 @@ export async function executeCommandInTerminal(
 					// If an escape sequence straddles chunks the final snapshot may no longer
 					// align. Suppress the artifact but still finish the visible output row.
 					const mismatch =
-						hasSuffix && !output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length)
+						output !== undefined &&
+						(output.length < interceptedChars ||
+							!output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length))
 					if (hasSuffix && !mismatch) interceptor.write(output.slice(interceptedChars))
 					persistedResult = await interceptor.finalize(mismatch, ownsCapture)
 					if (mismatch) persistedResult.artifactPath = null
@@ -652,7 +654,13 @@ export async function executeCommandInTerminal(
 							const fallback = file.replace(/\.ready$/, ".fallback")
 							if (fallback !== file) {
 								try {
-									await fs.rename(file, fallback)
+									await fs.rename(file, fallback).catch(async () => {
+										// Windows may allow linking a file held open without delete sharing.
+										await fs.link(file, fallback)
+										await fs
+											.unlink(file)
+											.catch((error) => console.warn("Could not remove staged output", error))
+									})
 									persistedResult.artifactPath = fallback
 								} catch (renameError) {
 									persistedResult.artifactPath = null
