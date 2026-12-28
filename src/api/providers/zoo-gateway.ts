@@ -16,6 +16,7 @@ import { ApiHandlerOptions, GetModelsOptions } from "../../shared/api"
 import { clearZooCodeToken, getZooCodeBaseUrl, resolveZooGatewaySessionToken } from "../../services/zoo-code-auth"
 import { Package } from "../../shared/package"
 import { t } from "../../i18n"
+import { ZooGatewaySessionChangedError } from "../../utils/errors"
 
 import { ApiStream } from "../transform/stream"
 import { convertToOpenAiMessages } from "../transform/openai-format"
@@ -34,9 +35,11 @@ import { getConfiguredZooServiceBaseUrl, getZooGatewayModels } from "./fetchers/
 import {
 	bridgeExternalAbortSignal,
 	createAbortError,
+	createTimeoutError,
 	hasUsableTimeout,
 	isRequestAborted,
 	mergeAbortSignalAndTimeout,
+	mergeAbortSignals,
 	rejectOnAbort,
 	throwIfAborted,
 	toSdkTimeoutMs,
@@ -289,6 +292,12 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 				}
 	}
 
+	private verifyRequestSession(requestToken: string): void {
+		if (this.getCatalogApiKey() !== requestToken) {
+			throw new ZooGatewaySessionChangedError("The Zoo Pass session changed while the request was waiting.")
+		}
+	}
+
 	override async *createMessage(
 		systemPrompt: string,
 		messages: Anthropic.Messages.MessageParam[],
@@ -333,21 +342,34 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		}
 
 		const zooPass = this.service.providerId === providerIdentifiers.zooPass
-		const signal = zooPass ? metadata?.abortSignal : undefined
+		const idleController = zooPass ? new AbortController() : undefined
+		const signal = idleController ? mergeAbortSignals(idleController.signal, metadata?.abortSignal) : undefined
+		let idleTimer: ReturnType<typeof setTimeout> | undefined
+		const resetIdleTimer = () => {
+			if (!idleController) return
+			clearTimeout(idleTimer)
+			idleTimer = setTimeout(() => idleController.abort(createTimeoutError("Zoo Pass stream")), this.timeoutMs)
+		}
 		try {
-			const release = zooPass && requestToken ? await acquireZooPassRequestSlot(requestToken, signal) : undefined
+			const release =
+				zooPass && requestToken
+					? await acquireZooPassRequestSlot(mergeAbortSignalAndTimeout(metadata?.abortSignal, this.timeoutMs))
+					: undefined
 			let detachCancellation: (() => void) | undefined
 			try {
 				throwIfAborted(signal)
+				if (zooPass && requestToken) this.verifyRequestSession(requestToken)
 				const completion = await this.client.chat.completions.create(body, {
 					headers: requestHeaders,
 					signal,
 				})
+				resetIdleTimer()
 
 				const iterator = completion[Symbol.asyncIterator]()
 				if (signal && release) {
 					// A consumer can stop pulling after cancellation. Close the SDK iterator even then.
 					const close = () => {
+						clearTimeout(idleTimer)
 						void Promise.resolve(iterator.return?.()).then(release, release)
 					}
 					signal.addEventListener("abort", close, { once: true })
@@ -356,6 +378,8 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 				}
 
 				for await (const chunk of { [Symbol.asyncIterator]: () => iterator }) {
+					signal?.throwIfAborted()
+					resetIdleTimer()
 					// Once the gateway starts streaming the HTTP status is already 200, so it
 					// reports upstream failures (e.g. provider rate limits) as an in-band error
 					// chunk. Surface it so the user sees the real reason instead of an empty reply.
@@ -396,11 +420,14 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 						}
 					}
 				}
+				signal?.throwIfAborted()
 			} finally {
+				clearTimeout(idleTimer)
 				detachCancellation?.()
 				release?.()
 			}
 		} catch (error) {
+			if (idleController?.signal.aborted) throw idleController.signal.reason
 			try {
 				await surfaceGatewayApiError(error, requestToken, this.options.zooSessionToken)
 			} catch (surfaceError) {
@@ -420,7 +447,11 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		const { signal: bridgedCallerSignal, dispose: removeExternalAbortListener } = bridgeExternalAbortSignal(
 			options?.abortSignal,
 		)
-		const requestAbortSignal = mergeAbortSignalAndTimeout(bridgedCallerSignal, options?.timeoutMs)
+		const requestAbortSignal = mergeAbortSignalAndTimeout(
+			bridgedCallerSignal,
+			options?.timeoutMs ??
+				(this.service.providerId === providerIdentifiers.zooPass ? this.timeoutMs : undefined),
+		)
 
 		try {
 			// A cancel that came first wins over every other failure, also a missing session.
@@ -463,11 +494,12 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 			try {
 				const release =
 					this.service.providerId === providerIdentifiers.zooPass && requestToken
-						? await acquireZooPassRequestSlot(requestToken, requestAbortSignal)
+						? await acquireZooPassRequestSlot(requestAbortSignal)
 						: undefined
 				const pendingCompletion = (async () => {
 					try {
 						throwIfAborted(requestAbortSignal)
+						if (release && requestToken) this.verifyRequestSession(requestToken)
 						return await this.client.chat.completions.create(requestOptions, createOptions)
 					} finally {
 						release?.()
@@ -479,6 +511,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 					? await rejectOnAbort(pendingCompletion, requestAbortSignal, this.service.name)
 					: await pendingCompletion
 			} catch (error) {
+				if (error instanceof ZooGatewaySessionChangedError) throw error
 				// A cancel or timeout is not a gateway failure: do not show a gateway error for it.
 				if (requestAbortSignal?.aborted) {
 					throw createAbortError(this.service.name)

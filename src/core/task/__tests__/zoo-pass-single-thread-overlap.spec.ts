@@ -1,7 +1,7 @@
 // Tests request overlap with a gateway that allows one in-flight request.
 // Most cases replace the API handler and use a test-local title listener.
-// The HTTP cases use the real Zoo Pass handler, SDK retries, and provider title listener
-// against stubbed HTTP responses. The live service and extension host are outside this scope.
+// The HTTP cases use the real Zoo Pass handler, request slot, and provider title listener.
+// They use stubbed HTTP responses and extension host APIs.
 
 import * as fsp from "fs/promises"
 import * as os from "os"
@@ -739,6 +739,97 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 					releaseTitle()
 				}
 			},
+		)
+		it("cancels a queued manual condense even after the task replaces its request controller", async () => {
+			mockApiConfig = { apiProvider: providerIdentifiers.zooPass, zooSessionToken: "zoo_ext_test_token" }
+			vi.spyOn(ZooPassHandler.prototype, "fetchModel").mockImplementation(async function (this: ZooPassHandler) {
+				return this.getModel()
+			})
+			const acquire = vi.spyOn(requestSlot, "acquireZooPassRequestSlot")
+			let releaseTitle!: () => void
+			const held = new Promise<void>((resolve) => {
+				releaseTitle = resolve
+			})
+			const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+				await held
+				return Response.json({ choices: [{ message: { content: "Parser tests" } }] })
+			})
+			const task = await createTask()
+			task.apiConversationHistory = historyWithTurns(6)
+			task.currentRequestAbortController = new AbortController()
+			const title = new ZooPassHandler(mockApiConfig).completePrompt("title")
+			void title.catch(() => {})
+			try {
+				await waitForGateway(() => fetch.mock.calls.length === 1)
+				const condense = task.condenseContext()
+				void condense.catch(() => {})
+				await waitForGateway(() => acquire.mock.calls.length === 2)
+				task.currentRequestAbortController = new AbortController()
+				task.cancelCurrentRequest()
+				await condense
+				expect(fetch).toHaveBeenCalledTimes(1)
+			} finally {
+				releaseTitle()
+				await title
+			}
+		})
+
+		it.each(["cancel", "timeout"] as const)(
+			"releases the slot when a stalled task drain ends by %s",
+			async (finish) => {
+				mockApiConfig = { apiProvider: providerIdentifiers.zooPass, zooSessionToken: "zoo_ext_test_token" }
+				vi.spyOn(ZooPassHandler.prototype, "fetchModel").mockImplementation(async function (
+					this: ZooPassHandler,
+				) {
+					return this.getModel()
+				})
+				const streamAborted = vi.fn()
+				let reads = 0
+				vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+					const body: { stream?: boolean } = JSON.parse(String(init?.body))
+					if (!body.stream) {
+						return Response.json({ choices: [{ message: { content: "Parser tests" } }] })
+					}
+					task.didRejectTool = true
+					const encoder = new TextEncoder()
+					const stream = new ReadableStream({
+						start(controller) {
+							init?.signal?.addEventListener(
+								"abort",
+								() => {
+									streamAborted()
+									controller.error(init.signal?.reason)
+								},
+								{ once: true },
+							)
+							// The task reads one chunk ahead before it handles the user interruption.
+							const event = 'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n'
+							controller.enqueue(encoder.encode(event + event))
+						},
+						pull() {
+							reads++
+						},
+					})
+					return new Response(stream, { headers: { "content-type": "text/event-stream" } })
+				})
+				const task = await createTask({ autoApprovalEnabled: false, autoCondenseContext: false })
+				const run = task.recursivelyMakeClineRequests([{ type: "text", text: TITLE_PROMPT }])
+				void run.catch(() => {})
+				try {
+					await waitForGateway(() => reads > 0)
+					const title = new ZooPassHandler(mockApiConfig).completePrompt("title", {
+						timeoutMs: finish === "cancel" ? 2000 : 7500,
+					})
+					void title.catch(() => {})
+					if (finish === "cancel") task.cancelCurrentRequest()
+					await expect(title).resolves.toBe("Parser tests")
+					expect(streamAborted).toHaveBeenCalledOnce()
+				} finally {
+					await task.abortTask()
+					await run.catch(() => {})
+				}
+			},
+			10_000,
 		)
 	})
 })

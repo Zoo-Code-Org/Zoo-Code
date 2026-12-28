@@ -1,14 +1,12 @@
 import { createAbortError, throwIfAborted } from "./abort-signal"
 
-type Waiter = () => void
-const slots = new Map<string, Set<Waiter>>()
+const waiting = new Set<() => void>()
+let active = false
 
-/** Each authenticated Zoo Pass session shares one slot across handler instances. */
-export async function acquireZooPassRequestSlot(token: string, signal?: AbortSignal): Promise<() => void> {
+/** Zoo Pass requests share one slot in the extension host, even when the session changes. */
+export async function acquireZooPassRequestSlot(signal?: AbortSignal): Promise<() => void> {
 	throwIfAborted(signal)
-	const existing = slots.get(token)
-	const waiting = existing ?? new Set<Waiter>()
-	if (existing) {
+	if (active) {
 		await new Promise<void>((resolve, reject) => {
 			const cancel = () => {
 				waiting.delete(grant)
@@ -23,7 +21,7 @@ export async function acquireZooPassRequestSlot(token: string, signal?: AbortSig
 			signal?.addEventListener("abort", cancel, { once: true })
 		})
 	} else {
-		slots.set(token, waiting)
+		active = true
 	}
 
 	let released = false
@@ -34,7 +32,7 @@ export async function acquireZooPassRequestSlot(token: string, signal?: AbortSig
 		if (next) {
 			next()
 		} else {
-			slots.delete(token)
+			active = false
 		}
 	}
 }
