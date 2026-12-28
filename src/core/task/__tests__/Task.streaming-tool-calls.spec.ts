@@ -1070,5 +1070,75 @@ describe("Task - Streaming Tool Call Handling", () => {
 			expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("reusing call ID toolu_mcp1"))
 			warnSpy.mockRestore()
 		})
+		// Thread 4923175083: the main loop reads one item ahead, so a usage
+		// chunk followed by a rejecting read must already be recorded when
+		// the catch serializes the request totals (abortStream path). The
+		// mock throws once, then completes a tool call, so the retry settles.
+		it("records a usage chunk consumed before a look-ahead read error", async () => {
+			const task = await createStreamingTask()
+			const failure = new Error("stream failed after usage")
+			let calls = 0
+
+			type RecordedMsg = { say?: string; text?: string }
+			const access = task as unknown as {
+				clineMessages: RecordedMsg[]
+				abortTask: () => Promise<void>
+			}
+			vi.spyOn(access, "abortTask").mockResolvedValue(undefined)
+
+			vi.spyOn(task, "attemptApiRequest").mockImplementation(() => {
+				calls++
+				if (calls === 1) {
+					return (async function* () {
+						yield { type: "usage", inputTokens: 7, outputTokens: 3 } satisfies ApiStreamChunk
+						throw failure
+					})()
+				}
+				return asyncStreamFrom<ApiStreamChunk>([
+					{
+						type: "tool_call_partial",
+						index: 0,
+						id: "toolu_usage_retry",
+						name: "read_file",
+						arguments: '{"path":"a.ts"}',
+					},
+				])
+			})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "test" }])
+
+			const apiReq = access.clineMessages.find((m) => m.say === "api_req_started")
+			const parsed = apiReq?.text ? (JSON.parse(apiReq.text) as Record<string, unknown>) : {}
+			// On the pre-fix order the look-ahead read rejects before the
+			// switch accumulates, so tokensIn serializes as 0.
+			expect(parsed.tokensIn).toBe(7)
+			expect(parsed.tokensOut).toBe(3)
+		})
+
+		it("records a trailing usage chunk on the normal completion path", async () => {
+			const task = await createStreamingTask()
+
+			vi.spyOn(task, "attemptApiRequest").mockImplementation(() =>
+				asyncStreamFrom<ApiStreamChunk>([
+					{
+						type: "tool_call_partial",
+						index: 0,
+						id: "toolu_usage_final",
+						name: "read_file",
+						arguments: '{"path":"a.ts"}',
+					},
+					{ type: "usage", inputTokens: 11, outputTokens: 5 },
+				]),
+			)
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "test" }])
+
+			type RecordedMsg = { say?: string; text?: string }
+			const access = task as unknown as { clineMessages: RecordedMsg[] }
+			const apiReq = access.clineMessages.find((m) => m.say === "api_req_started")
+			const parsed = apiReq?.text ? (JSON.parse(apiReq.text) as Record<string, unknown>) : {}
+			expect(parsed.tokensIn).toBe(11)
+			expect(parsed.tokensOut).toBe(5)
+		})
 	})
 })
