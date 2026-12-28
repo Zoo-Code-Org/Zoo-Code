@@ -1601,17 +1601,17 @@ export class ClineProvider
 		const isSuperseded = () => Boolean(options?.beforeReplace) && this.getCurrentTask() !== openAfterEviction
 		// Checked before each change to the IDE's mode or profile, which the user's newer task now uses.
 		// What allowed the restore, such as a remote session, can end during any wait too.
+		// `refused` stays set when a check throws.
 		let refused = false
 		const assertStillWanted = (profile?: ProviderSettings) => {
-			// Stays set when a check throws.
 			refused = true
 			assertProvider(profile?.apiProvider)
 			if (isSuperseded()) throw new TaskSupersededError()
 			options?.beforeReplace?.()
 			refused = false
 		}
+		// A guarded restore can still be refused, so the open task keeps its settings until it is replaced.
 		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {
-			// A guarded restore can still be refused, so the open task keeps its settings until it is replaced.
 			const expectedCurrentTaskId = options?.beforeReplace ? null : historyItem.id
 			const base = { persistModeConfig: false, ...persistence, expectedCurrentTaskId }
 			const beforeApply = (profile?: ProviderSettings) => {
@@ -1628,7 +1628,8 @@ export class ClineProvider
 					if (isSuperseded() || !isInUse || saves !== this.appliedProfileSaves)
 						throw new Error("another task, profile or model is in use")
 				}
-				undo.push(() => this.activateProviderProfile(previous, { ...base, settings, beforeApply: assertInUse }))
+				const undoing = { ...base, settings, beforeApply: assertInUse, runToCompletion: true }
+				undo.push(() => this.activateProviderProfile(previous, undoing))
 			}
 			return this.activateProviderProfile({ name }, { ...base, beforeApply })
 		}
@@ -2657,11 +2658,12 @@ export class ClineProvider
 			beforeApply?: (profile?: ProviderSettings) => void
 			/** Applied instead of the settings saved in the profile. */
 			settings?: ProviderSettings
+			/** A timeout does not stop it halfway, with the stored profile name different from the one in use. */
+			runToCompletion?: boolean
 		},
 	) {
-		return this.enqueueProviderProfileMutation((signal) =>
-			this.activateProviderProfileUnlocked(args, options, signal),
-		)
+		const activate = (signal: AbortSignal) => this.activateProviderProfileUnlocked(args, options, signal)
+		return this.enqueueProviderProfileMutation(activate, options)
 	}
 
 	private async activateProviderProfileUnlocked(

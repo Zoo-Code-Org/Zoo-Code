@@ -387,6 +387,8 @@ export async function executeRemoteCommand(
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
+					// Abort only stops something, so it also works on a blocked profile.
+					if (operation === "continue") bound.task.assertMayContinue()
 					await bound.task.handleTerminalOperation(operation)
 					applied = true
 					break

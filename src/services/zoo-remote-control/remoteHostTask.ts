@@ -44,11 +44,11 @@ function queueMessage(task: Task, text: string) {
 
 function pressButton(task: Task, response: ClineAskResponse, text = "") {
 	const ask = askTakingText(task)
-	if (text && !ask) queueMessage(task, text)
-	const read = ask ? text : ""
-	// Some, such as a resume prompt, read text only from a typed reply, which makes the task go on as well.
-	const answer = read && ask && !isInteractiveAsk(ask) ? "messageResponse" : response
-	task.handleWebviewAskResponse(answer, read, [], userSegments(read))
+	// Some, such as a resume prompt, read text only from a typed reply. That makes the task go on, so never for a denial.
+	const needsReply = ask && !isInteractiveAsk(ask)
+	const read = ask && !(needsReply && response === "noButtonClicked") ? text : ""
+	if (text && !read) queueMessage(task, text)
+	task.handleWebviewAskResponse(read && needsReply ? "messageResponse" : response, read, [], userSegments(read))
 }
 
 /** How remote commands see a live task: the same answers and messages the chat box gives it. */

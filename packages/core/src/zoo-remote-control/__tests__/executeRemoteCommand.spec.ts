@@ -53,6 +53,7 @@ describe("executeRemoteCommand", () => {
 		["approve_ask", "refused", { askTs: 7 }],
 		["deny_ask", "refused", { askTs: 7 }],
 		["terminal_operation", "done", { terminalOperation: "abort", askTs: 7 }],
+		["terminal_operation", "refused", { terminalOperation: "continue", askTs: 7 }],
 		["cancel_task", "done", undefined],
 	] as const)("%s on a task that may not continue is %s", async (type, outcome, payload) => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
@@ -73,6 +74,9 @@ describe("executeRemoteCommand", () => {
 		expect(task.submitMessage).not.toHaveBeenCalled()
 		expect(task.approveAsk).not.toHaveBeenCalled()
 		expect(task.denyAsk).not.toHaveBeenCalled()
+		expect(task.handleTerminalOperation).toHaveBeenCalledTimes(
+			outcome === "done" && type === "terminal_operation" ? 1 : 0,
+		)
 		expect(ackCommand).toHaveBeenCalledExactlyOnceWith(
 			outcome === "done"
 				? { commandId: "p1", status: "acked" }

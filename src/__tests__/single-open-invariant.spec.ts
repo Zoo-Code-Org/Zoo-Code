@@ -891,8 +891,17 @@ describe("Single-open-task invariant", () => {
 			},
 			{ when: "the undo failed", opened: false, undoFails: "disk full", own: "saved", kept: "saved" },
 			{ when: "the undo failed halfway", opened: false, undoFails: "list lost", own: "saved", kept: "saved" },
+			{
+				when: "a slow profile change held up the undo",
+				opened: false,
+				heldUp: true,
+				own: "saved",
+				kept: "before",
+			},
 		])("leaves the IDE on profile $kept when $when during a resume that set its own ($own)", async (testCase) => {
-			const { picked, model, opened, inUndo, undoFails, own, ofMode = "saved", kept } = testCase
+			const { picked, model, opened, inUndo, undoFails, heldUp, own, ofMode = "saved", kept } = testCase
+			if (heldUp) vi.useFakeTimers()
+			let finishSlowChange = () => {}
 			const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
 			const { provider, registry } = makeProvider()
 			const values: Record<string, unknown> = { currentApiConfigName: "before" }
@@ -946,11 +955,17 @@ describe("Single-open-task invariant", () => {
 					if (picked) await provider.activateProviderProfile({ name: picked }, { persistModeConfig: false })
 					if (model)
 						await provider.upsertProviderProfile("saved", { ...profiles[1], zooGatewayModelId: model })
+					if (heldUp) {
+						const slowChange = new Promise<void>((resolve) => (finishSlowChange = resolve))
+						void provider["enqueueProviderProfileMutation"](() => slowChange, {
+							runToCompletion: true,
+						}).catch(() => {})
+					}
 					if (opened) registry.push(newer)
 					else sessionOn = false
 					return state
 				})
-			await expect(
+			const refusal = expect(
 				privateClineProvider.createTaskWithHistoryItem.call(
 					provider,
 					{ ...historyItem, apiConfigName: own },
@@ -961,6 +976,16 @@ describe("Single-open-task invariant", () => {
 					},
 				),
 			).rejects.toThrow(opened ? TaskSupersededError : "session ended")
+			if (heldUp) {
+				// Past the time limit, so the refusal is reported while the undo still waits.
+				await vi.advanceTimersByTimeAsync(60_000)
+				await refusal
+				expect(storedName).toBe("saved")
+				finishSlowChange()
+				await vi.advanceTimersByTimeAsync(100)
+				vi.useRealTimers()
+			}
+			await refusal
 			// Not waited for: the caller must not hear of the refusal before everything is put back.
 			expect(values.currentApiConfigName).toBe(kept)
 			expect(storedName).toBe(kept)

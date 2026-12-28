@@ -21,11 +21,12 @@
 \* that waited behind a local one. Task.remote-control.spec.ts keeps all five.
 \* Review: 0 covered, 5 added (PR 2014, CodeRabbit: dashboard chat can authorize a later action; the drain after
 \* an edit loses a message that a decision with feedback kept; a reply overtakes a waiting message; a message that
-\* comes after a reply overtakes it; a reply overtakes a message behind a local one), 3 gap.
+\* comes after a reply overtakes it; a reply overtakes a message behind a local one), 4 gap.
 \* The gaps are a prompt that reads only the button, such as api_req_failed, an answer that is data, such as the
-\* permissions for a batch of files, and a message to a stopping task. Neither of the first two takes messages along.
-\* The model has one kind of prompt, only text answers and no Stop. Task.remote-control.spec.ts and
-\* remoteHostTask.spec.ts test them.
+\* permissions for a batch of files, a message to a stopping task, and a message that the user is editing in the queue.
+\* Neither of the first two takes messages along. A message being edited waits, and those behind it go first: it
+\* counts as sent when the edit is saved. The model has one kind of prompt, only text answers, no Stop and no edits.
+\* Task.remote-control.spec.ts and remoteHostTask.spec.ts test them.
 \* Findings about this file: 4 (each decision took the message; the settings were in this file; a reply was one step,
 \* which hid the time between its arrival and its reading; three messages were too few to show "First").
 \* Not modeled: blanket deny and protected prompts, which refuse more messages, and the drain of a local message.
