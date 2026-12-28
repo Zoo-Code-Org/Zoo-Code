@@ -298,6 +298,7 @@ export interface TaskOptions extends CreateTaskOptions {
 
 type AssistantMessagePersistenceResult = boolean
 type AssistantMessagePersistenceCancellation = {
+	messageId: string
 	cancelled: boolean
 	promise: Promise<void>
 	resolve: () => void
@@ -525,6 +526,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private blanketDeniedCommandThisTurn = false
 	public lastMessageTs?: number
+	private lastBlockingAskId?: number
+	private activeBlockingAskId?: number
 	private autoApprovalTimeoutRef?: NodeJS.Timeout
 
 	// Tool Use
@@ -712,9 +715,45 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		return toolUseCount > 0
 	}
-	didRejectTool = false
-	didAlreadyUseTool = false
-	didToolFailInCurrentTurn = false
+	private _didRejectTool = false
+
+	get didRejectTool(): boolean {
+		return this._didRejectTool
+	}
+
+	set didRejectTool(value: boolean) {
+		this._didRejectTool = value
+		if (value) {
+			this.driveRunEvent({ tag: "toolRejected" })
+		}
+	}
+
+	private _didAlreadyUseTool = false
+
+	get didAlreadyUseTool(): boolean {
+		return this._didAlreadyUseTool
+	}
+
+	set didAlreadyUseTool(value: boolean) {
+		this._didAlreadyUseTool = value
+		if (value) {
+			this.driveRunEvent({ tag: "toolUsed" })
+		}
+	}
+
+	private _didToolFailInCurrentTurn = false
+
+	get didToolFailInCurrentTurn(): boolean {
+		return this._didToolFailInCurrentTurn
+	}
+
+	set didToolFailInCurrentTurn(value: boolean) {
+		this._didToolFailInCurrentTurn = value
+		if (value) {
+			this.driveRunEvent({ tag: "toolFailed" })
+		}
+	}
+
 	didCompleteReadingStream = false
 	private _started = false
 	private _runPromise: Promise<void> | undefined
@@ -1321,6 +1360,21 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		)
 	}
 
+	private loadedConversationContainsCompletion(
+		action: Extract<PendingTaskAction, { kind: "finish_subtask" }>,
+	): boolean {
+		if (!action.assistantMessageId) return false
+		const turn = this.apiConversationHistory.find((message) => message.messageId === action.assistantMessageId)
+		return (
+			turn?.role === "assistant" &&
+			Array.isArray(turn.content) &&
+			turn.content.some(
+				(block) =>
+					block.type === "tool_use" && block.name === "attempt_completion" && block.id === action.actionId,
+			)
+		)
+	}
+
 	private handleQueuedAskResponse(message: QueuedMessage, resolution: QueuedAskResolution): string | undefined {
 		this.handleWebviewAskResponse(resolution.response, message.text, message.images, message.segments)
 		if (resolution.requiresDurableAck) {
@@ -1506,15 +1560,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			message.content.some(
 				(block) => block.type === "tool_result" && block.tool_use_id === this.pendingAction?.actionId,
 			)
-		this.apiConversationHistory.push(
-			prepareApiConversationMessage({
-				message,
-				reasoning,
-				api: source.api,
-				apiConfiguration: source.apiConfiguration,
-				apiConversationHistory: this.apiConversationHistory,
-			}),
-		)
+		const prepared = prepareApiConversationMessage({
+			message,
+			reasoning,
+			api: source.api,
+			apiConfiguration: source.apiConfiguration,
+			apiConversationHistory: this.apiConversationHistory,
+		})
+		if (message.role === "assistant" && this.currentAssistantMessageId) {
+			prepared.messageId = this.currentAssistantMessageId
+		}
+		this.apiConversationHistory.push(prepared)
 
 		let saved = await this.saveApiConversationHistory()
 		if (!saved && resolvesPendingAction) {
@@ -1544,6 +1600,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		})
 		let resolveCancellation!: () => void
 		const cancellation: AssistantMessagePersistenceCancellation = {
+			messageId: crypto.randomUUID(),
 			cancelled: false,
 			promise: new Promise<void>((resolve) => {
 				resolveCancellation = resolve
@@ -1555,6 +1612,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 		this.assistantMessagePersistenceCancellation = cancellation
 		this.completionPersistenceReadyPromise = undefined
+	}
+
+	get currentAssistantMessageId(): string | undefined {
+		return this.assistantMessagePersistenceCancellation?.messageId
 	}
 
 	/** Settles persistence waiters when the task or current stream generation ends. */
@@ -1667,7 +1728,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const lastEffective = effectiveHistoryForValidation[effectiveHistoryForValidation.length - 1]
 		const historyForValidation = lastEffective?.role === "assistant" ? effectiveHistoryForValidation : []
 		const validatedMessage = validateAndFixToolResultIds(userMessage, historyForValidation)
-		const userMessageWithTs = { ...validatedMessage, messageId: crypto.randomUUID(), ts: Date.now() }
+		const userMessageWithTs = {
+			...validatedMessage,
+			messageId: crypto.randomUUID(),
+			ts: Date.now(),
+		}
 		this.apiConversationHistory.push(userMessageWithTs as ApiMessage)
 
 		const saved = await this.saveApiConversationHistory()
@@ -1764,7 +1829,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// edge and post immediately. Flushing on every partial therefore defeated the debounce
 		// entirely (one full-state post per message, the very behaviour #1078 set out to remove).
 		// They are safe on the throttled path: the trailing/maxWait post carries the message's
-		// current text, so a `messageUpdated` dropped for a not-yet-known `ts` is superseded
+		// current text, so a `messageUpdated` dropped for a not-yet-known row ID is superseded
 		// rather than lost.
 		//
 		// Partial *asks* still flush, via the clause below — `Task#ask` adds them without
@@ -1834,7 +1899,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// A queued update for a different message (e.g. reasoning followed by text) must not be
 		// overwritten by this one, so deliver it now.
 		const queued = this.pendingPartialMessage
-		if (queued && queued.ts !== message.ts) {
+		if (queued && (queued.messageId ?? queued.ts) !== (message.messageId ?? message.ts)) {
 			this.cancelPendingPartialMessageUpdate()
 			post(queued)
 		}
@@ -1952,16 +2017,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return true
 	}
 
-	private findMessageByTimestamp(ts: number): ClineMessage | undefined {
-		for (let i = this.clineMessages.length - 1; i >= 0; i--) {
-			if (this.clineMessages[i].ts === ts) {
-				return this.clineMessages[i]
-			}
-		}
-
-		return undefined
-	}
-
 	// Note that `partial` has three valid states true (partial message),
 	// false (completion of partial message), undefined (individual complete
 	// message).
@@ -1979,6 +2034,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		/** Origin of each part of `text`. */
 		segments?: MentionSegment[]
 		queuedMessageId?: string
+		askTs?: number
 		/**
 		 * Present when the ask was resolved by an automatic (policy) denial
 		 * rather than a user click. Consumers must not treat this as a user
@@ -1986,6 +2042,43 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		 */
 		autoDenyDetail?: AutoDenyDetail
 	}> {
+		let blockingAskId: number | undefined
+		try {
+			return await this.askWithShadowState(
+				(askId) => {
+					blockingAskId = askId
+					const tag =
+						type === "completion_result"
+							? "completion"
+							: type === "command" || type === "tool" || type === "use_mcp_server"
+								? "approval"
+								: "other"
+					this.markAskStarted({ tag, askTs: askId }, autoApprovalContext?.handoffCompletionAskTs)
+				},
+				type,
+				text,
+				partial,
+				progressStatus,
+				isProtected,
+				autoApprovalContext,
+			)
+		} finally {
+			if (blockingAskId !== undefined) {
+				if (this.activeBlockingAskId === blockingAskId) this.activeBlockingAskId = undefined
+				this.markAskSettled(blockingAskId)
+			}
+		}
+	}
+
+	private async askWithShadowState(
+		onStart: (askId: number) => void,
+		type: ClineAsk,
+		text?: string,
+		partial?: boolean,
+		progressStatus?: ToolProgressStatus,
+		isProtected?: boolean,
+		autoApprovalContext?: AutoApprovalContext,
+	): ReturnType<Task["ask"]> {
 		// If this Cline instance was aborted by the provider, then the only
 		// thing keeping us alive is a promise still running in the background,
 		// in which case we don't want to send its result to the webview as it
@@ -1999,6 +2092,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		}
 
 		let askTs: number
+		let askId: number | undefined
+		let blockingAskMessage: ClineMessage | undefined
+		const startBlockingAsk = (message: ClineMessage) => {
+			blockingAskMessage = message
+			// A complete ask owns its response even if two rows share a wall-clock timestamp.
+			askId = (this.lastBlockingAskId ?? 0) + 1
+			this.lastBlockingAskId = this.activeBlockingAskId = askId
+			this.lastMessageTs = askTs
+			onStart(askId)
+		}
+		const isCurrentAsk = () => this.activeBlockingAskId === askId && this.lastMessageTs === askTs
 
 		// Resolve auto-approval before adding the message so the state snapshot
 		// sent to the webview already carries isAnswered:true when the ask will
@@ -2115,7 +2219,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// So in this case we must make sure that the message ts is
 					// never altered after first setting it.
 					askTs = lastMessage.ts
-					this.lastMessageTs = askTs
+					startBlockingAsk(lastMessage)
 					lastMessage.text = text
 					lastMessage.partial = false
 					lastMessage.progressStatus = progressStatus
@@ -2132,12 +2236,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					})
 				} else {
 					// This is a new and complete message, so add it like normal.
+					askTs = Date.now()
 					this.askResponse = undefined
 					this.askResponseText = undefined
 					this.askResponseImages = undefined
-					askTs = Date.now()
-					this.lastMessageTs = askTs
-					await this.addToClineMessages({
+					const message: ClineMessage = {
 						ts: askTs,
 						type: "ask",
 						ask: type,
@@ -2145,17 +2248,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						isProtected,
 						isAnswered: isAutoAnswered || undefined,
 						autoApprovalDecision,
-					})
+					}
+					startBlockingAsk(message)
+					await this.addToClineMessages(message)
 				}
 			}
 		} else {
 			// This is a new non-partial message, so add it like normal.
+			askTs = Date.now()
 			this.askResponse = undefined
 			this.askResponseText = undefined
 			this.askResponseImages = undefined
-			askTs = Date.now()
-			this.lastMessageTs = askTs
-			await this.addToClineMessages({
+			const message: ClineMessage = {
 				ts: askTs,
 				type: "ask",
 				ask: type,
@@ -2163,7 +2267,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				isProtected,
 				isAnswered: isAutoAnswered || undefined,
 				autoApprovalDecision,
-			})
+			}
+			startBlockingAsk(message)
+			await this.addToClineMessages(message)
+		}
+
+		if (!isCurrentAsk()) {
+			if (queuedMessage) this.messageQueueService.releaseMessage(queuedMessage.id)
+			throw new AskIgnoredError("superseded")
 		}
 
 		const timeouts: NodeJS.Timeout[] = []
@@ -2197,6 +2308,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		} else if (approval.decision === "timeout") {
 			// Store the auto-approval timeout so it can be cancelled if user interacts
 			this.autoApprovalTimeoutRef = setTimeout(() => {
+				if (this.abort || !isCurrentAsk()) return
 				const { askResponse, text, images } = approval.fn()
 				this.handleWebviewAskResponse(askResponse, text, images)
 				this.autoApprovalTimeoutRef = undefined
@@ -2206,7 +2318,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// The state is mutable if the message is complete and the task will
 		// block (via the `pWaitFor`).
-		const isBlocking = !(this.askResponse !== undefined || this.lastMessageTs !== askTs)
+		const isBlocking = this.askResponse === undefined && isCurrentAsk()
 		const isMessageQueued = !this.messageQueueService.isEmpty()
 		// Keep queued user messages intact during command_output asks. Those asks
 		// are terminal flow-control, not conversational turns.
@@ -2231,7 +2343,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// can outrun that teardown, and a status transition published after
 		// abort would describe a task that no longer runs.
 		const armAskStatusTimers = (): void => {
-			const askStillPending = this.askResponse === undefined && this.lastMessageTs === askTs
+			const askStillPending = this.askResponse === undefined && isCurrentAsk()
 			if (!askStillPending || this.abort || partial || approval.decision !== "ask" || timeouts.length > 0) {
 				return
 			}
@@ -2244,8 +2356,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// `ask()`'s continuation reaches the teardown sweep, so liveness has
 			// to be re-checked here. Read-only: the `timeouts` ledger is never
 			// touched from the callbacks.
-			const statusTimerStillLive = (): boolean =>
-				!this.abort && this.askResponse === undefined && this.lastMessageTs === askTs
+			const statusTimerStillLive = (): boolean => !this.abort && this.askResponse === undefined && isCurrentAsk()
 
 			if (isInteractiveAsk(type)) {
 				timeouts.push(
@@ -2253,7 +2364,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						if (!statusTimerStillLive()) {
 							return
 						}
-						const message = this.findMessageByTimestamp(askTs)
+						const message = blockingAskMessage
 
 						if (message) {
 							this.interactiveAsk = message
@@ -2271,7 +2382,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						if (!statusTimerStillLive()) {
 							return
 						}
-						const message = this.findMessageByTimestamp(askTs)
+						const message = blockingAskMessage
 
 						if (message) {
 							this.resumableAsk = message
@@ -2285,7 +2396,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						if (!statusTimerStillLive()) {
 							return
 						}
-						const message = this.findMessageByTimestamp(askTs)
+						const message = blockingAskMessage
 
 						if (message) {
 							this.idleAsk = message
@@ -2326,7 +2437,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						},
 						recheckAbort.signal,
 					)
-					if (!this.abort && this.askResponse === undefined && this.lastMessageTs === askTs) {
+					if (!this.abort && this.askResponse === undefined && isCurrentAsk()) {
 						// Any outcome on a still-live ask — the user answered or the
 						// ask was superseded — leaves the message for the next
 						// consumer; the `finally` below releases the claim and the ask
@@ -2400,7 +2511,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					},
 					recheckAbort.signal,
 				)
-				if (!this.abort && this.askResponse === undefined && this.lastMessageTs === askTs) {
+				if (!this.abort && this.askResponse === undefined && isCurrentAsk()) {
 					queuedMessageId = this.applyQueuedCommandPolicyAction(action, message, resolution)
 					// A "release" outcome leaves the ask pending while the queue stays
 					// non-empty, so the arm that `isStatusMutable` gates — computed
@@ -2424,7 +2535,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		try {
 			await pWaitFor(
 				() => {
-					if (this.abort || this.askResponse !== undefined || this.lastMessageTs !== askTs) {
+					if (this.abort || this.askResponse !== undefined || !isCurrentAsk()) {
 						return true
 					}
 
@@ -2489,7 +2600,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				throw new Error(`[ZooCode#ask] task ${this.taskId}.${this.instanceId} aborted`)
 			}
 
-			if (this.lastMessageTs !== askTs) {
+			if (!isCurrentAsk()) {
 				// Could happen if we send multiple asks in a row i.e. with
 				// command_output. It's important that when we know an ask could
 				// fail, it is handled gracefully.
@@ -2505,6 +2616,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				images: this.askResponseImages,
 				segments: this.askResponseSegments,
 				queuedMessageId,
+				...(type === "completion_result" && { askTs: askId }),
 				autoDenyDetail: this.pendingAutoDenyDetail,
 			}
 			this.askResponse = undefined
@@ -2610,6 +2722,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	public supersedePendingAsk(): void {
+		this.activeBlockingAskId = undefined
 		this.lastMessageTs = Date.now()
 	}
 
@@ -3561,8 +3674,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				await this.resumePendingTaskAction(this.pendingAction)
 				return
 			}
-			;({ response, text, images, queuedMessageId } = await this.ask("completion_result", "", false))
+			const completion = await this.ask("completion_result", "", false)
+			;({ response, text, images, queuedMessageId } = completion)
 			if (response === "yesButtonClicked") {
+				// The pending action can reach disk before its assistant turn.
+				if (
+					completion.askTs !== undefined &&
+					!this.abort &&
+					!this.abandoned &&
+					this.loadedConversationContainsCompletion(action)
+				) {
+					this.markCompletionAccepted(completion.askTs)
+				}
 				return
 			}
 		}
@@ -3621,6 +3744,24 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.driveRunEvent({ tag: "initialized" })
 	}
 
+	private markTurnStarted(): void {
+		this.didRejectTool = false
+		this.didAlreadyUseTool = false
+		this.didToolFailInCurrentTurn = false
+		this.didCompleteReadingStream = false
+		this.driveRunEvent({ tag: "turnStarted" })
+	}
+
+	private markFirstChunkAwait(waiting: boolean): void {
+		this.isWaitingForFirstChunk = waiting
+		this.driveRunEvent({ tag: waiting ? "firstChunkAwaitStarted" : "firstChunkAwaitEnded" })
+	}
+
+	private markStreamReadCompleted(): void {
+		this.didCompleteReadingStream = true
+		this.driveRunEvent({ tag: "streamReadCompleted" })
+	}
+
 	markStreamStarted(): void {
 		this.isStreaming = true
 		this.driveRunEvent({ tag: "streamStarted" })
@@ -3636,8 +3777,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.driveRunEvent({ tag: "streamEnded" })
 	}
 
-	markAskStarted(ask: Exclude<Ask, { tag: "none" }>): void {
-		this.driveRunEvent({ tag: "askStarted", ask })
+	markAskStarted(ask: Exclude<Ask, { tag: "none" }>, handoffCompletionAskTs?: number): void {
+		this.driveRunEvent({
+			tag: "askStarted",
+			ask,
+			...(handoffCompletionAskTs !== undefined && { handoffCompletionAskTs }),
+		})
 	}
 
 	markAskSettled(askTs: number): void {
@@ -3646,6 +3791,25 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	markCompletionAccepted(askTs: number): void {
 		this.driveRunEvent({ tag: "completionAccepted", askTs })
+	}
+
+	/** Observe the current turn's save without delaying or retrying the history acknowledgment. */
+	async recordReplayCompletionAfterSave(askTs: number): Promise<void> {
+		const cancellation = this.assistantMessagePersistenceCancellation
+		if (!cancellation) return
+
+		const saved = await Promise.race([this.assistantMessagePersistencePromise, cancellation.promise])
+		if (
+			saved &&
+			!cancellation.cancelled &&
+			!this.abort &&
+			!this.abandoned &&
+			this.runState.phase === "running" &&
+			this.runState.ask.tag !== "approval" &&
+			this.runState.lastCompletionAskTs === askTs
+		) {
+			this.markCompletionAccepted(askTs)
+		}
 	}
 
 	get isInitialized(): boolean {
@@ -3706,6 +3870,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				isInitialized: this.isInitialized,
 				isStreaming: this.isStreaming,
 				didFinishAbortingStream: this.didFinishAbortingStream,
+				isWaitingForFirstChunk: this.isWaitingForFirstChunk,
+				didRejectTool: this.didRejectTool,
+				didAlreadyUseTool: this.didAlreadyUseTool,
+				didToolFailInCurrentTurn: this.didToolFailInCurrentTurn,
+				didCompleteReadingStream: this.didCompleteReadingStream,
 			}
 			for (const divergence of findDivergences({ event, state, fields, rejected })) {
 				if (this.reportedDivergences.has(divergenceKey(divergence))) {
@@ -3930,11 +4099,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.idleAsk = undefined
 		this.resumableAsk = undefined
 		this.interactiveAsk = undefined
-
-		// Reset streaming state to ensure clean continuation
-		this.didFinishAbortingStream = false
-		this.isStreaming = false
-		this.isWaitingForFirstChunk = false
 
 		// Ensure next API call includes full context after delegation
 		this.skipPrevResponseIdOnce = true
@@ -4288,26 +4452,23 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 					// Signals to provider that it can retrieve the saved messages
 					// from disk, as abortTask can not be awaited on in nature.
-					this.didFinishAbortingStream = true
+					this.markStreamCleanupFinished()
 				}
 
 				// Reset streaming state for each new API request
 				this.currentStreamingContentIndex = 0
 				this.currentStreamingDidCheckpoint = false
 				this.assistantMessageContent = []
-				this.didCompleteReadingStream = false
 				this.userMessageContent = []
 				this.userMessageContentReady = false
 				this.activeToolContexts.clear()
-				this.didRejectTool = false
-				this.didAlreadyUseTool = false
 				this.assistantMessageSavedToHistory = false
 				this.didFinishAbortingStream = false
 				this.resetAssistantMessagePersistence()
 				// Reset tool failure flag for each new assistant turn - this ensures that tool failures
 				// only prevent attempt_completion within the same assistant message, not across turns
 				// (e.g., if a tool fails, then user sends a message saying "just complete anyway")
-				this.didToolFailInCurrentTurn = false
+				this.markTurnStarted()
 				// A blanket command denial only suppresses queued-message approval
 				// for the turn that earned it: a message the user queues afterward
 				// (a new turn) is fair game for the next ask to answer.
@@ -4339,7 +4500,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				let assistantMessage = ""
 				let reasoningMessage = ""
 				const pendingGroundingSources: GroundingSource[] = []
-				this.isStreaming = true
+				this.markStreamStarted()
 
 				try {
 					const iterator = stream[Symbol.asyncIterator]()
@@ -4857,7 +5018,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						) {
 							// Release completion and delegation waits before joining the presenter for this failed turn.
 							this.cancelAssistantMessagePersistence()
-							this.isStreaming = false
+							this.markStreamEnded()
 							await pWaitFor(
 								() => this.dispatchState === DispatchState.IDLE || this.abort || this.abandoned,
 								{ interval: 100 },
@@ -4965,7 +5126,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						}
 					}
 				} finally {
-					this.isStreaming = false
+					if (this.isStreaming) {
+						this.markStreamEnded()
+					}
 					// Clean up the abort controller when streaming completes
 					this.currentRequestAbortController = undefined
 				}
@@ -4977,7 +5140,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					)
 				}
 
-				this.didCompleteReadingStream = true
+				this.markStreamReadCompleted()
 
 				// Set any blocks to be complete to allow `presentAssistantMessage`
 				// to finish and set `userMessageContentReady` to true.
@@ -6210,7 +6373,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		try {
 			// Awaiting first chunk to see if it will throw an error.
-			this.isWaitingForFirstChunk = true
+			this.markFirstChunkAwait(true)
 
 			const firstChunk = await detachOnAbort(iterator.next(), abortSignal)
 			// Retries after a first-chunk failure or an empty stream keep tolerance; it ends only on a real chunk.
@@ -6218,9 +6381,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				this.pendingInstructionRefresh = false
 			}
 			yield firstChunk.value
-			this.isWaitingForFirstChunk = false
+			this.markFirstChunkAwait(false)
 		} catch (error) {
-			this.isWaitingForFirstChunk = false
+			this.markFirstChunkAwait(false)
 			const isContextWindowExceededError = checkContextWindowExceededError(error)
 
 			if (!isContextWindowExceededError) {

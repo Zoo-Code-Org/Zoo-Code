@@ -15,7 +15,17 @@ export type Divergence = {
 	mismatched: Array<keyof RunStateFields>
 }
 
-export const ROUTED_FIELDS: ReadonlyArray<keyof RunStateFields> = ["abandoned", "isInitialized"]
+export const ROUTED_FIELDS: ReadonlyArray<keyof RunStateFields> = [
+	"abandoned",
+	"isInitialized",
+	"isStreaming",
+	"didFinishAbortingStream",
+	"isWaitingForFirstChunk",
+	"didRejectTool",
+	"didAlreadyUseTool",
+	"didToolFailInCurrentTurn",
+	"didCompleteReadingStream",
+]
 
 export type KnownRace = { id: RaceId; matches: (divergence: Divergence) => boolean }
 

@@ -85,6 +85,53 @@ const allEvents: RunEvent[] = [
 ]
 
 describe("nextRunState", () => {
+	it("keeps completion and its identity when a turn reset occurs with a live stream", () => {
+		const state = {
+			...completedStreaming,
+			turn: { ...initialRunState.turn, waitingForFirstChunk: true, toolFailed: true },
+		}
+		expect(accept(state, { tag: "turnStarted" })).toEqual({
+			...state,
+			turn: { ...initialRunState.turn, waitingForFirstChunk: true },
+		})
+	})
+
+	it.each([10, 9])(
+		"preserves only the matching completion identity during handoff approval (%s)",
+		(completionAskTs) => {
+			const pending = run(
+				[
+					{ tag: "askStarted", ask: { tag: "completion", askTs: 10 } },
+					{ tag: "askSettled", askTs: 10 },
+				],
+				running,
+			)
+			const retry = accept(pending, {
+				tag: "askStarted",
+				ask: { tag: "approval", askTs: 11 },
+				handoffCompletionAskTs: completionAskTs,
+			})
+			expect(retry.phase).toBe("running")
+			expect(retry.ask).toEqual({ tag: "approval", askTs: 11 })
+			reject(retry, { tag: "completionAccepted", askTs: 10 })
+			const settled = accept(retry, { tag: "askSettled", askTs: 11 })
+			const result = nextRunState(settled, { tag: "completionAccepted", askTs: 10 })
+			if (completionAskTs === 10) {
+				expect(result).toMatchObject({ ok: { phase: "completed" } })
+			} else {
+				expect(result).toEqual({ rejected: settled })
+			}
+		},
+	)
+
+	it("opens the next turn after completion and rejects a replay of the old answer", () => {
+		const nextTurn = accept(completed, { tag: "turnStarted" })
+		expect(nextTurn.phase).toBe("running")
+		expect(nextTurn.lastCompletionAskTs).toBeUndefined()
+		expect(accept(nextTurn, { tag: "streamStarted" }).stream.tag).toBe("live")
+		reject(nextTurn, { tag: "completionAccepted", askTs: 10 })
+	})
+
 	describe("turn", () => {
 		const allSet = {
 			waitingForFirstChunk: true,
@@ -314,8 +361,13 @@ describe("nextRunState", () => {
 			reject(initialRunState, { tag: "askStarted", ask: { tag: "other", askTs: 1 } })
 		})
 
-		it("rejects after completion", () => {
-			reject(completed, { tag: "askStarted", ask: { tag: "other", askTs: 1 } })
+		it("reopens completion for a new ask and clears the old completion identity", () => {
+			const ask = { tag: "approval", askTs: 11 } as const
+			const next = accept(completed, { tag: "askStarted", ask, handoffCompletionAskTs: 10 })
+			expect(next.phase).toBe("running")
+			expect(next.ask).toEqual(ask)
+			expect(next.lastCompletionAskTs).toBeUndefined()
+			reject(accept(next, { tag: "askSettled", askTs: 11 }), { tag: "completionAccepted", askTs: 10 })
 		})
 
 		it("rejects after abort", () => {
