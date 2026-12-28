@@ -869,6 +869,15 @@ describe("Single-open-task invariant", () => {
 		it.each([
 			{ when: "the session ended", picked: undefined, opened: false, own: "saved", kept: "before" },
 			{ when: "the session ended", picked: undefined, opened: false, own: undefined, kept: "before" },
+			// The task's own profile is used instead of its mode's, so there is only one profile to put back.
+			{
+				when: "the session ended",
+				picked: undefined,
+				opened: false,
+				own: "saved",
+				ofMode: "other",
+				kept: "before",
+			},
 			{ when: "the user picked another profile", picked: "other", opened: false, own: "saved", kept: "other" },
 			{ when: "the user picked another model", model: "newer", opened: false, own: "saved", kept: "saved" },
 			// The user's new task started with the restored profile, so the IDE stays on it.
@@ -882,7 +891,7 @@ describe("Single-open-task invariant", () => {
 			},
 			{ when: "the undo failed", opened: false, undoFails: true, own: "saved", kept: "saved" },
 		])("leaves the IDE on profile $kept when $when during a resume that set its own ($own)", async (testCase) => {
-			const { picked, model, opened, inUndo, undoFails, own, kept } = testCase
+			const { picked, model, opened, inUndo, undoFails, own, ofMode = "saved", kept } = testCase
 			const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
 			const { provider, registry } = makeProvider()
 			const values: Record<string, unknown> = { currentApiConfigName: "before" }
@@ -901,7 +910,7 @@ describe("Single-open-task invariant", () => {
 				evictCurrentTask: vi.fn(async () => void registry.remove("open")),
 				postStateToWebview: vi.fn(),
 				providerProfileMutationQueue: Promise.resolve(),
-				localModeConfigIds: new Map([["code", "saved"]]),
+				localModeConfigIds: new Map([["code", ofMode]]),
 				contextProxy: {
 					getValue: (key: string) => values[key],
 					setValue: async (key: string, value: unknown) => void (values[key] = value),

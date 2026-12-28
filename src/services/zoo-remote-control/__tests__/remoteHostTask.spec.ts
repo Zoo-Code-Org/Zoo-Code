@@ -49,6 +49,13 @@ describe("toRemoteHostTask", () => {
 		else expect(host.assertMayContinue).toThrow(OrganizationAllowListViolationError)
 	})
 
+	it("does not let a task that runs on another provider continue, whatever the organization allows", () => {
+		vi.mocked(CloudService.hasInstance).mockReturnValue(false)
+		const { task, host } = setup()
+		Object.assign(task, { apiConfiguration: { apiProvider: providerIdentifiers.anthropic } })
+		expect(host.assertMayContinue).toThrow("Not a Zoo Gateway task")
+	})
+
 	it("names the newest command only while one is running", () => {
 		expect(setup({ running: true }).host.runningCommandTs()).toBe(30)
 		expect(setup({ running: false }).host.runningCommandTs()).toBeUndefined()
@@ -122,6 +129,20 @@ describe("toRemoteHostTask", () => {
 				userSegments("retry with the other file"),
 				{ remote: true },
 			)
+		},
+	)
+
+	it.each(["resume_task", "resume_completed_task", "completion_result", "mistake_limit_reached"])(
+		"sends the text of a button at a %s prompt as a typed reply, the only answer whose text it reads",
+		(ask) => {
+			const { task, host } = setup({ pendingAsk: true, ask })
+			host.approveAsk({ text: "and add a test" })
+			host.approveAsk()
+			expect(task.handleWebviewAskResponse.mock.calls).toEqual([
+				["messageResponse", "and add a test", [], userSegments("and add a test")],
+				["yesButtonClicked", "", [], []],
+			])
+			expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
 		},
 	)
 

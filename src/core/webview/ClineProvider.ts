@@ -1654,9 +1654,8 @@ export class ClineProvider
 			// Not over a mode the user picked in the meantime, or one that a task they opened has taken over.
 			const switches = this.modeSwitches
 			undo.push(async () => {
-				const isInUse =
-					this.contextProxy.getValue("mode") === historyItem.mode && switches === this.modeSwitches
-				if (isSuperseded() || !isInUse) return
+				const isOurs = this.contextProxy.getValue("mode") === historyItem.mode && switches === this.modeSwitches
+				if (isSuperseded() || !isOurs) return
 				await this.updateGlobalState("mode", previousMode)
 			})
 			await this.updateGlobalState("mode", historyItem.mode)

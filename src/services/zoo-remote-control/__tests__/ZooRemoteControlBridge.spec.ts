@@ -7,6 +7,7 @@ import {
 	getZooRemoteControlAvailable,
 	isZooRemoteControlTaskConsented,
 	type ZooRemoteControlClient,
+	ZooRemoteServerWait,
 } from "@roo-code/core"
 
 import { ZooRemoteControlBridge } from "../ZooRemoteControlBridge"
@@ -181,6 +182,7 @@ describe("ZooRemoteControlBridge", () => {
 						],
 			taskStatus: options?.pendingAskTs === undefined ? TaskStatus.Running : TaskStatus.Interactive,
 			hasPendingAsk: () => options?.pendingAskTs !== undefined,
+			apiConfiguration: { apiProvider: providerIdentifiers.zooGateway },
 			handleWebviewAskResponse: vi.fn(),
 			submitUserMessage: api.sendMessage,
 			messageQueueService: { addMessage: queueMessage },
@@ -305,12 +307,13 @@ describe("ZooRemoteControlBridge", () => {
 		provider.contextProxy.getProviderSettings.mockReturnValue({
 			apiProvider: providerIdentifiers.zooGateway,
 		})
-		useLiveTask()
+		const task = useLiveTask()
 		let modelId = "zai/glm-5"
 		const updateProfileModel = vi.fn(async (...args: unknown[]) => {
 			// The provider calls the guard before it saves, so an unchanged profile must pass it.
 			;(args[3] as { beforeApply: () => void }).beforeApply()
 			modelId = (args[2] as { zooGatewayModelId: string }).zooGatewayModelId
+			Object.assign(task.apiConfiguration, { zooGatewayModelId: modelId })
 			return true
 		})
 		Object.assign(provider, {
@@ -1857,6 +1860,25 @@ describe("ZooRemoteControlBridge", () => {
 		})
 		expect(queueMessage).toHaveBeenCalledWith("hi", undefined, [{ text: "hi", source: "user" }], { remote: true })
 		bridge.dispose()
+	})
+
+	it("does not act on a poll whose session ends while its result is recorded", async () => {
+		useLiveTask()
+		const bridge = await activateEligibleBridge()
+		const record = vi.spyOn(ZooRemoteServerWait.prototype, "record")
+		client.getCommands.mockImplementationOnce(async () => {
+			record.mockImplementationOnce(() => {
+				void bridge.shutdown()
+				return "success"
+			})
+			return { ok: true, status: 200, body: { commands: [], invalidCommandIds: ["bad"] } }
+		})
+		await vi.advanceTimersByTimeAsync(2_000)
+		record.mockRestore()
+
+		expect(client.getCommands).toHaveBeenCalledTimes(1)
+		expect(bridge.isActive()).toBe(false)
+		expect(client.ackCommand).not.toHaveBeenCalled()
 	})
 
 	it("applies a Stop that arrives with an invalid command, without waiting for the answer about that one", async () => {

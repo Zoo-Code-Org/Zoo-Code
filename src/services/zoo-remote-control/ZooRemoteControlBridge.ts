@@ -747,10 +747,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (!this.active || this.disposed || this.commandPollEpoch === this.lifecycleEpoch) return
 		// flushEvents ends a session that is no longer eligible.
 		if (!this.canCallServer() || !this.evaluateEligible()) return
-		if (this.commandPollsToSkip > 0) {
-			this.commandPollsToSkip -= 1
-			return
-		}
+		if (this.commandPollsToSkip-- > 0) return
 
 		const epoch = this.lifecycleEpoch
 		this.commandPollEpoch = epoch
@@ -759,7 +756,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			if (!this.isLifecycleCurrent(epoch)) return
 
 			const outcome = await this.applyHttpResult(result)
-			if (outcome !== "success" || !result.body) return
+			if (!this.isLifecycleCurrent(epoch) || outcome !== "success" || !result.body) return
 			this.commandPollsToSkip = remotePollsToSkip(result.body.nextPollMs, COMMAND_POLL_INTERVAL_MS)
 
 			for (const commandId of result.body.invalidCommandIds ?? []) {
