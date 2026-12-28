@@ -2626,6 +2626,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// background drain, or condense that leased it settles.
 		const previousApi = this.api
 		this.apiConfiguration = newApiConfiguration
+		// A late profile update must not allocate resources after disposal starts.
+		if (this.disposalPromise) return
 		this.api = buildApiHandler(this.apiConfiguration)
 		this.retireApi(previousApi)
 

@@ -551,20 +551,23 @@ Task publication and confirmed reset share one admission owner for each `Context
 The sidebar and editor use that same context. Their task registries remain separate.
 The existing history queue now has this shared scope; there is no second queue or reset counter.
 
-| Entry                                               | Order                                                                  |
-| --------------------------------------------------- | ---------------------------------------------------------------------- |
-| `createTask`, including parent-bearing calls        | Admission, then eviction and installation                              |
-| `createTaskWithHistoryItem`, `restartTaskIfCurrent` | Admission, then history installation                                   |
-| `delegateParentAndOpenChild`                        | Admission, then parent transition; private child creation and rollback |
-| `reopenParentFromDelegation`                        | Admission, then parent transition; private parent installation         |
-| Confirmed `resetState`                              | Admission, then storage reset, auth cleanup and task removal           |
-| `dispose`                                           | Reject new admissions, wait for admitted work, then remove tasks       |
+| Entry                                               | Order                                                                                  |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `createTask`, including parent-bearing calls        | Admission, then eviction and installation                                              |
+| `createTaskWithHistoryItem`, `restartTaskIfCurrent` | Admission, then history installation                                                   |
+| `delegateParentAndOpenChild`                        | Admission, then parent transition; private child creation and rollback                 |
+| `reopenParentFromDelegation`                        | Admission, then parent transition; private parent installation                         |
+| Confirmed `resetState`                              | Admission, then storage reset, auth cleanup and task removal                           |
+| `dispose`                                           | Reject new admissions, cancel the current task, drain admitted work, then remove tasks |
 
 An admitted operation calls private bodies for nested installation. It does not enqueue again.
 Parent-only updates can retain their parent lock if they never wait for admission.
 Cancellation restoration enters admission after releasing its parent lock. It checks the exact cancelled Task instance there.
 The order is admission, parent transition, then leaf owners. No parent holder can wait for admission.
-Queued publications reject a disposed provider. Delegation checks the current parent instance before removal.
+Queued publications reject a disposed provider. The creation callback aborts admitted tasks that finish construction after their view closes.
+Disposal starts the current task abort before it waits for shared admission. The existing task abort promise owns that cleanup.
+Late profile updates retain their settings snapshot but cannot create an API handler after task disposal starts.
+Final provider teardown still waits for admitted installations and their task cleanup. Delegation checks the current parent instance before removal.
 Parent return rejects when its completing child is no longer current or runnable.
 Existing lifecycle reducers retain the persisted transition checks. Failed-history fallback stays unchanged.
 

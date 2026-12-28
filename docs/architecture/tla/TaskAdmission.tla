@@ -48,6 +48,12 @@ EXTENDS Naturals, Sequences, FiniteSets
    Reset must use the existing eviction adapter. The reducer model already covers interrupt(child). *)
 (* CR6533811396: cache publication is now checked separately by CustomModesCache.
    Interruption-failure notification remains a source gap; reset tests hold that notification pending. *)
+(* CR lifecycle check at674351f3: expect disposal to abort its task before waiting for a peer.
+   Add a disjoint disposal scenario with existing fields. Provider teardown still follows the admission drain. *)
+(* Result: base1502 passes and all12 faults fail. Real Task tests detect delayed abort, late publication and early teardown.
+   Ratchet: added2, gap1 (API resources use TaskApiLifetime). No model variable or runtime queue is added. *)
+(* Cost: one bounded disposal scenario and three fault configs; each run is bounded to90 seconds.
+   Cleanup I/O progress and cross-host behavior remain gaps. No new defect beyond the source replays was found. *)
 CONSTANT Fault
 Jobs == {"a", "b", "reset"}
 Entities == Jobs \cup {"child"}
@@ -128,9 +134,27 @@ OriginReject(j) == /\ j \in Starts /\ phase[j] = "queued"
                    /\ UNCHANGED <<captured, launched, resetBoundary>>
 IdentityNext == ReplaceInstance \/ (\E j \in Starts : OriginSubmit(j) \/ OriginPublish(j) \/ OriginReject(j))
 NoStaleApproval == scenario # "identity" \/ (\A j \in Starts : launched[j] = 0 \/ launched[j] = RequestOrigin(j))
-Init == /\ scenario \in {"admission", "lock-order", "identity"} /\ locks = EmptyLocks
+DisposeInit == /\ waiting = <<>> /\ resetBoundary = 1 /\ returnJob = FALSE
+               /\ viewOf \in {[j \in Entities |-> IF j = "b" THEN "editor" ELSE "sidebar"], [j \in Entities |-> "sidebar"]}
+               /\ registry = IF viewOf["b"] = "sidebar" THEN {} ELSE {"a"}
+               /\ captured = [j \in Starts |-> [boundary |-> 1, eligible |-> TRUE]]
+               /\ launched = [j \in Starts |-> IF j \in registry THEN 1 ELSE 0]
+               /\ phase = [j \in Jobs |-> IF j = "reset" THEN "idle" ELSE IF j = "b" THEN "admitted" ELSE "installed"]
+RequestDispose == /\ phase["reset"] = "idle" /\ phase' = [phase EXCEPT !["reset"] = "waiting"]
+                  /\ launched' = IF Fault = "lateDisposeAbort" THEN launched ELSE [j \in Starts |-> IF viewOf[j] = viewOf["reset"] THEN 0 ELSE launched[j]]
+                  /\ UNCHANGED registry
+FinishPeer == /\ phase["b"] = "admitted" /\ phase' = [phase EXCEPT !["b"] = "done"]
+              /\ registry' = registry \cup {"b"} /\ launched' = [launched EXCEPT !["b"] = IF viewOf["b"] = viewOf["reset"] /\ phase["reset"] # "idle" /\ Fault # "publishDisposedTask" THEN 0 ELSE 1]
+DisposeCleanup == /\ phase["reset"] = "waiting" /\ (phase["b"] = "done" \/ Fault = "earlyDisposeCleanup")
+                  /\ phase' = [phase EXCEPT !["reset"] = "done"] /\ registry' = {j \in registry : viewOf[j] # viewOf["reset"]}
+                  /\ launched' = [launched EXCEPT !["a"] = 0]
+DisposeNext == RequestDispose \/ FinishPeer \/ DisposeCleanup
+DisposeCancelsBeforeDrain == scenario # "dispose" \/ phase["reset"] = "idle" \/ (\A j \in (registry \cap Starts) : viewOf[j] # viewOf["reset"] \/ launched[j] = 0)
+DisposeDrainsBeforeCleanup == scenario # "dispose" \/ phase["reset"] # "done" \/ phase["b"] = "done"
+Init == /\ scenario \in {"admission", "lock-order", "identity", "dispose"} /\ locks = EmptyLocks
         /\ IF scenario = "admission" THEN AdmissionInit
             ELSE IF scenario = "identity" THEN IdentityInit
+            ELSE IF scenario = "dispose" THEN DisposeInit
             ELSE /\ waiting = <<>> /\ registry = {} /\ resetBoundary = 1
                  /\ returnJob = FALSE /\ viewOf = [j \in Entities |-> "sidebar"]
                  /\ captured = [j \in Starts |-> [boundary |-> 1, eligible |-> TRUE]] /\ launched = [j \in Starts |-> 0]
@@ -149,6 +173,7 @@ FinishPublication(j) == /\ Fault # "ownerReentry" /\ phase[j] = "critical" /\ lo
 LockNext == \E j \in Starts : TakeAdmission(j) \/ TakeParent(j) \/ Reenter(j) \/ FinishPublication(j)
 Next == IF scenario = "admission" THEN AdmissionNext /\ UNCHANGED <<scenario, locks, viewOf, returnJob>>
         ELSE IF scenario = "identity" THEN IdentityNext /\ UNCHANGED <<scenario, locks, waiting, registry, viewOf, returnJob>>
+        ELSE IF scenario = "dispose" THEN DisposeNext /\ UNCHANGED <<scenario, locks, waiting, captured, resetBoundary, viewOf, returnJob>>
         ELSE LockNext /\ UNCHANGED <<scenario, waiting, captured, launched, registry, resetBoundary, viewOf, returnJob>>
 NoAdmissionParentCycle == ~(locks.admission # "" /\ locks.parent # "" /\ locks.admission # locks.parent
                  /\ phase[locks.admission] = "parent" /\ phase[locks.parent] = "admission")

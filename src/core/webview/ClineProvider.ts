@@ -559,6 +559,10 @@ export class ClineProvider
 		// Forward <most> task events to the provider.
 		// We do something fairly similar for the IPC-based API.
 		this.taskCreationCallback = (instance: Task) => {
+			if (this._disposed) {
+				instance.requestAbort(true)
+				return
+			}
 			this.emit(RooCodeEventName.TaskCreated, instance)
 			this.taskTitleService.onTaskCreated(instance)
 
@@ -1046,9 +1050,9 @@ export class ClineProvider
 	}
 
 	/** Drain one task's memoized cleanup without preventing the remaining provider shutdown work. */
-	private async drainTaskDisposal(task: Task): Promise<void> {
+	private async drainTaskDisposal(task: Task, cleanup = () => task.dispose()): Promise<void> {
 		try {
-			await task.dispose()
+			await cleanup()
 		} catch (error) {
 			this.log(
 				`[ClineProvider#dispose] Task cleanup failed for ${task.taskId}.${task.instanceId}: ${error instanceof Error ? error.message : String(error)}`,
@@ -1070,6 +1074,8 @@ export class ClineProvider
 		// Reject any tasks still waiting for a scheduler permit so they don't
 		// hold the event loop after the provider is torn down.
 		this.taskScheduler.cancelQueued()
+		const currentTask = this.getCurrentTask()
+		if (currentTask) void this.drainTaskDisposal(currentTask, () => currentTask.abortTask(true))
 		// Finish an admitted installation before teardown removes its task. New admissions reject disposal.
 		await ClineProvider.taskAdmissions.get(this.contextProxy)
 

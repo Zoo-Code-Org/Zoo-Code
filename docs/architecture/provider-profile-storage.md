@@ -145,6 +145,9 @@ The API adapter leaves that handoff to the common path. Direct profile selection
 
 Task publication and reset share the [task admission contract](./task-lifecycle-target-architecture.md#task-admission-contract-3112).
 All publication entries use shared-context admission before parent locks. Nested installations call private bodies.
+Closing a view starts its current task abort before the shared admission drain.
+The creation callback marks late installations aborted before publication. Final provider teardown still waits for the drain.
+A stalled peer can delay final provider teardown, but it cannot keep the closing view's current task running.
 Reset clears task views sharing that context through the existing eviction path.
 Eviction records an active delegated child as interrupted and keeps the parent link.
 If that write fails, a notification tells the user to reopen the child and finish or cancel it.
@@ -260,7 +263,8 @@ This uses the distinction between an operation's runtime reference and its durab
 
 ### Custom-mode cache invalidation
 
-Each cache clear invalidates pending mode publication. A read checks that version before its global-state write and after acknowledgement.
+Each cache clear invalidates pending publication from `getCustomModes`. That method checks the version before its global-state write and after acknowledgement.
+Watcher publications and caller writes after a returned snapshot are outside this guarantee. Watcher publications do not check that generation.
 A read already in flight can return its earlier result to its original caller. It cannot refill an invalidated cache or start a stale global-state write.
 The local Memento value changes when update is called. The acknowledgement can finish later.
 This rule covers one manager in one extension host. [VS Code maintainer explanation](https://github.com/microsoft/vscode/issues/137132).

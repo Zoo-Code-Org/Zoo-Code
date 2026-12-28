@@ -29,6 +29,7 @@ import {
 	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
 	DEFAULT_WRITE_DELAY_MS,
 	providerIdentifiers,
+	RooCodeEventName,
 	openAiModelInfoSaneDefaults,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
@@ -4103,7 +4104,7 @@ describe("ClineProvider", () => {
 				shutdownComplete = true
 			})
 			.catch(() => {})
-		await vi.waitFor(() => expect(currentTask.abortTask).toHaveBeenCalledOnce())
+		await vi.waitFor(() => expect(currentTask.abortTask).toHaveBeenCalledTimes(2))
 		expect(currentTask.dispose).not.toHaveBeenCalled()
 		expect(remainingTask.abortTask).not.toHaveBeenCalled()
 
@@ -4176,7 +4177,7 @@ describe("ClineProvider", () => {
 
 		await expect(provider.dispose()).resolves.toBeUndefined()
 
-		expect(currentTask.abortTask).toHaveBeenCalledOnce()
+		expect(currentTask.abortTask).toHaveBeenCalledTimes(2)
 		expect(currentTask.dispose).toHaveBeenCalledOnce()
 		expect(remainingTask.abortTask).toHaveBeenCalledOnce()
 		expect(remainingTask.dispose).toHaveBeenCalledOnce()
@@ -9858,6 +9859,142 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				}
 			})
 
+			it("cancels its real task before a peer admission drains", async () => {
+				const { CloudService } = await import("@roo-code/cloud")
+				const cloudAvailable = vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
+				const { Task: RealTask } = await vi.importActual<typeof import("../../task/Task")>("../../task/Task")
+				function createRealTask(options: TaskOptions) {
+					return new RealTask(options)
+				}
+				vi.mocked(Task).mockImplementationOnce(createRealTask)
+				const { task } = await setupIncumbent()
+				const { buildApiHandler } = await import("../../../api")
+				const builder = vi.mocked(buildApiHandler)
+				const previousBuilder = builder.getMockImplementation()
+				const handlerTemplate = task.api
+				builder.mockImplementation(() => ({ ...handlerTemplate }))
+				const disposeApi = vi.fn()
+				const request = new AbortController()
+				const abort = vi.spyOn(task, "abortTask")
+				const cleanup = vi.spyOn(provider.customModesManager, "dispose")
+				const peer = new ClineProvider(
+					mockContext,
+					mockOutputChannel,
+					"editor",
+					provider.contextProxy,
+					new WebviewFocusTracker(),
+				)
+				vi.spyOn(peer, "postStateToWebview").mockResolvedValue(undefined)
+				let release = () => {}
+				let entered = () => {}
+				const blocked = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				const started = new Promise<void>((resolve) => {
+					entered = resolve
+				})
+				vi.spyOn(peer.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+					entered()
+					await blocked
+					return []
+				})
+				const creating = peer.createTask("peer", undefined, undefined, {
+					taskId: "peer-disposal",
+					startTask: false,
+				})
+				let closing: Promise<void> | undefined
+				let settled = false
+				try {
+					await started
+					const liveApi = task.api
+					RealTask.prototype.updateApiConfiguration.call(task, task.apiConfiguration)
+					expect(task.api).not.toBe(liveApi)
+					const stoppedApi = task.api
+					Object.assign(stoppedApi, { dispose: disposeApi })
+					task["currentRequestAbortController"] = request
+					expect(request.signal.aborted).toBe(false)
+					closing = provider.dispose().finally(() => {
+						settled = true
+					})
+					await flushMacrotasks()
+					expect(task.abort).toBe(true)
+					expect(request.signal.aborted).toBe(true)
+					expect(abort).toHaveBeenCalledWith(true)
+					expect(disposeApi).toHaveBeenCalledOnce()
+					const lateSettings: ProviderSettings = {
+						apiProvider: providerIdentifiers.openai,
+						openAiApiKey: "late-key",
+					}
+					RealTask.prototype.updateApiConfiguration.call(task, lateSettings)
+					expect(task.apiConfiguration).toEqual(lateSettings)
+					expect(task.api).toBe(stoppedApi)
+					expect(disposeApi).toHaveBeenCalledOnce()
+					expect(provider.getCurrentTask()).toBe(task)
+					expect(cleanup).not.toHaveBeenCalled()
+					expect(settled).toBe(false)
+					release()
+					const peerTask = await creating
+					await closing
+					expect(provider.getCurrentTask()).toBeUndefined()
+					expect(cleanup).toHaveBeenCalledOnce()
+					expect(abort.mock.results.at(-1)?.value).toBe(abort.mock.results[0]?.value)
+					expect(peer.getCurrentTask()).toBe(peerTask)
+				} finally {
+					release()
+					await Promise.allSettled([creating, ...(closing ? [closing] : [])])
+					await provider.dispose()
+					await peer.dispose()
+					cloudAvailable.mockRestore()
+					if (previousBuilder) builder.mockImplementation(previousBuilder)
+					else builder.mockReset()
+				}
+			})
+
+			it("does not run a real task admitted before its view closes", async () => {
+				const { CloudService } = await import("@roo-code/cloud")
+				const cloudAvailable = vi.spyOn(CloudService, "hasInstance").mockReturnValue(false)
+				await setupIncumbent()
+				const { Task: RealTask } = await vi.importActual<typeof import("../../task/Task")>("../../task/Task")
+				function createRealTask(options: TaskOptions) {
+					return new RealTask(options)
+				}
+				vi.mocked(Task).mockImplementationOnce(createRealTask)
+				const run = vi.spyOn(RealTask.prototype, "run").mockResolvedValue(undefined)
+				const published = vi.fn()
+				provider.on(RooCodeEventName.TaskCreated, published)
+				let release = () => {}
+				let entered = () => {}
+				const blocked = new Promise<void>((resolve) => {
+					release = resolve
+				})
+				const started = new Promise<void>((resolve) => {
+					entered = resolve
+				})
+				vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementationOnce(async () => {
+					entered()
+					await blocked
+					return []
+				})
+				const creating = provider.createTask("closing", undefined, undefined, { taskId: "disposed-admission" })
+				let closing: Promise<void> | undefined
+				try {
+					await started
+					closing = provider.dispose()
+					release()
+					const installed = await creating
+					await closing
+					expect(installed.abort).toBe(true)
+					expect(run.mock.contexts).not.toContain(installed)
+					expect(published).not.toHaveBeenCalled()
+					expect(provider.getCurrentTask()).toBeUndefined()
+				} finally {
+					release()
+					await Promise.allSettled([creating, ...(closing ? [closing] : [])])
+					run.mockRestore()
+					cloudAvailable.mockRestore()
+				}
+			})
+
 			it.each(["reset", "peer-reset", "start", "delegate", "return", "dispose"] as const)(
 				"orders a pending start before a later %s",
 				async (next) => {
@@ -10200,6 +10337,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				)
 				vi.spyOn(peer, "postStateToWebview").mockResolvedValue(undefined)
 				vi.spyOn(foreign, "postStateToWebview").mockResolvedValue(undefined)
+				const previousWrite = vi.mocked(safeWriteJson).getMockImplementation()
 				try {
 					const peerTask = await peer.createTask("peer", undefined, undefined, {
 						taskId: "peer-loaded",
@@ -10248,7 +10386,20 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 						t("common:answers.yes") as never,
 					)
 					if (failure) {
-						vi.spyOn(peer, "updateTaskHistory").mockRejectedValueOnce(new Error("history write failed"))
+						vi.mocked(safeWriteJson).mockImplementation(async (...args) => {
+							const data: unknown = args[1]
+							if (
+								data &&
+								typeof data === "object" &&
+								"id" in data &&
+								data.id === peerTask.taskId &&
+								"status" in data &&
+								data.status === "interrupted"
+							) {
+								throw new Error("history write failed")
+							}
+							await previousWrite?.(...args)
+						})
 						vi.mocked(vscode.window.showErrorMessage).mockReturnValueOnce(new Promise<undefined>(() => {}))
 					}
 					await provider.resetState()
@@ -10282,6 +10433,10 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 					expect(await foreign["initialModeConfigIds"]).toEqual({ code: "foreign-profile" })
 					expect(await foreign.customModesManager.getCustomModes()).toEqual(cachedModes)
 				} finally {
+					if (failure) {
+						vi.mocked(safeWriteJson).mockReset()
+						if (previousWrite) vi.mocked(safeWriteJson).mockImplementation(previousWrite)
+					}
 					await peer.dispose()
 					await foreign.dispose()
 				}
