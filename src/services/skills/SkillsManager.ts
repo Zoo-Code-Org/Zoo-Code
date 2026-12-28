@@ -516,7 +516,15 @@ export class SkillsManager {
 		const line = typeof yamlError.mark?.line === "number" ? yamlError.mark.line + 1 : undefined
 		const column = typeof yamlError.mark?.column === "number" ? yamlError.mark.column + 1 : undefined
 
-		diagnostics.push({ path, source, message: reason ?? errorMessage, line, column })
+		const diagnostic: SkillDiagnostic = { path, source, message: reason ?? errorMessage, line, column }
+		// When multiple roots resolve to the same folder (for example via symlinks), keep one
+		// diagnostic per SKILL.md path instead of reporting the same failure twice.
+		const existingIndex = diagnostics.findIndex((entry) => entry.path === path)
+		if (existingIndex !== -1) {
+			diagnostics[existingIndex] = diagnostic
+			return
+		}
+		diagnostics.push(diagnostic)
 	}
 
 	/**

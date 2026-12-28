@@ -217,6 +217,30 @@ describe("SkillsSettings", () => {
 		expect(screen.getByText("global-skill")).toBeInTheDocument()
 	})
 
+	it("renders the diagnostics alert inside the scrollable list container so Add Skill stays reachable", () => {
+		renderSkillsSettings(mockSkills, undefined, [
+			{
+				path: "/workspace/.roo/skills/broken/SKILL.md",
+				source: "project",
+				message: "bad indentation of a mapping entry",
+				line: 3,
+				column: 20,
+			},
+		])
+
+		const warning = screen.getByRole("alert")
+		const skillItem = screen.getByText("global-skill")
+		const addButton = screen
+			.getAllByTestId("button")
+			.find((btn) => btn.textContent?.includes("settings:skills.addSkill"))
+		const scrollContainer = warning.closest(".overflow-y-auto")
+
+		expect(scrollContainer).not.toBeNull()
+		expect(scrollContainer).toHaveClass("flex-1", "min-h-0")
+		expect(scrollContainer).toContainElement(skillItem)
+		expect(scrollContainer).not.toContainElement(addButton!)
+	})
+
 	it("does not show the malformed-skill warning when skillDiagnostics is absent from state", () => {
 		mockExtensionState = {
 			skills: mockSkills,

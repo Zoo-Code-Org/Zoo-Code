@@ -3378,6 +3378,130 @@ Body.`
 				expect.objectContaining({ path: skillMd, source: "global", line: 3 }),
 			])
 		})
+
+		it("surfaces the exact YAML parser reason instead of the full error line", async () => {
+			const skillDir = p(globalSkillsDir, "exact-reason-skill")
+			const skillPath = p(skillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) =>
+				dir === globalSkillsDir ? ["exact-reason-skill"] : [],
+			)
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			mockReadFile.mockResolvedValue(
+				'---\nname: exact-reason-skill\ndescription: Triggers on: "TDD"\n---\nBroken instructions',
+			)
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				{
+					path: skillPath,
+					source: "global",
+					message:
+						"incomplete explicit mapping pair; a key node is missed; or followed by a non-tabulated empty line",
+					line: 3,
+					column: 25,
+				},
+			])
+		})
+
+		it("falls back to the first line of an Error message when no YAML reason is present", async () => {
+			const skillDir = p(globalSkillsDir, "error-fallback-skill")
+			const skillPath = p(skillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) =>
+				dir === globalSkillsDir ? ["error-fallback-skill"] : [],
+			)
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			mockReadFile.mockResolvedValue("---\nname: error-fallback-skill\ndescription: Healthy\n---\nBody.")
+			vi.mocked(matter).mockImplementationOnce(() => {
+				throw new Error("first line detail\nsecond line detail")
+			})
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				{
+					path: skillPath,
+					source: "global",
+					message: "first line detail",
+					line: undefined,
+					column: undefined,
+				},
+			])
+		})
+
+		it("clears a parse diagnostic when the broken skill is deleted", async () => {
+			const skillDir = p(globalSkillsDir, "deleted-broken-skill")
+			const skillPath = p(skillDir, "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (value: string) => value)
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			mockReaddir.mockImplementation(async (dir: string) =>
+				dir === globalSkillsDir ? ["deleted-broken-skill"] : [],
+			)
+			mockReadFile.mockResolvedValue(`---
+name: deleted-broken-skill
+description: Triggers on: "TDD"
+---
+
+Body.`)
+
+			await skillsManager.discoverSkills()
+			expect(skillsManager.getSkillDiagnostics()).toHaveLength(1)
+
+			// The skill directory is deleted while the root remains readable: the file is
+			// neither read in this pass nor under a failed path or kept container, so the
+			// previous diagnostic must be dropped.
+			mockReaddir.mockImplementation(async () => [])
+			mockFileExists.mockImplementation(async () => false)
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillsMetadata()).toEqual([])
+			expect(skillsManager.getSkillDiagnostics()).toEqual([])
+		})
+
+		it("deduplicates diagnostics when two skill roots resolve to the same folder", async () => {
+			const skillPath = p(SHARED_DIR, "dup-broken-skill", "SKILL.md")
+
+			mockDirectoryExists.mockImplementation(
+				async (dir: string) => dir === globalAgentsSkillsDir || dir === globalSkillsDir,
+			)
+			mockRealpath.mockImplementation(async (value: string) =>
+				value === globalAgentsSkillsDir || value === globalSkillsDir ? SHARED_DIR : value,
+			)
+			mockStat.mockResolvedValue({ isDirectory: () => true })
+			mockFileExists.mockImplementation(async (file: string) => file === skillPath)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === SHARED_DIR ? ["dup-broken-skill"] : []))
+			mockReadFile.mockResolvedValue(`---
+name: dup-broken-skill
+description: Triggers on: "TDD"
+---
+
+Body.`)
+
+			await skillsManager.discoverSkills()
+
+			expect(skillsManager.getSkillDiagnostics()).toEqual([
+				{
+					path: skillPath,
+					source: "global",
+					message:
+						"incomplete explicit mapping pair; a key node is missed; or followed by a non-tabulated empty line",
+					line: 3,
+					column: 25,
+				},
+			])
+		})
 	})
 
 	describe("deleteSkill", () => {

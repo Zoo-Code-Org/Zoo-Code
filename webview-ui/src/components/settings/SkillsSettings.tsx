@@ -234,10 +234,21 @@ export const SkillsSettings: React.FC = () => {
 							}}
 						/>
 					</p>
+					{/* Add Skill button */}
+					<Button variant="secondary" className="py-1" onClick={() => setCreateDialogOpen(true)}>
+						<Plus />
+						{t("settings:skills.addSkill")}
+					</Button>
+				</div>
+			</div>
+
+			{/* Scrollable List Area */}
+			<div className="flex-1 overflow-y-auto px-4 py-2 min-h-0">
+				<div className="flex flex-col gap-1">
 					{skillDiagnostics.length > 0 && (
 						<div
 							role="alert"
-							className="flex gap-2 rounded-md border border-vscode-inputValidation-warningBorder bg-vscode-inputValidation-warningBackground p-3 text-sm">
+							className="mx-1 mb-1 flex gap-2 rounded-md border border-vscode-inputValidation-warningBorder bg-vscode-inputValidation-warningBackground p-3 text-sm">
 							<TriangleAlert className="mt-0.5 size-4 shrink-0" />
 							<div className="min-w-0">
 								<div className="font-medium">{t("settings:skills.diagnostics.title")}</div>
@@ -263,17 +274,6 @@ export const SkillsSettings: React.FC = () => {
 						</div>
 					)}
 
-					{/* Add Skill button */}
-					<Button variant="secondary" className="py-1" onClick={() => setCreateDialogOpen(true)}>
-						<Plus />
-						{t("settings:skills.addSkill")}
-					</Button>
-				</div>
-			</div>
-
-			{/* Scrollable List Area */}
-			<div className="flex-1 overflow-y-auto px-4 py-2 min-h-0">
-				<div className="flex flex-col gap-1">
 					{/* Project Skills Section - Only show if in a workspace */}
 					{hasWorkspace && (
 						<>
