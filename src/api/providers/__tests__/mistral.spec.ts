@@ -125,6 +125,40 @@ describe("MistralHandler", () => {
 			},
 		]
 
+		it.each(["mistral-5-flash", "mistral-5-nano"])(
+			"sends the effective output limit for %s",
+			async (apiModelId) => {
+				const cases = [
+					{ modelMaxTokens: undefined, expected: 200_000 },
+					{ modelMaxTokens: 32_768, expected: 32_768 },
+					{ modelMaxTokens: 262_144, expected: 262_144 },
+					{ modelMaxTokens: 300_000, expected: 262_144 },
+				]
+
+				for (const { modelMaxTokens, expected } of cases) {
+					const handler = new MistralHandler({ ...mockOptions, apiModelId, modelMaxTokens })
+
+					await handler.createMessage(systemPrompt, messages).next()
+
+					expect(mockCreate).toHaveBeenLastCalledWith(
+						expect.objectContaining({ model: apiModelId, maxTokens: expected }),
+						expect.anything(),
+					)
+				}
+			},
+		)
+
+		it("keeps the catalog output limit for a model without a slider", async () => {
+			const handler = new MistralHandler({ ...mockOptions, modelMaxTokens: 1_024 })
+
+			await handler.createMessage(systemPrompt, messages).next()
+
+			expect(mockCreate).toHaveBeenLastCalledWith(
+				expect.objectContaining({ maxTokens: handler.getModel().info.maxTokens }),
+				expect.anything(),
+			)
+		})
+
 		it("should create message successfully", async () => {
 			const iterator = handler.createMessage(systemPrompt, messages)
 			const result = await iterator.next()

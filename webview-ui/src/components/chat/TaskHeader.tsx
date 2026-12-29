@@ -73,7 +73,8 @@ const TaskHeader = ({
 
 	const textContainerRef = useRef<HTMLDivElement>(null)
 	const textRef = useRef<HTMLDivElement>(null)
-	const contextWindow = model?.contextWindow || 1
+	const contextWindow = model?.contextWindow
+	const hasContextWindow = typeof contextWindow === "number" && contextWindow > 0
 
 	// Calculate maxTokens (reserved for output) once for reuse in percentage and tooltip
 	const maxTokens = useMemo(
@@ -218,74 +219,76 @@ const TaskHeader = ({
 						</div>
 					</div>
 				</div>
-				{!isTaskExpanded && contextWindow > 0 && (
+				{!isTaskExpanded && (
 					<div
 						className="flex items-center justify-between text-sm text-muted-foreground/70"
 						onClick={(e) => e.stopPropagation()}>
 						<div className="flex items-center gap-2">
-							<StandardTooltip
-								content={(() => {
-									const availableSpace = contextWindow - (contextTokens || 0) - reservedForOutput
+							{hasContextWindow && (
+								<StandardTooltip
+									content={(() => {
+										const availableSpace = contextWindow - (contextTokens || 0) - reservedForOutput
 
-									return (
-										<Table className="text-base ml-1.5">
-											<TableBody>
-												<TableRow>
-													<TableCell className="font-medium whitespace-nowrap">
-														{t("chat:tokenProgress.tokensUsedLabel")}
-													</TableCell>
-													<TableCell className="text-right text-[0.9em] font-mono">
-														{formatLargeNumber(contextTokens || 0, t)} /{" "}
-														{formatLargeNumber(contextWindow, t)}
-													</TableCell>
-												</TableRow>
-												{reservedForOutput > 0 && (
-													<TableRow>
-														<TableCell className="font-medium whitespace-nowrap">
-															{t("chat:tokenProgress.reservedForResponseLabel")}
-														</TableCell>
-														<TableCell className="text-right text-[0.9em] font-mono">
-															{formatLargeNumber(reservedForOutput, t)}
-														</TableCell>
-													</TableRow>
-												)}
-												{availableSpace > 0 && (
-													<TableRow>
-														<TableCell className="font-medium whitespace-nowrap">
-															{t("chat:tokenProgress.availableSpaceLabel")}
-														</TableCell>
-														<TableCell className="text-right text-[0.9em] font-mono">
-															{formatLargeNumber(availableSpace, t)}
-														</TableCell>
-													</TableRow>
-												)}
-											</TableBody>
-										</Table>
-									)
-								})()}
-								side="top"
-								sideOffset={8}>
-								<span className="flex items-center gap-1.5">
-									{(() => {
-										// Calculate percentage of available input space used
-										// Available input space = context window - reserved for output
-										const availableInputSpace = contextWindow - reservedForOutput
-										const percentage =
-											availableInputSpace > 0
-												? Math.round(((contextTokens || 0) / availableInputSpace) * 100)
-												: 0
 										return (
-											<>
-												<CircularProgress percentage={percentage} />
-												<span>{percentage}%</span>
-											</>
+											<Table className="text-base ml-1.5">
+												<TableBody>
+													<TableRow>
+														<TableCell className="font-medium whitespace-nowrap">
+															{t("chat:tokenProgress.tokensUsedLabel")}
+														</TableCell>
+														<TableCell className="text-right text-[0.9em] font-mono">
+															{formatLargeNumber(contextTokens || 0, t)} /{" "}
+															{formatLargeNumber(contextWindow, t)}
+														</TableCell>
+													</TableRow>
+													{reservedForOutput > 0 && (
+														<TableRow>
+															<TableCell className="font-medium whitespace-nowrap">
+																{t("chat:tokenProgress.reservedForResponseLabel")}
+															</TableCell>
+															<TableCell className="text-right text-[0.9em] font-mono">
+																{formatLargeNumber(reservedForOutput, t)}
+															</TableCell>
+														</TableRow>
+													)}
+													{availableSpace > 0 && (
+														<TableRow>
+															<TableCell className="font-medium whitespace-nowrap">
+																{t("chat:tokenProgress.availableSpaceLabel")}
+															</TableCell>
+															<TableCell className="text-right text-[0.9em] font-mono">
+																{formatLargeNumber(availableSpace, t)}
+															</TableCell>
+														</TableRow>
+													)}
+												</TableBody>
+											</Table>
 										)
 									})()}
-								</span>
-							</StandardTooltip>
+									side="top"
+									sideOffset={8}>
+									<span className="flex items-center gap-1.5">
+										{(() => {
+											// Calculate percentage of available input space used
+											// Available input space = context window - reserved for output
+											const availableInputSpace = contextWindow - reservedForOutput
+											const percentage =
+												availableInputSpace > 0
+													? Math.round(((contextTokens || 0) / availableInputSpace) * 100)
+													: 0
+											return (
+												<>
+													<CircularProgress percentage={percentage} />
+													<span>{percentage}%</span>
+												</>
+											)
+										})()}
+									</span>
+								</StandardTooltip>
+							)}
 							{!!totalCost && (
 								<>
-									<span>·</span>
+									{hasContextWindow && <span>·</span>}
 									<StandardTooltip
 										content={
 											hasSubtasks ? (
@@ -322,13 +325,15 @@ const TaskHeader = ({
 							)}
 						</div>
 						<div
-							className="flex items-center gap-1 ml-8 w-60 min-w-[120px] shrink"
+							className="flex items-center justify-end gap-1 ml-8 w-60 min-w-[120px] shrink"
 							onClick={(e) => e.stopPropagation()}>
-							<ContextWindowProgress
-								contextWindow={contextWindow}
-								contextTokens={contextTokens || 0}
-								maxTokens={maxTokens ?? undefined}
-							/>
+							{hasContextWindow && (
+								<ContextWindowProgress
+									contextWindow={contextWindow}
+									contextTokens={contextTokens || 0}
+									maxTokens={maxTokens ?? undefined}
+								/>
+							)}
 							{condenseButton}
 						</div>
 					</div>
@@ -370,25 +375,25 @@ const TaskHeader = ({
 						<div className="pt-3 mt-2 -mx-2.5 px-2.5 border-t border-vscode-sideBar-background">
 							<table className="w-full text-sm">
 								<tbody>
-									{contextWindow > 0 && (
-										<tr>
-											<th
-												className="font-medium text-left align-top w-1 whitespace-nowrap pr-3 h-[24px]"
-												data-testid="context-window-label">
-												{t("chat:task.contextWindow")}
-											</th>
-											<td className="font-light align-top">
-												<div className={`max-w-md -mt-1.5 flex flex-nowrap gap-1`}>
+									<tr>
+										<th
+											className="font-medium text-left align-top w-1 whitespace-nowrap pr-3 h-[24px]"
+											data-testid={hasContextWindow ? "context-window-label" : undefined}>
+											{hasContextWindow && t("chat:task.contextWindow")}
+										</th>
+										<td className="font-light align-top">
+											<div className="max-w-md -mt-1.5 flex flex-nowrap gap-1">
+												{hasContextWindow && (
 													<ContextWindowProgress
 														contextWindow={contextWindow}
 														contextTokens={contextTokens || 0}
 														maxTokens={maxTokens ?? undefined}
 													/>
-													{condenseButton}
-												</div>
-											</td>
-										</tr>
-									)}
+												)}
+												{condenseButton}
+											</div>
+										</td>
+									</tr>
 
 									<tr>
 										<th className="font-medium text-left align-top w-1 whitespace-nowrap pr-3 h-[24px]">

@@ -67,6 +67,7 @@ vi.mock("../../mentions/processUserContentMentions", () => ({
 function buildTask(provider: ProviderStub | undefined) {
 	const task = Object.create(Task.prototype) as Task
 	setAbortLatch(task, false)
+	task.markInitialized()
 	;(task as any).clineMessages = []
 	;(task as any).askResponse = undefined
 	;(task as any).askResponseText = undefined

@@ -25,17 +25,33 @@
 \* Property gate: shared Fable and Mythos limits, pricing, and reasoning tests pass.
 \* Result: no new runtime defect or false alarm.
 \* The review preceded the extension of the invariants.
+\* PR 3143 review in chat: 0 covered, 4 added (#1 through #4), 6 gaps.
+\* BedrockClaude52 covers #3 and #4. Gaps #5 through #10 concern integration, docs, or duplicate tests.
+\* Vertex sources: getModel and getAnthropicProviderReasoning.
+\* Vertex sinks: SDK requests from createMessage and completePrompt.
+\* Failure: Vertex omits the beta header or drop_block for a binding model.
+\* Invariant: both Vertex paths send both fields for binding models.
+\* Expectation: the old paths fail this rule. The review preceded the spec extension.
+\* Cost: about two minutes to extend and replay. TLC checked 66 states.
+\* The base passed and all six fault configs failed.
+\* Vertex request tests failed on each missing header path and passed after the fix.
+\* No new defect or false alarm was found. These checks use no live Vertex calls.
 CONSTANT RequestBoundary
 VARIABLE source
 BoundModels == {"fable52", "mythos52"}
 Models == BoundModels \cup {"fable51", "opus5", "sonnet45"}
-Domain == [model : Models, choice : {"required", "named", "omitted", "none"},
+DirectInputs == [route : {"directStream"}, model : Models, choice : {"required", "named", "omitted", "none"},
            parallel : {"unset", "on", "off"}]
+VertexInputs == [route : {"vertexStream", "vertexCompletion"},
+                 model : BoundModels \cup {"fable51"}, choice : {"omitted"}, parallel : {"unset"}]
+Domain == DirectInputs \cup VertexInputs
 Init == source \in Domain
 Next == UNCHANGED source
 Spec == Init /\ [][Next]_source
 sink == RequestBoundary[source]
 HeaderScope == sink.bindingBeta = (source.model \in BoundModels)
-ForcedChoice == source.model \in (BoundModels \cup {"fable51"}) /\ source.choice \in {"required", "named"}
+ForcedChoice == source.route = "directStream" /\ source.model \in (BoundModels \cup {"fable51"}) /\ source.choice \in {"required", "named"}
                 => sink.choice = "auto" /\ sink.disableParallel = (source.parallel = "off")
+VertexBindingBody == source.route # "directStream"
+                     => sink.dropsBlock = (source.model \in BoundModels)
 ====
