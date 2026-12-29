@@ -69,21 +69,33 @@
 \* Round 3 (PR 2959, thread 5015448816): 1 covered (the source row names
 \* provider.setMode), 0 added, 0 gap; the SubmitSwitch comment now matches.
 
+\* Review ratchet (PR 2959): split the proposed submit wait and guard read into
+\* SubmitStart, SubmitWaitDone and SubmitSwitch. SubmitGuardOrder is "AfterWait" by
+\* default and "BeforeWait" in the sabotage variant. Result: MentionRequestOrder.cfg
+\* passes (240 distinct states); HistoryOff fails NoStaleReplacement (32), NoGuard
+\* fails NoSwitchAfterCancel (8), SubmitGuardBeforeWait fails NoSwitchAfterCancel
+\* (97), SubmitGuardOff fails NoSwitchAfterCancel (65), WaitFirst fails NoSpinnerGap (6).
+
 \* MC: the base cfg drops the mode assignments; each variant maps one constant through
 \* MentionRequestOrderMC. The body holds the defaults as operator definitions.
 VARIABLES aborted, content, row, loop, switchedAfterCancel,
+          submitState, submitSawAborted,
           revoked, newerHistory, preparation, staleReplacement
 
 HistoryGuard == "On"
 Guard == "On"
 SubmitGuard == "On"
+SubmitGuardOrder == "AfterWait"
 Order == "RowFirst"
 \* Guard: the slash-command path reads it before handleModeSwitch. SubmitGuard: the proposed
 \* submission guard reads the task's cancellation state after the proposed mode-initialization
 \* wait. Neither the wait nor the guard is in Task.submitUserMessage on main. Each is "On" or "Off".
+\* SubmitGuardOrder: "AfterWait" reads aborted in SubmitSwitch in the same turn as the
+\* call; "BeforeWait" reads aborted in SubmitStart before the wait completes.
 
 historyVars == <<revoked, newerHistory, preparation, staleReplacement>>
-vars == <<aborted, content, row, loop, switchedAfterCancel, historyVars>>
+submitVars == <<submitState, submitSawAborted>>
+vars == <<aborted, content, row, loop, switchedAfterCancel, submitVars, historyVars>>
 
 TypeOK ==
     /\ revoked \in BOOLEAN /\ newerHistory \in BOOLEAN
@@ -93,6 +105,8 @@ TypeOK ==
     /\ row \in {"none", "shown"}
     /\ loop \in {"idle", "waiting"}
     /\ switchedAfterCancel \in BOOLEAN
+    /\ submitState \in {"idle", "waiting", "ready", "done"}
+    /\ submitSawAborted \in BOOLEAN
 
 Init ==
     /\ revoked = FALSE /\ newerHistory = FALSE
@@ -102,52 +116,73 @@ Init ==
     /\ row = "none"
     /\ loop = "idle"
     /\ switchedAfterCancel = FALSE
+    /\ submitState = "idle"
+    /\ submitSawAborted = FALSE
 
 \* The user cancels the task at any time. A TaskStarted listener can do it.
 Cancel == /\ aborted' = TRUE /\ revoked' = TRUE
-          /\ UNCHANGED <<content, row, loop, switchedAfterCancel, newerHistory, preparation, staleReplacement>>
+          /\ UNCHANGED <<content, row, loop, switchedAfterCancel, submitVars, newerHistory, preparation, staleReplacement>>
 
 \* The expansion ends. A command with a mode runs handleModeSwitch. The guard reads aborted.
 Expand ==
     /\ content = "pending"
     /\ content' = "done"
     /\ switchedAfterCancel' = (switchedAfterCancel \/ (aborted /\ Guard = "Off"))
-    /\ UNCHANGED <<aborted, row, loop, historyVars>>
+    /\ UNCHANGED <<aborted, row, loop, submitVars, historyVars>>
+
+\* The submission enters the proposed pending mode-initialization wait. In "BeforeWait"
+\* mode, it reads the cancellation state before the wait completes.
+SubmitStart ==
+    /\ submitState = "idle"
+    /\ submitState' = "waiting"
+    /\ submitSawAborted' = IF SubmitGuardOrder = "BeforeWait" THEN aborted ELSE FALSE
+    /\ UNCHANGED <<aborted, content, row, loop, switchedAfterCancel, historyVars>>
+
+\* The proposed mode-initialization wait finishes. In "BeforeWait" mode, submitSawAborted
+\* keeps the stale value read in SubmitStart before the wait.
+SubmitWaitDone ==
+    /\ submitState = "waiting"
+    /\ submitState' = "ready"
+    /\ UNCHANGED <<aborted, content, row, loop, switchedAfterCancel, submitSawAborted, historyVars>>
 
 \* The submission reaches provider.setMode once its pending initialization settles. Both the
-\* wait and the guard are proposed and are not in Task.submitUserMessage on main: the proposed
-\* guard reads the task's cancellation state after the proposed wait, so a cancel inside blocks it.
+\* wait and the guard are proposed and are not in Task.submitUserMessage on main. In
+\* "AfterWait" mode, the guard reads aborted here in the same turn as the call. In
+\* "BeforeWait" mode, it uses submitSawAborted captured before the wait.
 SubmitSwitch ==
-    /\ switchedAfterCancel' = (switchedAfterCancel \/ (aborted /\ SubmitGuard = "Off"))
-    /\ UNCHANGED <<aborted, content, row, loop, historyVars>>
+    /\ submitState = "ready"
+    /\ submitState' = "done"
+    /\ LET sawAborted == IF SubmitGuardOrder = "BeforeWait" THEN submitSawAborted ELSE aborted
+       IN switchedAfterCancel' = (switchedAfterCancel \/ (aborted /\ (SubmitGuard = "Off" \/ ~sawAborted)))
+    /\ UNCHANGED <<aborted, content, row, loop, submitSawAborted, historyVars>>
 
 \* The loop shows the row, then waits. The loop does not run after a cancel.
 ShowRow ==
     /\ ~aborted /\ row = "none"
     /\ row' = "shown"
-    /\ UNCHANGED <<aborted, content, loop, switchedAfterCancel, historyVars>>
+    /\ UNCHANGED <<aborted, content, loop, switchedAfterCancel, submitVars, historyVars>>
 
 Wait ==
     /\ ~aborted /\ loop = "idle"
     /\ \/ Order = "WaitFirst"
        \/ row = "shown"
     /\ loop' = "waiting"
-    /\ UNCHANGED <<aborted, content, row, switchedAfterCancel, historyVars>>
+    /\ UNCHANGED <<aborted, content, row, switchedAfterCancel, submitVars, historyVars>>
 
 \* Disposal or a generation change revokes the preparation without an abort flag.
 Revoke == /\ revoked' = TRUE
-          /\ UNCHANGED <<aborted, content, row, loop, switchedAfterCancel, newerHistory, preparation, staleReplacement>>
+          /\ UNCHANGED <<aborted, content, row, loop, switchedAfterCancel, submitVars, newerHistory, preparation, staleReplacement>>
 
 SaveNewer == /\ revoked /\ newerHistory' = TRUE
-             /\ UNCHANGED <<aborted, content, row, loop, switchedAfterCancel, revoked, preparation, staleReplacement>>
+             /\ UNCHANGED <<aborted, content, row, loop, switchedAfterCancel, submitVars, revoked, preparation, staleReplacement>>
 
 \* The callback checks ownership before it calls the replacement sink.
 Replace == /\ preparation = "pending" /\ preparation' = "done"
            /\ staleReplacement' = (staleReplacement \/
                  (newerHistory /\ (HistoryGuard = "Off" \/ ~revoked)))
-           /\ UNCHANGED <<aborted, content, row, loop, switchedAfterCancel, revoked, newerHistory>>
+           /\ UNCHANGED <<aborted, content, row, loop, switchedAfterCancel, submitVars, revoked, newerHistory>>
 
-Next == Cancel \/ Expand \/ SubmitSwitch \/ ShowRow \/ Wait \/ Revoke \/ SaveNewer \/ Replace \/ UNCHANGED vars
+Next == Cancel \/ Expand \/ SubmitStart \/ SubmitWaitDone \/ SubmitSwitch \/ ShowRow \/ Wait \/ Revoke \/ SaveNewer \/ Replace \/ UNCHANGED vars
 NoStaleReplacement == ~staleReplacement
 Spec == Init /\ [][Next]_vars
 

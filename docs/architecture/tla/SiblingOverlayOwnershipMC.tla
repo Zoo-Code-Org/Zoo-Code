@@ -6,6 +6,7 @@ DeletingMode == TRUE
 NoOwnCheckMode == "NoOwnCheck"
 NoPinCheckMode == "NoPinCheck"
 NoQueueMode == "NoQueue"
+RestoreWithoutBumpMode == FALSE
 TrustVerifyMode == "TrustVerify"
 ValueVerifyMode == "ValueVerify"
 ====

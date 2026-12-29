@@ -95,7 +95,8 @@
 \* Configs: SiblingOverlayOwnership.cfg must pass. Must fail: .InstallsWithoutReReading,
 \* .CertifiesValuesNotPair, .IgnoresThePinRecheck, .PavesTheSiblingOwnOverlay,
 
-\* .CommitsWithoutJoiningTheQueue, .AcceptsAbsentRecordAlways.
+\* .CommitsWithoutJoiningTheQueue, .AcceptsAbsentRecordAlways, .RestoreLowersRev.
+\* RestoreLowersRev sets RestoreBumps to FALSE and fails InstalledMatchesStore (118 states).
 \* Not modeled: a second profile name, the shared selection, secret storage, the webview,
 
 \* and any write that lands after the install (the next refresh sees that value).
@@ -110,6 +111,7 @@ EXTENDS Naturals
 
 Mode == "Queue"
 Deleting == FALSE
+RestoreBumps == TRUE
 
 RecordIds == { "p", "q" }
 Vals == { "c", "n", "o" }
@@ -151,6 +153,25 @@ Snapshot ==
   /\ pending' = TRUE
   /\ cap' = store
   /\ UNCHANGED <<store, pin, own, inst, newerWrites, insideA, insideS, done, writes, installedOverAbsent>>
+
+\* Before the snapshot, when RestoreBumps is FALSE, a save moves the record to revision 1
+\* so a later Restore can lower it back to 0 and a subsequent save can reuse revision 1.
+PreSnapshotSave ==
+  /\ ~RestoreBumps /\ ~pending /\ ~done /\ store.id # Nil /\ store.rev = 0
+  /\ store' = [ id |-> store.id, rev |-> store.rev + 1, val |-> "n" ]
+  /\ UNCHANGED <<pin, own, inst, cap, newerWrites, insideA, insideS, pending, done, writes, installedOverAbsent>>
+
+\* A rollback restores an earlier record value. Matching CompensateRestore with
+\* RestoreBumps = FALSE, it lowers store.rev so a later save can reuse a captured pair.
+Restore ==
+  /\ pending /\ ~done /\ writes < MaxWrites /\ store.id # Nil
+  /\ (RestoreBumps \/ store.rev > 0)
+  /\ writes' = writes + 1
+  /\ newerWrites' = newerWrites + 1
+  /\ store' = [ id |-> store.id,
+                rev |-> IF RestoreBumps THEN store.rev + 1 ELSE store.rev - 1,
+                val |-> "c" ]
+  /\ UNCHANGED <<pin, own, inst, cap, insideA, insideS, pending, done, installedOverAbsent>>
 
 \* Another host saves the same name through its own manager: the revision moves and this
 \* view's queue cannot see it. The value may repeat what the record already held.
@@ -250,8 +271,10 @@ ARelease ==
   /\ UNCHANGED <<store, pin, own, inst, cap, newerWrites, insideS, pending, writes, installedOverAbsent>>
 
 Next ==
+  \/ PreSnapshotSave
   \/ Snapshot
   \/ ExternalSave
+  \/ Restore
   \/ OtherDeletes
   \/ Recreate
   \/ RecordGone
