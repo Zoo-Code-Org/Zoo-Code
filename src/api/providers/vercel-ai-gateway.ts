@@ -15,7 +15,7 @@ import {
 import { ApiHandlerOptions, GetModelsOptions } from "../../shared/api"
 
 import { ApiStream } from "../transform/stream"
-import { convertToOpenAiMessages, fillMissingReasoningContent } from "../transform/openai-format"
+import { convertToOpenAiMessages } from "../transform/openai-format"
 import { addCacheBreakpoints } from "../transform/caching/vercel-ai-gateway"
 import { resolveCacheTtl } from "../transform/caching/ttl"
 
@@ -78,10 +78,9 @@ export class VercelAiGatewayHandler extends RouterProvider implements SingleComp
 	): ApiStream {
 		const { id: modelId, info } = await this.fetchModel()
 
-		const history = convertToOpenAiMessages(messages)
 		const openAiMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
 			{ role: "system", content: systemPrompt },
-			...(info.preserveReasoning ? fillMissingReasoningContent(history) : history),
+			...convertToOpenAiMessages(messages),
 		]
 
 		if (VERCEL_AI_GATEWAY_PROMPT_CACHING_MODELS.has(modelId) && info.supportsPromptCache) {

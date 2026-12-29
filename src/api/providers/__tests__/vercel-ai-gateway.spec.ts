@@ -567,8 +567,6 @@ describe("VercelAiGatewayHandler", () => {
 					],
 				},
 				{ role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: "hello" }] },
-				{ role: "assistant", content: "An answer from a different model" },
-				{ role: "user", content: "Continue" },
 			]
 
 			async function run(modelId: string, preserveReasoning?: boolean) {
@@ -592,7 +590,7 @@ describe("VercelAiGatewayHandler", () => {
 				return { chunks, messages: mockCreate.mock.calls[0][0].messages }
 			}
 
-			it("sends reasoning for each assistant message and yields new reasoning", async () => {
+			it("sends earlier reasoning back and yields new reasoning", async () => {
 				const { chunks, messages } = await run(beam, true)
 
 				expect(chunks).toEqual([
@@ -605,15 +603,13 @@ describe("VercelAiGatewayHandler", () => {
 						reasoning_content: "I must read the file.",
 						tool_calls: expect.any(Array),
 					}),
-					{ role: "assistant", content: "An answer from a different model", reasoning_content: " " },
 				])
 			})
 
-			it("does not yield reasoning or add a placeholder for other models", async () => {
-				const { chunks, messages } = await run("anthropic/claude-sonnet-4.5")
+			it("does not yield reasoning for other models", async () => {
+				const { chunks } = await run("anthropic/claude-sonnet-4.5")
 
 				expect(chunks).toEqual([{ type: "text", text: "Done" }])
-				expect(messages).toContainEqual({ role: "assistant", content: "An answer from a different model" })
 			})
 		})
 

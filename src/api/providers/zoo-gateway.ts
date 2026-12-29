@@ -19,7 +19,7 @@ import { t } from "../../i18n"
 import { ZooGatewaySessionChangedError } from "../../utils/errors"
 
 import { ApiStream } from "../transform/stream"
-import { convertToOpenAiMessages, fillMissingReasoningContent } from "../transform/openai-format"
+import { convertToOpenAiMessages } from "../transform/openai-format"
 import { addCacheBreakpoints } from "../transform/caching/vercel-ai-gateway"
 import { resolveCacheTtl } from "../transform/caching/ttl"
 
@@ -342,10 +342,9 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 
 			const { id: modelId, info } = await settleOnAbort(this.fetchModel(), callerSignal, this.service.name)
 
-			const history = convertToOpenAiMessages(messages)
 			const openAiMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
 				{ role: "system", content: systemPrompt },
-				...(info.preserveReasoning ? fillMissingReasoningContent(history) : history),
+				...convertToOpenAiMessages(messages),
 			]
 
 			// Apply prompt caching for models that support it
