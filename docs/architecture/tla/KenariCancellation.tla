@@ -65,14 +65,18 @@
 \* depth 3. The behaviour is now a reachable state whose outcome is enforced by NoSignalAfterDispose.
 \* Requiring bridged moves that trace to Bridge, Throw, CancelAfterDispose, four states at depth 3.
 
-\* Cost: about 12 agent minutes. FOUND: base passes (205 generated, 136 distinct, depth 8); BridgeLeak
-\* violates F3 at 79 generated (depth 5); BufferedChunkPulled violates F1 at 157 (depth 7);
-
-\* StartReadUnguarded violates F1 at 119 (depth 6); CancelSkipsSignal violates F2 at 28 (depth 3);
-\* LateCancelSetsSignal violates NoSignalAfterDispose at 54 (depth 4);
-
-\* DropsTimeout violates CallerSignalReachesSdk at 47 (depth 4); TimeoutSkipsSignal violates
-\* TimeoutExpiresRaisesSdk at 70 (depth 5). Counts are for this head; found vs expected: held.
+\* Cost: about 12 agent minutes. FOUND: base passes (249 generated, 160 distinct, depth 8);
+\* BridgeLeak violates BridgeDetachedOnEarlyReturn (114 generated, 83 distinct, depth 5);
+\* BufferedChunkPulled violates NoPullAfterCancel (202 generated, 139 distinct, depth 7);
+\* BuildAfterCancel violates NoBuildAfterCancel (138 generated, 86 distinct, depth 5);
+\* CancelSkipsSignal violates CancelReachesSdkSignal (36 generated, 31 distinct, depth 3);
+\* DropsTimeout violates CallerSignalReachesSdk (61 generated, 48 distinct, depth 4);
+\* LateCancelSetsSignal violates NoSignalAfterDispose (74 generated, 57 distinct, depth 4);
+\* ReportAfterCancel violates NoPullAfterCancel (163 generated, 110 distinct, depth 6);
+\* ReportAfterTimeout violates NoWorkAfterTimeout (150 generated, 104 distinct, depth 6);
+\* StartReadUnguarded violates NoPullAfterCancel (162 generated, 110 distinct, depth 6);
+\* TimeoutSkipsSignal violates TimeoutExpiresRaisesSdk (10 generated, 10 distinct, depth 2).
+\* Counts are for this head; found vs expected: held.
 
 \* Gate: per config run java -XX:+UseParallelGC -cp C:/tools/tla2tools.jar tlc2.TLC -metadir <tmp> -config <cfg> KenariCancellationMC.tla (Git-bash mount: /c/tools/tla2tools.jar).
 \* The committed check.sh carries -noGenerateSpecTE; TLC 2.19 on this box rejects it, so that flag is dropped here.
