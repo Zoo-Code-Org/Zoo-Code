@@ -76,22 +76,21 @@ Dispose(i) ==
 
 \* No-wipe setPanel: each branch assigns only its own slot (branch-only; main wipes the
 \* other slot). Wipe mode reproduces the main shape; i = "none" is a slot clear.
+\* Derive wipedSlot from the old and new sibling slot values in every mode.
 
 SetPanel(s, i) ==
   /\ s \in Surfaces
   /\ i \in active \union {"none"}
   /\ (s = "sidebar" =>
       /\ sSlot' = i
-      /\ (Mode = "Wipe" =>
-          /\ tSlot' = "none"
-          /\ wipedSlot' = IF tSlot # "none" THEN "tab" ELSE "none")
-      /\ (Mode # "Wipe" => /\ tSlot' = tSlot /\ wipedSlot' = wipedSlot))
+      /\ tSlot' = IF Mode = "Wipe" THEN "none" ELSE tSlot)
   /\ (s = "tab" =>
       /\ tSlot' = i
-      /\ (Mode = "Wipe" =>
-          /\ sSlot' = "none"
-          /\ wipedSlot' = IF sSlot # "none" THEN "sidebar" ELSE "none")
-      /\ (Mode # "Wipe" => /\ sSlot' = sSlot /\ wipedSlot' = wipedSlot))
+      /\ sSlot' = IF Mode = "Wipe" THEN "none" ELSE sSlot)
+  /\ wipedSlot' =
+       IF s = "sidebar" /\ tSlot # "none" /\ tSlot' = "none" THEN "tab"
+       ELSE IF s = "tab" /\ sSlot # "none" /\ sSlot' = "none" THEN "sidebar"
+       ELSE wipedSlot
   /\ UNCHANGED <<active, surface, paletteOffer, lastState, originOwner, lastTarget>>
 
 \* The user focuses a surface; the palette when-clauses read it. PaletteFault always offers
