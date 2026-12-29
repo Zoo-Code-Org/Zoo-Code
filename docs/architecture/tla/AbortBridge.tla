@@ -1,133 +1,63 @@
 ---- MODULE AbortBridge ----
-\* Authoritative copy: PR #2960 owns AbortBridge.tla, AbortBridgeMC.tla, and the AbortBridge*.cfg files.
-\* PR #2626 dropped its older duplicate AbortBridge* files in commit 299abf266 so these fixes stay intact.
-
+\* Authoritative copy: PR #2960 owns AbortBridge.tla, AbortBridgeMC.tla, and AbortBridge*.cfg.
+\* PR #2626 dropped its older duplicate AbortBridge* files in commit 299abf266.
 \* Subsystem: bridgeExternalAbortSignal in src/api/providers/utils/abort-signal.ts.
-\* Source: the caller's external signal. The onAbort hook is planned; see the interface note.
-
-\* Sinks: the dispose handle handed to the caller, and the per-request controller
-\* a provider keeps as its stop-button handle.
-
-\* Modeled: the already-aborted path, the abort-during-request path, the caller's own stop
-\* on the supplied controller first, the dispose detach, and one hook that may throw.
-
-\* Oracle: the hook body. The model carries no reason state; reason passthrough is
-\* not modeled here and lands with the migration.
-
-\* Expected before the run: TLC finds a hook-before-abort interleaving on the already-aborted
-\* path, and a throwing hook dropping dispose there while the live path keeps it.
-
-\* A double run is not expected: the code invokes the hook from one place per path, so a
-\* double run has to come from a new interleaving.
-
-\* Failure 1: a hook that throws on the already-aborted path escapes the call, so the caller
-\* never receives dispose and cannot detach what it was never handed.
-
-\* Failure 2: the hook runs before the controller aborts, so a hook that inspects the request
-\* signal sees a request that has not been cancelled yet.
-
-\* Failure 3: a hook that throws before the controller aborts swallows the abort: the caller
-\* believes it cancelled the request and the signal never settles.
-
-\* Failure 4: the hook runs twice for one cancellation, so a provider side effect (abort a
-\* client, cancel a token source) fires twice for one stop.
-
-\* Failure 5: dispose does not detach, so a later external abort still reaches this request
-\* after the caller cleaned up.
-
-\* Failure 6: the caller stops the supplied controller first, and the later external abort
-\* does not run the hook, so the promised provider side effect never happens.
-
-\* Invariant CallerHasDispose is the opposite of Failure 1: the call returns, so the caller
-\* holds dispose, whatever the hook did.
-
-\* Invariant HookSeesAbortFirst is the opposite of Failure 2: whenever the hook ran, the
-\* request controller was already aborted at that moment.
-
-\* Invariant AbortNotLost is the opposite of Failure 3: while the caller still expects the
-\* relay, an external abort leaves the request controller aborted.
-
-\* Invariant HookAtMostOnce is the opposite of Failure 4.
-
-\* Invariant NoAbortAfterDispose is the opposite of Failure 5: once dispose ran, no later
-\* external abort reaches the request.
-
-\* Invariant ExternalAbortRunsHook is the opposite of Failure 6: when the listener was still
-\* attached as the external signal aborted, the hook ran at least once.
-
-\* Invariants NoHookWithoutExternal and ReturnedIsSupplied: with no external signal the hook
-\* never runs and the caller's own controller comes back (broken controller-only branch).
-
-\* Invariant provenance, declared: written from the four inline findings and the two failure
-\* paths, after the guard. They state the failure, not the guard; only Variant selects it.
-
-\* Variants: Fixed is the guarded code (a hook error is reported, not propagated); Unfixed
-\* is the code before the guard on the already-aborted path, so the throw escapes.
-
-\* NotifyFirst runs the hook before controller.abort(); SwallowAbort runs the hook first and
-\* drops its error; DoubleRun runs the hook twice for one cancellation.
-
-\* DetachSkipped returns a dispose that never removes the listener; SkipAfterCallerAbort
-\* drops the notify when the controller is already aborted.
+\* Source: the caller's external signal. The onAbort hook is planned (see Interface).
+\* Sinks: the dispose handle handed to the caller, and the per-request controller.
+\* Modeled: pre-aborted path, live path, caller abort before external abort, dispose
+\* detach, and one hook that may throw.
+\* Oracle: the hook body. Reason state is not modeled; reason passthrough lands with migration.
+\* Expected before run: TLC finds hook-before-abort on the pre-aborted path, and a throwing
+\* hook dropping dispose there while the live path keeps it. A double run is not expected
+\* because the code calls the hook from one place per path.
+\* Failure 1: a throwing hook on the pre-aborted path escapes; caller never receives dispose.
+\* Failure 2: the hook runs before controller.abort(), so the request looks uncancelled.
+\* Failure 3: a throwing hook before controller.abort() swallows the abort.
+\* Failure 4: the hook runs twice for one cancellation.
+\* Failure 5: dispose does not detach, so a later external abort reaches the request.
+\* Failure 6: caller stops the supplied controller first, and the later external abort skips the hook.
+\* Invariants (opposite of each failure):
+\* CallerHasDispose (F1): the call returns, so the caller holds dispose even if the hook throws.
+\* HookSeesAbortFirst (F2): whenever the hook ran, the controller was already aborted.
+\* AbortNotLost (F3): while the relay is active, an external abort aborts the controller.
+\* HookAtMostOnce (F4): hookRan <= 1.
+\* NoAbortAfterDispose (F5): after dispose runs, no later external abort reaches the request.
+\* ExternalAbortRunsHook (F6): if attached at external abort, the hook ran at least once.
+\* NoHookWithoutExternal / ReturnedIsSupplied: with no external signal, hook never runs and
+\* the caller's own controller comes back.
+\* PreAbortedRunsHook: on the pre-aborted path after the call starts, the hook ran at least once.
+\* Invariant provenance: written from the four inline findings and failure paths after the guard.
+\* Variants: Fixed is guarded (hook errors are reported, not propagated). Unfixed lets the
+\* pre-aborted throw escape. NotifyFirst runs hook before abort. SwallowAbort runs hook first
+\* and drops its error. DoubleRun calls hook twice. DetachSkipped leaves the listener attached.
+\* SkipAfterCallerAbort skips notify when controller is already aborted.
 \* PreAbortedSkipsHook skips the hook on the pre-aborted path to verify PreAbortedRunsHook.
-
-\* FOUND, read off the raw TLC output: the gate reports the first violated invariant and TLC
-\* stops there, so each row below is that failure.
-
-\* Fixed violates none of the eight invariants over 68 distinct states; those states include
-\* the caller-abort action before the external abort.
-
-\* Unfixed violates CallerHasDispose over 22 states: the call does not return on the
-\* already-aborted path, so the caller never holds dispose. The live path keeps dispose.
-
-\* NotifyFirst violates HookSeesAbortFirst over 21 states: nothing in the structure forces
-\* controller.abort() before the hook; only the statement order does.
-
-\* SwallowAbort violates AbortNotLost over 22 states: the hook runs first, its error is
-\* dropped, and the controller abort is dropped with it; that config checks AbortNotLost alone.
-
-\* DoubleRun violates HookAtMostOnce over 33 states; DetachSkipped violates NoAbortAfterDispose
-\* over 55 states. Both are injected, not found: a null result, recorded as data.
-
-\* SkipAfterCallerAbort violates ExternalAbortRunsHook over 54 states; injected. The guarded
-\* model runs the hook once after a caller-first abort, so the ordering is measured.
-
-\* AbortNotLost holds in Fixed: with the guard, a hook error cannot swallow the abort.
-
-\* Cost: wall clock 6.352542464 s total, the start/stop stamps around the seven java
-\* invocations; one invocation per config, seven configs.
-
-\* Interface: at this head bridgeExternalAbortSignal takes only the external signal; it has
-\* no onAbort hook and no supplied controller. The model covers the planned interface: the
-
-\* hook and the supplied controller belong to PR #2626 (open, unmerged), and the migration
-\* PRs #2628-#2633 extend this spec further.
-
+\* FOUND (raw TLC output; TLC stops at the first violated invariant per config):
+\* AbortBridge.cfg (Fixed): passes all 9 invariants over 68 distinct states (140 generated, exit 0).
+\* AbortBridge.Unfixed.cfg: violates CallerHasDispose over 22 distinct states (exit 12).
+\* AbortBridge.NotifyFirst.cfg: violates HookSeesAbortFirst over 21 distinct states (exit 12).
+\* AbortBridge.SwallowAbort.cfg: violates AbortNotLost over 22 distinct states (exit 12, AbortNotLost only).
+\* AbortBridge.DoubleRun.cfg: violates HookAtMostOnce over 33 distinct states (exit 12, injected).
+\* AbortBridge.DetachSkipped.cfg: violates NoAbortAfterDispose over 55 distinct states (exit 12, injected).
+\* AbortBridge.SkipAfterCallerAbort.cfg: violates ExternalAbortRunsHook over 54 distinct states (exit 12, injected).
+\* AbortBridge.PreAbortedSkipsHook.cfg: violates PreAbortedRunsHook over 21 distinct states (exit 12, injected).
+\* Cost: 6.6 s wall clock across 8 java invocations (one per config; PreAbortedSkipsHook 0.8 s).
+\* Previous run (7 configs, 8 invariants): 6.352542464 s total wall clock.
+\* Interface: at this head bridgeExternalAbortSignal takes only the external signal (no onAbort
+\* hook or supplied controller). The hook and supplied controller belong to PR #2626 (open,
+\* unmerged); migration PRs #2628-#2633 extend this spec further.
 \* Invariants that apply to the current function: CallerHasDispose, NoAbortAfterDispose,
-\* NoHookWithoutExternal. The hook, controller and hook-order invariants describe the
-
-\* planned interface only; a passing gate here does not show the current function meets them.
-
+\* NoHookWithoutExternal. The hook, controller, and hook-order invariants describe the planned
+\* interface only; a pass here does not show the current function meets them.
 \* Review: PR 2626 round 2, four inline findings (4690260914, 4690260919, 4690260925,
-\* 4690260930), covered 4, added 0, gap 0; each mapped to an invariant. Round 3: reason
-
-\* passthrough and the JSDoc reason asymmetry land with the migration.
-
-\* Test evidence, kept separate from this carrier model: the abort-signal.spec.ts tests cover
-\* the current signal-only bridge (absent signal, pre-aborted, forwarding, disposal). The
-
-\* hook-behavior tests are pending; they land with PR #2626. The caller-aborts-first
-\* interleaving stays modeled by CallerAbort and measured by ExternalAbortRunsHook; its
-
-\* test lands with the migration.
-
-\* Ratchet round 2026-12-13 (#2960): 2 header findings; gap 2 (test provenance and interface
-\* claims are not model behavior; fixed by the header correction). Totals: covered 4, added 0,
-
-\* gap 2.
-
-\* Round 2026-12-22 (#2960): 3 findings, 3 covered (reason claim removed; live-path fault applied;
-\* early-hook controller state recorded). Totals: covered 7, added 0, gap 2.
+\* 4690260930), covered 4, added 0, gap 0. Round 3: reason passthrough lands with migration.
+\* Test evidence: abort-signal.spec.ts covers the current signal-only bridge (absent signal,
+\* pre-aborted, forwarding, disposal). Hook tests land with PR #2626; caller-first abort test
+\* lands with migration.
+\* Ratchet round 2026-12-13 (#2960): 2 header findings; gap 2 (fixed by header correction).
+\* Totals: covered 4, added 0, gap 2.
+\* Round 2026-12-22 (#2960): 3 findings, 3 covered (reason claim removed; live-path fault
+\* applied; early-hook controller state recorded). Totals: covered 7, added 0, gap 2.
 
 EXTENDS Naturals, TLC
 Variant == "Fixed"
