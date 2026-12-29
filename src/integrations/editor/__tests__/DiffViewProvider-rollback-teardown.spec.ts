@@ -6,6 +6,7 @@
 // pruned to what these tests use. No suppression and no Stryker directive appears in this file.
 
 import * as fs from "fs/promises"
+import { createDirectoriesForFile } from "../../../utils/fs"
 import { DiffViewProvider, DIFF_VIEW_URI_SCHEME } from "../DiffViewProvider"
 import * as vscode from "vscode"
 import { makePosition, makeTextDocument, makeTextEditor, makeUri } from "../../../test-utils/vscode"
@@ -1349,6 +1350,239 @@ describe("DiffViewProvider", () => {
 				.mockResolvedValueOnce(newerEditor)
 
 			const firstOpen = diffViewProvider.open("mock-target-file.ts")
+			try {
+				await firstOpenEntered
+				await diffViewProvider.reset()
+				diffViewProvider.editType = "modify"
+				await diffViewProvider.open("mock-target-file.ts")
+
+				Object.defineProperty(vscode.window.tabGroups, "all", {
+					value: [{ tabs: [newerDiffTab] }],
+					configurable: true,
+				})
+				closeSpy.mockClear()
+
+				resolveFirstOpen(buildActiveDiffEditor())
+				await firstOpen
+
+				expect(diffViewProvider["isEditing"]).toBe(true)
+				expect(diffViewProvider["activeDiffEditor"]).toBe(newerEditor)
+				expect(closeSpy).not.toHaveBeenCalled()
+			} finally {
+				resolveFirstOpen(buildActiveDiffEditor())
+				await firstOpen.catch(() => {})
+				if (originalTabs) {
+					Object.defineProperty(vscode.window.tabGroups, "all", originalTabs)
+				} else {
+					Object.defineProperty(vscode.window.tabGroups, "all", { value: [], configurable: true })
+				}
+				closeSpy.mockRestore()
+			}
+		})
+
+		it("open() skips placeholder write and removes created dirs when reset runs during createDirectoriesForFile", async () => {
+			const createdDirs = [`${mockCwd}/nested`, `${mockCwd}/nested/sub`]
+			let resolveMkdir!: (dirs: string[]) => void
+			let markMkdirEntered!: () => void
+			const mkdirEntered = new Promise<void>((resolve) => {
+				markMkdirEntered = resolve
+			})
+			const mkdirGate = new Promise<string[]>((resolve) => {
+				resolveMkdir = resolve
+			})
+			vi.mocked(createDirectoriesForFile).mockImplementationOnce(async () => {
+				markMkdirEntered()
+				return mkdirGate
+			})
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "create"
+			const openPromise = diffViewProvider.open("nested/sub/new-file.ts")
+			try {
+				await mkdirEntered
+				await diffViewProvider.reset()
+
+				resolveMkdir(createdDirs)
+				await openPromise
+
+				expect(fs.writeFile).not.toHaveBeenCalled()
+				expect(fs.rmdir).toHaveBeenCalledTimes(2)
+				expect(fs.rmdir).toHaveBeenNthCalledWith(1, createdDirs[1])
+				expect(fs.rmdir).toHaveBeenNthCalledWith(2, createdDirs[0])
+				expect(diffViewProvider["createdDirs"]).toEqual([])
+				expect(diffViewProvider["isEditing"]).toBe(false)
+			} finally {
+				resolveMkdir([])
+				await openPromise.catch(() => {})
+			}
+		})
+
+		it("stale open() does not remove created dirs when a newer transaction owns the same path during createDirectoriesForFile", async () => {
+			const createdDirs = [`${mockCwd}/nested`, `${mockCwd}/nested/sub`]
+			const newerEditor = buildActiveDiffEditor()
+			let resolveFirstMkdir!: (dirs: string[]) => void
+			let markFirstMkdirEntered!: () => void
+			const firstMkdirEntered = new Promise<void>((resolve) => {
+				markFirstMkdirEntered = resolve
+			})
+			const firstMkdirGate = new Promise<string[]>((resolve) => {
+				resolveFirstMkdir = resolve
+			})
+			vi.mocked(createDirectoriesForFile)
+				.mockImplementationOnce(async () => {
+					markFirstMkdirEntered()
+					return firstMkdirGate
+				})
+				.mockResolvedValueOnce(createdDirs)
+			vi.spyOn(
+				diffViewProvider as unknown as { openDiffEditor: () => Promise<vscode.TextEditor> },
+				"openDiffEditor",
+			).mockResolvedValueOnce(newerEditor)
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "create"
+			const firstOpen = diffViewProvider.open("nested/sub/new-file.ts")
+			try {
+				await firstMkdirEntered
+				await diffViewProvider.reset()
+				diffViewProvider.editType = "create"
+				await diffViewProvider.open("nested/sub/new-file.ts")
+				vi.mocked(fs.writeFile).mockClear()
+				vi.mocked(fs.rmdir).mockClear()
+
+				resolveFirstMkdir(createdDirs)
+				await firstOpen
+
+				expect(fs.writeFile).not.toHaveBeenCalled()
+				expect(fs.rmdir).not.toHaveBeenCalled()
+				expect(diffViewProvider["createdDirs"]).toEqual(createdDirs)
+				expect(diffViewProvider["activeDiffEditor"]).toBe(newerEditor)
+			} finally {
+				resolveFirstMkdir([])
+				await firstOpen.catch(() => {})
+			}
+		})
+
+		it("open() unlinks empty placeholder and removes created dirs when reverted while placeholder write is pending", async () => {
+			const createdDirs = [`${mockCwd}/pending-dir`]
+			const newFilePath = `${mockCwd}/pending-dir/new-file.ts`
+			let resolveWrite!: () => void
+			let markWriteEntered!: () => void
+			const writeEntered = new Promise<void>((resolve) => {
+				markWriteEntered = resolve
+			})
+			const writeGate = new Promise<void>((resolve) => {
+				resolveWrite = resolve
+			})
+			vi.mocked(createDirectoriesForFile).mockResolvedValueOnce(createdDirs)
+			vi.mocked(fs.writeFile).mockImplementationOnce(async () => {
+				markWriteEntered()
+				await writeGate
+			})
+			vi.mocked(fs.stat).mockResolvedValueOnce({ size: 0 } as Awaited<ReturnType<typeof fs.stat>>)
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "create"
+			const openPromise = diffViewProvider.open("pending-dir/new-file.ts")
+			try {
+				await writeEntered
+				await diffViewProvider.reset()
+
+				resolveWrite()
+				await openPromise
+
+				expect(fs.stat).toHaveBeenCalledWith(newFilePath)
+				expect(fs.unlink).toHaveBeenCalledWith(newFilePath)
+				expect(fs.rmdir).toHaveBeenCalledWith(createdDirs[0])
+				expect(diffViewProvider["createdDirs"]).toEqual([])
+				expect(diffViewProvider["isEditing"]).toBe(false)
+			} finally {
+				resolveWrite()
+				await openPromise.catch(() => {})
+			}
+		})
+
+		it("stale open() keeps placeholder and dirs intact when a newer transaction owns the same path during placeholder write", async () => {
+			const createdDirs = [`${mockCwd}/pending-dir`]
+			const newerEditor = buildActiveDiffEditor()
+			let resolveFirstWrite!: () => void
+			let markFirstWriteEntered!: () => void
+			const firstWriteEntered = new Promise<void>((resolve) => {
+				markFirstWriteEntered = resolve
+			})
+			const firstWriteGate = new Promise<void>((resolve) => {
+				resolveFirstWrite = resolve
+			})
+			vi.mocked(createDirectoriesForFile).mockResolvedValueOnce(createdDirs).mockResolvedValueOnce(createdDirs)
+			vi.mocked(fs.writeFile)
+				.mockImplementationOnce(async () => {
+					markFirstWriteEntered()
+					await firstWriteGate
+				})
+				.mockResolvedValueOnce(undefined)
+			vi.spyOn(
+				diffViewProvider as unknown as { openDiffEditor: () => Promise<vscode.TextEditor> },
+				"openDiffEditor",
+			).mockResolvedValueOnce(newerEditor)
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "create"
+			const firstOpen = diffViewProvider.open("pending-dir/new-file.ts")
+			try {
+				await firstWriteEntered
+				await diffViewProvider.reset()
+				diffViewProvider.editType = "create"
+				await diffViewProvider.open("pending-dir/new-file.ts")
+				vi.mocked(fs.stat).mockClear()
+				vi.mocked(fs.unlink).mockClear()
+				vi.mocked(fs.rmdir).mockClear()
+
+				resolveFirstWrite()
+				await firstOpen
+
+				expect(fs.stat).not.toHaveBeenCalled()
+				expect(fs.unlink).not.toHaveBeenCalled()
+				expect(fs.rmdir).not.toHaveBeenCalled()
+				expect(diffViewProvider["createdDirs"]).toEqual(createdDirs)
+				expect(diffViewProvider["activeDiffEditor"]).toBe(newerEditor)
+			} finally {
+				resolveFirstWrite()
+				await firstOpen.catch(() => {})
+			}
+		})
+
+		it("stale open() treats equivalent resolved paths as owned by the newer transaction", async () => {
+			const originalTabs = Object.getOwnPropertyDescriptor(vscode.window.tabGroups, "all")
+			const closeSpy = vi.spyOn(vscode.window.tabGroups, "close").mockResolvedValue(true)
+			const newerDiffTab = {
+				input: makeDiffTabInput(DIFF_VIEW_URI_SCHEME, mockTargetPath),
+				label: "mock-target-file.ts (diff)",
+				isDirty: false,
+				isPinned: false,
+			}
+			const newerEditor = buildActiveDiffEditor()
+			let resolveFirstOpen!: (editor: vscode.TextEditor) => void
+			let markFirstOpenEntered!: () => void
+			const firstOpenEntered = new Promise<void>((resolve) => {
+				markFirstOpenEntered = resolve
+			})
+			const firstOpenGate = new Promise<vscode.TextEditor>((resolve) => {
+				resolveFirstOpen = resolve
+			})
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "modify"
+			vi.spyOn(
+				diffViewProvider as unknown as { openDiffEditor: () => Promise<vscode.TextEditor> },
+				"openDiffEditor",
+			)
+				.mockImplementationOnce(async () => {
+					markFirstOpenEntered()
+					return firstOpenGate
+				})
+				.mockResolvedValueOnce(newerEditor)
+
+			const firstOpen = diffViewProvider.open("./mock-target-file.ts")
 			try {
 				await firstOpenEntered
 				await diffViewProvider.reset()

@@ -149,6 +149,11 @@ export class DiffViewProvider {
 		this.isEditing = true
 		this.writeCommitted = false
 		const generation = ++this.transactionGeneration
+		const isStale = () => this.transactionGeneration !== generation || !this.isEditing
+		const anotherTransactionOwnsPath = () =>
+			this.isEditing &&
+			this.relPath !== undefined &&
+			arePathsEqual(path.resolve(this.cwd, this.relPath), absolutePath)
 
 		// Capture the current scroll position before we close the tab so we can
 		// restore it after saving/reverting.
@@ -180,13 +185,40 @@ export class DiffViewProvider {
 		}
 
 		// For new files, create any necessary directories and keep track of new
-		// directories to delete if the user denies the operation.
-		this.createdDirs = [...this.adoptedCreatedDirs, ...(await createDirectoriesForFile(absolutePath))]
+		// directories to delete if the user denies the operation. Keep them local
+		// until the stale checks pass so a cancelled open cannot overwrite a newer
+		// transaction's createdDirs.
+		const localCreatedDirs = await createDirectoriesForFile(absolutePath)
+		if (isStale()) {
+			if (!anotherTransactionOwnsPath()) {
+				for (let i = localCreatedDirs.length - 1; i >= 0; i--) {
+					await fs.rmdir(localCreatedDirs[i]).catch(() => {})
+				}
+			}
+			return
+		}
 
 		// Make sure the file exists before we open it.
 		if (!fileExists) {
 			await fs.writeFile(absolutePath, "")
+			if (isStale()) {
+				if (!anotherTransactionOwnsPath()) {
+					try {
+						if ((await fs.stat(absolutePath)).size === 0) {
+							await fs.unlink(absolutePath).catch(() => {})
+						}
+					} catch {
+						// Ignore missing or unreadable placeholder during stale open cleanup.
+					}
+					for (let i = localCreatedDirs.length - 1; i >= 0; i--) {
+						await fs.rmdir(localCreatedDirs[i]).catch(() => {})
+					}
+				}
+				return
+			}
 		}
+
+		this.createdDirs = [...this.adoptedCreatedDirs, ...localCreatedDirs]
 
 		// If the file was already open, close it (must happen after showing the
 		// diff view since if it's the only tab the column will close).
@@ -237,8 +269,8 @@ export class DiffViewProvider {
 		this.snapshotPreviewTabs = this.captureUnrelatedPreviewTabs(absolutePath)
 
 		const diffEditor = await this.openDiffEditor()
-		if (this.transactionGeneration !== generation || !this.isEditing) {
-			if (!this.isEditing || this.relPath !== relPath) {
+		if (isStale()) {
+			if (!anotherTransactionOwnsPath()) {
 				const staleDiffTabs = vscode.window.tabGroups.all
 					.flatMap((tg) => tg.tabs)
 					.filter(
