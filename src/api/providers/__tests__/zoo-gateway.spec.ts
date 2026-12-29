@@ -27,6 +27,7 @@ vitest.mock("../../../i18n", () => ({
 }))
 
 import type { MockInstance } from "vitest"
+import type { Anthropic } from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 
 import { zooGatewayDefaultModelId, ZOO_GATEWAY_DEFAULT_TEMPERATURE } from "@roo-code/types"
@@ -511,6 +512,71 @@ describe("ZooGatewayHandler", () => {
 				"common:zooAuth.errors.budget_exceeded",
 				"common:zooAuth.buttons.add_credits",
 			)
+		})
+
+		describe("models that need earlier reasoning", () => {
+			const beam = "reflection/beam-contributor"
+			const history: Anthropic.Messages.MessageParam[] = [
+				{ role: "user", content: "Read a.txt" },
+				{
+					role: "assistant",
+					content: [
+						{
+							type: "reasoning",
+							text: "I must read the file.",
+						} as unknown as Anthropic.Messages.TextBlockParam,
+						{ type: "tool_use", id: "call_1", name: "read_file", input: { path: "a.txt" } },
+					],
+				},
+				{ role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: "hello" }] },
+				{ role: "assistant", content: "An answer from a different model" },
+				{ role: "user", content: "Continue" },
+			]
+
+			async function run(modelId: string, preserveReasoning?: boolean) {
+				const { getModels } = await import("../fetchers/modelCache")
+				vitest.mocked(getModels).mockResolvedValueOnce({
+					[modelId]: {
+						maxTokens: 8192,
+						contextWindow: 262144,
+						supportsPromptCache: false,
+						preserveReasoning,
+					},
+				})
+				mockCreate.mockImplementation(async () =>
+					asyncStreamFrom([
+						{ choices: [{ delta: { reasoning: "Thinking", reasoning_content: "Thinking" } }] },
+						{ choices: [{ delta: { content: "Done" } }] },
+					]),
+				)
+				const handler = new ZooGatewayHandler({ ...mockOptions, zooGatewayModelId: modelId })
+				const chunks = await collectStream(handler.createMessage("system", history))
+				return { chunks, messages: mockCreate.mock.calls[0][0].messages }
+			}
+
+			it("sends reasoning for each assistant message and yields new reasoning", async () => {
+				const { chunks, messages } = await run(beam, true)
+
+				expect(chunks).toEqual([
+					{ type: "reasoning", text: "Thinking" },
+					{ type: "text", text: "Done" },
+				])
+				const assistants = messages.filter((message: { role: string }) => message.role === "assistant")
+				expect(assistants).toEqual([
+					expect.objectContaining({
+						reasoning_content: "I must read the file.",
+						tool_calls: expect.any(Array),
+					}),
+					{ role: "assistant", content: "An answer from a different model", reasoning_content: " " },
+				])
+			})
+
+			it("does not yield reasoning or add a placeholder for other models", async () => {
+				const { chunks, messages } = await run("anthropic/claude-sonnet-4.5")
+
+				expect(chunks).toEqual([{ type: "text", text: "Done" }])
+				expect(messages).toContainEqual({ role: "assistant", content: "An answer from a different model" })
+			})
 		})
 	})
 

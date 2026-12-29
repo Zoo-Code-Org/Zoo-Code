@@ -15,7 +15,7 @@ import {
 import { ApiHandlerOptions, GetModelsOptions } from "../../shared/api"
 
 import { ApiStream } from "../transform/stream"
-import { convertToOpenAiMessages } from "../transform/openai-format"
+import { convertToOpenAiMessages, fillMissingReasoningContent } from "../transform/openai-format"
 import { addCacheBreakpoints } from "../transform/caching/vercel-ai-gateway"
 import { resolveCacheTtl } from "../transform/caching/ttl"
 
@@ -27,6 +27,7 @@ import type {
 } from "../index"
 import { RouterProvider } from "./router-provider"
 import { getVercelAiGatewayModels } from "./fetchers/vercel-ai-gateway"
+import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 
 // Extend OpenAI's CompletionUsage to include Vercel AI Gateway specific fields
 interface VercelAiGatewayUsage extends OpenAI.CompletionUsage {
@@ -77,9 +78,10 @@ export class VercelAiGatewayHandler extends RouterProvider implements SingleComp
 	): ApiStream {
 		const { id: modelId, info } = await this.fetchModel()
 
+		const history = convertToOpenAiMessages(messages)
 		const openAiMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
 			{ role: "system", content: systemPrompt },
-			...convertToOpenAiMessages(messages),
+			...(info.preserveReasoning ? fillMissingReasoningContent(history) : history),
 		]
 
 		if (VERCEL_AI_GATEWAY_PROMPT_CACHING_MODELS.has(modelId) && info.supportsPromptCache) {
@@ -121,6 +123,13 @@ export class VercelAiGatewayHandler extends RouterProvider implements SingleComp
 			}
 
 			const delta = chunk.choices[0]?.delta
+			// The task keeps this text only for models that need it back. A condense request
+			// sends all kept reasoning, and other models can reject reasoning they did not sign.
+			const reasoning = info.preserveReasoning ? extractReasoningFromDelta(delta) : undefined
+			if (reasoning) {
+				yield { type: "reasoning", text: reasoning }
+			}
+
 			if (delta?.content) {
 				yield {
 					type: "text",

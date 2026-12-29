@@ -19,7 +19,7 @@ import { t } from "../../i18n"
 import { ZooGatewaySessionChangedError } from "../../utils/errors"
 
 import { ApiStream } from "../transform/stream"
-import { convertToOpenAiMessages } from "../transform/openai-format"
+import { convertToOpenAiMessages, fillMissingReasoningContent } from "../transform/openai-format"
 import { addCacheBreakpoints } from "../transform/caching/vercel-ai-gateway"
 import { resolveCacheTtl } from "../transform/caching/ttl"
 
@@ -31,6 +31,7 @@ import type {
 } from "../index"
 import { NOT_PROVIDED } from "./constants"
 import { RouterProvider } from "./router-provider"
+import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 import { getConfiguredZooServiceBaseUrl, getZooGatewayModels } from "./fetchers/zoo-gateway"
 import {
 	bridgeExternalAbortSignal,
@@ -341,9 +342,10 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 
 			const { id: modelId, info } = await settleOnAbort(this.fetchModel(), callerSignal, this.service.name)
 
+			const history = convertToOpenAiMessages(messages)
 			const openAiMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
 				{ role: "system", content: systemPrompt },
-				...convertToOpenAiMessages(messages),
+				...(info.preserveReasoning ? fillMissingReasoningContent(history) : history),
 			]
 
 			// Apply prompt caching for models that support it
@@ -429,6 +431,13 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 						}
 
 						const delta = chunk.choices[0]?.delta
+						// The task keeps this text only for models that need it back. A condense request
+						// sends all kept reasoning, and other models can reject reasoning they did not sign.
+						const reasoning = info.preserveReasoning ? extractReasoningFromDelta(delta) : undefined
+						if (reasoning) {
+							yield { type: "reasoning", text: reasoning }
+						}
+
 						if (delta?.content) {
 							yield {
 								type: "text",

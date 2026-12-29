@@ -312,6 +312,22 @@ export interface ConvertToOpenAiMessagesOptions {
 	mergeToolResultText?: boolean
 }
 
+/**
+ * Gives each assistant message without `reasoning_content` a placeholder.
+ *
+ * Some models reject the request if one earlier assistant message has no reasoning, and they
+ * treat an empty string as missing. Messages from a different model have no reasoning to send.
+ */
+export function fillMissingReasoningContent(
+	messages: OpenAI.Chat.ChatCompletionMessageParam[],
+): OpenAI.Chat.ChatCompletionMessageParam[] {
+	return messages.map((message) =>
+		message.role === "assistant" && !(message as ReasoningPassthroughFields).reasoning_content
+			? { ...message, reasoning_content: " " }
+			: message,
+	)
+}
+
 export function convertToOpenAiMessages(
 	anthropicMessages: Anthropic.Messages.MessageParam[],
 	options?: ConvertToOpenAiMessagesOptions,
