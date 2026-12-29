@@ -51,12 +51,22 @@ export function currentStatusEventType(
 	isAnswered: (message: ClineMessage) => boolean,
 ) {
 	if (task.taskStatus !== TaskStatus.Running) return `task_${task.taskStatus}` as const
+	// Set once the accepted result is saved, and until a new turn starts. Condensing the context starts none.
+	if (task.runState.phase === "completed") return "task_completed"
 	// A task counts as running for a moment after it presents its result, and again once that is answered.
-	// An accepted result is saved before the task is complete.
 	const last = task.clineMessages.at(-1)
 	if (last?.ask !== "completion_result" || last.partial) return "task_active"
-	if (task.runState.phase === "completed") return "task_completed"
 	return isAnswered(last) ? "task_active" : "task_idle"
+}
+
+/** Whether the user deleted this message while its event was on the way. Unknown for a task that is not open. */
+export function wasDeletedFrom(
+	task: { taskId: string; clineMessages: ClineMessage[] } | undefined,
+	{ taskId, message }: { taskId: string; message: ClineMessage },
+) {
+	if (task?.taskId !== taskId || !Array.isArray(task.clineMessages)) return false
+	const key = remoteMessageKey(taskId, message)
+	return !task.clineMessages.some((current) => remoteMessageKey(taskId, current) === key)
 }
 
 /**

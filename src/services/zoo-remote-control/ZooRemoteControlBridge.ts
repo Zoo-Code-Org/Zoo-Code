@@ -7,6 +7,7 @@ import {
 	refuseInvalidCommands,
 	RemoteCommandQueue,
 	type ZooRemoteHandledCommands,
+	wasDeletedFrom,
 	generateZooRemoteInstanceId,
 	isZooRemoteControlEligible,
 	nextZooRemoteEventSeq,
@@ -456,6 +457,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private handleMessageEvent(payload: TaskMessagePayload): void {
 		if (!this.active || !this.acceptsTaskContent(payload.taskId)) return
+		if (wasDeletedFrom(this.provider.getCurrentTask(), payload)) return
 
 		const shaped = {
 			taskId: payload.taskId,

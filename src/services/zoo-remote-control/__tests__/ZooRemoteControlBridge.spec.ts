@@ -2656,8 +2656,14 @@ describe("ZooRemoteControlBridge", () => {
 		})
 	})
 
+	/** Like a real task, which adds a message to its transcript before it reports it. */
 	function emitMessage(ts: number, text = `m${ts}`, taskId = "task-1") {
 		const message = { ts, type: "say", say: "text", text, partial: false }
+		type OpenTask = { taskId: string; clineMessages?: { ts: number }[] }
+		const task = (provider.getCurrentTask as () => OpenTask | undefined)()
+		if (task?.taskId === taskId && task.clineMessages?.every((current) => current.ts !== ts)) {
+			task.clineMessages.push(message)
+		}
 		provider.emit(RooCodeEventName.Message, { taskId, action: "created", message })
 	}
 
@@ -2989,13 +2995,37 @@ describe("ZooRemoteControlBridge", () => {
 			const uploaded = sentEvents().length
 			expect(uploaded).toBeLessThan(60)
 
-			task.clineMessages = [...task.clineMessages]
+			task.clineMessages = task.clineMessages.slice(0, 1)
 			finish({ ok: true, status: 200 })
 			await vi.advanceTimersByTimeAsync(300)
 			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
 			// The snapshot replaces the removed messages; the status is not in it, so it still goes out.
 			const later = sentEvents().slice(uploaded)
 			expect(later.map((event) => event.message?.ts ?? event.type)).toEqual(["task_idle"])
+			bridge.dispose()
+		})
+
+		it("does not send a message whose event comes after the user deleted it", async () => {
+			const task = useLiveTask()
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(100)
+			client.postEvents.mockClear()
+			client.postSnapshot.mockClear()
+			const [first] = task.clineMessages
+			const deleted = { ts: 50, type: "say", say: "text", text: "secret", messageId: "deleted" }
+			// The task reports a message only after the chat got it, and the user deletes it in between.
+			task.clineMessages.push(deleted)
+			task.clineMessages = [first]
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+
+			for (const partial of [true, false]) {
+				const message = { ...deleted, partial }
+				provider.emit(RooCodeEventName.Message, { taskId: "task-1", action: "created", message })
+			}
+			emitMessage(60)
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(sentEvents().flatMap(({ message }) => (message ? [message.ts] : []))).toEqual([60])
 			bridge.dispose()
 		})
 
