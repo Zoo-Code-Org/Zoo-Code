@@ -165,6 +165,30 @@ export class DiffViewProvider {
 				this.adoptedCreatedDirs = [...missingAdopted, ...this.adoptedCreatedDirs]
 			}
 		}
+		const cleanupOrTransferDirs = async (dirs: string[]) => {
+			if (anotherTransactionOwnsPath()) {
+				transferCreatedDirs(dirs)
+				return
+			}
+			const remaining = [...dirs]
+			for (let i = dirs.length - 1; i >= 0; i--) {
+				if (anotherTransactionOwnsPath()) {
+					transferCreatedDirs(remaining)
+					return
+				}
+				try {
+					await fs.rmdir(dirs[i])
+					remaining.splice(i, 1)
+				} catch (err) {
+					if (isEnoent(err)) {
+						remaining.splice(i, 1)
+					}
+				}
+			}
+			if (remaining.length > 0 && anotherTransactionOwnsPath()) {
+				transferCreatedDirs(remaining)
+			}
+		}
 
 		// Capture the current scroll position before we close the tab so we can
 		// restore it after saving/reverting.
@@ -201,23 +225,35 @@ export class DiffViewProvider {
 		// transaction's createdDirs.
 		const localCreatedDirs = await createDirectoriesForFile(absolutePath)
 		if (isStale()) {
-			if (anotherTransactionOwnsPath()) {
-				transferCreatedDirs(localCreatedDirs)
-				return
-			}
-			for (let i = localCreatedDirs.length - 1; i >= 0; i--) {
-				if (anotherTransactionOwnsPath()) {
-					transferCreatedDirs(localCreatedDirs.slice(0, i + 1))
-					return
-				}
-				await fs.rmdir(localCreatedDirs[i]).catch(() => {})
-			}
+			await cleanupOrTransferDirs(localCreatedDirs)
 			return
 		}
 
 		// Make sure the file exists before we open it.
 		if (!fileExists) {
-			await fs.writeFile(absolutePath, "")
+			try {
+				await fs.writeFile(absolutePath, "")
+			} catch (err) {
+				if (isStale()) {
+					await cleanupOrTransferDirs(localCreatedDirs)
+					return
+				}
+				if (!isEnoent(err)) {
+					throw err
+				}
+				// A stale rmdir may have removed parent directories after creation; recreate and retry once.
+				const recreatedDirs = await createDirectoriesForFile(absolutePath)
+				for (const dir of recreatedDirs) {
+					if (!localCreatedDirs.includes(dir)) {
+						localCreatedDirs.push(dir)
+					}
+				}
+				if (isStale()) {
+					await cleanupOrTransferDirs(localCreatedDirs)
+					return
+				}
+				await fs.writeFile(absolutePath, "")
+			}
 			if (isStale()) {
 				if (anotherTransactionOwnsPath()) {
 					transferCreatedDirs(localCreatedDirs)
@@ -238,13 +274,7 @@ export class DiffViewProvider {
 						return
 					}
 				}
-				for (let i = localCreatedDirs.length - 1; i >= 0; i--) {
-					if (anotherTransactionOwnsPath()) {
-						transferCreatedDirs(localCreatedDirs.slice(0, i + 1))
-						return
-					}
-					await fs.rmdir(localCreatedDirs[i]).catch(() => {})
-				}
+				await cleanupOrTransferDirs(localCreatedDirs)
 				return
 			}
 		}
@@ -1563,6 +1593,7 @@ export class DiffViewProvider {
 		// act on an editor mid-teardown. This mirrors the ordering used in
 		// saveChanges()/revertChanges().
 		const generation = ++this.transactionGeneration
+		this.isEditing = false
 		this.disposeActiveEditorListener()
 		this.cancelDeferredScroll()
 
@@ -1573,7 +1604,6 @@ export class DiffViewProvider {
 		this.relPath = undefined
 		this.newContent = undefined
 		this.editType = undefined
-		this.isEditing = false
 		this.writeCommitted = false
 		this.originalContent = undefined
 		this.createdDirs = []

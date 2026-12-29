@@ -1778,5 +1778,217 @@ describe("DiffViewProvider", () => {
 				}
 			},
 		)
+
+		it("open() removes its own created dirs instead of transferring them to a pending reset()", async () => {
+			const createdDirs = [`${mockCwd}/pending-reset-dir`]
+			let resolveMkdir!: (dirs: string[]) => void
+			let markMkdirEntered!: () => void
+			const mkdirEntered = new Promise<void>((resolve) => {
+				markMkdirEntered = resolve
+			})
+			const mkdirGate = new Promise<string[]>((resolve) => {
+				resolveMkdir = resolve
+			})
+			let resolveClose!: () => void
+			let markCloseEntered!: () => void
+			const closeEntered = new Promise<void>((resolve) => {
+				markCloseEntered = resolve
+			})
+			const closeGate = new Promise<void>((resolve) => {
+				resolveClose = resolve
+			})
+
+			vi.mocked(createDirectoriesForFile).mockImplementationOnce(async () => {
+				markMkdirEntered()
+				return mkdirGate
+			})
+			const closeSpy = vi
+				.spyOn(diffViewProvider as unknown as { closeAllDiffViews: () => Promise<void> }, "closeAllDiffViews")
+				.mockImplementationOnce(async () => {
+					markCloseEntered()
+					await closeGate
+				})
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "create"
+			const openPromise = diffViewProvider.open("pending-reset-dir/new-file.ts")
+			let resetPromise: Promise<void> | undefined
+			try {
+				await mkdirEntered
+				resetPromise = diffViewProvider.reset()
+				await closeEntered
+				expect(diffViewProvider["isEditing"]).toBe(false)
+
+				resolveMkdir(createdDirs)
+				await openPromise
+
+				expect(fs.writeFile).not.toHaveBeenCalled()
+				expect(fs.rmdir).toHaveBeenCalledTimes(1)
+				expect(fs.rmdir).toHaveBeenCalledWith(createdDirs[0])
+				expect(diffViewProvider["createdDirs"]).toEqual([])
+				expect(diffViewProvider["adoptedCreatedDirs"]).toEqual([])
+
+				resolveClose()
+				await resetPromise
+			} finally {
+				resolveMkdir([])
+				resolveClose()
+				await openPromise.catch(() => {})
+				await resetPromise?.catch(() => {})
+				closeSpy.mockRestore()
+			}
+		})
+
+		it("stale open() keeps a directory whose rmdir fails with ENOTEMPTY in the newer transaction's transferred records", async () => {
+			const parentDir = `${mockCwd}/race-dir`
+			const subDir = `${mockCwd}/race-dir/sub`
+			const createdDirs = [parentDir, subDir]
+			const newerEditor = buildActiveDiffEditor()
+			let resolveFirstMkdir!: (dirs: string[]) => void
+			let markFirstMkdirEntered!: () => void
+			const firstMkdirEntered = new Promise<void>((resolve) => {
+				markFirstMkdirEntered = resolve
+			})
+			const firstMkdirGate = new Promise<string[]>((resolve) => {
+				resolveFirstMkdir = resolve
+			})
+			let rejectRmdir!: (err: unknown) => void
+			let markRmdirEntered!: () => void
+			const rmdirEntered = new Promise<void>((resolve) => {
+				markRmdirEntered = resolve
+			})
+			const rmdirGate = new Promise<void>((_resolve, reject) => {
+				rejectRmdir = reject
+			})
+
+			vi.mocked(createDirectoriesForFile)
+				.mockImplementationOnce(async () => {
+					markFirstMkdirEntered()
+					return firstMkdirGate
+				})
+				.mockResolvedValueOnce([])
+			vi.mocked(fs.rmdir).mockImplementationOnce(async () => {
+				markRmdirEntered()
+				return rmdirGate
+			})
+			vi.spyOn(
+				diffViewProvider as unknown as { openDiffEditor: () => Promise<vscode.TextEditor> },
+				"openDiffEditor",
+			).mockResolvedValueOnce(newerEditor)
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "create"
+			const firstOpen = diffViewProvider.open("race-dir/sub/new-file.ts")
+			try {
+				await firstMkdirEntered
+				await diffViewProvider.reset()
+
+				resolveFirstMkdir(createdDirs)
+				await rmdirEntered
+
+				diffViewProvider.editType = "create"
+				await diffViewProvider.open("race-dir/sub/new-file.ts")
+
+				rejectRmdir(Object.assign(new Error("ENOTEMPTY: directory not empty"), { code: "ENOTEMPTY" }))
+				await firstOpen
+
+				expect(fs.rmdir).toHaveBeenCalledTimes(1)
+				expect(fs.rmdir).toHaveBeenCalledWith(subDir)
+				expect(diffViewProvider["createdDirs"]).toEqual(createdDirs)
+				expect(diffViewProvider["adoptedCreatedDirs"]).toEqual(createdDirs)
+				expect(diffViewProvider["activeDiffEditor"]).toBe(newerEditor)
+			} finally {
+				resolveFirstMkdir([])
+				rejectRmdir(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
+				await firstOpen.catch(() => {})
+			}
+		})
+
+		it("open() recreates missing parent directories and retries placeholder write once after ENOENT from a stale rmdir", async () => {
+			const retryDir = `${mockCwd}/retry-dir`
+			const retryPath = `${mockCwd}/retry-dir/new-file.ts`
+			const newerEditor = buildActiveDiffEditor()
+			let resolveFirstMkdir!: (dirs: string[]) => void
+			let markFirstMkdirEntered!: () => void
+			const firstMkdirEntered = new Promise<void>((resolve) => {
+				markFirstMkdirEntered = resolve
+			})
+			const firstMkdirGate = new Promise<string[]>((resolve) => {
+				resolveFirstMkdir = resolve
+			})
+			let resolveRmdir!: () => void
+			let markRmdirEntered!: () => void
+			const rmdirEntered = new Promise<void>((resolve) => {
+				markRmdirEntered = resolve
+			})
+			const rmdirGate = new Promise<void>((resolve) => {
+				resolveRmdir = resolve
+			})
+			let rejectSecondWrite!: (err: unknown) => void
+			let markSecondWriteEntered!: () => void
+			const secondWriteEntered = new Promise<void>((resolve) => {
+				markSecondWriteEntered = resolve
+			})
+			const secondWriteGate = new Promise<void>((_resolve, reject) => {
+				rejectSecondWrite = reject
+			})
+
+			vi.mocked(createDirectoriesForFile)
+				.mockImplementationOnce(async () => {
+					markFirstMkdirEntered()
+					return firstMkdirGate
+				})
+				.mockResolvedValueOnce([])
+				.mockResolvedValueOnce([retryDir])
+			vi.mocked(fs.rmdir).mockImplementationOnce(async () => {
+				markRmdirEntered()
+				return rmdirGate
+			})
+			vi.mocked(fs.writeFile)
+				.mockImplementationOnce(async () => {
+					markSecondWriteEntered()
+					return secondWriteGate
+				})
+				.mockResolvedValueOnce(undefined)
+			vi.spyOn(
+				diffViewProvider as unknown as { openDiffEditor: () => Promise<vscode.TextEditor> },
+				"openDiffEditor",
+			).mockResolvedValueOnce(newerEditor)
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "create"
+			const firstOpen = diffViewProvider.open("retry-dir/new-file.ts")
+			let secondOpen: Promise<void> | undefined
+			try {
+				await firstMkdirEntered
+				await diffViewProvider.reset()
+
+				resolveFirstMkdir([retryDir])
+				await rmdirEntered
+
+				diffViewProvider.editType = "create"
+				secondOpen = diffViewProvider.open("retry-dir/new-file.ts")
+				await secondWriteEntered
+
+				resolveRmdir()
+				await firstOpen
+
+				rejectSecondWrite(Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" }))
+				await secondOpen
+
+				expect(createDirectoriesForFile).toHaveBeenCalledTimes(3)
+				expect(fs.writeFile).toHaveBeenCalledTimes(2)
+				expect(fs.writeFile).toHaveBeenNthCalledWith(1, retryPath, "")
+				expect(fs.writeFile).toHaveBeenNthCalledWith(2, retryPath, "")
+				expect(diffViewProvider["createdDirs"]).toEqual([retryDir])
+				expect(diffViewProvider["activeDiffEditor"]).toBe(newerEditor)
+			} finally {
+				resolveFirstMkdir([])
+				resolveRmdir()
+				rejectSecondWrite(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
+				await firstOpen.catch(() => {})
+				await secondOpen?.catch(() => {})
+			}
+		})
 	})
 })
