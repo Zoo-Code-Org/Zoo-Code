@@ -809,6 +809,24 @@ export class DiffViewProvider {
 		const generation = this.transactionGeneration
 		const fileExists = this.editType === "modify"
 		const absolutePath = path.resolve(this.cwd, this.relPath)
+		const localCreatedDirs = [...this.createdDirs]
+		const ownsSamePath = () =>
+			this.isEditing &&
+			this.relPath !== undefined &&
+			arePathsEqual(path.resolve(this.cwd, this.relPath), absolutePath)
+		const transferCreatedDirs = (dirs: string[]) => {
+			if (dirs.length === 0) {
+				return
+			}
+			const missingCreated = dirs.filter((d) => !this.createdDirs.includes(d))
+			if (missingCreated.length > 0) {
+				this.createdDirs = [...missingCreated, ...this.createdDirs]
+			}
+			const missingAdopted = dirs.filter((d) => !this.adoptedCreatedDirs.includes(d))
+			if (missingAdopted.length > 0) {
+				this.adoptedCreatedDirs = [...missingAdopted, ...this.adoptedCreatedDirs]
+			}
+		}
 
 		// Stop tracking touches and cancel any pending scroll-to-diff before any
 		// programmatic editor activation below.
@@ -855,6 +873,33 @@ export class DiffViewProvider {
 					}
 				}
 				if (this.transactionGeneration !== generation) {
+					if (ownsSamePath()) {
+						transferCreatedDirs(localCreatedDirs)
+						return
+					}
+					// The newer transaction targets a different path or the provider is idle;
+					// finish cleaning up this cancelled target without touching newer state.
+					if (stillEmptyPlaceholder) {
+						await this.removeCreatedFile(absolutePath)
+					}
+					const remaining = [...localCreatedDirs]
+					for (let i = localCreatedDirs.length - 1; i >= 0; i--) {
+						if (ownsSamePath()) {
+							transferCreatedDirs(remaining)
+							return
+						}
+						try {
+							await fs.rmdir(localCreatedDirs[i])
+							remaining.splice(i, 1)
+						} catch (err) {
+							if (isEnoent(err)) {
+								remaining.splice(i, 1)
+							}
+						}
+					}
+					if (remaining.length > 0 && ownsSamePath()) {
+						transferCreatedDirs(remaining)
+					}
 					return
 				}
 				if (stillEmptyPlaceholder) {

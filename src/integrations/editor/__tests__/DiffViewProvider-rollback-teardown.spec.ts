@@ -2055,17 +2055,15 @@ describe("DiffViewProvider", () => {
 			expect(fs.rmdir).toHaveBeenNthCalledWith(2, initialDir)
 		})
 
-		it("revertChanges() stands down after fs.stat() when a newer open() starts for the same path", async () => {
+		it("revertChanges() transfers createdDirs to a newer open() for the same path after fs.stat()", async () => {
 			const relPath = "stale-revert-dir/new-file.ts"
 			const createdDir = `${mockCwd}/stale-revert-dir`
 			const targetPath = `${mockCwd}/stale-revert-dir/new-file.ts`
-			const save = vi.fn().mockResolvedValue(true)
 			const newerEditor = makeTextEditor({
 				document: makeTextDocument({
 					uri: makeUri(targetPath),
 					getText: vi.fn().mockReturnValue("draft content"),
-					isDirty: true,
-					save,
+					isDirty: false,
 					positionAt: vi.fn().mockReturnValue(makePosition()),
 				}),
 			})
@@ -2083,7 +2081,7 @@ describe("DiffViewProvider", () => {
 				markStatEntered()
 				return statGate as unknown as ReturnType<typeof fs.stat> extends Promise<infer R> ? R : never
 			})
-			vi.mocked(createDirectoriesForFile).mockResolvedValueOnce([createdDir])
+			vi.mocked(createDirectoriesForFile).mockResolvedValueOnce([])
 			vi.mocked(fs.writeFile).mockResolvedValueOnce(undefined)
 			vi.spyOn(
 				diffViewProvider as unknown as { openDiffEditor: () => Promise<vscode.TextEditor> },
@@ -2103,7 +2101,6 @@ describe("DiffViewProvider", () => {
 
 				diffViewProvider.editType = "create"
 				await diffViewProvider.open(relPath)
-				diffViewProvider["newContent"] = "draft content"
 
 				resolveStat({ size: 0 })
 				await revertPromise
@@ -2114,12 +2111,81 @@ describe("DiffViewProvider", () => {
 				expect(diffViewProvider["isEditing"]).toBe(true)
 				expect(diffViewProvider["relPath"]).toBe(relPath)
 				expect(diffViewProvider["createdDirs"]).toEqual([createdDir])
+				expect(diffViewProvider["adoptedCreatedDirs"]).toEqual([createdDir])
 				expect(diffViewProvider["activeDiffEditor"]).toBe(newerEditor)
 
-				const saved = await diffViewProvider.saveChanges(false, 0)
-				expect(save).toHaveBeenCalledTimes(1)
-				expect(saved.relPath).toBe(relPath)
-				expect(saved.finalContent).toBe("draft content")
+				await diffViewProvider.revertChanges()
+				expect(fs.unlink).toHaveBeenCalledWith(targetPath)
+				expect(fs.rmdir).toHaveBeenCalledWith(createdDir)
+				expect(resetSpy).toHaveBeenCalledTimes(1)
+			} finally {
+				resolveStat({ size: 0 })
+				await revertPromise.catch(() => {})
+				resetSpy.mockRestore()
+			}
+		})
+
+		it("revertChanges() cleans up the cancelled target after fs.stat() when a newer open() uses a different path", async () => {
+			const oldRelPath = "old/a.ts"
+			const oldDir = `${mockCwd}/old`
+			const oldTargetPath = `${mockCwd}/old/a.ts`
+			const newRelPath = "b.ts"
+			const newTargetPath = `${mockCwd}/b.ts`
+			const newerEditor = makeTextEditor({
+				document: makeTextDocument({
+					uri: makeUri(newTargetPath),
+					getText: vi.fn().mockReturnValue(""),
+					isDirty: false,
+					positionAt: vi.fn().mockReturnValue(makePosition()),
+				}),
+			})
+
+			let resolveStat!: (value: { size: number }) => void
+			let markStatEntered!: () => void
+			const statEntered = new Promise<void>((resolve) => {
+				markStatEntered = resolve
+			})
+			const statGate = new Promise<{ size: number }>((resolve) => {
+				resolveStat = resolve
+			})
+
+			vi.mocked(fs.stat).mockImplementationOnce(async () => {
+				markStatEntered()
+				return statGate as unknown as ReturnType<typeof fs.stat> extends Promise<infer R> ? R : never
+			})
+			vi.mocked(createDirectoriesForFile).mockResolvedValueOnce([])
+			vi.mocked(fs.writeFile).mockResolvedValueOnce(undefined)
+			vi.spyOn(
+				diffViewProvider as unknown as { openDiffEditor: () => Promise<vscode.TextEditor> },
+				"openDiffEditor",
+			).mockResolvedValueOnce(newerEditor)
+			const resetSpy = vi.spyOn(diffViewProvider, "reset")
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "create"
+			diffViewProvider["isEditing"] = true
+			diffViewProvider["relPath"] = oldRelPath
+			diffViewProvider["createdDirs"] = [oldDir]
+
+			const revertPromise = diffViewProvider.revertChanges()
+			try {
+				await statEntered
+
+				diffViewProvider.editType = "create"
+				await diffViewProvider.open(newRelPath)
+
+				resolveStat({ size: 0 })
+				await revertPromise
+
+				expect(fs.unlink).toHaveBeenCalledTimes(1)
+				expect(fs.unlink).toHaveBeenCalledWith(oldTargetPath)
+				expect(fs.rmdir).toHaveBeenCalledTimes(1)
+				expect(fs.rmdir).toHaveBeenCalledWith(oldDir)
+				expect(resetSpy).not.toHaveBeenCalled()
+				expect(diffViewProvider["isEditing"]).toBe(true)
+				expect(diffViewProvider["relPath"]).toBe(newRelPath)
+				expect(diffViewProvider["createdDirs"]).toEqual([])
+				expect(diffViewProvider["activeDiffEditor"]).toBe(newerEditor)
 			} finally {
 				resolveStat({ size: 0 })
 				await revertPromise.catch(() => {})
