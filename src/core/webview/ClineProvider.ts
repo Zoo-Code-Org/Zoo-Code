@@ -2115,16 +2115,16 @@ export class ClineProvider
 		guard?: QueuedChangeGuard,
 	) {
 		// `keepProfile` is read once: a lock lifted during the switch must not activate a profile that was never checked.
+		// A guarded switch comes from outside. The mode becomes part of the path of its rules, so it must exist. Its
+		// profile is checked only if it has a provider, because one without a provider is never activated.
 		return this.enqueueProviderProfileMutation(async (signal) => {
 			let keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 			let assertAllowed: ((profile?: ProviderSettings) => void) | undefined
 			if (guard) {
 				const { organizationAllowList, customModes } = await this.getState()
-				// It becomes part of the path of the mode's rules, so only a mode that exists may be set from outside.
 				if (!getModeBySlug(newMode, customModes)) throw new Error(`There is no mode '${newMode}'`)
 				assertAllowed = (profile) => {
 					if (!isOnProvider(profile, guard.onlyProvider)) throw new ModeProfileRefusedError()
-					// A profile without a provider is never activated.
 					if (profile?.apiProvider) assertProfileAllowed(profile, organizationAllowList)
 				}
 				if (!keepProfile) {
@@ -2422,6 +2422,8 @@ export class ClineProvider
 		let partialState = false
 		// Stays set when the guard throws.
 		let refused = false
+		// Set once the caller hears of a failure, which can be a timeout while the change still waits for its turn.
+		let reported = false
 		const openTaskId = guard?.expectedCurrentTaskId
 
 		try {
@@ -2482,7 +2484,7 @@ export class ClineProvider
 						)
 					}
 
-					if (signal.aborted) return
+					if (signal.aborted || reported) return
 
 					refused = true
 					guard?.beforeApply()
@@ -2512,6 +2514,7 @@ export class ClineProvider
 			)
 			return true
 		} catch (error) {
+			reported = true
 			if (refused) {
 				if (partialState) vscode.window.showErrorMessage(t("common:errors.update_profile_model_partial"))
 				throw error

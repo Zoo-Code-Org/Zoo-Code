@@ -41,7 +41,8 @@ export type ZooRemoteCommandHost = {
 	 * one to resume is not shared.
 	 */
 	resumeTask: (taskId: string, beforeReplace: () => void) => Promise<void>
-	startNewTask: (text: string, beforeReplace: () => void) => Promise<void>
+	/** Resolves with the ID of the new task. */
+	startNewTask: (text: string, beforeReplace: () => void) => Promise<string>
 	/** Leave remote session without cancelling the task. */
 	endRemoteSession: () => Promise<void>
 }
@@ -260,10 +261,10 @@ export async function executeRemoteCommand(
 		claim()
 	}
 
-	const replaceOpenTask = async (replace: (beforeReplace: () => void) => Promise<void>) => {
+	/** `replace` resolves with the task it opened. The user can have opened yet another one by then. */
+	const replaceOpenTask = async (replace: (beforeReplace: () => void) => Promise<string>) => {
 		const arrival = options.arrival ?? { openTaskId: host.getCurrentTask()?.taskId }
-		await replace(beforeReplacing(arrival.openTaskId))
-		arrival.openTaskId = host.getCurrentTask()?.taskId
+		arrival.openTaskId = await replace(beforeReplacing(arrival.openTaskId))
 		applied = true
 		unsentAck = { commandId: command.commandId, status: "acked" }
 	}
@@ -445,7 +446,7 @@ export async function executeRemoteCommand(
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await replaceOpenTask((beforeReplace) => host.resumeTask(taskId, beforeReplace))
+					await replaceOpenTask((beforeReplace) => host.resumeTask(taskId, beforeReplace).then(() => taskId))
 					break
 				}
 				case "start_task": {

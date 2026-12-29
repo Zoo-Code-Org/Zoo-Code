@@ -161,26 +161,34 @@ describe("ProviderSettingsManager", () => {
 
 	it.each([
 		{ when: "it is still the one stored", since: {}, model: "before" },
-		{ when: "the stored one lost keys when it was saved", since: { zooSessionToken: undefined }, model: "before" },
 		{ when: "another window saved the profile since", since: { rateLimitSeconds: 60 }, model: "changed" },
+		{ when: "a later save removed a setting", since: { rateLimitSeconds: undefined }, model: "changed" },
 		{ when: "the profile was deleted since", since: undefined, model: undefined },
 	])("replaces an earlier save only when $when", async ({ since, model }) => {
 		const before = { id: "p", apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId: "before" }
-		const changed = { ...before, zooGatewayModelId: "changed", zooSessionToken: "profile-token" }
-		mockSecrets.get.mockResolvedValue(
-			JSON.stringify({
-				currentApiConfigName: "Other",
-				apiConfigs: {
-					Other: { id: "o", apiProvider: providerIdentifiers.anthropic },
-					...(since && { Gateway: { ...changed, ...since } }),
-				},
-			}),
-		)
+		// The save drops the last two, which must not count as a later change.
+		const changed = {
+			...before,
+			zooGatewayModelId: "changed",
+			rateLimitSeconds: 5,
+			openRouterModelId: "of another provider",
+			modelTemperature: undefined,
+		}
+		const other = { id: "o", apiProvider: providerIdentifiers.anthropic }
+		let stored = JSON.stringify({ currentApiConfigName: "Other", apiConfigs: { Other: other, Gateway: before } })
+		mockSecrets.get.mockImplementation(async () => stored)
+		mockSecrets.store.mockImplementation(async (_key: string, value: string) => {
+			stored = value
+		})
+		await providerSettingsManager.saveConfig("Gateway", changed)
+		const { Gateway } = JSON.parse(stored).apiConfigs
+		expect(Gateway).toEqual({ ...before, zooGatewayModelId: "changed", rateLimitSeconds: 5 })
+		stored = JSON.stringify({
+			currentApiConfigName: "Other",
+			apiConfigs: { Other: other, ...(since && { Gateway: { ...Gateway, ...since } }) },
+		})
 		await providerSettingsManager.saveConfig("Gateway", before, { over: changed })
-		const profiles = JSON.parse(
-			String(mockSecrets.store.mock.lastCall?.[1] ?? (await mockSecrets.get())),
-		).apiConfigs
-		expect(profiles.Gateway?.zooGatewayModelId).toBe(model)
+		expect(JSON.parse(stored).apiConfigs.Gateway?.zooGatewayModelId).toBe(model)
 	})
 
 	it("clears the Zoo token from the latest saved profile without changing selection or model", async () => {

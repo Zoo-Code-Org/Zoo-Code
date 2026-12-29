@@ -616,7 +616,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		}
 	}
 
-	/** Same change the chat box's model picker makes, on the profile the open task runs on. */
+	/**
+	 * Same change the chat box's model picker makes, on the profile the open task runs on. The user can pick another
+	 * profile in the IDE while this change waits, and the later choice wins.
+	 */
 	private async switchModel(modelId: string, openTaskId: string | undefined, beforeApply: () => void): Promise<void> {
 		// Without a task, or before the task has its own profile, the selected one applies.
 		const readProfileName = () =>
@@ -631,7 +634,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			{
 				expectedCurrentTaskId: openTaskId ?? null,
 				beforeApply: () => {
-					// The user can pick another profile in the IDE while this change waits, and the later choice wins.
 					if (readProfileName() !== profileName) throw new Error("Another profile is in use now")
 					beforeApply()
 				},
@@ -801,7 +803,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	/** Same start as the chat box, so the task keeps the usual mistake and repetition limits. */
-	private async startTask(text: string, beforeReplace: () => void, epoch: number): Promise<void> {
+	private async startTask(text: string, beforeReplace: () => void, epoch: number): Promise<string> {
 		// Reset before the task runs: it can ask something then, and a reset would disable the buttons of that ask.
 		const task = await this.refreshChatOnFailure(
 			this.provider.createTask(text, undefined, undefined, {
@@ -813,12 +815,14 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		// The user no longer wants it, so it is not shared, and the dashboard learns that it never ran.
 		if (task.abort || task.abandoned) throw new Error("The task was closed in the IDE before it ran")
 		// The session may have ended while the task started; a late start must not share it again.
-		if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return
+		if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return task.taskId
 		// The user started this task from the dashboard, so it belongs to the session.
 		this.consentTask(task.taskId)
 		void this.flushEvents()
+		return task.taskId
 	}
 
+	/** A mode switch keeps to one provider: another would end the session, and the user may be away from the IDE. */
 	private async executeCommand(delivery: ZooRemoteCommandDelivery): Promise<void> {
 		await executeRemoteCommand({
 			...delivery,
@@ -832,7 +836,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					this.provider.handleModeSwitch(mode, undefined, {
 						expectedCurrentTaskId: openTaskId ?? null,
 						beforeApply,
-						// Another provider would end the session, and the user may be away from the IDE.
 						onlyProvider: providerIdentifiers.zooGateway,
 					}),
 				switchModel: (modelId, openTaskId, beforeApply) => this.switchModel(modelId, openTaskId, beforeApply),

@@ -40,7 +40,7 @@ function makeHost(overrides: Partial<ZooRemoteCommandHost> = {}): ZooRemoteComma
 		getCurrentTask: () => undefined,
 		cancelCurrentTask: vi.fn().mockResolvedValue(undefined),
 		resumeTask: vi.fn().mockResolvedValue(undefined),
-		startNewTask: vi.fn().mockResolvedValue(undefined),
+		startNewTask: vi.fn().mockResolvedValue("new-task"),
 		endRemoteSession: vi.fn().mockResolvedValue(undefined),
 		...overrides,
 	}
@@ -746,7 +746,7 @@ describe("executeRemoteCommand", () => {
 
 	it("starts a new task", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
-		const startNewTask = vi.fn().mockResolvedValue(undefined)
+		const startNewTask = vi.fn().mockResolvedValue("new-task")
 
 		await executeRemoteCommand({
 			command: { commandId: "c1", type: "start_task", payload: { text: "go" } },
@@ -787,6 +787,7 @@ describe("executeRemoteCommand", () => {
 		const startNewTask = vi.fn(async () => {
 			markStarted()
 			await canFinish
+			return "new-task"
 		})
 		const handledCommands: ZooRemoteHandledCommands = new Map()
 
@@ -821,6 +822,7 @@ describe("executeRemoteCommand", () => {
 		let currentEpoch = 1
 		const startNewTask = vi.fn(async () => {
 			currentEpoch = 2
+			return "new-task"
 		})
 		const host = makeHost({ isLifecycleCurrent: (epoch) => epoch === currentEpoch, startNewTask })
 		const command = { commandId: "start", type: "start_task" as const, payload: { text: "go" } }
@@ -879,6 +881,7 @@ describe("executeRemoteCommand", () => {
 			open = "private"
 			beforeReplace()
 			closeOpenTask()
+			return "new"
 		}
 
 		await executeRemoteCommand({
@@ -889,7 +892,7 @@ describe("executeRemoteCommand", () => {
 				isTaskConsented: (taskId) => taskId === "shared",
 				getCurrentTask: () => liveTask({ taskId: open }),
 				startNewTask: replace,
-				resumeTask: replace,
+				resumeTask: async (...args) => void (await replace(...args)),
 			}),
 		})
 
@@ -915,6 +918,7 @@ describe("executeRemoteCommand", () => {
 				// Once the change began, the host itself puts another task in place.
 				open = "new"
 				beforeReplace()
+				return open
 			}
 			await executeRemoteCommand({
 				command: { commandId: "c", ...command },
@@ -923,7 +927,7 @@ describe("executeRemoteCommand", () => {
 				host: makeHost({
 					getCurrentTask: () => (open ? liveTask({ taskId: open }) : undefined),
 					startNewTask: replace,
-					resumeTask: replace,
+					resumeTask: async (...args) => void (await replace(...args)),
 				}),
 			})
 			expect(ackCommand).toHaveBeenCalledOnce()
@@ -942,18 +946,22 @@ describe("executeRemoteCommand", () => {
 		{ type: "start_task" as const, payload: { text: "go" } },
 		{ type: "resume_task" as const, taskId: "t2" },
 	])("goes by the task that was open when the batch of $type arrived, not when its turn comes", async (command) => {
-		const run = async (arrived: string | undefined, atItsTurn: string) => {
+		const run = async (arrived: string | undefined, atItsTurn: string, openedAfterFirst?: string) => {
 			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 			const arrival = { openTaskId: arrived }
+			const opened = command.type === "resume_task" ? command.taskId : "started"
 			let open = atItsTurn
+			let replaced = 0
 			const replace = async (_target: string, beforeReplace: () => void) => {
 				beforeReplace()
-				open = `${open} replaced`
+				replaced++
+				open = openedAfterFirst ?? opened
+				return opened
 			}
 			const host = makeHost({
 				getCurrentTask: () => liveTask({ taskId: open }),
 				startNewTask: replace,
-				resumeTask: replace,
+				resumeTask: async (taskId, beforeReplace) => void (await replace(taskId, beforeReplace)),
 			})
 			for (const commandId of ["first", "second"]) {
 				await executeRemoteCommand({
@@ -964,13 +972,15 @@ describe("executeRemoteCommand", () => {
 					arrival,
 				})
 			}
-			return [open, ...ackCommand.mock.calls.map(([ack]) => ack.errorCode ?? ack.status)]
+			return [replaced, ...ackCommand.mock.calls.map(([ack]) => ack.errorCode ?? ack.status)]
 		}
 
 		// The second command of the batch may replace the task that the first one opened.
-		expect(await run("t1", "t1")).toEqual(["t1 replaced replaced", "acked", "acked"])
-		expect(await run("t1", "opened-by-user")).toEqual(["opened-by-user", "task_mismatch", "task_mismatch"])
-		expect(await run(undefined, "opened-by-user")).toEqual(["opened-by-user", "task_mismatch", "task_mismatch"])
+		expect(await run("t1", "t1")).toEqual([2, "acked", "acked"])
+		// But not one that the user opened before the first command returned.
+		expect(await run("t1", "t1", "opened-by-user")).toEqual([1, "acked", "task_mismatch"])
+		expect(await run("t1", "opened-by-user")).toEqual([0, "task_mismatch", "task_mismatch"])
+		expect(await run(undefined, "opened-by-user")).toEqual([0, "task_mismatch", "task_mismatch"])
 	})
 
 	describe.each([
@@ -1110,6 +1120,7 @@ describe("executeRemoteCommand", () => {
 				running = false
 				beforeReplace()
 				closeOpenTask()
+				return "new"
 			}
 			const handledCommands: ZooRemoteHandledCommands = new Map()
 
@@ -1122,7 +1133,7 @@ describe("executeRemoteCommand", () => {
 					isEligible: () => ended !== "eligibility" || running,
 					getCurrentTask: () => liveTask(),
 					startNewTask: replace,
-					resumeTask: replace,
+					resumeTask: async (...args) => void (await replace(...args)),
 				}),
 				handledCommands,
 			})
@@ -1332,7 +1343,7 @@ describe("executeRemoteCommand", () => {
 		let failStart: (error: Error) => void = () => {}
 		const startNewTask = vi.fn(
 			() =>
-				new Promise<void>((_resolve, reject) => {
+				new Promise<string>((_resolve, reject) => {
 					failStart = reject
 				}),
 		)
@@ -1578,7 +1589,7 @@ describe("executeRemoteCommand", () => {
 
 	it("releases a failed commandId so redelivery can retry", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
-		const startNewTask = vi.fn().mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce(undefined)
+		const startNewTask = vi.fn().mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce("new-task")
 		const handledCommands: ZooRemoteHandledCommands = new Map()
 
 		await executeRemoteCommand({

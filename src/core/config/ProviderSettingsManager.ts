@@ -96,6 +96,9 @@ export class ProviderSettingsManager {
 		return Math.random().toString(36).substring(2, 15)
 	}
 
+	/** What each saved object reads back as. A save can drop keys, such as a managed token. */
+	private readonly stored = new WeakMap<object, ProviderSettingsWithId>()
+
 	// Synchronize readConfig/writeConfig operations to avoid data loss.
 	private _lock = Promise.resolve()
 	private lock<T>(cb: () => Promise<T>) {
@@ -421,8 +424,8 @@ export class ProviderSettingsManager {
 	 * Preserves the ID from the input 'config' object if it exists,
 	 * otherwise generates a new one (for creation scenarios).
 	 * When ifAbsent is set, return the existing profile ID without updating that profile.
-	 * When over is set, replace only that earlier save, and leave a newer one from another window or tab alone. A save
-	 * can drop keys, so only the stored ones are compared.
+	 * When over is set to the object of an earlier save, replace only what that save stored. If the profile has changed
+	 * since or is gone, nothing is saved and the ID is empty.
 	 */
 	public async saveConfig(
 		name: string,
@@ -437,8 +440,7 @@ export class ProviderSettingsManager {
 					? providerProfiles.apiConfigs[name]
 					: undefined
 				if (options.ifAbsent && existing) return existing.id || ""
-				const { over } = options
-				if (over && !(existing && deepEqual({ ...over, ...existing }, over))) return existing?.id || ""
+				if (options.over && !(existing && deepEqual(existing, this.stored.get(options.over)))) return ""
 
 				const existingId = existing?.id
 				const id = config.id || existingId || this.generateId()
@@ -463,6 +465,7 @@ export class ProviderSettingsManager {
 				}
 				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
 				await this.store(providerProfiles)
+				this.stored.set(config, JSON.parse(JSON.stringify(providerProfiles.apiConfigs[name])))
 				return id
 			})
 		} catch (error) {

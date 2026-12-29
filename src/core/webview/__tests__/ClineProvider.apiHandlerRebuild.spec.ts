@@ -971,6 +971,28 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		})
 	})
 
+	test("a model change that was reported as failed while it waited does not happen later", async () => {
+		vi.useFakeTimers()
+		try {
+			const saveConfig = vi.mocked(provider["providerSettingsManager"].saveConfig)
+			saveConfig.mockClear()
+			let finishSlowChange!: () => void
+			const slowChange = new Promise<void>((resolve) => (finishSlowChange = resolve))
+			const slow = provider["enqueueProviderProfileMutation"](() => slowChange, { runToCompletion: true })
+			const timeout = expect(slow).rejects.toThrow("timed out")
+			const patch = { openRouterModelId: "anthropic/claude" }
+			const late = provider.updateProfileModel("test-config", providerIdentifiers.openrouter, patch)
+			await vi.advanceTimersByTimeAsync(60_000)
+			await timeout
+			await expect(late).resolves.toBe(false)
+			finishSlowChange()
+			await vi.advanceTimersByTimeAsync(100)
+			expect(saveConfig).not.toHaveBeenCalled()
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
 	test("a profile change that timed out while it waited does not change the stored profile later", async () => {
 		vi.useFakeTimers()
 		try {
