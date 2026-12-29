@@ -301,11 +301,6 @@ function assertOnProvider(apiProvider: ProviderSettings["apiProvider"], required
 	throw new Error(`The task's profile uses ${apiProvider}, so it can only be resumed in the IDE`)
 }
 
-/** Stops the reopening of a parent whose child failed to start once the user has opened another task. */
-function assertOnlyChildOf(parentTaskId: string, open: Task | undefined): void {
-	if (open && open.parentTaskId !== parentTaskId) throw new TaskSupersededError()
-}
-
 /** Stops a restored instance that was never opened. */
 async function discardTask(task: Task, listeners: WeakMap<Task, Array<() => void>>) {
 	removeTaskEventListeners(listeners, task)
@@ -5044,7 +5039,13 @@ export class ClineProvider
 	 * action that asked for it is dropped first, because the reopened parent would repeat it.
 	 */
 	private async reopenParent(cause: unknown, id: string, actionId?: string): Promise<never> {
-		const beforeReplace = () => assertOnlyChildOf(id, this.getCurrentTask())
+		// Not over a task the user opened meanwhile. A child that failed to start is not in the history yet, unlike an
+		// earlier child of the same parent.
+		const beforeReplace = () => {
+			const open = this.getCurrentTask()
+			if (open && (open.parentTaskId !== id || this.taskHistoryStore.get(open.taskId)))
+				throw new TaskSupersededError()
+		}
 		try {
 			if (actionId) await this.taskHistoryStore.clearPendingActionIfMatching(id, actionId)
 			const { historyItem } = await this.getTaskWithId(id)

@@ -276,8 +276,17 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				open: { taskId: "c", parentTaskId: "parent-1" },
 				reopened: true,
 			},
+			{
+				meanwhile: "opened an earlier child from the history",
+				open: { taskId: "earlier", parentTaskId: "parent-1" },
+				reopened: false,
+			},
 		])("replaces only its own child when the user $meanwhile", async ({ open, reopened }) => {
-			const { provider, createTaskWithHistoryItem, delegate } = setUp()
+			const saved = ["parent-1", "earlier"]
+			const get = vi.fn((id: string) => (saved.includes(id) ? { ...parentHistoryItem, id } : undefined))
+			const { provider, createTaskWithHistoryItem, delegate } = setUp({
+				taskHistoryStore: makeStoreStub({ get }),
+			})
 			await expect(delegate()).rejects.toBe(creationError)
 			const [, options] = createTaskWithHistoryItem.mock.calls[0]
 			vi.mocked(provider.getCurrentTask).mockReturnValue(open as Task | undefined)

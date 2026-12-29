@@ -126,10 +126,10 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 
 	/**
 	 * The remote messages that go before an answer that arrives now. One that is being edited counts as sent when the
-	 * edit is saved. None when a queued message is the answer, because it was sent before the ones behind it.
+	 * edit is saved.
 	 */
 	public remoteSentBeforeAnswer(): QueuedMessage[] {
-		return this.isAnsweringAsk() ? [] : this._messages.filter((m) => m.remote && !this.claimedMessageIds.has(m.id))
+		return this._messages.filter((m) => m.remote && !this.claimedMessageIds.has(m.id))
 	}
 
 	/** Takes those of `sent` that are still queued, free and not edited since. */

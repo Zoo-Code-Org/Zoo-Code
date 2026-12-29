@@ -1383,6 +1383,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private handleQueuedAskResponse(message: QueuedMessage, resolution: QueuedAskResolution): string | undefined {
 		this.handleWebviewAskResponse(resolution.response, message.text, message.images, message.segments)
+		// It was sent before the ones behind it.
+		this.sentBeforeAnswer = []
 		if (resolution.requiresDurableAck) {
 			return message.id
 		}
@@ -2752,13 +2754,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.handleWebviewAskResponse("noButtonClicked", text, images)
 	}
 
+	/** True while `ask()` is blocked and has no answer yet. */
+	public hasUnansweredAsk(): boolean {
+		const settled = this.askResponse !== undefined || this.abort
+		return blockingAskTimestamp(this.clineMessages, this.lastMessageTs, settled) !== undefined
+	}
+
 	/**
 	 * True while `ask()` is blocked waiting for a webview/remote response. False once a queued message is
 	 * about to answer the ask, because it would overwrite any other answer.
 	 */
 	public hasPendingAsk(): boolean {
-		const settled = this.askResponse !== undefined || this.abort || this.messageQueueService.isAnsweringAsk()
-		return blockingAskTimestamp(this.clineMessages, this.lastMessageTs, settled) !== undefined
+		return this.hasUnansweredAsk() && !this.messageQueueService.isAnsweringAsk()
 	}
 
 	public supersedePendingAsk(): void {

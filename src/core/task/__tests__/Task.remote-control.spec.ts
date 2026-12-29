@@ -332,6 +332,33 @@ describe("remote commands on a real task", () => {
 			expect(task.messageQueueService.messages).toMatchObject([{ text: "typed in the IDE" }])
 		})
 
+		it.each([
+			["goes before a reply that arrives while an earlier message is checked against the command policy", true],
+			["stays queued when that earlier message is the answer", false],
+		])("%s", async (_name, reply) => {
+			const task = buildTask()
+			await attachQueue(task)
+			task.messageQueueService.addMessage("typed in the IDE")
+			await sendWhileBusy(task)
+			const state = { autoApprovalEnabled: false, allowedCommands: [], deniedCommands: [] }
+			let finishCheck!: (fresh: typeof state) => void
+			const getState = vi
+				.fn()
+				.mockResolvedValueOnce(state)
+				.mockReturnValueOnce(new Promise((resolve) => (finishCheck = resolve)))
+			fields(task).providerRef = { deref: () => ({ postMessageToWebview: vi.fn(), getState }) }
+
+			const asked = task.ask("command", "ls", false)
+			await vi.waitFor(() => expect(getState).toHaveBeenCalledTimes(2))
+			expect([task.hasUnansweredAsk(), task.hasPendingAsk()]).toEqual([true, false])
+			if (reply) task.handleWebviewAskResponse("messageResponse", "my reply", [], userSegments("my reply"))
+			finishCheck(state)
+
+			expect((await asked).text).toBe(reply ? `${text}\n\nmy reply` : "typed in the IDE")
+			expect(task.hasUnansweredAsk()).toBe(false)
+			expect(task.messageQueueService.messages).toMatchObject([{ text: reply ? "typed in the IDE" : text }])
+		})
+
 		it("stays queued when a retry prompt gets text, which that prompt does not read", async () => {
 			const task = buildTask()
 			await attachQueue(task)

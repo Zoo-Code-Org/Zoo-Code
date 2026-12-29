@@ -106,6 +106,13 @@ describe("parseMentions - files outside the workspace", () => {
 		expect((await contentsOf("@/inside.txt", true))[0]).toContain("project text")
 	})
 
+	it("does not include a file in a remote message when the workspace folder is gone", async () => {
+		Object.assign(workspace, { workspaceFolders: [{ uri: { fsPath: path.join(root, "deleted") } }] })
+		const [content] = await contentsOf("@/../outside.txt", true)
+		expect(content).toContain("outside the workspace")
+		expect(content).not.toContain("private text")
+	})
+
 	it("includes a file in a remote message when the workspace is a whole drive", async () => {
 		Object.assign(workspace, { workspaceFolders: [{ uri: { fsPath: path.parse(cwd).root } }] })
 		expect((await contentsOf("@/inside.txt", true))[0]).toContain("project text")

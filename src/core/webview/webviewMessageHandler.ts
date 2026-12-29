@@ -777,7 +777,12 @@ export const webviewMessageHandler = async (
 			{
 				const segments = segmentsOf(message)
 				const resolved = await resolveForOpenTask(segments)
-				resolved.task?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
+				const { task, text, images } = resolved
+				// The chat box can still show a prompt that was answered from the dashboard. The next ask would discard
+				// the text, so it waits in the queue like any other text sent while the agent is busy.
+				if (task && message.askResponse === "messageResponse" && !task.hasUnansweredAsk())
+					task.messageQueueService.addMessage(text, images, segments)
+				else task?.handleWebviewAskResponse(message.askResponse!, text, images, segments)
 			}
 			break
 

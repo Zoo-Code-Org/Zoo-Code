@@ -59,6 +59,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	}
 	let providerAsClineProvider: ClineProvider
 	let currentTask: {
+		hasUnansweredAsk: ReturnType<typeof vi.fn>
 		handleWebviewAskResponse: ReturnType<typeof vi.fn>
 		messageQueueService: {
 			addMessage: ReturnType<typeof vi.fn>
@@ -70,6 +71,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		currentTask = {
+			hasUnansweredAsk: vi.fn(() => true),
 			handleWebviewAskResponse: vi.fn(),
 			messageQueueService: {
 				addMessage: vi.fn(),
@@ -144,6 +146,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	describe.each(["askResponse", "queueMessage"] as const)("%s, when the image scan takes a while", (type) => {
 		const makeTask = (taskId: string) => ({
 			taskId,
+			hasUnansweredAsk: vi.fn(() => true),
 			handleWebviewAskResponse: vi.fn(),
 			messageQueueService: { addMessage: vi.fn() },
 		})
@@ -209,6 +212,19 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			await finish()
 			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
 		})
+	})
+
+	it.each([
+		["queues a reply, which the next prompt would discard", "messageResponse", true],
+		["still forwards a button", "noButtonClicked", false],
+	] as const)("%s, when the prompt was answered from the dashboard already", async (_name, askResponse, queued) => {
+		currentTask.hasUnansweredAsk.mockReturnValue(false)
+		resolveImageMentions.mockResolvedValueOnce({ text, images: ["pasted"] })
+		await webviewMessageHandler(providerAsClineProvider, { type: "askResponse", askResponse, text, segments })
+		expect(currentTask.messageQueueService.addMessage.mock.calls).toEqual(
+			queued ? [[text, ["pasted"], segments]] : [],
+		)
+		expect(currentTask.handleWebviewAskResponse).toHaveBeenCalledTimes(queued ? 0 : 1)
 	})
 
 	it("keeps the original text and images when it forwards", async () => {
