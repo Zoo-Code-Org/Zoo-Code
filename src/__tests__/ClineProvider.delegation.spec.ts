@@ -24,7 +24,9 @@ const parentHistoryItem: HistoryItem = {
 
 /** Minimal taskHistoryStore stub whose atomicReadAndUpdate calls the updater with the parent item. */
 function makeStoreStub(
-	overrides: Partial<{ atomicReadAndUpdate: ReturnType<typeof vi.fn>; get: ReturnType<typeof vi.fn> }> = {},
+	overrides: Partial<
+		Record<"atomicReadAndUpdate" | "get" | "clearPendingActionIfMatching", ReturnType<typeof vi.fn>>
+	> = {},
 ) {
 	return {
 		invalidate: vi.fn().mockResolvedValue(undefined),
@@ -171,6 +173,79 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		expect(restored.messageQueueService.messages).toMatchObject([{ text: "from the dashboard", remote: true }])
 		expect(restored.messageQueueService.messages).toHaveLength(1)
 		expect(child.messageQueueService.messages).toEqual([])
+	})
+
+	describe("when the child cannot be created", () => {
+		const creationError = new Error("this profile is not allowed")
+
+		function setUp(overrides: Record<string, unknown> = {}) {
+			const parentTask = { ...makeParentTask(), messageQueueService: new MessageQueueService() }
+			const restored = { taskId: "parent-1", messageQueueService: new MessageQueueService() }
+			const steps: string[] = []
+			const clearPendingActionIfMatching = vi.fn(async () => void steps.push("clear the action"))
+			const createTaskWithHistoryItem = vi.fn(async () => {
+				steps.push("reopen the parent")
+				return restored
+			})
+			const provider = makeProviderStub({
+				getCurrentTask: vi.fn(() => parentTask),
+				removeClineFromStack: vi.fn(async () => {
+					parentTask.messageQueueService.addMessage("from the IDE")
+					parentTask.messageQueueService.addMessage("from the dashboard", undefined, undefined, {
+						remote: true,
+					})
+					parentTask.messageQueueService.dispose()
+				}),
+				createTask: vi.fn().mockRejectedValue(creationError),
+				getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentHistoryItem }),
+				createTaskWithHistoryItem,
+				reopenParent: ClineProvider.prototype["reopenParent"],
+				log: vi.fn(),
+				taskHistoryStore: makeStoreStub({
+					get: vi
+						.fn()
+						.mockReturnValue({ ...parentHistoryItem, pendingAction: { actionId: "create-action" } }),
+					clearPendingActionIfMatching,
+				}),
+				...overrides,
+			})
+			const delegate = (pendingActionId?: string) =>
+				ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+					parentTaskId: "parent-1",
+					message: "Do something",
+					initialTodos: [],
+					mode: "code",
+					pendingActionId,
+				})
+			return { provider, restored, steps, clearPendingActionIfMatching, createTaskWithHistoryItem, delegate }
+		}
+
+		it("reopens the parent with its remote messages, without repeating the request", async () => {
+			const { provider, restored, steps, clearPendingActionIfMatching, delegate } = setUp()
+			await expect(delegate("create-action")).rejects.toBe(creationError)
+
+			expect(steps).toEqual(["clear the action", "reopen the parent"])
+			expect(clearPendingActionIfMatching).toHaveBeenCalledExactlyOnceWith("parent-1", "create-action")
+			expect(restored.messageQueueService.messages).toMatchObject([{ text: "from the dashboard", remote: true }])
+			expect(provider["taskHistoryStore"].atomicReadAndUpdate).not.toHaveBeenCalled()
+		})
+
+		it("reopens a parent that has no stored request", async () => {
+			const { steps, delegate } = setUp()
+			await expect(delegate()).rejects.toBe(creationError)
+			expect(steps).toEqual(["reopen the parent"])
+		})
+
+		it("leaves the parent closed when its request cannot be cleared, and still reports the first error", async () => {
+			const clearPendingActionIfMatching = vi.fn().mockRejectedValue(new Error("disk full"))
+			const get = vi.fn().mockReturnValue({ ...parentHistoryItem, pendingAction: { actionId: "create-action" } })
+			const { provider, createTaskWithHistoryItem, delegate } = setUp({
+				taskHistoryStore: makeStoreStub({ get, clearPendingActionIfMatching }),
+			})
+			await expect(delegate("create-action")).rejects.toBe(creationError)
+			expect(createTaskWithHistoryItem).not.toHaveBeenCalled()
+			expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("disk full"))
+		})
 	})
 
 	it("clears a matching pending action when delegation commits", async () => {
