@@ -2012,7 +2012,6 @@ export class ClineProvider
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
 			task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
-			this.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 
 			try {
 				// Update the task history with the new mode first.
@@ -2024,6 +2023,7 @@ export class ClineProvider
 
 				// Only update the task's mode after successful persistence.
 				;(task as any)._taskMode = newMode
+				this.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 			} catch (error) {
 				// If persistence fails, log the error but don't update the in-memory state.
 				this.log(

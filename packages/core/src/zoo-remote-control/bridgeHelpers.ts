@@ -47,14 +47,16 @@ export function resolveRemoteMessageAction(
 
 /** The event that tells the dashboard what a task is doing now. */
 export function currentStatusEventType(
-	task: { taskStatus: TaskStatus; clineMessages: ClineMessage[] },
+	task: { taskStatus: TaskStatus; clineMessages: ClineMessage[]; runState: { phase: string } },
 	isAnswered: (message: ClineMessage) => boolean,
 ) {
 	if (task.taskStatus !== TaskStatus.Running) return `task_${task.taskStatus}` as const
-	// A task counts as running for a moment after it presents its result, and again once that is accepted.
+	// A task counts as running for a moment after it presents its result, and again once that is answered.
+	// An accepted result is saved before the task is complete.
 	const last = task.clineMessages.at(-1)
 	if (last?.ask !== "completion_result" || last.partial) return "task_active"
-	return isAnswered(last) ? "task_completed" : "task_idle"
+	if (task.runState.phase === "completed") return "task_completed"
+	return isAnswered(last) ? "task_active" : "task_idle"
 }
 
 /**

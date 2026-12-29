@@ -388,6 +388,21 @@ describe("ClineProvider - Sticky Mode", () => {
 			)
 		})
 
+		it("does not report a mode switch that could not be saved", async () => {
+			const task = new Task({ provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } })
+			await provider.addClineToStack(task)
+			const { taskId } = task
+			await seedTaskHistory([
+				{ id: taskId, ts: 1, task: "Test task", number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 },
+			])
+			vi.spyOn(provider, "updateTaskHistory").mockRejectedValue(new Error("disk full"))
+			const onTaskModeSwitched = vi.fn()
+			provider.on(RooCodeEventName.TaskModeSwitched, onTaskModeSwitched)
+
+			await expect(provider.handleModeSwitch("architect")).rejects.toThrow("disk full")
+			expect(onTaskModeSwitched).not.toHaveBeenCalled()
+		})
+
 		it("should update task's taskMode property when switching modes", async () => {
 			// Create a mock task with initial mode
 			const mockTask = {
