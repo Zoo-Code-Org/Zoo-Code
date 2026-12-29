@@ -29,6 +29,7 @@ export interface VisualScenario {
 	webviewSnapshot?: string
 	startMock?: boolean
 	lmStudioModelId?: string
+	zooPass?: { url: string; prompt: string }
 }
 
 interface RunningScene {
@@ -206,6 +207,10 @@ export async function startScene(
 				AIMOCK_URL: mock?.url ?? "",
 				ROO_CODE_VISUAL_LM_STUDIO_URL: lmStudioUrl ?? "",
 				ROO_CODE_VISUAL_LM_STUDIO_MODEL: scenario.lmStudioModelId ?? "",
+				...(scenario.zooPass && {
+					ZOO_CODE_BASE_URL: scenario.zooPass.url,
+					ROO_CODE_VISUAL_ZOO_PASS_PROMPT: scenario.zooPass.prompt,
+				}),
 				ROO_CODE_VISUAL_CHAT_PROMPT: CHAT_PROMPT,
 				ROO_CODE_VISUAL_CHAT_RESULT: CHAT_RESULT,
 				ROO_CODE_VISUAL_DONE_PATH: donePath,

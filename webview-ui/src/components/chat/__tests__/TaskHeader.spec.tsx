@@ -103,7 +103,12 @@ vi.mock("@roo/array", () => ({
 }))
 
 // Create a variable to hold the mock model info for useSelectedModel
-let mockModelInfo: { contextWindow: number; maxTokens: number } | undefined = undefined
+let mockModelInfo: { contextWindow: number; maxTokens: number; supportsPromptCache?: boolean } | undefined
+
+beforeEach(() => {
+	mockModelInfo = { contextWindow: 1000, maxTokens: 200, supportsPromptCache: true }
+	mockMaxOutputTokens = 0
+})
 
 // Mock useSelectedModel hook
 vi.mock("@/components/ui/hooks/useSelectedModel", () => ({
@@ -466,12 +471,6 @@ describe("TaskHeader", () => {
 			mockMaxOutputTokens = 200
 		})
 
-		afterEach(() => {
-			// Reset mocks
-			mockModelInfo = undefined
-			mockMaxOutputTokens = 0
-		})
-
 		it("should calculate percentage based on available input space, not total context window", () => {
 			// With the formula: contextTokens / (contextWindow - reservedForOutput) * 100
 			// If contextTokens = 200, contextWindow = 1000, reservedForOutput = 200
@@ -810,6 +809,43 @@ describe("TaskHeader", () => {
 			expect(sent("openExternal")).toEqual([
 				[{ type: "openExternal", url: "https://www.zoocode.dev/dashboard/agents/ide" }],
 			])
+		})
+	})
+
+	describe("Context window chip availability", () => {
+		const expand = () => fireEvent.click(screen.getByText("Test task"))
+
+		it.each([undefined, 0, -1])("keeps Condense available when the window is %s", (window) => {
+			mockModelInfo = window === undefined ? undefined : { contextWindow: window, maxTokens: 200 }
+			const handleCondenseContext = vi.fn()
+			renderTaskHeader({ handleCondenseContext })
+
+			expect(screen.queryByTestId("context-window-size")).not.toBeInTheDocument()
+			expect(screen.queryByText(/%$/)).not.toBeInTheDocument()
+			expect(screen.queryByText("·")).not.toBeInTheDocument()
+			fireEvent.click(screen.getByRole("button", { name: "chat:task.condenseContext" }))
+			expect(handleCondenseContext).toHaveBeenCalledTimes(1)
+
+			expand()
+			expect(screen.queryByText("chat:task.contextWindow")).not.toBeInTheDocument()
+			expect(screen.queryByTestId("context-window-size")).not.toBeInTheDocument()
+			expect(screen.getByText("$0.05")).toBeInTheDocument()
+			fireEvent.click(screen.getByRole("button", { name: "chat:task.condenseContext" }))
+			expect(handleCondenseContext).toHaveBeenCalledTimes(2)
+			expect(handleCondenseContext).toHaveBeenLastCalledWith("test-task-id")
+		})
+
+		it.each([0, 0.05])("shows context metrics with a known window and a cost of %s", (totalCost) => {
+			renderTaskHeader({ totalCost })
+
+			expect(screen.getByText("20%")).toBeInTheDocument()
+			expect(screen.getByTestId("context-window-size")).toHaveTextContent(/1\.0/)
+			expect(screen.queryAllByText("·")).toHaveLength(totalCost > 0 ? 1 : 0)
+
+			expand()
+			expect(screen.getByText("chat:task.contextWindow")).toBeInTheDocument()
+			expect(screen.getByTestId("context-window-size")).toHaveTextContent(/1\.0/)
+			expect(screen.getByRole("button", { name: "chat:task.condenseContext" })).toBeEnabled()
 		})
 	})
 })

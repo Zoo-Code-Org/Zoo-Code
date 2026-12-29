@@ -672,6 +672,10 @@ export const stories: Record<string, Story> = {
 		const { ChatRowTimestampsStory } = await import("@/components/chat/__tests__/MessageTimestamps.visual.fixture")
 		return <ChatRowTimestampsStory />
 	},
+	"task-header-context": async () => {
+		const { TaskHeaderContextStory } = await import("@/components/chat/__tests__/TaskHeader.visual.fixture")
+		return <TaskHeaderContextStory />
+	},
 	"task-header-timestamp": async () => {
 		const { TaskHeaderTimestampStory } =
 			await import("@/components/chat/__tests__/MessageTimestamps.visual.fixture")
