@@ -2756,6 +2756,7 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 			const handler = new OpenAiHandler({ ...baseOptions, openAiStreamingEnabled: false })
 			mockResponsesCreate.mockResolvedValueOnce({
 				status: "incomplete",
+				usage: { input_tokens: 12, output_tokens: 3, total_tokens: 15 },
 				output: [{ type: "message", content: [{ type: "output_text", text: "partial" }] }],
 				error: { message: "server rejected", code: "server_error" },
 			})
@@ -2763,7 +2764,11 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 				entry === "completion"
 					? handler.completePrompt("prompt")
 					: collectStream(handler.createMessage(systemPrompt, messages))
-			await expect(request).rejects.toMatchObject({ name: "StreamStopError", stopReason: "unknown" })
+			await expect(request).rejects.toMatchObject({
+				name: "StreamStopError",
+				stopReason: "unknown",
+				...(entry === "message" ? { usage: { inputTokens: 12, outputTokens: 3 } } : {}),
+			})
 		},
 	)
 

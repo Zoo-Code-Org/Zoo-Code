@@ -96,6 +96,42 @@ describe("OpenRouterHandler stream stop reasons (issue 2769)", () => {
 			streamed: [{ type: "reasoning", text: "thinking" }],
 		},
 		{
+			name: "incremental reasoning details",
+			events: [
+				{
+					...header,
+					choices: [
+						{
+							index: 0,
+							delta: {
+								reasoning: "duplicate",
+								reasoning_details: [{ type: "reasoning.text", id: "detail", index: 0, text: "first " }],
+							},
+							finish_reason: null,
+						},
+					],
+				},
+				{
+					...header,
+					choices: [
+						{
+							index: 0,
+							delta: {
+								reasoning_details: [{ type: "reasoning.text", id: "detail", index: 0, text: "second" }],
+							},
+							finish_reason: null,
+						},
+					],
+				},
+				stopChunk,
+				usageChunk,
+			],
+			streamed: [
+				{ type: "reasoning", text: "first " },
+				{ type: "reasoning", text: "second" },
+			],
+		},
+		{
 			name: "partial text",
 			events: [
 				{ ...header, choices: [{ index: 0, delta: { content: "partial ans" }, finish_reason: null }] },
@@ -185,6 +221,8 @@ describe("OpenRouterHandler stream stop reasons (issue 2769)", () => {
 
 		expect(chunks).toEqual([])
 		expect(caught).toMatchObject({ name: "AbortError", message: "The openrouter request was aborted" })
+		const requestSignal = mockFetch.mock.calls.at(-1)?.[1]?.signal
+		expect(requestSignal?.aborted).toBe(true)
 	})
 
 	it("keeps usage when it arrives in the stop chunk itself", async () => {

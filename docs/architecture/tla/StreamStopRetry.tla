@@ -26,6 +26,21 @@
 \* The OpenRouter SDK tests reproduced both lost stops on 9799b80ce5.
 \* The fixed tests also cover explicit cancellation and the saved cache-write count.
 
+\* Review #2771 P3. Expect lookahead to lose the last delivered delta.
+\* A stop must show the delivered delta before it opens a prompt.
+\* A detached drain can annotate its own row without opening a prompt.
+\* Expect EarlyPrompt to open a prompt before the request row is durable.
+\* The model abstracts delta contents, disk failures, and request row identity.
+\* The TypeScript replay checks detached cancellation and replacement of a row.
+\* Ratchet for #2771 P3: 1 covered (#10), 3 added (#1, #4, #20), and 16 gaps.
+\* The new save action extends #20. The queue invariant covers direct drain attempts.
+\* Gaps #2, #3, #5, #6, and #11-#19 concern adapter, accounting, or code details.
+\* Gaps #7-#9 concern terminal events and recovery across a reload.
+\* Expected: the two new fault configs fail. Observed: both failed as expected.
+\* Fixed passed in 352 states. All ten fault configs failed in 7 seconds.
+\* TLC found no new bug.
+\* Before the fix the three delta replays failed. After the fix they passed.
+
 EXTENDS Naturals, Sequences
 
 CONSTANTS Mode, MaxStops
@@ -42,7 +57,7 @@ Init ==
     /\ turns = 1
 
 Queue ==
-    /\ phase \in {"run", "ask"}
+    /\ phase \in {"run", "save", "ask"}
     /\ ~queued
     /\ queued' = TRUE
     /\ UNCHANGED <<phase, early, rows, resends, approvals, turns>>
@@ -50,18 +65,30 @@ Queue ==
 Stop(first, usage, tool, drain) ==
     /\ phase = "run"
     /\ Len(rows) < MaxStops
-    /\ ~(first /\ tool)
+    /\ ~(first /\ (tool \/ drain = "background"))
     /\ early' = first
     /\ LET lostStop == Mode = "drain_failure" /\ first /\ drain = "read_error"
+           target == CASE drain \in {"cancel", "background"} -> "end"
+                       [] tool /\ Mode # "tool_retry" -> "recover"
+                       [] Mode = "unfixed" \/ lostStop -> "run"
+                       [] OTHER -> "ask"
+           needsSave == target \in {"ask", "recover"}
        IN /\ rows' = Append(rows, [reported |-> usage /\ drain # "cancel", tool |-> tool,
+                                    delivered |-> ~first /\ ~tool /\ drain = "done",
+                                    visible |-> ~first /\ ~tool /\ drain = "done" /\ Mode # "drop_delta",
                                     saved |-> usage /\ drain # "cancel" /\ Mode # "unfixed" /\ ~lostStop
-                                                   /\ ~(Mode = "first_chunk" /\ first)])
-          /\ phase' = CASE drain = "cancel" -> "end"
-                        [] tool /\ Mode # "tool_retry" -> "recover"
-                        [] Mode = "unfixed" \/ lostStop -> "run"
-                        [] OTHER -> "ask"
+                                                   /\ ~(Mode = "first_chunk" /\ first),
+                                    durable |-> ~needsSave, target |-> target])
+          /\ phase' = IF needsSave /\ Mode # "early_prompt" THEN "save" ELSE target
     /\ resends' = IF phase' = "run" THEN resends + 1 ELSE resends
     /\ UNCHANGED <<queued, approvals, turns>>
+
+\* The request row is durable before the prompt opens. Cancel can win during the save.
+Save(cancelled) ==
+    /\ phase = "save"
+    /\ rows' = [rows EXCEPT ![Len(rows)].durable = TRUE]
+    /\ phase' = IF cancelled THEN "end" ELSE rows[Len(rows)].target
+    /\ UNCHANGED <<early, queued, resends, approvals, turns>>
 
 Reply(answer) ==
     /\ phase = "ask"
@@ -90,11 +117,12 @@ Recover ==
 
 Next ==
     \/ Queue
-    \/ \E first, usage, tool \in BOOLEAN, drain \in {"done", "read_error", "cancel"} :
+    \/ \E first, usage, tool \in BOOLEAN, drain \in {"done", "read_error", "cancel", "background"} :
            Stop(first, usage, tool, drain)
     \/ \E answer \in {"yes", "no", "message", "cancel", "reload"} : Reply(answer)
     \/ ConsumeQueue
     \/ Recover
+    \/ \E cancelled \in BOOLEAN : Save(cancelled)
 
 Spec == Init /\ [][Next]_vars
 
@@ -102,5 +130,7 @@ NoResendWithoutConsent == resends <= approvals
 NoLostUsage == \A i \in 1..Len(rows) : rows[i].reported => rows[i].saved
 NoSecondUserTurn == turns = 1
 NoToolReplay == phase = "ask" => ~rows[Len(rows)].tool
+NoLostDelta == \A i \in 1..Len(rows) : rows[i].delivered => rows[i].visible
+NoPromptBeforeSave == phase \in {"ask", "recover"} => rows[Len(rows)].durable
 QueuePreserved == [][queued => queued']_vars
 ====

@@ -1,14 +1,9 @@
 import type { ApiStreamUsageChunk } from "../../transform/stream"
 
 /**
- * Error thrown when a provider stops a response with a content filter or a
- * refusal stop reason.
- *
- * The same request stops again on a resend, so the task loop must not retry it
- * automatically: the user decides once. The stopped response's usage rides on
- * the error (`usage`), because the task loop reads the next chunk before it
- * processes the current one, so a usage chunk yielded before the throw would
- * never be counted.
+ * A provider stop that requires consent before the request can be sent again.
+ * This includes content filters, refusals, and incomplete Responses API output
+ * other than the output token limit. Providers attach final usage to the error.
  */
 export class StreamStopError extends Error {
 	readonly stopReason: string

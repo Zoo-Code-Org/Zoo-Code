@@ -18,10 +18,17 @@ import * as path from "path"
 import * as vscode from "vscode"
 import type { Anthropic } from "@anthropic-ai/sdk"
 
-import { providerIdentifiers, type GlobalState, type ModelInfo, type ProviderSettings } from "@roo-code/types"
+import {
+	RooCodeEventName,
+	providerIdentifiers,
+	type GlobalState,
+	type ModelInfo,
+	type ProviderSettings,
+} from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { Task } from "../Task"
+import * as thoughtSignatureDrain from "../thoughtSignatureDrain"
 import { readFileTool } from "../../tools/ReadFileTool"
 import { ClineProvider } from "../../webview/ClineProvider"
 import { ContextProxy } from "../../config/ContextProxy"
@@ -175,6 +182,14 @@ const stopShapes: Array<{ name: string; chunks: ApiStreamChunk[]; withUsage: boo
 	},
 	{ name: "no usage chunk", chunks: [{ type: "text", text: "partial answer" }], withUsage: false },
 ]
+
+function createGate() {
+	let resolve!: () => void
+	const promise = new Promise<void>((done) => {
+		resolve = done
+	})
+	return { promise, resolve }
+}
 
 function stopStream(
 	shape: { chunks: ApiStreamChunk[]; withUsage: boolean },
@@ -441,10 +456,21 @@ describe("stream stop retry (issue 2769)", () => {
 		}
 	})
 
-	it("uses recovery when a complete tool call ran before the stop", async () => {
+	it.each([false, true])("uses recovery after a complete tool call (signature drain: %s)", async (signatureDrain) => {
 		const task = await createTask(true, true)
+		Object.defineProperty(task.api, "requiresThoughtSignatureDrain", { value: signatureDrain })
+		const toolRan = createGate()
+		const drain = vi.spyOn(thoughtSignatureDrain, "waitForThoughtSignatureDrain")
+		if (signatureDrain) {
+			const presenter = getTaskTestAccess(task).presentAssistantMessageSafe.bind(task)
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {
+				presenter()
+				task.didAlreadyUseTool = true
+			})
+		}
 		const execute = vi.spyOn(readFileTool, "execute").mockImplementation(async (_params, _task, callbacks) => {
 			callbacks.pushToolResult("Read config.json")
+			toolRan.resolve()
 		})
 		try {
 			const ask = vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
@@ -456,52 +482,128 @@ describe("stream stop retry (issue 2769)", () => {
 					arguments: '{"files":[{"path":"config.json"}]}',
 				}
 				yield { type: "text", text: "Buffered text" }
-				await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
-				throw new StreamStopError("content_filter", STOP_MESSAGE)
+				await toolRan.promise
+				yield* stopStream({ chunks: [], withUsage: true })
 			})
 			await task.recursivelyMakeClineRequests([{ type: "text", text: "read config.json" }])
 
+			expect(drain).toHaveBeenCalledTimes(signatureDrain ? 1 : 0)
 			expect(ask).toHaveBeenCalledExactlyOnceWith("resume_task", undefined, false, undefined, true)
+			expect(firstApiReqRow(task)).toMatchObject({
+				tokensIn: 1239,
+				tokensOut: 5,
+				cacheWrites: 3,
+				cacheReads: 2,
+				cost: 0.01,
+				cancelReason: "streaming_failed",
+			})
 			expect(execute).toHaveBeenCalledOnce()
 			expect(request).toHaveBeenCalledOnce()
 		} finally {
 			execute.mockRestore()
+			drain.mockRestore()
 		}
 	})
 
-	it("records a stop found by the background drain on the request that stopped", async () => {
-		const task = await createTask(true)
-		vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {
-			task.didAlreadyUseTool = true
-			task.userMessageContentReady = true
-		})
-		const request = vi
-			.spyOn(task, "attemptApiRequest")
-			.mockImplementationOnce(() =>
-				stopStream({
-					chunks: [
-						{ type: "text", text: "tool step" },
-						{ type: "text", text: "buffered" },
-					],
-					withUsage: true,
-				}),
-			)
-			.mockImplementation(() => {
-				throw new Error("End after the first request")
-			})
+	it.each([
+		{ kind: "text", deltas: ["one"], expected: "one" },
+		{ kind: "text", deltas: ["first ", "second"], expected: "first second" },
+		{ kind: "reasoning", deltas: ["thinking"], expected: "thinking" },
+	] as const)("keeps the last $kind delta before a stop ($expected)", async ({ kind, deltas, expected }) => {
+		const task = await createTask(true, true)
+		vi.spyOn(task, "ask").mockResolvedValue({ response: "noButtonClicked" })
+		vi.spyOn(task.api, "createMessage").mockImplementation(() =>
+			stopStream({ chunks: deltas.map((text) => ({ type: kind, text })), withUsage: true }),
+		)
 
 		await task.recursivelyMakeClineRequests([{ type: "text", text: "original request" }])
 
-		expect(request).toHaveBeenCalled()
-		await vi.waitFor(() =>
-			expect(firstApiReqRow(task)).toMatchObject({
-				cacheWrites: 3,
-				cost: 0.01,
-				cancelReason: "streaming_failed",
-				streamingFailedMessage: STOP_MESSAGE,
-			}),
-		)
+		const rows = await task["getSavedClineMessages"]()
+		expect(rows.filter((row) => row.say === kind).at(-1)?.text).toBe(expected)
 	})
+
+	it.each(["with usage", "without usage", "after cancel", "after row replacement"] as const)(
+		"handles a detached stream stop %s",
+		async (scenario) => {
+			const task = await createTask(true)
+			const ask = vi.spyOn(task, "ask")
+			const controller = new AbortController()
+			task["currentRequestAbortController"] = controller
+			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {
+				task.didAlreadyUseTool = true
+				task.userMessageContentReady = true
+			})
+			const finishDrain = createGate()
+			const drainFinished = createGate()
+			const request = vi
+				.spyOn(task, "attemptApiRequest")
+				.mockImplementationOnce(async function* () {
+					yield { type: "text", text: "tool step" }
+					yield { type: "text", text: "buffered" }
+					await finishDrain.promise
+					try {
+						yield* stopStream({ chunks: [], withUsage: scenario !== "without usage" })
+					} finally {
+						drainFinished.resolve()
+					}
+				})
+				.mockImplementation(() => {
+					throw new Error("End after the first request")
+				})
+
+			await task.recursivelyMakeClineRequests([{ type: "text", text: "original request" }])
+			expect(request).toHaveBeenCalled()
+			const originalRow = task.clineMessages.find((row) => row.say === "api_req_started")!
+			if (scenario === "after cancel") controller.abort()
+			if (scenario === "after row replacement") {
+				await task.overwriteClineMessages(
+					task.clineMessages.map((row) =>
+						row === originalRow ? { ...row, ts: row.ts + 1, text: "{}" } : row,
+					),
+					false,
+				)
+			}
+			if (scenario === "after row replacement") {
+				finishDrain.resolve()
+				await drainFinished.promise
+				// Let the drain handle the generator rejection before checking the replacement row.
+				await new Promise<void>((resolve) => setImmediate(resolve))
+				expect(ask).not.toHaveBeenCalled()
+				expect(firstApiReqRow(task)).toEqual({})
+				return
+			}
+
+			const published = createGate()
+			task.on(RooCodeEventName.Message, function onUpdate({ action, message }) {
+				if (action === "updated" && message.say === "api_req_started" && message.ts === originalRow.ts) {
+					task.off(RooCodeEventName.Message, onUpdate)
+					published.resolve()
+				}
+			})
+			finishDrain.resolve()
+			await published.promise
+			expect(ask).not.toHaveBeenCalled()
+			const savedRows = await task["getSavedClineMessages"]()
+			expect(savedRows.find((row) => row.ts === originalRow.ts)?.text).toBe(originalRow.text)
+
+			const row = firstApiReqRow(task)
+			expect(row.cancelReason).toBe(scenario === "after cancel" ? "user_cancelled" : "streaming_failed")
+			if (scenario === "after cancel") {
+				expect(row.streamingFailedMessage).toBeUndefined()
+			} else {
+				expect(row.streamingFailedMessage).toEqual(expect.stringContaining(STOP_MESSAGE))
+			}
+			if (scenario !== "without usage") {
+				expect(firstApiReqRow(task)).toMatchObject({
+					tokensIn: 1239,
+					tokensOut: 5,
+					cacheWrites: 3,
+					cacheReads: 2,
+					cost: 0.01,
+				})
+			}
+		},
+	)
 
 	it("retries a normal response without touching the stop path (control)", async () => {
 		const task = await createTask(true)
@@ -511,7 +613,9 @@ describe("stream stop retry (issue 2769)", () => {
 		const backoffSpy = vi.spyOn(getTaskTestAccess(task), "backoffAndAnnounce").mockResolvedValue(undefined)
 		const attemptSpy = vi
 			.spyOn(task, "attemptApiRequest")
-			.mockImplementationOnce(() => asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "done" }]))
+			.mockImplementationOnce(() =>
+				asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "done" }, stoppedUsage]),
+			)
 			.mockImplementation(() => {
 				throw new Error("stop after retry response")
 			})
@@ -526,6 +630,7 @@ describe("stream stop retry (issue 2769)", () => {
 		expect(askSpy).not.toHaveBeenCalledWith("api_req_failed", expect.anything())
 		expect(backoffSpy).not.toHaveBeenCalled()
 		const row = firstApiReqRow(task)
+		expect(row).toMatchObject({ tokensOut: 5, cost: 0.01 })
 		expect(row.cancelReason).toBeUndefined()
 	})
 
@@ -607,21 +712,32 @@ describe("stream stop retry (issue 2769)", () => {
 		const queueMessage = () => task.messageQueueService.addMessage("Keep this queued message.")
 		if (when === "before") queueMessage()
 
+		const prompt = createGate()
+		const onMessage = () => {
+			const row = task.clineMessages.at(-1)
+			if (row?.ask === "api_req_failed" && row.isProtected) prompt.resolve()
+		}
+		task.on(RooCodeEventName.Message, onMessage)
 		const run = task.recursivelyMakeClineRequests([{ type: "text", text: "original request" }])
 		try {
-			await vi.waitFor(() =>
-				expect(task.clineMessages.at(-1)).toMatchObject({ ask: "api_req_failed", isProtected: true }),
-			)
+			await Promise.race([
+				prompt.promise,
+				run.then(() => {
+					throw new Error("Request finished before publishing the protected stop prompt")
+				}),
+			])
 			const savedRows = await task["getSavedClineMessages"]()
 			expect(savedRows.find((row) => row.say === "api_req_started")?.text).toBe(
 				task.clineMessages.find((row) => row.say === "api_req_started")?.text,
 			)
 			if (when === "during") queueMessage()
+			task.processQueuedMessages()
 			// The ask polls for queued messages every 100 ms.
 			await new Promise<void>((resolve) => setTimeout(resolve, 150))
 			expect(task.queuedMessages).toHaveLength(1)
 			expect(request).toHaveBeenCalledOnce()
 		} finally {
+			task.off(RooCodeEventName.Message, onMessage)
 			task.handleWebviewAskResponse("noButtonClicked")
 			await run
 		}

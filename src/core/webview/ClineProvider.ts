@@ -278,6 +278,7 @@ export class ClineProvider
 	private view?: vscode.WebviewView | vscode.WebviewPanel
 	private taskRegistry = new TaskRegistry()
 	private taskScheduler = new TaskScheduler()
+	private lmStudioPreparation = new WeakMap<Task, AbortController>()
 	private static readonly delegationTransitionLocks = new Map<string, Promise<void>>()
 	private cancelledDelegationChildIds = new Set<string>()
 	private _workspaceTracker?: WorkspaceTracker // workSpaceTracker read-only for access outside this class
@@ -719,14 +720,14 @@ export class ClineProvider
 	// The instance is pushed to the top of the stack (LIFO order).
 	// When the task is completed, the top instance is removed, reactivating the
 	// previous task.
-	async addClineToStack(task: Task) {
+	async addClineToStack(task: Task, skipPreparation = false) {
 		// Add this cline instance into the stack that represents the order of
 		// all the called tasks.
 		this.taskRegistry.push(task)
 		task.emit(RooCodeEventName.TaskFocused)
 
 		// Perform special setup provider specific tasks.
-		await this.performPreparationTasks(task)
+		if (!skipPreparation) await this.performPreparationTasks(task)
 
 		// Ensure getState() resolves correctly.
 		const state = await this.getState()
@@ -741,12 +742,29 @@ export class ClineProvider
 		// size; we do it now since we're starting a task with that model selected.
 		if (cline.apiConfiguration && cline.apiConfiguration.apiProvider === providerIdentifiers.lmstudio) {
 			try {
-				if (!hasLoadedFullDetails(cline.apiConfiguration.lmStudioModelId!)) {
-					await forceFullModelDetailsLoad(
-						cline.apiConfiguration.lmStudioBaseUrl ?? "http://localhost:1234",
+				if (
+					!hasLoadedFullDetails(
 						cline.apiConfiguration.lmStudioModelId!,
-						buildApiHandler({ ...cline.apiConfiguration, apiProvider: providerIdentifiers.lmstudio }),
+						cline.apiConfiguration.lmStudioBaseUrl,
 					)
+				) {
+					const controller = new AbortController()
+					cline.metadataFetchAbortController = controller
+					this.lmStudioPreparation.set(cline, controller)
+					try {
+						await forceFullModelDetailsLoad(
+							cline.apiConfiguration.lmStudioBaseUrl,
+							cline.apiConfiguration.lmStudioModelId,
+							buildApiHandler({ ...cline.apiConfiguration, apiProvider: providerIdentifiers.lmstudio }),
+							controller.signal,
+						)
+					} finally {
+						if (cline.metadataFetchAbortController === controller) {
+							cline.metadataFetchAbortController = undefined
+						}
+						if (this.lmStudioPreparation.get(cline) === controller) this.lmStudioPreparation.delete(cline)
+						controller.abort()
+					}
 				}
 			} catch (error) {
 				this.log(`Failed to load full model details for LM Studio: ${error}`)
@@ -1456,7 +1474,7 @@ export class ClineProvider
 
 	public createTaskWithHistoryItem(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean },
+		options?: { startTask?: boolean; skipPreparation?: boolean },
 	): Promise<Task> {
 		// History navigation can arrive concurrently (for example, two rapid
 		// showTaskWithId messages). Serialize the full eviction/installation
@@ -1504,7 +1522,7 @@ export class ClineProvider
 
 	private async createTaskWithHistoryItemUnlocked(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean },
+		options?: { startTask?: boolean; skipPreparation?: boolean },
 	): Promise<Task> {
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
@@ -1663,8 +1681,8 @@ export class ClineProvider
 
 			task.emit(RooCodeEventName.TaskFocused)
 
-			// Perform preparation tasks and set up event listeners
-			await this.performPreparationTasks(task)
+			if (!options?.skipPreparation) await this.performPreparationTasks(task)
+			if (task.abort || task.abandoned) return task
 
 			this.log(
 				`[createTaskWithHistoryItem] rehydrated task ${task.taskId}.${task.instanceId} in-place (flicker-free)`,
@@ -1676,7 +1694,8 @@ export class ClineProvider
 				)
 			}
 		} else {
-			await this.addClineToStack(task)
+			await this.addClineToStack(task, options?.skipPreparation)
+			if (task.abort || task.abandoned) return task
 
 			this.log(
 				`[createTaskWithHistoryItem] ${task.parentTask ? "child" : "parent"} task ${task.taskId}.${task.instanceId} instantiated`,
@@ -4404,7 +4423,7 @@ export class ClineProvider
 		})
 
 		await this.addClineToStack(task)
-		if (options.startTask !== false) {
+		if (options.startTask !== false && !task.abort && !task.abandoned) {
 			scheduleTask(this.taskScheduler, task, "createTask")
 		}
 
@@ -4427,6 +4446,7 @@ export class ClineProvider
 	}
 
 	private async cancelTaskInternal(task: Task): Promise<void> {
+		const wasPreparingModel = this.lmStudioPreparation.has(task)
 		let historyItem: HistoryItem | undefined
 		try {
 			const history = await this.getTaskWithId(task.taskId)
@@ -4571,7 +4591,12 @@ export class ClineProvider
 		}
 
 		// Clears task again, so we need to abortTask manually above.
-		await this.createTaskWithHistoryItem({ ...historyItem, rootTask, parentTask })
+		const restoreItem = { ...historyItem, rootTask, parentTask }
+		if (wasPreparingModel) {
+			await this.createTaskWithHistoryItem(restoreItem, { skipPreparation: true })
+		} else {
+			await this.createTaskWithHistoryItem(restoreItem)
+		}
 	}
 
 	// Clear the current task without treating it as a subtask.
