@@ -251,20 +251,25 @@ describe("remote commands on a real task", () => {
 			expect(task.messageQueueService.isEmpty()).toBe(true)
 		})
 
-		it("comes after a reply when its edit is saved after that reply", async () => {
-			const task = buildTask()
-			await attachQueue(task)
-			await sendWhileBusy(task)
-			const { id } = task.messageQueueService.messages[0]
-			const token = task.messageQueueService.beginEdit(id)!
-			const asked = task.ask("command", "ls", false)
-			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
-			// Both before the prompt reads the reply.
-			task.handleWebviewAskResponse("messageResponse", "my reply", [], userSegments("my reply"))
-			expect(task.messageQueueService.commitEdit(id, token, "edited", [], userSegments("edited"))).toBe(true)
-			expect((await asked).text).toBe("my reply")
-			expect(task.messageQueueService.messages).toMatchObject([{ text: "edited" }])
-		})
+		it.each(["before", "after"])(
+			"comes after a reply when its edit is saved after that reply, and started %s it",
+			async (started) => {
+				const task = buildTask()
+				await attachQueue(task)
+				await sendWhileBusy(task)
+				const queue = task.messageQueueService
+				const { id } = queue.messages[0]
+				let token = started === "before" ? queue.beginEdit(id) : undefined
+				const asked = task.ask("command", "ls", false)
+				await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+				// All before the prompt reads the reply.
+				task.handleWebviewAskResponse("messageResponse", "my reply", [], userSegments("my reply"))
+				token ??= queue.beginEdit(id)
+				expect(queue.commitEdit(id, token!, "edited", [], userSegments("edited"))).toBe(true)
+				expect((await asked).text).toBe("my reply")
+				expect(queue.messages).toMatchObject([{ text: "edited" }])
+			},
+		)
 
 		it("never approves a command prompt that was already open", async () => {
 			const task = buildTask()

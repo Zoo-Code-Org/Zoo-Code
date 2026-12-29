@@ -38,6 +38,11 @@ describe("MessageQueueService claims", () => {
 		expect(queue.messages).toEqual([sent[1], later])
 		expect(queue.commitEdit(sent[1].id, token, "edited")).toBe(true)
 		expect(queue.messages[0]).toMatchObject({ text: "edited" })
+		expect(queue.takeRemote(sent)).toEqual([])
+		expect(queue.takeRemote(queue.remoteSentBeforeAnswer())).toMatchObject([
+			{ id: sent[1].id, text: "edited", remote: true },
+			later,
+		])
 	})
 
 	it("clears claim state when a message is removed or the queue is disposed", () => {

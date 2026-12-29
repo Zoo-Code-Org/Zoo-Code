@@ -97,17 +97,16 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 
 	/** Sets text, segments and images together for the newest edit, then lets the message go. */
 	public commitEdit(id: string, token: number, text: string, images?: string[], segments?: unknown): boolean {
-		const { message } = this.findMessage(id)
+		const { index, message } = this.findMessage(id)
 
 		if (!message || this.editTokens.get(id) !== token) {
 			return false
 		}
 
+		// A new object, because the edited message was not sent before an answer that came before this save.
 		// The editor tags each input event. A diff of the saved text would tag generated text user.
-		message.segments = normalizeSegments(text, segments)
-		message.timestamp = Date.now()
-		message.text = text
-		message.images = images
+		const content = { text, images, segments: normalizeSegments(text, segments) }
+		this._messages[index] = { ...message, ...content, timestamp: Date.now() }
 		this.editTokens.delete(id)
 		this.claimedMessageIds.delete(id)
 		this.emit("stateChanged", this._messages)
@@ -133,7 +132,7 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		return this.isAnsweringAsk() ? [] : this._messages.filter((m) => m.remote && !this.claimedMessageIds.has(m.id))
 	}
 
-	/** Takes those of `sent` that are still queued and free. */
+	/** Takes those of `sent` that are still queued, free and not edited since. */
 	public takeRemote(sent: QueuedMessage[] = []): QueuedMessage[] {
 		const taken = sent.filter((m) => this._messages.includes(m) && !this.claimedMessageIds.has(m.id))
 		taken.forEach(({ id }) => this.removeMessage(id))

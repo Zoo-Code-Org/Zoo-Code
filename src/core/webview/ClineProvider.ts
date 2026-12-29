@@ -2209,14 +2209,14 @@ export class ClineProvider
 					}
 				}
 
+				// Only now: a switch that is refused or not stored must not be reported.
+				task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
+
 				// Only update the task's mode after successful persistence. The task can have been restored
 				// as a new instance meanwhile, which read the earlier mode.
 				for (const instance of new Set([task, this.getCurrentTask()])) {
 					if (instance?.taskId === task.taskId) (instance as any)._taskMode = newMode
 				}
-
-				// Only now: a switch that is refused or not stored must not be reported.
-				task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 				this.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 			} catch (error) {
 				// If persistence fails, log the error but don't update the in-memory state.
