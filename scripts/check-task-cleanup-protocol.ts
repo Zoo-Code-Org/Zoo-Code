@@ -12,7 +12,8 @@ interface TaskState {
 	disposalHandle?: 1
 	disposalStarts: number
 	reversion: PendingResult
-	// Ancillary cleanup now drains output registrations; persisted artifacts survive disposal.
+	// Publication can outlive disposal. Settling includes a logged failure.
+	registrationPending: boolean
 	cleanup: PendingResult
 	finalization: "idle" | "attempted" | "skipped"
 }
@@ -29,8 +30,9 @@ interface Step {
 	state: ModelState
 }
 
-const MAX_DEPTH = 20
-const MAX_STATES = 100_000
+const MAX_DEPTH = 21
+// One independent pending flag can at most double the original state space.
+const MAX_STATES = 200_000
 const expectedActions = [
 	"abort",
 	"dispose",
@@ -39,6 +41,7 @@ const expectedActions = [
 	"settle-reversion",
 	"reject-reversion",
 	"settle-cleanup",
+	"settle-registration",
 	"reject-cleanup",
 	"reject-abort",
 	"complete-abort",
@@ -58,6 +61,7 @@ function task(): TaskState {
 		disposalStarts: 0,
 		reversion: "idle",
 		cleanup: "idle",
+		registrationPending: false,
 		finalization: "idle",
 	}
 }
@@ -99,6 +103,8 @@ function callDispose(state: ModelState, taskId: TaskId): ModelState {
 		current.disposalStarts += 1
 		current.reversion = "pending"
 		current.cleanup = "pending"
+		// One publisher suffices to exercise overlap with the next task.
+		current.registrationPending = taskId === "A"
 	}
 	return next
 }
@@ -133,6 +139,11 @@ function transitions(state: ModelState): Step[] {
 					state: next,
 				})
 			}
+		}
+		if (current.registrationPending) {
+			const next = clone(state)
+			next.tasks[taskId].registrationPending = false
+			result.push({ action: `settle-registration(${taskId})`, state: next })
 		}
 		if (current.cleanup === "pending") {
 			for (const outcome of ["resolved", "rejected"] as const) {
@@ -223,7 +234,7 @@ function invariantViolations(state: ModelState): string[] {
 			violations.push(`${taskId}: abort finalization exists without a resolved abort`)
 		}
 		if (current.disposal === "resolved" && (!isTerminal(current.cleanup) || !isTerminal(current.reversion))) {
-			violations.push(`${taskId}: disposal resolved before all cleanup branches settled`)
+			violations.push(`${taskId}: disposal resolved before awaited cleanup settled`)
 		}
 		if (state.drained[taskId] && (!isTerminal(current.abort) || !isTerminal(current.disposal))) {
 			violations.push(`${taskId}: provider advanced before abort and disposal completed`)
@@ -283,6 +294,9 @@ function runModelCheck(): { states: number; actions: number; landmarks: number }
 		) {
 			reachedLandmarks.add("reversion-rejection-does-not-block-final-save")
 		}
+		if (node.state.tasks.A.disposal === "resolved" && node.state.tasks.A.registrationPending) {
+			reachedLandmarks.add("disposal-before-registration")
+		}
 		if (node.state.drained.A && node.state.tasks.A.cleanup === "rejected" && node.state.drained.B) {
 			reachedLandmarks.add("shutdown-continues-after-cleanup-rejection")
 		}
@@ -318,6 +332,7 @@ function runModelCheck(): { states: number; actions: number; landmarks: number }
 	const missingActions = expectedActions.filter((action) => !reachedActions.has(action))
 	assert.deepEqual(missingActions, [], `Cleanup protocol has unreachable actions: ${missingActions.join(", ")}`)
 	const expectedLandmarks = [
+		"disposal-before-registration",
 		"abort-completes-before-ancillary-cleanup",
 		"cleanup-rejection-is-observed-and-contained",
 		"reversion-rejection-does-not-block-final-save",
@@ -335,5 +350,5 @@ function runModelCheck(): { states: number; actions: number; landmarks: number }
 runRepresentativeMemoizationChecks()
 const result = runModelCheck()
 console.log(
-	`Task cleanup protocol model check passed: ${result.states} reachable states, ${result.actions}/${expectedActions.length} actions reachable, ${result.landmarks}/8 landmarks reached, depth <= ${MAX_DEPTH}, tasks=${taskIds.length}`,
+	`Task cleanup protocol model check passed: ${result.states} reachable states, ${result.actions}/${expectedActions.length} actions reachable, ${result.landmarks}/9 landmarks reached, depth <= ${MAX_DEPTH}, tasks=${taskIds.length}`,
 )
