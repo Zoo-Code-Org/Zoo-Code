@@ -236,7 +236,7 @@ export class TerminalRegistry {
 		// matching directory.
 		if (taskId) {
 			terminal = terminals.find((t) => {
-				if (t.busy || t.taskId !== taskId || t.provider !== provider || t.reuseKey !== reuseKey) {
+				if (t.busy || t.running || t.taskId !== taskId || t.provider !== provider || t.reuseKey !== reuseKey) {
 					return false
 				}
 
@@ -253,7 +253,7 @@ export class TerminalRegistry {
 		// Second priority: Find any available terminal with matching directory.
 		if (!terminal) {
 			terminal = terminals.find((t) => {
-				if (t.busy || t.provider !== provider || t.reuseKey !== reuseKey) {
+				if (t.busy || t.running || t.provider !== provider || t.reuseKey !== reuseKey) {
 					return false
 				}
 
@@ -416,7 +416,17 @@ export class TerminalRegistry {
 		)
 		if (held.length > this.maxIdleCaptures) {
 			held.sort((a, b) => (this.releasedOwner.get(b)?.order ?? 0) - (this.releasedOwner.get(a)?.order ?? 0))
-			for (const old of held.slice(this.maxIdleCaptures)) this.removeTerminal(old.id)
+			for (const old of held.slice(this.maxIdleCaptures)) {
+				if (old instanceof Terminal) {
+					// The editor tab can still be used interactively. Drop only the expired
+					// capture and keep its registry entry for reuse and close handling.
+					old.completedProcesses.length = 0
+					old.process = undefined
+					this.releasedOwner.delete(old)
+				} else {
+					this.removeTerminal(old.id)
+				}
+			}
 		}
 		return this.terminals
 	}

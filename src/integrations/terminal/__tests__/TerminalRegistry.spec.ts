@@ -160,7 +160,9 @@ describe("TerminalRegistry", () => {
 			const active = ["busy", "running"].map((flag) => {
 				const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
 				terminal.taskId = flag
-				vi.spyOn(terminal, "getProcessesWithOutput").mockReturnValue([new TerminalProcess(terminal)])
+				const capture = new TerminalProcess(terminal)
+				vi.spyOn(capture, "hasUnretrievedOutput").mockReturnValue(true)
+				terminal.completedProcesses.push(capture)
 				terminal.busy = flag === "busy"
 				terminal.running = flag === "running"
 				TerminalRegistry.releaseTerminalsForTask(flag)
@@ -172,15 +174,21 @@ describe("TerminalRegistry", () => {
 				const owner = String(i)
 				const terminal = await TerminalRegistry.getOrCreateTerminal("/test/path", owner, "vscode")
 				if (!(terminal instanceof Terminal)) throw new Error("Expected a VS Code terminal")
-				vi.spyOn(terminal, "getProcessesWithOutput").mockReturnValue([new TerminalProcess(terminal)])
+				const capture = new TerminalProcess(terminal)
+				vi.spyOn(capture, "hasUnretrievedOutput").mockReturnValue(true)
+				terminal.completedProcesses.push(capture)
 				retired.push(terminal)
 				TerminalRegistry.releaseTerminalsForTask(owner)
 			}
 			expect(TerminalRegistry.getTerminals(false, "live")).toContain(first)
 			expect(TerminalRegistry.getBackgroundTerminals(true)).toContain(active[0])
-			expect(TerminalRegistry.getBackgroundTerminals(false)).toEqual([active[1], ...retired.slice(1)])
-			expect(TerminalRegistry.getBackgroundTerminals(false, String(count))).toEqual([retired.at(-1)])
+			expect(TerminalRegistry.getBackgroundTerminals(false)).toEqual([active[1], ...retired])
+			expect(TerminalRegistry.getBackgroundTerminals(false, String(count))).toEqual([retired[0], retired.at(-1)])
 			expect(retired[0].terminal.dispose).not.toHaveBeenCalled()
+			expect(retired[0].getProcessesWithOutput()).toEqual([])
+			expect(await TerminalRegistry.getOrCreateTerminal("/test/path", "next", "vscode")).toBe(retired[0])
+			expect(active[0].getProcessesWithOutput()).toHaveLength(1)
+			expect(active[1].getProcessesWithOutput()).toHaveLength(1)
 		})
 		it("reuses an idle VS Code terminal when the selected profile is unchanged", async () => {
 			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
