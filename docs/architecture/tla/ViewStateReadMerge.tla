@@ -20,12 +20,13 @@
 \*
 
 \* EXPECTED: base cfg passes clean; SharedWinsOverBuffer and UnsetFieldHidesDefault violate ViewStateReadsOwnMerge through the mode clause;
-\*   ApiConfigSpreadOverlayOnShared violates it through the apiConfiguration clause; MidReadBufferRewrite violates SnapshotNeverSplits.
+\*   ApiConfigSpreadOverlayOnShared violates it through the apiConfiguration clause; MidReadBufferRewrite violates SnapshotNeverSplits;
+\*   LiveOverlayPresence violates ServedApiMatchesEntryPresence on its own.
 
 \*
 \* Configs (carrier pattern, operator Mode default, MC module): ViewStateReadMerge.cfg (Mode=Fixed, must pass) plus .SharedWinsOverBuffer,
 
-\*   .ApiConfigSpreadOverlayOnShared, .UnsetFieldHidesDefault, .MidReadBufferRewrite.
+\*   .ApiConfigSpreadOverlayOnShared, .UnsetFieldHidesDefault, .MidReadBufferRewrite and .LiveOverlayPresence.
 \*
 
 \* Ratchet: 0 covered, 2 added, 2 gap (two unresolved #1550 threads, write-path profile races, routed to ProfileRecordRevision / #1919).
@@ -36,7 +37,7 @@
 \*
 
 \* Result: base cfg passed clean (294 distinct states); SharedWinsOverBuffer, ApiConfigSpreadOverlayOnShared and UnsetFieldHidesDefault violated
-\*   ViewStateReadsOwnMerge; MidReadBufferRewrite violated SnapshotNeverSplits. Cost: 5 TLC runs (1 base + 4 variants), each under a minute.
+\*   ViewStateReadsOwnMerge; MidReadBufferRewrite violated SnapshotNeverSplits; LiveOverlayPresence violated ServedApiMatchesEntryPresence. Cost: 6 TLC runs (1 base + 5 variants), each under a minute.
 
 \*
 \* Adjacency: ProfileSelectionSettings.tla (PR 2959, open) is the write side, this module the read side; ViewStateRegistration.tla (PR 2959, open) models launch registration.
@@ -103,10 +104,12 @@ EnterGet ==
 
 \* Finish: serve the merged values. MidReadBufferRewrite re-reads the live buffer
 \* for the overlay after the awaits, which can split the served pair.
+\* LiveOverlayPresence reads the live overlayApiProv instead of snapProv.
 
 FinishGet ==
   /\ inGet = "reading"
   /\ LET src == IF Mode = "MidReadBufferRewrite" THEN buf ELSE snap
+         prov == IF Mode = "LiveOverlayPresence" THEN overlayApiProv ELSE snapProv
      IN /\ servedMode' =
           IF Mode = "SharedWinsOverBuffer" THEN Shared
           ELSE IF snap \in OwnedBufs THEN ModeOf(snap)
@@ -118,7 +121,7 @@ FinishGet ==
         /\ servedApi' =
           IF HasOverlay(src)
           THEN IF Mode = "ApiConfigSpreadOverlayOnShared" THEN "leaked"
-               ELSE IF snapProv = "present" THEN "inplace"
+               ELSE IF prov = "present" THEN "inplace"
                     ELSE "inplace-fb"
           ELSE "shared-settings"
         /\ apiOwner' = IF HasOverlay(src) THEN src ELSE "none"

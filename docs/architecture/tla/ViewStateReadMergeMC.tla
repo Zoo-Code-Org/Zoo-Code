@@ -6,5 +6,6 @@ SharedWinsOverBufferMode == "SharedWinsOverBuffer"
 ApiConfigSpreadOverlayOnSharedMode == "ApiConfigSpreadOverlayOnShared"
 UnsetFieldHidesDefaultMode == "UnsetFieldHidesDefault"
 MidReadBufferRewriteMode == "MidReadBufferRewrite"
+LiveOverlayPresenceMode == "LiveOverlayPresence"
 
 ====

@@ -3,7 +3,7 @@
 \*
 
 \* Source, branch-only (NOT on main): vps2/2226-u2-msg-handler-api @ 4c639bca5d -- the webviewMessageHandler updateSettings write loop, the api.ts getConfiguration entry filter,
-\*   the ContextProxy key list and the setValues filter, the importExport sanitize loop, the ContextProxy export omit schema, and the ProviderSettingsManager profile-record hasOwn lookup.
+\*   the ContextProxy key list and the setValues filter, the importExport sanitize loop, the ContextProxy export omit schema, and the ProviderSettingsManager deleteConfig Object.hasOwn lookup.
 
 \*
 \* Sink: the globalState host-owned key (viewStates), the export file, the API caller read, and the served profile record.
@@ -23,7 +23,7 @@
 \* Configs (carrier pattern, operator Mode default, MC module): ViewStatePortability.cfg (Mode=Fixed, must pass) plus one variant per control:
 \*   .UpdateSettingsContinues, .SetValuesFilterBroken, .ImportGuardBroken, .HasOwnReplacedWithIn and .GetConfigurationLeak (the C8 correction control).
 
-\* Ratchet: 0 covered, 2 added, 0 gap; the body four negative controls are the covered set.
+\* Ratchet: 0 covered, 2 added, 1 gap (getProfile still tests truthiness instead of Object.hasOwn); the body four negative controls are the covered set.
 
 \*   Round 5 (2026-12-22): MC extraction (old thread) and the adjacency header fix are added; six cfgs re-run on the fix commit.
 
@@ -93,8 +93,8 @@ ExportFile ==
   /\ exported' = Keys \ NonPortable
   /\ UNCHANGED <<store, apiRead, lookupResolved>>
 
-\* The profile-record lookup. Fixed answers an own key only; HasOwnReplacedWithIn answers a prototype key
-\*   too, so a crafted name resolves settings the record never stored.
+\* The ProviderSettingsManager deleteConfig lookup (Object.hasOwn). Fixed answers an own key only; HasOwnReplacedWithIn
+\*   answers a prototype key too, so a crafted name resolves settings the record never stored. Gap: getProfile still tests truthiness.
 
 ProfileLookup(name) ==
   /\ name \in LookupNames
