@@ -791,6 +791,8 @@ export interface WebviewMessage {
 	context?: string
 	dataUri?: string
 	askResponse?: ClineAskResponse
+	/** With `askResponse`: timestamp of the prompt that was on screen, which another one can have replaced since. */
+	askTs?: number
 	apiConfiguration?: ProviderSettings
 	images?: string[]
 	bool?: boolean

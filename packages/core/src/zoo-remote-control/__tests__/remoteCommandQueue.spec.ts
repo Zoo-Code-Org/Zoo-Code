@@ -68,7 +68,7 @@ describe("RemoteCommandQueue", () => {
 		add("a")
 		add("b")
 		await settle()
-		expect(await (queue as unknown as { done: Promise<unknown> }).done).toBeUndefined()
+		expect(await queue["done"]).toBeUndefined()
 	})
 
 	it("ignores a second delivery while the first waits or runs, and takes it afterwards", async () => {

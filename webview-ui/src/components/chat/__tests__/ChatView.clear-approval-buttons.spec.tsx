@@ -347,10 +347,14 @@ describe("ChatView approval button behavior", () => {
 		["resume_task", RESUME_BUTTON_LABEL, "primaryButtonClick", "yesButtonClicked"],
 	] as const)("handles %s with empty feedback using %s", async (ask, button, action, askResponse) => {
 		renderChatView()
-		await act(async () => hydrateState(askMessages(ask)))
+		const messages = askMessages(ask)
+		// Something can be said while the prompt waits. The answer still names the prompt.
+		await act(async () => hydrateState(messages))
+		await act(async () => hydrateState([...messages, { type: "say", say: "checkpoint_saved", ts: 9, text: "c" }]))
 		await screen.findByText(button)
 		invoke(action)
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse })
+		const askTs = messages.find(({ type }) => type === "ask")!.ts
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse, askTs })
 	})
 
 	it("cancels streaming when the extension invokes the secondary action", async () => {

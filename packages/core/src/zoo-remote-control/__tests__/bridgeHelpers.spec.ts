@@ -6,6 +6,7 @@ import type { ZooRemoteEvent } from "../types.js"
 import {
 	currentStatusEventType,
 	isOutdatedCompletion,
+	isStaleAskResponse,
 	wasDeletedFrom,
 	withoutEventsInSnapshot,
 } from "../bridgeHelpers.js"
@@ -391,5 +392,18 @@ describe("bridgeHelpers", () => {
 	it("normalizes instance ids", () => {
 		expect(generateZooRemoteInstanceId(1, "sess-1")).toBe("sess-1")
 		expect(generateZooRemoteInstanceId(1, undefined)).toMatch(/^zoo-1-/)
+	})
+})
+
+describe("isStaleAskResponse", () => {
+	it.each([
+		{ askResponse: "yesButtonClicked", askTs: 5, open: 5, stale: false },
+		{ askResponse: "yesButtonClicked", askTs: 5, open: 9, stale: true },
+		{ askResponse: "messageResponse", askTs: 5, open: 9, stale: true },
+		{ askResponse: "yesButtonClicked", askTs: undefined, open: 9, stale: false },
+		{ askResponse: "messageResponse", askTs: 5, open: undefined, stale: true },
+		{ askResponse: "yesButtonClicked", askTs: 5, open: undefined, stale: false },
+	])("is $stale for $askResponse to prompt $askTs when prompt $open is open", ({ open, stale, ...answer }) => {
+		expect(isStaleAskResponse(answer, open)).toBe(stale)
 	})
 })

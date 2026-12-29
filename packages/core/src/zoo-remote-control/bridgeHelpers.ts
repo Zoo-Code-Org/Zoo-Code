@@ -82,6 +82,14 @@ export function wasDeletedFrom(
 	return !task.clineMessages.some((current) => remoteMessageKey(taskId, current) === key)
 }
 
+/** Drops this task's queued messages that the user has deleted since. */
+export function withoutDeletedMessages(
+	events: ZooRemoteEvent[],
+	task: { taskId: string; clineMessages: ClineMessage[] },
+) {
+	return events.filter(({ taskId, message }) => !message || !wasDeletedFrom(task, { taskId, message }))
+}
+
 /**
  * Drops queued messages that a stored snapshot already holds in a newer version. The answered mark of a
  * message in the snapshot stays queued, because only an event carries it.
@@ -240,6 +248,18 @@ export function blockingAskTimestamp(
 		({ ts, type, partial, isAnswered }) => ts === lastMessageTs && type === "ask" && !partial && !isAnswered,
 	)
 	return isOpen ? lastMessageTs : undefined
+}
+
+/**
+ * Whether the chat box answered a prompt that is no longer the open one, because the dashboard answered it first.
+ * Without an open prompt only a typed reply is stale: the next prompt would discard it.
+ */
+export function isStaleAskResponse(
+	{ askResponse, askTs }: { askResponse?: string; askTs?: number },
+	openAskTs: number | undefined,
+) {
+	if (openAskTs === undefined) return askResponse === "messageResponse"
+	return askTs !== undefined && askTs !== openAskTs
 }
 
 export function generateZooRemoteInstanceId(now: number, sessionId: string | undefined) {

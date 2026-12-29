@@ -30,6 +30,7 @@ function setup({ pendingAsk = false, running = false, ask = "followup", abort = 
 		submitUserMessage: vi.fn().mockResolvedValue(undefined),
 		messageQueueService: { addMessage: vi.fn() },
 	}
+	// Only the members of Task that toRemoteHostTask reads and calls. A real one needs a provider and storage.
 	return { task, host: toRemoteHostTask(task as unknown as Task) }
 }
 

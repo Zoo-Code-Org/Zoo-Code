@@ -101,6 +101,7 @@ describe("Task.hasPendingAsk", () => {
 			fields(task).clineMessages = messages
 			fields(task).lastMessageTs = lastMessageTs
 			fields(task).askResponse = askResponse
+			fields(task).activeBlockingAskId = 1
 			setAbortLatch(task, aborted)
 
 			expect(task.hasPendingAsk()).toBe(expected)
@@ -125,6 +126,18 @@ describe("Task.hasPendingAsk", () => {
 		await asked
 		expect(whenAnswered).toEqual([false])
 		expect(task.hasPendingAsk()).toBe(false)
+	})
+
+	it("is false once the ask is superseded, also within the same millisecond", async () => {
+		const task = buildTask()
+		await attachQueue(task)
+		const result = expect(task.ask("command", "echo hi", false)).rejects.toThrow("superseded")
+		await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+		const clock = vi.spyOn(Date, "now").mockReturnValue(task.lastMessageTs!)
+		task.supersedePendingAsk()
+		clock.mockRestore()
+		expect(task.hasPendingAsk()).toBe(false)
+		await result
 	})
 
 	it("is false while an ask that auto-approval already decided is being shown", async () => {
@@ -350,12 +363,12 @@ describe("remote commands on a real task", () => {
 
 			const asked = task.ask("command", "ls", false)
 			await vi.waitFor(() => expect(getState).toHaveBeenCalledTimes(2))
-			expect([task.hasUnansweredAsk(), task.hasPendingAsk()]).toEqual([true, false])
+			expect([task.unansweredAskTs(), task.hasPendingAsk()]).toEqual([task.lastMessageTs, false])
 			if (reply) task.handleWebviewAskResponse("messageResponse", "my reply", [], userSegments("my reply"))
 			finishCheck(state)
 
 			expect((await asked).text).toBe(reply ? `${text}\n\nmy reply` : "typed in the IDE")
-			expect(task.hasUnansweredAsk()).toBe(false)
+			expect(task.unansweredAskTs()).toBeUndefined()
 			expect(task.messageQueueService.messages).toMatchObject([{ text: reply ? "typed in the IDE" : text }])
 		})
 

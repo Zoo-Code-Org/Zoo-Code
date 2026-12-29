@@ -2754,10 +2754,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.handleWebviewAskResponse("noButtonClicked", text, images)
 	}
 
-	/** True while `ask()` is blocked and has no answer yet. */
-	public hasUnansweredAsk(): boolean {
-		const settled = this.askResponse !== undefined || this.abort
-		return blockingAskTimestamp(this.clineMessages, this.lastMessageTs, settled) !== undefined
+	/** Timestamp of the ask `ask()` is blocked on, while it has no answer yet. */
+	public unansweredAskTs(): number | undefined {
+		// A superseded ask can share its millisecond with the new timestamp, but it no longer owns the wait.
+		const settled = this.askResponse !== undefined || this.abort || this.activeBlockingAskId === undefined
+		return blockingAskTimestamp(this.clineMessages, this.lastMessageTs, settled)
 	}
 
 	/**
@@ -2765,7 +2766,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * about to answer the ask, because it would overwrite any other answer.
 	 */
 	public hasPendingAsk(): boolean {
-		return this.hasUnansweredAsk() && !this.messageQueueService.isAnsweringAsk()
+		return this.unansweredAskTs() !== undefined && !this.messageQueueService.isAnsweringAsk()
 	}
 
 	public supersedePendingAsk(): void {

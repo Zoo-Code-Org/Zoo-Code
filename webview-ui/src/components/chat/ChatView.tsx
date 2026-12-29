@@ -672,13 +672,23 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// setSecondaryButtonKey(undefined)
 	}, [])
 
+	/** Names the prompt on screen, so the answer cannot reach another one that has replaced it meanwhile. */
+	const answer = useCallback(
+		(askResponse: ClineAskResponse) => ({
+			type: "askResponse" as const,
+			askResponse,
+			askTs: findLast(messagesRef.current, ({ type }) => type === "ask")?.ts,
+		}),
+		[],
+	)
+
 	/**
 	 * Sends the chat box as one message and clears it. The only place that reads the segments for a send,
 	 * so a send site cannot pass its own source. A caller passes `segments` only for text it generated.
 	 */
 	const postDraft = useCallback(
 		(
-			message: { type: "queueMessage" } | { type: "askResponse"; askResponse: ClineAskResponse },
+			message: { type: "queueMessage" } | ReturnType<typeof answer>,
 			text: string,
 			images: string[] | undefined,
 			segments: MentionSegment[] = segmentsFor(text),
@@ -763,8 +773,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						case "resume_completed_task":
 						case "mistake_limit_reached":
 							vscode.postMessage({
-								type: "askResponse",
-								askResponse: "messageResponse",
+								...answer("messageResponse"),
 								text,
 								images,
 								segments,
@@ -775,8 +784,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				} else {
 					// This is a new message in an ongoing task.
 					vscode.postMessage({
-						type: "askResponse",
-						askResponse: "messageResponse",
+						...answer("messageResponse"),
 						text,
 						images,
 						segments,
@@ -883,9 +891,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			case "mistake_limit_reached":
 				// Only send text/images if they exist
 				if (trimmedInput || (images && images.length > 0)) {
-					postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
+					postDraft(answer("yesButtonClicked"), trimmedInput ?? "", images)
 				} else {
-					vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
+					vscode.postMessage(answer("yesButtonClicked"))
 				}
 				break
 			case "resume_task":
@@ -901,9 +909,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				} else {
 					// Only send text/images if they exist
 					if (trimmedInput || (images && images.length > 0)) {
-						postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
+						postDraft(answer("yesButtonClicked"), trimmedInput ?? "", images)
 					} else {
-						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
+						vscode.postMessage(answer("yesButtonClicked"))
 					}
 				}
 				break
@@ -945,10 +953,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			case "use_mcp_server":
 				// Only send text/images if they exist
 				if (trimmedInput || (images && images.length > 0)) {
-					postDraft({ type: "askResponse", askResponse: "noButtonClicked" }, trimmedInput ?? "", images)
+					postDraft(answer("noButtonClicked"), trimmedInput ?? "", images)
 				} else {
 					// Responds to the API with a "This operation failed" and lets it try again
-					vscode.postMessage({ type: "askResponse", askResponse: "noButtonClicked" })
+					vscode.postMessage(answer("noButtonClicked"))
 				}
 				break
 			case "command_output":
@@ -1545,10 +1553,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[handleSendMessage, setInputValue, switchToMode, alwaysAllowModeSwitch, clineAsk, markFollowUpAsAnswered],
 	)
 
-	const handleBatchFileResponse = useCallback((response: { [key: string]: boolean }) => {
-		// Handle batch file response, e.g., for file uploads
-		vscode.postMessage({ type: "askResponse", askResponse: "objectResponse", text: JSON.stringify(response) })
-	}, [])
+	const handleBatchFileResponse = useCallback(
+		(response: { [key: string]: boolean }) => {
+			// Handle batch file response, e.g., for file uploads
+			vscode.postMessage({ ...answer("objectResponse"), text: JSON.stringify(response) })
+		},
+		[answer],
+	)
 
 	// Cancel backend auto-approval timeout when FollowUpSuggest's countdown effect cleans up.
 	// This is called when auto-approve is toggled off, a suggestion is clicked, or the component unmounts.

@@ -9,6 +9,7 @@ import {
 	type ZooRemoteHandledCommands,
 	isOutdatedCompletion,
 	wasDeletedFrom,
+	withoutDeletedMessages,
 	generateZooRemoteInstanceId,
 	isZooRemoteControlEligible,
 	nextZooRemoteEventSeq,
@@ -26,6 +27,7 @@ import {
 	workspaceNicknameFromFsPath,
 	ZooRemoteControlClient,
 	ZooRemoteServerWait,
+	ZooRemoteTranscripts,
 	type ZooRemoteCommandDelivery,
 	type ZooRemoteEvent,
 } from "@roo-code/core"
@@ -87,14 +89,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** The token the active session was started with; offline presence goes only to that account. */
 	private activeToken: string | undefined
 	private offlineNotice?: Promise<void>
-	/**
-	 * The message list the dashboard's copy was built from. A rewind, an edit, a reopened task and a
-	 * switch to another task all install a new list, which makes a snapshot due. Undefined when one is
-	 * due for the same list, because an upload failed or events were dropped.
-	 */
-	private mirroredMessages: ClineMessage[] | undefined
-	/** The copy of the task that list belonged to; reopening a task makes a new copy. */
-	private mirroredInstanceId: string | undefined
+	private readonly transcripts = new ZooRemoteTranscripts<Task>()
 	/** The task the last online presence named. */
 	private announcedTaskId: string | undefined
 	private pendingEvents: ZooRemoteEvent[] = []
@@ -232,7 +227,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				this.consentTask(taskId)
 				this.consentToken = getCachedZooCodeToken() || undefined
 				this.dropContentOfUnconsentedTasks()
-				this.mirroredMessages = undefined
+				this.transcripts.clear()
 			} else {
 				this.clearConsent()
 			}
@@ -276,6 +271,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.consentToken = undefined
 		// Sharing the same task again, maybe under another account, must not send what was queued before.
 		this.dropContentOfUnconsentedTasks()
+		this.transcripts.clear()
 		setZooRemoteControlConsentedTasks(this.consentedTaskIds)
 	}
 
@@ -424,7 +420,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.bindTaskListeners(false)
 		// What a session started meanwhile has already queued is its own, and goes out once it is active.
 		this.dropContentOfUnconsentedTasks()
-		this.mirroredMessages = undefined
+		this.transcripts.invalidate()
 		this.announcedTaskId = undefined
 		this.publishAvailabilityToWebview()
 
@@ -508,11 +504,13 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private enqueueEvent(event: Omit<ZooRemoteEvent, "seq">): void {
 		if (!this.active || !this.acceptsTaskContent(event.taskId)) return
 
+		// Requests can be waiting, and the user can delete this message and open another task before they resume.
+		this.transcripts.track(this.provider.getCurrentTask())
 		this.eventSeq = nextZooRemoteEventSeq(this.eventSeq, this.now())
 		this.pendingEvents.push({ ...event, seq: this.eventSeq })
 		if (this.pendingEvents.length > MAX_PENDING_EVENTS) {
 			this.pendingEvents = requeueRemoteEventsKeepingNewest([], this.pendingEvents, MAX_PENDING_EVENTS)
-			this.mirroredMessages = undefined
+			this.transcripts.invalidate()
 		}
 	}
 
@@ -635,16 +633,11 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		await this.publishPresence(true)
 	}
 
-	/** The current shared task, when the dashboard's copy of its messages is out of date. */
 	private taskNeedingSnapshot() {
-		const task = this.provider.getCurrentTask()
-		if (!this.acceptsTaskContent(task?.taskId) || !Array.isArray(task?.clineMessages)) return undefined
-		// A reopened copy has no messages until its saved ones load; on a copy already sent, the user deleted them.
-		const loaded = task.clineMessages.length > 0 || task.instanceId === this.mirroredInstanceId
-		return loaded && task.clineMessages !== this.mirroredMessages ? task : undefined
+		return this.transcripts.outdated(this.provider.getCurrentTask(), (taskId) => this.acceptsTaskContent(taskId))
 	}
 
-	/** Sends the current shared task's messages when the dashboard's copy is out of date. False when uploads must wait. */
+	/** Sends a shared task's messages when the dashboard's copy is out of date. False when uploads must wait. */
 	private async publishSnapshot(): Promise<boolean> {
 		const task = this.taskNeedingSnapshot()
 		if (!task) return true
@@ -659,19 +652,19 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const snapshot = projectClineMessagesForSnapshot(
 			messages.map((message) => (isAnswered(message) ? { ...message, isAnswered: true } : message)),
 		)
-		this.mirroredMessages = messages
-		this.mirroredInstanceId = task.instanceId
+		this.transcripts.setSent(taskId, messages)
 		const body = { instanceId: this.instanceId, taskId, messages: snapshot, mode: readTaskMode(task) }
 		const result = await this.serverWait.track(() => this.client.postSnapshot(body))
 		if (!this.isLifecycleCurrent(epoch)) return false
 
 		const outcome = await this.applyHttpResult(result)
 		if (outcome === "retry" || outcome === "stop") {
-			this.mirroredMessages = undefined
+			this.transcripts.setSent(taskId, undefined)
 			return false
 		}
 		if (outcome === "drop") {
 			this.log(`[ZooRemoteControl] snapshot rejected with ${result.status}`)
+			this.pendingEvents = withoutDeletedMessages(this.pendingEvents, task)
 		} else {
 			this.pendingEvents = withoutEventsInSnapshot(this.pendingEvents, taskId, lastCoveredSeq, snapshot)
 		}
@@ -723,7 +716,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 					// The next snapshot brings back the messages this batch held, but not its other events.
 					const others = batch.filter(({ message }) => !message)
 					if (others.length === batch.length) continue
-					this.mirroredMessages = undefined
+					this.transcripts.invalidate()
 					chunks.splice(index + 1, 0, others)
 					continue
 				}
@@ -732,7 +725,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			// Keep the unsent batches ahead of anything enqueued during the await; cap from the
 			// tail so the newest events survive under pressure.
 			const waiting = chunks.slice(index).flat()
-			if (waiting.length + this.pendingEvents.length > MAX_PENDING_EVENTS) this.mirroredMessages = undefined
+			if (waiting.length + this.pendingEvents.length > MAX_PENDING_EVENTS) this.transcripts.invalidate()
 			this.pendingEvents = requeueRemoteEventsKeepingNewest(waiting, this.pendingEvents, MAX_PENDING_EVENTS)
 			return
 		}

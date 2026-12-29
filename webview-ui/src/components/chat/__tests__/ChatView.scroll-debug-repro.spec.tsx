@@ -548,7 +548,11 @@ describe("ChatView scroll behavior regression coverage", () => {
 		)
 
 		fireEvent.click(completeButton)
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse: "yesButtonClicked" })
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "askResponse",
+			askResponse: "yesButtonClicked",
+			askTs: baseTs + 4,
+		})
 	})
 
 	it("keeps two-button approvals actionable while browsing history", async () => {
@@ -582,7 +586,11 @@ describe("ChatView scroll behavior regression coverage", () => {
 		expect(denyButton.closest("[data-tooltip]")?.getAttribute("data-tooltip")).toBe("chat:edit-batch.deny.title")
 
 		fireEvent.click(denyButton)
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse: "noButtonClicked" })
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "askResponse",
+			askResponse: "noButtonClicked",
+			askTs: baseTs + 3,
+		})
 	})
 
 	it("hydration completion cannot override user escape hatch", async () => {

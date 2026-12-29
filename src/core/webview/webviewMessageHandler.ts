@@ -36,7 +36,7 @@ import {
 } from "@roo-code/types"
 import { handleRequestProviderInfo } from "./providerInfoHandler"
 import { CloudService } from "@roo-code/cloud"
-import { isZooRemoteControlTaskConsented } from "@roo-code/core"
+import { isStaleAskResponse, isZooRemoteControlTaskConsented } from "@roo-code/core"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { type ApiMessage } from "../task-persistence/apiMessages"
@@ -776,13 +776,14 @@ export const webviewMessageHandler = async (
 		case "askResponse":
 			{
 				const segments = segmentsOf(message)
-				const resolved = await resolveForOpenTask(segments)
-				const { task, text, images } = resolved
-				// The chat box can still show a prompt that was answered from the dashboard. The next ask would discard
-				// the text, so it waits in the queue like any other text sent while the agent is busy.
-				if (task && message.askResponse === "messageResponse" && !task.hasUnansweredAsk())
+				const { task, text, images } = await resolveForOpenTask(segments)
+				if (!task) break
+				// The prompt can have been answered from the dashboard meanwhile. An answer must not reach the prompt
+				// that replaced it, and its text waits in the queue like any other text sent while the agent is busy.
+				if (!isStaleAskResponse(message, task.unansweredAskTs()))
+					task.handleWebviewAskResponse(message.askResponse!, text, images, segments)
+				else if (message.askResponse !== "objectResponse")
 					task.messageQueueService.addMessage(text, images, segments)
-				else task?.handleWebviewAskResponse(message.askResponse!, text, images, segments)
 			}
 			break
 

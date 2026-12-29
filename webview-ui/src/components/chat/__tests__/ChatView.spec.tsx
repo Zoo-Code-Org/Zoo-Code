@@ -1724,6 +1724,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 		expect(vscode.postMessage).toHaveBeenCalledWith({
 			type: "askResponse",
 			askResponse: "messageResponse",
+			askTs: expect.any(Number),
 			text: "Use code mode",
 			images: [],
 			segments: [{ text: "Use code mode", source: "generated" }],
@@ -1810,6 +1811,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "askResponse",
 				askResponse: "messageResponse",
+				askTs: expect.any(Number),
 				text: "Use invalid mode",
 				images: [],
 				segments: [{ text: "Use invalid mode", source: "generated" }],
@@ -1871,6 +1873,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "askResponse",
 				askResponse: "messageResponse",
+				askTs: expect.any(Number),
 				text: "Valid answer",
 				images: [],
 				segments: [{ text: "Valid answer", source: "generated" }],

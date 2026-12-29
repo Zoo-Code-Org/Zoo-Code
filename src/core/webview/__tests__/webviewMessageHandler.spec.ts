@@ -1037,7 +1037,7 @@ describe("webviewMessageHandler - image mentions", () => {
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
-			hasUnansweredAsk: () => true,
+			unansweredAskTs: () => 1,
 			handleWebviewAskResponse: mockHandleWebviewAskResponse,
 		} as any)
 
