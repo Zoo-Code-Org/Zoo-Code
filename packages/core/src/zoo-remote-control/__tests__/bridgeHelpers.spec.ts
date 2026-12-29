@@ -15,16 +15,31 @@ describe("currentStatusEventType", () => {
 		["task_active", TaskStatus.Running, [result, said], true],
 		["task_active", TaskStatus.Running, [{ ...result, partial: true }], false],
 		["task_idle", TaskStatus.Running, [said, result], false],
-		["task_completed", TaskStatus.Running, [said, result], true],
+		["task_active", TaskStatus.Running, [said, result], true],
 		["task_idle", TaskStatus.Running, [said, said, result], false],
-		["task_completed", TaskStatus.Running, [said, said, result], true],
+		["task_active", TaskStatus.Running, [said, said, result], true],
 		["task_idle", TaskStatus.Idle, [said, result], false],
 		["task_interactive", TaskStatus.Interactive, [said], false],
 		["task_resumable", TaskStatus.Resumable, [said], false],
 	])(
 		"is %s for a task that is %s with the messages %j, answered: %s",
 		(type, taskStatus, clineMessages, answered) => {
-			expect(currentStatusEventType({ taskStatus, clineMessages }, () => answered)).toBe(type)
+			expect(
+				currentStatusEventType({ taskStatus, clineMessages, runState: { phase: "running" } }, () => answered),
+			).toBe(type)
+		},
+	)
+
+	it.each([
+		["task_completed", [said, result], true],
+		// This window has no mark when the result was accepted before it started.
+		["task_completed", [said, result], false],
+		["task_active", [result, said], true],
+	])(
+		"is %s for a task whose result was accepted, with the messages %j, answered: %s",
+		(type, clineMessages, answered) => {
+			const task = { taskStatus: TaskStatus.Running, clineMessages, runState: { phase: "completed" } }
+			expect(currentStatusEventType(task, () => answered)).toBe(type)
 		},
 	)
 })

@@ -181,6 +181,7 @@ describe("ZooRemoteControlBridge", () => {
 							{ ts: options.pendingAskTs + 1, type: "say", say: "text", text: "status" },
 						],
 			taskStatus: options?.pendingAskTs === undefined ? TaskStatus.Running : TaskStatus.Interactive,
+			runState: { phase: "running" },
 			hasPendingAsk: () => options?.pendingAskTs !== undefined,
 			apiConfiguration: { apiProvider: providerIdentifiers.zooGateway },
 			handleWebviewAskResponse: vi.fn(),
@@ -3103,6 +3104,7 @@ describe("ZooRemoteControlBridge", () => {
 				const bridge = createBridge()
 				if (sharedBefore) await bridge.setSessionActive(true, "task-1")
 				answerAsk(task)
+				task.runState.phase = "completed"
 				if (sharedBefore) await bridge.setSessionActive(false)
 				client.postEvents.mockClear()
 
@@ -3112,6 +3114,30 @@ describe("ZooRemoteControlBridge", () => {
 				bridge.dispose()
 			},
 		)
+
+		it("shows a task as finished only once its accepted result is saved", async () => {
+			const task = useLiveTask({ pendingAskTs: 42 })
+			const result = { ts: 42, type: "ask", ask: "completion_result", partial: false }
+			Object.assign(task, { clineMessages: [result] })
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(200)
+			answerAsk(task)
+			await vi.advanceTimersByTimeAsync(200)
+			client.postEvents.mockClear()
+
+			// A new copy of the messages makes a snapshot due while the save is still running.
+			Object.assign(task, { clineMessages: [result] })
+			emitMessage(42)
+			await vi.advanceTimersByTimeAsync(1_000)
+			const statuses = () => sentEvents().flatMap(({ type }) => (type.startsWith("task_") ? [type] : []))
+			expect(statuses()).toEqual(["task_active"])
+
+			task.runState.phase = "completed"
+			provider.emit(RooCodeEventName.TaskCompleted, "task-1")
+			await vi.advanceTimersByTimeAsync(200)
+			expect(statuses()).toEqual(["task_active", "task_completed"])
+			bridge.dispose()
+		})
 
 		it("tells the dashboard that a task shared again is now waiting for an answer", async () => {
 			const task = useLiveTask()
