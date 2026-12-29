@@ -21,7 +21,7 @@ import {
 	ZooRemoteServerWait,
 	type ZooRemoteEvent,
 } from "@roo-code/core"
-import { providerIdentifiers, RooCodeEventName, TaskStatus, type ClineMessage, type RooCodeAPI } from "@roo-code/types"
+import { providerIdentifiers, RooCodeEventName, type ClineMessage, type RooCodeAPI } from "@roo-code/types"
 
 import type { ClineProvider } from "../../core/webview/ClineProvider"
 import { getAllModes } from "../../shared/modes"
@@ -125,11 +125,13 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (this.active) void this.publishPresence(true)
 	}
 
-	/** The dashboard learns an ask was answered here, whichever side answered it. */
+	/**
+	 * The dashboard learns an ask was answered here, whichever side answered it. A copy of the task in an
+	 * editor tab has the same ID, and an answer given there leaves this one waiting.
+	 */
 	private readonly onTaskAskResponded = (taskId: string) => {
 		const task = this.provider.getCurrentTask()
-		// A copy of the task in an editor tab has the same ID. An answer given there leaves this one waiting.
-		if (task?.taskId !== taskId || task.taskStatus !== TaskStatus.Running) return
+		if (task?.taskId !== taskId || task.hasPendingAsk()) return
 		const ask = task.clineMessages.find((message) => message.type === "ask" && message.ts === task.lastMessageTs)
 		if (!ask) return
 		this.answeredAsks.add(remoteMessageKey(taskId, ask))
@@ -161,13 +163,13 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		// sessionId is per window. A shared globalState id lets a second window ack the first window's commands.
 		// The suffix is new after an extension host restart, which keeps the sessionId but forgets which commands already ran.
 		this.instanceId = `${generateZooRemoteInstanceId(this.now(), vscode.env.sessionId)}-${Math.random().toString(36).slice(2, 10)}`
+		// Only a build run from source may talk to a local website over plain HTTP.
 		this.client =
 			deps.client ??
 			new ZooRemoteControlClient({
 				getBaseUrl: getZooCodeBaseUrl,
 				getSessionToken: getCachedZooCodeToken,
 				log: this.log,
-				// Only a build run from source may talk to a local website over plain HTTP.
 				allowLoopbackHttp: this.context.extensionMode === vscode.ExtensionMode.Development,
 			})
 
@@ -508,8 +510,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		if (this.lastPostedAvailability === available) return
 		this.lastPostedAvailability = available
 		setZooRemoteControlAvailable(available)
+		// If this fails, the next server result tries again, so the chat does not keep showing the old state.
 		void this.refreshChat().then((shown) => {
-			// The next server result tries again, so the chat does not keep showing the old state.
 			if (!shown) this.lastPostedAvailability = undefined
 		})
 	}

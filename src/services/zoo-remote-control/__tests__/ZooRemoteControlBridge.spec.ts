@@ -185,7 +185,7 @@ describe("ZooRemoteControlBridge", () => {
 
 	/** A task is running again by the time it reports that its ask was answered. */
 	function answerAsk(task: ReturnType<typeof useLiveTask>) {
-		task.taskStatus = TaskStatus.Running
+		Object.assign(task, { taskStatus: TaskStatus.Running, hasPendingAsk: () => false })
 		api.emit(RooCodeEventName.TaskAskResponded, task.taskId)
 	}
 
@@ -926,8 +926,11 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
-	it("keeps an ask open when a copy of the task in an editor tab is answered", async () => {
-		const task = useLiveTask({ pendingAskTs: 42 })
+	it.each([
+		["", TaskStatus.Interactive],
+		[" right after the ask is shown, while the task still counts as running", TaskStatus.Running],
+	])("keeps an ask open when a copy of the task in an editor tab is answered%s", async (_when, taskStatus) => {
+		const task = Object.assign(useLiveTask({ pendingAskTs: 42 }), { taskStatus })
 		const bridge = await activateEligibleBridge()
 		client.postEvents.mockClear()
 		client.postSnapshot.mockClear()

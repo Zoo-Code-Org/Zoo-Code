@@ -134,6 +134,9 @@ describe("bridgeHelpers", () => {
 			),
 		).toBe(42)
 		expect(blockingAskTimestamp([{ ts: 42, type: "ask", partial: true }], 42, false)).toBeUndefined()
+		const answered = { ts: 42, type: "ask", isAnswered: true }
+		expect(blockingAskTimestamp([answered], 42, false)).toBeUndefined()
+		expect(blockingAskTimestamp([answered, { ts: 42, type: "ask" }], 42, false)).toBe(42)
 		expect(blockingAskTimestamp(messages, 50, false)).toBeUndefined()
 	})
 

@@ -1,6 +1,6 @@
 # Zoo Code Privacy Policy
 
-**Last Updated: December 23rd, 2026**
+**Last Updated: December 29th, 2026**
 
 Zoo Code respects your privacy and is committed to transparency about how we
 handle your data. Below is a simple breakdown of where key pieces of data
