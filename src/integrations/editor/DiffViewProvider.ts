@@ -236,9 +236,10 @@ export class DiffViewProvider {
 			} catch (err) {
 				if (isStale()) {
 					await cleanupOrTransferDirs(localCreatedDirs)
-					return
+					throw err
 				}
 				if (!isEnoent(err)) {
+					this.createdDirs = [...this.adoptedCreatedDirs, ...localCreatedDirs]
 					throw err
 				}
 				// A stale rmdir may have removed parent directories after creation; recreate and retry once.
@@ -252,7 +253,16 @@ export class DiffViewProvider {
 					await cleanupOrTransferDirs(localCreatedDirs)
 					return
 				}
-				await fs.writeFile(absolutePath, "")
+				try {
+					await fs.writeFile(absolutePath, "")
+				} catch (retryErr) {
+					if (isStale()) {
+						await cleanupOrTransferDirs(localCreatedDirs)
+					} else {
+						this.createdDirs = [...this.adoptedCreatedDirs, ...localCreatedDirs]
+					}
+					throw retryErr
+				}
 			}
 			if (isStale()) {
 				if (anotherTransactionOwnsPath()) {
@@ -1587,23 +1597,17 @@ export class DiffViewProvider {
 	}
 
 	async reset(): Promise<void> {
-		// Dispose touch listeners and cancel any pending deferred scroll BEFORE any
-		// async editor manipulation. closeAllDiffViews() awaits tab-close operations,
-		// so leaving listeners/timers live across that await could let a stale handler
-		// act on an editor mid-teardown. This mirrors the ordering used in
-		// saveChanges()/revertChanges().
-		const generation = ++this.transactionGeneration
-		this.isEditing = false
+		// Advance generation, dispose listeners/timers, and clear all transaction
+		// state synchronously BEFORE closeAllDiffViews() yields, so nothing running
+		// during the tab-close await can observe stale fields or get cleared afterward.
+		this.transactionGeneration++
 		this.disposeActiveEditorListener()
 		this.cancelDeferredScroll()
 
-		await this.closeAllDiffViews()
-		if (this.transactionGeneration !== generation) {
-			return
-		}
 		this.relPath = undefined
 		this.newContent = undefined
 		this.editType = undefined
+		this.isEditing = false
 		this.writeCommitted = false
 		this.originalContent = undefined
 		this.createdDirs = []
@@ -1622,6 +1626,8 @@ export class DiffViewProvider {
 		this.userTouchedDocument = false
 		this.userTouchedDiffEditor = false
 		this.snapshotPreviewTabs = []
+
+		await this.closeAllDiffViews()
 	}
 
 	/**

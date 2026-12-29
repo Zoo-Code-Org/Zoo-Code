@@ -1990,5 +1990,69 @@ describe("DiffViewProvider", () => {
 				await secondOpen?.catch(() => {})
 			}
 		})
+
+		it("reset() clears isEditing, editType, and relPath synchronously before closeAllDiffViews resolves", async () => {
+			let resolveClose!: () => void
+			let markCloseEntered!: () => void
+			const closeEntered = new Promise<void>((resolve) => {
+				markCloseEntered = resolve
+			})
+			const closeGate = new Promise<void>((resolve) => {
+				resolveClose = resolve
+			})
+			const closeSpy = vi
+				.spyOn(diffViewProvider as unknown as { closeAllDiffViews: () => Promise<void> }, "closeAllDiffViews")
+				.mockImplementationOnce(async () => {
+					markCloseEntered()
+					await closeGate
+				})
+
+			diffViewProvider.editType = "create"
+			diffViewProvider["isEditing"] = true
+			diffViewProvider["relPath"] = "create-target.ts"
+
+			const resetPromise = diffViewProvider.reset()
+			try {
+				await closeEntered
+
+				expect(diffViewProvider["isEditing"]).toBe(false)
+				expect(diffViewProvider.editType).toBeUndefined()
+				expect(diffViewProvider["relPath"]).toBeUndefined()
+
+				resolveClose()
+				await resetPromise
+			} finally {
+				resolveClose()
+				await resetPromise.catch(() => {})
+				closeSpy.mockRestore()
+			}
+		})
+
+		it("open() retains recreated createdDirs for revertChanges() when placeholder retry fails with EMFILE", async () => {
+			const initialDir = `${mockCwd}/retry-emfile-dir`
+			const recreatedDir = `${mockCwd}/retry-emfile-dir/recreated`
+			const targetPath = `${mockCwd}/retry-emfile-dir/recreated/new-file.ts`
+			const enoentError = Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" })
+			const emfileError = Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" })
+
+			vi.mocked(createDirectoriesForFile)
+				.mockResolvedValueOnce([initialDir])
+				.mockResolvedValueOnce([recreatedDir])
+			vi.mocked(fs.writeFile).mockRejectedValueOnce(enoentError).mockRejectedValueOnce(emfileError)
+			vi.mocked(fs.stat).mockRejectedValueOnce(enoentError)
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "create"
+
+			await expect(diffViewProvider.open("retry-emfile-dir/recreated/new-file.ts")).rejects.toBe(emfileError)
+
+			expect(diffViewProvider["createdDirs"]).toEqual([initialDir, recreatedDir])
+
+			await diffViewProvider.revertChanges()
+
+			expect(fs.stat).toHaveBeenCalledWith(targetPath)
+			expect(fs.rmdir).toHaveBeenNthCalledWith(1, recreatedDir)
+			expect(fs.rmdir).toHaveBeenNthCalledWith(2, initialDir)
+		})
 	})
 })
