@@ -125,6 +125,36 @@ describe("ZooPassHandler", () => {
 		expect(vscode.env.openExternal).not.toHaveBeenCalled()
 	})
 
+	it("closes the connection and reports an AbortError when the user stops a partial answer", async () => {
+		getZooGatewayModels.mockResolvedValue({})
+		let connectionSignal: AbortSignal | null | undefined
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+			connectionSignal = init?.signal
+			const body = new ReadableStream<Uint8Array>({
+				start(stream) {
+					stream.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'))
+					connectionSignal?.addEventListener("abort", () => stream.error(connectionSignal?.reason))
+				},
+			})
+			return new Response(body, { headers: { "content-type": "text/event-stream" } })
+		})
+		const handler = new ZooPassHandler({ zooSessionToken: "session-token" })
+		const caller = new AbortController()
+		const answer = handler.createMessage("prompt", [], { taskId: "task", abortSignal: caller.signal })
+
+		await expect(answer.next()).resolves.toMatchObject({ value: { type: "text", text: "partial" } })
+		const rest = answer.next()
+		caller.abort()
+
+		// The SDK ends an aborted stream without an error, so a plain end here would pass as a full answer.
+		await expect(rest).rejects.toMatchObject({
+			name: "AbortError",
+			message: "The Zoo Pass request was aborted",
+		})
+		expect(connectionSignal?.aborted).toBe(true)
+		expect(showErrorMessage).not.toHaveBeenCalled()
+	})
+
 	it("uses the current session when handling a 401 from a Pass stream", async () => {
 		getZooGatewayModels.mockResolvedValue({})
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(

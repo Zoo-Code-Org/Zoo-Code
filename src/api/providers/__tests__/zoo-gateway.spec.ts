@@ -514,6 +514,142 @@ describe("ZooGatewayHandler", () => {
 		})
 	})
 
+	describe("createMessage cancellation", () => {
+		const abortError = { name: "AbortError", message: "The Zoo Gateway request was aborted" }
+
+		it("starts no work when the signal is already aborted", async () => {
+			const { getModels } = await import("../fetchers/modelCache")
+			vitest.mocked(getModels).mockClear()
+			const handler = new ZooGatewayHandler(mockOptions)
+
+			await expect(
+				collectStream(handler.createMessage("", [], { taskId: "task", abortSignal: AbortSignal.abort() })),
+			).rejects.toMatchObject({ name: "AbortError" })
+			expect(getModels).not.toHaveBeenCalled()
+			expect(mockCreate).not.toHaveBeenCalled()
+		})
+
+		it("settles at once when aborted during model lookup", async () => {
+			const { getModels } = await import("../fetchers/modelCache")
+			vitest.mocked(getModels).mockImplementationOnce(() => new Promise(() => {}))
+			const handler = new ZooGatewayHandler(mockOptions)
+			const caller = new AbortController()
+
+			const pending = collectStream(handler.createMessage("", [], { taskId: "task", abortSignal: caller.signal }))
+			caller.abort()
+
+			await expect(pending).rejects.toMatchObject(abortError)
+			expect(mockCreate).not.toHaveBeenCalled()
+		})
+
+		it("settles at once when aborted before the answer starts, without a gateway error", async () => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			const caller = new AbortController()
+			// The SDK call never settles, as when the SDK sleeps between retries.
+			mockCreate.mockImplementation(() => new Promise(() => {}))
+
+			const pending = collectStream(handler.createMessage("", [], { taskId: "task", abortSignal: caller.signal }))
+			await vitest.waitFor(() => expect(mockCreate).toHaveBeenCalled())
+			caller.abort()
+
+			await expect(pending).rejects.toMatchObject(abortError)
+			expect(mockCreate.mock.calls[0][1].signal.aborted).toBe(true)
+			expect(showErrorMessage).not.toHaveBeenCalled()
+		})
+
+		it("drops chunks that the SDK buffered before the abort", async () => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			const caller = new AbortController()
+			mockCreate.mockImplementation(async () =>
+				asyncStreamFrom(["one", "two"].map((content) => ({ choices: [{ delta: { content } }] }))),
+			)
+			const answer = handler.createMessage("", [], { taskId: "task", abortSignal: caller.signal })
+
+			await expect(answer.next()).resolves.toMatchObject({ value: { text: "one" } })
+			caller.abort()
+
+			await expect(answer.next()).rejects.toMatchObject(abortError)
+		})
+
+		it("settles on abort while a gateway error notification waits for the user", async () => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			const caller = new AbortController()
+			mockCreate.mockRejectedValue(makeApiError(402))
+			showErrorMessage.mockImplementationOnce(() => new Promise(() => {}))
+
+			const pending = collectStream(handler.createMessage("", [], { taskId: "task", abortSignal: caller.signal }))
+			await vitest.waitFor(() => expect(showErrorMessage).toHaveBeenCalled())
+			caller.abort()
+
+			await expect(pending).rejects.toMatchObject(abortError)
+		})
+
+		it("drops the other tool calls of a chunk after the abort", async () => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			const caller = new AbortController()
+			const tool_calls = ["first", "second"].map((id, index) => ({ index, id, function: { name: "read_file" } }))
+			mockCreate.mockImplementation(async () => asyncStreamFrom([{ choices: [{ delta: { tool_calls } }] }]))
+			const answer = handler.createMessage("", [], { taskId: "task", abortSignal: caller.signal })
+
+			await expect(answer.next()).resolves.toMatchObject({ value: { type: "tool_call_partial", id: "first" } })
+			caller.abort()
+
+			await expect(answer.next()).rejects.toMatchObject(abortError)
+		})
+
+		it("clears a rejected session without a sign-in prompt when aborted during the clear", async () => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			const caller = new AbortController()
+			let finishClear: (cleared: boolean) => void = () => {}
+			vitest
+				.mocked(clearZooCodeToken)
+				.mockImplementationOnce(() => new Promise((resolve) => (finishClear = resolve)))
+			mockCreate.mockRejectedValue(makeApiError(401))
+
+			const pending = collectStream(handler.createMessage("", [], { taskId: "task", abortSignal: caller.signal }))
+			await vitest.waitFor(() => expect(clearZooCodeToken).toHaveBeenCalled())
+			caller.abort()
+			await expect(pending).rejects.toMatchObject(abortError)
+			finishClear(true)
+			await new Promise((resolve) => setImmediate(resolve))
+
+			expect(showErrorMessage).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			[401, 1],
+			[402, 0],
+		])("handles a %i that arrives just before the abort without a notification", async (status, clears) => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			const caller = new AbortController()
+			let rejectCompletion: (reason: unknown) => void = () => {}
+			const completion = new Promise((_resolve, reject) => (rejectCompletion = reject))
+			mockCreate.mockImplementation(() => completion)
+
+			const pending = collectStream(handler.createMessage("", [], { taskId: "task", abortSignal: caller.signal }))
+			await vitest.waitFor(() => expect(mockCreate).toHaveBeenCalled())
+			// This callback runs after the handler's race settles with the API error but before it resumes.
+			completion.catch(() => caller.abort())
+			rejectCompletion(makeApiError(status))
+
+			await expect(pending).rejects.toMatchObject(abortError)
+			await new Promise((resolve) => setImmediate(resolve))
+			expect(clearZooCodeToken).toHaveBeenCalledTimes(clears)
+			expect(showErrorMessage).not.toHaveBeenCalled()
+		})
+
+		it("detaches from the caller signal after the answer ends", async () => {
+			const handler = new ZooGatewayHandler(mockOptions)
+			const caller = new AbortController()
+			mockCreate.mockImplementation(async () => asyncStreamFrom([{ choices: [{ delta: { content: "done" } }] }]))
+
+			await collectStream(handler.createMessage("", [], { taskId: "task", abortSignal: caller.signal }))
+			caller.abort()
+
+			expect(mockCreate.mock.calls[0][1].signal.aborted).toBe(false)
+		})
+	})
+
 	describe("completePrompt", () => {
 		let consoleError: MockInstance<typeof console.error>
 
