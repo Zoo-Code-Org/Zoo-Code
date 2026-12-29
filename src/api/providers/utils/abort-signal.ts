@@ -312,10 +312,10 @@ export function createTimeoutError(providerName: string): Error {
  * caller's stop signal.
  */
 export function isTimeoutAbort(requestSignal: AbortSignal | undefined): boolean {
-	// Classify by the merged signal's retained abort reason: a deadline that fired first keeps the
-	// TimeoutError reason even if the caller stops later, so this answers only which signal fired
-	// first. When the caller also pressed stop, handleOpenAIRequestError returns the abort error
-	// instead (covered by the caller-abort interleaving tests in error-handler.spec.ts).
+	// Classify by the retained abort reason of the merged signal: a deadline that fires first keeps
+	// the TimeoutError reason even if the caller stops later. handleOpenAIRequestError lets the
+	// first signal win, so this predicate returns true for a timeout-first interleaving and false
+	// when the caller aborts first (covered in error-handler.spec.ts).
 	return Boolean(
 		requestSignal?.aborted && (requestSignal.reason as { name?: string } | undefined)?.name === "TimeoutError",
 	)
