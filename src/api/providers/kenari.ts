@@ -26,8 +26,10 @@ import { getKenariModels } from "./fetchers/kenari"
 import {
 	bridgeExternalAbortSignal,
 	createAbortError,
+	createTimeoutError,
 	hasUsableTimeout,
 	isRequestAborted,
+	isTimeoutAbort,
 	mergeAbortSignalAndTimeout,
 	rejectOnAbort,
 	resolveModelWithAbort,
@@ -225,10 +227,18 @@ export class KenariHandler extends RouterProvider implements SingleCompletionHan
 				const response = requestAbortSignal
 					? await rejectOnAbort(pendingCompletion, requestAbortSignal, KENARI_PROVIDER_NAME)
 					: await pendingCompletion
-				if (requestAbortSignal?.aborted) throw createAbortError(KENARI_PROVIDER_NAME) // a completion that lands after the cancel is dropped
+				if (requestAbortSignal?.aborted) {
+					throw isTimeoutAbort(requestAbortSignal)
+						? createTimeoutError(KENARI_PROVIDER_NAME)
+						: createAbortError(KENARI_PROVIDER_NAME)
+				} // a completion that lands after the cancel or timeout is dropped
 				return response.choices[0]?.message.content || ""
 			} catch (error) {
-				if (isRequestAborted(error, requestAbortSignal)) throw createAbortError(KENARI_PROVIDER_NAME)
+				if (isRequestAborted(error, requestAbortSignal)) {
+					throw isTimeoutAbort(requestAbortSignal)
+						? createTimeoutError(KENARI_PROVIDER_NAME)
+						: createAbortError(KENARI_PROVIDER_NAME)
+				}
 				if (error instanceof Error) {
 					throw new Error(`Kenari completion error: ${error.message}`)
 				}

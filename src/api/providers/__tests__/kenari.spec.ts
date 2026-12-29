@@ -703,7 +703,7 @@ describe("KenariHandler", () => {
 				expect(mockCreate).not.toHaveBeenCalled()
 			})
 
-			it("rejects with an AbortError when the timeout alone expires during the SDK call", async () => {
+			it("rejects with a TimeoutError when the timeout alone expires during the SDK call", async () => {
 				const handler = new KenariHandler(mockOptions)
 				let sdkSignal: AbortSignal | null | undefined
 				mockCreate.mockImplementation((_body, options) => {
@@ -711,7 +711,10 @@ describe("KenariHandler", () => {
 					return new Promise(() => {})
 				})
 
-				await expect(handler.completePrompt("ping", { timeoutMs: 20 })).rejects.toMatchObject(aborted("Kenari"))
+				await expect(handler.completePrompt("ping", { timeoutMs: 20 })).rejects.toMatchObject({
+					name: "TimeoutError",
+					message: "The Kenari completion request timed out",
+				})
 				expect(sdkSignal?.aborted).toBe(true)
 			})
 
@@ -753,6 +756,28 @@ describe("KenariHandler", () => {
 				resolveCompletion({ choices: [{ message: { role: "assistant", content: "late" } }] })
 
 				await expect(pending).rejects.toMatchObject(aborted("Kenari"))
+			})
+
+			it("reports a completion that resolves just after the timeout expires as a TimeoutError", async () => {
+				const handler = new KenariHandler(mockOptions)
+				mockCreate.mockImplementation((_body, options) => {
+					return new Promise((resolve) => {
+						// Resolve right after the timeout aborts the merged signal so the
+						// post-await aborted check classifies the error as a TimeoutError.
+						options?.signal?.addEventListener(
+							"abort",
+							() => {
+								resolve({ choices: [{ message: { role: "assistant", content: "late" } }] })
+							},
+							{ once: true },
+						)
+					})
+				})
+
+				await expect(handler.completePrompt("ping", { timeoutMs: 20 })).rejects.toMatchObject({
+					name: "TimeoutError",
+					message: "The Kenari completion request timed out",
+				})
 			})
 
 			it("reports an SDK abort error after the caller aborts as an AbortError, not a completion error", async () => {
