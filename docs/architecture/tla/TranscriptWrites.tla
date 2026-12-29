@@ -11,7 +11,6 @@ NoRecover violated CanAdvance. Task.spec.ts covers failed and replaced saves.
 *)
 ---------------- MODULE TranscriptWrites ----------------
 EXTENDS Naturals, FiniteSets
-CONSTANT Ordered, CheckOwner, Recover
 VARIABLES settled, rejected, rewound, disk, stale
 vars == <<settled, rejected, rewound, disk, stale>>
 
@@ -20,18 +19,22 @@ Init == /\ settled = {} /\ rejected = {} /\ rewound = FALSE /\ disk = 0 /\ stale
 Rewind == /\ ~rewound /\ rewound' = TRUE
           /\ UNCHANGED <<settled, rejected, disk, stale>>
 
-Finish(i, failed) ==
-    /\ i \notin settled
-    /\ i = 3 => rewound
-    /\ Ordered => (1..(i-1)) \subseteq settled
-    /\ Recover \/ rejected = {}
-    /\ LET obsolete == rewound /\ i < 3
-           skip == CheckOwner /\ obsolete
+Eligible(i) == i \notin settled /\ (i = 3 => rewound)
+PredecessorsDone(i) == (1..(i-1)) \subseteq settled
+LostOwner(i) == rewound /\ i < 3
+
+Settle(i, failed, skip) ==
+    /\ LET obsolete == LostOwner(i)
        IN /\ settled' = settled \cup {i}
           /\ rejected' = IF failed \/ skip THEN rejected \cup {i} ELSE rejected
           /\ disk' = IF failed \/ skip THEN disk ELSE i
           /\ stale' = (stale \/ (~failed /\ ~skip /\ (obsolete \/ i < disk)))
     /\ UNCHANGED rewound
+
+Finish(i, failed) ==
+    /\ Eligible(i)
+    /\ PredecessorsDone(i)
+    /\ Settle(i, failed, LostOwner(i))
 
 Next == Rewind \/ \E i \in 1..3, failed \in BOOLEAN : Finish(i, failed)
 Spec == Init /\ [][Next]_vars
