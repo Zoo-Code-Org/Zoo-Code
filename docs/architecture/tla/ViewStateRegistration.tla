@@ -51,9 +51,11 @@
 \* Configs: ViewStateRegistration.cfg must pass.
 
 \* Must fail: .RepeatsSettleEarly, .RepeatStartsSecondRead, .JoinsANewerId,
-\* .FallbackNeverSettles, .StaleFailureRollsBack, .NoSecondPass, .NoDiscard.
+\* .FallbackNeverSettles, .StaleFailureRollsBack, .NoSecondPassSavedMode,
+\* .NoSecondPassNewestPin, .NoDiscard.
 
-\* Only .NoSecondPass and .NoDiscard map SecondPass; the rest use the On default.
+\* Only .NoSecondPassSavedMode, .NoSecondPassNewestPin and .NoDiscard map SecondPass;
+\* the rest use the On default.
 
 \* Result: the base config passes - Model checking completed. No error has been
 \* found. - over 8467 states, 2257 distinct, depth 13.

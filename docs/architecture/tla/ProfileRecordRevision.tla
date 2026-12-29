@@ -93,6 +93,10 @@
 \* after the install (the next refresh sees that value). The mutation queue lives in
 
 \* SiblingOverlayOwnership.tla.
+\* Gap (revision reuse after restore): after capture (p, 0, c), save (p, 1, n), restore
+
+\* (p, 0, c), and a later write (p, 1, v), the pair (p, 1) names two values. The model does
+\* not prevent this reuse, and no invariant catches it.
 
 \* MC: the base cfg drops the mode assignments; each variant maps Mode, RestoreBumps or
 \* TrustRead through ProfileRecordRevisionMC. The body holds the mode defaults; the

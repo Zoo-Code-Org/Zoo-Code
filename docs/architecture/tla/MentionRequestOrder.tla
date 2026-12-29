@@ -78,8 +78,9 @@ HistoryGuard == "On"
 Guard == "On"
 SubmitGuard == "On"
 Order == "RowFirst"
-\* Guard: the slash-command path reads it before handleModeSwitch. SubmitGuard: the submission
-\* path reads the task's cancellation state after its mode-initialization wait. Each is "On" or "Off".
+\* Guard: the slash-command path reads it before handleModeSwitch. SubmitGuard: the proposed
+\* submission guard reads the task's cancellation state after the proposed mode-initialization
+\* wait. Neither the wait nor the guard is in Task.submitUserMessage on main. Each is "On" or "Off".
 
 historyVars == <<revoked, newerHistory, preparation, staleReplacement>>
 vars == <<aborted, content, row, loop, switchedAfterCancel, historyVars>>
@@ -113,8 +114,9 @@ Expand ==
     /\ switchedAfterCancel' = (switchedAfterCancel \/ (aborted /\ Guard = "Off"))
     /\ UNCHANGED <<aborted, row, loop, historyVars>>
 
-\* The submission reaches provider.setMode once its pending initialization settles. The
-\* guard reads the task's cancellation state after the wait, so a cancel inside blocks it.
+\* The submission reaches provider.setMode once its pending initialization settles. Both the
+\* wait and the guard are proposed and are not in Task.submitUserMessage on main: the proposed
+\* guard reads the task's cancellation state after the proposed wait, so a cancel inside blocks it.
 SubmitSwitch ==
     /\ switchedAfterCancel' = (switchedAfterCancel \/ (aborted /\ SubmitGuard = "Off"))
     /\ UNCHANGED <<aborted, content, row, loop, historyVars>>
