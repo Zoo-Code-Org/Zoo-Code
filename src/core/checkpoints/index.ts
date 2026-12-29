@@ -231,14 +231,17 @@ export async function checkpointSave(task: Task, force = false, suppressMessage 
 
 export type CheckpointRestoreOptions = {
 	ts: number
+	messageId?: string
 	commitHash: string
 	mode: "preview" | "restore"
 	operation?: "delete" | "edit" // Optional to maintain backward compatibility
+	/** The delete handler reloads the task after both histories are saved. */
+	reloadTask?: boolean
 }
 
 export async function checkpointRestore(
 	task: Task,
-	{ ts, commitHash, mode, operation = "delete" }: CheckpointRestoreOptions,
+	{ ts, messageId, commitHash, mode, operation = "delete", reloadTask = true }: CheckpointRestoreOptions,
 ) {
 	assertRecordedCheckpoint(task, commitHash)
 
@@ -248,7 +251,7 @@ export async function checkpointRestore(
 		return
 	}
 
-	const index = task.clineMessages.findIndex((m) => m.ts === ts)
+	const index = task.clineMessages.findIndex((m) => (messageId ? m.messageId === messageId : m.ts === ts))
 
 	if (index === -1) {
 		return
@@ -257,11 +260,34 @@ export async function checkpointRestore(
 	const provider = task.providerRef.deref()
 
 	try {
+		const validatedApiCutoff =
+			mode === "restore" && messageId
+				? { index: task.messageManager.resolveApiCutoffIndex(messageId, ts) }
+				: undefined
+		const rows = messageId && mode === "restore" ? task.clineMessages.slice() : undefined
+		const api = rows ? task.apiConversationHistory.slice() : undefined
+		if (rows && rows[index].ts !== ts) throw new Error("Selected message timestamp changed.")
+		const verifyBoundary = () => {
+			if (!rows || !api) return
+			if (
+				rows.length !== task.clineMessages.length ||
+				api.length !== task.apiConversationHistory.length ||
+				rows.some((row, i) => row !== task.clineMessages[i]) ||
+				api.some((row, i) => row !== task.apiConversationHistory[i]) ||
+				rows[index].messageId !== messageId ||
+				rows[index].ts !== ts ||
+				provider?.getCurrentTask() !== task
+			) {
+				throw new Error("The task changed during workspace restore. Check the workspace before retrying.")
+			}
+		}
 		await service.restoreCheckpoint(commitHash)
+		verifyBoundary()
 		TelemetryService.instance.captureCheckpointRestored(task.taskId)
 		await provider?.postMessageToWebview({ type: "currentCheckpointUpdated", text: commitHash })
 
 		if (mode === "restore") {
+			verifyBoundary()
 			// Calculate metrics from messages that will be deleted (must be done before rewind)
 			const deletedMessages = task.clineMessages.slice(index + 1)
 
@@ -271,9 +297,14 @@ export async function checkpointRestore(
 
 			// Use MessageManager to properly handle context-management events
 			// This ensures orphaned Summary messages and truncation markers are cleaned up
-			await task.messageManager.rewindToTimestamp(ts, {
-				includeTargetMessage: operation === "edit",
-			})
+			if (messageId) {
+				await task.messageManager.rewindToIndex(index + (operation === "edit" ? 1 : 0), {
+					apiCutoffTs: ts,
+					validatedApiCutoff,
+				})
+			} else {
+				await task.messageManager.rewindToTimestamp(ts, { includeTargetMessage: operation === "edit" })
+			}
 
 			// Report the deleted API request metrics
 			await task.say(
@@ -298,7 +329,7 @@ export async function checkpointRestore(
 		// I'd like to revisit this in the future and try to improve the
 		// task flow and the communication between the webview and the
 		// `Task` instance.
-		provider?.cancelTask()
+		if (reloadTask) void provider?.cancelTask()
 	} catch (error) {
 		provider?.log("[checkpointRestore] failed to restore checkpoint")
 		throw error
