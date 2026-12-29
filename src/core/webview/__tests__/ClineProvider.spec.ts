@@ -3858,6 +3858,7 @@ describe("ClineProvider", () => {
 		"read failed",
 		"post dropped",
 		"superseded by dropped post",
+		"superseded by accepted post",
 		"recovered",
 		"pending recovery",
 		"dropped recovery",
@@ -3896,6 +3897,7 @@ describe("ClineProvider", () => {
 			let finishDeferred: (() => void) | undefined
 			if (
 				outcome === "superseded by dropped post" ||
+				outcome === "superseded by accepted post" ||
 				outcome === "recovered" ||
 				outcome === "pending recovery" ||
 				outcome === "dropped recovery"
@@ -3908,7 +3910,7 @@ describe("ClineProvider", () => {
 				deliver(true)
 				await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
 				try {
-					if (outcome === "superseded by dropped post") {
+					if (outcome === "superseded by dropped post" || outcome === "superseded by accepted post") {
 						await provider.postStateToWebviewWithoutTaskHistory()
 						expect(posted).toHaveLength(2)
 					} else {
@@ -3945,8 +3947,16 @@ describe("ClineProvider", () => {
 				provider.updateWebviewHeartbeat()
 				expect(hydrate).toHaveBeenCalledTimes(1)
 				await provider.postStateToWebviewWithoutTaskHistory()
-				expect(posted.at(-1)?.clineMessagesDelta).toBeDefined()
-			} else if (outcome === "delivered") {
+				expect(posted.at(-1)?.clineMessagesDelta).toEqual({
+					taskId: task.taskId,
+					baseSeq: 3,
+					baseLength: 1,
+					length: 1,
+					updates: [],
+				})
+			} else if (outcome === "delivered" || outcome === "superseded by accepted post") {
+				provider.updateWebviewHeartbeat()
+				expect(hydrate).toHaveBeenCalledTimes(1)
 				expect(posted).toHaveLength(2)
 				expect(posted[1]?.clineMessagesDelta?.updates).toEqual([{ index: 0, message: ask }])
 			} else {

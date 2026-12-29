@@ -436,7 +436,7 @@ export class ClineProvider
 	private clineMessagesSeq = 0
 	private transcriptRendererEpoch = 0
 	private pendingRecoveryPost?: Promise<void>
-	private lastDeliveredRecoverySeq = -1
+	private lastDeliveredTranscriptSeq = -1
 	private awaitingTranscriptHydration = false
 	private retryTranscriptHydration = false
 	private deferredTranscriptPost = false
@@ -1871,6 +1871,8 @@ export class ClineProvider
 		const startedAt = Date.now()
 		const taskId = this.getCurrentTask()?.taskId
 		const stateSequence = message.state?.clineMessagesSeq
+		const deliveryEpoch = this.transcriptRendererEpoch
+		const deliveryView = this.webviewRecoveryEpoch
 		this.diagnosticsRecorder.record({
 			boundary: "webview-out",
 			phase: "start",
@@ -1903,6 +1905,18 @@ export class ClineProvider
 				}
 			}
 			const delivered = await this.view?.webview.postMessage(omitOriginalContentFromExtensionMessage(message))
+			// A successful full post or delta can supersede a delayed catch-up read.
+			if (
+				delivered &&
+				message.type === "state" &&
+				stateSequence !== undefined &&
+				(message.state?.clineMessages || message.clineMessagesDelta) &&
+				deliveryEpoch === this.transcriptRendererEpoch &&
+				deliveryView === this.webviewRecoveryEpoch &&
+				taskId === this.getCurrentTask()?.taskId
+			) {
+				this.lastDeliveredTranscriptSeq = Math.max(this.lastDeliveredTranscriptSeq, stateSequence)
+			}
 			if (delivered) onDelivered?.()
 			this.diagnosticsRecorder.record({
 				boundary: "webview-out",
@@ -3077,7 +3091,7 @@ export class ClineProvider
 	public beginWebviewTranscriptSession(supportsDelta = false) {
 		this.supportsClineMessagesDelta ||= supportsDelta
 		this.transcriptRendererEpoch++
-		this.lastDeliveredRecoverySeq = -1
+		this.lastDeliveredTranscriptSeq = -1
 		this.pendingRecoveryPost = undefined
 		this.awaitingTranscriptHydration = true
 		this.retryTranscriptHydration = false
@@ -3143,6 +3157,7 @@ export class ClineProvider
 						viewEpoch === this.webviewRecoveryEpoch
 					) {
 						this.deferredTranscriptPost = false
+						const beforeCatchUp = this.clineMessagesSeq
 						let delivered = false
 						try {
 							await this.postStateToWebviewWithoutTaskHistory(() => {
@@ -3151,6 +3166,7 @@ export class ClineProvider
 						} finally {
 							if (
 								!delivered &&
+								this.lastDeliveredTranscriptSeq <= beforeCatchUp &&
 								!this._disposed &&
 								rendererEpoch === this.transcriptRendererEpoch &&
 								viewEpoch === this.webviewRecoveryEpoch
@@ -3193,7 +3209,7 @@ export class ClineProvider
 			const epoch = this.transcriptRendererEpoch
 			const recovery = this.postMessageToWebview(message, () => {
 				if (epoch === this.transcriptRendererEpoch && owner === this.getCurrentTask()) {
-					this.lastDeliveredRecoverySeq = Math.max(this.lastDeliveredRecoverySeq, state.clineMessagesSeq)
+					this.lastDeliveredTranscriptSeq = Math.max(this.lastDeliveredTranscriptSeq, state.clineMessagesSeq)
 				}
 			})
 			this.pendingRecoveryPost = recovery
@@ -3252,13 +3268,13 @@ export class ClineProvider
 				await this.postMessageToWebview(message, () => {
 					settingsDelivered = true
 				})
-				if (settingsDelivered && this.lastDeliveredRecoverySeq < clineMessagesSeq)
+				if (settingsDelivered && this.lastDeliveredTranscriptSeq < clineMessagesSeq)
 					await this.pendingRecoveryPost
 				if (
 					settingsDelivered &&
 					rendererEpoch === this.transcriptRendererEpoch &&
 					owner === this.getCurrentTask() &&
-					this.lastDeliveredRecoverySeq >= clineMessagesSeq
+					this.lastDeliveredTranscriptSeq >= clineMessagesSeq
 				)
 					onDelivered()
 			} else if (onDelivered) {
