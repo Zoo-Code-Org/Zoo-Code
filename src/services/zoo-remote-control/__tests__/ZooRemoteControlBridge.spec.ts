@@ -1157,7 +1157,7 @@ describe("ZooRemoteControlBridge", () => {
 
 			vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_other_account")
 			fireTokenChange()
-			provider.getCurrentTask.mockReturnValue({ taskId: "task-1" })
+			provider.getCurrentTask.mockReturnValue({ taskId: "task-1", taskStatus: TaskStatus.Running })
 			const started = bridge.setSessionActive(true, "task-1")
 			provider.emit(RooCodeEventName.TaskCompleted, "task-1")
 			finishSync({ ok: true, status: 200 })
@@ -1857,6 +1857,20 @@ describe("ZooRemoteControlBridge", () => {
 				bridge.dispose()
 			},
 		)
+
+		it("does not show a reopened task as finished when the save of its old copy ends late", async () => {
+			const task = useLiveTask({ pendingAskTs: 42 })
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(200)
+			client.postEvents.mockClear()
+
+			task.taskStatus = TaskStatus.Resumable
+			provider.emit(RooCodeEventName.TaskResumable, "task-1")
+			provider.emit(RooCodeEventName.TaskCompleted, "task-1")
+			await vi.advanceTimersByTimeAsync(200)
+			expect(sentEvents().map(({ type }) => type)).toEqual(["task_resumable"])
+			bridge.dispose()
+		})
 
 		it("shows a task as finished only once its accepted result is saved", async () => {
 			const task = useLiveTask({ pendingAskTs: 42 })

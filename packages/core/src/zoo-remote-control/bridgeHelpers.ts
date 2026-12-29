@@ -47,9 +47,11 @@ export function resolveRemoteMessageAction(
 
 /** The event that tells the dashboard what a task is doing now. */
 export function currentStatusEventType(
-	task: { taskStatus: TaskStatus; clineMessages: ClineMessage[]; runState: { phase: string } },
+	task: { abort: boolean; taskStatus: TaskStatus; clineMessages: ClineMessage[]; runState: { phase: string } },
 	isAnswered: (message: ClineMessage) => boolean,
 ) {
+	// It can stay open like this, for example after a checkpoint could not be restored.
+	if (task.abort) return "task_aborted"
 	if (task.taskStatus !== TaskStatus.Running) return `task_${task.taskStatus}` as const
 	// Set once the accepted result is saved, and until a new turn starts. Condensing the context starts none.
 	if (task.runState.phase === "completed") return "task_completed"
@@ -57,6 +59,17 @@ export function currentStatusEventType(
 	const last = task.clineMessages.at(-1)
 	if (last?.ask !== "completion_result" || last.partial) return "task_active"
 	return isAnswered(last) ? "task_active" : "task_idle"
+}
+
+/**
+ * A completion is announced after the history is saved. By then a reopened copy of the task can have taken its
+ * place, and that one waits for the user, which a task that just finished does not.
+ */
+export function isOutdatedCompletion(
+	{ type, taskId }: { type: ZooRemoteEvent["type"]; taskId: string },
+	open: { taskId: string; taskStatus: TaskStatus } | undefined,
+) {
+	return type === "task_completed" && open?.taskId === taskId && open.taskStatus !== TaskStatus.Running
 }
 
 /** Whether the user deleted this message while its event was on the way. Unknown for a task that is not open. */
