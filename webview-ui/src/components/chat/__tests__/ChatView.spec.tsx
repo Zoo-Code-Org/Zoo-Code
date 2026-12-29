@@ -99,19 +99,23 @@ vi.mock("../ChatRow", () => ({
 }))
 
 const mockTaskHeaderState = vi.hoisted(() => ({
+	readTodos: vi.fn(),
 	renders: [] as Array<{ taskId?: string; aggregatedCost?: number }>,
 }))
 
 vi.mock("../TaskHeader", () => ({
 	default: function MockTaskHeader({
+		todos,
 		task,
 		aggregatedCost,
 		handleCondenseContext,
 	}: {
 		task: ClineMessage
+		todos?: unknown
 		aggregatedCost?: number
 		handleCondenseContext?: (taskId: string) => void
 	}) {
+		mockTaskHeaderState.readTodos(todos)
 		mockTaskHeaderState.renders.push({ taskId: task.text, aggregatedCost })
 
 		return (
@@ -457,6 +461,32 @@ it.each([
 
 describe("ChatView - Tool Batching Tests", () => {
 	beforeEach(() => vi.clearAllMocks())
+
+	it("uses saved task todos and suppresses the duplicate row after an unchanged approval", async () => {
+		renderChatView()
+		const task = { ts: 1, type: "say", say: "task", text: "Start" }
+		const currentTaskTodos = [{ id: "one", content: "Saved", status: "pending" }]
+		mockPostMessage({ clineMessages: [task], currentTaskTodos })
+		await waitFor(() => expect(mockTaskHeaderState.readTodos).toHaveBeenLastCalledWith(currentTaskTodos))
+		const todos = [{ ...currentTaskTodos[0], content: "New" }]
+		mockPostMessage({
+			currentTaskTodos,
+			clineMessages: [
+				task,
+				{
+					ts: 2,
+					type: "say",
+					say: "user_edit_todos",
+					text: JSON.stringify({ tool: "updateTodoList", todos, acceptedUnchanged: true }),
+				},
+				{ ts: 3, type: "say", say: "text", text: "visible" },
+			],
+		})
+		await waitFor(() => {
+			expect(mockTaskHeaderState.readTodos).toHaveBeenLastCalledWith(todos)
+			expect(mockVirtuosoState.lastData.map((row) => row.ts)).toEqual([3])
+		})
+	})
 
 	it("batches readFile asks separated by an API request row", async () => {
 		renderChatView()

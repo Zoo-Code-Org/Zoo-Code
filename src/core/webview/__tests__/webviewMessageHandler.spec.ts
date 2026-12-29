@@ -169,6 +169,28 @@ const mockClineProvider = {
 	cwd: "/mock/workspace",
 } as unknown as ClineProvider
 
+describe("checklist edit routing", () => {
+	it("only forwards edits to an active task", async () => {
+		const tool = await import("../../tools/UpdateTodoListTool")
+		const edit = vi.spyOn(tool, "setPendingTodoList").mockImplementation(() => {})
+		const todos = [{ id: "one", content: "New content", status: "pending" as const }]
+		const message = { type: "updateTodoList" as const, payload: { todos } }
+		const current = vi.mocked(mockClineProvider.getCurrentTask)
+		// The handler only forwards this task reference.
+		const task = { taskId: "current" } as NonNullable<ReturnType<typeof current>>
+		try {
+			current.mockReturnValueOnce(task)
+			await webviewMessageHandler(mockClineProvider, message)
+			expect(edit).toHaveBeenCalledExactlyOnceWith(task, todos)
+			current.mockReturnValueOnce(undefined)
+			await webviewMessageHandler(mockClineProvider, message)
+			expect(edit).toHaveBeenCalledTimes(1)
+		} finally {
+			edit.mockRestore()
+		}
+	})
+})
+
 describe("webviewMessageHandler - Copilot authentication", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()

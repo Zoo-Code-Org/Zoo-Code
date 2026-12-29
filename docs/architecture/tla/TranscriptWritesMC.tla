@@ -1,6 +1,5 @@
-(* Fault injection for Task.saveClineMessages. Each variant removes one
-guard or prevents a rejected promise from releasing the queue. See
-TranscriptWrites for the measured bounds and review history. *)
+(* Task.saveClineMessages queue fault injection. See TranscriptWrites
+for invariants, failure variants, cost and findings. *)
 ---------------- MODULE TranscriptWritesMC ----------------
 EXTENDS TranscriptWrites, Naturals
 CONSTANTS Ordered, CheckOwner, Recover

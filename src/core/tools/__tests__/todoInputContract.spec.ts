@@ -252,6 +252,19 @@ describe("native TODO calls", () => {
 			JSON.stringify({ tool: "updateTodoList", todos: b.task.todoList }),
 		)
 	})
+	it.each(["abort", "abandoned"] as const)("ignores approval after %s", async (flag) => {
+		const { task, callbacks, state } = fixture()
+		const saved = structuredClone(task.todoList)
+		callbacks.askApproval.mockImplementationOnce(async () => {
+			Object.assign(task, { [flag]: true })
+			return true
+		})
+		await updateTodoListTool.execute({ todos: "[ ] New item" }, task, callbacks)
+		expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("task changed during approval"))
+		expect(task.todoList).toEqual(saved)
+		expect(state.say).not.toHaveBeenCalled()
+	})
+
 	it("leaves the previous list active if the acceptance cannot be saved", async () => {
 		const { state, task, callbacks } = fixture()
 		state.say.mockRejectedValueOnce(new Error("write failed"))
