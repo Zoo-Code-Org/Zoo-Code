@@ -806,6 +806,7 @@ export class DiffViewProvider {
 			return
 		}
 
+		const generation = this.transactionGeneration
 		const fileExists = this.editType === "modify"
 		const absolutePath = path.resolve(this.cwd, this.relPath)
 
@@ -853,13 +854,22 @@ export class DiffViewProvider {
 						throw error
 					}
 				}
+				if (this.transactionGeneration !== generation) {
+					return
+				}
 				if (stillEmptyPlaceholder) {
 					await this.removeCreatedFile(absolutePath)
 				}
 			}
 
 			// Remove only the directories we created, in reverse order.
+			if (this.transactionGeneration !== generation) {
+				return
+			}
 			for (let i = this.createdDirs.length - 1; i >= 0; i--) {
+				if (this.transactionGeneration !== generation) {
+					return
+				}
 				await this.removeCreatedDir(this.createdDirs[i])
 			}
 		} else {
@@ -938,9 +948,15 @@ export class DiffViewProvider {
 
 		// Restore any preview tabs the diff evicted, reconstructing the user's
 		// prior not-yet-edited tab state.
+		if (this.transactionGeneration !== generation) {
+			return
+		}
 		await this.restorePreviewTabs()
 
 		// Edit is done.
+		if (this.transactionGeneration !== generation) {
+			return
+		}
 		await this.reset()
 	}
 
