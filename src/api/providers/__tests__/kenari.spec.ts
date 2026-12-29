@@ -831,19 +831,65 @@ describe("KenariHandler", () => {
 				const liveCall = () => handler.completePrompt("ping", { abortSignal: caller.signal })
 				const added = vitest.spyOn(caller.signal, "addEventListener")
 				const removed = vitest.spyOn(caller.signal, "removeEventListener")
+				const abortListeners = (spy: typeof added) =>
+					spy.mock.calls.filter(([type]) => type === "abort").map(([, listener]) => listener)
 
 				await expect(liveCall()).resolves.toBe("the answer")
 				expect(caller.signal.aborted).toBe(false) // the success and failure rows never cancel
+				const afterSuccess = abortListeners(added)
+				expect(afterSuccess).toHaveLength(1)
+				expect(abortListeners(removed)).toEqual(afterSuccess)
+
 				mockCreate.mockRejectedValue(new Error("boom"))
 				await expect(liveCall()).rejects.toThrow("Kenari completion error: boom")
+				const afterFailure = abortListeners(added)
+				expect(afterFailure).toHaveLength(2)
+				expect(abortListeners(removed)).toEqual(afterFailure)
+
 				mockCreate.mockImplementation(() => new Promise(() => {}))
 				const pending = liveCall().catch((error: unknown) => error)
 				await vitest.waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(3))
 				caller.abort()
 				expect(await pending).toMatchObject(aborted("Kenari")) // the cancel must surface as AbortError, not any rejection
-				const aborts = added.mock.calls.filter(([type]) => type === "abort").map(([, listener]) => listener)
+				const aborts = abortListeners(added)
 				expect(aborts).toHaveLength(3)
-				expect(removed.mock.calls.filter(([type]) => type === "abort").map(([, l]) => l)).toEqual(aborts)
+				expect(abortListeners(removed)).toEqual(aborts)
+			})
+
+			it("stops before yielding text or usage when the caller aborts after a reasoning yield in the same chunk", async () => {
+				const handler = new KenariHandler(mockOptions)
+				const caller = new AbortController()
+				mockCreate.mockResolvedValue({
+					[Symbol.asyncIterator]: async function* () {
+						yield {
+							choices: [
+								{
+									delta: {
+										reasoning_content: "thinking",
+										content: "must not emit",
+									},
+								},
+							],
+							usage: { prompt_tokens: 1, completion_tokens: 2 },
+						}
+					},
+				})
+
+				const chunks: unknown[] = []
+				await expect(
+					(async () => {
+						for await (const chunk of handler.createMessage("system", [], {
+							taskId: "t",
+							abortSignal: caller.signal,
+						})) {
+							chunks.push(chunk)
+							if (chunk.type === "reasoning") {
+								caller.abort()
+							}
+						}
+					})(),
+				).rejects.toMatchObject(aborted("Kenari"))
+				expect(chunks).toEqual([{ type: "reasoning", text: "thinking" }])
 			})
 		})
 	})

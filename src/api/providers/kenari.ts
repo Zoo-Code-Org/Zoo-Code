@@ -26,7 +26,6 @@ import { getKenariModels } from "./fetchers/kenari"
 import {
 	bridgeExternalAbortSignal,
 	createAbortError,
-	createTimeoutError,
 	hasUsableTimeout,
 	isRequestAborted,
 	isTimeoutAbort,
@@ -35,6 +34,7 @@ import {
 	resolveModelWithAbort,
 	toSdkTimeoutMs,
 } from "./utils/abort-signal"
+import { createTimeoutError } from "./utils/request-timeout"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 
 const KENARI_PROVIDER_NAME = "Kenari"
@@ -142,6 +142,7 @@ export class KenariHandler extends RouterProvider implements SingleCompletionHan
 				}
 
 				if (delta?.content) {
+					if (callerSignal?.aborted) throw createAbortError(KENARI_PROVIDER_NAME) // a cancel must not emit the rest of this chunk
 					yield { type: "text", text: delta.content }
 				}
 
@@ -160,6 +161,7 @@ export class KenariHandler extends RouterProvider implements SingleCompletionHan
 				}
 
 				if (chunk.usage) {
+					if (callerSignal?.aborted) throw createAbortError(KENARI_PROVIDER_NAME) // a cancel must not emit the rest of this chunk
 					yield {
 						type: "usage",
 						inputTokens: chunk.usage.prompt_tokens || 0,
@@ -229,14 +231,14 @@ export class KenariHandler extends RouterProvider implements SingleCompletionHan
 					: await pendingCompletion
 				if (requestAbortSignal?.aborted) {
 					throw isTimeoutAbort(requestAbortSignal)
-						? createTimeoutError(KENARI_PROVIDER_NAME)
+						? createTimeoutError(KENARI_PROVIDER_NAME, "completion request")
 						: createAbortError(KENARI_PROVIDER_NAME)
 				} // a completion that lands after the cancel or timeout is dropped
 				return response.choices[0]?.message.content || ""
 			} catch (error) {
 				if (isRequestAborted(error, requestAbortSignal)) {
 					throw isTimeoutAbort(requestAbortSignal)
-						? createTimeoutError(KENARI_PROVIDER_NAME)
+						? createTimeoutError(KENARI_PROVIDER_NAME, "completion request")
 						: createAbortError(KENARI_PROVIDER_NAME)
 				}
 				if (error instanceof Error) {
