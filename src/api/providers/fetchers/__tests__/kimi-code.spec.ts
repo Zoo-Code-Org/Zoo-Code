@@ -123,6 +123,7 @@ describe("Kimi Code model discovery", () => {
 		const expected: Record<string, number> = {
 			k3: 131_072,
 			"k3-256k": 131_072,
+			"k3.2-flash": 131_072,
 			"kimi-for-coding": 131_072,
 			"kimi-for-coding-highspeed": 131_072,
 		}
