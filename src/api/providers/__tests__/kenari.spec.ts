@@ -856,22 +856,67 @@ describe("KenariHandler", () => {
 				expect(abortListeners(removed)).toEqual(aborts)
 			})
 
-			it("stops before yielding text or usage when the caller aborts after a reasoning yield in the same chunk", async () => {
+			it.each([
+				{
+					abortAfter: "reasoning" as const,
+					expected: [{ type: "reasoning", text: "thinking" }],
+				},
+				{
+					abortAfter: "text" as const,
+					expected: [
+						{ type: "reasoning", text: "thinking" },
+						{ type: "text", text: "must not emit after reasoning" },
+					],
+				},
+			])(
+				"stops before later yields when the caller aborts after the $abortAfter yield in the same chunk",
+				async ({ abortAfter, expected }) => {
+					const handler = new KenariHandler(mockOptions)
+					const caller = new AbortController()
+					mockCreate.mockResolvedValue({
+						[Symbol.asyncIterator]: async function* () {
+							yield {
+								choices: [
+									{
+										delta: {
+											reasoning_content: "thinking",
+											content: "must not emit after reasoning",
+										},
+									},
+								],
+								usage: { prompt_tokens: 1, completion_tokens: 2 },
+							}
+						},
+					})
+
+					const chunks: unknown[] = []
+					await expect(
+						(async () => {
+							for await (const chunk of handler.createMessage("system", [], {
+								taskId: "t",
+								abortSignal: caller.signal,
+							})) {
+								chunks.push(chunk)
+								if (chunk.type === abortAfter) {
+									caller.abort()
+								}
+							}
+						})(),
+					).rejects.toMatchObject(aborted("Kenari"))
+					expect(chunks).toEqual(expected)
+				},
+			)
+
+			it("reports a plain mid-stream error after the caller aborts as an AbortError in createMessage", async () => {
 				const handler = new KenariHandler(mockOptions)
 				const caller = new AbortController()
 				mockCreate.mockResolvedValue({
 					[Symbol.asyncIterator]: async function* () {
-						yield {
-							choices: [
-								{
-									delta: {
-										reasoning_content: "thinking",
-										content: "must not emit",
-									},
-								},
-							],
-							usage: { prompt_tokens: 1, completion_tokens: 2 },
-						}
+						yield { choices: [{ delta: { content: "first" } }] }
+						// Abort inside the iterator before throwing a plain error so the error
+						// reaches the catch block instead of the top-of-loop abort check.
+						caller.abort()
+						throw new Error("socket closed")
 					},
 				})
 
@@ -883,13 +928,10 @@ describe("KenariHandler", () => {
 							abortSignal: caller.signal,
 						})) {
 							chunks.push(chunk)
-							if (chunk.type === "reasoning") {
-								caller.abort()
-							}
 						}
 					})(),
 				).rejects.toMatchObject(aborted("Kenari"))
-				expect(chunks).toEqual([{ type: "reasoning", text: "thinking" }])
+				expect(chunks).toEqual([{ type: "text", text: "first" }])
 			})
 		})
 	})
