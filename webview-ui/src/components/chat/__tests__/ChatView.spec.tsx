@@ -1672,6 +1672,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 			text: "Use code mode",
 			images: [],
 			segments: [{ text: "Use code mode", source: "generated" }],
+			requestId: expect.any(String),
 		})
 	})
 
@@ -1758,6 +1759,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				text: "Use invalid mode",
 				images: [],
 				segments: [{ text: "Use invalid mode", source: "generated" }],
+				requestId: expect.any(String),
 			})
 		})
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
@@ -1819,6 +1821,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				text: "Valid answer",
 				images: [],
 				segments: [{ text: "Valid answer", source: "generated" }],
+				requestId: expect.any(String),
 			})
 		})
 	})

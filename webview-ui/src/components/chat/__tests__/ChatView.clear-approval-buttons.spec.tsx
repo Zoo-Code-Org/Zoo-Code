@@ -260,7 +260,9 @@ describe("ChatView approval button behavior", () => {
 			await act(async () => hydrateState(commandAsk(), true))
 			fireEvent.click(await screen.findByText(button))
 			const responses = vi.mocked(vscode.postMessage).mock.calls.filter(([m]) => m.type === "askResponse")
-			expect(responses).toEqual([[{ type: "askResponse", ...target, askResponse }]])
+			expect(responses).toEqual([
+				[{ type: "askResponse", ...target, askResponse, requestId: expect.any(String) }],
+			])
 			expect(input).toHaveValue(text)
 			reply(draft?.requestId, true)
 			expect(input).toHaveValue("")
@@ -439,6 +441,7 @@ describe("ChatView approval button behavior", () => {
 			...target,
 			askResponse: "objectResponse",
 			text: JSON.stringify(decisions),
+			requestId: expect.any(String),
 		})
 	})
 
@@ -536,19 +539,17 @@ describe("ChatView approval button behavior", () => {
 			type: "apiMessageRoute",
 			requestId: "api-1",
 			...target,
-			apiMessageRoute: isProtected ? "queue" : "feedback",
+			apiMessageRoute: "feedback",
 		})
 		expect(vscode.postMessage).toHaveBeenCalledTimes(1)
 		expect(composer).toHaveValue("my draft")
 		expect(screen.getByText(RUN_BUTTON_LABEL)).toBeEnabled()
-		if (!isProtected) {
-			const data = { type: "askResponseResult", ...target, requestId: "api-1", success: true }
-			act(() => {
-				window.dispatchEvent(new MessageEvent("message", { data }))
-			})
-			expect(screen.queryByText(RUN_BUTTON_LABEL)).not.toBeInTheDocument()
-			expect(composer).toHaveValue("my draft")
-		}
+		const data = { type: "askResponseResult", ...target, requestId: "api-1", success: true }
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data }))
+		})
+		expect(screen.queryByText(RUN_BUTTON_LABEL)).not.toBeInTheDocument()
+		expect(composer).toHaveValue("my draft")
 	})
 
 	it.each([false, true])(
@@ -749,7 +750,12 @@ describe("ChatView approval button behavior", () => {
 		await act(async () => hydrateState(askMessages(ask)))
 		await screen.findByText(button)
 		invoke(action)
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", ...target, askResponse })
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "askResponse",
+			...target,
+			askResponse,
+			requestId: expect.any(String),
+		})
 	})
 
 	it("allows Stop for a streaming host without loop or instance fields", async () => {
@@ -1010,6 +1016,68 @@ describe("ChatView approval button behavior", () => {
 		})
 	})
 
+	it.each([
+		["command", "echo hi", RUN_BUTTON_LABEL],
+		[
+			"use_mcp_server",
+			JSON.stringify({ type: "use_mcp_tool", serverName: "docs", toolName: "search" }),
+			"chat:approve.title",
+		],
+		["tool", JSON.stringify({ tool: "readFile", path: "a.ts" }), "chat:approve.title"],
+	])(
+		"clears %s approval buttons when a partial preview becomes answered without replaying",
+		async (ask, text, label) => {
+			renderChatView()
+			const show = (partial: boolean) =>
+				hydrateState(
+					[
+						{ type: "say", say: "task", ts: 1, text: "Initial task" },
+						{ type: "say", say: "api_req_started", ts: 2, text: partial ? "{}" : '{"cost":0}' },
+						{ type: "ask", ask, ts: 3, text, partial, isAnswered: !partial },
+					],
+					true,
+				)
+			await act(async () => show(true))
+			expect(await screen.findByLabelText("chat:stop.title")).toBeInTheDocument()
+			expect(screen.queryByText(label)).not.toBeInTheDocument()
+			expect(screen.queryByText(DENY_BUTTON_LABEL)).not.toBeInTheDocument()
+
+			vi.mocked(vscode.postMessage).mockClear()
+			await act(async () => show(false))
+			expect(await screen.findByLabelText("chat:stop.title")).toBeInTheDocument()
+			expect(screen.queryByText(label)).not.toBeInTheDocument()
+			expect(screen.queryByText(DENY_BUTTON_LABEL)).not.toBeInTheDocument()
+			// The answered ask must not replay the earlier automatic decision.
+			const responses = vi
+				.mocked(vscode.postMessage)
+				.mock.calls.filter(([message]) => message.type === "askResponse")
+			expect(responses).toHaveLength(0)
+		},
+	)
+
+	it.each([
+		["command", "echo hi", RUN_BUTTON_LABEL],
+		[
+			"use_mcp_server",
+			JSON.stringify({ type: "use_mcp_tool", serverName: "docs", toolName: "search" }),
+			"chat:approve.title",
+		],
+		["tool", JSON.stringify({ tool: "readFile", path: "a.ts" }), "chat:approve.title"],
+	])("shows approval buttons for a complete unanswered %s ask", async (ask, text, label) => {
+		renderChatView()
+		await act(async () =>
+			hydrateState(
+				[
+					{ type: "say", say: "task", ts: 1, text: "Initial task" },
+					{ type: "ask", ask, ts: 2, text, partial: false },
+				],
+				true,
+			),
+		)
+		expect(await screen.findByText(label)).toBeInTheDocument()
+		expect(screen.getByText(DENY_BUTTON_LABEL)).toBeEnabled()
+	})
+
 	it("does not simulate Stop for an absent secondary button after streaming", async () => {
 		renderChatView()
 		await act(async () =>
@@ -1076,7 +1144,9 @@ describe("ChatView approval button behavior", () => {
 		expect(screen.queryByLabelText("chat:stop.title")).toBeNull()
 		fireEvent.click(screen.getByText(`${key}.button`))
 		const responses = vi.mocked(vscode.postMessage).mock.calls.filter(([message]) => message.type === "askResponse")
-		expect(responses).toEqual([[{ type: "askResponse", ...target, askResponse: "yesButtonClicked" }]])
+		expect(responses).toEqual([
+			[{ type: "askResponse", ...target, askResponse: "yesButtonClicked", requestId: expect.any(String) }],
+		])
 		expect(await screen.findByLabelText("chat:stop.title")).toBeEnabled()
 		expect(screen.queryByText(`${key}.button`)).toBeNull()
 	})
@@ -1151,6 +1221,7 @@ describe("ChatView approval button behavior", () => {
 				type: "askResponse",
 				...target,
 				askResponse: "yesButtonClicked",
+				requestId: expect.any(String),
 			})
 		},
 	)

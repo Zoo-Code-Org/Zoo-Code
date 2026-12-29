@@ -757,8 +757,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			ownsDraft = false,
 		) => {
 			const message: WebviewMessage = { type: "askResponse", ...taskTarget, askResponse, ...feedback }
-			if (ownsDraft) postDraft(message)
-			else vscode.postMessage(message)
+			if (ownsDraft) {
+				postDraft(message)
+				return
+			}
+			// A bare decision has no composer payload to own, but it still needs
+			// a disposition so a refused delivery can restore the approval actions.
+			const requestId = crypto.randomUUID()
+			vscode.postMessage({ ...message, requestId })
+			pendingAskId.current = requestId
 		},
 		[taskTarget, postDraft],
 	)
@@ -995,9 +1002,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		if (!requestId) return
 		let apiMessageRoute: WebviewMessage["apiMessageRoute"] = "refuse"
 		if (taskTarget && taskId === currentTaskId && taskInstanceId === currentTaskInstanceId && messages.length) {
-			const lastAsk = messages.findLast((msg) => msg.type === "ask")
-			const protectedCommand = lastAsk?.ask === "command" && lastAsk.isProtected && !lastAsk.isAnswered
-			const route = protectedCommand ? "queue" : getMessageRoute()
+			// Route protected commands through the ordinary feedback path too: an
+			// API message is a decline-with-feedback (messageResponse), never an
+			// approval, so it must mirror the composer instead of being deferred
+			// into a queue that protected asks do not consume.
+			const route = getMessageRoute()
 			if (route !== "newTask") apiMessageRoute = route
 		}
 		vscode.postMessage({ type: "apiMessageRoute", requestId, taskId, taskInstanceId, apiMessageRoute })
