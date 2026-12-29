@@ -172,7 +172,14 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 			this.didSendPartialToolAsk = false
 			if (!answer?.text && !answer?.images?.length) return
 			await task.say("user_feedback", answer.text, answer.images)
-			const content = answer.text ? await task.userInputContent(answer.text, answer.segments) : []
+			// Text that cannot be prepared arrives as it was written, or the failed edit would lose its own result.
+			const asWritten = (error: unknown) => {
+				console.error(error)
+				return [{ type: "text" as const, text: `<user_message>\n${answer.text}\n</user_message>` }]
+			}
+			const content = answer.text
+				? await task.userInputContent(answer.text, answer.segments).catch(asWritten)
+				: []
 			task.userMessageContent.push(...content, ...formatResponse.imageBlocks(answer.images))
 		}
 

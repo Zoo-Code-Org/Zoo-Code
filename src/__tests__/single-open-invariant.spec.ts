@@ -35,13 +35,6 @@ type PrivateClineProviderMethods = {
 
 const privateClineProvider = ClineProvider.prototype as unknown as PrivateClineProviderMethods
 
-const signIn = vi.hoisted(() => ({ signedOut: false }))
-vi.mock("../services/zoo-code-auth", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../services/zoo-code-auth")>()),
-	resolveZooGatewaySessionToken: (profileToken?: string) => (signIn.signedOut ? undefined : profileToken),
-}))
-
-// Mock Task class used by ClineProvider to avoid heavy startup
 vi.mock("../core/task/Task", () => {
 	class TaskStub {
 		public taskId: string
@@ -600,15 +593,18 @@ describe("Single-open-task invariant", () => {
 				assertConfigurationAllowed: vi.fn(),
 				providerSettingsManager: { activateProfile: async () => saved(), listConfig: async () => [saved()] },
 			})
-			await expect(
-				privateClineProvider.createTaskWithHistoryItem.call(
-					provider,
-					{ ...historyItem, apiConfigName: "saved" },
-					{ beforeReplace, onlyProvider: providerIdentifiers.zooGateway },
-				),
-			).rejects.toThrow("can only be resumed in the IDE")
+			const resumed = privateClineProvider.createTaskWithHistoryItem.call(
+				provider,
+				{ ...historyItem, apiConfigName: "saved" },
+				{ beforeReplace, onlyProvider: providerIdentifiers.zooGateway },
+			)
+			const refusal = "can only be resumed in the IDE"
+			if (changedAtOnce) await expect(resumed).rejects.toThrow(refusal)
+			else await resumed
+			// With the open task already closed, the resumed one continues on the profile in use.
+			if (!changedAtOnce) expect(provider.log).toHaveBeenCalledWith(expect.stringContaining(refusal))
 			expect(setProviderSettings).not.toHaveBeenCalled()
-			expect(registry.getAll()).toEqual(changedAtOnce ? [open] : [])
+			expect(registry.getAll()).toEqual(changedAtOnce ? [open] : [await resumed])
 		})
 
 		it.each([
@@ -704,7 +700,7 @@ describe("Single-open-task invariant", () => {
 		})
 
 		it.each(["start", "resume while evicting", "resume while restoring"] as const)(
-			"does not open or run a task when the remote session ends during a %s",
+			"leaves a task open when the remote session ends during a %s, once the open one has closed",
 			async (step) => {
 				const { provider, registry, schedule } = makeProvider()
 				let sessionOn = true
@@ -728,16 +724,38 @@ describe("Single-open-task invariant", () => {
 						if (!sessionOn) throw new Error("session ended")
 					},
 				}
+				const task = await (step === "start"
+					? privateClineProvider.createTask.call(provider, "New", undefined, undefined, options)
+					: privateClineProvider.createTaskWithHistoryItem.call(
+							provider,
+							{ ...historyItem, mode: undefined },
+							options,
+						))
+				expect(sessionOn).toBe(false)
+				expect(registry.getAll()).toEqual([task])
+				expect(schedule).toHaveBeenCalledTimes(1)
+			},
+		)
+
+		it.each(["start", "resume"] as const)(
+			"keeps the open task when the remote session ended before a %s closes it",
+			async (step) => {
+				const { provider, registry, updateGlobalState, schedule } = makeProvider()
+				const open = registry.current
+				const ended = new Error("session ended")
+				const options = {
+					beforeReplace: () => {
+						throw ended
+					},
+				}
 				await expect(
 					step === "start"
 						? privateClineProvider.createTask.call(provider, "New", undefined, undefined, options)
-						: privateClineProvider.createTaskWithHistoryItem.call(
-								provider,
-								{ ...historyItem, mode: undefined },
-								options,
-							),
-				).rejects.toThrow("session ended")
-				expect(registry.getAll()).toEqual([])
+						: privateClineProvider.createTaskWithHistoryItem.call(provider, { ...historyItem }, options),
+				).rejects.toBe(ended)
+				expect(provider.evictCurrentTask).not.toHaveBeenCalled()
+				expect(updateGlobalState).not.toHaveBeenCalled()
+				expect(registry.getAll()).toEqual([open])
 				expect(schedule).not.toHaveBeenCalled()
 			},
 		)
@@ -793,238 +811,6 @@ describe("Single-open-task invariant", () => {
 			).rejects.toBeInstanceOf(TaskSupersededError)
 			expect(registry.getAll()).toEqual([newer])
 			expect(schedule).not.toHaveBeenCalled()
-		})
-
-		it("does not replace the open copy of a task when that is no longer allowed once it is restored", async () => {
-			const { provider, registry, schedule } = makeProvider()
-			const open = registry.current
-			let sessionOn = true
-			vi.mocked(provider.getState).mockImplementationOnce(async () => {
-				sessionOn = false
-				return { apiConfiguration: {}, experiments: {} } as Awaited<ReturnType<ClineProvider["getState"]>>
-			})
-			// Discarding an unused copy would stop the open task's command, which is found by the ID they share.
-			const taskCreationCallback = vi.fn()
-			Object.assign(provider, { taskCreationCallback })
-			await expect(
-				privateClineProvider.createTaskWithHistoryItem.call(
-					provider,
-					{ ...historyItem, id: "open", mode: undefined },
-					{
-						beforeReplace: () => {
-							if (!sessionOn) throw new Error("session ended")
-						},
-					},
-				),
-			).rejects.toThrow("session ended")
-			expect(registry.getAll()).toEqual([open])
-			expect(schedule).not.toHaveBeenCalled()
-			expect(taskCreationCallback).not.toHaveBeenCalled()
-		})
-
-		it.each([
-			{ when: "the session ended", picked: undefined, opened: false, kept: "architect" },
-			{ when: "the user picked another mode", picked: ["debug"], opened: false, kept: "debug" },
-			{
-				when: "the user picked another mode and came back",
-				picked: ["debug", "code"],
-				opened: false,
-				kept: "code",
-			},
-			// The user's new task started in the restored mode, so the IDE stays in it.
-			{ when: "the user opened a task", picked: undefined, opened: true, kept: "code" },
-		])("leaves the IDE in $kept mode when $when during a resume that set its own", async (testCase) => {
-			const { picked, opened, kept } = testCase
-			const { provider, registry } = makeProvider()
-			let mode: unknown = "architect"
-			let sessionOn = true
-			Object.assign(provider, {
-				evictCurrentTask: vi.fn().mockResolvedValue(undefined),
-				contextProxy: { ...provider.contextProxy, getValue: vi.fn(() => mode) },
-				// Keeps the profile out of the mode switches below.
-				context: { workspaceState: { get: () => true } },
-				providerProfileMutationQueue: Promise.resolve(),
-				modeSwitches: 0,
-				emit: vi.fn(),
-				postStateToWebview: vi.fn(),
-				updateGlobalState: vi.fn(async (key: string, value: unknown) => {
-					if (key === "mode") mode = value
-				}),
-			})
-			vi.mocked(provider.getState).mockImplementationOnce(async () => {
-				expect(mode).toBe("code")
-				for (const picks of picked ?? []) await provider.handleModeSwitch(picks, null)
-				if (opened) registry.push({ taskId: "newer", instanceId: "newer-1" } as unknown as Task)
-				else sessionOn = false
-				return { apiConfiguration: {}, experiments: {} } as Awaited<ReturnType<ClineProvider["getState"]>>
-			})
-			await expect(
-				privateClineProvider.createTaskWithHistoryItem.call(
-					provider,
-					{ ...historyItem, apiConfigName: "gone" },
-					{
-						beforeReplace: () => {
-							if (!sessionOn) throw new Error("session ended")
-						},
-					},
-				),
-			).rejects.toThrow(opened ? TaskSupersededError : "session ended")
-			expect(mode).toBe(kept)
-		})
-
-		it.each([
-			{ when: "the session ended", picked: undefined, opened: false, own: "saved", kept: "before" },
-			{ when: "the session ended", picked: undefined, opened: false, own: undefined, kept: "before" },
-			{ when: "the user signed out", signedOut: true, opened: false, own: "saved", kept: "before" },
-			// The task's own profile is used instead of its mode's, so there is only one profile to put back.
-			{
-				when: "the session ended",
-				picked: undefined,
-				opened: false,
-				own: "saved",
-				ofMode: "other",
-				kept: "before",
-			},
-			{ when: "the user picked another profile", picked: "other", opened: false, own: "saved", kept: "other" },
-			{ when: "the user picked another model", model: "newer", opened: false, own: "saved", kept: "saved" },
-			// The user's new task started with the restored profile, so the IDE stays on it.
-			{ when: "the user opened a task", picked: undefined, opened: true, own: "saved", kept: "saved" },
-			{
-				when: "the user opened a task during the undo",
-				opened: false,
-				inUndo: true,
-				own: "saved",
-				kept: "saved",
-			},
-			{ when: "the undo failed", opened: false, undoFails: "disk full", own: "saved", kept: "saved" },
-			{ when: "the undo failed halfway", opened: false, undoFails: "list lost", own: "saved", kept: "saved" },
-			{
-				when: "a slow profile change held up the undo",
-				opened: false,
-				heldUp: true,
-				own: "saved",
-				kept: "before",
-			},
-		])("leaves the IDE on profile $kept when $when during a resume that set its own ($own)", async (testCase) => {
-			const { picked, model, opened, inUndo, undoFails, heldUp, own, ofMode = "saved", kept } = testCase
-			signIn.signedOut = Boolean(testCase.signedOut)
-			if (heldUp) vi.useFakeTimers()
-			let finishSlowChange = () => {}
-			const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
-			const { provider, registry } = makeProvider()
-			const values: Record<string, unknown> = { currentApiConfigName: "before" }
-			const profiles = ["before", "saved", "other"].map((name) => ({
-				id: name,
-				name,
-				apiProvider: providerIdentifiers.zooGateway,
-				zooGatewayModelId: name,
-			}))
-			let sessionOn = true
-			let storedName = "before"
-			// Settings given to an API start are in use without being saved in the profile.
-			const inUse = { apiProvider: providerIdentifiers.zooGateway, zooGatewayModelId: "never saved" }
-			let settings: ProviderSettings = { ...inUse, zooSessionToken: "profile token" }
-			Object.assign(provider, {
-				evictCurrentTask: vi.fn(async () => void registry.remove("open")),
-				postStateToWebview: vi.fn(),
-				providerProfileMutationQueue: Promise.resolve(),
-				localModeConfigIds: new Map([["code", ofMode]]),
-				contextProxy: {
-					getValue: (key: string) => values[key],
-					setValue: async (key: string, value: unknown) => void (values[key] = value),
-					getProviderSettings: () => settings,
-					setProviderSettings: async (value: ProviderSettings) => void (settings = value),
-				},
-				setModeConfig: vi.fn(),
-				providerSettingsManager: {
-					saveConfig: async (name: string) => name,
-					getProfile: async () => profiles[1],
-					listConfig: async () => {
-						if (undoFails === "list lost" && storedName === "before" && !sessionOn)
-							throw new Error(undoFails)
-						return profiles
-					},
-					activateProfile: async ({ name }: { name: string }) => {
-						// Slow like a real store, so an undo that is not waited for would still be running.
-						await new Promise((resolve) => setTimeout(resolve, 5))
-						if (undoFails === "disk full" && name === "before") throw new Error(undoFails)
-						storedName = name
-						if (inUndo && name === "before") registry.push(newer)
-						return profiles.find((profile) => profile.name === name)
-					},
-				},
-			})
-			const state = { apiConfiguration: {}, experiments: {} } as Awaited<ReturnType<ClineProvider["getState"]>>
-			// The first read belongs to the activation, the second comes right before the task is created.
-			vi.mocked(provider.getState)
-				.mockImplementationOnce(async () => state)
-				.mockImplementationOnce(async () => {
-					expect(values.currentApiConfigName).toBe("saved")
-					if (picked) await provider.activateProviderProfile({ name: picked }, { persistModeConfig: false })
-					if (model)
-						await provider.upsertProviderProfile("saved", { ...profiles[1], zooGatewayModelId: model })
-					if (heldUp) {
-						const slowChange = new Promise<void>((resolve) => (finishSlowChange = resolve))
-						void provider["enqueueProviderProfileMutation"](() => slowChange, {
-							runToCompletion: true,
-						}).catch(() => {})
-					}
-					if (opened) registry.push(newer)
-					else sessionOn = false
-					return state
-				})
-			const refusal = expect(
-				privateClineProvider.createTaskWithHistoryItem.call(
-					provider,
-					{ ...historyItem, apiConfigName: own },
-					{
-						beforeReplace: () => {
-							if (!sessionOn) throw new Error("session ended")
-						},
-					},
-				),
-			).rejects.toThrow(opened ? TaskSupersededError : "session ended")
-			if (heldUp) {
-				// Past the time limit, so the refusal is reported while the undo still waits.
-				await vi.advanceTimersByTimeAsync(60_000)
-				await refusal
-				expect(storedName).toBe("saved")
-				finishSlowChange()
-				await vi.advanceTimersByTimeAsync(100)
-				vi.useRealTimers()
-			}
-			await refusal
-			// Not waited for: the caller must not hear of the refusal before everything is put back.
-			expect(values.currentApiConfigName).toBe(kept)
-			expect(storedName).toBe(kept)
-			expect(settings).toMatchObject(kept === "before" ? inUse : { zooGatewayModelId: model ?? kept })
-			// Settings that come back without it would sign out a user whose profile holds the only token.
-			const keepsToken = kept === "before" && !testCase.signedOut
-			expect(settings.zooSessionToken).toBe(keepsToken ? "profile token" : undefined)
-			if (undoFails) expect(provider.log).toHaveBeenCalledWith(expect.stringContaining(undoFails))
-		})
-
-		it("reports a failed profile change only once none of its writes is still running", async () => {
-			const { provider } = makeProvider()
-			const saved = { id: "p", name: "saved", apiProvider: providerIdentifiers.zooGateway }
-			let settingsWritten = false
-			Object.assign(provider, {
-				providerProfileMutationQueue: Promise.resolve(),
-				contextProxy: {
-					getValue: () => "before",
-					setValue: async (key: string) => {
-						if (key === "currentApiConfigName") throw new Error("disk full")
-					},
-					setProviderSettings: async () => {
-						await new Promise((resolve) => setTimeout(resolve, 20))
-						settingsWritten = true
-					},
-				},
-				providerSettingsManager: { activateProfile: async () => saved, listConfig: async () => [saved] },
-			})
-
-			await expect(provider.activateProviderProfile({ name: "saved" })).rejects.toThrow("disk full")
-			expect(settingsWritten).toBe(true)
 		})
 
 		it("keeps the profile in use when the task's own loses its provider before it is loaded", async () => {

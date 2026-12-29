@@ -72,6 +72,36 @@ describe("parseMentions - files outside the workspace", () => {
 		expect(content).not.toContain("outside.txt\n")
 	})
 
+	it("does not follow a linked folder out of the workspace in a remote message", async () => {
+		const elsewhere = path.join(root, "elsewhere")
+		await fs.mkdir(elsewhere)
+		await fs.writeFile(path.join(elsewhere, "secret.txt"), "private text")
+		// A junction, because Windows creates other links only with extra rights.
+		await fs.symlink(elsewhere, path.join(cwd, "linked"), "junction")
+
+		for (const mention of ["@/linked/", "@/linked/secret.txt"]) {
+			const [content] = await contentsOf(mention, true)
+			expect(content).toContain("outside the workspace")
+			expect(content).not.toMatch(/private text|secret\.txt\n/)
+			expect((await contentsOf(mention))[0]).toContain("private text")
+		}
+	})
+
+	it("does not follow a linked file out of the workspace in a remote message", async (context) => {
+		const link = path.join(cwd, "linked.txt")
+		const linked = await fs.symlink(path.join(root, "outside.txt"), link).then(
+			() => true,
+			(error) => error.code !== "EPERM",
+		)
+		// Windows refuses file links without extra rights.
+		if (!linked) return context.skip()
+
+		const [content] = await contentsOf("@/linked.txt", true)
+		expect(content).toContain("outside the workspace")
+		expect(content).not.toContain("private text")
+		expect((await contentsOf("@/linked.txt"))[0]).toContain("private text")
+	})
+
 	it("includes a workspace file in a remote message", async () => {
 		expect((await contentsOf("@/inside.txt", true))[0]).toContain("project text")
 	})

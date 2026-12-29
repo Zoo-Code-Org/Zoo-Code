@@ -7,7 +7,7 @@ import { isBinaryFile } from "isbinaryfile"
 import { mentionRegexGlobal, commandRegexGlobal, unescapeSpaces } from "../../shared/context-mentions"
 
 import { getCommitInfo, getWorkingState } from "../../utils/git"
-import { isPathOutsideWorkspace } from "../../utils/pathUtils"
+import { isRealPathOutsideWorkspace } from "../../utils/pathUtils"
 
 import { openFile } from "../../integrations/misc/open-file"
 import { extractTextFromFileWithMetadata, type ExtractTextResult } from "../../integrations/misc/extract-text"
@@ -186,7 +186,7 @@ export async function parseMentions(
 		if (mention.startsWith("/")) {
 			const mentionPath = mention.slice(1)
 			try {
-				if (workspaceOnly && isPathOutsideWorkspace(path.resolve(cwd, unescapeSpaces(mentionPath))))
+				if (workspaceOnly && (await isRealPathOutsideWorkspace(path.resolve(cwd, unescapeSpaces(mentionPath)))))
 					throw new Error("It is outside the workspace, so reading it needs the user's approval.")
 				const fileResult = await getFileOrFolderContentWithMetadata(
 					mentionPath,

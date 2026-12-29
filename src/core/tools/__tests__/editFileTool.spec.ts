@@ -655,21 +655,27 @@ describe("editFileTool", () => {
 			},
 		)
 
-		it("asks only once when passing on what the user wrote with a failed edit's prompt fails", async () => {
+		it("keeps a failed edit's own result when what the user wrote with its prompt cannot be prepared", async () => {
+			const unprepared = new Error("the mode is not allowed")
+			const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
 			mockTask.userMessageContent = []
-			mockTask.userInputContent = vi.fn().mockRejectedValue(new Error("file is gone"))
+			mockTask.userInputContent = vi.fn().mockRejectedValue(unprepared)
 			await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
 			await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
 			mockTask.ask.mockClear()
-			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "see @/gone.ts" })
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "/deploy now" })
 
-			await executeEditFileTool({ old_string: "NonExistent" })
+			const result = await executeEditFileTool({ old_string: "NonExistent" })
 
 			expect(mockTask.ask).toHaveBeenCalledTimes(1)
-			expect(mockHandleError).toHaveBeenCalledWith(
-				"edit_file",
-				expect.objectContaining({ message: "file is gone" }),
-			)
+			expect(result).toContain("No match found")
+			expect(mockTask.consecutiveMistakeCountForEditFile.get(testFilePath)).toBe(1)
+			expect(mockHandleError).not.toHaveBeenCalled()
+			expect(mockTask.userMessageContent).toEqual([
+				{ type: "text", text: "<user_message>\n/deploy now\n</user_message>" },
+			])
+			expect(consoleError).toHaveBeenCalledWith(unprepared)
+			consoleError.mockRestore()
 		})
 
 		it("still reports an unexpected error when passing on what the user wrote with its prompt fails", async () => {

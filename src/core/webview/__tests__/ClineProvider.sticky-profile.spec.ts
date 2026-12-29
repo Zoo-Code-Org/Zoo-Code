@@ -626,13 +626,13 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			)
 		})
 
-		it("leaves the open copy of a task on its own settings when resuming it is refused", async () => {
+		it("leaves the open copy of a task on its own settings when the user opens another while it is resumed", async () => {
 			const historyItem = { number: 1, ts: 1, task: "Test", tokensIn: 0, tokensOut: 0, totalCost: 0 }
 			const updateApiConfiguration = vi.fn()
 			const setTaskApiConfigName = vi.fn()
 			// Supplies only the members that profile activation touches on the current task.
 			const open = { taskId: "h", updateApiConfiguration, setTaskApiConfigName, emit: vi.fn() } as unknown as Task
-			vi.spyOn(provider, "getCurrentTask").mockReturnValue(open)
+			const newer = { taskId: "newer", updateApiConfiguration, setTaskApiConfigName, emit: vi.fn() }
 			const saved = { id: "saved-id", name: "saved", apiProvider: providerIdentifiers.anthropic }
 			const kept = { id: "kept-id", name: "kept", apiProvider: providerIdentifiers.openrouter }
 			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([saved, kept])
@@ -642,22 +642,18 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			)
 			const profileInUse = () => provider.contextProxy.getValue("currentApiConfigName")
 			await provider.contextProxy.setValue("currentApiConfigName", "kept")
-			const seen: unknown[] = []
+			vi.spyOn(provider, "getCurrentTask").mockImplementation(() =>
+				profileInUse() === "saved" ? (newer as unknown as Task) : open,
+			)
 
 			await expect(
 				provider.createTaskWithHistoryItem(
 					{ ...historyItem, id: "h", apiConfigName: "saved" },
-					{
-						beforeReplace: () => {
-							seen.push(profileInUse())
-							if (profileInUse() === "saved") throw new Error("the session ended")
-						},
-					},
+					{ beforeReplace: () => {} },
 				),
-			).rejects.toThrow("the session ended")
+			).rejects.toThrow("Another task was opened")
 
-			expect(seen).toContain("saved")
-			expect(profileInUse()).toBe("kept")
+			expect(profileInUse()).toBe("saved")
 			expect(updateApiConfiguration).not.toHaveBeenCalled()
 			expect(setTaskApiConfigName).not.toHaveBeenCalled()
 		})
