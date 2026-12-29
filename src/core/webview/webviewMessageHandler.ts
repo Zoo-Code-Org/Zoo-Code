@@ -123,6 +123,7 @@ import { GetModelsOptions } from "../../shared/api"
 import { generateSystemPrompt } from "./generateSystemPrompt"
 import { resolveDefaultSaveUri, saveLastExportPath } from "../../utils/export"
 import { getCommand } from "../../utils/commands"
+import { TaskSupersededError } from "../../utils/errors"
 import { normalizeLMStudioBaseUrl } from "../../api/providers/utils/lmstudio"
 import { getLMStudioModels, getLMStudioModelAliases } from "../../api/providers/fetchers/lmstudio"
 
@@ -257,6 +258,7 @@ export const webviewMessageHandler = async (
 	/**
 	 * Resolves image file mentions in incoming messages.
 	 * Matches read_file behavior: respects size limits and model capabilities.
+	 * The message belongs to the task that was open. `task` is undefined if another one opened during the image scan.
 	 */
 	const resolveIncomingImages = async (payload: { text?: string; images?: string[]; segments: MentionSegment[] }) => {
 		const text = payload.text ?? ""
@@ -272,7 +274,6 @@ export const webviewMessageHandler = async (
 			maxImageFileSize: state.maxImageFileSize,
 			maxTotalImageSize: state.maxTotalImageSize,
 		})
-		// The user wrote this to the task that was open. Another one can have opened during the image scan.
 		const openTask = provider.getCurrentTask()
 		return { text, images: resolved.images, task: openTask?.taskId === currentTask?.taskId ? openTask : undefined }
 	}
@@ -2236,6 +2237,7 @@ export const webviewMessageHandler = async (
 						return
 					}
 
+					if (provider.getCurrentTask()?.taskId !== taskBeforeCancel?.taskId) throw new TaskSupersededError()
 					await provider.getCurrentTask()?.checkpointRestore(result.data)
 				} catch (error) {
 					console.error("[checkpointRestore] checkpointRestore failed:", error)

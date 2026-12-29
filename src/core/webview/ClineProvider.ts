@@ -2116,7 +2116,8 @@ export class ClineProvider
 	) {
 		// `keepProfile` is read once: a lock lifted during the switch must not activate a profile that was never checked.
 		// A guarded switch comes from outside. The mode becomes part of the path of its rules, so it must exist. Its
-		// profile is checked only if it has a provider, because one without a provider is never activated.
+		// profile is checked only if it has a provider, because one without a provider is never activated. The guard
+		// accepts the open task by its ID, because it can have been restored as a new instance since.
 		return this.enqueueProviderProfileMutation(async (signal) => {
 			let keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 			let assertAllowed: ((profile?: ProviderSettings) => void) | undefined
@@ -2135,7 +2136,6 @@ export class ClineProvider
 				if (signal.aborted) return
 				guard.beforeApply()
 			}
-			// The guard accepts the open task by its ID, and the task can have been restored as a new instance since.
 			const task = guard ? this.getCurrentTask() : targetTask
 			const openTaskId = guard?.expectedCurrentTaskId
 			return this.handleModeSwitchUnlocked(newMode, task, keepProfile, signal, openTaskId, assertAllowed)

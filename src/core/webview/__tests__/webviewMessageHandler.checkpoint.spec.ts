@@ -340,6 +340,22 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 		)
 	})
 
+	it("checkpointRestore leaves a task alone that the user opened while the old one was being stopped", async () => {
+		const opened = { ...fixture.taskDouble, taskId: "opened-by-user", checkpointRestore: vi.fn() }
+		fixture.providerDouble.cancelTask.mockImplementationOnce(async () => {
+			fixture.providerDouble.getCurrentTask.mockReturnValue(opened as unknown as Task)
+		})
+		await webviewMessageHandler(fixture.provider, {
+			type: "checkpointRestore",
+			payload: { ts: 4, commitHash: LATEST_CHECKPOINT, mode: "restore" },
+		})
+		expect(opened.checkpointRestore).not.toHaveBeenCalled()
+		expect(fixture.taskDouble.checkpointRestore).not.toHaveBeenCalled()
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+			"common:errors.checkpoint_restore_failed: Another task was opened",
+		)
+	})
+
 	describe("completion checkpoint actions", () => {
 		it("diffs the checkpoint created after the latest prompt", async () => {
 			await webviewMessageHandler(fixture.provider, { type: "completionCheckpointDiff" })

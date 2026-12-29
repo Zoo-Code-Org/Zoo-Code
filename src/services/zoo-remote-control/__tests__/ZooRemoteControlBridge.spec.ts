@@ -514,6 +514,52 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it.each([
+		{ first: "cancel_task", next: { type: "start_task", payload: { text: "new work" } } },
+		{ first: "cancel_task", next: { type: "resume_task", taskId: "task-1" } },
+		{ first: "resume_task", next: { type: "cancel_task", taskId: "task-1" } },
+	])(
+		"applies $next.type sent right after $first, which reopens the task as a new instance",
+		async ({ first, next }) => {
+			useLiveTask()
+			const done: string[] = []
+			api.cancelCurrentTask.mockImplementation(async (beforeStop: () => void) => {
+				beforeStop()
+				done.push("cancel_task")
+				useLiveTask()
+			})
+			api.resumeTask.mockImplementation(async (_taskId: string, options: { beforeReplace: () => void }) => {
+				options.beforeReplace()
+				done.push("resume_task")
+				useLiveTask()
+			})
+			provider.createTask.mockImplementation(async (...args: unknown[]) => {
+				;(args[3] as { beforeReplace: () => void }).beforeReplace()
+				done.push("start_task")
+				return { taskId: "task-9" }
+			})
+			client.getCommands.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: {
+					commands: [
+						{ commandId: "first", type: first, taskId: "task-1" },
+						{ commandId: "next", ...next },
+					],
+				},
+			})
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(3_000)
+
+			expect(done).toEqual([first, next.type])
+			expect(client.ackCommand.mock.calls).toEqual([
+				[{ commandId: "first", status: "acked" }],
+				[{ commandId: "next", status: "acked" }],
+			])
+			bridge.dispose()
+		},
+	)
+
 	it("resets the chat before a task started from the dashboard runs, so its first question keeps its buttons", async () => {
 		useLiveTask()
 		const order: string[] = []
