@@ -1,3 +1,4 @@
+import { emptyPerformance } from "./performance.ts"
 import { CODING_FIXTURE_BUNDLES } from "./coding-fixtures.ts"
 import assert from "node:assert/strict"
 import fs from "node:fs/promises"
@@ -264,6 +265,15 @@ describe("side result validation", () => {
 				...overrides,
 			}),
 		)
+
+	it("validates optional performance metrics without rejecting historical rows", () => {
+		const file = validatedFile("baseline", "a".repeat(40))
+		assert.doesNotThrow(() => validateSideResultFile(file, "baseline", "a".repeat(40)))
+		file.runs[0].metrics.performance = emptyPerformance()
+		assert.doesNotThrow(() => validateSideResultFile(file, "baseline", "a".repeat(40)))
+		file.runs[0].metrics.performance.taskMs = { available: true, value: -1 }
+		assert.throws(() => validateSideResultFile(file, "baseline", "a".repeat(40)))
+	})
 
 	it("accepts a result that records exactly the expected side and commit", () => {
 		const validated = validateSideResultFile(validatedFile("baseline", "a".repeat(40)), "baseline", "a".repeat(40))

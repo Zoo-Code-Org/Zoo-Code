@@ -1,0 +1,73 @@
+name: Performance replay evaluations
+
+on:
+    workflow_dispatch:
+        inputs:
+            baseline:
+                description: Approved full baseline commit SHA
+                required: true
+                type: string
+            candidate:
+                description: Approved full candidate commit SHA
+                required: true
+                type: string
+
+permissions:
+    contents: read
+
+concurrency:
+    group: performance-replay
+    cancel-in-progress: false
+
+jobs:
+    replay:
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 120
+        env:
+            TRUST_FILE: scripts/agent-evals/performance-approved-commits.json
+            PERF_BASE_REF: ${{ inputs.baseline }}
+            PERF_CANDIDATE_REF: ${{ inputs.candidate }}
+        steps:
+            - name: Set runner paths
+              run: echo "HEAP_BENCHMARK_DIR=$RUNNER_TEMP/performance-replay" >> "$GITHUB_ENV"
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: ./.github/actions/setup-node-pnpm
+              with:
+                  install-args: "--frozen-lockfile"
+            - name: Validate approved inputs
+              run: |
+                  node --import tsx --input-type=module -e '
+                    import { loadTrustPolicy, assertCommitsApproved } from "./scripts/agent-evals/coding-trust.ts";
+                    const commits = [process.env.PERF_BASE_REF, process.env.PERF_CANDIDATE_REF];
+                    if (commits.some((sha) => !/^[0-9a-f]{40}$/.test(sha ?? ""))) throw new Error("Use full commit SHAs");
+                    assertCommitsApproved(await loadTrustPolicy(process.env.TRUST_FILE), commits);
+                  '
+            - name: Install display dependencies
+              run: sudo apt-get update && sudo apt-get install -y xvfb libasound2t64
+            - name: Build trusted measurement harness
+              run: |
+                  pnpm --filter @roo-code/types build
+                  node scripts/build-eval-json.mjs
+                  pnpm --dir apps/vscode-e2e exec tsc -p tsconfig.json
+            - name: Prepare complete revision builds
+              run: pnpm performance-evals:prepare
+            - name: Run alternating comparisons
+              run: HEAP_REPEATS=5 xvfb-run -a pnpm performance-evals:run
+            - name: Summarize complete generation
+              run: |
+                  pnpm performance-evals:summarize
+                  cat "$HEAP_BENCHMARK_DIR/performance-summary.md" >> "$GITHUB_STEP_SUMMARY"
+            - name: Retain measurement evidence
+              if: ${{ !cancelled() }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: performance-replay-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: |
+                      ${{ runner.temp }}/performance-replay/builds.json
+                      ${{ runner.temp }}/performance-replay/performance-*
+                  if-no-files-found: warn
+                  retention-days: 90

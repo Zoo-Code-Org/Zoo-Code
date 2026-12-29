@@ -1,3 +1,4 @@
+import type { InputAccounting } from "@roo-code/types"
 export type ApiStream = AsyncGenerator<ApiStreamChunk>
 
 export type ApiStreamChunk =
@@ -56,6 +57,8 @@ export interface ApiStreamThinkingCompleteChunk {
 }
 
 export interface ApiStreamUsageChunk {
+	/** Reported input counts and their provider semantics. Missing stays unavailable. */
+	inputAccounting?: InputAccounting
 	type: "usage"
 	inputTokens: number
 	outputTokens: number

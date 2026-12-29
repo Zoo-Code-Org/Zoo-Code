@@ -42,6 +42,7 @@ export enum RooCodeEventName {
 	// Task Analytics
 	TaskTokenUsageUpdated = "taskTokenUsageUpdated",
 	TaskToolFailed = "taskToolFailed",
+	TaskCondensationStarted = "taskCondensationStarted",
 
 	// Configuration Changes
 	ModeChanged = "modeChanged",
@@ -157,6 +158,7 @@ export const rooCodeEventsSchema = z.object({
 	[RooCodeEventName.TaskUserMessage]: z.tuple([z.string()]),
 	[RooCodeEventName.QueuedMessagesUpdated]: z.tuple([z.string(), z.array(queuedMessageSchema)]),
 
+	[RooCodeEventName.TaskCondensationStarted]: z.tuple([z.string(), z.string(), z.enum(["manual", "automatic"])]),
 	[RooCodeEventName.TaskToolFailed]: z.tuple([z.string(), toolNamesSchema, z.string()]),
 	[RooCodeEventName.TaskTokenUsageUpdated]: z.tuple([z.string(), tokenUsageSchema, toolUsageSchema]),
 
@@ -295,6 +297,10 @@ export const taskEventSchema = z.discriminatedUnion("eventName", [
 	}),
 
 	// Task Analytics
+	z.object({
+		eventName: z.literal(RooCodeEventName.TaskCondensationStarted),
+		payload: rooCodeEventsSchema.shape[RooCodeEventName.TaskCondensationStarted],
+	}),
 	z.object({
 		eventName: z.literal(RooCodeEventName.TaskToolFailed),
 		payload: rooCodeEventsSchema.shape[RooCodeEventName.TaskToolFailed],

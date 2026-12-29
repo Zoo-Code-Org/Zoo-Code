@@ -382,6 +382,16 @@ describe("OpenAiHandler with usage tracking fix", () => {
 					outputTokens: 5,
 					cacheWriteTokens: 7,
 					cacheReadTokens: expected,
+					inputAccounting:
+						reported === 0 || expected !== undefined
+							? {
+									version: 1,
+									semantics: "unknown",
+									input: 100,
+									reads: expected ?? 0,
+									writes: 7,
+								}
+							: undefined,
 				},
 			])
 		})

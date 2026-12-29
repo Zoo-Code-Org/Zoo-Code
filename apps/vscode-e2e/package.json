@@ -18,8 +18,9 @@
 		"visual:build": "pnpm themes:build",
 		"test:visual:electron": "pnpm visual:build && playwright test -c playwright-electron.config.ts",
 		"clean": "rimraf out .turbo",
-		"heap:build": "pnpm -w bundle && tsc -p tsconfig.json && node out/heap/prepare.js",
+		"heap:build": "pnpm -w bundle && node ../../scripts/build-eval-json.mjs && tsc -p tsconfig.json && node out/heap/prepare.js",
 		"test:heap": "playwright test -c playwright-heap.config.ts",
+		"test:performance": "ZOO_PERFORMANCE_REPLAY=1 playwright test -c playwright-performance.config.ts",
 		"heap:summarize": "node out/heap/summarize.js"
 	},
 	"devDependencies": {

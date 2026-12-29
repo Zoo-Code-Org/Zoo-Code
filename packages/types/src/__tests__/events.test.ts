@@ -1,5 +1,6 @@
 import {
 	RooCodeEventName,
+	rooCodeEventsSchema,
 	TASK_START_FAILURE_ERROR_CODE,
 	TASK_START_FAILURE_ERROR_MESSAGE,
 	TASK_START_STAGES,
@@ -230,5 +231,30 @@ describe("taskEventSchema TaskStartResponse", () => {
 			],
 		})
 		expect(result.success).toBe(false)
+	})
+})
+
+describe("TaskCondensationStarted", () => {
+	it.each(["manual", "automatic"] as const)("accepts %s through both schemas", (trigger) => {
+		const payload = ["task", "attempt", trigger]
+		expect(rooCodeEventsSchema.shape[RooCodeEventName.TaskCondensationStarted].parse(payload)).toEqual(payload)
+		const event = { eventName: RooCodeEventName.TaskCondensationStarted, payload }
+		expect(taskEventSchema.parse(event)).toEqual(event)
+	})
+	it.each([
+		[],
+		["task"],
+		["task", "attempt"],
+		[0, "attempt", "manual"],
+		["task", 0, "manual"],
+		["task", "attempt", 0],
+		["task", "attempt", "unknown"],
+	])("rejects malformed payload %j", (...payload) => {
+		expect(rooCodeEventsSchema.shape[RooCodeEventName.TaskCondensationStarted].safeParse(payload).success).toBe(
+			false,
+		)
+		expect(
+			taskEventSchema.safeParse({ eventName: RooCodeEventName.TaskCondensationStarted, payload }).success,
+		).toBe(false)
 	})
 })

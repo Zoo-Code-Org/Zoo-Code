@@ -202,6 +202,34 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		}
 	}
 
+	private emitCondensationStarted(taskId: string, attemptId: string, trigger: "manual" | "automatic"): void {
+		const eventName = RooCodeEventName.TaskCondensationStarted
+		const reportFailure = () => {
+			try {
+				this.log("Condensation observer failed")
+			} catch {
+				/* Observers must stay advisory even after output disposal. */
+			}
+		}
+		try {
+			this.ipc?.broadcast({
+				type: IpcMessageType.TaskEvent,
+				origin: IpcOrigin.Server,
+				data: { eventName, payload: [taskId, attemptId, trigger] },
+			})
+		} catch {
+			reportFailure()
+		}
+		for (const listener of this.rawListeners(eventName)) {
+			try {
+				const result: unknown = listener.call(this, taskId, attemptId, trigger)
+				void Promise.resolve(result).catch(reportFailure)
+			} catch {
+				reportFailure()
+			}
+		}
+	}
+
 	public override emit<K extends keyof RooCodeEvents>(
 		eventName: K,
 		...args: K extends keyof RooCodeEvents ? RooCodeEvents[K] : never
@@ -572,6 +600,10 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			})
 
 			// Task Analytics
+
+			task.on(RooCodeEventName.TaskCondensationStarted, (taskId, attemptId, trigger) => {
+				this.emitCondensationStarted(taskId, attemptId, trigger)
+			})
 
 			task.on(RooCodeEventName.TaskToolFailed, (taskId, tool, error) => {
 				this.emit(RooCodeEventName.TaskToolFailed, taskId, tool, error)

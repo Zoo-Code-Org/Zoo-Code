@@ -1,5 +1,7 @@
 # Agent evals fixture substrate
 
+See [Performance evaluations](./PERFORMANCE.md) for task metrics, host and webview replay, and comparison commands.
+
 This directory holds the reusable, trusted fixture execution substrate. One
 controller runs a registered fixture inside one isolated VS Code extension
 host and writes a versioned, metadata-only structured trace. It carries no

@@ -93,6 +93,21 @@ describe("AnthropicHandler", () => {
 		clearAllMocks()
 	})
 
+	it("preserves exclusive input counters in the streamed usage snapshot", async () => {
+		const chunks = await collectStream(handler.createMessage("system", [{ role: "user", content: "hello" }]))
+		expect(
+			chunks.find(
+				(chunk): chunk is ApiStreamUsageChunk => chunk.type === "usage" && chunk.inputAccounting !== undefined,
+			)?.inputAccounting,
+		).toEqual({
+			version: 1,
+			semantics: "exclusive",
+			input: 100,
+			reads: 10,
+			writes: 20,
+		})
+	})
+
 	describe("constructor", () => {
 		it("should initialize with provided options", () => {
 			expect(handler).toBeInstanceOf(AnthropicHandler)

@@ -130,6 +130,53 @@ describe("coding run orchestration", () => {
 		return dir
 	}
 
+	it("prepares host telemetry through the capture wrapper before task dispatch", async () => {
+		const { runtime } = syntheticRuntime({ finalFiles: [], complete: false })
+		const order: string[] = []
+		let release!: () => void
+		let entered!: () => void
+		const preparing = new Promise<void>((resolve) => {
+			entered = resolve
+		})
+		const pending = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		runtime.prepareHostPerformance = async function () {
+			assert.equal(this, runtime)
+			order.push("prepare")
+			entered()
+			await pending
+		}
+		const connect = runtime.connect.bind(runtime)
+		runtime.connect = () => {
+			const client = connect()
+			return {
+				...client,
+				sendCommand(command) {
+					if (command.commandName === TaskCommandName.StartNewTask) order.push("dispatch")
+					client.sendCommand(command)
+				},
+			}
+		}
+		const running = runCodingFixtureOnce({
+			fixtureName: "clamp-range",
+			repIndex: 0,
+			credential: "mock",
+			runtime,
+			gradingRuntime: createLocalSubprocessGradingRuntime(),
+			scratchDir: await scratch(),
+		})
+		await preparing
+		try {
+			await new Promise((resolve) => setImmediate(resolve))
+			assert.deepEqual(order, ["prepare"])
+		} finally {
+			release()
+		}
+		await running
+		assert.deepEqual(order, ["prepare", "dispatch"])
+	})
+
 	it("grades a completed correct run as correct", async () => {
 		const bundle = codingBundle("clamp-range")
 		const { runtime, traces } = syntheticRuntime({
@@ -149,6 +196,7 @@ describe("coding run orchestration", () => {
 		})
 		assert.equal(record.outcome.outcome, "correct")
 		assert.equal(record.executionCode, "COMPLETED")
+		assert.equal(record.metrics.performance?.phases.gradingMs.available, true)
 		assert.equal(record.grading?.kind, "passed")
 		assert.equal(record.graderImageDigest, "sha256:run-image")
 		assert.equal(record.metrics.outcome.outcome, "correct")
@@ -187,6 +235,7 @@ describe("coding run orchestration", () => {
 		})
 		assert.equal(record.outcome.outcome, "timed-out")
 		assert.equal(record.grading, undefined)
+		assert.equal(record.metrics.performance?.phases.gradingMs.available, false)
 		assert.equal(record.executionCode, "TASK_RUN_TIMEOUT")
 	})
 
@@ -245,6 +294,7 @@ describe("coding run orchestration", () => {
 		assert.equal(record.outcome.outcome, "infrastructure-failure")
 		assert.equal(record.outcome.reason, "finalWorkspaceUnavailable")
 		assert.equal(record.grading, undefined)
+		assert.equal(record.metrics.performance?.phases.gradingMs.available, false)
 	})
 
 	it("never rereads the workspace once a snapshot is captured", async () => {
@@ -317,6 +367,7 @@ describe("coding run orchestration", () => {
 			assert.equal(record.outcome.outcome, "infrastructure-failure")
 			assert.equal(record.outcome.reason, "finalWorkspaceTruncated")
 			assert.equal(record.grading, undefined)
+			assert.equal(record.metrics.performance?.phases.gradingMs.available, false)
 			assert.equal(record.finalWorkspaceTruncated, true)
 		},
 	)
@@ -360,6 +411,7 @@ describe("coding run orchestration", () => {
 		assert.equal(record.executionCode, "TASK_RUN_TIMEOUT")
 		assert.equal(record.outcome.outcome, "timed-out")
 		assert.equal(record.grading, undefined)
+		assert.equal(record.metrics.performance?.phases.gradingMs.available, false)
 		assert.equal(record.trace?.execution.stopReason, "runTimeout")
 		assert.equal(record.trace?.execution.completionMessageSeen, false)
 	})
@@ -397,4 +449,13 @@ it("passes frozen fixture tests to the grading runtime after deletion", async ()
 	} finally {
 		await fs.rm(scratch, { recursive: true, force: true })
 	}
+})
+
+it("keeps every launcher capability available through the capture adapter", async () => {
+	const { createHostRuntime } = await import("./launcher.ts")
+	const inner = createHostRuntime({ root: path.resolve("."), artifactsDir: os.tmpdir() })
+	const outer = withWorkspaceCapture(inner).runtime
+	for (const key of Object.keys(inner) as (keyof AgentRuntime)[])
+		if (typeof inner[key] === "function")
+			assert.equal(typeof outer[key], "function", `lost runtime capability: ${key}`)
 })

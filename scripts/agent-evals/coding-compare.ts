@@ -1,3 +1,4 @@
+import { performanceMetricsSchema } from "./performance.ts"
 import { createHash } from "node:crypto"
 import { execFile, spawn } from "node:child_process"
 import fs from "node:fs/promises"
@@ -544,6 +545,7 @@ export function validateSideResultFile(
 			throw new Error("side result run and metrics keys differ")
 		}
 		assertReportMetrics(metrics)
+		if (metrics.performance !== undefined) performanceMetricsSchema.parse(metrics.performance)
 		// EvalComparisonInputs.OutcomesAgree: summary and comparison share this rule.
 		if (!isObject(run.outcome) || run.outcome["outcome"] !== metrics.outcome.outcome) {
 			throw new Error("side result run and metric outcomes differ")

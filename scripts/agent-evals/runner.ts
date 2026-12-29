@@ -1,3 +1,5 @@
+import { HostPerformanceWriteError } from "./performance-handoff.ts"
+import { hostPerformanceSchema } from "./performance.ts"
 import { randomUUID } from "node:crypto"
 import { RooCodeEventName, TaskCommandName, taskEventSchema, type TaskCommand, type TaskEvent } from "@roo-code/types"
 import { configurationMatchesToolPolicy, type AgentFixtureWorkspaceFile } from "./contract.ts"
@@ -43,11 +45,14 @@ export interface FinalWorkspaceSnapshot {
 }
 
 export interface AgentRuntime {
+	prepareHostPerformance?(): Promise<void>
+	readHostPerformance?(): Promise<unknown>
 	launch(workspaceFiles: readonly AgentFixtureWorkspaceFile[]): Promise<AgentHost>
 	connect(): AgentClient
 	cleanup(): Promise<void>
 	writeArtifact(fileName: string, value: unknown): Promise<void>
 	onInterrupt(listener: () => void): () => void
+	monotonicNow?(): number
 	now(): number
 	pause(ms: number): Promise<void>
 	readIdentity?(): Promise<TraceRunIdentity>
@@ -126,6 +131,7 @@ const traceSettings = (fixtureProjection: Record<string, unknown>, credential: s
 export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOptions): Promise<AgentRunResult> {
 	const fixture = getFixture(options.fixtureName)
 	const started = runtime.now()
+	const executionNow = runtime.monotonicNow?.bind(runtime) ?? runtime.now.bind(runtime)
 	let code: AgentExecutionCode = "SETUP_FAILED"
 	let stopReason: AgentStopReason = "setupError"
 	let activated = false
@@ -137,6 +143,8 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 	// Set when the session dies inside the post-completion usage drain.
 	let lostDuringDrain = false
 	let acceptedTaskId: string | undefined
+	let taskSentAt: number | undefined
+	let terminalAt: number | undefined
 	let completedSeen = false
 	// True once the final completion_result say message for the accepted task
 	// arrived. This is model output, not the accepted-completion event. It
@@ -148,6 +156,8 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 	let host: AgentHost | undefined
 	let client: AgentClient | undefined
 	let waiter: TaskStartWaiter | undefined
+	let hostPerformanceWriteFailed = false
+	let hostPerformance: unknown
 	let teardown: AgentTeardown = {
 		status: "ok",
 		hostExited: true,
@@ -197,8 +207,14 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 			return
 		}
 		accountant.observe(event)
-		if (isFinalCompletionMessage(event)) completionMessageSeen = true
-		if (event.eventName === RooCodeEventName.TaskCompleted) completedSeen = true
+		if (isFinalCompletionMessage(event)) {
+			completionMessageSeen = true
+			terminalAt ??= executionNow()
+		}
+		if (event.eventName === RooCodeEventName.TaskCompleted) {
+			completedSeen = true
+			terminalAt ??= executionNow()
+		}
 		options.observers?.onAcceptedEvent?.(event, acceptedTaskId)
 	}
 
@@ -274,12 +290,19 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 					code = "ACTIVATION_FAILED"
 					stopReason = "activationFailed"
 				} else {
+					try {
+						await runtime.prepareHostPerformance?.()
+					} catch {
+						/* Optional telemetry cannot reject activation. */
+					}
 					if (sessionLost) throw new Error("startup interrupted")
 					const requestId = randomUUID()
 					waiter = createTaskStartWaiter({ requestId, timeoutMs: fixture.limits.taskStartTimeoutMs })
 					// A synchronous send failure must not leave a rejected timer promise.
 					void waiter.result.catch(() => {})
 					const sentAt = runtime.now()
+					taskSentAt = executionNow()
+					timings.setupMs = sentAt - started
 					client.sendCommand({
 						commandName: TaskCommandName.StartNewTask,
 						data: {
@@ -307,6 +330,10 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 						runSessionLost = sessionLost
 						timings.taskRunMs = runtime.now() - runStart
 						const stopped = !runSessionLost && !completedSeen && options.observers?.shouldStop?.() === true
+						const endedAt = executionNow()
+						timings.taskExecutionMs =
+							(completedSeen || (stopped && completionMessageSeen) ? (terminalAt ?? endedAt) : endedAt) -
+							taskSentAt
 						// The model's final completion message already produced
 						// reportable usage, so a stop issued after it gets the
 						// same bounded drain a confirmed completion gets. A
@@ -355,6 +382,19 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 		// completion message, while a live host can still show it.
 		if (completionMessageSeen && options.holdBeforeTeardownMs && host && !host.exited)
 			await runtime.pause(options.holdBeforeTeardownMs)
+		if (
+			taskSentAt !== undefined &&
+			accepted &&
+			(code === "COMPLETED" || stopReason === "adapterStopAfterCompletionMessage")
+		) {
+			try {
+				const parsed = hostPerformanceSchema.safeParse(await runtime.readHostPerformance?.())
+				if (parsed.success && parsed.data.taskId === acceptedTaskId) hostPerformance = parsed.data
+			} catch (error) {
+				hostPerformanceWriteFailed = error instanceof HostPerformanceWriteError
+				/* Missing collector stays unavailable. */
+			}
+		}
 		const teardownStart = runtime.now()
 		const attempt = async (step: string, operation: () => unknown) => {
 			try {
@@ -410,6 +450,7 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 		foreignTaskEvents: flow.foreignTaskEvents,
 	})
 	const trace: AgentTrace = {
+		hostPerformance,
 		traceSchemaVersion: TRACE_SCHEMA_VERSION,
 		kind: TRACE_KIND,
 		run: {
@@ -433,7 +474,7 @@ export async function runAgentFixture(runtime: AgentRuntime, options: AgentRunOp
 		eventFlow: flow,
 		accounting,
 		teardown,
-		notes: TRACE_NOTES,
+		notes: hostPerformanceWriteFailed ? [...TRACE_NOTES, "hostPerformanceWriteFailed"] : TRACE_NOTES,
 	}
 	await runtime.writeArtifact("trace.json", trace)
 	return {

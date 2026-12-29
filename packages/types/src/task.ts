@@ -159,6 +159,7 @@ export type TaskEvents = {
 	[RooCodeEventName.QueuedMessagesUpdated]: [taskId: string, messages: QueuedMessage[]]
 
 	// Task Analytics
+	[RooCodeEventName.TaskCondensationStarted]: [taskId: string, attemptId: string, trigger: "manual" | "automatic"]
 	[RooCodeEventName.TaskToolFailed]: [taskId: string, tool: ToolName, error: string]
 	[RooCodeEventName.TaskTokenUsageUpdated]: [taskId: string, tokenUsage: TokenUsage, toolUsage: ToolUsage]
 }

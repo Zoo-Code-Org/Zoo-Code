@@ -225,3 +225,65 @@ describe("trace helpers", () => {
 		assert.equal(parseTaskEvent({ eventName: "bogus" }), undefined)
 	})
 })
+
+describe("performance event observations", () => {
+	it("deduplicates condensation outcomes and preserves typed provider accounting", () => {
+		const accountant = fresh()
+		const inputAccounting = { version: 1, semantics: "exclusive", input: 30, reads: 60, writes: 10 }
+		accountant.observe(message(1, JSON.stringify({ inputAccounting, tokensIn: 100, tokensOut: 1 })))
+		for (const say of ["condense_context", "condense_context_error"] as const) {
+			for (const action of ["created", "updated"] as const) {
+				accountant.observe({
+					eventName: RooCodeEventName.Message,
+					payload: [
+						{
+							taskId: "root",
+							action,
+							message: { ts: say === "condense_context" ? 2 : 3, type: "say", say, partial: false },
+						},
+					],
+				})
+			}
+		}
+		const result = accountant.snapshot({
+			accepted: true,
+			sessionLost: false,
+			bufferOverflow: false,
+			malformedEvents: 0,
+			foreignTaskEvents: 0,
+		})
+		assert.deepEqual(result.condensationOutcomes, {
+			succeeded: 1,
+			failed: 1,
+			attempts: undefined,
+			manual: undefined,
+			automatic: undefined,
+		})
+		assert.deepEqual(result.requests[0]!.inputAccounting, inputAccounting)
+	})
+})
+
+it("UniqueAttempts: replays condensation starts without duplicate attempts", () => {
+	for (const ids of [["a"], ["a", "a"], ["a", "b", "a"]]) {
+		const accountant = fresh()
+		for (const id of ids)
+			accountant.observe({
+				eventName: RooCodeEventName.TaskCondensationStarted,
+				payload: ["root", id, id === "a" ? "manual" : "automatic"],
+			})
+		const counts = accountant.snapshot({
+			accepted: true,
+			sessionLost: false,
+			bufferOverflow: false,
+			malformedEvents: 0,
+			foreignTaskEvents: 0,
+		}).condensationOutcomes
+		assert.deepEqual(counts, {
+			succeeded: 0,
+			failed: 0,
+			attempts: new Set(ids).size,
+			manual: 1,
+			automatic: ids.includes("b") ? 1 : 0,
+		})
+	}
+})

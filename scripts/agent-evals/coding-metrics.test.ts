@@ -369,3 +369,98 @@ describe("cost per successful task", () => {
 		assert.equal(result.excludedRuns, 1)
 	})
 })
+
+it("reports condensation starts and outcomes, phase timing, and host measurement availability", () => {
+	const host = {
+		version: 1 as const,
+		taskId: "root",
+		scope: "extension-host-process" as const,
+		pid: 42,
+		sampleIntervalMs: 50,
+		samples: 2,
+		cpuUserMs: 3,
+		cpuSystemMs: 2,
+		peakRssBytes: 1000,
+		durationMs: 100,
+		terminal: "taskCompleted" as const,
+	}
+	for (const complete of [true, false])
+		for (const validHost of [true, false])
+			for (const gradingDurationMs of [undefined, 7]) {
+				const metrics = buildRunMetrics({
+					fixtureName: "test",
+					repIndex: 0,
+					outcome: correctOutcome,
+					modelIdentifier: { available: false, reason: "test" },
+					gradingDurationMs,
+					trace: trace({
+						hostPerformance: validHost ? host : { ...host, cpuUserMs: -1 },
+						accounting: accounting({
+							completeness: { status: complete ? "complete" : "partial", reasons: [] },
+							condensationOutcomes: { attempts: 3, manual: 1, automatic: 2, succeeded: 1, failed: 1 },
+						}),
+					}),
+				})
+				assert.deepEqual(
+					metrics.performance?.hostCpuMs,
+					validHost
+						? { available: true, value: 5 }
+						: { available: false, reason: "hostCollectorNotReported" },
+				)
+				assert.deepEqual(
+					metrics.performance?.condensationManual,
+					complete
+						? { available: true, value: 1 }
+						: { available: false, reason: "condensationStartNotReported" },
+				)
+				assert.deepEqual(
+					metrics.performance?.condensationAutomatic,
+					complete
+						? { available: true, value: 2 }
+						: { available: false, reason: "condensationStartNotReported" },
+				)
+				assert.equal(metrics.performance?.phases.gradingMs.available, gradingDurationMs !== undefined)
+				assert.deepEqual(metrics.performance?.logicalRequests, {
+					available: false,
+					reason: complete ? "condensationRequestsNotInstrumented" : "incompleteEventAccounting",
+				})
+				assert.deepEqual(
+					metrics.performance?.condensationAttempts,
+					complete
+						? { available: true, value: 3 }
+						: { available: false, reason: "condensationStartNotReported" },
+				)
+				assert.deepEqual(
+					metrics.performance?.condensations,
+					complete
+						? { available: true, value: 1 }
+						: { available: false, reason: "condensationEventsNotReported" },
+				)
+			}
+})
+
+it("preserves zero and missing start attribution", () => {
+	for (const counts of [
+		{ manual: 1, automatic: 0 },
+		{ manual: 0, automatic: 1 },
+		{ manual: undefined, automatic: undefined },
+	]) {
+		const metrics = buildRunMetrics({
+			fixtureName: "test",
+			repIndex: 0,
+			outcome: correctOutcome,
+			modelIdentifier: { available: false, reason: "test" },
+			trace: trace({ accounting: accounting({ condensationOutcomes: { ...counts, succeeded: 0, failed: 0 } }) }),
+		})
+		for (const [metric, value] of [
+			["condensationManual", counts.manual],
+			["condensationAutomatic", counts.automatic],
+		] as const)
+			assert.deepEqual(
+				metrics.performance?.[metric],
+				value === undefined
+					? { available: false, reason: "condensationStartNotReported" }
+					: { available: true, value },
+			)
+	}
+})
