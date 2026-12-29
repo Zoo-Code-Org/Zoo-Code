@@ -1,4 +1,5 @@
 import { isZooPassSubscriptionError } from "../../api/providers/zoo-gateway"
+import { ZooPassHandler } from "../../api/providers/zoo-pass"
 import * as path from "path"
 import * as vscode from "vscode"
 import os from "os"
@@ -441,6 +442,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// after the task was cancelled or disposed.
 	cancellationGeneration: number = 0
 	currentRequestAbortController?: AbortController
+	private readonly manualCondenseControllers = new Set<AbortController>()
 	/**
 	 * Controller for the waiter on an in-flight `ensureModelFetched()` call (see
 	 * safeEnsureModelFetched). Aborting it detaches this task from the provider-side
@@ -2902,14 +2904,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	public async condenseContext(): Promise<void> {
 		const endApiWork = this.beginApiWork()
+		const controller = this.api instanceof ZooPassHandler ? new AbortController() : undefined
+		if (controller) this.manualCondenseControllers.add(controller)
 		try {
-			await this.condenseContextWithActiveApi()
+			await this.condenseContextWithActiveApi(controller?.signal)
 		} finally {
+			if (controller) this.manualCondenseControllers.delete(controller)
 			endApiWork()
 		}
 	}
 
-	private async condenseContextWithActiveApi(): Promise<void> {
+	private async condenseContextWithActiveApi(condenseSignal?: AbortSignal): Promise<void> {
 		// CRITICAL: Flush any pending tool results before condensing
 		// to ensure tool_use/tool_result pairs are complete in history
 		await this.flushPendingToolResultsToHistory()
@@ -2922,7 +2927,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// A cancellation landing during the bounded metadata wait must stop
 		// manual condensation before any prompt build or summarization request.
-		if (this.abort || this.abandoned) {
+		if (this.abort || this.abandoned || condenseSignal?.aborted) {
 			return
 		}
 
@@ -2930,7 +2935,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// A cancellation landing during the prompt build's bounded MCP wait must
 		// stop manual condensation before any summarization request is issued.
-		if (this.abort || this.abandoned) {
+		if (this.abort || this.abandoned || condenseSignal?.aborted) {
 			return
 		}
 
@@ -2962,18 +2967,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			allTools = toolsResult.tools
 		}
 
-		if (this.abort || this.abandoned) return
-		this.currentRequestAbortController ??= new AbortController()
+		if (this.abort || this.abandoned || condenseSignal?.aborted) return
+		if (!condenseSignal) {
+			this.currentRequestAbortController ??= new AbortController()
+			condenseSignal = this.currentRequestAbortController.signal
+		}
 
 		// Build metadata with tools and taskId for the condensing API call
 		const metadata: ApiHandlerCreateMessageMetadata = {
 			mode,
 			taskId: this.taskId,
-			...(this.currentRequestAbortController?.signal
-				? {
-						abortSignal: this.currentRequestAbortController.signal,
-					}
-				: {}),
+			abortSignal: condenseSignal,
 			...(allTools.length > 0
 				? {
 						tools: allTools,
@@ -2989,7 +2993,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// A cancellation landing while the summarization inputs are gathered must
 		// stop manual condensation before any summarization request is issued.
-		if (this.abort || this.abandoned) {
+		if (this.abort || this.abandoned || condenseSignal?.aborted) {
 			return
 		}
 
@@ -3015,7 +3019,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		})
 		// A cancellation landing during the summarization request must stop
 		// manual condensation before it replaces and persists the history.
-		if (this.abort || this.abandoned) {
+		if (this.abort || this.abandoned || condenseSignal?.aborted) {
 			return
 		}
 		if (error) {
@@ -3754,6 +3758,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * This immediately aborts the underlying stream rather than waiting for the next chunk.
 	 */
 	public cancelCurrentRequest(): void {
+		for (const controller of this.manualCondenseControllers) controller.abort()
 		if (this.currentRequestAbortController) {
 			console.log(`[Task#${this.taskId}.${this.instanceId}] Aborting current HTTP request`)
 			this.currentRequestAbortController.abort()
@@ -5021,6 +5026,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							signal: requestAbortController?.signal,
 							onTimeout: (error) => requestAbortController?.abort(error),
 						})
+					} else if (requestApi instanceof ZooPassHandler && requestAbortController) {
+						// Keep the controller while the drain holds the session request slot.
+						const deadline = setTimeout(
+							() => requestAbortController.abort(),
+							DEFAULT_USAGE_COLLECTION_TIMEOUT_MS,
+						)
+						try {
+							await detachOnAbort(streamDrain, requestAbortController.signal).catch(() => {})
+						} finally {
+							clearTimeout(deadline)
+						}
 					}
 				} catch (error) {
 					// Close the request generator so its `finally` releases the API

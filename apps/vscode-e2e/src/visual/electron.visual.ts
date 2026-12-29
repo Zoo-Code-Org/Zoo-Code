@@ -1,3 +1,5 @@
+import { createServer } from "node:http"
+
 import { downloadAndUnzipVSCode } from "@vscode/test-electron"
 import { expect, test } from "@playwright/test"
 
@@ -159,3 +161,95 @@ for (const { modelId, expectsReselect } of [
 		}
 	})
 }
+
+test("releases the Zoo Pass request slot when the webview stops a stalled task", async ({
+	browserName: _browserName,
+}, testInfo) => {
+	const stalledPrompt = "Zoo Pass slot smoke: stall the first task"
+	const nextPrompt = "Zoo Pass slot smoke: complete the next task"
+	const result = "The next Zoo Pass task completed."
+	let stalled = false
+	let disconnected = false
+	const server = createServer((req, res) => {
+		if (req.method === "GET" && req.url === "/api/zoo-pass/v1/models") {
+			res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ object: "list", data: [] }))
+			return
+		}
+		if (req.method !== "POST" || req.url !== "/api/zoo-pass/v1/chat/completions") {
+			res.writeHead(404).end()
+			return
+		}
+		req.setEncoding("utf8")
+		let body = ""
+		req.on("data", (chunk: string) => (body += chunk))
+		req.on("end", () => {
+			if (body.includes(stalledPrompt)) {
+				res.on("close", () => (disconnected = true))
+				res.writeHead(200, { "Content-Type": "text/event-stream" })
+				res.write('data: {"choices":[{"delta":{"content":"Request is still running"}}]}\n\n')
+				stalled = true
+				return
+			}
+			if (!body.includes(nextPrompt) || !disconnected) {
+				res.writeHead(409).end()
+				return
+			}
+			const toolCall = {
+				index: 0,
+				id: "slot_smoke_complete",
+				type: "function",
+				function: {
+					name: "attempt_completion",
+					arguments: JSON.stringify({ result }),
+				},
+			}
+			const chunk = { choices: [{ delta: { tool_calls: [toolCall] }, finish_reason: "tool_calls" }] }
+			res.writeHead(200, { "Content-Type": "text/event-stream" }).end(
+				`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`,
+			)
+		})
+	})
+	try {
+		await new Promise<void>((resolve, reject) => {
+			server.once("error", reject)
+			server.listen(0, "127.0.0.1", resolve)
+		})
+		const address = server.address()
+		if (!address || typeof address === "string") throw new Error("Zoo Pass fixture has no TCP address")
+		const running = await startScene(
+			vscodeExecutablePath,
+			{
+				name: "zoo-pass-request-slot",
+				scene: "chat",
+				themeId: "Default Dark Modern",
+				landmark: stalledPrompt,
+				zooPass: { url: `http://127.0.0.1:${address.port}`, prompt: stalledPrompt },
+			},
+			testInfo,
+		)
+		try {
+			const chat = running.page
+				.frameLocator('iframe[src*="extensionId=ZooCodeOrganization.zoo-code"]')
+				.frameLocator("iframe")
+			await expect.poll(() => stalled, { timeout: 15_000 }).toBe(true)
+			await chat.getByRole("button", { name: "Stop", exact: true }).click({ timeout: 15_000 })
+			await expect.poll(() => disconnected, { timeout: 10_000 }).toBe(true)
+			await running.page.getByRole("button", { name: "New Task", exact: true }).click({ timeout: 10_000 })
+			const input = chat.getByRole("textbox", { name: "Type your task here..." })
+			await input.fill(nextPrompt, { timeout: 10_000 })
+			await input.press("Enter")
+			await expect(chat.getByText(result, { exact: true })).toBeVisible({ timeout: 15_000 })
+		} catch (error) {
+			await attachFailureArtifacts(running, testInfo)
+			throw error
+		} finally {
+			await stopScene(running, testInfo)
+		}
+	} finally {
+		if (server.listening) {
+			const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+			server.closeAllConnections()
+			await closed
+		}
+	}
+})
