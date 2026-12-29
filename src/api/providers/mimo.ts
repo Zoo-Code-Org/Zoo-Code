@@ -39,7 +39,7 @@ export class MimoHandler extends OpenAiHandler {
 
 	/**
 	 * Maps the configured model ID to its MiMo model info and parameters.
-	 * Falls back to the default model (mimo-v2.5-pro) if the stored ID
+	 * Falls back to the default model (mimo-v2.6-pro) if the stored ID
 	 * doesn't match any known model — this can happen when users manually
 	 * type a model name in settings.
 	 */
@@ -84,7 +84,7 @@ export class MimoHandler extends OpenAiHandler {
 		const tools = metadata?.tools
 
 		// Build request per MiMo's OpenAI-compatible API
-		// https://developer.puter.com/ai/xiaomi/mimo-v2.5-pro/
+		// https://mimo.mi.com/docs/en-US/api/chat/openai-api-post
 		// Note: temperature is omitted because MiMo forces it to 1.0 when thinking mode
 		// is enabled, regardless of what is passed (see model-hyperparameters docs).
 		const params: Record<string, any> = {

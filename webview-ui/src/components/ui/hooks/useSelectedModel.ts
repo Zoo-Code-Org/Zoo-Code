@@ -408,7 +408,7 @@ function getSelectedModel({
 		}
 		case providerIdentifiers.mimo: {
 			const id = apiConfiguration.apiModelId ?? defaultModelId
-			const info = mimoModels[id as keyof typeof mimoModels] ?? mimoModels["mimo-v2.5-pro"]
+			const info = mimoModels[id as keyof typeof mimoModels] ?? mimoModels["mimo-v2.6-pro"]
 			return { id, info }
 		}
 		case providerIdentifiers.zai: {
