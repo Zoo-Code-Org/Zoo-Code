@@ -1742,6 +1742,40 @@ describe("ZooRemoteControlBridge", () => {
 			bridge.dispose()
 		})
 
+		it.each([
+			{ snapshot: "stored", status: 200, sharedNext: false },
+			{ snapshot: "rejected", status: 413, sharedNext: false },
+			{ snapshot: "stored", status: 200, sharedNext: true },
+		])(
+			"does not send a message deleted during a wait once another task is open (snapshot $snapshot, next task shared: $sharedNext)",
+			async ({ status, sharedNext }) => {
+				const task = useLiveTask()
+				const bridge = await activateEligibleBridge()
+				await vi.advanceTimersByTimeAsync(100)
+				client.postEvents.mockResolvedValueOnce({ ok: false, status: 503 })
+				emitMessage(50, "secret")
+				emitMessage(60, "kept")
+				await vi.advanceTimersByTimeAsync(100)
+				client.postEvents.mockClear()
+				client.postSnapshot.mockClear()
+				client.postSnapshot.mockResolvedValueOnce({ ok: status === 200, status })
+
+				task.clineMessages = task.clineMessages.filter(({ ts }) => ts !== 50)
+				useLiveTask({ taskId: "task-2" })
+				if (sharedNext) provider.emit(RooCodeEventName.TaskDelegated, "task-1", "task-2")
+				await vi.advanceTimersByTimeAsync(5_000)
+
+				const snapshots = client.postSnapshot.mock.calls.map(([body]) => [
+					body.taskId,
+					body.messages.map(({ ts }: { ts: number }) => ts),
+				])
+				expect(snapshots).toEqual([["task-1", [1, 60]], ...(sharedNext ? [["task-2", [1]]] : [])])
+				const sent = sentEvents().flatMap(({ message }) => (message ? [message.ts] : []))
+				expect(sent).toEqual(status === 200 ? [] : [60])
+				bridge.dispose()
+			},
+		)
+
 		it("sends the messages again after a rewind, once", async () => {
 			const task = useLiveTask()
 			const bridge = await activateEligibleBridge()

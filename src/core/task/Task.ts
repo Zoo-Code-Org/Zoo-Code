@@ -2727,7 +2727,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	/** True while `ask()` is blocked waiting for a response, from the moment the ask is shown. */
 	public hasPendingAsk(): boolean {
-		const settled = this.askResponse !== undefined || this.abort
+		// A superseded ask can share its millisecond with the new timestamp, but it no longer owns the wait.
+		const settled = this.askResponse !== undefined || this.abort || this.activeBlockingAskId === undefined
 		return blockingAskTimestamp(this.clineMessages, this.lastMessageTs, settled) !== undefined
 	}
 

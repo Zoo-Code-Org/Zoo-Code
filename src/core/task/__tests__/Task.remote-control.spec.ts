@@ -74,6 +74,7 @@ describe("Task.hasPendingAsk", () => {
 			fields(task).clineMessages = messages
 			fields(task).lastMessageTs = lastMessageTs
 			fields(task).askResponse = askResponse
+			fields(task).activeBlockingAskId = 1
 			setAbortLatch(task, aborted)
 
 			expect(task.hasPendingAsk()).toBe(expected)
@@ -96,6 +97,18 @@ describe("Task.hasPendingAsk", () => {
 		await asked
 		expect(whenAnswered).toEqual([false])
 		expect(task.hasPendingAsk()).toBe(false)
+	})
+
+	it("is false once the ask is superseded, also within the same millisecond", async () => {
+		const task = buildTask()
+		await attachQueue(task)
+		const result = expect(task.ask("command", "echo hi", false)).rejects.toThrow("superseded")
+		await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+		const clock = vi.spyOn(Date, "now").mockReturnValue(task.lastMessageTs!)
+		task.supersedePendingAsk()
+		clock.mockRestore()
+		expect(task.hasPendingAsk()).toBe(false)
+		await result
 	})
 
 	it("is false while an ask that auto-approval already decided is being shown", async () => {

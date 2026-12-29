@@ -82,6 +82,14 @@ export function wasDeletedFrom(
 	return !task.clineMessages.some((current) => remoteMessageKey(taskId, current) === key)
 }
 
+/** Drops this task's queued messages that the user has deleted since. */
+export function withoutDeletedMessages(
+	events: ZooRemoteEvent[],
+	task: { taskId: string; clineMessages: ClineMessage[] },
+) {
+	return events.filter(({ taskId, message }) => !message || !wasDeletedFrom(task, { taskId, message }))
+}
+
 /**
  * Drops queued messages that a stored snapshot already holds in a newer version. The answered mark of a
  * message in the snapshot stays queued, because only an event carries it.
