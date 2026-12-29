@@ -616,6 +616,11 @@ describe("FileChangesPanel", () => {
 			fireEvent.click(screen.getByTestId("accordian-toggle"))
 			fireEvent.click(screen.getByTestId("accordian-toggle"))
 			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "recovered\n" } })
+			expect(screen.queryByRole("status")).not.toBeInTheDocument()
+			expect(screen.getByTestId("accordian-code").textContent).toBe(
+				createTwoFilesPatch("src/foo.ts", "src/foo.ts", "original row\n", "recovered\n"),
+			)
 		})
 		it("ignores an original answered for a different task", () => {
 			renderPanel([createEditWithOriginal({ originalContentLength: 5000 })], "task-1")
