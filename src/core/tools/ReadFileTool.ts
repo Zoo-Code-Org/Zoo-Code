@@ -247,11 +247,14 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			const relPath = filePath || "unknown"
 			const errorMsg = error instanceof Error ? error.message : String(error)
 
-			updateFileResult(relPath, {
-				status: "error",
-				error: `Error reading file: ${errorMsg}`,
-				nativeContent: `File: ${relPath}\nError: ${errorMsg}`,
-			})
+			// A file the user refused stays refused, or what they wrote with it would be lost.
+			if (fileResults.every(({ status }) => status !== "denied")) {
+				updateFileResult(relPath, {
+					status: "error",
+					error: `Error reading file: ${errorMsg}`,
+					nativeContent: `File: ${relPath}\nError: ${errorMsg}`,
+				})
+			}
 
 			await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
 			task.didToolFailInCurrentTurn = true

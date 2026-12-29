@@ -735,50 +735,68 @@ describe("History resume delegation - parent metadata transitions", () => {
 		}
 	})
 
-	it("gives the parent the remote messages that reached the child while it was finishing", async () => {
-		const child = { taskId: "child-1", messageQueueService: new MessageQueueService() }
-		const parent = {
-			taskId: "parent-1",
-			messageQueueService: new MessageQueueService(),
-			resumeAfterDelegation: vi.fn(async () => parent.messageQueueService.messages.map(({ text }) => text)),
-			// The parent is open by now, so a message can reach it before those of the child are passed on.
-			overwriteClineMessages: vi.fn(async () => {
-				parent.messageQueueService.addMessage("third", undefined, undefined, { remote: true })
-			}),
-			overwriteApiConversationHistory: vi.fn().mockResolvedValue(undefined),
-		}
-		const parentItem = { id: "parent-1", status: "delegated", awaitingChildId: "child-1", childIds: [], ts: 1 }
-		let currentTask: object | undefined = child
-		const provider = makeProviderStub({
-			contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
-			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
-			emit: vi.fn(),
-			getCurrentTask: vi.fn(() => currentTask),
-			removeClineFromStack: vi.fn(async () => {
-				child.messageQueueService.addMessage("second", undefined, undefined, { remote: true })
-				child.messageQueueService.dispose()
-				currentTask = undefined
-			}),
-			createTaskWithHistoryItem: vi.fn(async () => (currentTask = parent)),
-			taskHistoryStore: makeTaskHistoryStoreStub({ id: "child-1", status: "active" }, parentItem),
-		})
-		vi.mocked(readTaskMessages).mockImplementationOnce(async () => {
-			child.messageQueueService.addMessage("first", undefined, undefined, { remote: true })
-			child.messageQueueService.addMessage("typed in the IDE")
-			return []
-		})
-		vi.mocked(readApiMessages).mockResolvedValue([])
+	it.each([
+		["at once", true],
+		["once, after the first try fails to save the result", false],
+	])(
+		"gives the parent the remote messages that reached the child while it was finishing, %s",
+		async (_when, saves) => {
+			const child = { taskId: "child-1", messageQueueService: new MessageQueueService() }
+			const parent = {
+				taskId: "parent-1",
+				messageQueueService: new MessageQueueService(),
+				resumeAfterDelegation: vi.fn(async () => parent.messageQueueService.messages.map(({ text }) => text)),
+				// The parent is open by now, so a message can reach it before those of the child are passed on.
+				overwriteClineMessages: vi.fn(async () => {
+					parent.messageQueueService.addMessage("third", undefined, undefined, { remote: true })
+				}),
+				overwriteApiConversationHistory: vi.fn().mockResolvedValue(undefined),
+			}
+			const parentItem = { id: "parent-1", status: "delegated", awaitingChildId: "child-1", childIds: [], ts: 1 }
+			let currentTask: object | undefined = child
+			const taskHistoryStore = makeTaskHistoryStoreStub({ id: "child-1", status: "active" }, parentItem)
+			if (!saves) taskHistoryStore.atomicUpdatePair.mockRejectedValueOnce(new Error("disk full"))
+			const provider: ClineProvider = makeProviderStub({
+				contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
+				getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
+				emit: vi.fn(),
+				getCurrentTask: vi.fn(() => currentTask),
+				removeClineFromStack: vi.fn(async () => {
+					child.messageQueueService.addMessage("second", undefined, undefined, { remote: true })
+					child.messageQueueService.dispose()
+					currentTask = undefined
+				}),
+				createTaskWithHistoryItem: vi.fn(async () => {
+					provider["taskRegistry"].push(parent as unknown as Task)
+					return (currentTask = parent)
+				}),
+				taskHistoryStore,
+			})
+			vi.mocked(readTaskMessages).mockImplementationOnce(async () => {
+				child.messageQueueService.addMessage("first", undefined, undefined, { remote: true })
+				child.messageQueueService.addMessage("typed in the IDE")
+				return []
+			})
+			vi.mocked(readApiMessages).mockResolvedValue([])
 
-		await ClineProvider.prototype.reopenParentFromDelegation.call(provider, {
-			parentTaskId: "parent-1",
-			childTaskId: "child-1",
-			completionResultSummary: "Done",
-		})
-		await vi.waitFor(() => expect(parent.resumeAfterDelegation).toHaveBeenCalledOnce())
+			const finish = () =>
+				ClineProvider.prototype.reopenParentFromDelegation.call(provider, {
+					parentTaskId: "parent-1",
+					childTaskId: "child-1",
+					completionResultSummary: "Done",
+				})
+			if (!saves) await expect(finish()).rejects.toThrow("disk full")
+			await finish()
+			await vi.waitFor(() => expect(parent.resumeAfterDelegation).toHaveBeenCalledOnce())
 
-		await expect(parent.resumeAfterDelegation.mock.results[0].value).resolves.toEqual(["first", "second", "third"])
-		expect(parent.messageQueueService.messages.every(({ remote }) => remote)).toBe(true)
-	})
+			await expect(parent.resumeAfterDelegation.mock.results[0].value).resolves.toEqual([
+				"first",
+				"second",
+				"third",
+			])
+			expect(parent.messageQueueService.messages.every(({ remote }) => remote)).toBe(true)
+		},
+	)
 
 	it("reopenParentFromDelegation sets skipPrevResponseIdOnce via resumeAfterDelegation", async () => {
 		const parentInstance = {

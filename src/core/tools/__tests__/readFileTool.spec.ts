@@ -819,6 +819,22 @@ describe("ReadFileTool", () => {
 		expect(result).toContain("ENOENT")
 	})
 
+	it("keeps what was written with a denial when the settings cannot be read afterwards", async () => {
+		const mockTask = createMockTask()
+		const callbacks = createMockCallbacks()
+		const image = "data:image/png;base64,AAAA"
+		mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "use b.ts instead", images: [image] })
+		mockTask.api.getModel.mockReturnValue({ info: { supportsImages: true } })
+		mockTask.providerRef.deref.mockReturnValue({ getState: vi.fn().mockRejectedValue(new Error("EACCES")) })
+
+		await readFileTool.execute({ path: "a.ts" }, asTask(mockTask), callbacks)
+
+		const [status, sentImage, content] = callbacks.pushToolResult.mock.calls[0][0]
+		expect(status.text).toContain(JSON.stringify({ status: "denied", feedback: "use b.ts instead" }))
+		expect(sentImage.source.data).toBe("AAAA")
+		expect(content.text).toContain("Denied by user")
+	})
+
 	it("keeps what was written with an approval when the settings cannot be read afterwards", async () => {
 		const mockTask = createMockTask()
 		const callbacks = createMockCallbacks()

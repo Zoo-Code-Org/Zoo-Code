@@ -30,7 +30,6 @@ import {
 	type TaskProviderEvents,
 	type GlobalState,
 	type ProviderSettings,
-	type QueuedMessage,
 	type RooCodeSettings,
 	type ProviderSettingsEntry,
 	type StaticAppProperties,
@@ -286,12 +285,6 @@ const PROFILE_MODEL_RESET_ONLY_KEYS: ReadonlySet<string> = new Set([
 
 type GetStateOptions = {
 	includeTaskHistory?: boolean
-}
-
-/** A remote message counts as delivered once it is queued, so the next task gets it. It cannot approve anything there. */
-function passOnRemote(queued: QueuedMessage[] | undefined, next: Task): void {
-	const earlier = queued?.filter(({ remote }) => remote)
-	if (earlier?.length) next.messageQueueService.putFirst(earlier)
 }
 
 function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, task: Task): void {
@@ -5050,12 +5043,12 @@ export class ClineProvider
 	 * The parent closes before its child exists, so a child that cannot be created would leave no task open. The
 	 * action that asked for it is dropped first, because the reopened parent would repeat it.
 	 */
-	private async reopenParent(cause: unknown, id: string, queue?: QueuedMessage[], actionId?: string): Promise<never> {
+	private async reopenParent(cause: unknown, id: string, actionId?: string): Promise<never> {
 		const beforeReplace = () => assertOnlyChildOf(id, this.getCurrentTask())
 		try {
 			if (actionId) await this.taskHistoryStore.clearPendingActionIfMatching(id, actionId)
 			const { historyItem } = await this.getTaskWithId(id)
-			passOnRemote(queue, await this.createTaskWithHistoryItem(historyItem, { beforeReplace }))
+			await this.createTaskWithHistoryItem(historyItem, { beforeReplace })
 		} catch (error) {
 			this.log(`[delegateParentAndOpenChild] Failed to reopen parent ${id}: ${error}`)
 		}
@@ -5190,6 +5183,7 @@ export class ClineProvider
 			)
 			// Non-fatal: proceed with child creation even if parent cleanup had issues
 		}
+		this.taskRegistry.keepRemoteMessages(parentTaskId, queuedForParent)
 
 		// 4) Bind the child directly to the delegating task's local provider
 		// context. Delegation never mutates shared profile/global state.
@@ -5209,7 +5203,7 @@ export class ClineProvider
 			initialStatus: "active",
 			startTask: false,
 			handoffExecutionContext,
-		}).catch((error) => this.reopenParent(error, parentTaskId, queuedForParent, pendingActionId))
+		}).catch((error) => this.reopenParent(error, parentTaskId, pendingActionId))
 
 		// 5) Persist parent delegation metadata BEFORE the child starts writing.
 		//    atomicReadAndUpdate reads from the in-memory cache and writes back within a
@@ -5308,7 +5302,7 @@ export class ClineProvider
 				// settles interrupted create-subtask actions before allowing replay.
 				if (!settlementFailed) {
 					const { historyItem: parentHistory } = await this.getTaskWithId(parentTaskId)
-					passOnRemote(queuedForParent, await this.createTaskWithHistoryItem(parentHistory))
+					await this.createTaskWithHistoryItem(parentHistory)
 				}
 			} catch (rollbackError) {
 				this.log(
@@ -5320,7 +5314,7 @@ export class ClineProvider
 			throw err
 		}
 
-		passOnRemote(queuedForParent, child)
+		this.taskRegistry.deliverRemoteMessages(parentTaskId, child)
 
 		// Stamp only committed delegations; rejected ones must not link to a rolled-back child.
 		try {
@@ -5577,6 +5571,7 @@ export class ClineProvider
 			if (current?.taskId === childTaskId) {
 				await this.removeClineFromStack()
 			}
+			this.taskRegistry.keepRemoteMessages(parentTaskId, queuedForChild)
 
 			// 3+5) Atomically mark child completed and parent active in one lock acquisition.
 			//      No intermediate state is ever persisted — no sentinel needed.
@@ -5644,7 +5639,6 @@ export class ClineProvider
 					// non-fatal
 				}
 
-				passOnRemote(queuedForChild, parentInstance)
 				let admitContinuation!: () => void
 				const continuationAdmitted = new Promise<void>((resolve) => {
 					admitContinuation = resolve

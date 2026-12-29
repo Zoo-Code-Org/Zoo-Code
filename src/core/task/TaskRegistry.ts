@@ -1,3 +1,5 @@
+import type { QueuedMessage } from "@roo-code/types"
+
 import { type Task } from "./Task"
 
 /**
@@ -13,6 +15,7 @@ export class TaskRegistry {
 	private tasks = new Map<string, Task>()
 	private stack: string[] = []
 	private _currentTaskId: string | undefined
+	private undelivered = new Map<string, QueuedMessage[]>()
 
 	/**
 	 * Add a task and focus it. If the task ID already exists, remove the
@@ -26,6 +29,25 @@ export class TaskRegistry {
 		this.tasks.set(task.taskId, task)
 		this.stack.push(task.taskId)
 		this._currentTaskId = task.taskId
+		this.deliverRemoteMessages(task.taskId, task)
+	}
+
+	/**
+	 * Keeps the remote messages of a task that closed for the task that takes over from it. They count as delivered
+	 * once queued, so they wait here until that task opens, also when the first try to open it fails. One from the
+	 * IDE is not kept, because it could approve something there.
+	 */
+	keepRemoteMessages(taskId: string, queued: QueuedMessage[] = []): void {
+		const kept = [...(this.undelivered.get(taskId) ?? []), ...queued.filter(({ remote }) => remote)]
+		if (kept.length > 0) this.undelivered.set(taskId, kept)
+	}
+
+	/** Hands `next` what was kept for a task, before what `next` already has. Opening that task does this too. */
+	deliverRemoteMessages(taskId: string, next: Task): void {
+		const kept = this.undelivered.get(taskId)
+		if (!kept) return
+		this.undelivered.delete(taskId)
+		next.messageQueueService.putFirst(kept)
 	}
 
 	pop(): Task | undefined {
@@ -106,6 +128,7 @@ export class TaskRegistry {
 		if (this._currentTaskId === taskId) {
 			this._currentTaskId = replacement.taskId
 		}
+		this.deliverRemoteMessages(replacement.taskId, replacement)
 		return old
 	}
 

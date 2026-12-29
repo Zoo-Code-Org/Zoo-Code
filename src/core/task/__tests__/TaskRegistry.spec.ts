@@ -1,5 +1,6 @@
 import { TaskRegistry } from "../TaskRegistry"
 import { type Task } from "../Task"
+import { MessageQueueService } from "../../message-queue/MessageQueueService"
 
 function makeTask(taskId: string, opts: { abort?: boolean; abandoned?: boolean } = {}): Task {
 	return { taskId, abort: opts.abort ?? false, abandoned: opts.abandoned ?? false } as unknown as Task
@@ -17,6 +18,51 @@ function assertInvariant(registry: TaskRegistry) {
 }
 
 describe("TaskRegistry", () => {
+	describe("remote messages of a task that closed", () => {
+		const makeOpenTask = (taskId: string) =>
+			Object.assign(makeTask(taskId), { messageQueueService: new MessageQueueService() })
+		const texts = (task: Task) => task.messageQueueService.messages.map(({ text }) => text)
+
+		function keep(registry: TaskRegistry, taskId: string, ...sent: string[]) {
+			const queue = new MessageQueueService()
+			queue.addMessage("typed in the IDE")
+			sent.forEach((text) => queue.addMessage(text, undefined, undefined, { remote: true }))
+			registry.keepRemoteMessages(taskId, queue.messages)
+		}
+
+		it("go once to the task they are for, before what it already has", () => {
+			const r = new TaskRegistry()
+			keep(r, "a", "first")
+			keep(r, "a", "second")
+			const [other, open, reopened] = [makeOpenTask("b"), makeOpenTask("a"), makeOpenTask("a")]
+			open.messageQueueService.addMessage("third")
+			r.push(other)
+			r.push(open)
+			r.push(reopened)
+			expect([other, open, reopened].map(texts)).toEqual([[], ["first", "second", "third"], []])
+		})
+
+		it("reach a task that is restored in place", () => {
+			const r = new TaskRegistry()
+			r.push(makeOpenTask("a"))
+			keep(r, "a", "first")
+			const restored = makeOpenTask("a")
+			r.replace("a", restored)
+			expect(texts(restored)).toEqual(["first"])
+		})
+
+		it("can go to the task that takes over, and then not to the one they were for", () => {
+			const r = new TaskRegistry()
+			keep(r, "parent", "first")
+			const [child, parent] = [makeOpenTask("child"), makeOpenTask("parent")]
+			r.push(child)
+			expect(texts(child)).toEqual([])
+			r.deliverRemoteMessages("parent", child)
+			r.push(parent)
+			expect([child, parent].map(texts)).toEqual([["first"], []])
+		})
+	})
+
 	describe("push / pop", () => {
 		it("push adds to registry and makes task current", () => {
 			const r = new TaskRegistry()

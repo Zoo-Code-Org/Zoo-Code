@@ -1531,6 +1531,29 @@ describe("ChatView - Message Queueing Tests", () => {
 		await waitFor(() => expect(sentTypes()).toEqual(sent))
 	})
 
+	it("queues text typed while a remote message waits and no prompt is open", async () => {
+		const { getByTestId } = renderChatView()
+		const now = Date.now()
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: now - 2000, text: "Initial task" },
+				{ type: "say", say: "text", ts: now, text: "between two steps", partial: false },
+			],
+			messageQueue: [{ timestamp: now, id: "msg1", text: "queued earlier", images: [], remote: true }],
+		})
+		await waitFor(() => expect(getByTestId("queued-messages")).toBeInTheDocument())
+		vscodePostMessageMock.cleanup()
+		const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "one more thing" } })
+			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+		})
+
+		const sent = vi.mocked(vscode.postMessage).mock.calls.filter(([{ text }]) => text === "one more thing")
+		expect(sent.map(([{ type }]) => type)).toEqual(["queueMessage"])
+	})
+
 	it("queues messages during command_output state instead of losing them", async () => {
 		const { getByTestId } = renderChatView()
 

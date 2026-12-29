@@ -24,6 +24,9 @@ const parentHistoryItem: HistoryItem = {
 	childIds: [],
 } as unknown as HistoryItem
 
+/** For a double that has only what the registry reads. */
+const asTask = (double: { taskId: string; messageQueueService: MessageQueueService }) => double as unknown as Task
+
 /** Minimal taskHistoryStore stub whose atomicReadAndUpdate calls the updater with the parent item. */
 function makeStoreStub(
 	overrides: Partial<
@@ -75,13 +78,13 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				},
 			}),
 		})
-		const provider = {
+		const provider = makeProviderStub({
 			getCurrentTask: vi.fn(() => parentTask),
 			removeClineFromStack,
 			createTask,
 			handleModeSwitch,
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		await expect(
 			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
@@ -140,7 +143,11 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		])
 	})
 
-	it("gives the parent its remote messages back when the delegation fails", async () => {
+	it.each([
+		["when the delegation fails", true],
+		["the next time it opens, when the delegation fails and it cannot be restored", false],
+	])("gives the parent its remote messages back %s", async (_when, reopens) => {
+		const createTaskWithHistoryItem = vi.fn()
 		const parentTask = { ...makeParentTask(), messageQueueService: new MessageQueueService() }
 		const restored = { taskId: "parent-1", messageQueueService: new MessageQueueService() }
 		const child = { taskId: "child-1", run: vi.fn(), messageQueueService: new MessageQueueService() }
@@ -157,10 +164,14 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			createTask: vi.fn().mockResolvedValue(child),
 			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentHistoryItem }),
 			deleteTaskWithId: vi.fn(),
-			createTaskWithHistoryItem: vi.fn().mockResolvedValue(restored),
+			createTaskWithHistoryItem,
 			log: vi.fn(),
 			isViewLaunched: false,
 			taskHistoryStore: makeStoreStub({ atomicReadAndUpdate: vi.fn().mockRejectedValue(persistError) }),
+		})
+		createTaskWithHistoryItem.mockImplementation(async () => {
+			if (reopens) provider["taskRegistry"].push(asTask(restored))
+			else throw new Error("the parent cannot be opened")
 		})
 
 		await expect(
@@ -171,6 +182,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				mode: "code",
 			}),
 		).rejects.toThrow(persistError)
+		if (!reopens) provider["taskRegistry"].push(asTask(restored))
 
 		expect(restored.messageQueueService.messages).toMatchObject([{ text: "from the dashboard", remote: true }])
 		expect(restored.messageQueueService.messages).toHaveLength(1)
@@ -187,9 +199,10 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			const clearPendingActionIfMatching = vi.fn(async () => void steps.push("clear the action"))
 			const createTaskWithHistoryItem = vi.fn(async (_item: HistoryItem, _options: { beforeReplace(): void }) => {
 				steps.push("reopen the parent")
+				provider["taskRegistry"].push(asTask(restored))
 				return restored
 			})
-			const provider = makeProviderStub({
+			const provider: ClineProvider = makeProviderStub({
 				getCurrentTask: vi.fn(() => parentTask),
 				removeClineFromStack: vi.fn(async () => {
 					parentTask.messageQueueService.addMessage("from the IDE")
@@ -230,6 +243,18 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			expect(clearPendingActionIfMatching).toHaveBeenCalledExactlyOnceWith("parent-1", "create-action")
 			expect(restored.messageQueueService.messages).toMatchObject([{ text: "from the dashboard", remote: true }])
 			expect(provider["taskHistoryStore"].atomicReadAndUpdate).not.toHaveBeenCalled()
+		})
+
+		it("keeps the remote messages of a parent that cannot be reopened for the next time it opens", async () => {
+			const { provider, restored, delegate } = setUp({
+				createTaskWithHistoryItem: vi.fn().mockRejectedValue(new Error("the history cannot be read")),
+			})
+			await expect(delegate()).rejects.toBe(creationError)
+			expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("the history cannot be read"))
+
+			provider["taskRegistry"].push(asTask(restored))
+			expect(restored.messageQueueService.messages).toMatchObject([{ text: "from the dashboard", remote: true }])
+			expect(restored.messageQueueService.messages).toHaveLength(1)
 		})
 
 		it("reopens a parent that has no stored request", async () => {
@@ -292,7 +317,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		}
 		const parentTask = makeParentTask()
 		const child = { taskId: "child-1", run: vi.fn().mockResolvedValue(undefined) }
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask: vi.fn(() => parentTask),
@@ -302,7 +327,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			log: vi.fn(),
 			isViewLaunched: false,
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
 			parentTaskId: "parent-1",
@@ -342,7 +367,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		})
 		const deleteTaskWithId = vi.fn().mockResolvedValue(undefined)
 		const createTaskWithHistoryItem = vi.fn().mockResolvedValue(undefined)
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask,
@@ -355,7 +380,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			log: vi.fn(),
 			isViewLaunched: false,
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		await expect(
 			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
@@ -382,7 +407,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		const handleModeSwitch = vi.fn().mockResolvedValue(undefined)
 		const taskHistoryStore = makeStoreStub()
 
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: providerEmit,
 			getCurrentTask: vi.fn(() => parentTask),
@@ -393,7 +418,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			isViewLaunched: false,
 			recentTasksCache: undefined,
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		const child = await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
 			parentTaskId: "parent-1",
@@ -462,7 +487,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			getCurrentProfileName: vi.fn(),
 		}
 		const workspaceGet = vi.fn().mockReturnValue(false)
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask: vi.fn(() => parentTask),
@@ -475,7 +500,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			// No window-local choice is recorded, so the lookup reaches the shared manager.
 			getModeConfigId: (mode: string) => providerSettingsManager.getModeConfigId(mode),
 			context: { workspaceState: { get: workspaceGet } },
-		} as unknown as ClineProvider
+		})
 
 		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
 			parentTaskId: "parent-1",
@@ -517,7 +542,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			openRouterModelId: "openai/gpt-4.1-mini",
 		})
 		const sharedGetModeConfigId = vi.fn().mockResolvedValue("other-window-profile-id")
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask: vi.fn(() => parentTask),
@@ -530,7 +555,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			// This window's own choice differs from the shared value another window wrote.
 			getModeConfigId: vi.fn().mockResolvedValue("local-profile-id"),
 			context: { workspaceState: { get: vi.fn().mockReturnValue(false) } },
-		} as unknown as ClineProvider
+		})
 
 		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
 			parentTaskId: "parent-1",
@@ -574,7 +599,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				: vi.fn().mockResolvedValue(savedProfile)
 		const log = vi.fn()
 		const getModeConfigId = vi.fn().mockResolvedValue(savedConfigId)
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask: vi.fn(() => parentTask),
@@ -587,7 +612,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			// No window-local choice is recorded, so the lookup reaches the shared manager.
 			getModeConfigId,
 			context: { workspaceState: { get: vi.fn().mockReturnValue(false) } },
-		} as unknown as ClineProvider
+		})
 
 		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
 			parentTaskId: "parent-1",
@@ -628,7 +653,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			get: vi.fn().mockReturnValueOnce(parentHistoryItem).mockReturnValue(updatedParent),
 		})
 
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask: vi.fn(() => parentTask),
@@ -640,7 +665,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			isViewLaunched: true,
 			recentTasksCache: undefined,
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
 			parentTaskId: "parent-1",
@@ -662,7 +687,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			get: vi.fn().mockReturnValue(undefined),
 		})
 
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask: vi.fn(() => parentTask),
@@ -674,7 +699,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			isViewLaunched: true,
 			recentTasksCache: undefined,
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
 			parentTaskId: "parent-1",
@@ -704,7 +729,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			}),
 		})
 
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask: vi.fn(() => parentTask),
@@ -715,7 +740,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			isViewLaunched: false,
 			recentTasksCache: undefined,
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
 			parentTaskId: "parent-1",
@@ -751,7 +776,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			}),
 		})
 
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask: vi.fn(() => makeParentTask()),
@@ -762,7 +787,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			isViewLaunched: false,
 			recentTasksCache: undefined,
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
 			parentTaskId: "parent-1",
@@ -812,7 +837,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			}),
 		})
 
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask,
@@ -826,7 +851,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			isViewLaunched: false,
 			recentTasksCache: undefined,
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		await expect(
 			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
@@ -848,12 +873,12 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		const taskHistoryStore = makeStoreStub({
 			get: vi.fn().mockReturnValue({ ...parentHistoryItem, status: "delegated" }),
 		})
-		const provider = {
+		const provider = makeProviderStub({
 			getCurrentTask: vi.fn(() => parentTask),
 			removeClineFromStack: vi.fn(),
 			createTask: vi.fn(),
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		await expect(
 			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
@@ -891,7 +916,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 					return [durableParent]
 				}),
 			}
-			const provider = {
+			const provider = makeProviderStub({
 				taskScheduler: new TaskScheduler(),
 				emit: vi.fn(),
 				getCurrentTask: vi.fn(() => parent),
@@ -900,7 +925,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				log: vi.fn(),
 				isViewLaunched: false,
 				taskHistoryStore: store,
-			} as unknown as ClineProvider
+			})
 			return { provider, child, removeClineFromStack }
 		}
 
@@ -953,7 +978,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			return child
 		})
 
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask,
@@ -967,7 +992,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			isViewLaunched: false,
 			recentTasksCache: undefined,
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		await expect(
 			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
@@ -1020,7 +1045,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				return current
 			}),
 		}
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			recentTasksCache: [parentHistoryItem],
 			emit: vi.fn(),
@@ -1034,7 +1059,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			log: vi.fn(),
 			isViewLaunched: false,
 			taskHistoryStore,
-		} as unknown as ClineProvider
+		})
 
 		await expect(
 			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
@@ -1083,7 +1108,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		const clearPendingActionIfMatching = vi.fn()
 		const deleteTaskWithId = vi.fn().mockResolvedValue(undefined)
 		const createTaskWithHistoryItem = vi.fn().mockResolvedValue(undefined)
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask,
@@ -1101,7 +1126,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				atomicReadAndUpdate,
 				clearPendingActionIfMatching,
 			},
-		} as unknown as ClineProvider
+		})
 
 		let rejection: unknown
 		try {
@@ -1147,7 +1172,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		const atomicReadAndUpdate = vi.fn().mockRejectedValue(persistenceError)
 		const clearPendingActionIfMatching = vi.fn().mockResolvedValue(interruptedParent)
 		const createTaskWithHistoryItem = vi.fn().mockResolvedValue(undefined)
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask,
@@ -1165,7 +1190,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				atomicReadAndUpdate,
 				clearPendingActionIfMatching,
 			},
-		} as unknown as ClineProvider
+		})
 
 		await expect(
 			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
@@ -1212,7 +1237,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		})
 		const clearPendingActionIfMatching = vi.fn().mockRejectedValue(settlementError)
 		const createTaskWithHistoryItem = vi.fn().mockResolvedValue(undefined)
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask,
@@ -1230,7 +1255,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				atomicReadAndUpdate,
 				clearPendingActionIfMatching,
 			},
-		} as unknown as ClineProvider
+		})
 
 		await expect(
 			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
@@ -1276,7 +1301,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		})
 		const clearPendingActionIfMatching = vi.fn().mockResolvedValue(completedParent)
 		const createTaskWithHistoryItem = vi.fn().mockResolvedValue(undefined)
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask,
@@ -1297,7 +1322,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				}),
 				clearPendingActionIfMatching,
 			},
-		} as unknown as ClineProvider
+		})
 
 		await expect(
 			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
@@ -1343,7 +1368,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		})
 		const clearPendingActionIfMatching = vi.fn(async (_taskId: string, _actionId: string) => replacedParent)
 		const createTaskWithHistoryItem = vi.fn().mockResolvedValue(undefined)
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask,
@@ -1364,7 +1389,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				}),
 				clearPendingActionIfMatching,
 			},
-		} as unknown as ClineProvider
+		})
 
 		await expect(
 			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
@@ -1420,7 +1445,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		})
 		const clearPendingActionIfMatching = vi.fn(async () => settledParent)
 
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			recentTasksCache: [parentHistoryItem],
 			emit: vi.fn(),
@@ -1449,7 +1474,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				clearPendingActionIfMatching,
 				deleteMany: vi.fn().mockResolvedValue(undefined),
 			},
-		} as unknown as ClineProvider
+		})
 
 		try {
 			await expect(
