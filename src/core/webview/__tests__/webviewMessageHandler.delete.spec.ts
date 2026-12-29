@@ -83,6 +83,30 @@ describe("webviewMessageHandler delete functionality", () => {
 	})
 
 	describe("handleDeleteMessageConfirm", () => {
+		it("rejects another deletion until the first history write settles", async () => {
+			getCurrentTaskMock.clineMessages = [
+				{ ts: 1, type: "say", say: "text", text: "one" },
+				{ ts: 2, type: "say", say: "text", text: "two" },
+			]
+			getCurrentTaskMock.apiConversationHistory = []
+			let release!: () => void
+			const pending = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			const save = getCurrentTaskMock.overwriteClineMessages
+			save.mockReturnValueOnce(pending)
+			const first = webviewMessageHandler(provider, { type: "deleteMessageConfirm", messageTs: 2 })
+			try {
+				await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
+				await webviewMessageHandler(provider, { type: "deleteMessageConfirm", messageTs: 1 })
+				expect(save).toHaveBeenCalledOnce()
+			} finally {
+				release()
+				await first
+			}
+			await webviewMessageHandler(provider, { type: "deleteMessageConfirm", messageTs: 1 })
+			expect(save).toHaveBeenCalledTimes(2)
+		})
 		it("should handle deletion when apiConversationHistoryIndex is -1 (message not in API history)", async () => {
 			// Setup test data with a user message and assistant response
 			const userMessageTs = 1000

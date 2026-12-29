@@ -160,7 +160,34 @@ const handlerFor = (apiConfiguration: ProviderSettings, provider: RouterName): A
 			}),
 	})
 
+// The webview dispatches confirmations independently. Keep the task history
+// exclusively owned through both saves and restart, including same-ID reloads.
+const editingHistory = new WeakMap<ClineProvider, Set<string>>()
+
 export const webviewMessageHandler = async (
+	provider: ClineProvider,
+	message: WebviewMessage,
+	marketplaceManager?: MarketplaceManager,
+) => {
+	if (message.type !== "deleteMessageConfirm" && message.type !== "editMessageConfirm")
+		return dispatchWebviewMessage(provider, message, marketplaceManager)
+	const task = provider.getCurrentTask()
+	if (!task) return
+	const active = editingHistory.get(provider) ?? new Set<string>()
+	if (active.has(task.taskId)) {
+		await vscode.window.showErrorMessage(t("common:errors.checkpoint_failed"))
+		return
+	}
+	active.add(task.taskId)
+	editingHistory.set(provider, active)
+	try {
+		await dispatchWebviewMessage(provider, message, marketplaceManager)
+	} finally {
+		active.delete(task.taskId)
+	}
+}
+
+const dispatchWebviewMessage = async (
 	provider: ClineProvider,
 	message: WebviewMessage,
 	marketplaceManager?: MarketplaceManager,
@@ -2985,12 +3012,14 @@ export const webviewMessageHandler = async (
 		case "editMessageConfirm":
 			if (message.messageTs && message.text) {
 				// Stored messages carry no segments, so fail closed: nothing is expanded.
+				const editOwner = provider.getCurrentTask()
 				const editSegments = generatedSegments(message.text)
 				const resolved = await resolveIncomingImages({
 					text: message.text,
 					images: message.images,
 					segments: editSegments,
 				})
+				if (provider.getCurrentTask() !== editOwner) return
 				await handleEditMessageConfirm(
 					message.messageTs,
 					resolved.text,
