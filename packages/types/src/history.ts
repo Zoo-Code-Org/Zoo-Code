@@ -20,6 +20,7 @@ export const pendingTaskActionSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("finish_subtask"),
 		actionId: z.string(),
+		assistantMessageId: z.string().optional(),
 		approvalText: z.string(),
 		parentTaskId: z.string(),
 		result: z.string(),

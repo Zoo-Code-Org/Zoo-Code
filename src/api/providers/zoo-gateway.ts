@@ -41,6 +41,7 @@ import {
 	mergeAbortSignalAndTimeout,
 	mergeAbortSignals,
 	rejectOnAbort,
+	settleOnAbort,
 	throwIfAborted,
 	toSdkTimeoutMs,
 } from "./utils/abort-signal"
@@ -145,13 +146,17 @@ async function surfaceGatewayApiError(
 	error: unknown,
 	requestToken: string | undefined,
 	profileToken?: string,
+	signal?: AbortSignal,
 ): Promise<void> {
 	const action = classifyGatewayApiError(error)
+	// A cancel hides the notifications. The rejected session must still go, or the next task uses it again.
+	if (signal?.aborted && action.kind !== "sign_in") return
 
 	switch (action.kind) {
 		case "sign_in": {
 			// Wipe before sign-in so the callback rebinds against an empty slot.
 			if (!requestToken || !(await clearZooCodeToken(requestToken, profileToken))) return
+			if (signal?.aborted) return
 			const clicked = await vscode.window.showErrorMessage(
 				t("common:zooAuth.errors.session_expired"),
 				t("common:zooAuth.buttons.sign_in"),
@@ -299,150 +304,180 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		}
 	}
 
-	override async *createMessage(
-		systemPrompt: string,
-		messages: Anthropic.Messages.MessageParam[],
-		metadata?: ApiHandlerCreateMessageMetadata,
-	): ApiStream {
-		this.ensureAuthenticated()
-
-		const { id: modelId, info } = await this.fetchModel()
-
-		const openAiMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
-			{ role: "system", content: systemPrompt },
-			...convertToOpenAiMessages(messages),
-		]
-
-		// Apply prompt caching for models that support it
-		// Zoo Gateway serves the same models as Vercel AI Gateway, so caching support is identical
-		if (VERCEL_AI_GATEWAY_PROMPT_CACHING_MODELS.has(modelId) && info.supportsPromptCache) {
-			addCacheBreakpoints(systemPrompt, openAiMessages, resolveCacheTtl(this.options, info))
-		}
-
-		// Build request headers with enrichment metadata
-		const { requestToken, headers: requestHeaders } = this.getRequestAuth()
-		if (metadata?.taskId) {
-			requestHeaders["X-Zoo-Task-ID"] = metadata.taskId
-		}
-		if (metadata?.mode) {
-			requestHeaders["X-Zoo-Mode"] = metadata.mode
-		}
-
-		const body: OpenAI.Chat.ChatCompletionCreateParams = {
-			model: modelId,
-			messages: openAiMessages,
-			temperature: this.supportsTemperature(modelId)
-				? (this.options.modelTemperature ?? ZOO_GATEWAY_DEFAULT_TEMPERATURE)
-				: undefined,
-			max_completion_tokens: info.maxTokens,
-			stream: true,
-			stream_options: { include_usage: true },
-			tools: this.convertToolsForOpenAI(metadata?.tools),
-			tool_choice: metadata?.tool_choice,
-			parallel_tool_calls: metadata?.parallelToolCalls ?? true,
-		}
-
-		const zooPass = this.service.providerId === providerIdentifiers.zooPass
-		const idleController = zooPass ? new AbortController() : undefined
-		const signal = idleController ? mergeAbortSignals(idleController.signal, metadata?.abortSignal) : undefined
-		let idleTimer: ReturnType<typeof setTimeout> | undefined
-		const resetIdleTimer = () => {
-			if (!idleController) return
-			clearTimeout(idleTimer)
-			idleTimer = setTimeout(
-				() => idleController.abort(createTimeoutError("Zoo Pass stream", "completion request")),
-				this.timeoutMs,
-			)
-		}
+	/** Shows the user what to do about an API error. A cancel is not an API error, so it throws an AbortError. */
+	private async reportApiError(
+		error: unknown,
+		requestToken: string | undefined,
+		signal?: AbortSignal,
+	): Promise<void> {
 		try {
-			const release =
-				zooPass && requestToken
-					? await acquireZooPassRequestSlot(mergeAbortSignalAndTimeout(metadata?.abortSignal, this.timeoutMs))
-					: undefined
-			let detachCancellation: (() => void) | undefined
-			try {
-				throwIfAborted(signal)
-				if (zooPass && requestToken) this.verifyRequestSession(requestToken)
-				const completion = await this.client.chat.completions.create(body, {
-					headers: requestHeaders,
-					signal,
-				})
-				resetIdleTimer()
-
-				const iterator = completion[Symbol.asyncIterator]()
-				if (signal && release) {
-					// A consumer can stop pulling after cancellation. Close the SDK iterator even then.
-					const close = () => {
-						clearTimeout(idleTimer)
-						void Promise.resolve(iterator.return?.()).then(release, release)
-					}
-					signal.addEventListener("abort", close, { once: true })
-					detachCancellation = () => signal.removeEventListener("abort", close)
-					if (signal.aborted) close()
-				}
-
-				for await (const chunk of { [Symbol.asyncIterator]: () => iterator }) {
-					signal?.throwIfAborted()
-					resetIdleTimer()
-					// Once the gateway starts streaming the HTTP status is already 200, so it
-					// reports upstream failures (e.g. provider rate limits) as an in-band error
-					// chunk. Surface it so the user sees the real reason instead of an empty reply.
-					if ("error" in chunk && chunk.error) {
-						throw toGatewayStreamError(chunk.error)
-					}
-
-					const delta = chunk.choices[0]?.delta
-					if (delta?.content) {
-						yield {
-							type: "text",
-							text: delta.content,
-						}
-					}
-
-					// Emit raw tool call chunks - NativeToolCallParser handles state management
-					if (delta?.tool_calls) {
-						for (const toolCall of delta.tool_calls) {
-							signal?.throwIfAborted()
-							yield {
-								type: "tool_call_partial",
-								index: toolCall.index,
-								id: toolCall.id,
-								name: toolCall.function?.name,
-								arguments: toolCall.function?.arguments,
-							}
-						}
-					}
-
-					if (chunk.usage) {
-						signal?.throwIfAborted()
-						const usage = chunk.usage as ZooGatewayUsage
-						yield {
-							type: "usage",
-							inputTokens: usage.prompt_tokens || 0,
-							outputTokens: usage.completion_tokens || 0,
-							cacheWriteTokens: usage.cache_creation_input_tokens || undefined,
-							cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || undefined,
-							totalCost: usage.cost ?? 0,
-						}
-					}
-				}
-				signal?.throwIfAborted()
-			} finally {
-				clearTimeout(idleTimer)
-				detachCancellation?.()
-				release?.()
-			}
-		} catch (error) {
-			if (idleController?.signal.aborted) throw idleController.signal.reason
-			try {
-				await surfaceGatewayApiError(error, requestToken, this.options.zooSessionToken)
-			} catch (surfaceError) {
+			// The notification can wait for the user. A cancel or timeout must still settle at once.
+			await settleOnAbort(
+				surfaceGatewayApiError(error, requestToken, this.options.zooSessionToken, signal),
+				signal,
+				this.service.name,
+			)
+		} catch (surfaceError) {
+			if (!signal?.aborted) {
 				console.error(
 					`Failed to surface ${this.service.name} error:`,
 					surfaceError instanceof Error ? surfaceError.message : surfaceError,
 				)
 			}
-			throw error
+		}
+		if (signal?.aborted) throw createAbortError(this.service.name)
+	}
+
+	override async *createMessage(
+		systemPrompt: string,
+		messages: Anthropic.Messages.MessageParam[],
+		metadata?: ApiHandlerCreateMessageMetadata,
+	): ApiStream {
+		const { signal: callerSignal, dispose } = bridgeExternalAbortSignal(metadata?.abortSignal)
+
+		try {
+			throwIfAborted(callerSignal)
+			this.ensureAuthenticated()
+
+			const { id: modelId, info } = await settleOnAbort(this.fetchModel(), callerSignal, this.service.name)
+
+			const openAiMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
+				{ role: "system", content: systemPrompt },
+				...convertToOpenAiMessages(messages),
+			]
+
+			// Apply prompt caching for models that support it
+			// Zoo Gateway serves the same models as Vercel AI Gateway, so caching support is identical
+			if (VERCEL_AI_GATEWAY_PROMPT_CACHING_MODELS.has(modelId) && info.supportsPromptCache) {
+				addCacheBreakpoints(systemPrompt, openAiMessages, resolveCacheTtl(this.options, info))
+			}
+
+			// Build request headers with enrichment metadata
+			const { requestToken, headers: requestHeaders } = this.getRequestAuth()
+			if (metadata?.taskId) {
+				requestHeaders["X-Zoo-Task-ID"] = metadata.taskId
+			}
+			if (metadata?.mode) {
+				requestHeaders["X-Zoo-Mode"] = metadata.mode
+			}
+
+			const body: OpenAI.Chat.ChatCompletionCreateParams = {
+				model: modelId,
+				messages: openAiMessages,
+				temperature: this.supportsTemperature(modelId)
+					? (this.options.modelTemperature ?? ZOO_GATEWAY_DEFAULT_TEMPERATURE)
+					: undefined,
+				max_completion_tokens: info.maxTokens,
+				stream: true,
+				stream_options: { include_usage: true },
+				tools: this.convertToolsForOpenAI(metadata?.tools),
+				tool_choice: metadata?.tool_choice,
+				parallel_tool_calls: metadata?.parallelToolCalls ?? true,
+			}
+
+			const zooPass = this.service.providerId === providerIdentifiers.zooPass
+			const idleController = zooPass ? new AbortController() : undefined
+			const signal = idleController ? mergeAbortSignals(idleController.signal, callerSignal) : callerSignal
+			let idleTimer: ReturnType<typeof setTimeout> | undefined
+			const resetIdleTimer = () => {
+				if (!idleController) return
+				clearTimeout(idleTimer)
+				idleTimer = setTimeout(
+					() => idleController.abort(createTimeoutError("Zoo Pass stream", "completion request")),
+					this.timeoutMs,
+				)
+			}
+			const requiresSlot = zooPass && Boolean(requestToken)
+			const queueSignal = requiresSlot
+				? mergeAbortSignalAndTimeout(metadata?.abortSignal, this.timeoutMs)
+				: undefined
+			try {
+				const release = requiresSlot ? await acquireZooPassRequestSlot(queueSignal) : undefined
+				let detachCancellation: (() => void) | undefined
+				try {
+					throwIfAborted(signal)
+					if (zooPass && requestToken) this.verifyRequestSession(requestToken)
+					const pendingCompletion = this.client.chat.completions.create(body, {
+						headers: requestHeaders,
+						...(signal && { signal }),
+					})
+					const completion = release
+						? await pendingCompletion
+						: await settleOnAbort(pendingCompletion, signal, this.service.name)
+					resetIdleTimer()
+
+					const iterator = completion[Symbol.asyncIterator]()
+					if (signal && release) {
+						// A consumer can stop pulling after cancellation. Close the SDK iterator even then.
+						const close = () => {
+							clearTimeout(idleTimer)
+							void Promise.resolve(iterator.return?.()).then(release, release)
+						}
+						signal.addEventListener("abort", close, { once: true })
+						detachCancellation = () => signal.removeEventListener("abort", close)
+						if (signal.aborted) close()
+					}
+
+					for await (const chunk of { [Symbol.asyncIterator]: () => iterator }) {
+						signal?.throwIfAborted()
+						resetIdleTimer()
+						// Once the gateway starts streaming the HTTP status is already 200, so it
+						// reports upstream failures (e.g. provider rate limits) as an in-band error
+						// chunk. Surface it so the user sees the real reason instead of an empty reply.
+						if ("error" in chunk && chunk.error) {
+							throw toGatewayStreamError(chunk.error)
+						}
+
+						const delta = chunk.choices[0]?.delta
+						if (delta?.content) {
+							yield {
+								type: "text",
+								text: delta.content,
+							}
+						}
+
+						// Emit raw tool call chunks - NativeToolCallParser handles state management
+						if (delta?.tool_calls) {
+							for (const toolCall of delta.tool_calls) {
+								signal?.throwIfAborted()
+								yield {
+									type: "tool_call_partial",
+									index: toolCall.index,
+									id: toolCall.id,
+									name: toolCall.function?.name,
+									arguments: toolCall.function?.arguments,
+								}
+							}
+						}
+
+						if (chunk.usage) {
+							signal?.throwIfAborted()
+							const usage = chunk.usage as ZooGatewayUsage
+							yield {
+								type: "usage",
+								inputTokens: usage.prompt_tokens || 0,
+								outputTokens: usage.completion_tokens || 0,
+								cacheWriteTokens: usage.cache_creation_input_tokens || undefined,
+								cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || undefined,
+								totalCost: usage.cost ?? 0,
+							}
+						}
+					}
+					signal?.throwIfAborted()
+				} finally {
+					clearTimeout(idleTimer)
+					detachCancellation?.()
+					release?.()
+				}
+			} catch (error) {
+				if (idleController?.signal.aborted) throw idleController.signal.reason
+				if (isTimeoutAbort(queueSignal) && error === queueSignal?.reason) throw error
+				if (error instanceof ZooGatewaySessionChangedError) throw error
+				await this.reportApiError(error, requestToken, signal)
+				throw error
+			}
+		} finally {
+			dispose()
 		}
 	}
 
@@ -521,27 +556,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 				if (this.service.providerId === providerIdentifiers.zooPass && isTimeoutAbort(requestAbortSignal)) {
 					requestAbortSignal?.throwIfAborted()
 				}
-				// A cancel or timeout is not a gateway failure: do not show a gateway error for it.
-				if (requestAbortSignal?.aborted) {
-					throw createAbortError(this.service.name)
-				}
-				try {
-					// The notification can wait for the user. A cancel or timeout must still settle at once.
-					const surfacing = surfaceGatewayApiError(error, requestToken, this.options.zooSessionToken)
-					await (requestAbortSignal
-						? rejectOnAbort(surfacing, requestAbortSignal, this.service.name)
-						: surfacing)
-				} catch (surfaceError) {
-					if (!requestAbortSignal?.aborted) {
-						console.error(
-							`Failed to surface ${this.service.name} error:`,
-							surfaceError instanceof Error ? surfaceError.message : surfaceError,
-						)
-					}
-				}
-				if (requestAbortSignal?.aborted) {
-					throw createAbortError(this.service.name)
-				}
+				await this.reportApiError(error, requestToken, requestAbortSignal)
 				if (error instanceof Error) {
 					throw new Error(`${this.service.name} completion error: ${error.message}`)
 				}
