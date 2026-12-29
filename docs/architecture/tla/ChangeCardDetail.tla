@@ -15,9 +15,9 @@
 \* F3: a card exists for a missing or torn journal entry, so the card names a step no entry produced.
 
 \* Invariants: F1 UnsetReadsAsSharedDefault; F2 NoDefaultDriftBetweenReaders; F3 CardExistsOnlyForCompleteEntries.
-\* EXPECTED: base cfg passes clean; each variant violates exactly its assigned invariant;
-
-\* state counts in the low hundreds; null result beyond F1-F3.
+\* EXPECTED: base cfg passes clean; UnsetReadAsNonDefault violates only UnsetReadsAsSharedDefault;
+\* DefaultDriftBetweenReaders violates NoDefaultDriftBetweenReaders (and by implication UnsetReadsAsSharedDefault);
+\* CardForTornStep violates only CardExistsOnlyForCompleteEntries; state counts in the low hundreds; null result beyond F1-F3.
 \* Configs: carrier pattern (p1918 style), CONSTANT Setting, Mode default, MC module. ChangeCardDetail.cfg
 
 \* (Mode=Fixed, Setting=unset, must pass) plus .UnsetReadAsNonDefault, .DefaultDriftBetweenReaders, .CardForTornStep.
@@ -30,7 +30,9 @@
 \* Gap: F1 and F2 check reader resolution, not the rendered card level (PRRT_kwDOSK-bwM7Df8lj).
 
 \* Adjacency: CheckpointCadence.tla (PR 2965) setting-value sibling; CheckpointJournal journal oracle; UI #1412 (B3b).
-\* Result: the base cfg passed clean (40 distinct states); each variant violated exactly its assigned invariant.
+\* Result: the base cfg passed clean (40 distinct states); UnsetReadAsNonDefault violates only UnsetReadsAsSharedDefault;
+\* DefaultDriftBetweenReaders violates NoDefaultDriftBetweenReaders (and by implication UnsetReadsAsSharedDefault);
+\* CardForTornStep violates only CardExistsOnlyForCompleteEntries.
 
 \* Cost: 4 TLC runs (1 base + 3 variants), each under a minute, one worker.
 EXTENDS Integers, FiniteSets
@@ -48,11 +50,13 @@ vars == <<readerSaw, cardLevel, entry, card>>
 \* The shared default every reader applies when the setting is unset.
 DefaultLevel == "summary"
 
-\* The default reader r applies when the setting is unset. Fixed is the shared level everywhere;
-\* UnsetReadAsNonDefault lets one reader pick a non-default level; DefaultDriftBetweenReaders a private default.
+\* The default reader r applies when the setting is unset. Fixed is the shared level everywhere.
+\* UnsetReadAsNonDefault returns "full" for every reader, so it violates only UnsetReadsAsSharedDefault.
+\* DefaultDriftBetweenReaders gives Card a private default, so it violates NoDefaultDriftBetweenReaders
+\* and (by implication, since UnsetReadsAsSharedDefault implies NoDefaultDriftBetweenReaders) UnsetReadsAsSharedDefault.
 
 ReaderDefault(r) ==
-  IF Mode = "UnsetReadAsNonDefault" THEN (IF r = "Webview" THEN "full" ELSE DefaultLevel)
+  IF Mode = "UnsetReadAsNonDefault" THEN "full"
   ELSE IF Mode = "DefaultDriftBetweenReaders" THEN (IF r = "Card" THEN "full" ELSE DefaultLevel)
   ELSE DefaultLevel
 
