@@ -13,8 +13,7 @@ interface TaskState {
 	disposalStarts: number
 	reversion: PendingResult
 	// Publication can outlive disposal. Settling includes a logged failure.
-	registrationPending: boolean
-	cleanup: PendingResult
+	registration: PendingResult
 	finalization: "idle" | "attempted" | "skipped"
 }
 
@@ -30,9 +29,8 @@ interface Step {
 	state: ModelState
 }
 
-const MAX_DEPTH = 21
-// One independent pending flag can at most double the original state space.
-const MAX_STATES = 200_000
+const MAX_DEPTH = 20
+const MAX_STATES = 100_000
 const expectedActions = [
 	"abort",
 	"dispose",
@@ -40,9 +38,8 @@ const expectedActions = [
 	"reject-disposal-start",
 	"settle-reversion",
 	"reject-reversion",
-	"settle-cleanup",
 	"settle-registration",
-	"reject-cleanup",
+	"reject-registration",
 	"reject-abort",
 	"complete-abort",
 	"skip-final-save",
@@ -60,8 +57,7 @@ function task(): TaskState {
 		disposal: "idle",
 		disposalStarts: 0,
 		reversion: "idle",
-		cleanup: "idle",
-		registrationPending: false,
+		registration: "idle",
 		finalization: "idle",
 	}
 }
@@ -102,9 +98,7 @@ function callDispose(state: ModelState, taskId: TaskId): ModelState {
 		current.disposalHandle = 1
 		current.disposalStarts += 1
 		current.reversion = "pending"
-		current.cleanup = "pending"
-		// One publisher suffices to exercise overlap with the next task.
-		current.registrationPending = taskId === "A"
+		current.registration = "pending"
 	}
 	return next
 }
@@ -124,7 +118,7 @@ function transitions(state: ModelState): Step[] {
 			failed.disposalHandle = 1
 			failed.disposalStarts = 1
 			failed.reversion = "rejected"
-			failed.cleanup = "rejected"
+			failed.registration = "rejected"
 			result.push({ action: `reject-disposal-start(${taskId})`, state: next })
 		}
 		if (current.abort === "pending" && current.disposal === "idle") {
@@ -140,17 +134,12 @@ function transitions(state: ModelState): Step[] {
 				})
 			}
 		}
-		if (current.registrationPending) {
-			const next = clone(state)
-			next.tasks[taskId].registrationPending = false
-			result.push({ action: `settle-registration(${taskId})`, state: next })
-		}
-		if (current.cleanup === "pending") {
+		if (current.registration === "pending") {
 			for (const outcome of ["resolved", "rejected"] as const) {
 				const next = clone(state)
-				next.tasks[taskId].cleanup = outcome
+				next.tasks[taskId].registration = outcome
 				result.push({
-					action: `${outcome === "resolved" ? "settle" : "reject"}-cleanup(${taskId})`,
+					action: `${outcome === "resolved" ? "settle" : "reject"}-registration(${taskId})`,
 					state: next,
 				})
 			}
@@ -176,7 +165,7 @@ function transitions(state: ModelState): Step[] {
 				})
 			}
 		}
-		if (current.disposal === "pending" && isTerminal(current.reversion) && isTerminal(current.cleanup)) {
+		if (current.disposal === "pending" && isTerminal(current.reversion)) {
 			const next = clone(state)
 			next.tasks[taskId].disposal = "resolved"
 			result.push({ action: `complete-disposal(${taskId})`, state: next })
@@ -233,8 +222,8 @@ function invariantViolations(state: ModelState): string[] {
 		if (current.finalization !== "idle" && current.abort !== "resolved") {
 			violations.push(`${taskId}: abort finalization exists without a resolved abort`)
 		}
-		if (current.disposal === "resolved" && (!isTerminal(current.cleanup) || !isTerminal(current.reversion))) {
-			violations.push(`${taskId}: disposal resolved before awaited cleanup settled`)
+		if (current.disposal === "resolved" && !isTerminal(current.reversion)) {
+			violations.push(`${taskId}: disposal resolved before editor reversion settled`)
 		}
 		if (state.drained[taskId] && (!isTerminal(current.abort) || !isTerminal(current.disposal))) {
 			violations.push(`${taskId}: provider advanced before abort and disposal completed`)
@@ -281,11 +270,11 @@ function runModelCheck(): { states: number; actions: number; landmarks: number }
 				`Task cleanup protocol invariant failed: ${violations.join("; ")}\n${node.trace.map((step, i) => `${i + 1}. ${step.action}`).join("\n")}`,
 			)
 		}
-		if (node.state.tasks.A.abort === "resolved" && node.state.tasks.A.cleanup === "pending") {
-			reachedLandmarks.add("abort-completes-before-ancillary-cleanup")
+		if (node.state.tasks.A.abort === "resolved" && node.state.tasks.A.registration === "pending") {
+			reachedLandmarks.add("abort-completes-before-registration")
 		}
-		if (node.state.tasks.A.disposal === "resolved" && node.state.tasks.A.cleanup === "rejected") {
-			reachedLandmarks.add("cleanup-rejection-is-observed-and-contained")
+		if (node.state.tasks.A.disposal === "resolved" && node.state.tasks.A.registration === "rejected") {
+			reachedLandmarks.add("registration-rejection-is-observed-and-contained")
 		}
 		if (
 			node.state.tasks.A.abort === "resolved" &&
@@ -294,11 +283,11 @@ function runModelCheck(): { states: number; actions: number; landmarks: number }
 		) {
 			reachedLandmarks.add("reversion-rejection-does-not-block-final-save")
 		}
-		if (node.state.tasks.A.disposal === "resolved" && node.state.tasks.A.registrationPending) {
+		if (node.state.tasks.A.disposal === "resolved" && node.state.tasks.A.registration === "pending") {
 			reachedLandmarks.add("disposal-before-registration")
 		}
-		if (node.state.drained.A && node.state.tasks.A.cleanup === "rejected" && node.state.drained.B) {
-			reachedLandmarks.add("shutdown-continues-after-cleanup-rejection")
+		if (node.state.drained.A && node.state.tasks.A.registration === "rejected" && node.state.drained.B) {
+			reachedLandmarks.add("shutdown-continues-after-registration-rejection")
 		}
 		if (node.state.drained.A && node.state.tasks.A.disposal === "rejected" && node.state.drained.B) {
 			reachedLandmarks.add("shutdown-continues-after-disposal-rejection")
@@ -333,10 +322,10 @@ function runModelCheck(): { states: number; actions: number; landmarks: number }
 	assert.deepEqual(missingActions, [], `Cleanup protocol has unreachable actions: ${missingActions.join(", ")}`)
 	const expectedLandmarks = [
 		"disposal-before-registration",
-		"abort-completes-before-ancillary-cleanup",
-		"cleanup-rejection-is-observed-and-contained",
+		"abort-completes-before-registration",
+		"registration-rejection-is-observed-and-contained",
 		"reversion-rejection-does-not-block-final-save",
-		"shutdown-continues-after-cleanup-rejection",
+		"shutdown-continues-after-registration-rejection",
 		"shutdown-continues-after-disposal-rejection",
 		"shutdown-continues-after-abort-rejection",
 		"history-task-final-save-skip",
