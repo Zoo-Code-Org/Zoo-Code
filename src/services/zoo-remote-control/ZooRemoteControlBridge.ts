@@ -7,6 +7,7 @@ import {
 	refuseInvalidCommands,
 	RemoteCommandQueue,
 	type ZooRemoteHandledCommands,
+	isOutdatedCompletion,
 	wasDeletedFrom,
 	generateZooRemoteInstanceId,
 	isZooRemoteControlEligible,
@@ -126,6 +127,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private taskEventHandler(type: ZooRemoteEvent["type"]) {
 		return (taskId: string) => {
+			if (isOutdatedCompletion({ type, taskId }, this.provider.getCurrentTask())) return
 			this.enqueueEvent({ type, taskId, timestamp: this.now() })
 		}
 	}

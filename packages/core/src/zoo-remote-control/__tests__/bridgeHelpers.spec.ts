@@ -3,7 +3,12 @@ import { describe, expect, it } from "vitest"
 import { TaskStatus, type ClineMessage } from "@roo-code/types"
 
 import type { ZooRemoteEvent } from "../types.js"
-import { currentStatusEventType, wasDeletedFrom, withoutEventsInSnapshot } from "../bridgeHelpers.js"
+import {
+	currentStatusEventType,
+	isOutdatedCompletion,
+	wasDeletedFrom,
+	withoutEventsInSnapshot,
+} from "../bridgeHelpers.js"
 
 describe("currentStatusEventType", () => {
 	const said: ClineMessage = { ts: 1, type: "say", say: "text" }
@@ -25,7 +30,10 @@ describe("currentStatusEventType", () => {
 		"is %s for a task that is %s with the messages %j, answered: %s",
 		(type, taskStatus, clineMessages, answered) => {
 			expect(
-				currentStatusEventType({ taskStatus, clineMessages, runState: { phase: "running" } }, () => answered),
+				currentStatusEventType(
+					{ abort: false, taskStatus, clineMessages, runState: { phase: "running" } },
+					() => answered,
+				),
 			).toBe(type)
 		},
 	)
@@ -39,10 +47,44 @@ describe("currentStatusEventType", () => {
 	])(
 		"is %s for a task whose result was accepted, with the messages %j, answered: %s",
 		(type, clineMessages, answered) => {
-			const task = { taskStatus: TaskStatus.Running, clineMessages, runState: { phase: "completed" } }
+			const task = {
+				abort: false,
+				taskStatus: TaskStatus.Running,
+				clineMessages,
+				runState: { phase: "completed" },
+			}
 			expect(currentStatusEventType(task, () => answered)).toBe(type)
 		},
 	)
+
+	it.each([
+		[TaskStatus.Running, "running"],
+		[TaskStatus.Interactive, "running"],
+		[TaskStatus.Running, "completed"],
+	])("is task_aborted for a stopped task that is still open, whose last status was %s, %s", (taskStatus, phase) => {
+		const task = { abort: true, taskStatus, clineMessages: [said], runState: { phase } }
+		expect(currentStatusEventType(task, () => false)).toBe("task_aborted")
+	})
+})
+
+describe("isOutdatedCompletion", () => {
+	const completed = { type: "task_completed", taskId: "t1" } as const
+
+	it.each([
+		["the reopened copy offers to resume", completed, { taskId: "t1", taskStatus: TaskStatus.Resumable }, true],
+		["the reopened copy shows its result", completed, { taskId: "t1", taskStatus: TaskStatus.Idle }, true],
+		["the task itself is open", completed, { taskId: "t1", taskStatus: TaskStatus.Running }, false],
+		["another task is open", completed, { taskId: "t2", taskStatus: TaskStatus.Resumable }, false],
+		["no task is open", completed, undefined, false],
+		[
+			"it is another event",
+			{ type: "task_resumable", taskId: "t1" } as const,
+			{ taskId: "t1", taskStatus: TaskStatus.Resumable },
+			false,
+		],
+	])("when %s", (_case, event, open, outdated) => {
+		expect(isOutdatedCompletion(event, open)).toBe(outdated)
+	})
 })
 
 describe("wasDeletedFrom", () => {
