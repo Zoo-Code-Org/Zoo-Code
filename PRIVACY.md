@@ -24,7 +24,7 @@ go—and, importantly, where they don't.
   (e.g., OpenAI, Anthropic, OpenRouter) to generate responses. We do not store
   that model-request context, but AI providers may process it per their privacy
   policies. Remote control, described below, is separate: that task transcript
-  is stored for 7 days.
+  is stored for 7 days after it was last sent.
 - **Prompts & AI Requests**: When you use AI-powered features, your prompts and
   relevant project context are sent to your chosen AI model provider (e.g.,
   OpenAI, Anthropic, OpenRouter) to generate responses. We do not store or
@@ -32,7 +32,8 @@ go—and, importantly, where they don't.
   store data per their terms of service. If you choose Zoo Code Cloud as the
   provider (proxy mode), prompts may transit Zoo Code servers only to forward
   them to the upstream model and are not stored. Remote control, described
-  below, is separate: that task transcript is stored for 7 days.
+  below, is separate: that task transcript is stored for 7 days after it was
+  last sent.
 - **Remote control**: Turning on remote control is optional. When you do, Zoo
   Code sends that task's conversation, the file contents included in the task,
   and command output to your Zoo account. Zoo stores that transcript for 7 days
