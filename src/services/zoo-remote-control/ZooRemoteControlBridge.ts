@@ -768,10 +768,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	/** The previous task may already be closed when opening another one fails, so the chat shows what is open now. */
 	private refreshChatOnFailure<T>(opening: Promise<T>): Promise<T> {
-		return opening.catch(async (error) => {
-			await this.refreshChat()
-			throw error
-		})
+		return opening.catch((error) => this.refreshChat().then(() => Promise.reject(error)))
 	}
 
 	private async resetChat(task: Task): Promise<void> {
@@ -797,13 +794,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** Same start as the chat box, so the task keeps the usual mistake and repetition limits. */
 	private async startTask(text: string, beforeReplace: () => void, epoch: number): Promise<string> {
 		// Reset before the task runs: it can ask something then, and a reset would disable the buttons of that ask.
-		const task = await this.refreshChatOnFailure(
-			this.provider.createTask(text, undefined, undefined, {
-				segments: userSegments(text),
-				beforeReplace,
-				beforeRun: (task) => this.resetChat(task),
-			}),
-		)
+		const options = { segments: userSegments(text), beforeReplace, beforeRun: (task: Task) => this.resetChat(task) }
+		const task = await this.refreshChatOnFailure(this.provider.createTask(text, undefined, undefined, options))
 		// The user no longer wants it, so it is not shared, and the dashboard learns that it never ran.
 		if (task.abort || task.abandoned) throw new Error("The task was closed in the IDE before it ran")
 		// The session may have ended while the task started; a late start must not share it again.

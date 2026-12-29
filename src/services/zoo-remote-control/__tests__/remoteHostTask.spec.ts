@@ -113,7 +113,12 @@ describe("toRemoteHostTask", () => {
 			const { task, host } = setup({ pendingAsk: true, ask })
 			await host.submitMessage("try the other file")
 			expect(task.submitUserMessage).not.toHaveBeenCalled()
-			expect(task.messageQueueService.addMessage).toHaveBeenCalledOnce()
+			expect(task.messageQueueService.addMessage).toHaveBeenCalledExactlyOnceWith(
+				"try the other file",
+				undefined,
+				userSegments("try the other file"),
+				{ remote: true },
+			)
 		},
 	)
 
@@ -166,7 +171,12 @@ describe("toRemoteHostTask", () => {
 		task.clineMessages.unshift({ ts: 42, type: "ask", ask: "followup" })
 		await host.submitMessage("try the other file")
 		expect(task.submitUserMessage).not.toHaveBeenCalled()
-		expect(task.messageQueueService.addMessage).toHaveBeenCalledOnce()
+		expect(task.messageQueueService.addMessage).toHaveBeenCalledExactlyOnceWith(
+			"try the other file",
+			undefined,
+			userSegments("try the other file"),
+			{ remote: true },
+		)
 	})
 
 	it.each([{ abort: true }, { abandoned: true }])("refuses a message for a stopping task (%o)", async (stopping) => {

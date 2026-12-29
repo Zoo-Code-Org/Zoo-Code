@@ -476,7 +476,8 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 			task.processQueuedMessages()
 		} catch (error) {
 			if (relPathForErrorHandling) {
-				await finalizePartialToolAskIfNeeded(relPathForErrorHandling)
+				// The agent must still get a result, for the error that came first.
+				await finalizePartialToolAskIfNeeded(relPathForErrorHandling).catch((e) => console.error(e))
 			}
 			await handleError("edit_file", error as Error)
 			await task.diffViewProvider.reset()

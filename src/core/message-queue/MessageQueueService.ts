@@ -56,6 +56,12 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		return message
 	}
 
+	/** Puts messages that were sent earlier, to a task this one takes over from, before the ones already here. */
+	public putFirst(earlier: QueuedMessage[]): void {
+		this._messages.unshift(...earlier)
+		this.emit("stateChanged", this._messages)
+	}
+
 	public removeMessage(id: string): boolean {
 		const { index, message } = this.findMessage(id)
 

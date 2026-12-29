@@ -11,6 +11,7 @@ import { ClineProvider } from "../core/webview/ClineProvider"
 import { MessageQueueService } from "../core/message-queue/MessageQueueService"
 import { TaskScheduler } from "../core/task/TaskScheduler"
 import { LifecycleTransitionError } from "../core/task-persistence"
+import { makeProviderStub } from "./helpers/provider-stub"
 
 const parentHistoryItem: HistoryItem = {
 	id: "parent-1",
@@ -107,7 +108,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			parentTask.messageQueueService.addMessage("from the dashboard", undefined, undefined, { remote: true })
 			return true
 		})
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask: vi.fn(() => parentTask),
@@ -119,7 +120,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			log: vi.fn(),
 			isViewLaunched: false,
 			taskHistoryStore: makeStoreStub(),
-		} as unknown as ClineProvider
+		})
 
 		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
 			parentTaskId: "parent-1",
@@ -140,7 +141,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		const restored = { taskId: "parent-1", messageQueueService: new MessageQueueService() }
 		const child = { taskId: "child-1", run: vi.fn(), messageQueueService: new MessageQueueService() }
 		const persistError = new Error("parent metadata persist failed")
-		const provider = {
+		const provider = makeProviderStub({
 			taskScheduler: new TaskScheduler(),
 			emit: vi.fn(),
 			getCurrentTask: vi.fn(() => parentTask),
@@ -156,7 +157,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			log: vi.fn(),
 			isViewLaunched: false,
 			taskHistoryStore: makeStoreStub({ atomicReadAndUpdate: vi.fn().mockRejectedValue(persistError) }),
-		} as unknown as ClineProvider
+		})
 
 		await expect(
 			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {

@@ -652,6 +652,25 @@ describe("editFileTool", () => {
 			)
 		})
 
+		it("still reports an unexpected error when passing on what the user wrote with its prompt fails", async () => {
+			const refused = new Error("the mode is not allowed")
+			const unexpected = new Error("disk full")
+			const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+			mockTask.userInputContent = vi.fn().mockRejectedValue(refused)
+			await executeEditFileTool({}, { isPartial: true })
+			await executeEditFileTool({}, { isPartial: true })
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "/deploy" })
+			mockAskApproval.mockRejectedValue(unexpected)
+
+			await executeEditFileTool()
+
+			expect(consoleError).toHaveBeenCalledWith(refused)
+			expect(mockHandleError).toHaveBeenCalledExactlyOnceWith("edit_file", unexpected)
+			expect(mockTask.diffViewProvider.reset).toHaveBeenCalled()
+			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
+			consoleError.mockRestore()
+		})
+
 		it("finalizes a partial tool preview row on no-op success (no changes needed)", async () => {
 			// Path stabilization requires two consecutive calls with the same path
 			await executeEditFileTool(

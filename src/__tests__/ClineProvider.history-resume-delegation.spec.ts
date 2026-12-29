@@ -741,7 +741,10 @@ describe("History resume delegation - parent metadata transitions", () => {
 			taskId: "parent-1",
 			messageQueueService: new MessageQueueService(),
 			resumeAfterDelegation: vi.fn(async () => parent.messageQueueService.messages.map(({ text }) => text)),
-			overwriteClineMessages: vi.fn().mockResolvedValue(undefined),
+			// The parent is open by now, so a message can reach it before those of the child are passed on.
+			overwriteClineMessages: vi.fn(async () => {
+				parent.messageQueueService.addMessage("third", undefined, undefined, { remote: true })
+			}),
 			overwriteApiConversationHistory: vi.fn().mockResolvedValue(undefined),
 		}
 		const parentItem = { id: "parent-1", status: "delegated", awaitingChildId: "child-1", childIds: [], ts: 1 }
@@ -773,8 +776,8 @@ describe("History resume delegation - parent metadata transitions", () => {
 		})
 		await vi.waitFor(() => expect(parent.resumeAfterDelegation).toHaveBeenCalledOnce())
 
-		await expect(parent.resumeAfterDelegation.mock.results[0].value).resolves.toEqual(["first", "second"])
-		expect(parent.messageQueueService.messages.map(({ remote }) => remote)).toEqual([true, true])
+		await expect(parent.resumeAfterDelegation.mock.results[0].value).resolves.toEqual(["first", "second", "third"])
+		expect(parent.messageQueueService.messages.every(({ remote }) => remote)).toBe(true)
 	})
 
 	it("reopenParentFromDelegation sets skipPrevResponseIdOnce via resumeAfterDelegation", async () => {

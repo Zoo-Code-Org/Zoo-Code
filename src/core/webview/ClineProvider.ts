@@ -290,9 +290,8 @@ type GetStateOptions = {
 
 /** A remote message counts as delivered once it is queued, so the next task gets it. It cannot approve anything there. */
 function passOnRemote(queued: Task["messageQueueService"]["messages"] | undefined, next: Task): void {
-	for (const { remote, text, images, segments } of queued ?? []) {
-		if (remote) next.messageQueueService.addMessage(text, images, segments, { remote })
-	}
+	const earlier = queued?.filter(({ remote }) => remote)
+	if (earlier?.length) next.messageQueueService.putFirst(earlier)
 }
 
 function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, task: Task): void {
@@ -2500,7 +2499,6 @@ export class ClineProvider
 					refused = true
 					guard?.beforeApply()
 					refused = false
-
 					const previous = stored as ProviderSettings
 					try {
 						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal, openTaskId)

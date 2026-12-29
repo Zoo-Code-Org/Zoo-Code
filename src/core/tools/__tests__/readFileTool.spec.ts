@@ -149,6 +149,11 @@ function createMockTask(options: MockTaskOptions = {}) {
 	}
 }
 
+/** The double has every Task member that ReadFileTool uses. */
+function asTask(mockTask: ReturnType<typeof createMockTask>) {
+	return mockTask as unknown as Task
+}
+
 function createMockCallbacks() {
 	return {
 		pushToolResult: vi.fn(),
@@ -807,8 +812,7 @@ describe("ReadFileTool", () => {
 		mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: "also check b.ts", images: undefined })
 		mockedFsReadFile.mockRejectedValue(new Error("ENOENT"))
 
-		const args = [{ path: "gone.ts" }, mockTask, callbacks] as unknown
-		await readFileTool.execute(...(args as Parameters<typeof readFileTool.execute>))
+		await readFileTool.execute({ path: "gone.ts" }, asTask(mockTask), callbacks)
 
 		const result = callbacks.pushToolResult.mock.calls[0][0]
 		expect(result).toContain(JSON.stringify({ status: "approved", feedback: "also check b.ts" }))
@@ -823,8 +827,7 @@ describe("ReadFileTool", () => {
 		mockTask.api.getModel.mockReturnValue({ info: { supportsImages: true } })
 		mockTask.providerRef.deref.mockReturnValue({ getState: vi.fn().mockRejectedValue(new Error("EACCES")) })
 
-		const args = [{ path: "a.ts" }, mockTask, callbacks] as unknown
-		await readFileTool.execute(...(args as Parameters<typeof readFileTool.execute>))
+		await readFileTool.execute({ path: "a.ts" }, asTask(mockTask), callbacks)
 
 		const [status, sentImage, content] = callbacks.pushToolResult.mock.calls[0][0]
 		expect(status.text).toContain(JSON.stringify({ status: "approved", feedback: "also check b.ts" }))
@@ -856,8 +859,11 @@ describe("ReadFileTool", () => {
 			mockTask.ask.mockResolvedValue({ response: answer.response, text: "also check b.ts", images: [image] })
 			mockedFsReadFile.mockResolvedValue(Buffer.from("legacy content"))
 
-			const args = [{ files: [{ path: "legacy.ts" }] }, mockTask, callbacks] as unknown
-			await readFileTool.execute(...(args as Parameters<typeof readFileTool.execute>))
+			await readFileTool.execute(
+				{ files: [{ path: "legacy.ts" }], _legacyFormat: true },
+				asTask(mockTask),
+				callbacks,
+			)
 
 			const result = callbacks.pushToolResult.mock.calls[0][0]
 			const text = answer.supportsImages ? result[0].text : result
@@ -882,8 +888,11 @@ describe("ReadFileTool", () => {
 			})
 			mockedFsReadFile.mockResolvedValue(Buffer.from("legacy content"))
 
-			const args = [{ files: [{ path: "legacy.ts" }] }, mockTask, callbacks] as unknown
-			await readFileTool.execute(...(args as Parameters<typeof readFileTool.execute>))
+			await readFileTool.execute(
+				{ files: [{ path: "legacy.ts" }], _legacyFormat: true },
+				asTask(mockTask),
+				callbacks,
+			)
 
 			const result = callbacks.pushToolResult.mock.calls[0][0]
 			expect(Array.isArray(result) ? result.length - 1 : 0).toBe(support.images)
