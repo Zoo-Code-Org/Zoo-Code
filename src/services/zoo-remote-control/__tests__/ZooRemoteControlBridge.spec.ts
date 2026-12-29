@@ -560,6 +560,35 @@ describe("ZooRemoteControlBridge", () => {
 		},
 	)
 
+	it("lets a start replace the task of an earlier start that was still opening when it arrived", async () => {
+		useLiveTask()
+		let count = 0
+		provider.createTask.mockImplementation(async (...args: unknown[]) => {
+			await new Promise((resolve) => setTimeout(resolve, 5_000))
+			;(args[3] as { beforeReplace: () => void }).beforeReplace()
+			return useLiveTask({ taskId: `started-${(count += 1)}` })
+		})
+		for (const commandId of ["a", "b"]) {
+			client.getCommands.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: { commands: [{ commandId, type: "start_task", payload: { text: commandId } }] },
+			})
+		}
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(4_500)
+		// Both have arrived, in separate polls, and the first task has not opened yet.
+		expect(client.getCommands.mock.calls.length).toBeGreaterThan(1)
+		expect(count).toBe(0)
+		await vi.advanceTimersByTimeAsync(10_000)
+
+		expect(client.ackCommand.mock.calls).toEqual([
+			[{ commandId: "a", status: "acked" }],
+			[{ commandId: "b", status: "acked" }],
+		])
+		bridge.dispose()
+	})
+
 	it("resets the chat before a task started from the dashboard runs, so its first question keeps its buttons", async () => {
 		useLiveTask()
 		const order: string[] = []

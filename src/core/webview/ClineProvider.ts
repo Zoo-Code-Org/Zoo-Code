@@ -1611,7 +1611,8 @@ export class ClineProvider
 			options?.beforeReplace?.()
 			refused = false
 		}
-		// A guarded restore can still be refused, so the open task keeps its settings until it is replaced.
+		// A guarded restore can still be refused, so the open task keeps its settings until it is replaced. The undo of
+		// a refused one drops the token after a sign-out, which can be what ended the session.
 		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {
 			const expectedCurrentTaskId = options?.beforeReplace ? null : historyItem.id
 			const base = { persistModeConfig: false, ...persistence, expectedCurrentTaskId }
@@ -1626,7 +1627,6 @@ export class ClineProvider
 					const isInUse = this.contextProxy.getValue("currentApiConfigName") === name
 					if (isSuperseded() || !isInUse || saves !== this.appliedProfileSaves)
 						throw new Error("another task, profile or model is in use")
-					// A sign-out can be what ended the session, and must not be undone.
 					if (!resolveZooGatewaySessionToken(settings.zooSessionToken)) delete settings.zooSessionToken
 				}
 				const undoing = { ...base, settings, beforeApply: assertInUse, runToCompletion: true }
@@ -2254,7 +2254,7 @@ export class ClineProvider
 				// that only contain 'id' and 'name' fields. Activating such a profile would
 				// overwrite the CLI's working API configuration with empty settings.
 				// Skip activation if the profile has no apiProvider set - this indicates
-				// an unconfigured/empty profile.
+				// an unconfigured/empty profile. It can lose its provider after this check, so the change checks again.
 				const fullProfile = await this.providerSettingsManager.getProfile({ name: profile.name })
 				const hasActualSettings = !!fullProfile.apiProvider
 
@@ -2268,7 +2268,6 @@ export class ClineProvider
 								expectedCurrentTaskId,
 								beforeApply: (profile) => {
 									this.assertTaskStillOpen(expectedCurrentTaskId)
-									// It can have lost its provider since the check above.
 									if (profile && !profile.apiProvider) throw new ModeProfileRefusedError()
 									assertAllowed?.(profile)
 								},
@@ -5198,6 +5197,9 @@ export class ClineProvider
 			)
 		}
 
+		// Disposing the parent replaces its queue, so this list keeps what arrives until then.
+		const queuedForParent = parent.messageQueueService?.messages ?? []
+
 		// 3) Enforce single-open invariant by closing/disposing the parent first
 		//    This ensures we never have >1 tasks open at any time during delegation.
 		//    Await abort completion to ensure clean disposal and prevent unhandled rejections.
@@ -5340,6 +5342,10 @@ export class ClineProvider
 			}
 			throw err
 		}
+
+		// A remote message counts as delivered once it is queued. It cannot approve anything in the child.
+		const remote = queuedForParent.filter((message) => message.remote)
+		remote.forEach((m) => child.messageQueueService.addMessage(m.text, m.images, m.segments, { remote: true }))
 
 		// Stamp only committed delegations; rejected ones must not link to a rolled-back child.
 		try {

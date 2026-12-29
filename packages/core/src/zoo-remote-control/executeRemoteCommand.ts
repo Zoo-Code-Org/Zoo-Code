@@ -162,10 +162,13 @@ type UnfinishedStop = { stopInstanceId: string }
 
 /**
  * The task that was open when a batch of commands arrived. A command can wait behind a slow one, and a task the
- * user opens meanwhile may not be closed for it. A start or resume that lands puts its own task here, so that a
- * later command of the batch can replace that one.
+ * user opens meanwhile may not be closed for it.
  */
-type ZooRemoteCommandArrival = { openTaskId: string | undefined }
+export type ZooRemoteCommandArrival = {
+	readonly openTaskId: string | undefined
+	/** A start or resume reports the task it opened, so that a later command can replace that one. */
+	replacedBy: (taskId: string) => void
+}
 
 export type ZooRemoteCommandDelivery = {
 	command: ZooRemoteCommand
@@ -263,8 +266,9 @@ export async function executeRemoteCommand(
 
 	/** `replace` resolves with the task it opened. The user can have opened yet another one by then. */
 	const replaceOpenTask = async (replace: (beforeReplace: () => void) => Promise<string>) => {
-		const arrival = options.arrival ?? { openTaskId: host.getCurrentTask()?.taskId }
-		arrival.openTaskId = await replace(beforeReplacing(arrival.openTaskId))
+		const { openTaskId } = options.arrival ?? { openTaskId: host.getCurrentTask()?.taskId }
+		const openedTaskId = await replace(beforeReplacing(openTaskId))
+		options.arrival?.replacedBy(openedTaskId)
 		applied = true
 		unsentAck = { commandId: command.commandId, status: "acked" }
 	}

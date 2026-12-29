@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { executeRemoteCommand as executeWithHandledCommands } from "../executeRemoteCommand.js"
+import { RemoteCommandQueue } from "../remoteCommandQueue.js"
 import type {
 	ZooRemoteCommandHost,
 	ZooRemoteCommandHostTask,
@@ -948,7 +949,7 @@ describe("executeRemoteCommand", () => {
 	])("goes by the task that was open when the batch of $type arrived, not when its turn comes", async (command) => {
 		const run = async (arrived: string | undefined, atItsTurn: string, openedAfterFirst?: string) => {
 			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
-			const arrival = { openTaskId: arrived }
+			const arrival = new RemoteCommandQueue(vi.fn()).arrive(arrived)
 			const opened = command.type === "resume_task" ? command.taskId : "started"
 			let open = atItsTurn
 			let replaced = 0

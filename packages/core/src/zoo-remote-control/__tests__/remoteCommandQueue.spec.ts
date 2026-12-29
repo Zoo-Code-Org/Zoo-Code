@@ -75,17 +75,70 @@ describe("RemoteCommandQueue", () => {
 		expect(ran).toEqual(["a", "b", "a", "b"])
 	})
 
-	it.each(["terminal_operation", "cancel_task", "end_remote_session"] as const)(
-		"lets %s pass a slow command, but only after a short wait",
-		async (type) => {
-			add("slow", "message", deferred().promise)
-			add("stop", type)
-			await vi.advanceTimersByTimeAsync(STOP_COMMAND_MAX_WAIT_MS - 1)
-			expect(ran).toEqual(["slow"])
-			await vi.advanceTimersByTimeAsync(1)
-			expect(ran).toEqual(["slow", "stop"])
-		},
-	)
+	it.each([
+		{ type: "terminal_operation", payload: { terminalOperation: "abort" } },
+		{ type: "cancel_task" },
+		{ type: "end_remote_session" },
+	] as const)("lets $type pass a slow command, but only after a short wait", async (command) => {
+		add("slow", "message", deferred().promise)
+		queue.enqueue(
+			{ commandId: "stop", ...command },
+			() => true,
+			async () => void ran.push("stop"),
+		)
+		await vi.advanceTimersByTimeAsync(STOP_COMMAND_MAX_WAIT_MS - 1)
+		expect(ran).toEqual(["slow"])
+		await vi.advanceTimersByTimeAsync(1)
+		expect(ran).toEqual(["slow", "stop"])
+	})
+
+	it("keeps a terminal Continue behind a slow command, because it lets the task go on", async () => {
+		const slow = deferred()
+		add("slow", "switch_model", slow.promise)
+		const command = { type: "terminal_operation", payload: { terminalOperation: "continue" } } as const
+		queue.enqueue(
+			{ commandId: "go on", ...command },
+			() => true,
+			async () => void ran.push("go on"),
+		)
+		await vi.advanceTimersByTimeAsync(STOP_COMMAND_MAX_WAIT_MS * 10)
+		expect(ran).toEqual(["slow"])
+		slow.resolve()
+		await settle()
+		expect(ran).toEqual(["slow", "go on"])
+	})
+
+	describe("arrive", () => {
+		it("tells the batches that wait which task replaced the one that was open when they arrived", () => {
+			add("slow", "start_task", deferred().promise)
+			const first = queue.arrive("x")
+			const sameTask = queue.arrive("x")
+			const noTask = queue.arrive(undefined)
+			const openedByUser = queue.arrive("y")
+			first.replacedBy("a")
+			expect([first, sameTask, noTask, openedByUser].map((arrival) => arrival.openTaskId)).toEqual([
+				"a",
+				"a",
+				"a",
+				"y",
+			])
+			sameTask.replacedBy("b")
+			expect(noTask.openTaskId).toBe("b")
+		})
+
+		it("forgets the batches of an ended session, and those whose commands have all run", async () => {
+			add("slow", "start_task", deferred().promise)
+			const before = queue.arrive("x")
+			queue.reset()
+			const next = queue.arrive("x")
+			before.replacedBy("a")
+			expect(next.openTaskId).toBe("x")
+
+			const idle = new RemoteCommandQueue(log)
+			for (const id of ["1", "2", "3"]) idle.arrive(id)
+			expect(idle["arrivals"]).toHaveLength(1)
+		})
+	})
 
 	it("runs a stop right after a quick command and leaves no timer behind", async () => {
 		const quick = deferred()

@@ -147,6 +147,7 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 		let relPathForErrorHandling: string | undefined
 		let operationPreviewForErrorHandling: string | undefined
 
+		// Once it is answered, an error must not ask again. Text sent with the answer must still reach the agent.
 		const finalizePartialToolAskIfNeeded = async (relPath: string): Promise<void> => {
 			if (!this.didSendPartialToolAsk) {
 				return
@@ -168,7 +169,6 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 
 			// Finalize the existing partial tool ask row so the UI doesn't get stuck in a spinner state.
 			const answer = await task.ask("tool", JSON.stringify(sharedMessageProps), false).catch(() => undefined)
-			// Answered, so an error below must not ask again. Text sent with the answer must still reach the agent.
 			this.didSendPartialToolAsk = false
 			if (!answer?.text) return
 			await task.say("user_feedback", answer.text, answer.images)

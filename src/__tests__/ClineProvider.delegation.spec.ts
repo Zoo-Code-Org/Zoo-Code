@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from "vitest"
 import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers, RooCodeEventName } from "@roo-code/types"
 import { ClineProvider } from "../core/webview/ClineProvider"
+import { MessageQueueService } from "../core/message-queue/MessageQueueService"
 import { TaskScheduler } from "../core/task/TaskScheduler"
 import { LifecycleTransitionError } from "../core/task-persistence"
 
@@ -92,6 +93,46 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		expect(handleModeSwitch).not.toHaveBeenCalled()
 		expect(createTask).not.toHaveBeenCalled()
 		expect(taskHistoryStore.atomicReadAndUpdate).not.toHaveBeenCalled()
+	})
+
+	it("hands the child the remote messages that arrived while the parent was closing", async () => {
+		const parentTask = { ...makeParentTask(), messageQueueService: new MessageQueueService() }
+		const child = {
+			taskId: "child-1",
+			run: vi.fn().mockResolvedValue(undefined),
+			messageQueueService: new MessageQueueService(),
+		}
+		parentTask.flushPendingToolResultsToHistory.mockImplementation(async () => {
+			parentTask.messageQueueService.addMessage("from the IDE")
+			parentTask.messageQueueService.addMessage("from the dashboard", undefined, undefined, { remote: true })
+			return true
+		})
+		const provider = {
+			taskScheduler: new TaskScheduler(),
+			emit: vi.fn(),
+			getCurrentTask: vi.fn(() => parentTask),
+			removeClineFromStack: vi.fn(async () => {
+				parentTask.messageQueueService.addMessage("last moment", undefined, undefined, { remote: true })
+				parentTask.messageQueueService.dispose()
+			}),
+			createTask: vi.fn().mockResolvedValue(child),
+			log: vi.fn(),
+			isViewLaunched: false,
+			taskHistoryStore: makeStoreStub(),
+		} as unknown as ClineProvider
+
+		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			parentTaskId: "parent-1",
+			message: "Do something",
+			initialTodos: [],
+			mode: "code",
+		})
+
+		// One from the IDE would approve the child's next prompt, so it is not passed on.
+		expect(child.messageQueueService.messages).toMatchObject([
+			{ text: "from the dashboard", remote: true },
+			{ text: "last moment", remote: true },
+		])
 	})
 
 	it("clears a matching pending action when delegation commits", async () => {
