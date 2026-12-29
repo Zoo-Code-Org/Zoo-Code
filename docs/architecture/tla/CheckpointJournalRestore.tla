@@ -1,9 +1,11 @@
----- MODULE CheckpointRestore ----
+---- MODULE CheckpointJournalRestore ----
 \* Purpose: model restore of a worktree file from a checkpoint (ShadowCheckpointService).
-\*\* Source at head: restoreCheckpoint (ShadowCheckpointService) runs git clean -f -d, git reset --hard and trims later checkpoints.
+\* Renamed from CheckpointRestore to avoid colliding with PR #2855.
+\* Source at head: restoreCheckpoint (ShadowCheckpointService) runs git clean -f -d, git reset --hard and trims later checkpoints.
 
-\* restoreFile(commitHash, filePath) and isPathIgnored are not implemented at head; this is the planned single-file restore.
-\* Target rule: it keeps HEAD and checkpoint history. Sink: the worktree file replacement.
+\* restoreFile(commitHash, filePath), isPathIgnored, and the missing-entry delete path are planned.
+\* Planned-only guards not yet at head: live-edit check, containment check, and ignore check on delete.
+\* Target rule: it keeps HEAD and checkpoint history. Sink: the worktree file replacement or delete.
 
 \* Failures this change must prevent, one sentence each:
 
@@ -11,13 +13,14 @@
 \*  F2  Restore overwrites a live edit whose replacement content is not ready.
 
 \*  F3  Restore proceeds on a path that the containment check rejected before any Git call.
-\* Invariants (opposite of F1-F3): VerdictsBeforeWrite, LiveEditPreserved, ContainedBeforeGit.
+\*  F4  Delete of a missing entry proceeds on a path that the ignore check should block.
+\* Invariants (opposite of F1-F4): VerdictsBeforeWrite, LiveEditPreserved, ContainedBeforeGit.
 
 \* HeadKept is structural: no action in this model moves HEAD, so it is a null-result line.
 \* EXPECTED before the run: base cfg passes clean; each variant fails exactly its named invariant.
 
-\* Configs: CheckpointRestore.cfg (Mode Fixed, must pass) plus one variant per mode:
-\*   .IgnoreLookupFails, .LiveEditOverwritten, .UncontainedPath.
+\* Configs: CheckpointJournalRestore.cfg (Mode Fixed, must pass) plus one variant per mode:
+\*   .IgnoreLookupFails, .DeleteIgnoresPath, .LiveEditOverwritten, .UncontainedPath.
 
 \* Oracles: the Git ls-tree and check-ignore results, replacement content readiness, and
 \*   shadow-index staging (staging happens only after the verdicts; not modeled).
@@ -28,10 +31,10 @@
 \* Adjacency: WriteToFileStreamState.tla and DiffViewTeardown.tla share the carrier pattern;
 
 \*   CheckpointJournal.tla is the journal writer.
-\* Result: EXPECTED held. Base cfg passes clean at 1944 distinct states; each variant fails
+\* Result: EXPECTED held. Base cfg passes clean at 3024 distinct states; each variant fails
 
 \*   exactly its named invariant. HeadKept holds in every mode (structural null result).
-\* Cost: the 4-config gate ran in about 5 s wall (TLC 2.19, direct java, metadir outside the repo).
+\* Cost: the 5-config gate ran in about 5 s wall (TLC 2.19, direct java, metadir outside the repo).
 
 EXTENDS Common
 Mode == "Fixed"
@@ -55,7 +58,7 @@ TypeOK ==
   /\ liveEditAtWrite \in BOOLEAN
   /\ containedAtWrite \in BOOLEAN
   /\ writeVerdict \in {"none", "ok", "blocked"}
-  /\ file \in {"orig", "restored"}
+  /\ file \in {"orig", "restored", "deleted"}
   /\ head \in {"kept", "moved"}
   /\ targetEntry \in Eids \cup {"none"}
   /\ journal \in [Eids -> {Valid, Torn}]
@@ -117,8 +120,8 @@ SetJournal ==
   /\ UNCHANGED <<ignoreVerdict, lookupVerdict, contained, liveEdit, replacementReady,
                 liveEditAtWrite, containedAtWrite, writeVerdict, file, head, targetEntry>>
 
-\* Restore writes the replacement content. The fixed mode writes only after every verdict
-\*   is definite and the live edit is safe; each variant drops exactly one guard.
+\* Restore writes or deletes the file. Fixed mode requires definite verdicts and checks
+\*   ignore on both found (restore) and missing (delete) paths.
 
 Restore ==
   /\ file = "orig"
@@ -133,28 +136,45 @@ Restore ==
        /\ writeVerdict' = "ok"
        /\ liveEditAtWrite' = liveEdit
        /\ containedAtWrite' = contained)
+   \/ (Mode = "Fixed"
+       /\ contained
+       /\ ignoreVerdict = "nomatch"
+       /\ lookupVerdict = "missing"
+       /\ (~liveEdit \/ replacementReady)
+       /\ file' = "deleted"
+       /\ writeVerdict' = "ok"
+       /\ liveEditAtWrite' = liveEdit
+       /\ containedAtWrite' = contained)
    \/ (Mode = "IgnoreLookupFails"
        /\ contained
        /\ (~liveEdit \/ replacementReady)
-       /\ file' = "restored"
+       /\ file' = (IF lookupVerdict = "missing" THEN "deleted" ELSE "restored")
        /\ writeVerdict' =
-            (IF ignoreVerdict # "nomatch" \/ lookupVerdict # "found"
+            (IF ignoreVerdict # "nomatch" \/ lookupVerdict = "error"
              THEN "blocked" ELSE "ok")
+       /\ liveEditAtWrite' = liveEdit
+       /\ containedAtWrite' = contained)
+   \/ (Mode = "DeleteIgnoresPath"
+       /\ contained
+       /\ lookupVerdict = "missing"
+       /\ (~liveEdit \/ replacementReady)
+       /\ file' = "deleted"
+       /\ writeVerdict' = (IF ignoreVerdict # "nomatch" THEN "blocked" ELSE "ok")
        /\ liveEditAtWrite' = liveEdit
        /\ containedAtWrite' = contained)
    \/ (Mode = "LiveEditOverwritten"
        /\ contained
        /\ ignoreVerdict = "nomatch"
-       /\ lookupVerdict = "found"
-       /\ file' = "restored"
+       /\ lookupVerdict \in {"found", "missing"}
+       /\ file' = (IF lookupVerdict = "missing" THEN "deleted" ELSE "restored")
        /\ writeVerdict' = "ok"
        /\ liveEditAtWrite' = liveEdit
        /\ containedAtWrite' = contained)
    \/ (Mode = "UncontainedPath"
        /\ ignoreVerdict = "nomatch"
-       /\ lookupVerdict = "found"
+       /\ lookupVerdict \in {"found", "missing"}
        /\ (~liveEdit \/ replacementReady)
-       /\ file' = "restored"
+       /\ file' = (IF lookupVerdict = "missing" THEN "deleted" ELSE "restored")
        /\ writeVerdict' = "ok"
        /\ liveEditAtWrite' = liveEdit
        /\ containedAtWrite' = contained)
@@ -167,11 +187,11 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-VerdictsBeforeWrite == file = "restored" => writeVerdict = "ok"
+VerdictsBeforeWrite == file \in {"restored", "deleted"} => writeVerdict = "ok"
 
-LiveEditPreserved == file = "restored" => ~liveEditAtWrite \/ replacementReady
+LiveEditPreserved == file \in {"restored", "deleted"} => ~liveEditAtWrite \/ replacementReady
 
-ContainedBeforeGit == file = "restored" => containedAtWrite
+ContainedBeforeGit == file \in {"restored", "deleted"} => containedAtWrite
 
 HeadKept == head = "kept"
 

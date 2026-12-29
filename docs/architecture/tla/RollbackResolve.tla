@@ -3,6 +3,11 @@
 \* Source: rollbackStep, rollbackFile, restoreLatestFile. Sink: the worktree restore (the
 
 \*   restoreFile call) and the RollbackStepOutcome record.
+\* Planned design-target guards not yet in #2709 rollback.ts: run-once, fresh-snapshot,
+\*   and newer-edit checks.
+\* Intended contract: reject empty stepId; #2709 uses if (stepCheckpointId) so "" and
+\*   undefined both restore the latest entry.
+\* Moved baseline: ReopenRepo advances baseHash to moved; MovedBaseline uses baseHash.
 \* Failures this change must prevent, one sentence each:
 
 \*  F1  An empty stepCheckpointId takes the forward-restore branch instead of rejection.
@@ -28,11 +33,11 @@
 \* Review ratchet (PR 2964, threads 4904856889, 4904856893): 1 covered (each variant config names one invariant),
 \* 1 gap (the check and the restore stay one action).
 
-\* Adjacency: CheckpointJournal.tla owns the journal; CheckpointRestore.tla owns the verdicts.
-\* Result: EXPECTED held. Base cfg passes clean at 80 distinct states; each variant fails
+\* Adjacency: CheckpointJournal.tla owns the journal; CheckpointJournalRestore.tla owns the verdicts.
+\* Result: EXPECTED held. Base cfg passes clean at 160 distinct states; each variant fails
 
 \*   exactly its named invariant.
-\* Cost: the 7-config gate ran in about 10 s wall (TLC 2.19, direct java, metadir outside the repo).
+\* Cost: the 7-config gate ran in about 5 s wall (TLC 2.19, direct java, metadir outside the repo).
 
 EXTENDS Common, Integers
 Mode == "Fixed"
@@ -41,15 +46,16 @@ StepIds == {"", "c1", "c2", "undef"}
 TargetDomain == {"none", "entry", "taskStart", "moved", "forward"}
 VersionDomain == {"none", "base", "newer"}
 
-VARIABLES stepId, journal, target, restored, restores, writeVersion, liveVersion,
+VARIABLES stepId, journal, baseHash, target, restored, restores, writeVersion, liveVersion,
           snapObs, snapCur
 
-vars == <<stepId, journal, target, restored, restores, writeVersion, liveVersion,
+vars == <<stepId, journal, baseHash, target, restored, restores, writeVersion, liveVersion,
          snapObs, snapCur>>
 
 TypeOK ==
   /\ stepId \in StepIds
   /\ journal \in [Eids -> {Valid, Torn}]
+  /\ baseHash \in {"taskStart", "moved"}
   /\ target \in TargetDomain
   /\ restored \in BOOLEAN
   /\ restores \in 0..2
@@ -61,6 +67,7 @@ TypeOK ==
 Init ==
   /\ stepId = "c1"
   /\ journal = [e \in Eids |-> Valid]
+  /\ baseHash = "taskStart"
   /\ target = "none"
   /\ restored = FALSE
   /\ restores = 0
@@ -75,7 +82,7 @@ Init ==
 SetStepId ==
   /\ ~restored
   /\ \E s \in StepIds : stepId' = s
-  /\ UNCHANGED <<journal, target, restored, restores, writeVersion, liveVersion,
+  /\ UNCHANGED <<journal, baseHash, target, restored, restores, writeVersion, liveVersion,
                 snapObs, snapCur>>
 
 \* The journal can hold a torn entry (the step-resolution read reads the entry the step wrote).
@@ -84,13 +91,21 @@ SetStepId ==
 SetJournal ==
   /\ ~restored
   /\ \E j \in [Eids -> {Valid, Torn}] : journal' = j
-  /\ UNCHANGED <<stepId, target, restored, restores, writeVersion, liveVersion,
+  /\ UNCHANGED <<stepId, baseHash, target, restored, restores, writeVersion, liveVersion,
                 snapObs, snapCur>>
+
+\* ReopenRepo: reopening the shadow repo can advance service.baseHash past task start.
+ReopenRepo ==
+  /\ ~restored
+  /\ baseHash = "taskStart"
+  /\ baseHash' = "moved"
+  /\ UNCHANGED <<stepId, journal, target, restored, restores, writeVersion,
+                liveVersion, snapObs, snapCur>>
 
 \* A newer live edit arrives while the restore is planned.
 NewerEdit ==
   /\ liveVersion' = "newer"
-  /\ UNCHANGED <<stepId, journal, target, restored, restores, writeVersion, snapObs,
+  /\ UNCHANGED <<stepId, journal, baseHash, target, restored, restores, writeVersion, snapObs,
                 snapCur>>
 
 \* A concurrent append publishes C2 during the wait (the concurrent-append reviewer model).
@@ -100,11 +115,11 @@ Publish ==
   /\ ~restored
   /\ snapCur = "s0"
   /\ snapCur' = "s1"
-  /\ UNCHANGED <<stepId, journal, target, restored, restores, writeVersion,
+  /\ UNCHANGED <<stepId, journal, baseHash, target, restored, restores, writeVersion,
                 liveVersion, snapObs>>
 
-\* ResolveStep resolves the restore target and applies it in one step; the fixed mode keeps
-\*   every guard. Each variant mode drops exactly one guard.
+\* ResolveStep resolves the target and applies it in one step. Fixed mode enforces the
+\*   intended contract (reject "") and pins first-step rollback to taskStart.
 
 ResolveStep ==
   /\ \/ (Mode = "Fixed"
@@ -144,7 +159,7 @@ ResolveStep ==
        /\ restores < 1
        /\ snapObs = snapCur
        /\ liveVersion # "newer"
-       /\ target' = "moved"
+       /\ target' = baseHash
        /\ restored' = TRUE
        /\ restores' = 1
        /\ writeVersion' = liveVersion)
@@ -188,9 +203,9 @@ ResolveStep ==
        /\ restored' = TRUE
        /\ restores' = restores + 1
        /\ writeVersion' = liveVersion)
-  /\ UNCHANGED <<stepId, journal, liveVersion, snapObs, snapCur>>
+  /\ UNCHANGED <<stepId, journal, baseHash, liveVersion, snapObs, snapCur>>
 
-Next == SetStepId \/ SetJournal \/ NewerEdit \/ Publish \/ ResolveStep
+Next == SetStepId \/ SetJournal \/ ReopenRepo \/ NewerEdit \/ Publish \/ ResolveStep
 
 Spec == Init /\ [][Next]_vars
 
