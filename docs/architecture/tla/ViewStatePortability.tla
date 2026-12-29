@@ -17,20 +17,21 @@
 \*
 \* EXPECTED: base cfg passes clean; UpdateSettingsContinues, SetValuesFilterBroken, ImportGuardBroken and GetConfigurationLeak violate
 
-\*   NonPortableKeyNeverCrossesBoundary via the store or apiRead clause; HasOwnReplacedWithIn via the profile-lookup clause. Null result: none beyond F1.
+\*   NonPortableKeyNeverCrossesBoundary via the store or apiRead clause; HasOwnReplacedWithIn and GetProfileTruthiness via the profile-lookup clause. Null result: none beyond F1.
 \*
 
 \* Configs (carrier pattern, operator Mode default, MC module): ViewStatePortability.cfg (Mode=Fixed, must pass) plus one variant per control:
-\*   .UpdateSettingsContinues, .SetValuesFilterBroken, .ImportGuardBroken, .HasOwnReplacedWithIn and .GetConfigurationLeak (the C8 correction control).
+\*   .UpdateSettingsContinues, .SetValuesFilterBroken, .ImportGuardBroken, .HasOwnReplacedWithIn, .GetConfigurationLeak (the C8 correction control)
+\*   and .GetProfileTruthiness (the getProfile truthiness gap control).
 
 \* Ratchet: 0 covered, 2 added, 1 gap (getProfile still tests truthiness instead of Object.hasOwn); the body four negative controls are the covered set.
 
 \*   Round 5 (2026-12-22): MC extraction (old thread) and the adjacency header fix are added; six cfgs re-run on the fix commit.
 
 \*
-\* Result: base cfg passed clean (32 distinct states); each of the 5 variants violated NonPortableKeyNeverCrossesBoundary (four via the store or apiRead clause,
+\* Result: base cfg passed clean (32 distinct states); each of the 6 variants violated NonPortableKeyNeverCrossesBoundary (four via the store or apiRead clause,
 
-\*   HasOwnReplacedWithIn via the profile-lookup clause). Cost: 6 TLC runs (1 base + 5 variants), each under a minute, one worker.
+\*   HasOwnReplacedWithIn and GetProfileTruthiness via the profile-lookup clause). Cost: 7 TLC runs (1 base + 6 variants), each under a minute, one worker.
 \*
 
 \* Adjacency: ViewStateDurability.tla is archived on fork branch archive/orphaned-tla-specs; family specs on PR 2959 (open).
@@ -94,7 +95,7 @@ ExportFile ==
   /\ UNCHANGED <<store, apiRead, lookupResolved>>
 
 \* The ProviderSettingsManager deleteConfig lookup (Object.hasOwn). Fixed answers an own key only; HasOwnReplacedWithIn
-\*   answers a prototype key too, so a crafted name resolves settings the record never stored. Gap: getProfile still tests truthiness.
+\*   answers a prototype key too, so a crafted name resolves settings the record never stored.
 
 ProfileLookup(name) ==
   /\ name \in LookupNames
@@ -104,12 +105,22 @@ ProfileLookup(name) ==
             ELSE lookupResolved
   /\ UNCHANGED <<store, apiRead, exported>>
 
+\* The ProviderSettingsManager getProfile lookup (gap: truthiness check).
+\* Only GetProfileTruthiness runs this path, so the base model keeps the fixed deleteConfig check.
+
+GetProfileLookup(name) ==
+  /\ Mode = "GetProfileTruthiness"
+  /\ name \in LookupNames
+  /\ lookupResolved' = lookupResolved \cup {name}
+  /\ UNCHANGED <<store, apiRead, exported>>
+
 Next ==
   (\E post \in Payloads : UpdateSettings(post))
   \/ (\E batch \in Payloads : SetValues(batch))
   \/ (\E file \in Payloads : ImportFile(file))
   \/ GetConfiguration \/ ExportFile
   \/ (\E name \in LookupNames : ProfileLookup(name))
+  \/ (\E name \in LookupNames : GetProfileLookup(name))
 
 Spec == Init /\ [][Next]_vars
 

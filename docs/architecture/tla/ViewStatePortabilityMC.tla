@@ -7,5 +7,6 @@ SetValuesFilterBrokenMode == "SetValuesFilterBroken"
 ImportGuardBrokenMode == "ImportGuardBroken"
 HasOwnReplacedWithInMode == "HasOwnReplacedWithIn"
 GetConfigurationLeakMode == "GetConfigurationLeak"
+GetProfileTruthinessMode == "GetProfileTruthiness"
 
 ====
