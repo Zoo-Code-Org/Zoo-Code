@@ -3163,6 +3163,18 @@ describe("ZooRemoteControlBridge", () => {
 			},
 		)
 
+		it("shows a task as active again when its result is answered before the task itself reported idle", async () => {
+			const task = useLiveTask({ pendingAskTs: 42 })
+			const result = { ts: 42, type: "ask", ask: "completion_result", partial: false }
+			Object.assign(task, { clineMessages: [result], taskStatus: TaskStatus.Running })
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(200)
+			answerAsk(task)
+			await vi.advanceTimersByTimeAsync(200)
+			expect(sentEvents().map(({ type }) => type)).toEqual(["task_idle", "message", "task_active"])
+			bridge.dispose()
+		})
+
 		it("does not show a reopened task as finished when the save of its old copy ends late", async () => {
 			const task = useLiveTask({ pendingAskTs: 42 })
 			const bridge = await activateEligibleBridge()

@@ -158,11 +158,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const ask = task.clineMessages.filter(({ type, ts }) => type === "ask" && ts === task.lastMessageTs).at(-1)
 		if (!ask) return
 		this.answeredAsks.add(remoteMessageKey(taskId, ask))
-		this.enqueueMessageEvent({
-			taskId,
-			action: "updated",
-			message: { ...projectClineMessageForRemote(ask), isAnswered: true },
-		})
+		const message = { ...projectClineMessageForRemote(ask), isAnswered: true }
+		this.enqueueMessageEvent({ taskId, action: "updated", message })
+		// A result counts as idle at once when it is shared, but the task reports active only after it reported idle.
+		if (ask.ask === "completion_result") this.onTaskActive(taskId)
 	}
 
 	private readonly onSubtaskStarted = (parentTaskId: string, childTaskId: string) => {
