@@ -6,7 +6,7 @@ import { assertProfileAllowed } from "../../core/config/assertProfileAllowed"
 import type { Task } from "../../core/task/Task"
 import { findLast } from "../../shared/array"
 import type { ClineAskResponse } from "../../shared/WebviewMessage"
-import { userSegments } from "../../shared/mentionSegments"
+import { remoteSegments } from "../../shared/mentionSegments"
 
 /** The chat box is disabled on a profile the organization blocks, so nothing remote may make the task go on either. */
 function assertMayContinue({ apiConfiguration }: Task) {
@@ -21,11 +21,11 @@ function askTakingText(task: Task) {
 	return task.hasPendingAsk() && ask && !isButtonOnlyAsk(ask) ? ask : undefined
 }
 
-/** Marked as typed by the user, so file mentions and slash commands work as in the chat box. */
+/** File mentions and slash commands work as in the chat box, within the workspace and the provider in use. */
 async function submitMessage(task: Task, text: string) {
 	// Stop keeps the task open until its restored copy replaces it, and the queue goes with it.
 	if (task.abort || task.abandoned) throw new Error("The task is stopping")
-	if (askTakingText(task)) return task.submitUserMessage(text, undefined, undefined, undefined, userSegments(text))
+	if (askTakingText(task)) return task.submitUserMessage(text, undefined, undefined, undefined, remoteSegments(text))
 	queueMessage(task, text)
 }
 
@@ -34,7 +34,7 @@ async function submitMessage(task: Task, text: string) {
  * agent is busy. Marked as remote, so that it does not approve a prompt the sender has not seen.
  */
 function queueMessage(task: Task, text: string) {
-	task.messageQueueService.addMessage(text, undefined, userSegments(text), { remote: true })
+	task.messageQueueService.addMessage(text, undefined, remoteSegments(text), { remote: true })
 }
 
 function pressButton(task: Task, response: ClineAskResponse, text = "") {
@@ -43,7 +43,7 @@ function pressButton(task: Task, response: ClineAskResponse, text = "") {
 	const needsReply = ask && !isInteractiveAsk(ask)
 	const read = ask && !(needsReply && response === "noButtonClicked") ? text : ""
 	if (text && !read) queueMessage(task, text)
-	task.handleWebviewAskResponse(read && needsReply ? "messageResponse" : response, read, [], userSegments(read))
+	task.handleWebviewAskResponse(read && needsReply ? "messageResponse" : response, read, [], remoteSegments(read))
 }
 
 /**

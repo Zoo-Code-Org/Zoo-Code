@@ -33,12 +33,13 @@ import { providerIdentifiers, RooCodeEventName, type ClineMessage, type RooCodeA
 import type { Task } from "../../core/task/Task"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
 import type { API } from "../../extension/api"
-import { userSegments } from "../../shared/mentionSegments"
+import { remoteSegments } from "../../shared/mentionSegments"
 import { getAllModes } from "../../shared/modes"
 import { Package } from "../../shared/package"
 import { getCachedZooCodeToken, getZooCodeBaseUrl, onZooCodeTokenChanged } from "../zoo-code-auth"
 import { toRemoteHostTask } from "./remoteHostTask"
 
+const { zooGateway } = providerIdentifiers
 const PRESENCE_INTERVAL_MS = 15_000
 const COMMAND_POLL_INTERVAL_MS = 2_000
 const EVENT_FLUSH_INTERVAL_MS = 100
@@ -621,18 +622,14 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			this.provider.contextProxy.getValue("currentApiConfigName") ??
 			"default"
 		const profileName = readProfileName()
-		const updated = await this.provider.updateProfileModel(
-			profileName,
-			providerIdentifiers.zooGateway,
-			{ zooGatewayModelId: modelId, reasoningEffort: null, modelMaxTokens: null, modelMaxThinkingTokens: null },
-			{
-				expectedCurrentTaskId: openTaskId ?? null,
-				beforeApply: () => {
-					if (readProfileName() !== profileName) throw new Error("Another profile is in use now")
-					beforeApply()
-				},
-			},
-		)
+		const assertSameProfile = () => {
+			if (readProfileName() !== profileName) throw new Error("Another profile is in use now")
+			beforeApply()
+		}
+		const guard = { expectedCurrentTaskId: openTaskId ?? null, beforeApply: assertSameProfile }
+		const reset = { reasoningEffort: null, modelMaxTokens: null, modelMaxThinkingTokens: null }
+		const patch = { zooGatewayModelId: modelId, ...reset }
+		const updated = await this.provider.updateProfileModel(profileName, zooGateway, patch, guard)
 		if (!updated) throw new Error("The model could not be changed on the current profile")
 		await this.publishPresence(true)
 	}
@@ -789,14 +786,13 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private async resumeTask(taskId: string, beforeReplace: () => void): Promise<void> {
 		// Another provider would end the session, with the open task already closed.
-		const options = { beforeReplace, onlyProvider: providerIdentifiers.zooGateway }
-		await this.refreshChatOnFailure(this.api.resumeTask(taskId, options))
+		await this.refreshChatOnFailure(this.api.resumeTask(taskId, { beforeReplace, onlyProvider: zooGateway }))
 	}
 
 	/** Same start as the chat box, so the task keeps the usual mistake and repetition limits. */
 	private async startTask(text: string, beforeReplace: () => void, epoch: number): Promise<string> {
 		// Reset before the task runs: it can ask something then, and a reset would disable the buttons of that ask.
-		const options = { segments: userSegments(text), beforeReplace, beforeRun: (task: Task) => this.resetChat(task) }
+		const options = { segments: remoteSegments(text), beforeReplace, beforeRun: (t: Task) => this.resetChat(t) }
 		const task = await this.refreshChatOnFailure(this.provider.createTask(text, undefined, undefined, options))
 		// The user no longer wants it, so it is not shared, and the dashboard learns that it never ran.
 		if (task.abort || task.abandoned) throw new Error("The task was closed in the IDE before it ran")
@@ -808,7 +804,12 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		return task.taskId
 	}
 
-	/** A mode switch keeps to one provider: another would end the session, and the user may be away from the IDE. */
+	/** Keeps to one provider: another would end the session, and the user may be away from the IDE. */
+	private switchMode(mode: string, openTaskId: string | undefined, beforeApply: () => void): Promise<void> {
+		const guard = { expectedCurrentTaskId: openTaskId ?? null, beforeApply, onlyProvider: zooGateway }
+		return this.provider.handleModeSwitch(mode, undefined, guard)
+	}
+
 	private async executeCommand(delivery: ZooRemoteCommandDelivery): Promise<void> {
 		await executeRemoteCommand({
 			...delivery,
@@ -818,12 +819,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				isLifecycleCurrent: (value) => this.isLifecycleCurrent(value),
 				isEligible: () => this.evaluateEligible(),
 				isTaskConsented: (taskId) => this.consentedTaskIds.has(taskId),
-				handleModeSwitch: (mode, openTaskId, beforeApply) =>
-					this.provider.handleModeSwitch(mode, undefined, {
-						expectedCurrentTaskId: openTaskId ?? null,
-						beforeApply,
-						onlyProvider: providerIdentifiers.zooGateway,
-					}),
+				handleModeSwitch: (mode, openTaskId, beforeApply) => this.switchMode(mode, openTaskId, beforeApply),
 				switchModel: (modelId, openTaskId, beforeApply) => this.switchModel(modelId, openTaskId, beforeApply),
 				getCurrentTask: () => {
 					const task = this.provider.getCurrentTask()

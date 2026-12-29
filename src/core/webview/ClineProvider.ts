@@ -249,7 +249,7 @@ type QueuedChangeGuard = {
 	/** The only open task the change may reach. Null means that no task was open. */
 	expectedCurrentTaskId: string | null
 	/** Called once it is the change's turn, right before the first write; throwing stops the change. */
-	beforeApply: () => void
+	beforeApply?: () => void
 	/** A mode switch keeps the current profile when the mode's own uses another provider. */
 	onlyProvider?: ProviderSettings["apiProvider"]
 }
@@ -301,6 +301,17 @@ function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, t
 		cleanupFunctions.forEach((cleanup) => cleanup())
 		listeners.delete(task)
 	}
+}
+
+/** For a resume from outside the IDE. */
+function assertOnProvider(apiProvider: ProviderSettings["apiProvider"], required: ProviderSettings["apiProvider"]) {
+	if (isOnProvider({ apiProvider }, required)) return
+	throw new Error(`The task's profile uses ${apiProvider}, so it can only be resumed in the IDE`)
+}
+
+/** Stops the reopening of a parent whose child failed to start once the user has opened another task. */
+function assertOnlyChildOf(parentTaskId: string, open: Task | undefined): void {
+	if (open && open.parentTaskId !== parentTaskId) throw new TaskSupersededError()
 }
 
 /** Stops a restored instance that was never opened. */
@@ -1550,12 +1561,10 @@ export class ClineProvider
 		>(this, async () => {
 			const restore = ClineProvider.prototype.createTaskWithHistoryItemUnlocked
 			const undo: Array<() => Promise<void>> = []
-			try {
-				return await restore.call(this, historyItem, options, undo)
-			} catch (error) {
+			return restore.call(this, historyItem, options, undo).catch(async (error) => {
 				for (const step of undo) await step().catch((e) => this.log(`Could not undo a refused restore: ${e}`))
 				throw error
-			}
+			})
 		})
 	}
 
@@ -1597,13 +1606,9 @@ export class ClineProvider
 		/** Receives how to put back each change this makes to the IDE's mode or profile. */
 		undo: Array<() => Promise<void>> = [],
 	): Promise<Task> {
-		const assertProvider = (apiProvider: ProviderSettings["apiProvider"]) => {
-			if (isOnProvider({ apiProvider }, options?.onlyProvider)) return
-			throw new Error(`The task's profile uses ${apiProvider}, so it can only be resumed in the IDE`)
-		}
 		if (options?.onlyProvider) {
 			const profile = await this.getHistoryTaskProfile(historyItem)
-			assertProvider(profile?.apiProvider)
+			assertOnProvider(profile?.apiProvider, options.onlyProvider)
 			// Before the open task closes. A profile without a provider is never activated, so the current one is used.
 			await this.assertConfigurationAllowed({ currentApiConfigName: profile?.apiProvider && profile.name })
 		}
@@ -1624,7 +1629,7 @@ export class ClineProvider
 		let refused = false
 		const assertStillWanted = (profile?: ProviderSettings) => {
 			refused = true
-			assertProvider(profile?.apiProvider)
+			assertOnProvider(profile?.apiProvider, options?.onlyProvider)
 			if (isSuperseded()) throw new TaskSupersededError()
 			options?.beforeReplace?.()
 			refused = false
@@ -2126,10 +2131,10 @@ export class ClineProvider
 		targetTask: Task | null | undefined = this.getCurrentTask(),
 		guard?: QueuedChangeGuard,
 	) {
+		if (guard)
+			return this.enqueueProviderProfileMutation((signal) => this.guardSwitch(newMode, guard, signal, targetTask))
 		return this.enqueueProviderProfileMutation((signal) =>
-			guard
-				? this.switchModeIfAllowed(newMode, guard, signal)
-				: this.handleModeSwitchUnlocked(newMode, targetTask, signal),
+			this.handleModeSwitchUnlocked(newMode, targetTask, signal),
 		)
 	}
 
@@ -2139,7 +2144,7 @@ export class ClineProvider
 	 * read once: one lifted during the switch must not activate a profile that was never checked. The open task is
 	 * accepted by its ID, because it can have been restored as a new instance since.
 	 */
-	private async switchModeIfAllowed(newMode: Mode, guard: QueuedChangeGuard, signal: AbortSignal) {
+	private async guardSwitch(newMode: Mode, guard: QueuedChangeGuard, signal: AbortSignal, target?: Task | null) {
 		let keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 		const { organizationAllowList, customModes } = await this.getState()
 		if (!getModeBySlug(newMode, customModes)) throw new Error(`There is no mode '${newMode}'`)
@@ -2147,15 +2152,13 @@ export class ClineProvider
 			if (!isOnProvider(profile, guard.onlyProvider)) throw new ModeProfileRefusedError()
 			if (profile?.apiProvider) assertProfileAllowed(profile, organizationAllowList)
 		}
-		if (!keepProfile) {
-			const profile = await this.getModeProfile(newMode)
-			keepProfile = !isOnProvider(profile, guard.onlyProvider)
-			if (!keepProfile) assertAllowed(profile)
-		}
+		const profile = keepProfile ? undefined : await this.getModeProfile(newMode)
+		keepProfile ||= !isOnProvider(profile, guard.onlyProvider)
+		if (!keepProfile) assertAllowed(profile)
 		if (signal.aborted) return
-		guard.beforeApply()
+		guard.beforeApply?.()
 		const openTaskId = guard.expectedCurrentTaskId
-		const task = this.getCurrentTask()
+		const task = target && this.getCurrentTask()
 		return this.handleModeSwitchUnlocked(newMode, task, signal, keepProfile, openTaskId, assertAllowed)
 	}
 
@@ -2199,9 +2202,7 @@ export class ClineProvider
 
 				if (taskHistoryItem) {
 					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
-					try {
-						this.assertTaskStillOpen(expectedCurrentTaskId)
-					} catch (error) {
+					if (!isExpectedTask(this.getCurrentTask(), expectedCurrentTaskId)) {
 						// The switch is refused, so the task must not have the new mode when the user opens it again.
 						// Never an upsert: that would bring back a task the user deleted meanwhile.
 						if (this.taskHistoryStore.get(task.taskId))
@@ -2210,7 +2211,7 @@ export class ClineProvider
 								.catch((e) => Promise.reject(new Error(`The refused task keeps '${newMode}': ${e}`)))
 						this.recentTasksCache = undefined
 						await this.broadcastTaskHistoryUpdate()
-						throw error
+						throw new TaskSupersededError()
 					}
 				}
 
@@ -2496,7 +2497,7 @@ export class ClineProvider
 					if (signal.aborted || reported) return
 
 					refused = true
-					guard?.beforeApply()
+					guard?.beforeApply?.()
 					refused = false
 					const previous = stored as ProviderSettings
 					try {
@@ -4593,17 +4594,14 @@ export class ClineProvider
 	}
 
 	/** Checks the settings a new task would get from `configuration`, before any of them are saved. */
-	public async assertConfigurationAllowed(
-		configuration: RooCodeSettings = {},
-		handoffExecutionContext?: DelegatedChildContext,
-	): Promise<void> {
+	public async assertConfigurationAllowed(configuration: RooCodeSettings = {}, handoff?: DelegatedChildContext) {
 		const { organizationAllowList } = await this.getState({ includeTaskHistory: false })
 		// A named profile is activated last and replaces every provider setting.
 		const requested = configuration.currentApiConfigName
 			? await this.providerSettingsManager.getProfile({ name: configuration.currentApiConfigName })
 			: { ...this.contextProxy.getValues(), ...configuration }
 		const settings = this.resolveProviderSettings(requested)
-		assertProfileAllowed(getEffectiveTaskApiConfiguration(settings, handoffExecutionContext), organizationAllowList)
+		assertProfileAllowed(getEffectiveTaskApiConfiguration(settings, handoff), organizationAllowList)
 	}
 
 	// When initializing a new task, (not from history but from a tool command
@@ -4701,9 +4699,8 @@ export class ClineProvider
 			})
 			const openAfterEviction = this.taskRegistry.current
 			await eviction
-			if (options.beforeReplace && this.taskRegistry.current !== openAfterEviction) {
+			if (options.beforeReplace && this.taskRegistry.current !== openAfterEviction)
 				throw new TaskSupersededError()
-			}
 			options.beforeReplace?.()
 		}
 
@@ -5100,10 +5097,11 @@ export class ClineProvider
 	 * action that asked for it is dropped first, because the reopened parent would repeat it.
 	 */
 	private async reopenParent(cause: unknown, id: string, queue?: QueuedMessage[], actionId?: string): Promise<never> {
+		const beforeReplace = () => assertOnlyChildOf(id, this.getCurrentTask())
 		try {
 			if (actionId) await this.taskHistoryStore.clearPendingActionIfMatching(id, actionId)
 			const { historyItem } = await this.getTaskWithId(id)
-			passOnRemote(queue, await this.createTaskWithHistoryItem(historyItem))
+			passOnRemote(queue, await this.createTaskWithHistoryItem(historyItem, { beforeReplace }))
 		} catch (error) {
 			this.log(`[delegateParentAndOpenChild] Failed to reopen parent ${id}: ${error}`)
 		}

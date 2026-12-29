@@ -11,7 +11,7 @@ import {
 } from "@roo-code/core"
 
 import { ZooRemoteControlBridge } from "../ZooRemoteControlBridge"
-import { userSegments } from "../../../shared/mentionSegments"
+import { remoteSegments } from "../../../shared/mentionSegments"
 
 vi.mock("vscode", () => ({
 	workspace: {
@@ -857,7 +857,7 @@ describe("ZooRemoteControlBridge", () => {
 		expect(queueMessage).toHaveBeenCalledWith(
 			"hello from remote",
 			undefined,
-			[{ text: "hello from remote", source: "user" }],
+			[{ text: "hello from remote", source: "remote" }],
 			{ remote: true },
 		)
 		expect(api.sendMessage).not.toHaveBeenCalled()
@@ -1154,7 +1154,7 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = await activateEligibleBridge()
 		await vi.advanceTimersByTimeAsync(2_000)
 
-		expect(task.handleWebviewAskResponse.mock.calls).toEqual([["yesButtonClicked", "ok", [], userSegments("ok")]])
+		expect(task.handleWebviewAskResponse.mock.calls).toEqual([["yesButtonClicked", "ok", [], remoteSegments("ok")]])
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "a1", status: "acked" })
 		expect(client.ackCommand).toHaveBeenCalledWith({
 			commandId: "d1",
@@ -1177,7 +1177,7 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = await activateEligibleBridge()
 		await vi.advanceTimersByTimeAsync(2_000)
 
-		expect(task.handleWebviewAskResponse).toHaveBeenCalledWith("noButtonClicked", "no", [], userSegments("no"))
+		expect(task.handleWebviewAskResponse).toHaveBeenCalledWith("noButtonClicked", "no", [], remoteSegments("no"))
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "d1", status: "acked" })
 		bridge.dispose()
 	})
@@ -1262,7 +1262,7 @@ describe("ZooRemoteControlBridge", () => {
 		// createTask closes the current task itself, once it knows the new one is allowed.
 		expect(provider.evictCurrentTask).not.toHaveBeenCalled()
 		expect(provider.createTask).toHaveBeenCalledWith("new work", undefined, undefined, {
-			segments: userSegments("new work"),
+			segments: remoteSegments("new work"),
 			beforeReplace: expect.any(Function),
 			beforeRun: expect.any(Function),
 		})
@@ -1365,7 +1365,7 @@ describe("ZooRemoteControlBridge", () => {
 
 		expect(provider.createTask).toHaveBeenCalledTimes(1)
 		expect(provider.createTask).toHaveBeenCalledWith("first", undefined, undefined, {
-			segments: userSegments("first"),
+			segments: remoteSegments("first"),
 			beforeReplace: expect.any(Function),
 			beforeRun: expect.any(Function),
 		})
@@ -1464,7 +1464,7 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = await activateEligibleBridge()
 		await vi.advanceTimersByTimeAsync(2_000)
 
-		expect(queueMessage).toHaveBeenCalledWith("hello", undefined, [{ text: "hello", source: "user" }], {
+		expect(queueMessage).toHaveBeenCalledWith("hello", undefined, [{ text: "hello", source: "remote" }], {
 			remote: true,
 		})
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "m1", status: "acked" })
@@ -1493,7 +1493,7 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(2_000)
 
 		expect(api.sendMessage).toHaveBeenCalledWith("option a", undefined, undefined, undefined, [
-			{ text: "option a", source: "user" },
+			{ text: "option a", source: "remote" },
 		])
 		expect(provider.handleModeSwitch).toHaveBeenCalledWith("architect", undefined, {
 			expectedCurrentTaskId: "task-1",
@@ -1977,7 +1977,7 @@ describe("ZooRemoteControlBridge", () => {
 			status: "failed",
 			errorCode: "invalid_command",
 		})
-		expect(queueMessage).toHaveBeenCalledWith("hi", undefined, [{ text: "hi", source: "user" }], { remote: true })
+		expect(queueMessage).toHaveBeenCalledWith("hi", undefined, [{ text: "hi", source: "remote" }], { remote: true })
 		bridge.dispose()
 	})
 

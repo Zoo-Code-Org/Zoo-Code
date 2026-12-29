@@ -278,12 +278,11 @@ export const webviewMessageHandler = async (
 		return { text, images: resolved.images, task: openTask?.taskId === currentTask?.taskId ? openTask : undefined }
 	}
 	/** Resolves chat box input for the open task. Without one to give it to, the input goes back to the chat box. */
-	const resolveForOpenTask = async (segments: MentionSegment[]) => {
+	async function resolveForOpenTask(segments: MentionSegment[]) {
 		const { text, images } = message
 		const resolved = await resolveIncomingImages({ text, images, segments })
-		if (!resolved.task && (text || images?.length)) {
+		if (!resolved.task && (text || images?.length))
 			await provider.postMessageToWebview({ type: "invoke", invoke: "setChatBoxMessage", text, images, segments })
-		}
 		return resolved
 	}
 	// Fails closed: segments that are missing or do not match the text are all generated.
@@ -764,12 +763,10 @@ export const webviewMessageHandler = async (
 				vscode.window.showErrorMessage(
 					`Failed to create task: ${error instanceof Error ? error.message : String(error)}`,
 				)
-				if (provider.getCurrentTask()) {
-					// A reset would clear the draft and pending question of the task that is open now.
-					await provider.postStateToWebview().catch((e) => provider.log(`[newTask] refresh failed: ${e}`))
-				} else {
+				// A reset would clear the draft and pending question of the task that is open now.
+				if (!provider.getCurrentTask())
 					await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
-				}
+				else await provider.postStateToWebview().catch((e) => provider.log(`[newTask] refresh failed: ${e}`))
 			}
 			break
 		case "customInstructions":

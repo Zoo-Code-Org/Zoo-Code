@@ -63,6 +63,13 @@ describe("mentionSegments", () => {
 			expect(applyEdit([gen("abc")], "abc", "aZc")).toEqual([gen("a"), user("Z"), gen("c")])
 		})
 
+		it("keeps what was sent remotely remote around an edit", () => {
+			expect(applyEdit([{ text: "see @/a.ts", source: "remote" }], "see @/a.ts", "see @/a.ts now")).toEqual([
+				{ text: "see @/a.ts", source: "remote" },
+				{ text: " now", source: "user" },
+			])
+		})
+
 		it("keeps all user text user", () => {
 			expect(applyEdit(userSegments("ab"), "ab", "abc")).toEqual([user("abc")])
 		})

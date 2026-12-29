@@ -13,6 +13,8 @@ export const userText = (segments: MentionSegment[]): string =>
 
 export const userSegments = (text: string): MentionSegment[] => (text ? [{ text, source: "user" }] : [])
 
+export const remoteSegments = (text: string): MentionSegment[] => (text ? [{ text, source: "remote" }] : [])
+
 export const generatedSegments = (text: string): MentionSegment[] => (text ? [{ text, source: "generated" }] : [])
 
 /** Drops empty parts and joins neighbors that have the same source. */
@@ -75,7 +77,7 @@ const sourcesOf = (segments: MentionSegment[]): MentionSegment["source"][] =>
  * Records a manual edit. The changed range is the part between the common
  * prefix and the common suffix. The new text there is `user`. The rest keeps
  * its source. An equal letter next to the edit makes the range ambiguous, so
- * the diff runs from both ends and a letter stays `user` only if both agree.
+ * the diff runs from both ends and a letter keeps a source only if both agree.
  * If the segments do not match `oldValue`, the result is all generated.
  */
 export const applyEdit = (segments: MentionSegment[], oldValue: string, newValue: string): MentionSegment[] => {
@@ -107,7 +109,7 @@ export const applyEdit = (segments: MentionSegment[], oldValue: string, newValue
 	return merge(
 		Array.from({ length: newValue.length }, (_, i) => ({
 			text: newValue[i]!,
-			source: a[i] === "user" && b[i] === "user" ? "user" : "generated",
+			source: a[i] === b[i] ? a[i]! : "generated",
 		})),
 	)
 }

@@ -19,6 +19,7 @@ export function wrapUserMessage(segments: MentionSegment[]): MentionSegment[] {
 export interface ExpandUserMentionsResult {
 	content: TextPart[]
 	mode?: string // Mode from the first slash command that has one
+	isRemote?: boolean // That command was sent in a remote session
 }
 
 /**
@@ -34,7 +35,7 @@ function contentBlocksToTextParts(contentBlocks: MentionContentBlock[]): TextPar
 }
 
 /**
- * Expand mentions in the user segments only. Call it where user input enters the task.
+ * Expand mentions in the user and remote segments only. Call it where user input enters the task.
  * Generated segments pass through unchanged.
  */
 export async function expandUserMentions({
@@ -59,11 +60,12 @@ export async function expandUserMentions({
 	currentMode?: string
 }): Promise<ExpandUserMentionsResult> {
 	let commandMode: string | undefined
+	let isRemote = false
 	let text = ""
 	const extra: TextPart[] = []
 
 	for (const segment of segments) {
-		if (segment.source !== "user") {
+		if (segment.source === "generated") {
 			text += segment.text
 			continue
 		}
@@ -77,10 +79,12 @@ export async function expandUserMentions({
 			maxDiagnosticMessages,
 			skillsManager,
 			currentMode,
+			segment.source === "remote",
 		)
 		// Capture the first mode found
 		if (!commandMode && result.mode) {
 			commandMode = result.mode
+			isRemote = segment.source === "remote"
 		}
 		text += result.text
 		// File/folder content as separate blocks (formatted like read_file results)
@@ -90,5 +94,5 @@ export async function expandUserMentions({
 		}
 	}
 
-	return { content: [{ type: "text", text }, ...extra], mode: commandMode }
+	return { content: [{ type: "text", text }, ...extra], mode: commandMode, isRemote }
 }

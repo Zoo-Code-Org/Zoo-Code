@@ -635,6 +635,26 @@ describe("editFileTool", () => {
 			},
 		)
 
+		it.each([undefined, ""])(
+			"gives the agent images sent without text (%j) with a failed edit's prompt",
+			async (text) => {
+				const image = "data:image/png;base64,AAAA"
+				mockTask.userMessageContent = []
+				mockTask.userInputContent = vi.fn()
+				await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+				await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+				mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text, images: [image] })
+
+				await executeEditFileTool({ old_string: "NonExistent" })
+
+				expect(mockTask.say).toHaveBeenCalledWith("user_feedback", text, [image])
+				expect(mockTask.userInputContent).not.toHaveBeenCalled()
+				expect(mockTask.userMessageContent).toEqual([
+					{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+				])
+			},
+		)
+
 		it("asks only once when passing on what the user wrote with a failed edit's prompt fails", async () => {
 			mockTask.userMessageContent = []
 			mockTask.userInputContent = vi.fn().mockRejectedValue(new Error("file is gone"))

@@ -835,6 +835,32 @@ describe("ReadFileTool", () => {
 		expect(content.text).toContain("EACCES")
 	})
 
+	it.each([
+		{ response: "yesButtonClicked", text: "", status: "file content" },
+		{ response: "noButtonClicked", text: undefined, status: "The user denied this operation." },
+	])("gives the model images sent without text ($response)", async ({ response, text, status }) => {
+		const mockTask = createMockTask({ supportsImages: true })
+		const callbacks = createMockCallbacks()
+		mockTask.ask.mockResolvedValue({ response, text, images: ["data:image/png;base64,AAAA"] })
+		mockedFsReadFile.mockResolvedValue(Buffer.from("file content"))
+		mockedReadWithSlice.mockReturnValue({
+			content: "file content",
+			returnedLines: 1,
+			totalLines: 1,
+			wasTruncated: false,
+			includedRanges: [[1, 1]],
+		})
+
+		await readFileTool.execute({ path: "a.ts" }, asTask(mockTask), callbacks)
+
+		const result = callbacks.pushToolResult.mock.calls[0][0]
+		expect(result).toContainEqual({
+			type: "image",
+			source: { type: "base64", media_type: "image/png", data: "AAAA" },
+		})
+		expect(result[0].text).toContain(status)
+	})
+
 	describe("legacy format handling", () => {
 		it("should detect legacy format and use backward compatibility path", async () => {
 			const mockTask = createMockTask()
@@ -857,7 +883,7 @@ describe("ReadFileTool", () => {
 			const callbacks = createMockCallbacks()
 			const image = "data:image/png;base64,AAAA"
 			mockTask.ask.mockResolvedValue({ response: answer.response, text: "also check b.ts", images: [image] })
-			mockedFsReadFile.mockResolvedValue(Buffer.from("legacy content"))
+			mockedFsReadFile.mockResolvedValue("legacy content")
 
 			await readFileTool.execute(
 				{ files: [{ path: "legacy.ts" }], _legacyFormat: true },
@@ -868,7 +894,11 @@ describe("ReadFileTool", () => {
 			const result = callbacks.pushToolResult.mock.calls[0][0]
 			const text = answer.supportsImages ? result[0].text : result
 			expect(text).toContain(JSON.stringify({ status: answer.status, feedback: "also check b.ts" }))
-			expect(text).toContain("File: legacy.ts")
+			if (answer.status === "approved") expect(text).toContain("File: legacy.ts\n1 | test content")
+			else expect(text).toContain("File: legacy.ts\nStatus: Denied by user")
+			const reads = answer.status === "approved" ? [["legacy content", 0, expect.any(Number)]] : []
+			expect(mockedReadWithSlice.mock.calls).toEqual(reads)
+			expect(mockedFsReadFile).toHaveBeenCalledTimes(reads.length)
 			if (answer.supportsImages)
 				expect(result.slice(1)).toEqual([
 					{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },

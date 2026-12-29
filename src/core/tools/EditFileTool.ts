@@ -170,9 +170,9 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 			// Finalize the existing partial tool ask row so the UI doesn't get stuck in a spinner state.
 			const answer = await task.ask("tool", JSON.stringify(sharedMessageProps), false).catch(() => undefined)
 			this.didSendPartialToolAsk = false
-			if (!answer?.text) return
+			if (!answer?.text && !answer?.images?.length) return
 			await task.say("user_feedback", answer.text, answer.images)
-			const content = await task.userInputContent(answer.text, answer.segments)
+			const content = answer.text ? await task.userInputContent(answer.text, answer.segments) : []
 			task.userMessageContent.push(...content, ...formatResponse.imageBlocks(answer.images))
 		}
 

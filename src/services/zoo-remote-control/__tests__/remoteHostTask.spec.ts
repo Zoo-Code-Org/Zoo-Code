@@ -4,7 +4,7 @@ import { CloudService } from "@roo-code/cloud"
 import { providerIdentifiers, type OrganizationAllowList } from "@roo-code/types"
 
 import type { Task } from "../../../core/task/Task"
-import { userSegments } from "../../../shared/mentionSegments"
+import { remoteSegments } from "../../../shared/mentionSegments"
 import { OrganizationAllowListViolationError } from "../../../utils/errors"
 import { toRemoteHostTask } from "../remoteHostTask"
 
@@ -77,8 +77,8 @@ describe("toRemoteHostTask", () => {
 		await host.handleTerminalOperation("abort")
 
 		expect(task.handleWebviewAskResponse.mock.calls).toEqual([
-			["yesButtonClicked", "yes", [], userSegments("yes")],
-			["noButtonClicked", "no", [], userSegments("no")],
+			["yesButtonClicked", "yes", [], remoteSegments("yes")],
+			["noButtonClicked", "no", [], remoteSegments("no")],
 		])
 		expect(task.handleTerminalOperation).toHaveBeenCalledExactlyOnceWith("abort")
 	})
@@ -92,7 +92,7 @@ describe("toRemoteHostTask", () => {
 			undefined,
 			undefined,
 			undefined,
-			userSegments(text),
+			remoteSegments(text),
 		)
 		expect(waiting.task.messageQueueService.addMessage).not.toHaveBeenCalled()
 
@@ -101,7 +101,7 @@ describe("toRemoteHostTask", () => {
 		expect(busy.task.messageQueueService.addMessage).toHaveBeenCalledExactlyOnceWith(
 			text,
 			undefined,
-			userSegments(text),
+			remoteSegments(text),
 			{ remote: true },
 		)
 		expect(busy.task.submitUserMessage).not.toHaveBeenCalled()
@@ -116,7 +116,7 @@ describe("toRemoteHostTask", () => {
 			expect(task.messageQueueService.addMessage).toHaveBeenCalledExactlyOnceWith(
 				"try the other file",
 				undefined,
-				userSegments("try the other file"),
+				remoteSegments("try the other file"),
 				{ remote: true },
 			)
 		},
@@ -131,7 +131,7 @@ describe("toRemoteHostTask", () => {
 			expect(task.messageQueueService.addMessage).toHaveBeenCalledExactlyOnceWith(
 				"retry with the other file",
 				undefined,
-				userSegments("retry with the other file"),
+				remoteSegments("retry with the other file"),
 				{ remote: true },
 			)
 		},
@@ -144,7 +144,7 @@ describe("toRemoteHostTask", () => {
 			host.approveAsk({ text: "and add a test" })
 			host.approveAsk()
 			expect(task.handleWebviewAskResponse.mock.calls).toEqual([
-				["messageResponse", "and add a test", [], userSegments("and add a test")],
+				["messageResponse", "and add a test", [], remoteSegments("and add a test")],
 				["yesButtonClicked", "", [], []],
 			])
 			expect(task.messageQueueService.addMessage).not.toHaveBeenCalled()
@@ -160,7 +160,7 @@ describe("toRemoteHostTask", () => {
 			expect(task.messageQueueService.addMessage).toHaveBeenCalledExactlyOnceWith(
 				"do not continue",
 				undefined,
-				userSegments("do not continue"),
+				remoteSegments("do not continue"),
 				{ remote: true },
 			)
 		},
@@ -174,7 +174,7 @@ describe("toRemoteHostTask", () => {
 		expect(task.messageQueueService.addMessage).toHaveBeenCalledExactlyOnceWith(
 			"try the other file",
 			undefined,
-			userSegments("try the other file"),
+			remoteSegments("try the other file"),
 			{ remote: true },
 		)
 	})

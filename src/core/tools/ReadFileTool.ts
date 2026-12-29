@@ -578,22 +578,17 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		const fileImageUrls = fileResults.filter((r) => r.imageDataUrl).map((r) => r.imageDataUrl as string)
 
 		let statusMessage = ""
-		let feedbackImages: string[] = []
 
-		const deniedWithFeedback = fileResults.find((r) => r.status === "denied" && r.feedbackText)
+		// An answer can hold only images. The approved one counts also when its read then failed.
+		const hasFeedback = (r: FileResult) => Boolean(r.feedbackText || r.feedbackImages?.length)
+		const denied = fileResults.find((r) => r.status === "denied" && hasFeedback(r))
+		const answer = denied ?? (task.didRejectTool ? undefined : fileResults.find(hasFeedback))
+		const { feedbackText, feedbackImages = [] } = answer ?? {}
 
-		if (deniedWithFeedback?.feedbackText) {
-			statusMessage = formatResponse.toolDeniedWithFeedback(deniedWithFeedback.feedbackText)
-			feedbackImages = deniedWithFeedback.feedbackImages || []
+		if (feedbackText) {
+			statusMessage = formatResponse[denied ? "toolDeniedWithFeedback" : "toolApprovedWithFeedback"](feedbackText)
 		} else if (task.didRejectTool) {
 			statusMessage = formatResponse.toolDenied()
-		} else {
-			// Also when the approved read then failed.
-			const approvedWithFeedback = fileResults.find((r) => r.status !== "denied" && r.feedbackText)
-			if (approvedWithFeedback?.feedbackText) {
-				statusMessage = formatResponse.toolApprovedWithFeedback(approvedWithFeedback.feedbackText)
-				feedbackImages = approvedWithFeedback.feedbackImages || []
-			}
 		}
 
 		const allImages = [...feedbackImages, ...fileImageUrls]

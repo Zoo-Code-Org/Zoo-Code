@@ -4,7 +4,7 @@ import { providerIdentifiers, RooCodeEventName, type ClineMessage } from "@roo-c
 
 import { Task } from "../Task"
 import { setAbortLatch } from "../../../test-utils/run-state"
-import { joinSegments, userSegments } from "../../../shared/mentionSegments"
+import { joinSegments, remoteSegments, userSegments } from "../../../shared/mentionSegments"
 import { toRemoteHostTask } from "../../../services/zoo-remote-control/remoteHostTask"
 
 /** Private fields the tests set on a task built without its constructor. */
@@ -163,7 +163,7 @@ describe("remote commands on a real task", () => {
 			response: "yesButtonClicked",
 			text: "go ahead",
 			images: [],
-			segments: userSegments("go ahead"),
+			segments: remoteSegments("go ahead"),
 		})
 		expect(acks).toEqual([{ commandId: "a1", status: "acked" }])
 		expect(task.hasPendingAsk()).toBe(false)
@@ -315,7 +315,7 @@ describe("remote commands on a real task", () => {
 			await sendWhileBusy(task)
 			const image = "data:image/png;base64,AAAA"
 			task.messageQueueService.addMessage("typed in the IDE")
-			task.messageQueueService.addMessage("see @/a.ts", [image], userSegments("see @/a.ts"), { remote: true })
+			task.messageQueueService.addMessage("see @/a.ts", [image], remoteSegments("see @/a.ts"), { remote: true })
 			const asked = task.ask("command", "rm -rf data", false)
 			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
 
@@ -328,7 +328,7 @@ describe("remote commands on a real task", () => {
 				images: [image],
 			})
 			expect(joinSegments(answer.segments ?? [])).toBe(answer.text)
-			expect(answer.segments).toContainEqual({ text: "see @/a.ts", source: "user" })
+			expect(answer.segments).toContainEqual({ text: "see @/a.ts", source: "remote" })
 			expect(task.messageQueueService.messages).toMatchObject([{ text: "typed in the IDE" }])
 		})
 

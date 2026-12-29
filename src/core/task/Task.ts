@@ -4203,7 +4203,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const provider = this.providerRef.deref()
 		const state = provider ? await provider.getState() : undefined
 
-		const { content, mode } = await expandUserMentions({
+		const { content, mode, isRemote } = await expandUserMentions({
 			segments: wrapUserMessage(normalizeSegments(text, segments)),
 			cwd: this.cwd,
 			fileContextTracker: this.fileContextTracker,
@@ -4220,7 +4220,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// Switch mode if specified in a slash command's frontmatter
 		if (mode && provider && getModeBySlug(mode, state?.customModes)) {
-			await provider.handleModeSwitch(mode, null)
+			const guard = { expectedCurrentTaskId: this.taskId, onlyProvider: this.apiConfiguration.apiProvider }
+			// Limited like a mode switch from the dashboard. The message still arrives when the switch is refused.
+			if (isRemote) await provider.handleModeSwitch(mode, null, guard).catch((e) => console.warn("Mode kept:", e))
+			else await provider.handleModeSwitch(mode, null)
 		}
 
 		return content

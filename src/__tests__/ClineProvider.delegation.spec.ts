@@ -9,8 +9,10 @@ import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers, RooCodeEventName } from "@roo-code/types"
 import { ClineProvider } from "../core/webview/ClineProvider"
 import { MessageQueueService } from "../core/message-queue/MessageQueueService"
+import type { Task } from "../core/task/Task"
 import { TaskScheduler } from "../core/task/TaskScheduler"
 import { LifecycleTransitionError } from "../core/task-persistence"
+import { TaskSupersededError } from "../utils/errors"
 import { makeProviderStub } from "./helpers/provider-stub"
 
 const parentHistoryItem: HistoryItem = {
@@ -183,7 +185,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			const restored = { taskId: "parent-1", messageQueueService: new MessageQueueService() }
 			const steps: string[] = []
 			const clearPendingActionIfMatching = vi.fn(async () => void steps.push("clear the action"))
-			const createTaskWithHistoryItem = vi.fn(async () => {
+			const createTaskWithHistoryItem = vi.fn(async (_item: HistoryItem, _options: { beforeReplace(): void }) => {
 				steps.push("reopen the parent")
 				return restored
 			})
@@ -234,6 +236,28 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			const { steps, delegate } = setUp()
 			await expect(delegate()).rejects.toBe(creationError)
 			expect(steps).toEqual(["reopen the parent"])
+		})
+
+		it.each([
+			{ meanwhile: "opened another task", open: { taskId: "other" }, reopened: false },
+			{
+				meanwhile: "opened a subtask of another task",
+				open: { taskId: "x", parentTaskId: "y" },
+				reopened: false,
+			},
+			{ meanwhile: "opened nothing", open: undefined, reopened: true },
+			{
+				meanwhile: "still has the child that failed to start",
+				open: { taskId: "c", parentTaskId: "parent-1" },
+				reopened: true,
+			},
+		])("replaces only its own child when the user $meanwhile", async ({ open, reopened }) => {
+			const { provider, createTaskWithHistoryItem, delegate } = setUp()
+			await expect(delegate()).rejects.toBe(creationError)
+			const [, options] = createTaskWithHistoryItem.mock.calls[0]
+			vi.mocked(provider.getCurrentTask).mockReturnValue(open as Task | undefined)
+			if (reopened) expect(() => options.beforeReplace()).not.toThrow()
+			else expect(() => options.beforeReplace()).toThrow(TaskSupersededError)
 		})
 
 		it("leaves the parent closed when its request cannot be cleared, and still reports the first error", async () => {

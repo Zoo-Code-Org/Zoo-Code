@@ -384,10 +384,13 @@ export type TokenUsage = z.infer<typeof tokenUsageSchema>
  * MentionSegment
  */
 
-/** A part of a message with a known origin. Only `user` parts may have mentions expanded. */
+/**
+ * A part of a message with a known origin. Generated parts never have mentions expanded. In `remote` parts, sent in a
+ * remote session, they stay within the workspace and the provider in use.
+ */
 export const mentionSegmentSchema = z.object({
 	text: z.string(),
-	source: z.enum(["user", "generated"]),
+	source: z.enum(["user", "remote", "generated"]),
 })
 
 export type MentionSegment = z.infer<typeof mentionSegmentSchema>
