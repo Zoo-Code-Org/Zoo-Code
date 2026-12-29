@@ -287,6 +287,13 @@ type GetStateOptions = {
 	includeTaskHistory?: boolean
 }
 
+/** A remote message counts as delivered once it is queued, so the next task gets it. It cannot approve anything there. */
+function passOnRemote(queued: Task["messageQueueService"]["messages"] | undefined, next: Task): void {
+	for (const { remote, text, images, segments } of queued ?? []) {
+		if (remote) next.messageQueueService.addMessage(text, images, segments, { remote })
+	}
+}
+
 function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, task: Task): void {
 	const cleanupFunctions = listeners.get(task)
 	if (cleanupFunctions) {
@@ -2188,9 +2195,10 @@ export class ClineProvider
 					} catch (error) {
 						// The switch is refused, so the task must not have the new mode when the user opens it again.
 						// Never an upsert: that would bring back a task the user deleted meanwhile.
-						await this.taskHistoryStore
-							.atomicReadAndUpdate(task.taskId, (item) => ({ ...item, mode: taskHistoryItem.mode }))
-							.catch((undoError) => this.log(`Could not undo the mode of ${task.taskId}: ${undoError}`))
+						if (this.taskHistoryStore.get(task.taskId))
+							await this.taskHistoryStore
+								.atomicReadAndUpdate(task.taskId, (item) => ({ ...item, mode: taskHistoryItem.mode }))
+								.catch((e) => Promise.reject(new Error(`The refused task keeps '${newMode}': ${e}`)))
 						this.recentTasksCache = undefined
 						await this.broadcastTaskHistoryUpdate()
 						throw error
@@ -5198,12 +5206,7 @@ export class ClineProvider
 		}
 
 		// Disposing the parent replaces its queue, so this list keeps what arrives until then.
-		const queuedForParent = parent.messageQueueService?.messages ?? []
-		// A remote message counts as delivered once it is queued. It cannot approve anything in the next task.
-		const passOnRemote = (next: Task) =>
-			queuedForParent.forEach(({ remote, text, images, segments }) => {
-				if (remote) next.messageQueueService.addMessage(text, images, segments, { remote })
-			})
+		const queuedForParent = parent.messageQueueService?.messages
 
 		// 3) Enforce single-open invariant by closing/disposing the parent first
 		//    This ensures we never have >1 tasks open at any time during delegation.
@@ -5336,7 +5339,7 @@ export class ClineProvider
 				// settles interrupted create-subtask actions before allowing replay.
 				if (!settlementFailed) {
 					const { historyItem: parentHistory } = await this.getTaskWithId(parentTaskId)
-					passOnRemote(await this.createTaskWithHistoryItem(parentHistory))
+					passOnRemote(queuedForParent, await this.createTaskWithHistoryItem(parentHistory))
 				}
 			} catch (rollbackError) {
 				this.log(
@@ -5348,7 +5351,7 @@ export class ClineProvider
 			throw err
 		}
 
-		passOnRemote(child)
+		passOnRemote(queuedForParent, child)
 
 		// Stamp only committed delegations; rejected ones must not link to a rolled-back child.
 		try {
@@ -5601,6 +5604,7 @@ export class ClineProvider
 			//    the historyItem with initialStatus (typically "active"), which would
 			//    overwrite a "completed" status set later.
 			const current = this.getCurrentTask()
+			const queuedForChild = current?.taskId === childTaskId ? current.messageQueueService?.messages : undefined
 			if (current?.taskId === childTaskId) {
 				await this.removeClineFromStack()
 			}
@@ -5671,6 +5675,7 @@ export class ClineProvider
 					// non-fatal
 				}
 
+				passOnRemote(queuedForChild, parentInstance)
 				let admitContinuation!: () => void
 				const continuationAdmitted = new Promise<void>((resolve) => {
 					admitContinuation = resolve

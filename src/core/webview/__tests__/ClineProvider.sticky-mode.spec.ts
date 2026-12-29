@@ -528,6 +528,30 @@ describe("ClineProvider - Sticky Mode", () => {
 			else expect(before.emit).not.toHaveBeenCalledWith(...announced)
 		})
 
+		it("reports a refused switch whose stored mode could not be put back", async () => {
+			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
+			const [before, opened] = [new Task(options), new Task({ ...options, taskId: "opened" })]
+			await provider.addClineToStack(before)
+			const usage = { number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 }
+			await seedTaskHistory([{ id: before.taskId, ts: 1, task: "Task", ...usage, mode: "ask" }])
+			const upsert = provider.taskHistoryStore.upsert.bind(provider.taskHistoryStore)
+			vi.spyOn(provider.taskHistoryStore, "upsert").mockImplementationOnce(async (item) => {
+				const saved = await upsert(item)
+				vi.spyOn(provider, "getCurrentTask").mockReturnValue(opened)
+				return saved
+			})
+			vi.spyOn(provider.taskHistoryStore, "atomicReadAndUpdate").mockRejectedValueOnce(new Error("disk full"))
+
+			await expect(
+				provider.handleModeSwitch("architect", undefined, {
+					expectedCurrentTaskId: before.taskId,
+					beforeApply: () => {},
+				}),
+			).rejects.toThrow("The refused task keeps 'architect': Error: disk full")
+			expect(before["_taskMode"]).not.toBe("architect")
+			expect(before.emit).not.toHaveBeenCalledWith(RooCodeEventName.TaskModeSwitched, before.taskId, "architect")
+		})
+
 		it("switches the open instance of a task that was restored while the guarded change waited", async () => {
 			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
 			const before = new Task(options)

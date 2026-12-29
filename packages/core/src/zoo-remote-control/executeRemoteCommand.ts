@@ -91,11 +91,16 @@ function bindTask(host: ZooRemoteCommandHost, command: ZooRemoteCommand): TaskBi
 	return { task }
 }
 
-/** Mode and model commands are for the open task, whichever it is, unless they name one. */
-function openTaskError(host: ZooRemoteCommandHost, command: ZooRemoteCommand): string | undefined {
+/** Mode and model commands are for the task they name, or else for the one that was open when they arrived. */
+function openTaskError(
+	host: ZooRemoteCommandHost,
+	command: ZooRemoteCommand,
+	arrival: ZooRemoteCommandArrival | undefined,
+): string | undefined {
 	if (currentTaskIsPrivate(host)) return "task_not_consented"
-	if (command.taskId && command.taskId !== host.getCurrentTask()?.taskId) return "task_mismatch"
-	return undefined
+	const openTaskId = host.getCurrentTask()?.taskId
+	const meantTaskId = command.taskId || (arrival ? arrival.openTaskId : openTaskId)
+	return meantTaskId === openTaskId ? undefined : "task_mismatch"
 }
 
 /** Mode and model changes apply to the open task, and a start or resume closes it, so none may reach a private one. */
@@ -404,7 +409,7 @@ export async function executeRemoteCommand(
 						await failCommand(client, host, epoch, command.commandId, "missing_model")
 						return
 					}
-					const taskError = openTaskError(host, command)
+					const taskError = openTaskError(host, command, options.arrival)
 					if (taskError) {
 						await failCommand(client, host, epoch, command.commandId, taskError)
 						return
@@ -476,7 +481,7 @@ export async function executeRemoteCommand(
 						await failCommand(client, host, epoch, command.commandId, "missing_mode")
 						return
 					}
-					const taskError = openTaskError(host, command)
+					const taskError = openTaskError(host, command, options.arrival)
 					if (taskError) {
 						await failCommand(client, host, epoch, command.commandId, taskError)
 						return

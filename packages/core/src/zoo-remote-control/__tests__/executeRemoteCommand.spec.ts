@@ -984,6 +984,45 @@ describe("executeRemoteCommand", () => {
 		expect(await run(undefined, "opened-by-user")).toEqual([0, "task_mismatch", "task_mismatch"])
 	})
 
+	it.each([
+		{ type: "switch_mode" as const, payload: { mode: "code" } },
+		{ type: "switch_model" as const, payload: { modelId: "m1" } },
+	])("applies $type only to the task that was open when it arrived, or the one it names", async (command) => {
+		const run = async (
+			arrived: string | undefined,
+			open: string | undefined,
+			named?: string,
+			replacedBy?: string,
+		) => {
+			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+			const arrival = new RemoteCommandQueue(vi.fn()).arrive(arrived)
+			if (replacedBy) arrival.replacedBy(replacedBy)
+			const apply = vi.fn().mockResolvedValue(undefined)
+			await executeRemoteCommand({
+				command: { commandId: "c", ...command, taskId: named },
+				epoch: 1,
+				client: { ackCommand },
+				host: makeHost({
+					getCurrentTask: () => (open ? liveTask({ taskId: open }) : undefined),
+					handleModeSwitch: apply,
+					switchModel: apply,
+				}),
+				arrival,
+			})
+			const ack = ackCommand.mock.calls[0]?.[0]
+			return [apply.mock.calls.length, ack.errorCode ?? ack.status]
+		}
+
+		expect(await run("t1", "t1")).toEqual([1, "acked"])
+		expect(await run(undefined, undefined)).toEqual([1, "acked"])
+		expect(await run("t1", "opened-by-user")).toEqual([0, "task_mismatch"])
+		expect(await run(undefined, "opened-by-user")).toEqual([0, "task_mismatch"])
+		// An earlier command of the dashboard opened the task that is open now.
+		expect(await run("t1", "started", undefined, "started")).toEqual([1, "acked"])
+		expect(await run("t1", "t2", "t2")).toEqual([1, "acked"])
+		expect(await run("t1", "t2", "t1")).toEqual([0, "task_mismatch"])
+	})
+
 	describe.each([
 		{ type: "switch_mode" as const, payload: { mode: "code" } },
 		{ type: "switch_model" as const, payload: { modelId: "m1" } },

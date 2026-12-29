@@ -51,6 +51,19 @@ describe("RemoteCommandQueue", () => {
 		expect(ran).toEqual(["a", "b", "c"])
 	})
 
+	it("runs a terminal command without a payload in its turn, like any other", async () => {
+		const first = deferred()
+		add("a", "message", first.promise)
+		add("b", "terminal_operation")
+		add("c")
+		await vi.advanceTimersByTimeAsync(STOP_COMMAND_MAX_WAIT_MS * 2)
+		expect(ran).toEqual(["a"])
+
+		first.resolve()
+		await settle()
+		expect(ran).toEqual(["a", "b", "c"])
+	})
+
 	it("keeps nothing of the commands that have run", async () => {
 		add("a")
 		add("b")

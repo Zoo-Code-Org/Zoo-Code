@@ -36,6 +36,15 @@ describe("API - resumeTask", () => {
 			type: "action",
 			action: "chatButtonClicked",
 		})
+
+		beforeReplace.mockClear().mockReturnValue(undefined as never)
+		sidebar.postMessageToWebview.mockClear()
+		await api.resumeTask("task-1", { beforeReplace })
+		expect(beforeReplace).toHaveBeenCalledOnce()
+		expect(sidebar.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+			type: "action",
+			action: "chatButtonClicked",
+		})
 	})
 })
 
