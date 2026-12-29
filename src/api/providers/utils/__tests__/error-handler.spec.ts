@@ -598,6 +598,26 @@ describe("handleOpenAIRequestError (abort awareness)", () => {
 		expect(result.message).toBe("The OpenAI request was aborted")
 		expect((result as Error & { cause?: unknown }).cause).toBe(original)
 	})
+	it("keeps a caller-only AbortSignal.timeout classified as an abort when no provider deadline is set", async () => {
+		// mergeAbortSignalAndTimeout returns the caller signal unchanged when no usable timeout is
+		// configured. A caller timeout must stay an AbortError instead of a provider TimeoutError.
+		const callerSignal = AbortSignal.timeout(1)
+		if (!callerSignal.aborted) {
+			await new Promise<void>((resolve) =>
+				callerSignal.addEventListener("abort", () => resolve(), { once: true }),
+			)
+		}
+		const requestSignal = mergeAbortSignalAndTimeout(callerSignal, undefined)
+		expect(requestSignal).toBe(callerSignal)
+		expect(isTimeoutAbort(requestSignal), "caller signal carries TimeoutError reason").toBe(true)
+
+		const original = new APIUserAbortError()
+		const result = handleOpenAIRequestError(original, "OpenAI", callerSignal, requestSignal)
+
+		expect(result.name).toBe("AbortError")
+		expect(result.message).toBe("The OpenAI request was aborted")
+		expect((result as Error & { cause?: unknown }).cause).toBe(original)
+	})
 
 	it("normalizes a native fetch-level AbortError when no signal was passed", () => {
 		const result = handleOpenAIRequestError(

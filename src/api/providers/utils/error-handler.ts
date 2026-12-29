@@ -177,9 +177,11 @@ export function handleOpenAIError(error: unknown, providerName: string): Error {
  * contract) instead of being wrapped as a regular completion error, which a
  * plain rethrow of the SDK abort error would produce.
  *
- * When a merged `requestSignal` records a timeout reason and the error is
+ * When a distinct `requestSignal` records a timeout reason and the error is
  * abort-shaped, the first signal wins and this function returns a TimeoutError
- * even if `abortSignal` aborts later. An SDK APIConnectionTimeoutError carries
+ * even if `abortSignal` aborts later. When `requestSignal` is the same object
+ * as `abortSignal` (for example, a caller-only timeout signal with no provider
+ * deadline), it stays an AbortError. An SDK APIConnectionTimeoutError carries
  * no signal order, so it returns a TimeoutError only when `abortSignal` is
  * not aborted.
  *
@@ -198,12 +200,14 @@ export function handleOpenAIRequestError(
 	if (hasNumericHttpStatus(error)) return handleOpenAIError(error, providerName)
 
 	// Classify timeouts before the abort branch so the first signal wins on a merged signal and a
-	// native AbortError from the SDK JSON body read stays a timeout. Non-abort failures (such as a
-	// SyntaxError after the deadline fired) still fall through to the provider wrap.
-	// APIConnectionTimeoutError has no signal-order data, so an aborted caller signal wins for it.
+	// native AbortError from the SDK JSON body read stays a timeout. Require requestSignal to differ
+	// from abortSignal so a caller-only timeout signal (no provider deadline) stays an AbortError.
+	// Non-abort failures (such as a SyntaxError after the deadline fired) still fall through to the
+	// provider wrap. APIConnectionTimeoutError has no signal-order data, so an aborted caller signal
+	// wins for it.
 	if (
 		(error instanceof APIConnectionTimeoutError && !abortSignal?.aborted) ||
-		(isTimeoutAbort(requestSignal) && isRequestAborted(error))
+		(requestSignal !== abortSignal && isTimeoutAbort(requestSignal) && isRequestAborted(error))
 	) {
 		// Keep a timeout distinct from a user cancellation and attach the original SDK error as cause.
 		const timeoutError = createTimeoutError(providerName, "completion request")
