@@ -10,4 +10,5 @@ SwallowAbortMode == "SwallowAbort"
 DoubleRunMode == "DoubleRun"
 DetachSkippedMode == "DetachSkipped"
 SkipAfterCallerAbortMode == "SkipAfterCallerAbort"
+PreAbortedSkipsHookMode == "PreAbortedSkipsHook"
 ====

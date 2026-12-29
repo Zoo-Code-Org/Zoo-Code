@@ -1,4 +1,7 @@
 ---- MODULE AbortBridge ----
+\* Authoritative copy: PR #2960 owns AbortBridge.tla, AbortBridgeMC.tla, and the AbortBridge*.cfg files.
+\* PR #2626 dropped its older duplicate AbortBridge* files in commit 299abf266 so these fixes stay intact.
+
 \* Subsystem: bridgeExternalAbortSignal in src/api/providers/utils/abort-signal.ts.
 \* Source: the caller's external signal. The onAbort hook is planned; see the interface note.
 
@@ -66,6 +69,7 @@
 
 \* DetachSkipped returns a dispose that never removes the listener; SkipAfterCallerAbort
 \* drops the notify when the controller is already aborted.
+\* PreAbortedSkipsHook skips the hook on the pre-aborted path to verify PreAbortedRunsHook.
 
 \* FOUND, read off the raw TLC output: the gate reports the first violated invariant and TLC
 \* stops there, so each row below is that failure.
@@ -183,8 +187,8 @@ CallBridge ==
                         /\ returned' = (IF HookEscapes THEN FALSE ELSE TRUE)
                    ELSE /\ ctrlAborted' = TRUE
                         /\ attached' = FALSE
-                        /\ hookRan' = hookRan + 1
-                        /\ hookSawAborted' = TRUE
+                        /\ hookRan' = (IF Variant = "PreAbortedSkipsHook" THEN hookRan ELSE hookRan + 1)
+                        /\ hookSawAborted' = (IF Variant = "PreAbortedSkipsHook" THEN hookSawAborted ELSE TRUE)
                         /\ attachedAtExternalAbort' = FALSE
                         /\ returned' = (IF HookEscapes THEN FALSE ELSE TRUE)
              ELSE /\ returned' = TRUE
@@ -292,5 +296,9 @@ ReturnedIsSupplied ==
 \* attached as the external signal aborted, the hook ran at least once.
 
 ExternalAbortRunsHook == ~attachedAtExternalAbort \/ hookRan >= 1
+
+\* PreAbortedRunsHook checks that the hook runs at least once on the pre-aborted path.
+PreAbortedRunsHook ==
+    (scenario = "PreAborted" /\ returnedController # "None") => hookRan >= 1
 
 ====
