@@ -1529,6 +1529,27 @@ describe("VertexHandler", () => {
 			expect(model.info.supportsTemperature).toBe(false)
 		})
 
+		it("should return Claude Sonnet 5.6 model info", () => {
+			const handler = new AnthropicVertexHandler({
+				apiModelId: "claude-sonnet-5-6",
+				vertexProjectId: "test-project",
+				vertexRegion: "us-central1",
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("claude-sonnet-5-6")
+			expect(model.info.maxTokens).toBe(128_000)
+			expect(model.info.contextWindow).toBe(1_000_000)
+			expect(model.info.inputPrice).toBe(2.0)
+			expect(model.info.outputPrice).toBe(10.0)
+			expect(model.info.cacheWritesPrice).toBe(2.5)
+			expect(model.info.cacheReadsPrice).toBe(0.1)
+			expect(model.info.supportsReasoningBinary).toBe(true)
+			expect(model.info.supportsReasoningBudget).toBe(true)
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsTemperature).toBe(false)
+		})
+
 		it("should return Claude Opus 5 model info", () => {
 			const handler = new AnthropicVertexHandler({
 				apiModelId: "claude-opus-5",
@@ -1559,6 +1580,27 @@ describe("VertexHandler", () => {
 			expect(model.info.contextWindow).toBe(1_000_000)
 			expect(model.info.inputPrice).toBe(4.0)
 			expect(model.info.outputPrice).toBe(20.0)
+			expect(model.info.supportsReasoningBinary).toBe(true)
+			expect(model.info.supportsReasoningBudget).toBe(true)
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsTemperature).toBe(false)
+		})
+
+		it("should return Claude Opus 5.6 model info", () => {
+			const handler = new AnthropicVertexHandler({
+				apiModelId: "claude-opus-5-6",
+				vertexProjectId: "test-project",
+				vertexRegion: "us-central1",
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("claude-opus-5-6")
+			expect(model.info.maxTokens).toBe(128_000)
+			expect(model.info.contextWindow).toBe(1_000_000)
+			expect(model.info.inputPrice).toBe(4.0)
+			expect(model.info.outputPrice).toBe(20.0)
+			expect(model.info.cacheWritesPrice).toBe(5.0)
+			expect(model.info.cacheReadsPrice).toBe(0.2)
 			expect(model.info.supportsReasoningBinary).toBe(true)
 			expect(model.info.supportsReasoningBudget).toBe(true)
 			expect(model.info.supportsPromptCache).toBe(true)

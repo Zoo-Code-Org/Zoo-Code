@@ -1283,6 +1283,43 @@ describe("AwsBedrockHandler", () => {
 			expect(handler.getModel().id).toBe("global.anthropic.claude-sonnet-5-5")
 		})
 
+		it("should return Claude Sonnet 5.6 model info", () => {
+			const handler = new AwsBedrockHandler({
+				apiModelId: "anthropic.claude-sonnet-5-6",
+				awsAccessKey: "test",
+				awsSecretKey: "test",
+				awsRegion: "us-east-1",
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("anthropic.claude-sonnet-5-6")
+			expect(model.info.maxTokens).toBe(128_000)
+			expect(model.info.contextWindow).toBe(1_000_000)
+			expect(model.info.inputPrice).toBe(2.0)
+			expect(model.info.outputPrice).toBe(10.0)
+			expect(model.info.cacheWritesPrice).toBe(2.5)
+			expect(model.info.cacheWritesPrice1h).toBe(4.0)
+			expect(model.info.cacheReadsPrice).toBe(0.1)
+			expect(model.info.minTokensPerCachePoint).toBe(512)
+			expect(model.info.supportsReasoningBinary).toBe(true)
+			expect(model.info.supportsReasoningBudget).toBe(true)
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsTemperature).toBe(false)
+			expect(model.maxTokens).toBe(8192)
+		})
+
+		it("should apply global inference prefix for Claude Sonnet 5.6 when awsUseGlobalInference is true", () => {
+			const handler = new AwsBedrockHandler({
+				apiModelId: "anthropic.claude-sonnet-5-6",
+				awsAccessKey: "test",
+				awsSecretKey: "test",
+				awsRegion: "us-east-1",
+				awsUseGlobalInference: true,
+			})
+
+			expect(handler.getModel().id).toBe("global.anthropic.claude-sonnet-5-6")
+		})
+
 		it("should return Claude Opus 5 model info", () => {
 			const handler = new AwsBedrockHandler({
 				apiModelId: "anthropic.claude-opus-5",
@@ -1347,6 +1384,44 @@ describe("AwsBedrockHandler", () => {
 
 			const model = handler.getModel()
 			expect(model.id).toBe("global.anthropic.claude-opus-5-5")
+		})
+
+		it("should return Claude Opus 5.6 model info", () => {
+			const handler = new AwsBedrockHandler({
+				apiModelId: "anthropic.claude-opus-5-6",
+				awsAccessKey: "test",
+				awsSecretKey: "test",
+				awsRegion: "us-east-1",
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("anthropic.claude-opus-5-6")
+			expect(model.info.maxTokens).toBe(128_000)
+			expect(model.info.contextWindow).toBe(1_000_000)
+			expect(model.info.inputPrice).toBe(4.0)
+			expect(model.info.outputPrice).toBe(20.0)
+			expect(model.info.cacheWritesPrice).toBe(5.0)
+			expect(model.info.cacheWritesPrice1h).toBe(8.0)
+			expect(model.info.cacheReadsPrice).toBe(0.2)
+			expect(model.info.minTokensPerCachePoint).toBe(512)
+			expect(model.info.supportsReasoningBinary).toBe(true)
+			expect(model.info.supportsReasoningBudget).toBe(true)
+			expect(model.info.supportsPromptCache).toBe(true)
+			expect(model.info.supportsTemperature).toBe(false)
+			expect(model.maxTokens).toBe(8192)
+		})
+
+		it("should apply global inference prefix for Claude Opus 5.6 when awsUseGlobalInference is true", () => {
+			const handler = new AwsBedrockHandler({
+				apiModelId: "anthropic.claude-opus-5-6",
+				awsAccessKey: "test",
+				awsSecretKey: "test",
+				awsRegion: "us-east-1",
+				awsUseGlobalInference: true,
+			})
+
+			const model = handler.getModel()
+			expect(model.id).toBe("global.anthropic.claude-opus-5-6")
 		})
 
 		it("should return Claude Haiku 5.5 model info", () => {
