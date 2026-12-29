@@ -462,6 +462,27 @@ describe("ClineProvider - Sticky Mode", () => {
 			},
 		)
 
+		it("limited to one provider and to the IDE's mode, leaves the open task's own mode alone", async () => {
+			const task = new Task({ provider, apiConfiguration: { apiProvider: providerIdentifiers.zooGateway } })
+			await provider.addClineToStack(task)
+			const own = { id: "p", name: "own", apiProvider: providerIdentifiers.openrouter }
+			provider["initialModeConfigIds"] = Promise.resolve({ architect: "p" })
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([own])
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue(own)
+			const activateProfile = vi.spyOn(provider.providerSettingsManager, "activateProfile")
+			const modeBefore = task["_taskMode"]
+
+			await provider.handleModeSwitch("architect", null, {
+				expectedCurrentTaskId: task.taskId,
+				onlyProvider: providerIdentifiers.zooGateway,
+			})
+
+			expect(provider.contextProxy.getValue("mode")).toBe("architect")
+			expect(activateProfile).not.toHaveBeenCalled()
+			expect(modeBefore).not.toBe("architect")
+			expect(task["_taskMode"]).toBe(modeBefore)
+		})
+
 		it.each([
 			["the mode is being saved, and undoes the switch", "updateTaskHistory", undefined],
 			["the mode is being saved, without bringing back the deleted task", "delete", undefined],
