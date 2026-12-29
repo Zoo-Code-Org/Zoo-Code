@@ -46,6 +46,8 @@ export type ZooRemoteControlBridgeDeps = {
 	now?: () => number
 }
 
+type TaskMessagePayload = { taskId: string; action?: string; message: ClineMessage }
+
 /** Publishes the shared task's messages and state to Zoo while the user is eligible. */
 export class ZooRemoteControlBridge implements vscode.Disposable {
 	private readonly api: ZooRemoteControlBridgeDeps["api"]
@@ -99,9 +101,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private flushTimer: ReturnType<typeof setInterval> | undefined
 	private readonly disposables: vscode.Disposable[] = []
 
-	private readonly onMessage = (payload: { taskId: string; action?: string; message: ClineMessage }) => {
-		void this.handleMessageEvent(payload)
-	}
+	private readonly onMessage = (payload: TaskMessagePayload) => this.handleMessageEvent(payload)
 
 	private taskEventHandler(type: ZooRemoteEvent["type"]) {
 		return (taskId: string) => {
@@ -149,9 +149,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	// applyEligibility republishes presence when the session stays eligible, and ends it otherwise.
-	private readonly onProviderProfileChanged = () => {
-		void this.syncActiveState()
-	}
+	private readonly onProviderProfileChanged = () => void this.syncActiveState()
 
 	constructor(deps: ZooRemoteControlBridgeDeps) {
 		this.api = deps.api
@@ -306,7 +304,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.provider.off(RooCodeEventName.ProviderProfileChanged, this.onProviderProfileChanged)
 		this.provider.off(RooCodeEventName.ModeChanged, this.onModeChanged)
 		this.disposables.forEach((disposable) => disposable.dispose())
-		this.disposables.length = 0
 	}
 
 	private isLifecycleCurrent(epoch: number): boolean {
@@ -380,7 +377,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.active = true
 		this.activeToken = getCachedZooCodeToken() || undefined
 		this.serverWait.reset()
-		this.bindApiListeners(true)
+		this.bindTaskListeners(true)
 		this.presenceTimer = setInterval(() => void this.publishPresence(true), PRESENCE_INTERVAL_MS)
 		this.flushTimer = setInterval(() => void this.flushEvents(), EVENT_FLUSH_INTERVAL_MS)
 
@@ -394,7 +391,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.lifecycleEpoch += 1
 		this.active = false
 		this.clearTimers()
-		this.bindApiListeners(false)
+		this.bindTaskListeners(false)
 		// What a session started meanwhile has already queued is its own, and goes out once it is active.
 		this.dropContentOfUnconsentedTasks()
 		this.mirroredMessages = undefined
@@ -408,36 +405,28 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	private clearTimers(): void {
-		for (const key of ["presenceTimer", "flushTimer"] as const) {
-			const timer = this[key]
-			if (timer) {
-				clearInterval(timer)
-				this[key] = undefined
-			}
-		}
+		clearInterval(this.presenceTimer)
+		clearInterval(this.flushTimer)
 	}
 
-	private bindApiListeners(bind: boolean): void {
+	/** From the sidebar, not from the API, which also reports a copy of the same task open in an editor tab. */
+	private bindTaskListeners(bind: boolean): void {
 		const method = bind ? "on" : "off"
-		this.api[method](RooCodeEventName.Message, this.onMessage)
-		this.api[method](RooCodeEventName.TaskActive, this.onTaskActive)
-		this.api[method](RooCodeEventName.TaskInteractive, this.onTaskInteractive)
-		this.api[method](RooCodeEventName.TaskIdle, this.onTaskIdle)
-		this.api[method](RooCodeEventName.TaskResumable, this.onTaskResumable)
-		this.api[method](RooCodeEventName.TaskCompleted, this.onTaskCompleted)
-		this.api[method](RooCodeEventName.TaskAborted, this.onTaskAborted)
-		this.api[method](RooCodeEventName.TaskModeSwitched, this.onModeSwitched)
+		this.provider[method](RooCodeEventName.Message, this.onMessage)
+		this.provider[method](RooCodeEventName.TaskActive, this.onTaskActive)
+		this.provider[method](RooCodeEventName.TaskInteractive, this.onTaskInteractive)
+		this.provider[method](RooCodeEventName.TaskIdle, this.onTaskIdle)
+		this.provider[method](RooCodeEventName.TaskResumable, this.onTaskResumable)
+		this.provider[method](RooCodeEventName.TaskCompleted, this.onTaskCompleted)
+		this.provider[method](RooCodeEventName.TaskAborted, this.onTaskAborted)
+		this.provider[method](RooCodeEventName.TaskModeSwitched, this.onModeSwitched)
 	}
 
 	private acceptsTaskContent(taskId: string | undefined): boolean {
 		return typeof taskId === "string" && this.consentedTaskIds.has(taskId)
 	}
 
-	private async handleMessageEvent(payload: {
-		taskId: string
-		action?: string
-		message: ClineMessage
-	}): Promise<void> {
+	private handleMessageEvent(payload: TaskMessagePayload): void {
 		if (!this.active || !this.acceptsTaskContent(payload.taskId)) return
 
 		const shaped = {

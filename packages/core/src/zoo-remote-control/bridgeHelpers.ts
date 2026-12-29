@@ -65,15 +65,15 @@ export function withoutEventsInSnapshot(
 	events: ZooRemoteEvent[],
 	snapshotTaskId: string,
 	lastCoveredSeq: number,
-	snapshot: { ts: number }[],
+	snapshot: { messageId?: string; ts: number }[],
 ) {
-	const inSnapshot = new Set(snapshot.map(({ ts }) => ts))
+	const inSnapshot = new Set(snapshot.map((message) => remoteMessageKey(snapshotTaskId, message)))
 	return events.filter(
 		({ taskId, seq, message }) =>
 			!message ||
 			taskId !== snapshotTaskId ||
 			(seq ?? 0) > lastCoveredSeq ||
-			(message.isAnswered === true && inSnapshot.has(message.ts)),
+			(message.isAnswered === true && inSnapshot.has(remoteMessageKey(taskId, message))),
 	)
 }
 

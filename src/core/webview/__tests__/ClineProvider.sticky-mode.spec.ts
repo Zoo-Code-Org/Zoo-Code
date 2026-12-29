@@ -7,7 +7,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
 import { ContextProxy } from "../../config/ContextProxy"
 import { Task } from "../../task/Task"
-import type { HistoryItem } from "@roo-code/types"
+import { RooCodeEventName, type HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
 vi.mock("vscode", () => ({
@@ -368,8 +368,13 @@ describe("ClineProvider - Sticky Mode", () => {
 			// Add task to provider stack
 			await provider.addClineToStack(mockTask)
 
+			const onTaskModeSwitched = vi.fn()
+			provider.on(RooCodeEventName.TaskModeSwitched, onTaskModeSwitched)
+
 			// Switch mode
 			await provider.handleModeSwitch("architect")
+
+			expect(onTaskModeSwitched).toHaveBeenCalledExactlyOnceWith(taskId, "architect")
 
 			// Verify mode was updated in global state
 			expect(mockContext.globalState.update).toHaveBeenCalledWith("mode", "architect")
