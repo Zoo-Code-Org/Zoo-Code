@@ -1,6 +1,7 @@
 // npx vitest run integrations/terminal/__tests__/ExecaTerminalProcess.spec.ts
 
 const mockPid = 12345
+let mockOutput: string
 
 vitest.mock("execa", () => {
 	const mockKill = vitest.fn()
@@ -9,7 +10,7 @@ vitest.mock("execa", () => {
 			pid: mockPid,
 			iterable: (_opts: Record<string, unknown>) =>
 				(async function* () {
-					yield "test output\n"
+					yield mockOutput
 				})(),
 			kill: mockKill,
 		})
@@ -38,6 +39,7 @@ describe("ExecaTerminalProcess", () => {
 
 	beforeEach(() => {
 		originalEnv = { ...process.env }
+		mockOutput = "test output\n"
 		BaseTerminal.setExecaShellPath(undefined)
 		mockTerminal = {
 			provider: "execa",
@@ -62,14 +64,15 @@ describe("ExecaTerminalProcess", () => {
 		clearAllMocks()
 	})
 
-	it("drains the listening tail before completion even while the terminal is busy", () => {
+	it("emits the unterminated tail before completion through run", async () => {
 		mockTerminal.process = terminalProcess
 		mockTerminal.busy = true
-		terminalProcess["fullOutput"] = "tail"
+		mockOutput = "tail"
 		const line = vi.fn()
 		terminalProcess.on("line", line)
-		terminalProcess["emitRemainingBufferIfListening"](true)
-		expect(line).toHaveBeenCalledWith("tail")
+		terminalProcess.on("completed", () => expect(line).toHaveBeenCalledExactlyOnceWith("tail"))
+		await terminalProcess.run("echo test")
+		expect(line).toHaveBeenCalledExactlyOnceWith("tail")
 		expect(terminalProcess.hasUnretrievedOutput()).toBe(false)
 	})
 

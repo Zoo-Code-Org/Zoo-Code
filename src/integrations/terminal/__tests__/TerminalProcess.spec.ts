@@ -234,6 +234,7 @@ describe("TerminalProcess", () => {
 
 				mockTerminal.shellIntegration!.executeCommand.mockReturnValue(mockExecution)
 
+				mockTerminalInfo.running = true
 				const runPromise = terminalProcess.run("test command")
 				terminalProcess.emit("stream_available", mockStream)
 
@@ -243,6 +244,7 @@ describe("TerminalProcess", () => {
 
 				expect(lines).toEqual(["some output", ""])
 				expect(completedOutput).toBe("some output\n")
+				expect(mockTerminalInfo.running).toBe(false)
 				expect(terminalProcess.isHot).toBe(false)
 
 				// Clean up the still-pending generator await so it doesn't leak between tests.

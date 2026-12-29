@@ -467,6 +467,8 @@ export class TerminalProcess extends BaseTerminalProcess {
 				)
 			}
 
+			// The stream can prove completion before VS Code publishes the shell event.
+			if (sawEndMarker && this.terminal.process === this) this.terminal.running = false
 			this.terminal.activeShellExecution = undefined
 
 			this.cleanupScriptFile()
