@@ -16,6 +16,7 @@ import { ApiHandlerOptions, GetModelsOptions } from "../../shared/api"
 import { clearZooCodeToken, getZooCodeBaseUrl, resolveZooGatewaySessionToken } from "../../services/zoo-code-auth"
 import { Package } from "../../shared/package"
 import { t } from "../../i18n"
+import { ZooGatewaySessionChangedError } from "../../utils/errors"
 
 import { ApiStream } from "../transform/stream"
 import { convertToOpenAiMessages } from "../transform/openai-format"
@@ -36,12 +37,16 @@ import {
 	createAbortError,
 	hasUsableTimeout,
 	isRequestAborted,
+	isTimeoutAbort,
 	mergeAbortSignalAndTimeout,
+	mergeAbortSignals,
 	rejectOnAbort,
 	settleOnAbort,
 	throwIfAborted,
 	toSdkTimeoutMs,
 } from "./utils/abort-signal"
+import { createTimeoutError } from "./utils/request-timeout"
+import { acquireZooPassRequestSlot } from "./utils/zoo-pass-request-slot"
 
 // Zoo Gateway and Zoo Pass share sign-in, request shape and streaming; they differ in endpoint,
 // the settings field that holds the model, and the name shown in errors.
@@ -293,6 +298,12 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 				}
 	}
 
+	private verifyRequestSession(requestToken: string): void {
+		if (this.getCatalogApiKey() !== requestToken) {
+			throw new ZooGatewaySessionChangedError("The Zoo Pass session changed while the request was waiting.")
+		}
+	}
+
 	/** Shows the user what to do about an API error. A cancel is not an API error, so it throws an AbortError. */
 	private async reportApiError(
 		error: unknown,
@@ -322,13 +333,13 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		messages: Anthropic.Messages.MessageParam[],
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
-		const { signal, dispose } = bridgeExternalAbortSignal(metadata?.abortSignal)
+		const { signal: callerSignal, dispose } = bridgeExternalAbortSignal(metadata?.abortSignal)
 
 		try {
-			throwIfAborted(signal)
+			throwIfAborted(callerSignal)
 			this.ensureAuthenticated()
 
-			const { id: modelId, info } = await settleOnAbort(this.fetchModel(), signal, this.service.name)
+			const { id: modelId, info } = await settleOnAbort(this.fetchModel(), callerSignal, this.service.name)
 
 			const openAiMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
 				{ role: "system", content: systemPrompt },
@@ -364,65 +375,104 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 				parallel_tool_calls: metadata?.parallelToolCalls ?? true,
 			}
 
+			const zooPass = this.service.providerId === providerIdentifiers.zooPass
+			const idleController = zooPass ? new AbortController() : undefined
+			const signal = idleController ? mergeAbortSignals(idleController.signal, callerSignal) : callerSignal
+			let idleTimer: ReturnType<typeof setTimeout> | undefined
+			const resetIdleTimer = () => {
+				if (!idleController) return
+				clearTimeout(idleTimer)
+				idleTimer = setTimeout(
+					() => idleController.abort(createTimeoutError("Zoo Pass stream", "completion request")),
+					this.timeoutMs,
+				)
+			}
+			const requiresSlot = zooPass && Boolean(requestToken)
+			const queueSignal = requiresSlot
+				? mergeAbortSignalAndTimeout(metadata?.abortSignal, this.timeoutMs)
+				: undefined
 			try {
-				// The SDK does not observe the signal while it sleeps between retries.
-				const completion = await settleOnAbort(
-					this.client.chat.completions.create(body, {
+				const release = requiresSlot ? await acquireZooPassRequestSlot(queueSignal) : undefined
+				let detachCancellation: (() => void) | undefined
+				try {
+					throwIfAborted(signal)
+					if (zooPass && requestToken) this.verifyRequestSession(requestToken)
+					const pendingCompletion = this.client.chat.completions.create(body, {
 						headers: requestHeaders,
 						...(signal && { signal }),
-					}),
-					signal,
-					this.service.name,
-				)
+					})
+					const completion = release
+						? await pendingCompletion
+						: await settleOnAbort(pendingCompletion, signal, this.service.name)
+					resetIdleTimer()
 
-				for await (const chunk of completion) {
-					if (signal?.aborted) break
-
-					// Once the gateway starts streaming the HTTP status is already 200, so it
-					// reports upstream failures (e.g. provider rate limits) as an in-band error
-					// chunk. Surface it so the user sees the real reason instead of an empty reply.
-					if ("error" in chunk && chunk.error) {
-						throw toGatewayStreamError(chunk.error)
-					}
-
-					const delta = chunk.choices[0]?.delta
-					if (delta?.content) {
-						yield {
-							type: "text",
-							text: delta.content,
+					const iterator = completion[Symbol.asyncIterator]()
+					if (signal && release) {
+						// A consumer can stop pulling after cancellation. Close the SDK iterator even then.
+						const close = () => {
+							clearTimeout(idleTimer)
+							void Promise.resolve(iterator.return?.()).then(release, release)
 						}
+						signal.addEventListener("abort", close, { once: true })
+						detachCancellation = () => signal.removeEventListener("abort", close)
+						if (signal.aborted) close()
 					}
 
-					// Emit raw tool call chunks - NativeToolCallParser handles state management
-					if (delta?.tool_calls) {
-						for (const toolCall of delta.tool_calls) {
-							if (signal?.aborted) throw createAbortError(this.service.name)
+					for await (const chunk of { [Symbol.asyncIterator]: () => iterator }) {
+						signal?.throwIfAborted()
+						resetIdleTimer()
+						// Once the gateway starts streaming the HTTP status is already 200, so it
+						// reports upstream failures (e.g. provider rate limits) as an in-band error
+						// chunk. Surface it so the user sees the real reason instead of an empty reply.
+						if ("error" in chunk && chunk.error) {
+							throw toGatewayStreamError(chunk.error)
+						}
+
+						const delta = chunk.choices[0]?.delta
+						if (delta?.content) {
 							yield {
-								type: "tool_call_partial",
-								index: toolCall.index,
-								id: toolCall.id,
-								name: toolCall.function?.name,
-								arguments: toolCall.function?.arguments,
+								type: "text",
+								text: delta.content,
+							}
+						}
+
+						// Emit raw tool call chunks - NativeToolCallParser handles state management
+						if (delta?.tool_calls) {
+							for (const toolCall of delta.tool_calls) {
+								signal?.throwIfAborted()
+								yield {
+									type: "tool_call_partial",
+									index: toolCall.index,
+									id: toolCall.id,
+									name: toolCall.function?.name,
+									arguments: toolCall.function?.arguments,
+								}
+							}
+						}
+
+						if (chunk.usage) {
+							signal?.throwIfAborted()
+							const usage = chunk.usage as ZooGatewayUsage
+							yield {
+								type: "usage",
+								inputTokens: usage.prompt_tokens || 0,
+								outputTokens: usage.completion_tokens || 0,
+								cacheWriteTokens: usage.cache_creation_input_tokens || undefined,
+								cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || undefined,
+								totalCost: usage.cost ?? 0,
 							}
 						}
 					}
-
-					if (chunk.usage) {
-						const usage = chunk.usage as ZooGatewayUsage
-						yield {
-							type: "usage",
-							inputTokens: usage.prompt_tokens || 0,
-							outputTokens: usage.completion_tokens || 0,
-							cacheWriteTokens: usage.cache_creation_input_tokens || undefined,
-							cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || undefined,
-							totalCost: usage.cost ?? 0,
-						}
-					}
+					signal?.throwIfAborted()
+				} finally {
+					clearTimeout(idleTimer)
+					detachCancellation?.()
+					release?.()
 				}
-
-				// The SDK ends an aborted stream without an error. A partial answer must not look complete.
-				if (signal?.aborted) throw createAbortError(this.service.name)
 			} catch (error) {
+				if (idleController?.signal.aborted) throw idleController.signal.reason
+				if (isTimeoutAbort(queueSignal) && error === queueSignal?.reason) throw error
+				if (error instanceof ZooGatewaySessionChangedError) throw error
 				await this.reportApiError(error, requestToken, signal)
 				throw error
 			}
@@ -438,7 +488,11 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		const { signal: bridgedCallerSignal, dispose: removeExternalAbortListener } = bridgeExternalAbortSignal(
 			options?.abortSignal,
 		)
-		const requestAbortSignal = mergeAbortSignalAndTimeout(bridgedCallerSignal, options?.timeoutMs)
+		const requestAbortSignal = mergeAbortSignalAndTimeout(
+			bridgedCallerSignal,
+			options?.timeoutMs ??
+				(this.service.providerId === providerIdentifiers.zooPass ? this.timeoutMs : undefined),
+		)
 
 		try {
 			// A cancel that came first wins over every other failure, also a missing session.
@@ -479,13 +533,29 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 
 			let response: OpenAI.Chat.ChatCompletion
 			try {
-				const pendingCompletion = this.client.chat.completions.create(requestOptions, createOptions)
+				const release =
+					this.service.providerId === providerIdentifiers.zooPass && requestToken
+						? await acquireZooPassRequestSlot(requestAbortSignal)
+						: undefined
+				const pendingCompletion = (async () => {
+					try {
+						throwIfAborted(requestAbortSignal)
+						if (release && requestToken) this.verifyRequestSession(requestToken)
+						return await this.client.chat.completions.create(requestOptions, createOptions)
+					} finally {
+						release?.()
+					}
+				})()
 				// Race the completion against the signal: the SDK does not observe the signal while it
 				// sleeps between retries, so awaiting the SDK call alone can outlive the cancel.
 				response = requestAbortSignal
 					? await rejectOnAbort(pendingCompletion, requestAbortSignal, this.service.name)
 					: await pendingCompletion
 			} catch (error) {
+				if (error instanceof ZooGatewaySessionChangedError) throw error
+				if (this.service.providerId === providerIdentifiers.zooPass && isTimeoutAbort(requestAbortSignal)) {
+					requestAbortSignal?.throwIfAborted()
+				}
 				await this.reportApiError(error, requestToken, requestAbortSignal)
 				if (error instanceof Error) {
 					throw new Error(`${this.service.name} completion error: ${error.message}`)
