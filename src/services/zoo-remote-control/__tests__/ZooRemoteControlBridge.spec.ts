@@ -2205,6 +2205,24 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("marks the newest of two asks that were made in the same millisecond", async () => {
+		const task = useLiveTask({ pendingAskTs: 42 })
+		task.clineMessages = ["ask-0", "ask-1"].map((messageId) => ({ ...task.clineMessages[0], messageId }))
+		const bridge = await activateEligibleBridge()
+		client.postEvents.mockClear()
+		client.postSnapshot.mockClear()
+
+		answerAsk(task)
+		task.clineMessages = [...task.clineMessages]
+		await vi.advanceTimersByTimeAsync(100)
+
+		expect(sentEvents().flatMap(({ message }) => message?.messageId ?? [])).toEqual(["ask-1"])
+		const { messages } = client.postSnapshot.mock.calls[0][0]
+		expect(messages[0]).not.toHaveProperty("isAnswered", true)
+		expect(messages[1]).toMatchObject({ messageId: "ask-1", isAnswered: true })
+		bridge.dispose()
+	})
+
 	it("sends the messages of a batch the server rejected again as a snapshot, once", async () => {
 		const task = useLiveTask()
 		const bridge = await activateEligibleBridge()

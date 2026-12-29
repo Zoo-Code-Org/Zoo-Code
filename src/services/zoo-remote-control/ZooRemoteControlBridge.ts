@@ -153,7 +153,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private readonly onTaskAskResponded = (taskId: string) => {
 		const task = this.provider.getCurrentTask()
 		if (task?.taskId !== taskId || task.hasPendingAsk()) return
-		const ask = task.clineMessages.find((message) => message.type === "ask" && message.ts === task.lastMessageTs)
+		const ask = task.clineMessages.filter(({ type, ts }) => type === "ask" && ts === task.lastMessageTs).at(-1)
 		if (!ask) return
 		this.answeredAsks.add(remoteMessageKey(taskId, ask))
 		this.enqueueMessageEvent({
