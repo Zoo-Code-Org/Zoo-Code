@@ -433,6 +433,18 @@ describe("ClineProvider TaskCompleted status write", () => {
 		expect(updateTaskHistory).toHaveBeenCalledTimes(1)
 	})
 
+	it("reports the messages of its own tasks with the task they belong to", () => {
+		const { task, handlers } = makeFakeTask()
+		captureTaskCompletedHandler(provider, task)
+		const onMessage = vi.fn()
+		provider.on(RooCodeEventName.Message, onMessage)
+
+		const message = { ts: 1, type: "say", say: "text", text: "hello" }
+		handlers.get(RooCodeEventName.Message)?.({ action: "created", message })
+
+		expect(onMessage).toHaveBeenCalledExactlyOnceWith({ taskId: "child-1", action: "created", message })
+	})
+
 	it("still records a top-level task completed", async () => {
 		const taskItem = makeHistoryItem("task-1")
 		historyGet.mockImplementation((id: string) => (id === "task-1" ? taskItem : undefined))

@@ -283,7 +283,7 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(0)
 
 		expect(bridge.isActive()).toBe(false)
-		expect(api.listenerCount(RooCodeEventName.Message)).toBe(0)
+		expect(provider.listenerCount(RooCodeEventName.Message)).toBe(0)
 		bridge.dispose()
 	})
 
@@ -818,7 +818,7 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(0)
 		client.postEvents.mockClear()
 
-		api.emit(RooCodeEventName.TaskIdle, "task-1")
+		provider.emit(RooCodeEventName.TaskIdle, "task-1")
 		provider.contextProxy.getProviderSettings.mockReturnValue({ apiProvider: providerIdentifiers.openrouter })
 		await vi.advanceTimersByTimeAsync(2_000)
 
@@ -941,7 +941,7 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = createBridge()
 		await vi.advanceTimersByTimeAsync(0)
 
-		api.emit(RooCodeEventName.Message, {
+		provider.emit(RooCodeEventName.Message, {
 			taskId: "task-1",
 			action: "created",
 			message: { ts: 1, type: "say", say: "text", text: "hi", partial: false },
@@ -976,7 +976,7 @@ describe("ZooRemoteControlBridge", () => {
 		client.postEvents.mockClear()
 		client.postSnapshot.mockClear()
 
-		api.emit(RooCodeEventName.Message, {
+		provider.emit(RooCodeEventName.Message, {
 			taskId: "task-2",
 			action: "created",
 			message: { ts: 2, type: "say", say: "text", text: "other", partial: false },
@@ -988,7 +988,7 @@ describe("ZooRemoteControlBridge", () => {
 		expect(client.postEvents).not.toHaveBeenCalled()
 		expect(client.postSnapshot).not.toHaveBeenCalled()
 
-		api.emit(RooCodeEventName.Message, {
+		provider.emit(RooCodeEventName.Message, {
 			taskId: "task-1",
 			action: "created",
 			message: { ts: 3, type: "say", say: "text", text: "kept", partial: false },
@@ -1040,7 +1040,7 @@ describe("ZooRemoteControlBridge", () => {
 		provider.postStateToWebview.mockClear()
 
 		await bridge.setSessionActive(false)
-		api.emit(RooCodeEventName.Message, {
+		provider.emit(RooCodeEventName.Message, {
 			taskId: "task-1",
 			action: "created",
 			message: { ts: 1, type: "say", say: "text", text: "hi", partial: false },
@@ -1080,13 +1080,13 @@ describe("ZooRemoteControlBridge", () => {
 
 		const bridge = createBridge()
 		await vi.advanceTimersByTimeAsync(0)
-		api.emit(RooCodeEventName.Message, {
+		provider.emit(RooCodeEventName.Message, {
 			taskId: "task-1",
 			action: "created",
 			message: { ts: 1, type: "say", say: "text", text: "first", partial: false },
 		})
 		await vi.advanceTimersByTimeAsync(100)
-		api.emit(RooCodeEventName.Message, {
+		provider.emit(RooCodeEventName.Message, {
 			taskId: "task-1",
 			action: "created",
 			message: { ts: 2, type: "say", say: "text", text: "second", partial: false },
@@ -1398,12 +1398,12 @@ describe("ZooRemoteControlBridge", () => {
 	it("emits lifecycle events while active", async () => {
 		const bridge = await activateEligibleBridge()
 
-		api.emit(RooCodeEventName.TaskInteractive, "task-1")
-		api.emit(RooCodeEventName.TaskIdle, "task-1")
-		api.emit(RooCodeEventName.TaskResumable, "task-1")
-		api.emit(RooCodeEventName.TaskCompleted, "task-1")
-		api.emit(RooCodeEventName.TaskAborted, "task-1")
-		api.emit(RooCodeEventName.TaskModeSwitched, "task-1", "code")
+		provider.emit(RooCodeEventName.TaskInteractive, "task-1")
+		provider.emit(RooCodeEventName.TaskIdle, "task-1")
+		provider.emit(RooCodeEventName.TaskResumable, "task-1")
+		provider.emit(RooCodeEventName.TaskCompleted, "task-1")
+		provider.emit(RooCodeEventName.TaskAborted, "task-1")
+		provider.emit(RooCodeEventName.TaskModeSwitched, "task-1", "code")
 
 		await vi.advanceTimersByTimeAsync(100)
 
@@ -1425,7 +1425,7 @@ describe("ZooRemoteControlBridge", () => {
 		client.postEvents.mockResolvedValue({ ok: false, status: 500 })
 		const bridge = await activateEligibleBridge()
 
-		api.emit(RooCodeEventName.TaskIdle, "task-1")
+		provider.emit(RooCodeEventName.TaskIdle, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
 		expect(client.postEvents).toHaveBeenCalledTimes(1)
 
@@ -1624,7 +1624,7 @@ describe("ZooRemoteControlBridge", () => {
 		expect(isZooRemoteControlTaskConsented("task-1")).toBe(true)
 
 		client.postEvents.mockClear()
-		api.emit(RooCodeEventName.TaskIdle, "task-1")
+		provider.emit(RooCodeEventName.TaskIdle, "task-1")
 		await vi.advanceTimersByTimeAsync(29_000)
 		expect(client.postEvents).not.toHaveBeenCalled()
 		await vi.advanceTimersByTimeAsync(1_100)
@@ -1703,7 +1703,7 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = await activateEligibleBridge()
 		client.postEvents.mockClear()
 
-		api.emit(RooCodeEventName.Message, {
+		provider.emit(RooCodeEventName.Message, {
 			taskId: "task-1",
 			action: "updated",
 			message: { ts: 9, type: "say", say: "text", text: "par", partial: true, messageId: "m9" },
@@ -1727,11 +1727,11 @@ describe("ZooRemoteControlBridge", () => {
 		const bridge = await activateEligibleBridge()
 		client.postEvents.mockClear()
 
-		api.emit(RooCodeEventName.Message, {
+		provider.emit(RooCodeEventName.Message, {
 			taskId: "task-1",
 			message: { ts: 1, type: "say", say: "text", text: "a", partial: true, messageId: "p1" },
 		})
-		api.emit(RooCodeEventName.Message, {
+		provider.emit(RooCodeEventName.Message, {
 			taskId: "task-1",
 			message: { ts: 1, type: "say", say: "text", text: "ab", partial: true, messageId: "p1" },
 		})
@@ -1753,13 +1753,13 @@ describe("ZooRemoteControlBridge", () => {
 	it("keeps updates and the task's status through a 404, and sends them after the wait", async () => {
 		client.postEvents.mockResolvedValue({ ok: false, status: 404 })
 		const bridge = await activateEligibleBridge()
-		api.emit(RooCodeEventName.TaskIdle, "task-1")
+		provider.emit(RooCodeEventName.TaskIdle, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
 
 		client.postEvents.mockClear()
 		client.postEvents.mockResolvedValue({ ok: true, status: 200 })
 		await vi.advanceTimersByTimeAsync(60_000)
-		api.emit(RooCodeEventName.TaskCompleted, "task-1")
+		provider.emit(RooCodeEventName.TaskCompleted, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
 		expect(sentEvents().map(({ type }) => type)).toEqual(["task_idle", "task_completed"])
 		bridge.dispose()
@@ -1768,7 +1768,7 @@ describe("ZooRemoteControlBridge", () => {
 	it("ends the session and drops its queued events when postEvents returns 401", async () => {
 		client.postEvents.mockResolvedValue({ ok: false, status: 401 })
 		const bridge = await activateEligibleBridge()
-		api.emit(RooCodeEventName.TaskIdle, "task-1")
+		provider.emit(RooCodeEventName.TaskIdle, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
 		expect(client.postEvents).toHaveBeenCalledTimes(1)
 		expect(bridge.isActive()).toBe(false)
@@ -1843,8 +1843,8 @@ describe("ZooRemoteControlBridge", () => {
 		vi.setSystemTime(new Date("2026-12-18T00:00:00Z"))
 		const bridge = await activateEligibleBridge()
 
-		api.emit(RooCodeEventName.TaskIdle, "task-1")
-		api.emit(RooCodeEventName.TaskActive, "task-1")
+		provider.emit(RooCodeEventName.TaskIdle, "task-1")
+		provider.emit(RooCodeEventName.TaskActive, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
 
 		const sent = client.postEvents.mock.calls.flatMap((call) => call[1] as { seq: number }[])
@@ -2126,7 +2126,7 @@ describe("ZooRemoteControlBridge", () => {
 		client.postEvents.mockClear()
 
 		answerAsk(task)
-		api.emit(RooCodeEventName.TaskActive, "task-1")
+		provider.emit(RooCodeEventName.TaskActive, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
 
 		expect(sentEvents()).toEqual([
@@ -2147,9 +2147,9 @@ describe("ZooRemoteControlBridge", () => {
 		client.postEvents.mockResolvedValueOnce({ ok: false, status: 400 })
 		const bridge = await activateEligibleBridge()
 
-		api.emit(RooCodeEventName.TaskIdle, "task-1")
+		provider.emit(RooCodeEventName.TaskIdle, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
-		api.emit(RooCodeEventName.TaskCompleted, "task-1")
+		provider.emit(RooCodeEventName.TaskCompleted, "task-1")
 		await vi.advanceTimersByTimeAsync(100)
 
 		expect(client.postEvents).toHaveBeenCalledTimes(2)
@@ -2161,7 +2161,7 @@ describe("ZooRemoteControlBridge", () => {
 		client.postEvents.mockResolvedValueOnce({ ok: false, status: 400 })
 		const bridge = await activateEligibleBridge()
 		emitMessage(5, "rejected")
-		api.emit(RooCodeEventName.TaskCompleted, "task-1")
+		provider.emit(RooCodeEventName.TaskCompleted, "task-1")
 		await vi.advanceTimersByTimeAsync(1_000)
 
 		expect(
@@ -2226,7 +2226,7 @@ describe("ZooRemoteControlBridge", () => {
 		client.postEvents.mockClear()
 		const big = "x".repeat(40_000)
 		for (let index = 0; index < 60; index += 1) {
-			api.emit(RooCodeEventName.Message, {
+			provider.emit(RooCodeEventName.Message, {
 				taskId: "task-1",
 				action: "created",
 				message: { ts: index, type: "say", say: "text", text: big, reasoning: big, partial: false },
@@ -2264,7 +2264,7 @@ describe("ZooRemoteControlBridge", () => {
 
 		expect(client.postSnapshot).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-new" }))
 		expect(client.postPresence).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: "task-new" }))
-		api.emit(RooCodeEventName.TaskIdle, "task-new")
+		provider.emit(RooCodeEventName.TaskIdle, "task-new")
 		await vi.advanceTimersByTimeAsync(100)
 		expect(sentEvents()).toContainEqual(expect.objectContaining({ type: "task_idle", taskId: "task-new" }))
 		bridge.dispose()
@@ -2318,14 +2318,35 @@ describe("ZooRemoteControlBridge", () => {
 		// An editor tab with a copy of the shared task reports its subtasks through the API only.
 		api.emit(RooCodeEventName.TaskDelegated, "task-1", "editor-child")
 		await vi.advanceTimersByTimeAsync(0)
-		api.emit(RooCodeEventName.TaskIdle, "child-1")
-		api.emit(RooCodeEventName.TaskIdle, "child-2")
-		api.emit(RooCodeEventName.TaskIdle, "editor-child")
+		provider.emit(RooCodeEventName.TaskIdle, "child-1")
+		provider.emit(RooCodeEventName.TaskIdle, "child-2")
+		provider.emit(RooCodeEventName.TaskIdle, "editor-child")
 		await vi.advanceTimersByTimeAsync(100)
 
 		expect(client.postSnapshot).toHaveBeenCalledWith(expect.objectContaining({ taskId: "child-1" }))
 		const idle = sentEvents().filter((event) => event.type === "task_idle")
 		expect(idle.map((event) => event.taskId)).toEqual(["child-1"])
+		bridge.dispose()
+	})
+
+	it("ignores what a copy of the shared task does in an editor tab, which only the API reports", async () => {
+		useLiveTask({ pendingAskTs: 42 })
+		const bridge = await activateEligibleBridge()
+		client.postEvents.mockClear()
+
+		const message = { ts: 50, type: "say", say: "text", text: "written in the editor copy" }
+		api.emit(RooCodeEventName.TaskAskResponded, "task-1")
+		api.emit(RooCodeEventName.TaskActive, "task-1")
+		api.emit(RooCodeEventName.Message, { taskId: "task-1", action: "created", message })
+		api.emit(RooCodeEventName.TaskModeSwitched, "task-1", "ask")
+		api.emit(RooCodeEventName.TaskCompleted, "task-1")
+		api.emit(RooCodeEventName.TaskAborted, "task-1")
+		await vi.advanceTimersByTimeAsync(200)
+		expect(client.postEvents).not.toHaveBeenCalled()
+
+		provider.emit(RooCodeEventName.TaskActive, "task-1")
+		await vi.advanceTimersByTimeAsync(100)
+		expect(client.postEvents.mock.calls.flatMap(([, events]) => events)).toMatchObject([{ type: "task_active" }])
 		bridge.dispose()
 	})
 
@@ -2365,7 +2386,7 @@ describe("ZooRemoteControlBridge", () => {
 			const bridge = await activateEligibleBridge()
 			let refuse!: () => void
 			const late = new Promise((resolve) => (refuse = () => resolve({ ok: false, status })))
-			if (kind === "events") api.emit(RooCodeEventName.TaskIdle, "task-1")
+			if (kind === "events") provider.emit(RooCodeEventName.TaskIdle, "task-1")
 			client[kind === "events" ? "postEvents" : "postPresence"].mockReturnValueOnce(late)
 			// A presence sent by a sync also holds back the syncs that follow it.
 			if (kind === "presence") provider.emit(RooCodeEventName.ProviderProfileChanged)
@@ -2416,7 +2437,7 @@ describe("ZooRemoteControlBridge", () => {
 			client.postPresence.mockReturnValueOnce(new Promise((resolve) => (finishSync = resolve)))
 			client.postEvents.mockReturnValueOnce(new Promise((resolve) => (finishUpload = resolve)))
 			provider.emit(RooCodeEventName.ProviderProfileChanged)
-			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			provider.emit(RooCodeEventName.TaskIdle, "task-1")
 			await vi.advanceTimersByTimeAsync(100)
 			expect(client.postEvents).toHaveBeenCalledTimes(1)
 
@@ -2424,7 +2445,7 @@ describe("ZooRemoteControlBridge", () => {
 			fireTokenChange()
 			provider.getCurrentTask.mockReturnValue({ taskId: "task-1" })
 			const started = bridge.setSessionActive(true, "task-1")
-			api.emit(RooCodeEventName.TaskCompleted, "task-1")
+			provider.emit(RooCodeEventName.TaskCompleted, "task-1")
 			finishSync({ ok: true, status: 200 })
 			await started
 			finishUpload({ ok: true, status: 200 })
@@ -2438,7 +2459,7 @@ describe("ZooRemoteControlBridge", () => {
 			const bridge = await activateEligibleBridge()
 			let refuse!: (result: { ok: boolean; status: number }) => void
 			client.postEvents.mockReturnValueOnce(new Promise((resolve) => (refuse = resolve)))
-			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			provider.emit(RooCodeEventName.TaskIdle, "task-1")
 			await vi.advanceTimersByTimeAsync(100)
 			expect(client.postEvents).toHaveBeenCalledTimes(1)
 
@@ -2527,7 +2548,7 @@ describe("ZooRemoteControlBridge", () => {
 			await vi.advanceTimersByTimeAsync(0)
 
 			client.postEvents.mockResolvedValue({ ok: false, status: 503 })
-			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			provider.emit(RooCodeEventName.TaskIdle, "task-1")
 			await vi.advanceTimersByTimeAsync(100)
 			expect(client.postEvents).toHaveBeenCalled()
 			releaseState({ mode: "code", customModes: [], apiConfiguration: {} })
@@ -2604,7 +2625,7 @@ describe("ZooRemoteControlBridge", () => {
 
 			useLiveTask({ taskId: "task-2" })
 			await bridge.setSessionActive(true, "task-2")
-			api.emit(RooCodeEventName.TaskIdle, "task-2")
+			provider.emit(RooCodeEventName.TaskIdle, "task-2")
 			finish({ ok: true, status: 200 })
 			await vi.advanceTimersByTimeAsync(1_000)
 
@@ -2615,7 +2636,7 @@ describe("ZooRemoteControlBridge", () => {
 		it("uploads nothing queued for the task that is no longer shared, and sends the new task's history", async () => {
 			const bridge = await activateEligibleBridge()
 			client.postEvents.mockResolvedValue({ ok: false, status: 503 })
-			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			provider.emit(RooCodeEventName.TaskIdle, "task-1")
 			await vi.advanceTimersByTimeAsync(100)
 			client.postEvents.mockClear()
 			client.postEvents.mockResolvedValue({ ok: true, status: 200 })
@@ -2624,7 +2645,7 @@ describe("ZooRemoteControlBridge", () => {
 			const task2 = useLiveTask({ taskId: "task-2" })
 			task2.clineMessages.push({ ts: 5, type: "say", say: "text", text: "second task", partial: false } as never)
 			await bridge.setSessionActive(true, "task-2")
-			api.emit(RooCodeEventName.TaskIdle, "task-2")
+			provider.emit(RooCodeEventName.TaskIdle, "task-2")
 			await vi.advanceTimersByTimeAsync(1_100)
 
 			expect(new Set(sentEvents().map((event) => event.taskId))).toEqual(new Set(["task-2"]))
@@ -2636,7 +2657,7 @@ describe("ZooRemoteControlBridge", () => {
 
 	function emitMessage(ts: number, text = `m${ts}`, taskId = "task-1") {
 		const message = { ts, type: "say", say: "text", text, partial: false }
-		api.emit(RooCodeEventName.Message, { taskId, action: "created", message })
+		provider.emit(RooCodeEventName.Message, { taskId, action: "created", message })
 	}
 
 	describe("starting a session", () => {
@@ -2750,7 +2771,7 @@ describe("ZooRemoteControlBridge", () => {
 		client.postPresence.mockReturnValue(new Promise(() => {}))
 		provider.emit(RooCodeEventName.ProviderProfileChanged)
 		await vi.advanceTimersByTimeAsync(0)
-		api.emit(RooCodeEventName.TaskIdle, "task-1")
+		provider.emit(RooCodeEventName.TaskIdle, "task-1")
 
 		if (endFirst) void bridge.setSessionActive(false)
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_other_account")
@@ -2761,7 +2782,7 @@ describe("ZooRemoteControlBridge", () => {
 		expect(client.postEvents).not.toHaveBeenCalled()
 
 		// Sharing itself still works: what happens from here on is sent.
-		api.emit(RooCodeEventName.TaskCompleted, "task-1")
+		provider.emit(RooCodeEventName.TaskCompleted, "task-1")
 		await vi.advanceTimersByTimeAsync(1_000)
 		expect(
 			client.postEvents.mock.calls.flatMap(([, events]) => events.map(({ type }: { type: string }) => type)),
@@ -2782,7 +2803,7 @@ describe("ZooRemoteControlBridge", () => {
 		finish({ ok: true, status: 200 })
 		await stopped
 
-		expect(api.listenerCount(RooCodeEventName.Message)).toBe(0)
+		expect(provider.listenerCount(RooCodeEventName.Message)).toBe(0)
 		expect(vi.getTimerCount()).toBe(0)
 	})
 
@@ -2810,7 +2831,7 @@ describe("ZooRemoteControlBridge", () => {
 		Object.assign(provider, { getState: vi.fn(async () => ({ ...state })) })
 		client.postPresence.mockClear()
 
-		api.emit(RooCodeEventName.TaskModeSwitched, "task-1", "ask")
+		provider.emit(RooCodeEventName.TaskModeSwitched, "task-1", "ask")
 		await vi.advanceTimersByTimeAsync(0)
 		expect(client.postPresence).not.toHaveBeenCalled()
 		state.mode = "ask"
@@ -2898,7 +2919,7 @@ describe("ZooRemoteControlBridge", () => {
 			emitMessage(43, "older text")
 			emitMessage(99, "rewound away")
 			answerAsk(task)
-			api.emit(RooCodeEventName.TaskActive, "task-1")
+			provider.emit(RooCodeEventName.TaskActive, "task-1")
 			task.clineMessages = [...task.clineMessages]
 			await vi.advanceTimersByTimeAsync(100)
 			emitMessage(50, "newer")
@@ -2921,7 +2942,7 @@ describe("ZooRemoteControlBridge", () => {
 			client.postEvents.mockClear()
 			let finish!: (result: { ok: boolean; status: number }) => void
 			client.postSnapshot.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
-			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			provider.emit(RooCodeEventName.TaskIdle, "task-1")
 			task.clineMessages = [...task.clineMessages]
 			await vi.advanceTimersByTimeAsync(100)
 			client.postPresence.mockResolvedValueOnce({ ok: false, status: 404 })
@@ -2962,7 +2983,7 @@ describe("ZooRemoteControlBridge", () => {
 			let finish!: (result: { ok: boolean; status: number }) => void
 			client.postEvents.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
 			for (let ts = 1_000; ts < 1_060; ts += 1) emitMessage(ts, "x".repeat(80_000))
-			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			provider.emit(RooCodeEventName.TaskIdle, "task-1")
 			await vi.advanceTimersByTimeAsync(100)
 			const uploaded = sentEvents().length
 			expect(uploaded).toBeLessThan(60)
@@ -3047,7 +3068,7 @@ describe("ZooRemoteControlBridge", () => {
 
 			useLiveTask({ taskId: "task-2" })
 			await bridge.setSessionActive(true, "task-2")
-			api.emit(RooCodeEventName.TaskIdle, "task-2")
+			provider.emit(RooCodeEventName.TaskIdle, "task-2")
 			finishFirst()
 			await vi.advanceTimersByTimeAsync(1_000)
 
@@ -3060,7 +3081,7 @@ describe("ZooRemoteControlBridge", () => {
 			const bridge = await activateEligibleBridge()
 			await vi.advanceTimersByTimeAsync(100)
 			client.postEvents.mockClear()
-			api.emit(RooCodeEventName.TaskCompleted, "task-1")
+			provider.emit(RooCodeEventName.TaskCompleted, "task-1")
 			for (let ts = 1; ts <= 1_001; ts += 1) emitMessage(ts)
 			await vi.advanceTimersByTimeAsync(200)
 
@@ -3100,7 +3121,7 @@ describe("ZooRemoteControlBridge", () => {
 
 			await bridge.setSessionActive(false)
 			task.taskStatus = TaskStatus.Interactive
-			api.emit(RooCodeEventName.TaskInteractive, "task-1")
+			provider.emit(RooCodeEventName.TaskInteractive, "task-1")
 			client.postEvents.mockClear()
 			await bridge.setSessionActive(true, "task-1")
 			await vi.advanceTimersByTimeAsync(100)
@@ -3113,7 +3134,7 @@ describe("ZooRemoteControlBridge", () => {
 			client.postSnapshot.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
 			useLiveTask()
 			const bridge = await activateEligibleBridge()
-			api.emit(RooCodeEventName.TaskAborted, "task-1")
+			provider.emit(RooCodeEventName.TaskAborted, "task-1")
 			finish({ ok: true, status: 200 })
 			await vi.advanceTimersByTimeAsync(1_000)
 			expect(sentEvents().map(({ type }) => type)).toEqual(["task_aborted"])
@@ -3126,7 +3147,7 @@ describe("ZooRemoteControlBridge", () => {
 			await vi.advanceTimersByTimeAsync(100)
 			client.postSnapshot.mockClear()
 			client.postEvents.mockClear()
-			for (let i = 0; i < 1_001; i += 1) api.emit(RooCodeEventName.TaskIdle, "task-1")
+			for (let i = 0; i < 1_001; i += 1) provider.emit(RooCodeEventName.TaskIdle, "task-1")
 			await vi.advanceTimersByTimeAsync(1_000)
 			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
 			expect(sentEvents()).toHaveLength(1_000)
@@ -3168,7 +3189,7 @@ describe("ZooRemoteControlBridge", () => {
 					for (let i = 0; i < lateEvents; i += 1) emitMessage(5_000 + i)
 					return { ok: false, status: 503 }
 				})
-				for (let i = 0; i < queued; i += 1) api.emit(RooCodeEventName.TaskIdle, "task-1")
+				for (let i = 0; i < queued; i += 1) provider.emit(RooCodeEventName.TaskIdle, "task-1")
 				await vi.advanceTimersByTimeAsync(100)
 				client.postEvents.mockClear()
 				await vi.advanceTimersByTimeAsync(1_100)
@@ -3223,7 +3244,7 @@ describe("ZooRemoteControlBridge", () => {
 				.mockResolvedValueOnce({ ok: false, status: 0 })
 				.mockResolvedValue({ ok: true, status: 200 })
 
-			api.emit(RooCodeEventName.TaskIdle, "task-1")
+			provider.emit(RooCodeEventName.TaskIdle, "task-1")
 			const callsAfter: number[] = []
 			for (const step of [100, 1_000, 2_000, 4_000, 100]) {
 				await vi.advanceTimersByTimeAsync(step)
@@ -3231,7 +3252,7 @@ describe("ZooRemoteControlBridge", () => {
 			}
 
 			expect(callsAfter).toEqual([1, 2, 3, 4, 4])
-			api.emit(RooCodeEventName.TaskCompleted, "task-1")
+			provider.emit(RooCodeEventName.TaskCompleted, "task-1")
 			await vi.advanceTimersByTimeAsync(100)
 			expect(client.postEvents).toHaveBeenCalledTimes(5)
 			bridge.dispose()

@@ -56,6 +56,17 @@ describe("withoutEventsInSnapshot", () => {
 		)
 		expect(kept).toEqual([answered, status, otherTask, newer])
 	})
+
+	it("tells messages with the same timestamp apart by their ID", () => {
+		const answered = (seq: number, messageId: string) => {
+			const { message, ...rest } = event(seq, 42, "t1", true)
+			return { ...rest, message: { ...message, messageId } } as ZooRemoteEvent
+		}
+		const kept = withoutEventsInSnapshot([answered(1, "a"), answered(2, "b")], "t1", 2, [
+			{ messageId: "b", ts: 42 },
+		])
+		expect(kept).toEqual([answered(2, "b")])
+	})
 })
 
 import {
