@@ -32,9 +32,9 @@
 \* Adjacency: AnthropicThinkingBoundary.tla, CondenseTruncate.tla, GeminiCapabilities.tla and the ThoughtSignature family are other sinks; this module owns only the precedence and the override lifetime.
 
 \*
-\* Result: base cfg passes with 197,125,633 states (336,384 distinct); each variant fails exactly its assigned invariant.
+\* Result: base cfg passes with 45,941,761 states (78,336 distinct); each variant fails exactly its assigned invariant.
 
-\* Cost: the base run takes 104.7 s and generates 197,125,633 states.
+\* Cost: the base run takes 9.8 s and generates 45,941,761 states.
 EXTENDS Integers, FiniteSets
 
 \* Model-checking modes live in ThinkingEffortPrecedenceMC.
@@ -46,10 +46,10 @@ OverrideDomain == Levels \cup {Absent}
 SettingsDomain == Levels \cup {"disable", Absent}
 DefaultDomain == Levels \cup {Absent}
 
-VARIABLES o, s, d, res, resB, taskOverride, reqCarried, reqAfterDispose, disposed, expected,
-          delivered
-vars == <<o, s, d, res, resB, taskOverride, reqCarried, reqAfterDispose, disposed,
-          expected, delivered>>
+VARIABLES o, s, d, res, resB, taskOverride, reqCarried, reqAfterDispose, reqAfterRebuild,
+          disposed, expected, delivered
+vars == <<o, s, d, res, resB, taskOverride, reqCarried, reqAfterDispose, reqAfterRebuild,
+          disposed, expected, delivered>>
 
 \* The resolver contract: the first present source in the order override -> settings -> default.
 FirstPresent(x, y, z) == IF x # Absent THEN x ELSE IF y # Absent THEN y ELSE z
@@ -64,7 +64,7 @@ Resolver(x, y, z) ==
 Init ==
   /\ o = Absent /\ s = Absent /\ d = Absent /\ res = Absent /\ resB = Absent
   /\ taskOverride = Absent /\ reqCarried = Absent /\ reqAfterDispose = FALSE
-  /\ disposed = FALSE /\ expected = Absent /\ delivered = Absent
+  /\ reqAfterRebuild = FALSE /\ disposed = FALSE /\ expected = Absent /\ delivered = Absent
 
 \* One resolver call over any of the 576 input triples. The sibling request runs the same resolver,
 \* so the SiblingLeak sabotage fails OverrideScoped when it leaks the override.
@@ -75,7 +75,8 @@ ResolveCall ==
   /\ d' \in DefaultDomain
   /\ res' = Resolver(o', s', d')
   /\ resB' = Resolver(IF Mode = "SiblingLeak" THEN o' ELSE Absent, s', d')
-  /\ UNCHANGED <<taskOverride, reqCarried, reqAfterDispose, disposed, expected, delivered>>
+  /\ UNCHANGED <<taskOverride, reqCarried, reqAfterDispose, reqAfterRebuild, disposed, expected,
+                 delivered>>
 
 \* setRuntimeThinkingEffort: the task-local override. The setter drops the override once
 \* disposal has started (the Task.ts disposal guard), so the action needs ~disposed.
@@ -83,7 +84,10 @@ ResolveCall ==
 SetTaskOverride ==
   /\ ~disposed
   /\ taskOverride' \in OverrideDomain
-  /\ UNCHANGED <<o, s, d, res, resB, reqCarried, reqAfterDispose, disposed, expected, delivered>>
+  /\ expected' = Absent
+  /\ delivered' = Absent
+  /\ reqAfterRebuild' = FALSE
+  /\ UNCHANGED <<o, s, d, res, resB, reqCarried, reqAfterDispose, disposed>>
 
 \* One of the four Task.ts request sites: the request carries the projection metadata
 \* (getRuntimeThinkingEffortMetadata reads taskOverride atomically).
@@ -91,15 +95,19 @@ SetTaskOverride ==
 IssueRequest ==
   /\ reqCarried' = taskOverride
   /\ reqAfterDispose' = disposed
+  /\ reqAfterRebuild' = (expected # Absent /\ ~disposed)
   /\ UNCHANGED <<o, s, d, res, resB, taskOverride, disposed, expected, delivered>>
 
 \* The handler rebuild captures the override the task set and delivers it on the fresh
-\* configuration. The RebuildDrop sabotage delivers nothing, so the rebuild loses it.
+\* configuration. The RebuildDrop sabotage drops both the delivered value and taskOverride,
+\* so the rebuild loses it.
 
 RebuildHandler ==
   /\ expected' = taskOverride
   /\ delivered' = IF Mode = "RebuildDrop" THEN Absent ELSE taskOverride
-  /\ UNCHANGED <<o, s, d, res, resB, taskOverride, reqCarried, reqAfterDispose, disposed>>
+  /\ taskOverride' = IF Mode = "RebuildDrop" THEN Absent ELSE taskOverride
+  /\ reqAfterRebuild' = FALSE
+  /\ UNCHANGED <<o, s, d, res, resB, reqCarried, reqAfterDispose, disposed>>
 
 \* dispose(): the dispose-time clear. LeakAfterDispose drops the clear, so a retained disposed
 \* task still reports the stale override.
@@ -107,7 +115,10 @@ RebuildHandler ==
 DisposeTask ==
   /\ disposed' = TRUE
   /\ taskOverride' = IF Mode = "LeakAfterDispose" THEN taskOverride ELSE Absent
-  /\ UNCHANGED <<o, s, d, res, resB, reqCarried, reqAfterDispose, expected, delivered>>
+  /\ expected' = Absent
+  /\ delivered' = Absent
+  /\ reqAfterRebuild' = FALSE
+  /\ UNCHANGED <<o, s, d, res, resB, reqCarried, reqAfterDispose>>
 
 Next ==
   ResolveCall \/ SetTaskOverride \/ IssueRequest \/ RebuildHandler \/ DisposeTask
@@ -119,10 +130,13 @@ TypeOK ==
   /\ res \in SettingsDomain /\ resB \in SettingsDomain
   /\ taskOverride \in OverrideDomain /\ reqCarried \in OverrideDomain
   /\ expected \in OverrideDomain /\ delivered \in SettingsDomain
-  /\ reqAfterDispose \in BOOLEAN /\ disposed \in BOOLEAN
+  /\ reqAfterDispose \in BOOLEAN /\ reqAfterRebuild \in BOOLEAN /\ disposed \in BOOLEAN
 
 \* F2: the resolved effort is the first present source in the order override -> settings -> default.
-PrecedenceFirstPresent == res = FirstPresent(o, s, d)
+PrecedenceFirstPresent ==
+  /\ (o # Absent) => res = o
+  /\ (o = Absent /\ s # Absent) => res = s
+  /\ (o = Absent /\ s = Absent) => res = d
 
 \* F1: a request that carries no override resolves from the sources alone.
 OverrideScoped == resB = FirstPresent(Absent, s, d)
@@ -133,6 +147,8 @@ CarriedEveryRequest == reqAfterDispose => reqCarried = Absent
 \* F3: disposal clears the task-local override.
 DisposedCleared == disposed => taskOverride = Absent
 
-\* F4: the delivered value is the override captured at the rebuild, not the mutable task value.
-RebuildKeepsOverride == delivered = expected
+\* F4: a rebuild keeps the task override, both in the delivered value and for later requests.
+RebuildKeepsOverride ==
+  /\ delivered = expected
+  /\ reqAfterRebuild => reqCarried = expected
 ====
