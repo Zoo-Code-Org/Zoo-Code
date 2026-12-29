@@ -21,11 +21,6 @@ function askTakingText(task: Task) {
 	return task.hasPendingAsk() && ask && !isButtonOnlyAsk(ask) ? ask : undefined
 }
 
-/** The newest command. A task runs one at a time, so this is the running one when any runs. */
-function newestCommandTs({ clineMessages }: Task) {
-	return findLast(clineMessages, ({ ask }) => ask === "command")?.ts
-}
-
 /** Marked as typed by the user, so file mentions and slash commands work as in the chat box. */
 async function submitMessage(task: Task, text: string) {
 	// Stop keeps the task open until its restored copy replaces it, and the queue goes with it.
@@ -51,14 +46,18 @@ function pressButton(task: Task, response: ClineAskResponse, text = "") {
 	task.handleWebviewAskResponse(read && needsReply ? "messageResponse" : response, read, [], userSegments(read))
 }
 
-/** How remote commands see a live task: the same answers and messages the chat box gives it. */
+/**
+ * How remote commands see a live task: the same answers and messages the chat box gives it. A task runs one command
+ * at a time, so its newest one is the running one when any runs.
+ */
 export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
 	return {
 		taskId: task.taskId,
 		instanceId: task.instanceId,
 		hasPendingAsk: () => task.hasPendingAsk(),
 		pendingAskTs: () => (task.hasPendingAsk() ? task.lastMessageTs : undefined),
-		runningCommandTs: () => (task.terminalProcesses.size > 0 ? newestCommandTs(task) : undefined),
+		runningCommandTs: () =>
+			task.terminalProcesses.size > 0 ? findLast(task.clineMessages, (m) => m.ask === "command")?.ts : undefined,
 		assertMayContinue: () => assertMayContinue(task),
 		approveAsk: ({ text } = {}) => pressButton(task, "yesButtonClicked", text),
 		denyAsk: ({ text } = {}) => pressButton(task, "noButtonClicked", text),

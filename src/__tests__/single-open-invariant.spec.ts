@@ -1004,6 +1004,29 @@ describe("Single-open-task invariant", () => {
 			if (undoFails) expect(provider.log).toHaveBeenCalledWith(expect.stringContaining(undoFails))
 		})
 
+		it("reports a failed profile change only once none of its writes is still running", async () => {
+			const { provider } = makeProvider()
+			const saved = { id: "p", name: "saved", apiProvider: providerIdentifiers.zooGateway }
+			let settingsWritten = false
+			Object.assign(provider, {
+				providerProfileMutationQueue: Promise.resolve(),
+				contextProxy: {
+					getValue: () => "before",
+					setValue: async (key: string) => {
+						if (key === "currentApiConfigName") throw new Error("disk full")
+					},
+					setProviderSettings: async () => {
+						await new Promise((resolve) => setTimeout(resolve, 20))
+						settingsWritten = true
+					},
+				},
+				providerSettingsManager: { activateProfile: async () => saved, listConfig: async () => [saved] },
+			})
+
+			await expect(provider.activateProviderProfile({ name: "saved" })).rejects.toThrow("disk full")
+			expect(settingsWritten).toBe(true)
+		})
+
 		it("keeps the profile in use when the task's own loses its provider before it is loaded", async () => {
 			const { provider, registry } = makeProvider()
 			const saved = { id: "p", name: "saved", apiProvider: providerIdentifiers.zooGateway }

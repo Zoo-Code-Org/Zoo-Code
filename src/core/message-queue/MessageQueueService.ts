@@ -36,12 +36,7 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		return { index, message: this._messages[index] }
 	}
 
-	public addMessage(
-		text: string,
-		images?: string[],
-		segments?: MentionSegment[],
-		options?: Pick<QueuedMessage, "remote">,
-	): QueuedMessage | undefined {
+	public addMessage(text: string, images?: string[], segments?: MentionSegment[], options?: { remote?: boolean }) {
 		if (!text && !images?.length) {
 			return undefined
 		}

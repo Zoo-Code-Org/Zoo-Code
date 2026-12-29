@@ -92,6 +92,17 @@ describe("RemoteCommandQueue", () => {
 		expect(ran).toEqual(["slow", "stop"])
 	})
 
+	it("does not let another command pass a slow one because it carries a terminal operation", async () => {
+		add("slow", "message", deferred().promise)
+		queue.enqueue(
+			{ commandId: "text", type: "message", payload: { text: "hi", terminalOperation: "abort" } },
+			() => true,
+			async () => void ran.push("text"),
+		)
+		await vi.advanceTimersByTimeAsync(STOP_COMMAND_MAX_WAIT_MS * 2)
+		expect(ran).toEqual(["slow"])
+	})
+
 	it("keeps a terminal Continue behind a slow command, because it lets the task go on", async () => {
 		const slow = deferred()
 		add("slow", "switch_model", slow.promise)

@@ -263,8 +263,8 @@ function isOnProvider(profile: ProviderSettings | undefined, required: ProviderS
 }
 
 /** `expectedTaskId` undefined accepts any task; null accepts none. */
-function isExpectedTask(task: Task, expectedTaskId: string | null | undefined): boolean {
-	return expectedTaskId === undefined || task.taskId === expectedTaskId
+function isExpectedTask(task: Task | undefined, expectedTaskId: string | null | undefined): boolean {
+	return expectedTaskId === undefined || (task?.taskId ?? null) === expectedTaskId
 }
 
 // Keys a model-selector patch may touch: model IDs plus settings reset on model change.
@@ -1657,8 +1657,7 @@ export class ClineProvider
 			const switches = this.modeSwitches
 			undo.push(async () => {
 				const isOurs = this.contextProxy.getValue("mode") === historyItem.mode && switches === this.modeSwitches
-				if (isSuperseded() || !isOurs) return
-				await this.updateGlobalState("mode", previousMode)
+				if (isOurs && !isSuperseded()) await this.updateGlobalState("mode", previousMode)
 			})
 			await this.updateGlobalState("mode", historyItem.mode)
 
@@ -2162,8 +2161,7 @@ export class ClineProvider
 
 	/** Stops a change that was asked for from outside the chat when the user opened another task meanwhile. */
 	private assertTaskStillOpen(expectedTaskId: string | null | undefined) {
-		const openTaskId = this.getCurrentTask()?.taskId ?? null
-		if (expectedTaskId !== undefined && openTaskId !== expectedTaskId) throw new TaskSupersededError()
+		if (!isExpectedTask(this.getCurrentTask(), expectedTaskId)) throw new TaskSupersededError()
 	}
 
 	private async handleModeSwitchUnlocked(
@@ -2707,11 +2705,13 @@ export class ClineProvider
 				throw error
 			}
 			// See `upsertProviderProfile` for a description of what this is doing.
-			await Promise.all([
+			const writes = [
 				this.contextProxy.setValue("listApiConfigMeta", listApiConfig),
 				this.contextProxy.setValue("currentApiConfigName", name),
 				this.contextProxy.setProviderSettings(providerSettings),
-			])
+			]
+			// After a failure too: a caller that rolls back must not race a write still in flight.
+			await Promise.all(writes).finally(() => Promise.allSettled(writes))
 		}
 
 		const { mode } = await this.getState()
@@ -5199,6 +5199,11 @@ export class ClineProvider
 
 		// Disposing the parent replaces its queue, so this list keeps what arrives until then.
 		const queuedForParent = parent.messageQueueService?.messages ?? []
+		// A remote message counts as delivered once it is queued. It cannot approve anything in the next task.
+		const passOnRemote = (next: Task) =>
+			queuedForParent.forEach(({ remote, text, images, segments }) => {
+				if (remote) next.messageQueueService.addMessage(text, images, segments, { remote })
+			})
 
 		// 3) Enforce single-open invariant by closing/disposing the parent first
 		//    This ensures we never have >1 tasks open at any time during delegation.
@@ -5331,7 +5336,7 @@ export class ClineProvider
 				// settles interrupted create-subtask actions before allowing replay.
 				if (!settlementFailed) {
 					const { historyItem: parentHistory } = await this.getTaskWithId(parentTaskId)
-					await this.createTaskWithHistoryItem(parentHistory)
+					passOnRemote(await this.createTaskWithHistoryItem(parentHistory))
 				}
 			} catch (rollbackError) {
 				this.log(
@@ -5343,9 +5348,7 @@ export class ClineProvider
 			throw err
 		}
 
-		// A remote message counts as delivered once it is queued. It cannot approve anything in the child.
-		const remote = queuedForParent.filter((message) => message.remote)
-		remote.forEach((m) => child.messageQueueService.addMessage(m.text, m.images, m.segments, { remote: true }))
+		passOnRemote(child)
 
 		// Stamp only committed delegations; rejected ones must not link to a rolled-back child.
 		try {

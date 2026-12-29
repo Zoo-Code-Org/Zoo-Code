@@ -43,7 +43,8 @@ export class RemoteCommandQueue {
 
 	enqueue(command: ZooRemoteCommand, isCurrent: () => boolean, execute: () => Promise<void>): void {
 		const { commandId, type, payload } = command
-		const stops = STOP_COMMANDS.has(type) || payload?.terminalOperation === "abort"
+		const aborts = type === "terminal_operation" && payload?.terminalOperation === "abort"
+		const stops = STOP_COMMANDS.has(type) || aborts
 		const waiting = this.waitingIds
 		if (waiting.has(commandId) || this.runningIds.has(commandId)) return
 		waiting.add(commandId)

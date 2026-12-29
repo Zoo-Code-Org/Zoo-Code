@@ -135,6 +135,43 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		])
 	})
 
+	it("gives the parent its remote messages back when the delegation fails", async () => {
+		const parentTask = { ...makeParentTask(), messageQueueService: new MessageQueueService() }
+		const restored = { taskId: "parent-1", messageQueueService: new MessageQueueService() }
+		const child = { taskId: "child-1", run: vi.fn(), messageQueueService: new MessageQueueService() }
+		const persistError = new Error("parent metadata persist failed")
+		const provider = {
+			taskScheduler: new TaskScheduler(),
+			emit: vi.fn(),
+			getCurrentTask: vi.fn(() => parentTask),
+			removeClineFromStack: vi.fn(async () => {
+				parentTask.messageQueueService.addMessage("from the IDE")
+				parentTask.messageQueueService.addMessage("from the dashboard", undefined, undefined, { remote: true })
+				parentTask.messageQueueService.dispose()
+			}),
+			createTask: vi.fn().mockResolvedValue(child),
+			getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentHistoryItem }),
+			deleteTaskWithId: vi.fn(),
+			createTaskWithHistoryItem: vi.fn().mockResolvedValue(restored),
+			log: vi.fn(),
+			isViewLaunched: false,
+			taskHistoryStore: makeStoreStub({ atomicReadAndUpdate: vi.fn().mockRejectedValue(persistError) }),
+		} as unknown as ClineProvider
+
+		await expect(
+			ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+				parentTaskId: "parent-1",
+				message: "Do something",
+				initialTodos: [],
+				mode: "code",
+			}),
+		).rejects.toThrow(persistError)
+
+		expect(restored.messageQueueService.messages).toMatchObject([{ text: "from the dashboard", remote: true }])
+		expect(restored.messageQueueService.messages).toHaveLength(1)
+		expect(child.messageQueueService.messages).toEqual([])
+	})
+
 	it("clears a matching pending action when delegation commits", async () => {
 		const pendingAction = {
 			kind: "create_subtask" as const,
