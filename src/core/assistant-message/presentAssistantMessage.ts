@@ -738,13 +738,19 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				return true
 			}
 
-			const askFinishSubTaskApproval = async () => {
+			const askFinishSubTaskApproval = async (completionAskTs?: number) => {
 				// Ask the user to approve this task has completed, and he has
 				// reviewed it, and we can declare task is finished and return
 				// control to the parent task to continue running the rest of
 				// the sub-tasks.
 				const toolMessage = JSON.stringify({ tool: "finishTask" })
-				return await askApproval("tool", toolMessage)
+				return await askApproval(
+					"tool",
+					toolMessage,
+					undefined,
+					undefined,
+					completionAskTs === undefined ? undefined : { handoffCompletionAskTs: completionAskTs },
+				)
 			}
 
 			const handleError = async (action: string, error: Error) => {

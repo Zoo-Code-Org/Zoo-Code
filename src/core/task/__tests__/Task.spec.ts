@@ -1517,6 +1517,9 @@ describe("Cline", () => {
 				startTask: false,
 			})
 
+			task.markInitialized()
+			const cleanup = vi.spyOn(task, "markStreamCleanupFinished")
+
 			vi.spyOn(task.diffViewProvider, "reset").mockResolvedValue(undefined)
 			vi.spyOn(getTaskTestAccess(task), "safeEnsureModelFetched").mockResolvedValue(stubModelInfo)
 			vi.spyOn(getTaskTestAccess(task), "presentAssistantMessageSafe").mockImplementation(() => {})
@@ -1565,6 +1568,9 @@ describe("Cline", () => {
 				const firstApiReq = task.clineMessages.find((message) => message.say === "api_req_started")
 				expect(JSON.parse(firstApiReq?.text ?? "{}")).toMatchObject({ cancelReason: "streaming_failed" })
 				expect(attemptApiRequestSpy).toHaveBeenCalledTimes(2)
+				expect(cleanup).toHaveBeenCalledTimes(1)
+				expect(task.runState.stream).toEqual({ tag: "live", generation: 2, cleanupFinished: false })
+				expect(task.runRejections).toEqual([])
 
 				let markCancelWaiting: (() => void) | undefined
 				const cancelWaiting = new Promise<void>((resolve) => {
@@ -6048,11 +6054,11 @@ describe("Cline", () => {
 		function createStreamingTask() {
 			// Task mutates one ClineMessage across deltas and finalization, so snapshot the
 			// fields of each messageUpdated post when it happens instead of keeping the reference.
-			const messageUpdates: Array<Pick<ClineMessage, "ts" | "text" | "partial">> = []
+			const messageUpdates: Array<Pick<ClineMessage, "messageId" | "ts" | "text" | "partial">> = []
 			vi.mocked(mockProvider.postMessageToWebview).mockImplementation(async (message) => {
 				if (message.type === "messageUpdated" && message.clineMessage) {
-					const { ts, text, partial } = message.clineMessage
-					messageUpdates.push({ ts, text, partial })
+					const { messageId, ts, text, partial } = message.clineMessage
+					messageUpdates.push({ messageId, ts, text, partial })
 				}
 			})
 
@@ -6186,7 +6192,7 @@ describe("Cline", () => {
 			expect(messageUpdates.map(({ text }) => text)).toEqual(["second", "third"])
 		})
 
-		it("delivers a queued update for one message before updating a different message", async () => {
+		it.each([0, 1])("delivers queued updates for different messages %ims apart", async (elapsedMs) => {
 			const { task, messageUpdates } = createStreamingTask()
 
 			await task.say("reasoning", "r1", undefined, true)
@@ -6195,8 +6201,8 @@ describe("Cline", () => {
 			expect(messageUpdates.map(({ text }) => text)).toEqual(["r2"])
 
 			// A new message starts, then streams: its update must not replace the queued "r3".
-			// Message timestamps are Date.now(), which fake timers freeze, so step the clock.
-			await vi.advanceTimersByTimeAsync(1)
+			// The zero-delay case gives both messages the same timestamp.
+			await vi.advanceTimersByTimeAsync(elapsedMs)
 			await task.say("text", "t1", undefined, true)
 			await task.say("text", "t2", undefined, true)
 			expect(messageUpdates.map(({ text }) => text)).toEqual(["r2", "r3"])
@@ -6205,7 +6211,11 @@ describe("Cline", () => {
 			expect(messageUpdates.map(({ text }) => text)).toEqual(["r2", "r3", "t2"])
 			// The queued "r3" post keeps the reasoning message's ts; "t2" targets the text message.
 			expect(messageUpdates[1].ts).toBe(messageUpdates[0].ts)
-			expect(messageUpdates[2].ts).not.toBe(messageUpdates[0].ts)
+			expect(messageUpdates[2].ts).toBe(messageUpdates[0].ts + elapsedMs)
+			expect(messageUpdates[0].messageId).toBeDefined()
+			expect(messageUpdates[1].messageId).toBe(messageUpdates[0].messageId)
+			expect(messageUpdates[2].messageId).toBeDefined()
+			expect(messageUpdates[2].messageId).not.toBe(messageUpdates[0].messageId)
 		})
 
 		it("does not delay the trailing post beyond the interval when the clock steps backward", async () => {

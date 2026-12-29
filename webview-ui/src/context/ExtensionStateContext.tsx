@@ -178,10 +178,12 @@ const messagesAreStale = (incoming: Partial<ExtensionState>, currentSequence: nu
 	currentSequence !== undefined &&
 	incoming.clineMessagesSeq <= currentSequence
 
+const messageRowKey = (message: ClineMessage): string | number => message.messageId ?? message.ts
+
 function internMessages(messages: ClineMessage[], previousMessages: ClineMessage[], cache: StringCache): void {
-	const previousByTimestamp = new Map(previousMessages.map((item) => [item.ts, item]))
+	const previousByKey = new Map(previousMessages.map((item) => [messageRowKey(item), item]))
 	for (const message of messages) {
-		const previous = previousByTimestamp.get(message.ts)
+		const previous = previousByKey.get(messageRowKey(message))
 		if (
 			previous &&
 			Object.keys(message).length === Object.keys(previous).length &&
@@ -588,11 +590,7 @@ export const ExtensionStateContextProvider: React.FC<{
 					if (messageIndex === -1) {
 						recordDiagnosticsUnknownMessageUpdate()
 						console.warn(
-							"[messageUpdated] Received update for unknown message ts=" +
-								clineMessage.ts +
-								", dropping. Frontend has " +
-								messages.length +
-								" messages.",
+							`[messageUpdated] Received update for unknown message ts=${clineMessage.ts} key=${messageRowKey(clineMessage)}, dropping. Frontend has ${messages.length} messages.`,
 						)
 						break
 					}

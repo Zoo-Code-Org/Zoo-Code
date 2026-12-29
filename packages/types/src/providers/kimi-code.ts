@@ -28,6 +28,7 @@ export const kimiCodeDefaultModelInfo: ModelInfo = {
 export const kimiCodeModelDefaults: Record<string, { maxTokens: number }> = {
 	k3: { maxTokens: 131_072 },
 	"k3-256k": { maxTokens: 131_072 },
+	"k3.2-flash": { maxTokens: 131_072 },
 	"kimi-for-coding": { maxTokens: 131_072 },
 	"kimi-for-coding-highspeed": { maxTokens: 131_072 },
 }

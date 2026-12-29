@@ -7,6 +7,7 @@ import { validateToolUse } from "../../tools/validateToolUse"
 import { readFileTool } from "../../tools/ReadFileTool"
 import type { RequestPolicySnapshot } from "../../prompts/tools/effective-tool-policy"
 import type { Task } from "../../task/Task"
+import type { AttemptCompletionCallbacks } from "../../tools/AttemptCompletionTool"
 
 // Mock dependencies
 vi.mock("../../task/Task")
@@ -427,6 +428,34 @@ describe("presentAssistantMessage dispatch and validation", () => {
 				search_and_replace: false,
 				edit: false,
 			})
+		})
+
+		it.each([undefined, 42])("forwards the finish-subtask completion identity %s", async (completionAskTs) => {
+			mockTask.assistantMessageContent = [
+				{
+					type: "tool_use",
+					id: "handoff-approval",
+					name: "attempt_completion",
+					params: { result: "Done" },
+					nativeArgs: { result: "Done" },
+					partial: false,
+				},
+			]
+			const { attemptCompletionTool } = await import("../../tools/AttemptCompletionTool")
+			vi.mocked(attemptCompletionTool.handle).mockImplementationOnce(async (_task, _block, callbacks) => {
+				await (callbacks as AttemptCompletionCallbacks).askFinishSubTaskApproval(completionAskTs)
+			})
+
+			await presentAssistantMessage(asTask(mockTask), baseSnapshot)
+
+			expect(mockTask.ask).toHaveBeenCalledWith(
+				"tool",
+				JSON.stringify({ tool: "finishTask" }),
+				false,
+				undefined,
+				false,
+				completionAskTs === undefined ? undefined : { handoffCompletionAskTs: completionAskTs },
+			)
 		})
 
 		it("ignores a disabled attempt_completion entry and executes the completion normally", async () => {

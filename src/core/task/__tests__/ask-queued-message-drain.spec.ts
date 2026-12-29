@@ -75,6 +75,7 @@ describe("Task.ask queued message drain", () => {
 			instanceId: { value: "instance-ask-drain", enumerable: true },
 		}) as Task
 		setAbortLatch(task, false)
+		task.markInitialized()
 		;(task as any).clineMessages = []
 		;(task as any).askResponse = undefined
 		;(task as any).askResponseText = undefined
@@ -92,6 +93,96 @@ describe("Task.ask queued message drain", () => {
 			return task
 		})
 	}
+
+	it.each([true, false])("routes the handoff identity when it matches the completion ask (%s)", async (matches) => {
+		const task = await createTask()
+		const postAsk = vi.mocked(task["addToClineMessages"])
+		postAsk.mockImplementation(async () => {
+			task["askResponse"] = "yesButtonClicked"
+		})
+
+		const completion = await task.ask("completion_result", "Done")
+		expect(completion.askTs).toBeTypeOf("number")
+		const handoffCompletionAskTs = completion.askTs! + (matches ? 0 : 1)
+		const approval = await task.ask("tool", JSON.stringify({ tool: "finishTask" }), undefined, undefined, false, {
+			handoffCompletionAskTs,
+		})
+
+		expect(approval.askTs).toBeUndefined()
+		expect(task.runState.ask).toEqual({ tag: "none" })
+		expect(task.runState.lastCompletionAskTs).toBe(matches ? completion.askTs : undefined)
+	})
+
+	it.each(["standalone", "complete", "finalized partial"] as const)(
+		"an older ask cannot settle a newer %s approval created in the same millisecond",
+		async (kind) => {
+			const task = await createTask()
+			const clock = vi.spyOn(Date, "now").mockReturnValue(100)
+			try {
+				vi.mocked(task["addToClineMessages"]).mockImplementation(async (message) => {
+					task.clineMessages.push(message)
+				})
+				const older = task.ask("followup", "Older ask")
+				void older.catch(() => undefined)
+				await vi.waitFor(() => expect(task.runState.ask).toMatchObject({ tag: "other", askTs: 1 }))
+
+				if (kind === "finalized partial") {
+					await expect(task.ask("tool", "Approval", true)).rejects.toThrow("new partial")
+				}
+				const partialTs = task.clineMessages.at(-1)?.ts
+				const approval = task.ask("tool", "Approval", kind === "standalone" ? undefined : false)
+				void approval.catch(() => undefined)
+				await vi.waitFor(() => expect(task.runState.ask).toMatchObject({ tag: "approval" }))
+				expect(task.runState.ask).toMatchObject({ tag: "approval", askTs: 2 })
+				expect(task.clineMessages.map(({ ts }) => ts)).toEqual([100, 100])
+				await expect(older).rejects.toThrow("superseded")
+				expect(task.runState.ask).toMatchObject({ tag: "approval", askTs: 2 })
+				if (kind === "finalized partial") {
+					expect(task.clineMessages.at(-1)).toMatchObject({ ts: partialTs, partial: false })
+				}
+				task["askResponse"] = "yesButtonClicked"
+				await expect(approval).resolves.toMatchObject({ response: "yesButtonClicked" })
+				expect(task.runState.ask).toEqual({ tag: "none" })
+			} finally {
+				task.requestAbort(false)
+				clock.mockRestore()
+			}
+		},
+	)
+
+	it("can supersede an ask without allocating a new transcript timestamp", async () => {
+		const task = await createTask()
+		const clock = vi.spyOn(Date, "now").mockReturnValue(100)
+		try {
+			const ask = task.ask("followup", "Pending")
+			const result = expect(ask).rejects.toThrow("superseded")
+			await vi.waitFor(() => expect(task.runState.ask).toMatchObject({ tag: "other", askTs: 1 }))
+			task.supersedePendingAsk()
+			await result
+			expect(task.lastMessageTs).toBe(100)
+			expect(task.runState.ask).toEqual({ tag: "none" })
+		} finally {
+			task.requestAbort(false)
+			clock.mockRestore()
+		}
+	})
+
+	it("tracks the pre-turn recovery ask after local completion", async () => {
+		const task = await createTask()
+		task.markStreamStarted()
+		task.markStreamEnded()
+		task.markAskStarted({ tag: "completion", askTs: 1 })
+		task.markAskSettled(1)
+		task.markCompletionAccepted(1)
+		expect(task.runState.phase).toBe("completed")
+
+		const recovery = task.ask("mistake_limit_reached", "What should the task do next?")
+		await vi.waitFor(() => expect(task.runState.ask.tag).toBe("other"))
+		expect(task.runState.phase).toBe("running")
+		task["askResponse"] = "yesButtonClicked"
+		await expect(recovery).resolves.toMatchObject({ response: "yesButtonClicked" })
+		expect(task.runState.ask).toEqual({ tag: "none" })
+	})
 
 	it("consumes queued message while blocked on followup ask", async () => {
 		const task = await createTask()
