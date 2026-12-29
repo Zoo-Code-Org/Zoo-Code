@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { TaskStatus, type ClineMessage } from "@roo-code/types"
 
 import type { ZooRemoteEvent } from "../types.js"
-import { currentStatusEventType, withoutEventsInSnapshot } from "../bridgeHelpers.js"
+import { currentStatusEventType, wasDeletedFrom, withoutEventsInSnapshot } from "../bridgeHelpers.js"
 
 describe("currentStatusEventType", () => {
 	const said: ClineMessage = { ts: 1, type: "say", say: "text" }
@@ -34,7 +34,8 @@ describe("currentStatusEventType", () => {
 		["task_completed", [said, result], true],
 		// This window has no mark when the result was accepted before it started.
 		["task_completed", [said, result], false],
-		["task_active", [result, said], true],
+		// Condensing the context adds a message without starting a new turn.
+		["task_completed", [result, said], true],
 	])(
 		"is %s for a task whose result was accepted, with the messages %j, answered: %s",
 		(type, clineMessages, answered) => {
@@ -42,6 +43,21 @@ describe("currentStatusEventType", () => {
 			expect(currentStatusEventType(task, () => answered)).toBe(type)
 		},
 	)
+})
+
+describe("wasDeletedFrom", () => {
+	const message = (ts: number, messageId?: string): ClineMessage => ({ ts, type: "say", say: "text", messageId })
+	const task = { taskId: "t1", clineMessages: [message(1), message(2, "a")] }
+
+	it.each([
+		["a message that is still there", task, "t1", message(1), false],
+		["a message that is gone", task, "t1", message(3), true],
+		["another message with the same timestamp", task, "t1", message(2, "b"), true],
+		["a message of a task that is not the open one", task, "t2", message(3), false],
+		["a message when no task is open", undefined, "t1", message(3), false],
+	])("knows about %s", (_case, open, taskId, message, deleted) => {
+		expect(wasDeletedFrom(open, { taskId, message })).toBe(deleted)
+	})
 })
 
 describe("withoutEventsInSnapshot", () => {
