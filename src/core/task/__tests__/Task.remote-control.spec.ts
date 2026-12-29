@@ -1,6 +1,6 @@
 import { executeRemoteCommand, type ZooRemoteCommand } from "@roo-code/core"
 
-import { providerIdentifiers, type ClineMessage } from "@roo-code/types"
+import { providerIdentifiers, RooCodeEventName, type ClineMessage } from "@roo-code/types"
 
 import { Task } from "../Task"
 import { setAbortLatch } from "../../../test-utils/run-state"
@@ -116,8 +116,14 @@ describe("Task.hasPendingAsk", () => {
 		await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
 		expect(toRemoteHostTask(task).pendingAskTs()).toBe(task.lastMessageTs)
 
+		const whenAnswered: boolean[] = []
+		vi.mocked(task.emit).mockImplementation((event) => {
+			if (event === RooCodeEventName.TaskAskResponded) whenAnswered.push(task.hasPendingAsk())
+			return true
+		})
 		task.approveAsk()
 		await asked
+		expect(whenAnswered).toEqual([false])
 		expect(task.hasPendingAsk()).toBe(false)
 	})
 
