@@ -742,7 +742,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 			refuseInvalidCommands(this.client, result.body.invalidCommandIds)
 
-			const arrival = this.commandQueue.arrive(this.provider.getCurrentTask()?.taskId)
+			const arrival = this.commandQueue.arrive(this.provider.getCurrentTask())
 			const isCurrent = () => this.isLifecycleCurrent(epoch)
 			for (const command of result.body.commands) {
 				this.commandQueue.enqueue(command, isCurrent, () => this.executeCommand({ command, epoch, arrival }))
@@ -808,10 +808,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				isTaskConsented: (taskId) => this.consentedTaskIds.has(taskId),
 				handleModeSwitch: (mode, openTaskId, beforeApply) => this.switchMode(mode, openTaskId, beforeApply),
 				switchModel: (modelId, openTaskId, beforeApply) => this.switchModel(modelId, openTaskId, beforeApply),
-				getCurrentTask: () => {
-					const task = this.provider.getCurrentTask()
-					return task ? toRemoteHostTask(task) : undefined
-				},
+				getCurrentTask: () => toRemoteHostTask(this.provider.getCurrentTask()),
 				cancelCurrentTask: (beforeStop) => this.api.cancelCurrentTask(beforeStop),
 				resumeTask: (taskId, beforeReplace) => this.resumeTask(taskId, beforeReplace),
 				startNewTask: (text, beforeReplace) => this.startTask(text, beforeReplace, delivery.epoch),

@@ -172,8 +172,11 @@ type UnfinishedStop = { stopInstanceId: string }
  */
 export type ZooRemoteCommandArrival = {
 	readonly openTaskId: string | undefined
-	/** A start or resume reports the task it opened, so that a later command can replace that one. */
-	replacedBy: (taskId: string) => void
+	/**
+	 * A start or resume calls this just before it closes the open task, and the result with the task it opened, so
+	 * that a later command can replace that one.
+	 */
+	replacing: (instanceId: string | undefined) => (openedTaskId: string) => void
 }
 
 export type ZooRemoteCommandDelivery = {
@@ -273,8 +276,13 @@ export async function executeRemoteCommand(
 	/** `replace` resolves with the task it opened. The user can have opened yet another one by then. */
 	const replaceOpenTask = async (replace: (beforeReplace: () => void) => Promise<string>) => {
 		const { openTaskId } = options.arrival ?? { openTaskId: host.getCurrentTask()?.taskId }
-		const openedTaskId = await replace(beforeReplacing(openTaskId))
-		options.arrival?.replacedBy(openedTaskId)
+		const assertMayReplace = beforeReplacing(openTaskId)
+		let replacedBy: ((taskId: string) => void) | undefined
+		const openedTaskId = await replace(() => {
+			assertMayReplace()
+			replacedBy ??= options.arrival?.replacing(host.getCurrentTask()?.instanceId)
+		})
+		replacedBy?.(openedTaskId)
 		applied = true
 		unsentAck = { commandId: command.commandId, status: "acked" }
 	}

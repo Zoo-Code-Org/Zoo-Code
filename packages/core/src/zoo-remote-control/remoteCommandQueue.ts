@@ -12,7 +12,7 @@ export class RemoteCommandQueue {
 	private waitingIds = new Set<string>()
 	private readonly runningIds = new Set<string>()
 	/** The open task of every batch with a command that can still wait. */
-	private arrivals: Array<{ openTaskId: string | undefined }> = []
+	private arrivals: Array<{ openTaskId: string | undefined; instanceId: string | undefined }> = []
 
 	constructor(private readonly log: (message: string) => void) {}
 
@@ -24,16 +24,24 @@ export class RemoteCommandQueue {
 	}
 
 	/** Records which task is open for the batch of commands that arrives now. */
-	arrive(openTaskId: string | undefined): ZooRemoteCommandArrival {
+	arrive(openTask: { taskId: string; instanceId: string } | undefined): ZooRemoteCommandArrival {
 		if (this.waitingIds.size === 0 && this.runningIds.size === 0) this.arrivals = []
 		const { arrivals } = this
 		const arrival = {
-			openTaskId,
-			replacedBy: (taskId: string) => {
+			openTaskId: openTask?.taskId,
+			instanceId: openTask?.instanceId,
+			replacing: (replacedInstanceId: string | undefined) => {
 				const replacedId = arrival.openTaskId
-				// A later batch can have arrived before the new task opened, while the replaced one was open or none was.
-				for (const other of arrivals) {
-					if (other.openTaskId === replacedId || other.openTaskId === undefined) other.openTaskId = taskId
+				const earlier = new Set(arrivals)
+				return (taskId: string) => {
+					for (const other of arrivals) {
+						// A later batch can have arrived before the new task opened. If the user has gone back to the
+						// replaced task since, that is another instance of it, which the batch was meant for.
+						const isReplaced = earlier.has(other)
+							? other.openTaskId === replacedId
+							: other.instanceId === replacedInstanceId
+						if (isReplaced || other.openTaskId === undefined) other.openTaskId = taskId
+					}
 				}
 			},
 		}

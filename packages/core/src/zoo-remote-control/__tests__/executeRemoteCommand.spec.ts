@@ -949,7 +949,7 @@ describe("executeRemoteCommand", () => {
 	])("goes by the task that was open when the batch of $type arrived, not when its turn comes", async (command) => {
 		const run = async (arrived: string | undefined, atItsTurn: string, openedAfterFirst?: string) => {
 			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
-			const arrival = new RemoteCommandQueue(vi.fn()).arrive(arrived)
+			const arrival = new RemoteCommandQueue(vi.fn()).arrive(arrived ? liveTask({ taskId: arrived }) : undefined)
 			const opened = command.type === "resume_task" ? command.taskId : "started"
 			let open = atItsTurn
 			let replaced = 0
@@ -995,8 +995,8 @@ describe("executeRemoteCommand", () => {
 			replacedBy?: string,
 		) => {
 			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
-			const arrival = new RemoteCommandQueue(vi.fn()).arrive(arrived)
-			if (replacedBy) arrival.replacedBy(replacedBy)
+			const arrival = new RemoteCommandQueue(vi.fn()).arrive(arrived ? liveTask({ taskId: arrived }) : undefined)
+			if (replacedBy) arrival.replacing(undefined)(replacedBy)
 			const apply = vi.fn().mockResolvedValue(undefined)
 			await executeRemoteCommand({
 				command: { commandId: "c", ...command, taskId: named },
@@ -1021,6 +1021,39 @@ describe("executeRemoteCommand", () => {
 		expect(await run("t1", "started", undefined, "started")).toEqual([1, "acked"])
 		expect(await run("t1", "t2", "t2")).toEqual([1, "acked"])
 		expect(await run("t1", "t2", "t1")).toEqual([0, "task_mismatch"])
+	})
+
+	it("applies a switch to the task the user went back to while a resume was still finishing", async () => {
+		const queue = new RemoteCommandQueue(vi.fn())
+		queue.enqueue(
+			{ commandId: "running", type: "message" },
+			() => true,
+			() => new Promise(() => {}),
+		)
+		let open = liveTask({ taskId: "t1", instanceId: "t1-first" })
+		const switched: string[] = []
+		const later: Array<ReturnType<RemoteCommandQueue["arrive"]>> = []
+		const host = makeHost({
+			getCurrentTask: () => open,
+			handleModeSwitch: async () => void switched.push(open.taskId),
+			resumeTask: async (taskId, beforeReplace) => {
+				beforeReplace()
+				open = liveTask({ taskId, instanceId: "t2-first" })
+				open = liveTask({ taskId: "t1", instanceId: "t1-again" })
+				later.push(queue.arrive(open))
+			},
+		})
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const deliver = (
+			command: Parameters<typeof executeRemoteCommand>[0]["command"],
+			arrival: ReturnType<RemoteCommandQueue["arrive"]>,
+		) => executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, arrival })
+
+		await deliver({ commandId: "r", type: "resume_task", taskId: "t2" }, queue.arrive(open))
+		await deliver({ commandId: "m", type: "switch_mode", payload: { mode: "ask" } }, later[0]!)
+
+		expect(ackCommand.mock.calls.map(([ack]) => ack.errorCode ?? ack.status)).toEqual(["acked", "acked"])
+		expect(switched).toEqual(["t1"])
 	})
 
 	describe.each([

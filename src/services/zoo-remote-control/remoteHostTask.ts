@@ -50,7 +50,8 @@ function pressButton(task: Task, response: ClineAskResponse, text = "") {
  * How remote commands see a live task: the same answers and messages the chat box gives it. A task runs one command
  * at a time, so its newest one is the running one when any runs.
  */
-export function toRemoteHostTask(task: Task): ZooRemoteCommandHostTask {
+export function toRemoteHostTask(task: Task | undefined): ZooRemoteCommandHostTask | undefined {
+	if (!task) return undefined
 	return {
 		taskId: task.taskId,
 		instanceId: task.instanceId,

@@ -258,7 +258,6 @@ export const webviewMessageHandler = async (
 	/**
 	 * Resolves image file mentions in incoming messages.
 	 * Matches read_file behavior: respects size limits and model capabilities.
-	 * The message belongs to the task that was open. `task` is undefined if another one opened during the image scan.
 	 */
 	const resolveIncomingImages = async (payload: { text?: string; images?: string[]; segments: MentionSegment[] }) => {
 		const text = payload.text ?? ""
@@ -277,7 +276,7 @@ export const webviewMessageHandler = async (
 		const openTask = provider.getCurrentTask()
 		return { text, images: resolved.images, task: openTask?.taskId === currentTask?.taskId ? openTask : undefined }
 	}
-	/** Resolves chat box input for the open task. Without one to give it to, the input goes back to the chat box. */
+	/** Resolves chat box input for the open task. If that one is gone by then, the input goes back to the chat box. */
 	async function resolveForOpenTask(segments: MentionSegment[]) {
 		const { text, images } = message
 		const resolved = await resolveIncomingImages({ text, images, segments })
@@ -778,9 +777,7 @@ export const webviewMessageHandler = async (
 				const segments = segmentsOf(message)
 				const { task, text, images } = await resolveForOpenTask(segments)
 				if (!task) break
-				// The prompt can have been answered from the dashboard meanwhile. An answer must not reach the prompt
-				// that replaced it. Its text waits like text from the dashboard, which no tool takes before a prompt can
-				// pass it on, and which approves nothing.
+				// A late answer must not reach the next prompt. As a remote message its text waits and approves nothing.
 				if (!isStaleAskResponse(message, task.unansweredAskTs()))
 					task.handleWebviewAskResponse(message.askResponse!, text, images, segments)
 				else if (message.askResponse !== "objectResponse")

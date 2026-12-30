@@ -105,7 +105,7 @@ describe("Task.hasPendingAsk", () => {
 			setAbortLatch(task, aborted)
 
 			expect(task.hasPendingAsk()).toBe(expected)
-			expect(toRemoteHostTask(task).pendingAskTs()).toBe(expected ? lastMessageTs : undefined)
+			expect(toRemoteHostTask(task)!.pendingAskTs()).toBe(expected ? lastMessageTs : undefined)
 		},
 	)
 
@@ -115,7 +115,7 @@ describe("Task.hasPendingAsk", () => {
 
 		const asked = task.ask("command", "echo hi", false)
 		await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
-		expect(toRemoteHostTask(task).pendingAskTs()).toBe(task.lastMessageTs)
+		expect(toRemoteHostTask(task)!.pendingAskTs()).toBe(task.lastMessageTs)
 
 		const whenAnswered: boolean[] = []
 		vi.mocked(task.emit).mockImplementation((event) => {
@@ -303,12 +303,12 @@ describe("remote commands on a real task", () => {
 		it.each([
 			[
 				"a denial with text from the web",
-				(task: Task) => toRemoteHostTask(task).denyAsk({ text: "use the trash instead" }),
+				(task: Task) => toRemoteHostTask(task)!.denyAsk({ text: "use the trash instead" }),
 				"noButtonClicked",
 			],
 			[
 				"a reply from the web",
-				(task: Task) => toRemoteHostTask(task).submitMessage("use the trash instead"),
+				(task: Task) => toRemoteHostTask(task)!.submitMessage("use the trash instead"),
 				"messageResponse",
 			],
 			[
@@ -390,7 +390,7 @@ describe("remote commands on a real task", () => {
 			const asked = task.ask("api_req_failed", "{}", false)
 			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
 
-			toRemoteHostTask(task).approveAsk({ text: "retry now" })
+			toRemoteHostTask(task)!.approveAsk({ text: "retry now" })
 
 			await expect(asked).resolves.toMatchObject({ response: "yesButtonClicked", text: "" })
 			expect(task.messageQueueService.messages).toMatchObject([{ text }, { text: "retry now", remote: true }])
@@ -403,7 +403,7 @@ describe("remote commands on a real task", () => {
 			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
 
 			// ask() reads the reply at its next poll, so this message arrives before that.
-			await toRemoteHostTask(task).submitMessage("use the trash instead")
+			await toRemoteHostTask(task)!.submitMessage("use the trash instead")
 			await sendWhileBusy(task)
 
 			await expect(asked).resolves.toMatchObject({ text: "use the trash instead" })
@@ -454,7 +454,7 @@ describe("remote commands on a real task", () => {
 
 			const asked = task.ask("command", "echo 2", false)
 			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
-			toRemoteHostTask(task).denyAsk({ text: "stop" })
+			toRemoteHostTask(task)!.denyAsk({ text: "stop" })
 			await expect(asked).resolves.toMatchObject({ text: `${text}\n\nstop` })
 			expect(task.messageQueueService.isEmpty()).toBe(true)
 		})
@@ -528,7 +528,7 @@ describe("remote commands on a real task", () => {
 			// The question is on screen, but not saved yet, so the queued message has not answered it.
 			fields(task).addToClineMessages = vi.fn(async (message: ClineMessage) => {
 				task.clineMessages.push(message)
-				if (message.text === "Which one?") await toRemoteHostTask(task).submitMessage("and use tabs")
+				if (message.text === "Which one?") await toRemoteHostTask(task)!.submitMessage("and use tabs")
 			})
 
 			await expect(task.ask("followup", "Which one?", false)).resolves.toMatchObject({ text })

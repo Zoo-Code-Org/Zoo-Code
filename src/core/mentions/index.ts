@@ -209,7 +209,7 @@ export async function parseMentions(
 			}
 		} else if (mention === "problems") {
 			try {
-				const problems = await getWorkspaceProblems(cwd, includeDiagnosticMessages, maxDiagnosticMessages)
+				const problems = await getProblems(cwd, includeDiagnosticMessages, maxDiagnosticMessages, workspaceOnly)
 				parsedText += `\n\n<workspace_diagnostics>\n${problems}\n</workspace_diagnostics>`
 			} catch (error) {
 				parsedText += `\n\n<workspace_diagnostics>\nError fetching diagnostics: ${error.message}\n</workspace_diagnostics>`
@@ -230,6 +230,7 @@ export async function parseMentions(
 			}
 		} else if (mention === "terminal") {
 			try {
+				if (workspaceOnly) throw new Error("It can show anything, so reading it needs the user's approval.")
 				const terminalOutput = await getLatestTerminalOutput()
 				parsedText += `\n\n<terminal_output>\n${terminalOutput}\n</terminal_output>`
 			} catch (error) {
@@ -397,14 +398,17 @@ async function getFileOrFolderContentWithMetadata(
 	}
 }
 
-async function getWorkspaceProblems(
+async function getProblems(
 	cwd: string,
 	includeDiagnosticMessages: boolean = true,
 	maxDiagnosticMessages: number = 50,
+	workspaceOnly: boolean = false,
 ): Promise<string> {
 	const diagnostics = vscode.languages.getDiagnostics()
+	// A problem comes with its line of source code, and open files from outside the workspace have problems too.
+	const skip = await Promise.all(diagnostics.map(([uri]) => workspaceOnly && isRealPathOutsideWorkspace(uri.fsPath)))
 	const result = await diagnosticsToProblemsString(
-		diagnostics,
+		diagnostics.filter((_, index) => !skip[index]),
 		[vscode.DiagnosticSeverity.Error, vscode.DiagnosticSeverity.Warning],
 		cwd,
 		includeDiagnosticMessages,

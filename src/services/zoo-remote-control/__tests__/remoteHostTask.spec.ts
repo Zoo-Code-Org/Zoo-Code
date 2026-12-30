@@ -31,7 +31,7 @@ function setup({ pendingAsk = false, running = false, ask = "followup", abort = 
 		messageQueueService: { addMessage: vi.fn() },
 	}
 	// Only the members of Task that toRemoteHostTask reads and calls. A real one needs a provider and storage.
-	return { task, host: toRemoteHostTask(task as unknown as Task) }
+	return { task, host: toRemoteHostTask(task as unknown as Task)! }
 }
 
 describe("toRemoteHostTask", () => {
@@ -60,6 +60,10 @@ describe("toRemoteHostTask", () => {
 	it("names the newest command only while one is running", () => {
 		expect(setup({ running: true }).host.runningCommandTs()).toBe(30)
 		expect(setup({ running: false }).host.runningCommandTs()).toBeUndefined()
+	})
+
+	it("sees no task when none is open", () => {
+		expect(toRemoteHostTask(undefined)).toBeUndefined()
 	})
 
 	it("names the copy of the task, which changes when the task is reopened", () => {

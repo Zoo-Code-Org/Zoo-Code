@@ -5,7 +5,7 @@ import fs from "fs/promises"
 import * as os from "os"
 import * as path from "path"
 
-import { workspace } from "vscode"
+import { env, languages, workspace } from "vscode"
 
 import { parseMentions } from "../index"
 
@@ -14,7 +14,19 @@ vi.mock("vscode", () => ({
 	window: {
 		showErrorMessage: vi.fn(),
 	},
-	workspace: { workspaceFolders: undefined },
+	workspace: {
+		workspaceFolders: undefined,
+		fs: { stat: async () => ({ type: 1 }) },
+		openTextDocument: async ({ fsPath }: { fsPath: string }) => {
+			const lines = (await fs.readFile(fsPath, "utf8")).split("\n")
+			return { lineAt: (line: number) => ({ text: lines[line] }) }
+		},
+	},
+	languages: { getDiagnostics: vi.fn() },
+	DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
+	FileType: { File: 1 },
+	env: { clipboard: { readText: vi.fn(), writeText: vi.fn() } },
+	commands: { executeCommand: vi.fn() },
 }))
 
 // Mock i18n
@@ -117,6 +129,60 @@ describe("parseMentions - files outside the workspace", () => {
 	it("includes a file in a remote message when the workspace is a whole drive", async () => {
 		Object.assign(workspace, { workspaceFolders: [{ uri: { fsPath: path.parse(cwd).root } }] })
 		expect((await contentsOf("@/inside.txt", true))[0]).toContain("project text")
+	})
+
+	it("lists only the problems of workspace files in a remote message", async () => {
+		const problemIn = (file: string) => [
+			{ fsPath: path.join(cwd, file) },
+			[{ severity: 0, message: `problem in ${path.basename(file)}`, range: { start: { line: 0 } } }],
+		]
+		vi.mocked(languages.getDiagnostics).mockReturnValue([
+			problemIn("../outside.txt"),
+			problemIn("inside.txt"),
+		] as unknown as ReturnType<typeof languages.getDiagnostics>)
+		const problems = async (workspaceOnly: boolean) =>
+			(
+				await parseMentions(
+					"@problems",
+					cwd,
+					undefined,
+					undefined,
+					false,
+					true,
+					50,
+					undefined,
+					"code",
+					workspaceOnly,
+				)
+			).text
+
+		const remote = await problems(true)
+		expect(remote).toContain("project text : problem in inside.txt")
+		expect(remote).not.toMatch(/private|outside/)
+		expect(await problems(false)).toContain("private text : problem in outside.txt")
+	})
+
+	it("does not read the terminal for a remote message", async () => {
+		vi.mocked(env.clipboard.readText).mockResolvedValueOnce("copied").mockResolvedValue("secret\n$")
+		const terminal = async (workspaceOnly: boolean) =>
+			(
+				await parseMentions(
+					"@terminal",
+					cwd,
+					undefined,
+					undefined,
+					false,
+					true,
+					50,
+					undefined,
+					"code",
+					workspaceOnly,
+				)
+			).text
+
+		expect(await terminal(true)).toContain("needs the user's approval")
+		expect(env.clipboard.readText).not.toHaveBeenCalled()
+		expect(await terminal(false)).toContain("secret")
 	})
 
 	it("still includes a file outside the workspace that was typed in the IDE", async () => {

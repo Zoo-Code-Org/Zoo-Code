@@ -133,21 +133,36 @@ describe("RemoteCommandQueue", () => {
 	})
 
 	describe("arrive", () => {
+		const open = (taskId: string, instanceId = `${taskId}-1`) => ({ taskId, instanceId })
+
 		it("tells the batches that wait which task replaced the one that was open when they arrived", () => {
 			add("slow", "start_task", deferred().promise)
-			const first = queue.arrive("x")
-			const sameTask = queue.arrive("x")
+			const first = queue.arrive(open("x"))
+			const sameTask = queue.arrive(open("x"))
 			const noTask = queue.arrive(undefined)
-			const openedByUser = queue.arrive("y")
-			first.replacedBy("a")
+			const openedByUser = queue.arrive(open("y"))
+			first.replacing("x-1")("a")
 			expect([first, sameTask, noTask, openedByUser].map((arrival) => arrival.openTaskId)).toEqual([
 				"a",
 				"a",
 				"a",
 				"y",
 			])
-			sameTask.replacedBy("b")
+			sameTask.replacing("a-1")("b")
 			expect(noTask.openTaskId).toBe("b")
+		})
+
+		it("knows the task that was about to be replaced from the same task opened again afterwards", () => {
+			add("slow", "resume_task", deferred().promise)
+			const first = queue.arrive(open("x"))
+			const restored = queue.arrive(open("x", "x-2"))
+			const report = first.replacing("x-2")
+			const justBefore = queue.arrive(open("x", "x-2"))
+			const whileNoneWasOpen = queue.arrive(undefined)
+			const wentBack = queue.arrive(open("x", "x-3"))
+			report("a")
+			const arrivals = [first, restored, justBefore, whileNoneWasOpen, wentBack]
+			expect(arrivals.map((arrival) => arrival.openTaskId)).toEqual(["a", "a", "a", "a", "x"])
 		})
 
 		it("forgets the batches of an ended session, and those whose commands have all run", async () => {
@@ -155,17 +170,17 @@ describe("RemoteCommandQueue", () => {
 			add("slow", "start_task", slow.promise)
 			await settle()
 			expect(ran).toEqual(["slow"])
-			const before = queue.arrive("x")
+			const before = queue.arrive(open("x"))
 			queue.reset()
-			const next = queue.arrive("x")
-			before.replacedBy("a")
+			const next = queue.arrive(open("x"))
+			before.replacing("x-1")("a")
 			expect(next.openTaskId).toBe("x")
-			next.replacedBy("b")
+			next.replacing("x-1")("b")
 			expect(next.openTaskId).toBe("b")
 			slow.resolve()
 
 			const idle = new RemoteCommandQueue(log)
-			for (const id of ["1", "2", "3"]) idle.arrive(id)
+			for (const id of ["1", "2", "3"]) idle.arrive(open(id))
 			expect(idle["arrivals"]).toHaveLength(1)
 		})
 	})
