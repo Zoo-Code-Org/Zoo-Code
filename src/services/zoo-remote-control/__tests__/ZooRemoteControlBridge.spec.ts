@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { EventEmitter } from "events"
 
-import { providerIdentifiers, RooCodeEventName, TaskStatus } from "@roo-code/types"
+import { providerIdentifiers, RooCodeEventName, TaskStatus, zooGatewayDefaultModelId } from "@roo-code/types"
 
 import {
 	getZooRemoteControlAvailable,
@@ -48,6 +48,7 @@ function fireTokenChange() {
 import * as vscode from "vscode"
 import { getCachedZooCodeToken, getZooCodeBaseUrl } from "../../zoo-code-auth"
 
+const defaultModel = zooGatewayDefaultModelId
 const BATCH_SIZES_UNDER_BUDGET = [18, 18, 18, 6]
 
 describe("ZooRemoteControlBridge", () => {
@@ -2610,7 +2611,7 @@ describe("ZooRemoteControlBridge", () => {
 		finish({ ok: true, status: 200 })
 		await Promise.all([ended, started])
 		await vi.advanceTimersByTimeAsync(200)
-		expect(client.postSnapshot.mock.calls.map(([body]) => body.taskId)).toEqual(["child-1"])
+		expect(client.postSnapshot.mock.calls.map(([body]) => body.taskId)).toEqual(["task-1", "child-1"])
 		bridge.dispose()
 		expect(provider.listenerCount(RooCodeEventName.TaskDelegated)).toBe(0)
 	})
@@ -2804,14 +2805,13 @@ describe("ZooRemoteControlBridge", () => {
 		void bridge.setSessionActive(true, "task-1")
 		useLiveTask({ taskId: "task-2" })
 		await vi.advanceTimersByTimeAsync(1_000)
-		expect(client.postEvents).not.toHaveBeenCalled()
+		// Only the new session's own status, not the idle event queued before.
+		expect(sentEvents().map(({ type }) => type)).toEqual(["task_active"])
 
 		// Sharing itself still works: what happens from here on is sent.
 		provider.emit(RooCodeEventName.TaskCompleted, "task-1")
 		await vi.advanceTimersByTimeAsync(1_000)
-		expect(
-			client.postEvents.mock.calls.flatMap(([, events]) => events.map(({ type }: { type: string }) => type)),
-		).toEqual(["task_completed"])
+		expect(sentEvents().map(({ type }) => type)).toEqual(["task_active", "task_completed"])
 		bridge.dispose()
 	})
 
@@ -2867,20 +2867,30 @@ describe("ZooRemoteControlBridge", () => {
 	})
 
 	it.each([
-		["the shared task's own model and mode", "task-1", "model-of-task", "architect"],
-		["the selected model and mode while another task is open", "task-2", "model-of-profile", "code"],
-	])("tells the dashboard %s", async (_name, open, modelId, mode) => {
+		["the shared task's own model and mode", "task-1", "model-of-task", "architect", {}],
+		["the selected model and mode while another task is open", "task-2", "model-of-profile", "code", {}],
+		["the default model for an unset one", "task-1", defaultModel, "architect", { zooGatewayModelId: undefined }],
+		["the default model for an empty one", "task-1", defaultModel, "architect", { zooGatewayModelId: "" }],
+		[
+			"no model of another provider",
+			"task-1",
+			undefined,
+			"architect",
+			{ apiProvider: providerIdentifiers.openrouter },
+		],
+	])("tells the dashboard %s", async (_name, open, modelId, mode, taskProfile) => {
+		const profile = { apiProvider: providerIdentifiers.zooGateway }
 		useLiveTask({ taskId: "task-1" })
 		const bridge = await activateEligibleBridge()
 		Object.assign(provider, {
 			getState: vi.fn(async () => ({
 				mode: "code",
 				customModes: [],
-				apiConfiguration: { zooGatewayModelId: "model-of-profile" },
+				apiConfiguration: { ...profile, zooGatewayModelId: "model-of-profile" },
 			})),
 		})
 		Object.assign(useLiveTask({ taskId: open }), {
-			apiConfiguration: { zooGatewayModelId: "model-of-task" },
+			apiConfiguration: { ...profile, zooGatewayModelId: "model-of-task", ...taskProfile },
 			taskMode: "architect",
 		})
 		client.postPresence.mockClear()
@@ -3336,6 +3346,26 @@ describe("ZooRemoteControlBridge", () => {
 	})
 
 	describe("the task's history reaches the dashboard even after failures", () => {
+		it("sends a shared task and its subtask that the user left before any upload was possible", async () => {
+			client.postPresence.mockResolvedValueOnce({ ok: false, status: 503 })
+			useLiveTask()
+			const bridge = await activateEligibleBridge()
+			const child = useLiveTask({ taskId: "child-1" })
+			child.clineMessages = []
+			provider.emit(RooCodeEventName.TaskDelegated, "task-1", "child-1")
+			child.clineMessages.push({ ts: 2, type: "say", say: "text", text: "from the subtask" })
+			useLiveTask({ taskId: "private" })
+			await vi.advanceTimersByTimeAsync(100)
+			expect(client.postSnapshot).not.toHaveBeenCalled()
+
+			await vi.advanceTimersByTimeAsync(5_000)
+			expect(client.postSnapshot.mock.calls.map(([body]) => [body.taskId, body.messages[0].ts])).toEqual([
+				["task-1", 1],
+				["child-1", 2],
+			])
+			bridge.dispose()
+		})
+
 		it("sends the snapshot once the endpoints come back after a 404 at activation", async () => {
 			client.postPresence.mockResolvedValue({ ok: false, status: 404 })
 			client.postSnapshot.mockResolvedValue({ ok: false, status: 404 })

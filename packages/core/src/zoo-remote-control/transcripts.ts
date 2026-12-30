@@ -14,10 +14,10 @@ export class ZooRemoteTranscripts<T extends { taskId: string; clineMessages: Cli
 	/** Remembers the open task. */
 	track(task: T | undefined): void {
 		if (!task || !Array.isArray(task.clineMessages)) return
-		// A reopened copy has no messages until its saved ones load. Until then the earlier copy counts.
-		if (task.clineMessages.length === 0 && !this.loaded.has(task)) return
-		this.loaded.add(task)
 		const known = this.copies.get(task.taskId)
+		const isLoaded = this.hasLoaded(task)
+		// A reopened copy has no messages until its saved ones load. Until then the earlier copy counts.
+		if (known && !isLoaded) return
 		if (known?.task !== task) this.copies.set(task.taskId, { task, sent: known?.sent })
 	}
 
@@ -26,10 +26,15 @@ export class ZooRemoteTranscripts<T extends { taskId: string; clineMessages: Cli
 		this.track(open)
 		for (const [taskId, { task, sent }] of this.copies) {
 			const shared = isShared(taskId)
-			if (shared && task.clineMessages !== sent) return task
+			if (shared && this.hasLoaded(task) && task.clineMessages !== sent) return task
 			if (!shared || taskId !== open?.taskId) this.copies.delete(taskId)
 		}
 		return undefined
+	}
+
+	private hasLoaded(task: T): boolean {
+		if (task.clineMessages.length > 0) this.loaded.add(task)
+		return this.loaded.has(task)
 	}
 
 	setSent(taskId: string, messages: ClineMessage[] | undefined): void {
