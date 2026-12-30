@@ -1,6 +1,6 @@
 // npx vitest run src/api/providers/__tests__/bedrock-inference-profiles.spec.ts
 
-import { AWS_INFERENCE_PROFILE_MAPPING } from "@roo-code/types"
+import { AWS_INFERENCE_PROFILE_MAPPING, getBedrockInferenceRegionPrefix } from "@roo-code/types"
 import { AwsBedrockHandler } from "../bedrock"
 import { ApiHandlerOptions } from "../../../shared/api"
 
@@ -35,7 +35,7 @@ describe("Amazon Bedrock Inference Profiles", () => {
 				["ap-southeast-2", "au."],
 				["ap-southeast-4", "au."],
 				["ap-northeast-", "jp."],
-				["us-gov-", "ug."],
+				["us-gov-", "us-gov."],
 				["us-", "us."],
 				["eu-", "eu."],
 				["ap-", "apac."],
@@ -53,80 +53,43 @@ describe("Amazon Bedrock Inference Profiles", () => {
 		it("should have valid inference profile prefixes", () => {
 			AWS_INFERENCE_PROFILE_MAPPING.forEach(([regionPattern, inferenceProfile]) => {
 				expect(regionPattern).toMatch(/^[a-z0-9-]+$/)
-				expect(inferenceProfile).toMatch(/^[a-z]+\.$/)
+				expect(inferenceProfile).toMatch(/^[a-z-]+\.$/)
 			})
 		})
 	})
 
-	describe("getPrefixForRegion function", () => {
-		it("should return correct prefix for US government regions", () => {
-			const handler = createHandler()
-			expect((handler as any).constructor.getPrefixForRegion("us-gov-east-1")).toBe("ug.")
-			expect((handler as any).constructor.getPrefixForRegion("us-gov-west-1")).toBe("ug.")
-		})
-
-		it("should return correct prefix for US commercial regions", () => {
-			const handler = createHandler()
-			expect((handler as any).constructor.getPrefixForRegion("us-east-1")).toBe("us.")
-			expect((handler as any).constructor.getPrefixForRegion("us-west-1")).toBe("us.")
-			expect((handler as any).constructor.getPrefixForRegion("us-west-2")).toBe("us.")
-		})
-
-		it("should return correct prefix for European regions", () => {
-			const handler = createHandler()
-			expect((handler as any).constructor.getPrefixForRegion("eu-west-1")).toBe("eu.")
-			expect((handler as any).constructor.getPrefixForRegion("eu-central-1")).toBe("eu.")
-			expect((handler as any).constructor.getPrefixForRegion("eu-north-1")).toBe("eu.")
-			expect((handler as any).constructor.getPrefixForRegion("eu-south-1")).toBe("eu.")
-		})
-
-		it("should return correct prefix for Asia Pacific regions", () => {
-			const handler = createHandler()
-			// Australia regions (Sydney and Melbourne) get au. prefix
-			expect((handler as any).constructor.getPrefixForRegion("ap-southeast-2")).toBe("au.")
-			expect((handler as any).constructor.getPrefixForRegion("ap-southeast-4")).toBe("au.")
-			// Japan regions (Tokyo and Osaka) get jp. prefix
-			expect((handler as any).constructor.getPrefixForRegion("ap-northeast-1")).toBe("jp.")
-			expect((handler as any).constructor.getPrefixForRegion("ap-northeast-3")).toBe("jp.")
-			// Other APAC regions get apac. prefix
-			expect((handler as any).constructor.getPrefixForRegion("ap-southeast-1")).toBe("apac.")
-			expect((handler as any).constructor.getPrefixForRegion("ap-south-1")).toBe("apac.")
-			expect((handler as any).constructor.getPrefixForRegion("ap-east-1")).toBe("apac.")
-		})
-
-		it("should return correct prefix for Canada regions", () => {
-			const handler = createHandler()
-			expect((handler as any).constructor.getPrefixForRegion("ca-central-1")).toBe("ca.")
-			expect((handler as any).constructor.getPrefixForRegion("ca-west-1")).toBe("ca.")
-		})
-
-		it("should return correct prefix for South America regions", () => {
-			const handler = createHandler()
-			expect((handler as any).constructor.getPrefixForRegion("sa-east-1")).toBe("sa.")
-		})
-
-		it("should return undefined for unsupported regions", () => {
-			const handler = createHandler()
-			expect((handler as any).constructor.getPrefixForRegion("af-south-1")).toBeUndefined()
-			expect((handler as any).constructor.getPrefixForRegion("me-south-1")).toBeUndefined()
-			expect((handler as any).constructor.getPrefixForRegion("cn-north-1")).toBeUndefined()
-			expect((handler as any).constructor.getPrefixForRegion("invalid-region")).toBeUndefined()
-		})
-
-		it("should prioritize longer patterns over shorter ones", () => {
-			const handler = createHandler()
-			// us-gov- should be matched before us-
-			expect((handler as any).constructor.getPrefixForRegion("us-gov-east-1")).toBe("ug.")
-			expect((handler as any).constructor.getPrefixForRegion("us-gov-west-1")).toBe("ug.")
-
-			// Regular us- regions should still work
-			expect((handler as any).constructor.getPrefixForRegion("us-east-1")).toBe("us.")
-			expect((handler as any).constructor.getPrefixForRegion("us-west-2")).toBe("us.")
+	describe("getBedrockInferenceRegionPrefix", () => {
+		it.each([
+			["us-gov-east-1", "us-gov."],
+			["us-gov-west-1", "us-gov."],
+			["us-east-1", "us."],
+			["us-west-1", "us."],
+			["us-west-2", "us."],
+			["eu-west-1", "eu."],
+			["eu-central-1", "eu."],
+			["eu-north-1", "eu."],
+			["eu-south-1", "eu."],
+			["ap-southeast-2", "au."],
+			["ap-southeast-4", "au."],
+			["ap-northeast-1", "jp."],
+			["ap-northeast-3", "jp."],
+			["ap-southeast-1", "apac."],
+			["ap-south-1", "apac."],
+			["ap-east-1", "apac."],
+			["ca-central-1", "ca."],
+			["ca-west-1", "ca."],
+			["sa-east-1", "sa."],
+			["af-south-1", undefined],
+			["me-south-1", undefined],
+			["cn-north-1", undefined],
+			["invalid-region", undefined],
+		])("maps %s to %s", (region, prefix) => {
+			expect(getBedrockInferenceRegionPrefix(region)).toBe(prefix)
 		})
 	})
 
 	describe("Cross-region inference integration", () => {
-		it("should apply ug. prefix for US government regions", () => {
+		it("should apply us-gov. prefix for US GovCloud regions", () => {
 			const handler = createHandler({
 				awsUseCrossRegionInference: true,
 				awsRegion: "us-gov-east-1",
@@ -134,7 +97,7 @@ describe("Amazon Bedrock Inference Profiles", () => {
 			})
 
 			const model = handler.getModel()
-			expect(model.id).toBe("ug.anthropic.claude-3-sonnet-20240229-v1:0")
+			expect(model.id).toBe("us-gov.anthropic.claude-3-sonnet-20240229-v1:0")
 		})
 
 		it("should apply us. prefix for US commercial regions", () => {
@@ -236,7 +199,7 @@ describe("Amazon Bedrock Inference Profiles", () => {
 		})
 
 		it("should prioritize us-gov- over us- in cross-region inference", () => {
-			// Test that us-gov-east-1 gets ug. prefix, not us.
+			// Test that us-gov-east-1 gets us-gov. prefix, not us.
 			const govHandler = createHandler({
 				awsUseCrossRegionInference: true,
 				awsRegion: "us-gov-east-1",
@@ -244,7 +207,7 @@ describe("Amazon Bedrock Inference Profiles", () => {
 			})
 
 			const govModel = govHandler.getModel()
-			expect(govModel.id).toBe("ug.anthropic.claude-3-sonnet-20240229-v1:0")
+			expect(govModel.id).toBe("us-gov.anthropic.claude-3-sonnet-20240229-v1:0")
 
 			// Test that regular us-east-1 still gets us. prefix
 			const usHandler = createHandler({

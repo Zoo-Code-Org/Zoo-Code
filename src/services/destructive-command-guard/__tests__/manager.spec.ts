@@ -178,7 +178,10 @@ describe("Destructive Command Guard manager", () => {
 		child.emit("close", 0)
 		await extraction
 
-		const expectedExecutable = process.platform === "win32" ? "powershell" : "unzip"
+		const expectedExecutable =
+			process.platform === "win32"
+				? path.win32.join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+				: "unzip"
 		const expectedArgs =
 			process.platform === "win32"
 				? ["-NoProfile", "-NonInteractive", "-EncodedCommand", expect.any(String)]

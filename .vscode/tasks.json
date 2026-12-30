@@ -26,8 +26,8 @@
 				},
 				"background": {
 					"activeOnStart": true,
-					"beginsPattern": ".*VITE.*",
-					"endsPattern": ".*Local:.*"
+					"beginsPattern": ".*build started[.][.][.].*",
+					"endsPattern": ".*built in [0-9]+ms[.].*"
 				}
 			},
 			"isBackground": true,

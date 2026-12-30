@@ -48,6 +48,7 @@ export const LITELLM_PRESERVE_REASONING_MODEL_IDS = [
 
 	// moonshot.ts, opencode-go.ts
 	"kimi-k3",
+	"kimi-k3.2-flash",
 
 	// zai.ts
 	"glm-4.7",
@@ -56,6 +57,7 @@ export const LITELLM_PRESERVE_REASONING_MODEL_IDS = [
 	"glm-5.2",
 	"glm-5.3",
 	"glm-5.3-flash",
+	"glm-5.4",
 	"glm-5-turbo",
 
 	// bedrock.ts, minimax.ts, opencode-go.ts
@@ -69,6 +71,7 @@ export const LITELLM_PRESERVE_REASONING_MODEL_IDS = [
 	"minimax-m2.7",
 	"minimax-m2.7-highspeed",
 	"minimax-m3",
+	"minimax-m4",
 
 	// opencode-go.ts
 	"qwen3.6-plus",

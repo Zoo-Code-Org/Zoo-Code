@@ -24,6 +24,20 @@ export function isPathOutsideWorkspace(filePath: string): boolean {
 	})
 }
 
+/** Checks an already resolved directory against the existing workspace roots. */
+export function isResolvedDirectoryOutsideWorkspace(directory: string): boolean {
+	return !vscode.workspace.workspaceFolders?.some(({ uri }) => {
+		try {
+			const root = fs.realpathSync.native(uri.fsPath)
+			const prefix = root.endsWith(path.sep) ? root : root + path.sep
+			return directory === root || directory.startsWith(prefix)
+		} catch {
+			// An unresolved workspace root cannot grant access.
+			return false
+		}
+	})
+}
+
 /**
  * Percent-decode an untrusted path to a fixed point.
  *

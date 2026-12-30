@@ -1,4 +1,6 @@
 {
 	"selectWorktreeLocation": "Select Worktree Location",
-	"selectFolderForWorktree": "Select folder for new worktree"
+	"selectFolderForWorktree": "Select folder for new worktree",
+	"includeDraftOpened": "Taslak açıldı. Kalıpları inceleyin, ardından {{path}} dosyasını Farklı Kaydet ile kaydedin.",
+	"includeDraftFailed": "Worktree dahil etme taslağı açılamadı: {{error}}"
 }

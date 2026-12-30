@@ -595,12 +595,16 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				})
 			})
 
-			test("rejects selecting custom-arn when the profile has no ARN", async () => {
+			test.each([
+				["no ARN", undefined],
+				["a blank ARN", "  "],
+			])("rejects selecting custom-arn when the profile has %s", async (_name, awsCustomArn) => {
 				provider["providerSettingsManager"].getProfile = vi.fn().mockResolvedValue({
 					name: "test-config",
 					id: "test-id",
 					apiProvider: providerIdentifiers.bedrock,
 					apiModelId: "anthropic.claude-3-haiku-20240307-v1:0",
+					awsCustomArn,
 				})
 
 				await provider.updateProfileModel("test-config", providerIdentifiers.bedrock, {

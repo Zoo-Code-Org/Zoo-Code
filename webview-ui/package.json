@@ -5,14 +5,13 @@
 	"scripts": {
 		"lint": "eslint src playwright playwright-ct.config.ts --ext=ts,tsx,mjs --max-warnings=0 --cache --cache-strategy content --cache-location node_modules/.cache/eslint/.eslintcache",
 		"check-types": "tsc --noEmit",
-		"pretest": "turbo run bundle --cwd ..",
 		"test": "vitest run",
 		"test:coverage": "vitest run --coverage",
 		"test:visual": "playwright test -c playwright-ct.config.ts",
 		"test:visual:docker": "node playwright/run-docker.mjs",
 		"test:visual:docker:update": "node playwright/run-docker.mjs --update",
 		"format": "prettier --write src",
-		"dev": "vite",
+		"dev": "vite build --watch --mode development",
 		"build": "tsc -b && vite build",
 		"preview": "vite preview",
 		"clean": "rimraf ../src/webview-ui tsconfig.tsbuildinfo node_modules/.cache/tsc .turbo"

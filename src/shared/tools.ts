@@ -1,4 +1,4 @@
-import { Anthropic } from "@anthropic-ai/sdk"
+import type { Anthropic } from "@anthropic-ai/sdk"
 
 import type { ClineAsk, ToolProgressStatus, ToolGroup, ToolName, GenerateImageParams } from "@roo-code/types"
 
@@ -17,6 +17,8 @@ export type ToolResponse = string | Array<Anthropic.TextBlockParam | Anthropic.I
 export type ApprovalFileTarget = {
 	/** Absolute path in the platform's native spelling, exactly as the tool accesses it. */
 	absolutePath: string
+	/** Requested absolute path when an alias can change which write rule applies. */
+	requestedAbsolutePath?: string
 	isOutsideWorkspace: boolean
 }
 
@@ -27,12 +29,20 @@ export type ApprovalFileTarget = {
  * keep the existing behavior.
  */
 export type AutoApprovalContext = {
+	/** Completion prompt that led to this finish-subtask approval retry. */
+	handoffCompletionAskTs?: number
 	/**
 	 * Verdict of a Destructive Command Guard run the tool already performed
 	 * for this exact command (`execute_command` only). Infra failures never
 	 * produce a verdict — they surface as a retryable tool error beforehand.
 	 */
 	dcgDecision?: DcgDecision
+	/**
+	 * The directory that the command actually runs in (`execute_command` only).
+	 * Command lists judge this directory, so a command in another workspace folder
+	 * follows that folder's policy, not the task folder's.
+	 */
+	commandCwd?: string
 	/**
 	 * Every file the tool action will access, one entry per file named in the
 	 * ask message (`tool` asks only). When present, auto-approval decides on
@@ -152,6 +162,7 @@ export type NativeToolArgs = {
 	switch_mode: { mode_slug: string; reason: string }
 	update_todo_list: { todos: string }
 	use_mcp_tool: { server_name: string; tool_name: string; arguments?: Record<string, unknown> }
+	mcp_load: { query: string }
 	write_to_file: { path: string; content: string }
 	// Add more tools as they are migrated to native protocol
 }
@@ -223,7 +234,7 @@ export const TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
 		tools: ["execute_command", "read_command_output"],
 	},
 	mcp: {
-		tools: ["use_mcp_tool", "access_mcp_resource"],
+		tools: ["use_mcp_tool", "access_mcp_resource", "mcp_load"],
 	},
 	modes: {
 		tools: ["switch_mode", "new_task"],

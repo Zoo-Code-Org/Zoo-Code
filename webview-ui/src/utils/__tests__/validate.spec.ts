@@ -26,6 +26,124 @@ const t = ((key: string, options?: Record<string, string>) => {
 	return key
 }) as unknown as TFunction
 
+const ergoError = (customArn = false) =>
+	`settings:validation.${customArn ? "bedrockErgoArnInference" : "bedrockErgoInference"} globalOption=settings:providers.awsGlobalInference crossRegionOption=settings:providers.awsCrossRegion`
+
+describe.each([validateApiConfiguration, validateApiConfigurationExcludingModelErrors])(
+	"Ergo validation through %s",
+	(validate) => {
+		it.each(
+			["us-east-1", "eu-west-1", "us-gov-west-1"].flatMap((awsRegion) =>
+				[undefined, false, true].flatMap((awsUseGlobalInference) =>
+					[undefined, false, true].map((awsUseCrossRegionInference) => ({
+						awsRegion,
+						awsUseGlobalInference,
+						awsUseCrossRegionInference,
+					})),
+				),
+			),
+		)("checks routing before Save for %j", (options) => {
+			const expected =
+				options.awsUseGlobalInference ||
+				(options.awsUseCrossRegionInference && options.awsRegion === "us-east-1")
+					? undefined
+					: ergoError()
+			expect(
+				validate({ apiProvider: providerIdentifiers.bedrock, apiModelId: "amazon.ergo-1.0", ...options }, t),
+			).toBe(expected)
+		})
+		it("treats a blank ARN as no ARN in the Ergo error", () => {
+			expect(
+				validate(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: "amazon.ergo-1.0",
+						awsRegion: "eu-west-1",
+						awsCustomArn: "  ",
+					},
+					t,
+				),
+			).toBe(ergoError())
+		})
+		it.each(["global", "us"])("accepts an explicit %s profile ARN without toggles", (profile) => {
+			expect(
+				validate(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: "amazon.ergo-1.0",
+						awsRegion: "us-east-1",
+						awsCustomArn: `arn:aws:bedrock:us-east-1:123456789012:inference-profile/${profile}.amazon.ergo-1.0`,
+					},
+					t,
+				),
+			).toBeUndefined()
+		})
+		it.each([false, true])("validates a foundation-model alias with Global=%s", (awsUseGlobalInference) => {
+			expect(
+				validate(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						awsRegion: "eu-west-1",
+						awsUseGlobalInference,
+						awsCustomArn: "arn:aws:bedrock:eu-west-1::foundation-model/amazon.ergo-1.0",
+					},
+					t,
+				),
+			).toBe(awsUseGlobalInference ? undefined : ergoError(true))
+		})
+		it.each([
+			["us-east-1", "eu-west-1", ergoError(true)],
+			["eu-west-1", "us-east-1", undefined],
+		])("uses selected region %s and ARN region %s", (awsRegion, arnRegion, expected) => {
+			expect(
+				validate(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: "custom-arn",
+						awsRegion,
+						awsUseCrossRegionInference: true,
+						awsCustomArn: `arn:aws:bedrock:${arnRegion}::foundation-model/amazon.ergo-1.0`,
+					},
+					t,
+				),
+			).toBe(expected)
+		})
+
+		it.each(["application-inference-profile", "prompt-router"])(
+			"accepts an opaque %s ARN without toggles",
+			(resource) => {
+				expect(
+					validate(
+						{
+							apiProvider: providerIdentifiers.bedrock,
+							apiModelId: "custom-arn",
+							awsRegion: "eu-west-1",
+							awsCustomArn: `arn:aws:bedrock:eu-west-1:123456789012:${resource}/opaque`,
+							awsCustomArnBaseModelId: "amazon.ergo-1.0",
+							awsUseGlobalInference: false,
+							awsUseCrossRegionInference: false,
+						},
+						t,
+					),
+				).toBeUndefined()
+			},
+		)
+
+		it("keeps other Bedrock models valid without profile toggles", () => {
+			expect(
+				validate(
+					{
+						apiProvider: providerIdentifiers.bedrock,
+						apiModelId: "amazon.nova-micro-v1:0",
+						awsRegion: "us-east-1",
+					},
+					t,
+				),
+			).toBeUndefined()
+		})
+	},
+)
+
 describe("Model Validation Functions", () => {
 	const mockRouterModels: RouterModels = {
 		openrouter: {
@@ -52,6 +170,7 @@ describe("Model Validation Functions", () => {
 		ollama: {},
 		lmstudio: {},
 		"vercel-ai-gateway": {},
+		"zoo-pass": {},
 		poe: {},
 		deepseek: {},
 		"opencode-go": {},
@@ -470,6 +589,77 @@ describe("Model Validation Functions", () => {
 		})
 	})
 
+	describe("Xiaomi MiMo validation", () => {
+		it("returns an apiKey error when the MiMo API key is missing (welcome-view entry point)", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				apiModelId: "mimo-v2.5-pro",
+				// Missing mimoApiKey
+			}
+
+			const result = validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)
+			expect(result).toBe("settings:validation.apiKey")
+		})
+
+		it("returns an apiKey error when the MiMo API key is missing (settings form entry point)", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				apiModelId: "mimo-v2.5-pro",
+				// Missing mimoApiKey
+			}
+
+			const result = validateApiConfigurationExcludingModelErrors(
+				config,
+				t,
+				mockRouterModels,
+				allowAllOrganization,
+			)
+			expect(result).toBe("settings:validation.apiKey")
+		})
+
+		const mimoEntryPoints: [string, typeof validateApiConfiguration][] = [
+			["welcome-view entry point", validateApiConfiguration],
+			["settings form entry point", validateApiConfigurationExcludingModelErrors],
+		]
+
+		it.each(mimoEntryPoints)("returns an apiKey error for an empty MiMo API key (%s)", (_entryPoint, validate) => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				mimoApiKey: "",
+				apiModelId: "mimo-v2.5-pro",
+			}
+
+			expect(validate(config, t, mockRouterModels, allowAllOrganization)).toBe("settings:validation.apiKey")
+		})
+
+		it("returns undefined for a valid MiMo configuration", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				mimoApiKey: "valid-key",
+				apiModelId: "mimo-v2.5-pro",
+			}
+
+			const result = validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)
+			expect(result).toBeUndefined()
+		})
+
+		it("returns undefined for a valid MiMo configuration (settings form entry point)", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.mimo,
+				mimoApiKey: "valid-key",
+				apiModelId: "mimo-v2.5-pro",
+			}
+
+			const result = validateApiConfigurationExcludingModelErrors(
+				config,
+				t,
+				mockRouterModels,
+				allowAllOrganization,
+			)
+			expect(result).toBeUndefined()
+		})
+	})
+
 	describe("NanoGPT validation", () => {
 		it("returns an apiKey error when the NanoGPT API key is missing", () => {
 			const config: ProviderSettings = {
@@ -539,18 +729,42 @@ describe("Model Validation Functions", () => {
 			{
 				label: "a loaded catalog without the ID",
 				catalog: { "zai-org/GLM-5.2": {}, "zai-org/GLM-5.1": {} },
-				flagged: true,
+				expected: "settings:validation.modelAvailability modelId=deepseek-ai/DeepSeek-V3.2",
 			},
-			{ label: "an empty catalog", catalog: {}, flagged: false },
-		])("handles a static-only Friendli ID with $label", ({ catalog, flagged }) => {
+			{ label: "a catalog with one other model", catalog: { "zai-org/GLM-5.2": {} }, expected: undefined },
+			{ label: "an empty catalog", catalog: {}, expected: undefined },
+		])("handles a static-only Friendli ID with $label", ({ catalog, expected }) => {
 			const config: ProviderSettings = {
 				apiProvider: providerIdentifiers.friendli,
 				apiModelId: "deepseek-ai/DeepSeek-V3.2",
 			}
 			const routerModels = { ...mockRouterModels, friendli: catalog } as RouterModels
 
-			const result = getModelValidationError(config, t, routerModels, allowAllOrganization)
-			expect(result?.startsWith("settings:validation.modelAvailability") ?? false).toBe(flagged)
+			expect(getModelValidationError(config, t, routerModels, allowAllOrganization)).toBe(expected)
+		})
+	})
+
+	describe.each([
+		["Zoo Gateway", providerIdentifiers.zooGateway, "zooGatewayModelId"],
+		["Zoo Pass", providerIdentifiers.zooPass, "zooPassModelId"],
+	] as const)("%s model availability", (_name, provider, modelIdKey) => {
+		it.each([
+			{
+				label: "a catalog with one other model",
+				catalog: { "vendor/available": {} },
+				expected: "settings:validation.modelAvailability modelId=vendor/configured",
+			},
+			{
+				label: "a catalog that lists only that model",
+				catalog: { "vendor/configured": {} },
+				expected: undefined,
+			},
+			{ label: "an empty catalog", catalog: {}, expected: undefined },
+		])("handles a configured model with $label", ({ catalog, expected }) => {
+			const config: ProviderSettings = { apiProvider: provider, [modelIdKey]: "vendor/configured" }
+			const routerModels = { ...mockRouterModels, [provider]: catalog } as RouterModels
+
+			expect(getModelValidationError(config, t, routerModels, allowAllOrganization)).toBe(expected)
 		})
 	})
 
@@ -647,6 +861,20 @@ describe("Model Validation Functions", () => {
 		})
 	})
 
+	describe("Zoo Pass validation", () => {
+		it("requires Zoo Code authentication", () => {
+			const config: ProviderSettings = {
+				apiProvider: providerIdentifiers.zooPass,
+				zooPassModelId: "anthropic/claude-sonnet-4",
+			}
+
+			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization, false)).toBe(
+				"settings:validation.zooPassSignIn",
+			)
+			expect(validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization, true)).toBeUndefined()
+		})
+	})
+
 	describe("Kimi Code validation", () => {
 		it("returns undefined when using OAuth auth method", () => {
 			const config: ProviderSettings = {
@@ -720,6 +948,16 @@ describe("validateBedrockArn", () => {
 			expect(result.isValid).toBe(true)
 			expect(result.arnRegion).toBe("us-west-2")
 			expect(result.errorMessage).toBeUndefined()
+		})
+
+		it("reads the region of an ARN with spaces around it", () => {
+			const result = validateBedrockArn(
+				" arn:aws:bedrock:us-west-2:123456789012:inference-profile/us.anthropic.claude-3-5-sonnet-v2 ",
+				t,
+				"eu-west-1",
+			)
+			expect(result.arnRegion).toBe("us-west-2")
+			expect(result.errorMessage).toBeDefined()
 		})
 
 		it("accepts AWS GovCloud ARNs", () => {

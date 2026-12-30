@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useId, useState } from "react"
 import { VSCodeCheckbox, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 
 import {
 	type ProviderSettings,
+	type ExtensionMessage,
 	type OrganizationAllowList,
 	type RouterModels,
 	requestyDefaultModelId,
@@ -10,6 +11,7 @@ import {
 	RouterModelsMessageType,
 } from "@roo-code/types"
 
+import { useExtensionState } from "@/context/ExtensionStateContext"
 import { vscode } from "@src/utils/vscode"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { Button } from "@src/components/ui"
@@ -18,7 +20,7 @@ import { inputEventTransform } from "../transforms"
 import { ModelPicker } from "../ModelPicker"
 import { RequestyBalanceDisplay } from "./RequestyBalanceDisplay"
 import { getCallbackUrl } from "@/oauth/urls"
-import { toRequestyServiceUrl } from "@roo/utils/requesty"
+import { toRequestyServiceUrl, REQUESTY_BASE_URL } from "@roo/utils/requesty"
 
 type RequestyProps = {
 	apiConfiguration: ProviderSettings
@@ -41,6 +43,39 @@ export const Requesty = ({
 	simplifySettings,
 }: RequestyProps) => {
 	const { t } = useAppTranslation()
+	const { apiConfiguration: savedConfiguration } = useExtensionState()
+	// A draft URL must not trigger an authenticated request to a partial hostname.
+	const balanceMatchesSavedProfile =
+		savedConfiguration?.apiProvider === providerIdentifiers.requesty &&
+		apiConfiguration.requestyBaseUrl === savedConfiguration.requestyBaseUrl &&
+		apiConfiguration.requestyApiKey === savedConfiguration.requestyApiKey
+
+	const [refreshError, setRefreshError] = useState<string>()
+	const urlErrorId = useId()
+	useEffect(() => {
+		setRefreshError(undefined)
+	}, [apiConfiguration.requestyBaseUrl, apiConfiguration.requestyApiKey])
+	useEffect(() => {
+		const handleMessage = (event: MessageEvent<ExtensionMessage>) => {
+			const message = event.data
+			if (
+				message.type === RouterModelsMessageType.singleRouterModelFetchResponse &&
+				message.values?.provider === providerIdentifiers.requesty
+			) {
+				setRefreshError(
+					message.success ? undefined : message.error || t("settings:providers.refreshModels.error"),
+				)
+			} else if (
+				message.type === RouterModelsMessageType.routerModels &&
+				message.routerModels?.requesty &&
+				Object.keys(message.routerModels.requesty).length > 0
+			) {
+				setRefreshError(undefined)
+			}
+		}
+		window.addEventListener("message", handleMessage)
+		return () => window.removeEventListener("message", handleMessage)
+	}, [t])
 
 	const [requestyEndpointSelected, setRequestyEndpointSelected] = useState(!!apiConfiguration.requestyBaseUrl)
 
@@ -61,13 +96,20 @@ export const Requesty = ({
 	)
 
 	const getApiKeyUrl = () => {
-		const callbackUrl = getCallbackUrl(providerIdentifiers.requesty, uriScheme)
-		const baseUrl = toRequestyServiceUrl(apiConfiguration.requestyBaseUrl, "app")
-
-		const authUrl = new URL(`oauth/authorize?callback_url=${callbackUrl}`, baseUrl)
-
-		return authUrl.toString()
+		try {
+			const callbackUrl = new URL(decodeURIComponent(getCallbackUrl(providerIdentifiers.requesty, uriScheme)))
+			const routerBaseUrl = toRequestyServiceUrl(apiConfiguration.requestyBaseUrl)
+			if (routerBaseUrl !== REQUESTY_BASE_URL) callbackUrl.searchParams.set("baseUrl", routerBaseUrl)
+			const baseUrl = toRequestyServiceUrl(apiConfiguration.requestyBaseUrl, "app")
+			const authorizationUrl = new URL("oauth/authorize", baseUrl)
+			authorizationUrl.searchParams.set("callback_url", callbackUrl.toString())
+			return authorizationUrl.toString()
+		} catch {
+			// A custom URL can be incomplete while the user edits it.
+			return undefined
+		}
 	}
+	const apiKeyUrl = getApiKeyUrl()
 
 	return (
 		<>
@@ -79,10 +121,10 @@ export const Requesty = ({
 				className="w-full">
 				<div className="flex justify-between items-center mb-1">
 					<label className="block font-medium">{t("settings:providers.requestyApiKey")}</label>
-					{apiConfiguration.requestyApiKey && (
+					{balanceMatchesSavedProfile && savedConfiguration?.requestyApiKey && (
 						<RequestyBalanceDisplay
-							baseUrl={apiConfiguration.requestyBaseUrl}
-							apiKey={apiConfiguration.requestyApiKey}
+							baseUrl={savedConfiguration.requestyBaseUrl}
+							apiKey={savedConfiguration.requestyApiKey}
 						/>
 					)}
 				</div>
@@ -90,19 +132,29 @@ export const Requesty = ({
 			<div className="text-sm text-vscode-descriptionForeground -mt-2">
 				{t("settings:providers.apiKeyStorageNotice")}
 			</div>
-			<a
-				href={getApiKeyUrl()}
-				target="_blank"
-				rel="noopener noreferrer"
-				className="inline-flex items-center justify-center whitespace-nowrap text-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 bg-primary text-primary-foreground shadow hover:bg-primary/90 h-9 rounded-md px-3 w-full"
-				style={{
-					width: "100%",
-					textDecoration: "none",
-					color: "var(--vscode-button-foreground)",
-					backgroundColor: "var(--vscode-button-background)",
-				}}>
-				{t("settings:providers.getRequestyApiKey")}
-			</a>
+			{apiKeyUrl ? (
+				<a
+					href={apiKeyUrl}
+					target="_blank"
+					rel="noopener noreferrer"
+					className="inline-flex items-center justify-center whitespace-nowrap text-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring bg-vscode-button-background text-vscode-button-foreground shadow hover:bg-vscode-button-background/90 h-9 rounded-md px-3 w-full no-underline">
+					{t("settings:providers.getRequestyApiKey")}
+				</a>
+			) : (
+				<button
+					type="button"
+					disabled
+					aria-describedby={urlErrorId}
+					className="inline-flex items-center justify-center whitespace-nowrap text-sm font-medium rounded-md px-3 h-9 w-full bg-vscode-button-background text-vscode-button-foreground shadow opacity-50">
+					{t("settings:providers.getRequestyApiKey")}
+				</button>
+			)}
+
+			{(!apiKeyUrl || refreshError) && (
+				<div id={urlErrorId} role="alert" className="text-sm text-vscode-errorForeground">
+					{!apiKeyUrl ? t("settings:providers.requestyInvalidBaseUrl") : refreshError}
+				</div>
+			)}
 
 			<VSCodeCheckbox
 				checked={requestyEndpointSelected}
@@ -131,6 +183,7 @@ export const Requesty = ({
 			<Button
 				variant="outline"
 				onClick={() => {
+					setRefreshError(undefined)
 					vscode.postMessage({
 						type: RouterModelsMessageType.requestRouterModels,
 						values: { provider: providerIdentifiers.requesty, refresh: true },

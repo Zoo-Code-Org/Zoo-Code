@@ -73,7 +73,7 @@ describe("RooIgnoreController", () => {
 		mockReadFile = fs.readFile as Mock<typeof fs.readFile>
 
 		// Setup fsSync mocks with default behavior (return path as-is, like regular files)
-		const mockRealpathSync = vi.mocked(fsSync.realpathSync)
+		const mockRealpathSync = vi.mocked(fsSync.realpathSync.native)
 		mockRealpathSync.mockImplementation((filePath) => filePath.toString())
 
 		// Create controller
@@ -232,8 +232,8 @@ describe("RooIgnoreController", () => {
 		 * Tests symlink resolution
 		 */
 		it("should block symlinks pointing to ignored files", () => {
-			// Mock fsSync.realpathSync to simulate symlink resolution
-			const mockRealpathSync = vi.mocked(fsSync.realpathSync)
+			// Mock the native resolver used for symlink resolution.
+			const mockRealpathSync = vi.mocked(fsSync.realpathSync.native)
 			mockRealpathSync.mockImplementation((filePath) => {
 				// Simulate "config.json" being a symlink to "node_modules/package.json"
 				if (filePath.toString().endsWith("config.json")) {

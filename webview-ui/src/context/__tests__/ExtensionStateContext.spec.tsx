@@ -142,6 +142,38 @@ const InitialStateTestComponent = () => {
 
 describe("ExtensionStateContext", () => {
 	afterEach(() => vi.restoreAllMocks())
+	it("keeps chat visible after a consent update for a configured provider", () => {
+		function View() {
+			const { showWelcome, telemetrySetting } = useExtensionState()
+			return <div>{showWelcome ? "Welcome" : `Chat: ${telemetrySetting}`}</div>
+		}
+
+		render(
+			<ExtensionStateContextProvider>
+				<View />
+			</ExtensionStateContextProvider>,
+		)
+
+		const postState = (state: Partial<ExtensionState>) => {
+			const message: ExtensionMessage = { type: "state", state }
+			act(() => window.dispatchEvent(new MessageEvent("message", { data: message })))
+		}
+		const apiConfiguration: ProviderSettings = {
+			apiProvider: providerIdentifiers.anthropic,
+			apiKey: "test-key",
+		}
+
+		postState({ apiConfiguration, telemetrySetting: "enabled", vscodeTelemetryEnabled: true })
+		expect(screen.getByText("Chat: enabled")).toBeInTheDocument()
+
+		postState({ apiConfiguration, telemetrySetting: "disabled", vscodeTelemetryEnabled: false })
+		expect(screen.getByText("Chat: disabled")).toBeInTheDocument()
+		expect(screen.queryByText("Welcome")).not.toBeInTheDocument()
+
+		postState({ apiConfiguration: {}, telemetrySetting: "unset" })
+		expect(screen.getByText("Welcome")).toBeInTheDocument()
+	})
+
 	it.each([
 		["the item matches the pinned task id and no item is loaded yet", "task-a", undefined, "task-a", true],
 		["the item belongs to another task", "task-a", undefined, "task-b", false],
@@ -225,6 +257,26 @@ describe("ExtensionStateContext", () => {
 		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)[0]).not.toHaveProperty("partial")
 		expectMessages([{ ts: 1, type: "say", say: "text", text: "seed" }])
 		expect(internSpy).toHaveBeenCalledWith(updated)
+	})
+
+	it("uses the row ID for a late update when transcript timestamps match", () => {
+		const older: ClineMessage = { ts: 1, messageId: "older", type: "ask", ask: "tool", text: "Approval" }
+		const newer: ClineMessage = { ts: 1, messageId: "newer", type: "say", say: "text", text: "Progress" }
+		const updated: ClineMessage = { ...older, isAnswered: true }
+		const internSpy = vi.spyOn(StringCache.prototype, "intern")
+		render(
+			<ExtensionStateContextProvider initialState={{ clineMessages: [older, newer] }}>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+		const dispatch = (data: ExtensionMessage) =>
+			act(() => window.dispatchEvent(new MessageEvent("message", { data })))
+		dispatch({ type: "messageUpdated", clineMessage: updated })
+		expectMessages([updated, newer])
+		internSpy.mockClear()
+		dispatch({ type: "state", state: { clineMessages: [{ ...updated }, { ...newer }] } })
+		expect(internSpy).not.toHaveBeenCalledWith(updated)
+		expectMessages([updated, newer])
 	})
 
 	it("updates the last duplicate timestamp in both the message mirror and rendered state", () => {
@@ -368,6 +420,19 @@ describe("ExtensionStateContext", () => {
 		expect(mergeExtensionState(initial, { ...other, clineMessages: [], clineMessagesSeq: 6 }).currentTaskItem).toBe(
 			other.currentTaskItem,
 		)
+	})
+
+	// Webview rules of docs/architecture/tla/McpToolStatus.tla.
+	it("applies the MCP tool status only for the task that it shows, and clears it on null", () => {
+		const status = { attachedToolNames: ["mcp--s--a"], totalScoped: 60 }
+		const initial = { ...createInitialExtensionState(), currentTaskId: "task-a", mcpToolStatus: status }
+
+		const late = mergeExtensionState(initial, { currentTaskId: "task-b", mcpToolStatus: null })
+		expect(late.mcpToolStatus).toBe(status)
+		expect(mergeExtensionState(initial, { currentTaskId: "task-a" }).mcpToolStatus).toBe(status)
+		for (const push of [{ currentTaskId: "task-a" }, { currentTaskId: "task-b", clineMessages: [] }]) {
+			expect(mergeExtensionState(initial, { ...push, mcpToolStatus: null }).mcpToolStatus).toBeNull()
+		}
 	})
 
 	it("ignores task identity in pushes without messages", () => {
@@ -971,7 +1036,6 @@ describe("mergeExtensionState", () => {
 				preventFocusDisruption: false,
 				imageGeneration: false,
 				runSlashCommand: false,
-				customTools: false,
 			} as Record<ExperimentId, boolean>,
 			checkpointTimeout: DEFAULT_CHECKPOINT_TIMEOUT_SECONDS + 5,
 		}
@@ -987,7 +1051,6 @@ describe("mergeExtensionState", () => {
 			preventFocusDisruption: false,
 			imageGeneration: false,
 			runSlashCommand: false,
-			customTools: false,
 		})
 	})
 

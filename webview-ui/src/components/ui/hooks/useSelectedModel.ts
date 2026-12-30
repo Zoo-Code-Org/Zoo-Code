@@ -6,6 +6,8 @@ import {
 	type RouterModels,
 	anthropicModels,
 	bedrockModels,
+	getBedrockModelInfoWithPrices,
+	resolveBedrockErgoRoute,
 	deepSeekModels,
 	moonshotModels,
 	minimaxModels,
@@ -85,6 +87,10 @@ function getStaticCatalogModel(
 	return { id: configuredId, info: models[configuredId] }
 }
 
+function getListedModelInfo(models: ModelRecord | undefined, modelId: string) {
+	return models && Object.hasOwn(models, modelId) ? models[modelId] : undefined
+}
+
 /**
  * Resolves the model currently selected for the active API provider.
  *
@@ -128,19 +134,22 @@ export const useSelectedModel = (apiConfiguration: ProviderSettings) => {
 
 	// LiteLLM may legitimately have no entry in the router payload (partial
 	// listing, failed fetch, renamed deployment) even though the configured ID
-	// is a valid selection, so it only needs the fetch to settle. Other
-	// dynamic providers require a populated provider entry before the
+	// is a valid selection, so it only needs the fetch to settle. Zoo Gateway
+	// and Zoo Pass send the configured ID whatever the catalog holds, so they do not wait.
+	// Other dynamic providers require a populated provider entry before the
 	// selection is resolved.
 	const hasValidRouterData =
 		needRouterModels && dynamicProvider
 			? dynamicProvider === providerIdentifiers.friendli
 				? true // static friendliModels cover the window before /v1/models data arrives
-				: dynamicProvider === providerIdentifiers.litellm
-					? !routerModels.isLoading
-					: routerModels.data &&
-						routerModels.data[dynamicProvider] !== undefined &&
-						typeof routerModels.data[dynamicProvider] === "object" &&
-						!routerModels.isLoading
+				: dynamicProvider === providerIdentifiers.zooGateway || dynamicProvider === providerIdentifiers.zooPass
+					? true
+					: dynamicProvider === providerIdentifiers.litellm
+						? !routerModels.isLoading
+						: routerModels.data &&
+							routerModels.data[dynamicProvider] !== undefined &&
+							typeof routerModels.data[dynamicProvider] === "object" &&
+							!routerModels.isLoading
 			: true
 
 	const isReady =
@@ -281,6 +290,7 @@ function getSelectedModel({
 			return getStaticCatalogModel(apiConfiguration.apiModelId, basetenModels, defaultModelId)
 		case providerIdentifiers.bedrock: {
 			const id = apiConfiguration.apiModelId ?? defaultModelId
+			const ergoRoute = resolveBedrockErgoRoute(apiConfiguration)
 
 			// A custom ARN takes the capabilities of the model it points to; "Other" mirrors the provider fallback.
 			if (id === "custom-arn") {
@@ -300,7 +310,7 @@ function getSelectedModel({
 					}
 				}
 
-				const baseInfo: ModelInfo = bedrockModels[customArnBaseModelId]
+				const baseInfo = getBedrockModelInfoWithPrices(bedrockModels[customArnBaseModelId], ergoRoute)
 				// Mirror the provider: the 1M context beta switches to the first pricing tier.
 				const use1MContext =
 					(BEDROCK_1M_CONTEXT_MODEL_IDS as readonly string[]).includes(customArnBaseModelId) &&
@@ -324,7 +334,8 @@ function getSelectedModel({
 				return { id, info: customArnInfo }
 			}
 
-			const baseInfo = bedrockModels[id as keyof typeof bedrockModels]
+			const registryInfo = bedrockModels[id as keyof typeof bedrockModels]
+			const baseInfo = registryInfo ? getBedrockModelInfoWithPrices(registryInfo, ergoRoute) : undefined
 
 			// Apply 1M context for supported Claude 4 models when enabled
 			if (BEDROCK_1M_CONTEXT_MODEL_IDS.includes(id as any) && apiConfiguration.awsBedrock1MContext && baseInfo) {
@@ -444,7 +455,7 @@ function getSelectedModel({
 		}
 		case providerIdentifiers.lmstudio: {
 			const id = apiConfiguration.lmStudioModelId ?? ""
-			const modelInfo = lmStudioModels && lmStudioModels[apiConfiguration.lmStudioModelId!]
+			const modelInfo = lmStudioModels && Object.hasOwn(lmStudioModels, id) ? lmStudioModels[id] : undefined
 			return {
 				id,
 				info: modelInfo ? { ...lMStudioDefaultModelInfo, ...modelInfo } : undefined,
@@ -584,12 +595,15 @@ function getSelectedModel({
 			return { id, info }
 		}
 		case providerIdentifiers.zooGateway: {
-			const id = getValidatedModelId(
-				apiConfiguration.zooGatewayModelId,
-				routerModels[providerIdentifiers.zooGateway],
-				defaultModelId,
-			)
-			const info = routerModels[providerIdentifiers.zooGateway]?.[id]
+			// Requests use the configured ID even when the catalog no longer lists it.
+			// Show that ID, so the user can see which model to change.
+			const id = apiConfiguration.zooGatewayModelId || defaultModelId
+			const info = getListedModelInfo(routerModels[providerIdentifiers.zooGateway], id)
+			return { id, info }
+		}
+		case providerIdentifiers.zooPass: {
+			const id = apiConfiguration.zooPassModelId || defaultModelId
+			const info = getListedModelInfo(routerModels[providerIdentifiers.zooPass], id)
 			return { id, info }
 		}
 		case providerIdentifiers.anthropic:

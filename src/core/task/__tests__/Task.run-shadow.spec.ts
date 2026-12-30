@@ -7,6 +7,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { Task } from "../Task"
+import { DispatchState } from "../dispatchState"
 import { ClineProvider } from "../../webview/ClineProvider"
 import { initialRunState } from "../run-state/runState"
 
@@ -45,7 +46,28 @@ describe("Task run-state write helpers", () => {
 		expect(task.runRejections).toEqual([])
 	})
 
-	it("sets the field and drives the event for each stream and phase helper", () => {
+	it("reads initialization before start, during the run, and after completion", () => {
+		expect(task.isInitialized).toBe(false)
+
+		task.markInitialized()
+		expect(task.isInitialized).toBe(true)
+
+		task.markAskStarted({ tag: "completion", askTs: 1 })
+		task.markAskSettled(1)
+		task.markCompletionAccepted(1)
+		expect(task.runState.phase).toBe("completed")
+		expect(task.isInitialized).toBe(true)
+	})
+
+	it.each(["running", "completed"] as const)("reads initialization from the %s phase directly", (phase) => {
+		expect(task.isInitialized).toBe(false)
+
+		task.runState = { ...task.runState, phase }
+
+		expect(task.isInitialized).toBe(true)
+	})
+
+	it("sets the field and drives the event for each stream helper", () => {
 		task.markInitialized()
 		task.markStreamStarted()
 		task.markStreamCleanupFinished()
@@ -60,6 +82,29 @@ describe("Task run-state write helpers", () => {
 		expect(task.isStreaming).toBe(false)
 		expect(task.runState.stream).toEqual({ tag: "none" })
 		expect(task.runRejections).toEqual([])
+	})
+
+	it("routes turn writes and keeps a pending first-chunk wait across the turn reset", () => {
+		task["markFirstChunkAwait"](true)
+		task.didRejectTool = true
+		task.didAlreadyUseTool = true
+		task.didToolFailInCurrentTurn = true
+		task["markStreamReadCompleted"]()
+
+		expect(task.runState.turn).toEqual({
+			waitingForFirstChunk: true,
+			toolRejected: true,
+			toolUsed: true,
+			toolFailed: true,
+			streamReadComplete: true,
+		})
+
+		task["markTurnStarted"]()
+		expect(task.runState.turn).toEqual({ ...initialRunState.turn, waitingForFirstChunk: true })
+		expect(task.didToolFailInCurrentTurn).toBe(false)
+
+		task["markFirstChunkAwait"](false)
+		expect(task.runState.turn).toEqual(initialRunState.turn)
 	})
 
 	it("keeps the cancelTask order: reason, abort, then abandon, with no rejections", async () => {
@@ -120,6 +165,29 @@ describe("Task run-state write helpers", () => {
 		expect(task.runRejections).toEqual([])
 	})
 
+	const abandonmentActions = ["abort", "abortAndAbandon", "abandon"] as const
+	const abandonmentSequences = abandonmentActions.flatMap((first) =>
+		abandonmentActions.flatMap((second) => abandonmentActions.map((third) => [[first, second, third]] as const)),
+	)
+
+	it.each(abandonmentSequences)("reads the abandoned latch after %j", (sequence) => {
+		let aborted = false
+		let abandoned = false
+		for (const action of sequence) {
+			if (action === "abandon") {
+				task.requestAbandon()
+				abandoned ||= aborted
+			} else {
+				task.requestAbort(action === "abortAndAbandon")
+				aborted = true
+				abandoned ||= action === "abortAndAbandon"
+			}
+
+			expect(task.abandoned).toBe(abandoned)
+			expect(task.runState.latches.abandoned).toBe(abandoned)
+		}
+	})
+
 	it("requestDispose sets abort and the disposed latch", () => {
 		task.requestDispose()
 
@@ -141,10 +209,47 @@ describe("Task run-state write helpers", () => {
 		expect(task.runRejections).toEqual([])
 	})
 
-	it("keeps the field write and records the event when the kernel rejects it", () => {
+	it.each([true, false])("tracks a later approval in active dispatch with stream live = %s", (live) => {
+		task.markInitialized()
+		task.markStreamStarted()
+		task.dispatchState = DispatchState.SERIAL
+		task.markAskStarted({ tag: "completion", askTs: 20 })
+		task.markAskSettled(20)
+		task.markCompletionAccepted(20)
+		if (!live) task.markStreamEnded()
+
+		task.markAskStarted({ tag: "approval", askTs: 21 })
+		expect(task.runState.phase).toBe("running")
+		expect(task.runState.ask).toEqual({ tag: "approval", askTs: 21 })
+		expect(task.runState.lastCompletionAskTs).toBeUndefined()
+		task.markAskSettled(21)
+		expect(task.runState.ask).toEqual({ tag: "none" })
+		expect(task.runRejections).toEqual([])
+	})
+
+	it.each(["saved", "failed", "cancelled", "superseded"] as const)(
+		"records a replay only for a saved, current turn (%s)",
+		async (outcome) => {
+			task.markInitialized()
+			task.markAskStarted({ tag: "completion", askTs: 20 })
+			task.markAskSettled(20)
+
+			const observation = task.recordReplayCompletionAfterSave(20)
+			expect(task.runState.phase).toBe("running")
+			if (outcome === "cancelled") task["resetAssistantMessagePersistence"]()
+			if (outcome === "superseded") task.markAskStarted({ tag: "other", askTs: 21 })
+			task["resolveAssistantMessagePersistence"](outcome !== "failed")
+			await observation
+
+			expect(task.runState.phase).toBe(outcome === "saved" ? "completed" : "running")
+			expect(task.runRejections).toEqual([])
+		},
+	)
+
+	it("keeps the abandoned read false when the kernel rejects the event", () => {
 		task.requestAbandon()
 
-		expect(task.abandoned).toBe(true)
+		expect(task.abandoned).toBe(false)
 		expect(task.runState.latches.abandoned).toBe(false)
 		expect(task.runRejections).toEqual([{ event: { tag: "abandonRequested" }, state: initialRunState }])
 	})
@@ -219,15 +324,59 @@ describe("Task run-state divergence report", () => {
 		expect(divergenceMetrics()).toHaveLength(1)
 	})
 
-	it("reports a rejection and an abandoned mismatch when abandon comes before abort", () => {
+	it.each([
+		{ label: "abort with abandonment", abandonOnAbort: true },
+		{ label: "abandon after abort", abandonOnAbort: false },
+	])("reports no divergence for $label", ({ abandonOnAbort }) => {
+		const task = makeTask(vscode.ExtensionMode.Test)
+
+		task.requestAbort(abandonOnAbort)
+		if (!abandonOnAbort) {
+			task.requestAbandon()
+		} else {
+			task.requestAbort(false)
+		}
+
+		expect(task.abandoned).toBe(true)
+		expect(divergenceWarnings()).toEqual([])
+		expect(divergenceMetrics()).toEqual([])
+	})
+
+	it("reports a rejection and independent mismatch when abandon comes before abort", () => {
 		const task = makeTask(vscode.ExtensionMode.Test)
 
 		task.requestAbandon()
 
 		const reports = divergenceWarnings().map(([, report]: unknown[]) => report)
-		expect(reports).toHaveLength(2)
-		expect(reports).toContainEqual(expect.objectContaining({ kind: "rejection", mismatched: [] }))
-		expect(reports).toContainEqual(expect.objectContaining({ kind: "mismatch", mismatched: ["abandoned"] }))
+		expect(reports).toEqual([
+			expect.objectContaining({ kind: "rejection", mismatched: [] }),
+			expect.objectContaining({ kind: "mismatch", mismatched: ["abandoned"] }),
+		])
+	})
+
+	it.each([false, true])("compares abandonment after a rejected request and abort(%s)", (abandonOnAbort) => {
+		const task = makeTask(vscode.ExtensionMode.Test)
+
+		task.requestAbandon()
+		const reportsBeforeAbort = divergenceWarnings().length
+
+		task.requestAbort(abandonOnAbort)
+
+		expect(task.abandoned).toBe(abandonOnAbort)
+		const reportsAfterAbort = divergenceWarnings()
+			.slice(reportsBeforeAbort)
+			.map(([, report]: unknown[]) => report)
+		expect(reportsAfterAbort).toEqual(
+			abandonOnAbort
+				? []
+				: [
+						expect.objectContaining({
+							kind: "mismatch",
+							event: { tag: "abortRequested", abandoned: false },
+							mismatched: ["abandoned"],
+						}),
+					],
+		)
 	})
 
 	it("stays silent for a production build on the stable channel", () => {

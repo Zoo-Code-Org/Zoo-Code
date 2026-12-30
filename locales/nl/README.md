@@ -47,13 +47,11 @@ Zoo Code bouwt voort op het fundament van Roo Code en breidt dit verder uit met:
 - **Betrouwbaardere terminal- en bewerkingsworkflows** — oplossingen voor voortijdige terminalvoltooiing, race conditions in taakstatussen, contextbeheer, diff-bewerking en providerspecifiek toolgebruik.
 - **Meer controle over je workspace** — regelbeheer, MCP-beperkingen per modus, padbeheer voor multi-root-workspaces, reasoning-opties voor modellen en acties om wijzigingen bij voltooiing te beoordelen.
 
-## Nieuw in Zoo Code v3.98.2
+## Nieuw in Zoo Code v3.104.0
 
-- 💫Probeer Zoo Pass met onbeperkt GLM-5.3-Flash gratis tot 1 december met elk geldbedrag op je Zoo Gateway-account.
-  [https://zoocode.dev/pass](https://zoocode.dev/pass)
-- 🔌 Modellen: Gebruik Gemini 3.8 Flash en de nieuwe modellen Gemini 4 Carbon, Hydrogen en Neon. Stel xhigh-denkniveaus in voor Gemini.
-- 🌐 Responses API: Zet Responses API-ondersteuning aan voor OpenAI Compatible-providers. Redeneren met toolgebruik werkt op endpoints die dit vereisen.
-- 🔧 Oplossingen: Vertex Gemini-verzoeken eindigen niet langer op een modelbeurt. Gemini-thought-signatures blijven via LiteLLM intact. Ollama-taken condenseren op de ingestelde contextlimiet.
+- 🤖 Nieuwe modellen: Gemini Helium is nieuw bij de providers Gemini en Vertex AI, DeepSeek V4.1 Flash 1214 is nieuw, en Claude Mythos 5.2 met Qwen4 Max is nieuw bij OpenCode Go.
+- 🧹 Verwijderde functies: Zoo Code verwijdert de opdrachtregelinterface, het experiment met aangepaste tools, de ingebouwde debug-proxy, het automatisch importeren van instellingen bij het opstarten en de lokale webview-hot-reload.
+- 🛡️ Beveiligings- en betrouwbaarheidsfixes: Marketplace-MCP-parameters, het zoeken naar Git-commits en tekst-naar-spraak op Linux zijn nu bestand tegen injectie. Zoo Code bewaart interleaved opdracht- en MCP-uitvoer en houdt Databricks-endpoints compatibel.
 
 ## Wat kan Zoo Code voor JOU doen?
 
@@ -111,7 +109,7 @@ Gebruik voor actieve ontwikkeling de ingebouwde foutopsporing van VSCode:
 
 Druk op `F5` (of ga naar **Uitvoeren** → **Foutopsporing starten**) in VSCode. Dit opent een nieuw VSCode-venster waarin de Zoo Code-extensie wordt uitgevoerd.
 
-- Wijzigingen in de webweergave verschijnen onmiddellijk.
+- Voer na de webview-build **Developer: Reload Webviews** uit om de wijzigingen te zien.
 - Wijzigingen in de kernextensie worden ook automatisch hot-herladen.
 
 ### Geautomatiseerde VSIX-installatie

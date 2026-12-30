@@ -14,10 +14,6 @@ vi.mock("../../tools/validateToolUse", async (importOriginal) => {
 	return { ...actual, validateToolUse: vi.fn() }
 })
 
-vi.mock("@roo-code/core", () => ({
-	customToolRegistry: { has: vi.fn(() => false), get: vi.fn() },
-}))
-
 vi.mock("@roo-code/telemetry", () => ({
 	TelemetryService: {
 		instance: {

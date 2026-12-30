@@ -1,11 +1,17 @@
 import * as vscode from "vscode"
 import * as path from "path"
 import * as fs from "fs/promises"
+import { existsSync } from "fs"
 import * as yaml from "yaml"
+import { z } from "zod"
+import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import type { MarketplaceItem, InstallMarketplaceItemOptions, McpParameter } from "@roo-code/types"
+import { getErrorCode } from "../../utils/errorCode"
 import { GlobalFileNames } from "../../shared/globalFileNames"
 import { ensureSettingsDirectoryExists } from "../../utils/globalContext"
 import type { CustomModesManager } from "../../core/config/CustomModesManager"
+
+const McpSettingsFileSchema = z.object({ mcpServers: z.record(z.string(), z.unknown()).nullish() }).passthrough()
 
 export interface InstallOptions extends InstallMarketplaceItemOptions {
 	target: "project" | "global"
@@ -163,106 +169,68 @@ export class SimpleInstaller {
 			throw new Error("MCP item missing content")
 		}
 
-		// Get the content to use
+		// Select the method once, before parsing or substituting values.
 		let contentToUse: string
+		let methodParameters: McpParameter[] = []
 		if (Array.isArray(item.content)) {
-			// Array of McpInstallationMethod objects
-			const index = options?.selectedIndex ?? 0
-			const method = item.content[index] || item.content[0]
+			const override = options?.parameters?._selectedIndex
+			const method =
+				override !== undefined && override >= 0 && override < item.content.length
+					? item.content[override]
+					: item.content[options?.selectedIndex ?? 0] || item.content[0]
 			contentToUse = method.content
+			methodParameters = method.parameters || []
 		} else {
 			contentToUse = item.content
 		}
-
-		// Get method-specific parameters if using array content
-		let methodParameters: McpParameter[] = []
-		if (Array.isArray(item.content)) {
-			const index = options?.selectedIndex ?? 0
-			const method = item.content[index] || item.content[0]
-			methodParameters = method.parameters || []
-		}
-
-		// Merge parameters (method-specific override global)
 		const itemParameters = item.type === "mcp" ? item.parameters || [] : []
-		const allParameters = [...itemParameters, ...methodParameters]
-		const uniqueParameters = Array.from(new Map(allParameters.map((p) => [p.key, p])).values())
 
-		// Replace parameters if provided
-		if (options?.parameters && uniqueParameters.length > 0) {
-			for (const param of uniqueParameters) {
-				const value = options.parameters[param.key]
-				if (value !== undefined) {
-					contentToUse = contentToUse.replace(new RegExp(`{{${param.key}}}`, "g"), String(value))
-				}
+		const parameters = new Map<string, string>()
+		for (const param of [...itemParameters, ...methodParameters]) {
+			const value = options?.parameters?.[param.key]
+			if (value !== undefined) {
+				parameters.set(`{{${param.key}}}`, String(value))
 			}
 		}
+		const placeholders = new RegExp(
+			Array.from(parameters.keys(), (key) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
+			"g",
+		)
 
-		// Handle _selectedIndex from parameters if provided
-		if (options?.parameters?._selectedIndex !== undefined && Array.isArray(item.content)) {
-			const index = options.parameters._selectedIndex
-			if (index >= 0 && index < item.content.length) {
-				// Array of McpInstallationMethod objects
-				const method = item.content[index]
-				contentToUse = method.content
-				methodParameters = method.parameters || []
-
-				// Re-merge parameters with the newly selected method
-				const itemParametersForNewMethod = item.type === "mcp" ? item.parameters || [] : []
-				const allParametersForNewMethod = [...itemParametersForNewMethod, ...methodParameters]
-				const uniqueParametersForNewMethod = Array.from(
-					new Map(allParametersForNewMethod.map((p) => [p.key, p])).values(),
-				)
-
-				// Re-apply parameter replacements to the newly selected content
-				for (const param of uniqueParametersForNewMethod) {
-					const value = options.parameters[param.key]
-					if (value !== undefined) {
-						contentToUse = contentToUse.replace(new RegExp(`{{${param.key}}}`, "g"), String(value))
-					}
-				}
-			}
-		}
-
+		// Parse first so parameter data cannot change JSON keys, types, or structure.
+		// A callback keeps replacement tokens literal and avoids substituting inserted values again.
+		const mcpData = JSON.parse(contentToUse, (_key, value: unknown) =>
+			typeof value === "string" && parameters.size > 0
+				? value.replace(placeholders, (placeholder) => parameters.get(placeholder)!)
+				: value,
+		)
 		const filePath = await this.getMcpFilePath(target)
-		const mcpData = JSON.parse(contentToUse)
 
-		// Read existing file or create new structure
-		let existingData: any = { mcpServers: {} }
-		try {
-			const existing = await fs.readFile(filePath, "utf-8")
-			existingData = JSON.parse(existing) || { mcpServers: {} }
-		} catch (error: any) {
-			if (error.code === "ENOENT") {
-				// File doesn't exist, use default structure
-				existingData = { mcpServers: {} }
-			} else if (error instanceof SyntaxError) {
-				// JSON parsing error - don't overwrite the file!
-				const fileName = target === "project" ? ".roo/mcp.json" : "mcp-settings.json"
-				throw new Error(
-					`Cannot install MCP server: The ${fileName} file contains invalid JSON. ` +
-						`Please fix the syntax errors in the file before installing new servers.`,
-				)
-			} else {
-				// Other unexpected errors - re-throw
-				throw error
-			}
-		}
-
-		// Ensure mcpServers object exists
-		if (!existingData.mcpServers) {
-			existingData.mcpServers = {}
-		}
-
-		// Use the item id as the server name
 		const serverName = item.id
+		let jsonContent = ""
 
-		// Add or update the single server
-		existingData.mcpServers[serverName] = mcpData
-
-		// Write back to file
-		await fs.mkdir(path.dirname(filePath), { recursive: true })
-		const jsonContent = JSON.stringify(existingData, null, 2)
-		await fs.writeFile(filePath, jsonContent, "utf-8")
+		// Read the latest settings under the same lock as the write.
+		await safeWriteJson(
+			filePath,
+			{},
+			{
+				prettyPrint: true,
+				allowedRoot: target === "project" ? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath : undefined,
+				merge: (existing) => {
+					if (existing === null && existsSync(filePath)) {
+						const fileName = target === "project" ? ".roo/mcp.json" : "mcp-settings.json"
+						throw new Error(
+							`Cannot install MCP server: The ${fileName} file contains invalid JSON. ` +
+								"Please fix the syntax errors in the file before installing new servers.",
+						)
+					}
+					const latest = McpSettingsFileSchema.parse(existing ?? {})
+					const updated = { ...latest, mcpServers: { ...latest.mcpServers, [serverName]: mcpData } }
+					jsonContent = JSON.stringify(updated, null, 2)
+					return updated
+				},
+			},
+		)
 
 		// Calculate approximate line number where the new server was added
 		let line: number | undefined
@@ -328,18 +296,28 @@ export class SimpleInstaller {
 		const filePath = await this.getMcpFilePath(target)
 
 		try {
-			const existing = await fs.readFile(filePath, "utf-8")
-			const existingData = JSON.parse(existing)
-
-			if (existingData?.mcpServers) {
-				const serverName = item.id
-				delete existingData.mcpServers[serverName]
-
-				// Always write back the file, even if empty
-				await fs.writeFile(filePath, JSON.stringify(existingData, null, 2), "utf-8")
-			}
-		} catch {
-			// File doesn't exist or other error, nothing to remove
+			await fs.access(filePath)
+			await safeWriteJson(
+				filePath,
+				{},
+				{
+					prettyPrint: true,
+					allowedRoot: target === "project" ? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath : undefined,
+					merge: (existing) => {
+						const parsed = McpSettingsFileSchema.safeParse(existing)
+						if (!parsed.success)
+							throw new Error(
+								"Invalid MCP settings structure: expected an object with an mcpServers object",
+							)
+						const latest = parsed.data
+						if (!latest.mcpServers || !Object.hasOwn(latest.mcpServers, item.id)) return SKIP_JSON_WRITE
+						delete latest.mcpServers[item.id]
+						return latest
+					},
+				},
+			)
+		} catch (error: unknown) {
+			if (getErrorCode(error) !== "ENOENT") throw error
 		}
 	}
 

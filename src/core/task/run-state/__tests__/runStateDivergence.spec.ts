@@ -18,6 +18,11 @@ const idle: RunStateFields = {
 	isInitialized: false,
 	isStreaming: false,
 	didFinishAbortingStream: false,
+	isWaitingForFirstChunk: false,
+	didRejectTool: false,
+	didAlreadyUseTool: false,
+	didToolFailInCurrentTurn: false,
+	didCompleteReadingStream: false,
 }
 
 function drive(events: RunEvent[]): RunState {
@@ -90,6 +95,7 @@ describe("findDivergences", () => {
 			event: { tag: "initialized" },
 			state: initialRunState,
 			fields: {
+				...idle,
 				abort: true,
 				abandoned: true,
 				abortReason: "user_cancelled",
@@ -101,7 +107,12 @@ describe("findDivergences", () => {
 		})
 		expect(rest).toEqual([])
 		expect(divergence).toMatchObject({ kind: "mismatch" })
-		expect([...divergence.mismatched].sort()).toEqual(["abandoned", "isInitialized"])
+		expect([...divergence.mismatched].sort()).toEqual([
+			"abandoned",
+			"didFinishAbortingStream",
+			"isInitialized",
+			"isStreaming",
+		])
 	})
 
 	it("ignores a field that is not routed", () => {

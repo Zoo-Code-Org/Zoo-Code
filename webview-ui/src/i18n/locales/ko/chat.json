@@ -329,12 +329,11 @@
 		"title": "Zoo Code {{version}} 출시",
 		"support": "<githubLink>GitHub</githubLink>에서 별표를 눌러 Zoo Code를 응원해 주세요.",
 		"release": {
-			"heading": "Zoo Code v3.98.2의 새로운 기능",
-			"highlight0": "💫Zoo Gateway 계정에 금액에 관계없이 잔액이 있으면 12월 1일까지 GLM-5.3-Flash를 무제한으로 사용하는 Zoo Pass를 무료로 체험할 수 있습니다.",
-			"highlight0Url": "https://zoocode.dev/pass",
-			"highlight1": "🔌 모델: Gemini 3.8 Flash와 새로운 Gemini 4 Carbon, Hydrogen, Neon 모델을 사용하세요. Gemini에서 xhigh 사고 수준을 설정할 수 있습니다.",
-			"highlight2": "🌐 Responses API: OpenAI Compatible 제공업체에서 Responses API 지원을 사용할 수 있습니다. 도구 사용이 포함된 추론이 이를 요구하는 엔드포인트에서도 작동합니다.",
-			"highlight3": "🔧 수정: Vertex Gemini 요청이 더 이상 모델 턴으로 끝나지 않습니다. LiteLLM을 통해서도 Gemini 사고 서명이 손상되지 않습니다. Ollama 작업이 설정된 컨텍스트 한도에서 압축됩니다."
+			"heading": "Zoo Code v3.104.0의 새로운 기능",
+			"highlight0": "🤖 새 모델: Gemini 및 Vertex AI 제공업체에 Gemini Helium과 DeepSeek V4.1 Flash 1214를 추가하고, OpenCode Go에 Qwen4 Max와 함께 Claude Mythos 5.2를 추가했습니다.",
+			"highlight0Url": "https://docs.zoocode.dev/",
+			"highlight1": "🧹 기능 제거: Zoo Code에서 명령줄 인터페이스, 사용자 지정 도구 실험, 내장 디버그 프록시, 시작 시 설정 자동 가져오기, 로컬 webview 핫 리로드를 제거했습니다.",
+			"highlight2": "🛡️ 보안 및 안정성 수정: Marketplace MCP 매개변수, Git 커밋 검색, Linux 텍스트 음성 변환이 이제 삽입 공격을 방어합니다. Zoo Code는 명령과 MCP 출력이 섞여도 보존하며 Databricks 엔드포인트와의 호환성을 유지합니다."
 		}
 	},
 	"costs": {
@@ -470,12 +469,8 @@
 			"confirm": "삭제"
 		}
 	},
-	"tooManyTools": {
-		"title": "활성화된 도구가 너무 많습니다",
-		"toolsPart_other": "{{count}}개 도구",
-		"serversPart_other": "{{count}}개 MCP 서버",
-		"messageTemplate": "{{servers}}를 통해 {{tools}}가 활성화되어 있습니다. 이렇게 많은 수의 도구는 모델을 혼동시키고 오류를 유발할 수 있습니다. {{threshold}} 이하로 유지하도록 노력하세요.",
-		"openMcpSettings": "MCP 설정 열기"
+	"dynamicToolsStatus": {
+		"summary": "이번 턴에 첨부된 MCP 도구: {{total}}개 중 {{attached}}개"
 	},
 	"ignoredDisabledTools": {
 		"title": "비활성화된 도구 무시됨",

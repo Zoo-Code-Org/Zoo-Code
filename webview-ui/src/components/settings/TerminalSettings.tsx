@@ -1,7 +1,7 @@
 import { HTMLAttributes, useState, useCallback, useEffect } from "react"
 import { useAppTranslation } from "@/i18n/TranslationContext"
 import { vscode } from "@/utils/vscode"
-import { VSCodeCheckbox, VSCodeLink } from "@vscode/webview-ui-toolkit/react"
+import { VSCodeCheckbox, VSCodeLink, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import { Trans } from "react-i18next"
 import { buildDocLink } from "@src/utils/docLinks"
 import { useEvent, useMount } from "react-use"
@@ -33,6 +33,7 @@ type TerminalSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	terminalZshP10k?: boolean
 	terminalZdotdir?: boolean
 	terminalProfile?: string
+	execaShellPath?: string
 	onTerminalProfilePickerOpened?: () => void
 	setCachedStateField: SetCachedStateField<
 		| "terminalOutputPreviewSize"
@@ -46,6 +47,7 @@ type TerminalSettingsProps = HTMLAttributes<HTMLDivElement> & {
 		| "terminalZshP10k"
 		| "terminalZdotdir"
 		| "terminalProfile"
+		| "execaShellPath"
 	>
 }
 
@@ -65,6 +67,7 @@ export const TerminalSettings = ({
 	terminalZshP10k,
 	terminalZdotdir,
 	terminalProfile,
+	execaShellPath,
 	onTerminalProfilePickerOpened,
 	setCachedStateField,
 	className,
@@ -217,6 +220,32 @@ export const TerminalSettings = ({
 								</Trans>
 							</div>
 						</SearchableSetting>
+
+						{/* Inline Terminal shell override — only relevant while Inline Terminal is active. */}
+						{!isVSCodeTerminalEnabled && (
+							<SearchableSetting
+								settingId="terminal-execa-shell-path"
+								section="terminal"
+								label={t("settings:terminal.execaShellPath.label")}>
+								<label className="block font-medium mb-1" htmlFor="terminal-execa-shell-path-input">
+									{t("settings:terminal.execaShellPath.label")}
+								</label>
+								<VSCodeTextField
+									id="terminal-execa-shell-path-input"
+									value={execaShellPath || ""}
+									placeholder="/bin/bash"
+									className="w-full"
+									onInput={(event) =>
+										setCachedStateField("execaShellPath", (event.target as HTMLInputElement).value)
+									}
+									data-testid="terminal-execa-shell-path-input"
+								/>
+								{/* break-words keeps the long Windows example path inside the panel at narrow widths. */}
+								<div className="text-vscode-descriptionForeground text-sm mt-1 break-words">
+									{t("settings:terminal.execaShellPath.description")}
+								</div>
+							</SearchableSetting>
+						)}
 
 						{isVSCodeTerminalEnabled && (
 							<>

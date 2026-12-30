@@ -13,15 +13,6 @@ import { ClineProvider } from "../../webview/ClineProvider"
 import { ContextProxy } from "../../config/ContextProxy"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
-// Mock @roo-code/core
-vi.mock("@roo-code/core", () => ({
-	customToolRegistry: {
-		getTools: vi.fn().mockReturnValue([]),
-		hasTool: vi.fn().mockReturnValue(false),
-		getTool: vi.fn().mockReturnValue(undefined),
-	},
-}))
-
 // Mock delay before any imports that might use it
 vi.mock("delay", () => ({
 	__esModule: true,

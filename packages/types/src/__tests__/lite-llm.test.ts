@@ -11,12 +11,20 @@ describe("LiteLLM preserveReasoning model detection", () => {
 		}
 	})
 
+	it.each(["minimax-m4", "MiniMax-M4", "minimax/MiniMax-M4", " MINIMAX-M4 "])(
+		"preserves M4 reasoning for %s",
+		(modelName) => {
+			expect(isLiteLLMPreserveReasoningModel(modelName)).toBe(true)
+		},
+	)
+
 	it("does not contain duplicate model ids", () => {
 		expect(new Set(LITELLM_PRESERVE_REASONING_MODEL_IDS).size).toBe(LITELLM_PRESERVE_REASONING_MODEL_IDS.length)
 	})
 
 	it("matches provider-prefixed routed model names by their final segment", () => {
 		expect(isLiteLLMPreserveReasoningModel("kimi-k3")).toBe(true)
+		expect(isLiteLLMPreserveReasoningModel("moonshot/kimi-k3.2-flash")).toBe(true)
 		expect(isLiteLLMPreserveReasoningModel("deepseek/deepseek-reasoner")).toBe(true)
 		expect(isLiteLLMPreserveReasoningModel("bedrock/moonshot.kimi-k2-thinking")).toBe(true)
 		expect(isLiteLLMPreserveReasoningModel("fireworks_ai/accounts/fireworks/models/kimi-k2p7-code")).toBe(true)
@@ -34,7 +42,7 @@ describe("LiteLLM preserveReasoning model detection", () => {
 		expect(isLiteLLMPreserveReasoningModel("mimo-v2.6")).toBe(false)
 		expect(isLiteLLMPreserveReasoningModel("kimi-k2.6")).toBe(false)
 		expect(isLiteLLMPreserveReasoningModel("kimi-k2.7-code")).toBe(false)
-		expect(isLiteLLMPreserveReasoningModel("minimax-m4")).toBe(false)
+		expect(isLiteLLMPreserveReasoningModel("minimax-m5")).toBe(false)
 		expect(isLiteLLMPreserveReasoningModel("minimax-m1")).toBe(false)
 		expect(isLiteLLMPreserveReasoningModel("glm-4.7-flash")).toBe(false)
 		expect(isLiteLLMPreserveReasoningModel("glm-4.7-flashx")).toBe(false)

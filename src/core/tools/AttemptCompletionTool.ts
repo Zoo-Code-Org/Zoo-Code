@@ -10,6 +10,7 @@ import { t } from "../../i18n"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import { sanitizeToolUseId } from "../../utils/tool-id"
+import { parentAwaitsChild } from "../task-persistence/taskLifecycle"
 
 interface AttemptCompletionParams {
 	result: string
@@ -17,7 +18,7 @@ interface AttemptCompletionParams {
 }
 
 export interface AttemptCompletionCallbacks extends ToolCallbacks {
-	askFinishSubTaskApproval: () => Promise<boolean>
+	askFinishSubTaskApproval: (completionAskTs?: number) => Promise<boolean>
 	toolDescription: () => string
 }
 
@@ -87,6 +88,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 
 			task.consecutiveMistakeCount = 0
 
+			const assistantMessageId = task.currentAssistantMessageId
 			await task.say("completion_result", result, undefined, false)
 
 			// Whether this attempt_completion call is a stale replay of an already-completed
@@ -123,15 +125,13 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 							historyLookupTaskId = task.parentTaskId
 							const { historyItem: parentHistory } = await provider.getTaskWithId(task.parentTaskId)
 
-							if (
-								(parentHistory?.status === "delegated" || parentHistory?.status === "active") &&
-								parentHistory?.awaitingChildId === task.taskId
-							) {
+							if (parentAwaitsChild(parentHistory, task.taskId)) {
 								const pendingActionId = toolCallId ? sanitizeToolUseId(toolCallId) : undefined
 								if (pendingActionId) {
 									const pendingAction: PendingTaskAction = {
 										kind: "finish_subtask",
 										actionId: pendingActionId,
+										...(assistantMessageId && { assistantMessageId }),
 										approvalText: JSON.stringify({ tool: "finishTask" }),
 										parentTaskId: task.parentTaskId,
 										result,
@@ -163,14 +163,6 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 									askFinishSubTaskApproval,
 									pushToolResult,
 								)
-								if (delegation === "delegated") {
-									task.emitFinalTokenUsageUpdate()
-									provider.emitDelegatedTaskCompleted(
-										task.taskId,
-										task.getTokenUsage(),
-										task.toolUsage,
-									)
-								}
 								if (delegation !== "continue") return
 							} else {
 								// Parent already detached, such as when the user cancelled this child.
@@ -218,18 +210,59 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 				task.flushTelemetryInstallment("attempt_completion")
 			}
 
-			const { response, text, images, queuedMessageId, segments } = await task.ask("completion_result", "", false)
+			const { response, text, images, queuedMessageId, segments, askTs } = await task.ask(
+				"completion_result",
+				"",
+				false,
+			)
 
 			if (response === "yesButtonClicked") {
-				// A stale history replay reruns this handler on a fresh Task instance for a
-				// subtask that already completed (and already emitted TaskCompleted) the first
-				// time through -- re-acknowledging it from history must not emit it again.
-				if (!isStaleHistoryReplay) {
-					try {
-						await this.emitPublicTaskCompleted(task)
-					} catch (error) {
-						await handleError("persisting task completion", error as Error)
+				// A skipped handoff (a transient gate miss or a failed reopen) used to
+				// land here: the user accepted the completion ask, the provider recorded
+				// the child "completed", and every later attempt_completion then stopped
+				// as a stale replay - the result never reached the orchestrator (#2677).
+				// While the parent still awaits this child, the yes button re-attempts
+				// the handoff instead of acknowledging the child in place.
+				if (!isStaleHistoryReplay && task.parentTaskId) {
+					const provider = task.providerRef.deref() as DelegationProvider | undefined
+
+					if (provider && (await this.parentStillAwaitingChild(task, provider))) {
+						const delegation = await this.delegateToParent(
+							task,
+							result,
+							provider,
+							undefined,
+							askFinishSubTaskApproval,
+							pushToolResult,
+							askTs,
+						)
+
+						if (delegation !== "continue") {
+							return
+						}
+						// "continue": the reopen found the parent detached after all.
+						// Fall through to the plain acknowledgment below.
 					}
+				}
+				// A completed history record suppresses duplicate public events. The
+				// freshly accepted turn still needs its own save for the shadow state.
+				if (isStaleHistoryReplay) {
+					if (askTs !== undefined) {
+						void task.recordReplayCompletionAfterSave(askTs).catch((error) => {
+							console.warn("[AttemptCompletionTool] Failed to record replay completion", error)
+						})
+					}
+					return
+				}
+
+				try {
+					if (!(await task.waitForCurrentAssistantMessagePersistence())) return
+					if (askTs !== undefined && !task.abort && !task.abandoned) {
+						task.markCompletionAccepted(askTs)
+					}
+					this.emitPublicTaskCompleted(task)
+				} catch (error) {
+					await handleError("persisting task completion", error as Error)
 				}
 				return
 			}
@@ -266,10 +299,11 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		result: string,
 		provider: DelegationProvider,
 		pendingActionId: string | undefined,
-		askFinishSubTaskApproval: () => Promise<boolean>,
+		askFinishSubTaskApproval: (completionAskTs?: number) => Promise<boolean>,
 		pushToolResult: (result: string) => void,
+		completionAskTs?: number,
 	): Promise<"delegated" | "denied" | "continue" | undefined> {
-		const didApprove = await askFinishSubTaskApproval()
+		const didApprove = await askFinishSubTaskApproval(completionAskTs)
 
 		if (!didApprove) {
 			pushToolResult(formatResponse.toolDenied())
@@ -294,7 +328,26 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		}
 
 		pushToolResult("")
+		task.emitFinalTokenUsageUpdate()
+		provider.emitDelegatedTaskCompleted(task.taskId, task.getTokenUsage(), task.toolUsage)
 		return "delegated"
+	}
+
+	/**
+	 * Re-reads the delegation gate before a retried handoff: the parent record
+	 * must still await this child. A read failure counts as "not awaiting", so
+	 * the caller keeps the plain acknowledgment path (#2677).
+	 */
+	private async parentStillAwaitingChild(task: Task, provider: DelegationProvider): Promise<boolean> {
+		if (!task.parentTaskId) {
+			return false
+		}
+		try {
+			const { historyItem: parentHistory } = await provider.getTaskWithId(task.parentTaskId)
+			return parentAwaitsChild(parentHistory, task.taskId)
+		} catch {
+			return false
+		}
 	}
 
 	override async handlePartial(task: Task, block: ToolUse<"attempt_completion">): Promise<void> {
@@ -321,10 +374,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 	 * back to its parent) and the matching assistant turn is restart-visible -- unlike the
 	 * PostHog telemetry flush, which reports on every model-initiated attempt_completion call.
 	 */
-	private async emitPublicTaskCompleted(task: Task): Promise<void> {
-		const persistenceReady = await task.waitForCurrentAssistantMessagePersistence()
-		if (!persistenceReady) return
-
+	private emitPublicTaskCompleted(task: Task): void {
 		// Force final token usage update before emitting TaskCompleted.
 		// This ensures the latest stats are captured regardless of throttle timer.
 		task.emitFinalTokenUsageUpdate()

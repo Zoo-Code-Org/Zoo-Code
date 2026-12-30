@@ -19,11 +19,12 @@ import OpenAI from "openai"
 
 import { OPENROUTER_DEFAULT_PROVIDER_NAME, openRouterDefaultModelInfo, providerIdentifiers } from "@roo-code/types"
 import type { ModelInfo } from "@roo-code/types"
-import { ApiProviderError, extractApiProviderErrorProperties } from "@roo-code/types"
+import { ApiProviderError, extractApiProviderErrorProperties, getErrorMessage } from "@roo-code/types"
 
 import { applyOpenRouterMoonshotK3Profile } from "../fetchers/openrouter"
 
 import { OpenRouterHandler } from "../openrouter"
+import { checkContextWindowExceededError } from "../../../core/context/context-management/context-error-handling"
 import { Package } from "../../../shared/package"
 import { makeApiHandlerOptions } from "../../../test-utils/api"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
@@ -594,6 +595,68 @@ describe("OpenRouterHandler", () => {
 			})
 		})
 
+		async function thrownStreamError(error: {
+			code?: number
+			message: string
+			metadata?: { raw: string }
+		}): Promise<unknown> {
+			const handler = new OpenRouterHandler(mockOptions)
+			const mockCreate = vitest.fn().mockResolvedValue(asyncStreamFrom([{ error }]))
+			// The SDK double supplies only chat.completions.create.
+			const prototype = OpenAI.prototype as unknown as { chat: { completions: { create: typeof mockCreate } } }
+			prototype.chat = { completions: { create: mockCreate } }
+
+			let thrown: unknown
+			try {
+				await handler.createMessage("test", []).next()
+			} catch (error) {
+				thrown = error
+			}
+			return thrown
+		}
+
+		it.each([
+			{ code: 500, message: "failure", expected: "openrouter API Error 500: failure" },
+			{ code: 429, message: "quota exceeded", expected: "openrouter API Error 429: quota exceeded" },
+			{ code: undefined, message: "429 quota exceeded", expected: "429 quota exceeded" },
+			{ code: undefined, message: "failure", expected: "failure" },
+		])("throws the captured instance for $code and $message", async ({ code, message, expected }) => {
+			const chunkError = { code, message }
+			const thrown = await thrownStreamError(chunkError)
+			expect(thrown).toBeInstanceOf(ApiProviderError)
+			expect(thrown).toMatchObject({ name: "ApiProviderError", message: expected, status: code })
+			expect(thrown).toHaveProperty("error", chunkError)
+			expect(getErrorMessage(thrown)).toBe(message)
+			expect(mockCaptureException).toHaveBeenCalledTimes(1)
+			expect(thrown).toBe(mockCaptureException.mock.calls[0]?.[0])
+		})
+
+		it.each([
+			{ code: 500, expected: "openrouter API Error 500: upstream detail" },
+			{ code: 429, expected: "openrouter API Error 429: upstream detail" },
+			{ code: undefined, expected: "upstream detail" },
+		])("prefers metadata.raw over the outer message for code $code", async ({ code, expected }) => {
+			const raw = "upstream detail"
+			const chunkError = { code, message: "outer failure", metadata: { raw } }
+			const thrown = await thrownStreamError(chunkError)
+			expect(thrown).toMatchObject({ message: expected, status: code })
+			expect(thrown).toHaveProperty("error", chunkError)
+			expect(getErrorMessage(thrown)).toBe(raw)
+			expect(mockCaptureException).toHaveBeenCalledTimes(1)
+			expect(thrown).toBe(mockCaptureException.mock.calls[0]?.[0])
+		})
+
+		it.each([
+			{ code: 400, message: "maximum context length exceeded", condense: true },
+			{ code: 400, message: "invalid request", condense: false },
+			{ code: 500, message: "maximum context length exceeded", condense: false },
+		])("routes stream error $code $message with condense=$condense", async ({ code, message, condense }) => {
+			const thrown = await thrownStreamError({ code, message })
+			expect(thrown).toBeInstanceOf(ApiProviderError)
+			expect(thrown).toBe(mockCaptureException.mock.calls[0]?.[0])
+			expect(checkContextWindowExceededError(thrown)).toBe(condense)
+		})
+
 		it("handles API errors and captures telemetry", async () => {
 			const handler = new OpenRouterHandler(mockOptions)
 			const mockStream = asyncStreamFrom([{ error: { message: "API Error", code: 500 } }])
@@ -608,7 +671,9 @@ describe("OpenRouterHandler", () => {
 
 			expect(mockCaptureException).toHaveBeenCalledWith(
 				expect.objectContaining({
-					message: "API Error",
+					// handleStreamingError throws the instance it captured, so the
+					// payload carries the same caller-facing message.
+					message: "openrouter API Error 500: API Error",
 					provider: providerIdentifiers.openrouter,
 					modelId: mockOptions.openRouterModelId,
 					operation: "createMessage",
@@ -629,7 +694,7 @@ describe("OpenRouterHandler", () => {
 			proto.chat = { completions: { create: mockCreate } }
 
 			const generator = handler.createMessage("test", [])
-			await expect(generator.next()).rejects.toThrow("openrouter API Error undefined: Unknown error")
+			await expect(generator.next()).rejects.toThrow("Unknown error")
 
 			expect(mockCaptureException.mock.calls.length).toBe(1)
 			const captured = mockCaptureException.mock.calls[0]?.[0]
@@ -736,7 +801,7 @@ describe("OpenRouterHandler", () => {
 
 			expect(mockCaptureException).toHaveBeenCalledWith(
 				expect.objectContaining({
-					message: "Rate limit exceeded",
+					message: "openrouter API Error 429: Rate limit exceeded",
 					provider: providerIdentifiers.openrouter,
 					modelId: mockOptions.openRouterModelId,
 					operation: "createMessage",
@@ -1107,7 +1172,7 @@ describe("OpenRouterHandler", () => {
 			// Verify telemetry was captured
 			expect(mockCaptureException).toHaveBeenCalledWith(
 				expect.objectContaining({
-					message: "API Error",
+					message: "openrouter API Error 500: API Error",
 					provider: providerIdentifiers.openrouter,
 					modelId: mockOptions.openRouterModelId,
 					operation: "completePrompt",
@@ -1223,7 +1288,7 @@ describe("OpenRouterHandler", () => {
 			// captureException is called, but PostHogTelemetryClient filters out 429 errors internally
 			expect(mockCaptureException).toHaveBeenCalledWith(
 				expect.objectContaining({
-					message: "Rate limit exceeded",
+					message: "openrouter API Error 429: Rate limit exceeded",
 					provider: providerIdentifiers.openrouter,
 					modelId: mockOptions.openRouterModelId,
 					operation: "completePrompt",
