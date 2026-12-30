@@ -106,13 +106,10 @@ describe("mutation testing workflow", () => {
 		// and the parser has to accept the resulting stream of page arrays.
 		assert.ok(workflow.includes("gh api --paginate"))
 		assert.ok(!workflow.includes("--slurp"))
-		// The map has to carry the draft flag: the gate refuses a draft head as a stacked base,
-		// because a draft pull request is not gated (see the draft-base case below).
-		assert.ok(
-			workflow.includes(
-				"[.[] | {number: .number, headSha: .head.sha, draft: (.draft == true), baseRef: .base.ref}]",
-			),
-		)
+		// The map keeps only the number, head SHA, and base ref. Draft open pull request heads are
+		// accepted as stacked parents, so the map does not include a draft filter.
+		assert.ok(workflow.includes("[.[] | {number: .number, headSha: .head.sha, baseRef: .base.ref}]"))
+		assert.ok(!workflow.includes("draft: (.draft == true)"))
 		// The gate has to know which branch this pull request targets, otherwise it cannot tell whether
 		// the parent it measures against lands on the same branch.
 		assert.ok(workflow.includes("PR_BASE_REF: ${{ github.event.pull_request.base.ref }}"))
@@ -404,10 +401,9 @@ describe("stacked unit base resolution", () => {
 		}
 	})
 
-	it("keeps the event base when the parent head belongs to a draft pull request", () => {
-		// A draft pull request is not gated, so it cannot be the base a unit is measured against: the
-		// unit would be charged only its own delta while the draft's content lands through it. The
-		// unit keeps the event base instead, so that content is charged where it would land.
+	it("accepts a draft or unspecified-draft open pull request head as a stacked parent", () => {
+		// Accept open pull request heads as stacked parents even when draft is true or omitted,
+		// as long as the parent targets the same base branch.
 		const { repository, eventBaseSha, parentSha, childSha } = createSyntheticStack()
 
 		try {
@@ -418,22 +414,19 @@ describe("stacked unit base resolution", () => {
 				[{ number: 1, headSha: parentSha, draft: true, baseRef: "main" }],
 				"main",
 			)
-			assert.equal(draft.baseSha, eventBaseSha)
-			assert.equal(draft.stackedOn, null)
+			assert.equal(draft.baseSha, parentSha)
+			assert.equal(draft.stackedOn, 1)
 
-			// An entry whose draft flag is missing proves nothing about gating, so it keeps the event
-			// base like a known draft does.
-			const unconfirmed = resolveStackedUnitBase(
+			const omittedDraft = resolveStackedUnitBase(
 				repository,
 				eventBaseSha,
 				childSha,
-				[{ number: 1, headSha: parentSha, baseRef: "main", draft: undefined }],
+				[{ number: 1, headSha: parentSha, baseRef: "main" }],
 				"main",
 			)
-			assert.equal(unconfirmed.baseSha, eventBaseSha)
-			assert.equal(unconfirmed.stackedOn, null)
+			assert.equal(omittedDraft.baseSha, parentSha)
+			assert.equal(omittedDraft.stackedOn, 1)
 
-			// The same entry, ready for review: the parent was gated, so it is the unit's base again.
 			const ready = resolveStackedUnitBase(
 				repository,
 				eventBaseSha,
@@ -444,12 +437,12 @@ describe("stacked unit base resolution", () => {
 			assert.equal(ready.baseSha, parentSha)
 			assert.equal(ready.stackedOn, 1)
 
-			// The cumulative delta the cap has to see when the parent never gets gated.
+			// Selection measures only the child unit's delta against the draft parent head.
 			const manifest = selectFromGit(repository, draft.baseSha, childSha, { preserveBase: true })
-			assert.deepEqual(manifest.packages.flatMap((entry) => entry.files.map((file) => file.path)).sort(), [
-				"packages/core/src/unit1.ts",
-				"packages/core/src/unit2.ts",
-			])
+			assert.deepEqual(
+				manifest.packages.flatMap((entry) => entry.files.map((file) => file.path)),
+				["packages/core/src/unit2.ts"],
+			)
 		} finally {
 			fs.rmSync(repository, { recursive: true, force: true })
 		}

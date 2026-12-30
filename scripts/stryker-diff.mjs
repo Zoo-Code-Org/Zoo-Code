@@ -300,30 +300,18 @@ export function resolveStackedUnitBase(repoRoot, eventBaseSha, prHeadSha, openPu
 	// its first parent is an open pull request head.
 	if (parents.length !== 1) return { baseSha: eventBaseSha, stackedOn: null }
 	const parentSha = parents[0].toLowerCase()
-	// The merge queue runs no gate of its own, so the per-pull-request gate is the only enforcement
-	// point for the changed-line cap. A DRAFT pull request is never gated (the workflow skips draft
-	// runs), so its head cannot be the base this unit is measured against: the unit would be charged
-	// only its own delta while the draft's content rides into the base through the unit that merges
-	// it. Such a unit keeps the event base, so that content is charged to the pull request that would
-	// actually land it. A parent that reaches this point was gated: the workflow ran the gate on that
-	// pull request against its own base. Whether that run passed is enforced on the parent's own pull
-	// request, not here - no branch ruleset requires the mutation-diff check upstream, so requiring a
-	// green parent would turn an advisory measurement into a hard dependency between two units, and a
-	// unit would be charged its parent's unrelated findings on top of its own.
-	// The base-ref test belongs inside the find. Two open pull requests can share one head SHA while
-	// targeting different branches (the same commit pushed to two branches), and stopping at the first
-	// SHA match would fall back to the event base even when a later entry targets the branch this unit
-	// lands on - charging the unit every unmerged ancestor of a branch it is not merging into.
-	// A parent whose base is a feature branch is measured against that feature branch by its own run, so
-	// measuring this unit against its head hides the parent's feature-branch delta from the changed-line
-	// cap while merging this unit lands that delta on main. Without either base ref the comparison cannot
-	// be made, and the unit keeps the event base.
-	// The predicate requires draft === false rather than accepting anything that is not true: an
-	// entry whose draft flag is missing or not a boolean (an inline --stacked-map entry, an older
-	// map format) has not proven the parent was gated, so it keeps the event base.
+	// An open pull request head is accepted as a stacked parent even when it is a draft, as long as
+	// it targets the same base branch. Whether a parent run passed is checked on the parent pull
+	// request, not here; no branch ruleset requires mutation-diff upstream, so a passing parent is
+	// not enforced as a dependency between stacked units.
+	// Keep the base-ref check inside find(). Two open pull requests can share one head SHA while
+	// targeting different branches. Stopping at the first SHA match would reject a valid parent that
+	// targets this unit's branch and fall back to the event base.
+	// A parent that targets a different branch is measured against that branch, so measuring this
+	// unit against its head would hide the parent's delta from the changed-line cap. Without either
+	// base ref, keep the event base.
 	const parent = openPullRequests.find(
 		(pr) =>
-			pr.draft === false &&
 			String(pr.headSha).toLowerCase() === parentSha &&
 			Boolean(childBaseRef) &&
 			(typeof pr.baseRef === "string" ? pr.baseRef : "") === childBaseRef,

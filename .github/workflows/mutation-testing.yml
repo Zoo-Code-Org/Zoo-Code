@@ -16,9 +16,10 @@ concurrency:
 jobs:
     # The open pull request map is read in a job that never checks out or runs pull-request
     # code, so the token cannot reach anything the contributor controls. Only the filtered map
-    # crosses into the job that runs the gate. Each entry carries the draft flag and the base ref: a
-    # draft pull request is not gated, and a pull request whose base is another branch is not the
-    # branch this unit lands on, so either one makes the gate measure against the event base instead.
+    # crosses into the job that runs the gate. Each entry carries the base ref: a pull request
+    # whose base is another branch is not the branch this unit lands on, so it makes the gate
+    # measure against the event base instead. Draft open pull requests are accepted as stacked
+    # parents; merge readiness is checked separately before each pull request lands.
     stacked_map:
         name: Resolve the stacked parent
         runs-on: ubuntu-latest
@@ -42,7 +43,7 @@ jobs:
                   # gate reads that stream, not a single array.
                   # The base ref travels with every entry: the gate only measures a unit against a parent
                   # that targets the branch the unit itself targets.
-                  STACKED_MAP="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" --jq '[.[] | {number: .number, headSha: .head.sha, draft: (.draft == true), baseRef: .base.ref}]')" || STACKED_MAP="$(printf '[]')"
+                  STACKED_MAP="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" --jq '[.[] | {number: .number, headSha: .head.sha, baseRef: .base.ref}]')" || STACKED_MAP="$(printf '[]')"
                   # Publish the map as a file in an artifact rather than as a job output that the gate
                   # step then receives as an argument: Linux caps one argument or environment string at
                   # 128 KiB (MAX_ARG_STRLEN), and a map past that cap makes the gate step unstartable
