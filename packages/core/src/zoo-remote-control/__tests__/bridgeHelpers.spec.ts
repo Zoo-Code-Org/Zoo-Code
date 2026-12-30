@@ -96,6 +96,7 @@ describe("wasDeletedFrom", () => {
 
 	it.each([
 		["a message that is still there", task, "t1", message(1), false],
+		["a message with an ID that is still there", task, "t1", message(2, "a"), false],
 		["a message that is gone", task, "t1", message(3), true],
 		["another message with the same timestamp", task, "t1", message(2, "b"), true],
 		["a message of a task that is not the open one", task, "t2", message(3), false],
