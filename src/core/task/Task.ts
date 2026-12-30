@@ -2767,7 +2767,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * checked against the settings, and gives way to an answer that arrives meanwhile.
 	 */
 	public hasPendingAsk(): boolean {
-		const open = this.clineMessages.find(({ ts, ask }) => ask && ts === this.unansweredAskTs())
+		const open = this.unansweredAskTs() && this.clineMessages.find((m) => m.ask && m.ts === this.lastMessageTs)
 		return !!open && (open.ask === "command" || !this.messageQueueService.isAnsweringAsk())
 	}
 

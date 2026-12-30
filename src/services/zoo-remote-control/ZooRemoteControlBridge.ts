@@ -759,10 +759,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		// The user can open another task meanwhile; a reset would clear its draft and buttons.
 		const isOpen = () => this.provider.getCurrentTask() === task
 		try {
-			if (!isOpen()) return
-			await this.provider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
-			if (!isOpen()) return
-			await this.provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+			if (isOpen()) await this.provider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
+			if (isOpen()) await this.provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 		} catch (error) {
 			// The task is open by now, so it must still run.
 			this.log(`[ZooRemoteControl] chat reset failed: ${error}`)

@@ -1013,6 +1013,51 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		}
 	})
 
+	test.each([
+		{ later: "another profile", name: "later-config" },
+		{ later: "the same profile", name: "slow-config" },
+	])("a profile change that fails after it timed out keeps $later, which was chosen since", async ({ name }) => {
+		vi.useFakeTimers()
+		try {
+			const manager = provider["providerSettingsManager"]
+			let stored = "test-config"
+			let finishStore!: () => void
+			const storing = new Promise<void>((resolve) => (finishStore = resolve))
+			manager.activateProfile = vi.fn(async (params: { name: string } | { id: string }) => {
+				if (!("name" in params)) throw new Error("by name only")
+				stored = params.name
+				return { name: params.name, apiProvider: providerIdentifiers.openrouter }
+			})
+			let failRead!: (error: Error) => void
+			const read = new Promise<never>((_, reject) => (failRead = reject))
+			const entries = await manager.listConfig()
+			manager.listConfig = vi.fn().mockReturnValueOnce(read).mockResolvedValue(entries)
+			await provider.contextProxy.setValue("currentApiConfigName", "test-config")
+
+			const slow = expect(provider.activateProviderProfile({ name: "slow-config" })).rejects.toThrow("timed out")
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			await slow
+			// The later change has stored its profile, but the window does not use it yet.
+			const setValue = provider.contextProxy.setValue.bind(provider.contextProxy)
+			vi.spyOn(provider.contextProxy, "setValue").mockImplementation(async (key, value) => {
+				if (key === "currentApiConfigName") await storing
+				return setValue(key, value)
+			})
+			const later = provider.activateProviderProfile({ name })
+			await vi.advanceTimersByTimeAsync(0)
+			failRead(new Error("the store cannot be read"))
+			await vi.advanceTimersByTimeAsync(0)
+			finishStore()
+			await later
+			await vi.advanceTimersByTimeAsync(100)
+
+			expect(stored).toBe(name)
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe(name)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
 	test("a start on a shared subtask is not refused over its parent, which closed when it delegated", async () => {
 		const parent = new Task({ ...defaultTaskOptions })
 		Object.assign(parent, {

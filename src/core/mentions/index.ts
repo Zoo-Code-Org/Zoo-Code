@@ -223,7 +223,8 @@ export async function parseMentions(
 			}
 		} else if (/^[a-f0-9]{7,40}$/.test(mention)) {
 			try {
-				const commitInfo = await getCommitInfo(mention + gitPaths, cwd)
+				// "~0" takes a commit only. The path limit does not apply to the ID of a file or folder.
+				const commitInfo = await getCommitInfo(mention + (workspaceOnly ? "~0" : "") + gitPaths, cwd)
 				parsedText += `\n\n<git_commit hash="${mention}">\n${commitInfo}\n</git_commit>`
 			} catch (error) {
 				parsedText += `\n\n<git_commit hash="${mention}">\nError fetching commit info: ${error.message}\n</git_commit>`

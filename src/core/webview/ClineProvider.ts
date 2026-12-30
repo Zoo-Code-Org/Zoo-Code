@@ -2659,9 +2659,11 @@ export class ClineProvider
 				options?.beforeApply?.(providerSettings)
 			} catch (error) {
 				// The profile store already names the profile that is not applied, and an export would carry that name.
-				const kept = this.contextProxy.getValue("currentApiConfigName") ?? "default"
-				const report = (e: unknown) => this.log(`Failed to keep profile '${kept}' active: ${e}`)
-				await this.providerSettingsManager.activateProfile({ name: kept }).catch(report)
+				// After a timeout this waits for its turn, because a later activation can be running, and then keeps that one.
+				const kept = () => this.contextProxy.getValue("currentApiConfigName") ?? "default"
+				const keep = () => this.providerSettingsManager.activateProfile({ name: kept() })
+				const report = (e: unknown) => this.log(`Failed to keep profile '${kept()}' active: ${e}`)
+				await (signal?.aborted ? this.enqueueProviderProfileMutation(keep) : keep()).catch(report)
 				throw error
 			}
 			// See `upsertProviderProfile` for a description of what this is doing.

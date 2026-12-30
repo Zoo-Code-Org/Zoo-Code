@@ -12,6 +12,7 @@ import {
 
 const user = (text: string): MentionSegment => ({ text, source: "user" })
 const gen = (text: string): MentionSegment => ({ text, source: "generated" })
+const remote = (text: string): MentionSegment => ({ text, source: "remote" })
 
 describe("mentionSegments", () => {
 	describe("normalizeSegments", () => {
@@ -68,6 +69,24 @@ describe("mentionSegments", () => {
 				{ text: "see @/a.ts", source: "remote" },
 				{ text: " now", source: "user" },
 			])
+		})
+
+		it.each([
+			{ edit: "a letter in a mention", from: "see @/a.ts", to: "see @/ab.ts", expected: [remote("see @/ab.ts")] },
+			{ edit: "an equal letter", from: "see @/a.ts", to: "see @/aa.ts", expected: [remote("see @/aa.ts")] },
+			{ edit: "an escaped space", from: "@/my.ts", to: "@/my\\ .ts", expected: [remote("@/my\\ .ts")] },
+			{
+				edit: "a word",
+				from: "see @/a.ts",
+				to: "see all @/a.ts",
+				expected: [remote("see"), gen(" "), user("all"), gen(" "), remote("@/a.ts")],
+			},
+		])("makes a word that is partly remote remote as a whole after adding $edit", ({ from, to, expected }) => {
+			expect(applyEdit([remote(from)], from, to)).toEqual(expected)
+		})
+
+		it("does not open a word that holds generated text", () => {
+			expect(applyEdit([remote("@/a"), gen("b")], "@/ab", "@/aXb")).toEqual([remote("@/a"), user("X"), gen("b")])
 		})
 
 		it("keeps all user text user", () => {

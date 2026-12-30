@@ -79,6 +79,8 @@ const sourcesOf = (segments: MentionSegment[]): MentionSegment["source"][] =>
  * its source. An equal letter next to the edit makes the range ambiguous, so
  * the diff runs from both ends and a letter keeps a source only if both agree.
  * If the segments do not match `oldValue`, the result is all generated.
+ * A word that is partly remote is remote as a whole, so that a mention in it is
+ * read in one piece and stays limited to the workspace.
  */
 export const applyEdit = (segments: MentionSegment[], oldValue: string, newValue: string): MentionSegment[] => {
 	if (joinSegments(segments) !== oldValue) return generatedSegments(newValue)
@@ -106,10 +108,10 @@ export const applyEdit = (segments: MentionSegment[], oldValue: string, newValue
 	const suffixFirst = suffixOf(max)
 	const b = retag(prefixOf(max - suffixFirst), suffixFirst)
 
-	return merge(
-		Array.from({ length: newValue.length }, (_, i) => ({
-			text: newValue[i]!,
-			source: a[i] === b[i] ? a[i]! : "generated",
-		})),
-	)
+	const sources = a.map((source, i) => (source === b[i] ? source : "generated"))
+	for (const { 0: word, index } of newValue.matchAll(/(?:\\\s|\S)+/g)) {
+		const parts = [a, b].flatMap((side) => side.slice(index, index + word.length))
+		if (parts.includes("remote") && !parts.includes("generated")) sources.fill("remote", index, index + word.length)
+	}
+	return merge(sources.map((source, i) => ({ text: newValue[i]!, source })))
 }

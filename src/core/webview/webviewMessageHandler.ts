@@ -276,7 +276,6 @@ export const webviewMessageHandler = async (
 		const openTask = provider.getCurrentTask()
 		return { text, images: resolved.images, task: openTask?.taskId === currentTask?.taskId ? openTask : undefined }
 	}
-	/** Resolves chat box input for the open task. If that one is gone by then, the input goes back to the chat box. */
 	async function resolveForOpenTask(segments: MentionSegment[]) {
 		const { text, images } = message
 		const resolved = await resolveIncomingImages({ text, images, segments })

@@ -241,6 +241,17 @@ describe("parseMentions - Git in a workspace that is a folder inside a larger re
 		expect(await expand(`@${both}`)).toContain("private one")
 	})
 
+	it.each([
+		{ kind: "file", object: "HEAD:outside.txt", shows: "private two" },
+		{ kind: "folder", object: "HEAD^{tree}", shows: "outside.txt" },
+	])("does not show a $kind of the repository by its ID in a remote message", async ({ object, shows }) => {
+		const id = git("rev-parse", object)
+		const text = await expand(`@${id}`, true)
+		expect(text).toContain("Failed to get commit info")
+		expect(text).not.toContain(shows)
+		expect(await expand(`@${id}`)).toContain(shows)
+	})
+
 	it("says nothing about a commit without workspace changes in a remote message", async () => {
 		const text = await expand(`@${outsideOnly}`, true)
 		expect(text).toContain("No changes in the workspace")
