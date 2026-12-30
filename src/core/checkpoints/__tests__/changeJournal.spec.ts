@@ -885,6 +885,31 @@ describe("changeJournal", () => {
 			expect(result.map((e) => e.operation)).toEqual(["create", "update", "delete"])
 		})
 
+		it("rejects an append with an invalid operation value", async () => {
+			const badEntry = {
+				...entry({ checkpointId: "bad-op" }),
+				operation: "rename",
+			} as unknown as ChangeJournalEntry
+
+			// Incoming entry validation rejects before any directory or file write.
+			const freshTaskId = "invalid-operation-fresh"
+			const freshPath = journalPath(tmpRoot, freshTaskId)
+			await expect(appendChanges(tmpRoot, freshTaskId, [badEntry])).rejects.toThrow(
+				/Refusing to append a malformed change journal entry/,
+			)
+			await expect(fs.stat(path.dirname(freshPath))).rejects.toMatchObject({ code: "ENOENT" })
+
+			// An existing final record with an invalid operation also rejects without mutating the file.
+			const filePath = journalPath(tmpRoot, taskId)
+			await fs.mkdir(path.dirname(filePath), { recursive: true })
+			const existing = JSON.stringify({ path: "src/foo.ts", operation: "rename", checkpointId: "old" }) + "\n"
+			await fs.writeFile(filePath, existing)
+			await expect(appendChange(tmpRoot, taskId, entry({ checkpointId: "after" }))).rejects.toThrow(
+				/final record is not a complete entry/,
+			)
+			expect(await fs.readFile(filePath, "utf8")).toBe(existing)
+		})
+
 		it("rejects an append when the existing final record has wrongly typed fields", async () => {
 			const dirPath = path.dirname(journalPath(tmpRoot, taskId))
 			await fs.mkdir(dirPath, { recursive: true })
@@ -1353,6 +1378,36 @@ describe("changeJournal", () => {
 			const wrongType = JSON.stringify({ path: "src/foo.ts", operation: "create", checkpointId: 42 })
 			await fs.writeFile(journalPath(tmpRoot, taskId), good + "\n" + wrongType + "\n")
 			await expect(loadChanges(tmpRoot, taskId)).rejects.toThrow(/Malformed change journal entry at line 2/)
+		})
+
+		it("rejects a final line with an invalid operation value", async () => {
+			const filePath = journalPath(tmpRoot, taskId)
+			await fs.mkdir(path.dirname(filePath), { recursive: true })
+			const good = JSON.stringify(entry({ checkpointId: "good" }))
+			const invalidOperation = JSON.stringify({
+				path: "src/foo.ts",
+				operation: "rename",
+				checkpointId: "bad-op",
+			})
+			await fs.writeFile(filePath, good + "\n" + invalidOperation + "\n")
+			await expect(loadChanges(tmpRoot, taskId)).rejects.toThrow(/Malformed change journal entry at line 2/)
+		})
+
+		it("skips an earlier line with an invalid operation value and keeps valid entries", async () => {
+			// loadChanges skips non-entry-shaped lines before the final line so
+			// later valid entries remain readable.
+			const filePath = journalPath(tmpRoot, taskId)
+			await fs.mkdir(path.dirname(filePath), { recursive: true })
+			const good1 = JSON.stringify(entry({ checkpointId: "good1" }))
+			const invalidOperation = JSON.stringify({
+				path: "src/foo.ts",
+				operation: "rename",
+				checkpointId: "bad-op",
+			})
+			const good2 = JSON.stringify(entry({ checkpointId: "good2" }))
+			await fs.writeFile(filePath, [good1, invalidOperation, good2].join("\n") + "\n")
+			const result = await loadChanges(tmpRoot, taskId)
+			expect(result.map((e) => e.checkpointId)).toEqual(["good1", "good2"])
 		})
 	})
 
