@@ -775,11 +775,10 @@ export const webviewMessageHandler = async (
 			{
 				const segments = segmentsOf(message)
 				const { task, text, images } = await resolveForOpenTask(segments)
-				if (!task) break
-				if (!isStaleAskResponse(message, task.unansweredAskTs()))
+				if (task && !isStaleAskResponse(message, task.unansweredAskTs()))
 					task.handleWebviewAskResponse(message.askResponse!, text, images, segments)
 				else if (message.askResponse !== "objectResponse")
-					task.messageQueueService.addMessage(text, images, segments, { remote: true })
+					task?.messageQueueService.addMessage(text, images, segments, { remote: true })
 			}
 			break
 

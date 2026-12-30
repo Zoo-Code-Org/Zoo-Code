@@ -140,6 +140,21 @@ describe("Task.hasPendingAsk", () => {
 		await result
 	})
 
+	it("goes by the open question when an earlier command shares its millisecond", async () => {
+		const task = buildTask()
+		await attachQueue(task)
+		task.clineMessages = [
+			{ ts: 5, type: "ask", ask: "command", text: "echo hi" },
+			{ ts: 5, type: "ask", ask: "followup", text: "Which one?" },
+		]
+		task.lastMessageTs = 5
+		fields(task).activeBlockingAskId = 1
+		expect(task.hasPendingAsk()).toBe(true)
+
+		vi.spyOn(task.messageQueueService, "isAnsweringAsk").mockReturnValue(true)
+		expect(task.hasPendingAsk()).toBe(false)
+	})
+
 	it("is false while an ask that auto-approval already decided is being shown", async () => {
 		const task = buildTask()
 		await attachQueue(task)

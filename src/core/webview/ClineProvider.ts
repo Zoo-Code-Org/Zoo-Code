@@ -2646,8 +2646,6 @@ export class ClineProvider
 		options?.beforeApply?.()
 		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
 
-		if (signal?.aborted) return
-
 		const persistModeConfig = options?.persistModeConfig ?? true
 		const persistTaskHistory = options?.persistTaskHistory ?? true
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
@@ -2656,6 +2654,7 @@ export class ClineProvider
 			let listApiConfig: ProviderSettingsEntry[]
 			try {
 				listApiConfig = await this.providerSettingsManager.listConfig()
+				signal?.throwIfAborted()
 				options?.beforeApply?.(providerSettings)
 			} catch (error) {
 				// The profile store already names the profile that is not applied, and an export would carry that name.

@@ -1058,6 +1058,46 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		}
 	})
 
+	test.each(["storing it", "reading the list"])(
+		"a profile change that finishes %s after it timed out replaces nothing",
+		async (slowStep) => {
+			vi.useFakeTimers()
+			try {
+				const manager = provider["providerSettingsManager"]
+				let stored = "test-config"
+				let finish!: () => void
+				const slowly = new Promise<void>((resolve) => (finish = resolve))
+				const entries = await manager.listConfig()
+				let reads = 0
+				manager.activateProfile = vi.fn(async (params: { name: string } | { id: string }) => {
+					if (!("name" in params)) throw new Error("by name only")
+					if (params.name === "slow-config" && slowStep === "storing it") await slowly
+					stored = params.name
+					return { name: params.name, apiProvider: providerIdentifiers.openrouter }
+				})
+				manager.listConfig = vi.fn(async () => {
+					if (reads++ === 0 && slowStep === "reading the list") await slowly
+					return entries
+				})
+				await provider.contextProxy.setValue("currentApiConfigName", "test-config")
+
+				const slow = expect(provider.activateProviderProfile({ name: "slow-config" })).rejects.toThrow(
+					"timed out",
+				)
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+				await slow
+				await provider.activateProviderProfile({ name: "later-config" })
+				finish()
+				await vi.advanceTimersByTimeAsync(100)
+
+				expect(stored).toBe("later-config")
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("later-config")
+			} finally {
+				vi.useRealTimers()
+			}
+		},
+	)
+
 	test("a start on a shared subtask is not refused over its parent, which closed when it delegated", async () => {
 		const parent = new Task({ ...defaultTaskOptions })
 		Object.assign(parent, {
@@ -1203,7 +1243,10 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				// The aborted signal prevents it from writing any state.
 				resolveFirst()
 				await expect(second).resolves.toBeUndefined()
-				expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledTimes(2)
+				await vi.advanceTimersByTimeAsync(0)
+				// The aborted activation puts the stored name back to the profile the window uses.
+				const activated = vi.mocked(provider["providerSettingsManager"].activateProfile).mock.calls
+				expect(activated).toEqual(["first", "second", "second"].map((name) => [{ name: `${name}-profile` }]))
 				// Aborted first activation wrote nothing; only second profile is set.
 				expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "first-profile")
 				expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")
