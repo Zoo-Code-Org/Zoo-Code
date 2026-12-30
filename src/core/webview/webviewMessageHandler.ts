@@ -166,8 +166,7 @@ export const webviewMessageHandler = async (
 	message: WebviewMessage,
 	marketplaceManager?: MarketplaceManager,
 ) => {
-	if (message.type !== "deleteMessageConfirm" && message.type !== "editMessageConfirm")
-		return dispatchWebviewMessage(provider, message, marketplaceManager)
+	if (message.type !== "deleteMessageConfirm") return dispatchWebviewMessage(provider, message, marketplaceManager)
 	const task = provider.getCurrentTask()
 	if (!task) return
 	const active = editingHistory.get(provider) ?? new Set<string>()
@@ -2998,14 +2997,14 @@ const dispatchWebviewMessage = async (
 		case "editMessageConfirm":
 			if (message.messageTs && message.text) {
 				// Stored messages carry no segments, so fail closed: nothing is expanded.
-				const editOwner = provider.getCurrentTask()
+
 				const editSegments = generatedSegments(message.text)
 				const resolved = await resolveIncomingImages({
 					text: message.text,
 					images: message.images,
 					segments: editSegments,
 				})
-				if (provider.getCurrentTask() !== editOwner) return
+
 				await handleEditMessageConfirm(
 					message.messageTs,
 					resolved.text,

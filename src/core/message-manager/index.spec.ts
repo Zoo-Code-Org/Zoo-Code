@@ -241,24 +241,41 @@ describe("MessageManager", () => {
 			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([earlierApi])
 		})
 
-		it.each([true, false])("keeps the prior paired follow-up answer (skipCleanup=%s)", async (skipCleanup) => {
-			const row = { ts: 100, type: "say", say: "user_feedback", messageId: "one", text: "yes" }
-			const answer = (ts: number) => ({
-				role: "user",
-				ts,
-				content: [
-					{ type: "tool_result", tool_use_id: String(ts), content: "<user_message>\nyes\n</user_message>" },
-					{ type: "text", text: "<user_message>\nyes\n</user_message>" },
-				],
-			})
-			const previous = answer(110)
-			const question = { ts: 150, role: "assistant", content: "Check the next item?" }
-			mockTask.clineMessages = [row, { ...row, ts: 200, messageId: "two" }]
-			mockTask.apiConversationHistory = [previous, question, answer(210)]
-			await manager.rewindToIndex(1, { apiCutoffTs: 200, apiCutoffMessageId: "two", skipCleanup })
-			expect(mockTask.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith([row])
-			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([previous, question])
-		})
+		it.each(
+			[true, false].flatMap((skipCleanup) => [true, false].map((withImages) => ({ skipCleanup, withImages }))),
+		)(
+			"keeps the prior paired follow-up answer (skipCleanup=$skipCleanup, withImages=$withImages)",
+			async ({ skipCleanup, withImages }) => {
+				const row = { ts: 100, type: "say", say: "user_feedback", messageId: "one", text: "yes" }
+				const answer = (ts: number) => ({
+					role: "user",
+					ts,
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: String(ts),
+							content: withImages
+								? [
+										{ type: "text", text: "<user_message>\nyes\n</user_message>" },
+										{
+											type: "image",
+											source: { type: "base64", media_type: "image/png", data: "AA==" },
+										},
+									]
+								: "<user_message>\nyes\n</user_message>",
+						},
+						{ type: "text", text: "<user_message>\nyes\n</user_message>" },
+					],
+				})
+				const previous = answer(110)
+				const question = { ts: 150, role: "assistant", content: "Check the next item?" }
+				mockTask.clineMessages = [row, { ...row, ts: 200, messageId: "two" }]
+				mockTask.apiConversationHistory = [previous, question, answer(210)]
+				await manager.rewindToIndex(1, { apiCutoffTs: 200, apiCutoffMessageId: "two", skipCleanup })
+				expect(mockTask.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith([row])
+				expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([previous, question])
+			},
+		)
 
 		it("rejects another matching prompt combined with a follow-up answer", async () => {
 			const row = { ts: 100, type: "say", say: "user_feedback", messageId: "one", text: "yes" }
