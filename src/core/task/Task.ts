@@ -4230,7 +4230,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// Switch mode if specified in a slash command's frontmatter
 		if (mode && provider && getModeBySlug(mode, state?.customModes)) {
-			const guard = { expectedCurrentTaskId: this.taskId, onlyProvider: this.apiConfiguration.apiProvider }
+			// The switch can wait for its turn, and a restored task has the same ID.
+			const ended = () => this.abort || this.abandoned
+			const guard = { expectedCurrentTaskId: this.taskId, onlyProvider: this.apiConfiguration.apiProvider, ended }
 			// Limited like a mode switch from the dashboard. The message still arrives when the switch is refused.
 			if (isRemote) await provider.handleModeSwitch(mode, null, guard).catch((e) => console.warn("Mode kept:", e))
 			else await provider.handleModeSwitch(mode, null)

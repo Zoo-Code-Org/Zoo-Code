@@ -248,8 +248,17 @@ type QueuedChangeGuard = {
 	expectedCurrentTaskId: string | null
 	/** Called once it is the change's turn, right before the first write; throwing stops the change. */
 	beforeApply?: () => void
+	/** Asked at the same moment: a mode switch changes nothing once the task that asked for it has ended. */
+	ended?: () => boolean
 	/** A mode switch keeps the current profile when the mode's own uses another provider. */
 	onlyProvider?: ProviderSettings["apiProvider"]
+}
+
+/** Which part of the open task follows a profile change. */
+type TaskRebuildOptions = {
+	forceRebuild?: boolean
+	skipCurrentTaskRebuild?: boolean
+	expectedCurrentTaskId?: string | null
 }
 
 class ModeProfileRefusedError extends Error {}
@@ -299,12 +308,6 @@ function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, t
 function assertOnProvider(apiProvider: ProviderSettings["apiProvider"], required: ProviderSettings["apiProvider"]) {
 	if (isOnProvider({ apiProvider }, required)) return
 	throw new Error(`The task's profile uses ${apiProvider}, so it can only be resumed in the IDE`)
-}
-
-/** Stops a restored instance that was never opened. */
-async function discardTask(task: Task, listeners: WeakMap<Task, Array<() => void>>) {
-	removeTaskEventListeners(listeners, task)
-	await task.abortTask(true).catch(() => {})
 }
 
 export class ClineProvider
@@ -1746,7 +1749,8 @@ export class ClineProvider
 
 			// The current task may have changed or been removed during the awaits above; never touch it.
 			if (oldTask !== currentTask) {
-				await discardTask(task, this.taskEventListeners)
+				removeTaskEventListeners(this.taskEventListeners, task)
+				await task.abortTask(true).catch(() => {})
 				return task
 			}
 
@@ -1764,7 +1768,8 @@ export class ClineProvider
 
 				// The user can close it or open another task while it stops.
 				if (this.taskRegistry.getById(oldTask.taskId) !== oldTask) {
-					await discardTask(task, this.taskEventListeners)
+					removeTaskEventListeners(this.taskEventListeners, task)
+					await task.abortTask(true).catch(() => {})
 					assertStillWanted()
 					return task
 				}
@@ -2109,7 +2114,7 @@ export class ClineProvider
 		const profile = keepProfile ? undefined : await this.getModeProfile(newMode)
 		keepProfile ||= !isOnProvider(profile, guard.onlyProvider)
 		if (!keepProfile) assertAllowed(profile)
-		if (signal.aborted) return
+		if (signal.aborted || guard.ended?.()) return
 		guard.beforeApply?.()
 		const openTaskId = guard.expectedCurrentTaskId
 		const task = target && this.getCurrentTask()
@@ -2304,14 +2309,7 @@ export class ClineProvider
 	 * @param providerSettings The new provider settings to apply
 	 * @param options.forceRebuild Force rebuilding the API handler regardless of provider/model equality
 	 */
-	private updateTaskApiHandlerIfNeeded(
-		providerSettings: ProviderSettings,
-		options: {
-			forceRebuild?: boolean
-			skipCurrentTaskRebuild?: boolean
-			expectedCurrentTaskId?: string | null
-		} = {},
-	): void {
+	private updateTaskApiHandlerIfNeeded(providerSettings: ProviderSettings, options: TaskRebuildOptions = {}): void {
 		if (options.skipCurrentTaskRebuild) return
 		const task = this.getCurrentTask()
 		if (!task || !isExpectedTask(task, options.expectedCurrentTaskId)) return
@@ -2585,7 +2583,7 @@ export class ClineProvider
 
 	private async persistStickyProviderProfileToCurrentTask(
 		apiConfigName: string,
-		options: { skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string | null } = {},
+		options: TaskRebuildOptions = {},
 	): Promise<void> {
 		if (options.skipCurrentTaskRebuild) return
 		const task = this.getCurrentTask()
@@ -2649,6 +2647,8 @@ export class ClineProvider
 		const persistModeConfig = options?.persistModeConfig ?? true
 		const persistTaskHistory = options?.persistTaskHistory ?? true
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
+		// The profile the window uses, read when it is needed: after a timeout, a later change may have picked another one.
+		const used = () => ({ name: this.contextProxy.getValue("currentApiConfigName") ?? "default" })
 
 		if (!skipCurrentTaskRebuild) {
 			let listApiConfig: ProviderSettingsEntry[]
@@ -2659,9 +2659,9 @@ export class ClineProvider
 			} catch (error) {
 				// The profile store already names the profile that is not applied, and an export would carry that name.
 				// After a timeout this waits for its turn, because a later activation can be running, and then keeps that one.
-				const kept = () => this.contextProxy.getValue("currentApiConfigName") ?? "default"
-				const keep = () => this.providerSettingsManager.activateProfile({ name: kept() })
-				const report = (e: unknown) => this.log(`Failed to keep profile '${kept()}' active: ${e}`)
+				const keep = () => this.providerSettingsManager.activateProfile(used())
+				const message = t("common:errors.update_profile_model_partial")
+				const report = (e: unknown) => vscode.window.showErrorMessage(`${message} ${e}`)
 				await (signal?.aborted ? this.enqueueProviderProfileMutation(keep) : keep()).catch(report)
 				throw error
 			}
@@ -2678,6 +2678,11 @@ export class ClineProvider
 		if (id && persistModeConfig) {
 			await this.setModeConfig(mode, id)
 		}
+
+		// It timed out after its settings applied, so a later change can be done or running. In its turn, this finishes
+		// with the profile in use by then, which is its own when nothing came later.
+		const finish = (next: AbortSignal) => this.activateProviderProfileUnlocked(used(), options, next)
+		if (signal?.aborted) return this.enqueueProviderProfileMutation(finish)
 
 		// Change the provider for the current task.
 		const expectedCurrentTaskId = options?.expectedCurrentTaskId

@@ -5019,7 +5019,12 @@ describe("Cline", () => {
 				expect(handleModeSwitchSpy).toHaveBeenCalledExactlyOnceWith("code", null, {
 					expectedCurrentTaskId: task.taskId,
 					onlyProvider: mockApiConfig.apiProvider,
+					ended: expect.any(Function),
 				})
+				const { ended } = handleModeSwitchSpy.mock.calls[0][2]!
+				expect(ended!()).toBe(false)
+				await task.abortTask(true)
+				expect(ended!()).toBe(true)
 				expect(content[0].text).toContain("run /commit")
 				expect(warn).toHaveBeenCalled()
 				warn.mockRestore()

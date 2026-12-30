@@ -361,6 +361,27 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect(setValue).not.toHaveBeenCalled()
 		})
 
+		it("changes nothing when the task that asked for it ended while it waited", async () => {
+			const setValue = vi.spyOn(provider.contextProxy, "setValue")
+			let release!: () => void
+			const earlier = provider["enqueueProviderProfileMutation"](
+				() => new Promise<void>((resolve) => (release = resolve)),
+			)
+			let hasEnded = false
+			const guard = { expectedCurrentTaskId: null, ended: () => hasEnded }
+			const change = provider.handleModeSwitch("architect", null, guard)
+			await vi.waitFor(() => expect(release).toBeDefined())
+			hasEnded = true
+			release()
+			await earlier
+			await change
+			expect(setValue).not.toHaveBeenCalled()
+
+			hasEnded = false
+			await provider.handleModeSwitch("architect", null, guard)
+			expect(setValue).toHaveBeenCalledWith("mode", "architect")
+		})
+
 		it.each(["../../elsewhere", "a/b", "a\\b", "unknown"])(
 			"refuses a switch from outside the chat to %j, which is no mode",
 			async (mode) => {

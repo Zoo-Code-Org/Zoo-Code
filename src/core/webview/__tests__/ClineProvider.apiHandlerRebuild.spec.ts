@@ -1098,6 +1098,71 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		},
 	)
 
+	test.each([
+		{ later: "a later profile", name: "later-config" },
+		{ later: "its own profile when none came later", name: "slow-config" },
+	])("a profile change that times out after its settings applied leaves the task on $later", async ({ name }) => {
+		vi.useFakeTimers()
+		try {
+			const task = new Task({ ...defaultTaskOptions })
+			await provider.addClineToStack(task)
+			const manager = provider["providerSettingsManager"]
+			const modelOf = (profile: string) => `model-of/${profile}`
+			manager.activateProfile = vi.fn(async (params: { name: string } | { id: string }) => {
+				if (!("name" in params)) throw new Error("by name only")
+				const openRouterModelId = modelOf(params.name)
+				return { name: params.name, apiProvider: providerIdentifiers.openrouter, openRouterModelId }
+			})
+			const getState = provider.getState.bind(provider)
+			let finishRead!: () => void
+			const reading = new Promise<void>((resolve) => (finishRead = resolve))
+			vi.spyOn(provider, "getState").mockImplementationOnce(async () => {
+				await reading
+				return getState()
+			})
+
+			const slow = expect(provider.activateProviderProfile({ name: "slow-config" })).rejects.toThrow("timed out")
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			await slow
+			if (name !== "slow-config") await provider.activateProviderProfile({ name })
+			vi.mocked(task.setTaskApiConfigName).mockClear()
+			vi.mocked(task.updateApiConfiguration).mockClear()
+			finishRead()
+			await vi.advanceTimersByTimeAsync(100)
+
+			expect(vi.mocked(task.setTaskApiConfigName).mock.calls).toEqual([[name]])
+			expect(task.updateApiConfiguration).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ openRouterModelId: modelOf(name) }),
+			)
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe(name)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	test("tells the user when a refused profile change cannot put the stored profile back", async () => {
+		const manager = provider["providerSettingsManager"]
+		await provider.contextProxy.setValue("currentApiConfigName", "test-config")
+		manager.activateProfile = vi
+			.fn()
+			.mockResolvedValueOnce({ name: "other", apiProvider: providerIdentifiers.openrouter })
+			.mockRejectedValueOnce(new Error("the store is locked"))
+		const beforeApply = (profile?: unknown) => {
+			if (profile) throw new Error("not allowed")
+		}
+		vi.mocked(vscode.window.showErrorMessage).mockClear()
+
+		await expect(provider.activateProviderProfile({ name: "other" }, { beforeApply })).rejects.toThrow(
+			"not allowed",
+		)
+
+		expect(manager.activateProfile).toHaveBeenLastCalledWith({ name: "test-config" })
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+			expect.stringContaining("the store is locked"),
+		)
+		expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("test-config")
+	})
+
 	test("a start on a shared subtask is not refused over its parent, which closed when it delegated", async () => {
 		const parent = new Task({ ...defaultTaskOptions })
 		Object.assign(parent, {
