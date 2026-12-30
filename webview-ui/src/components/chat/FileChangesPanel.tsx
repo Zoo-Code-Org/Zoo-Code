@@ -86,7 +86,11 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 	const [finalContentByPath, setFinalContentByPath] = useState<Record<string, string | null>>({})
 	// Match each disk response to the exact expansion that requested it.
 	const pendingPathsRef = useRef(new Map<string, string>())
-	const refreshAfterRead = useRef(new Set<string>())
+	const refreshAfterRead = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+	const cancelRefresh = useCallback((key: string) => {
+		clearTimeout(refreshAfterRead.current.get(key))
+		return refreshAfterRead.current.delete(key)
+	}, [])
 	const requestPreview = useCallback((key: string) => {
 		const requestId = crypto.randomUUID()
 		pendingPathsRef.current.set(key, requestId)
@@ -104,9 +108,13 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 
 	useEffect(() => {
 		pendingPathsRef.current.clear()
-		refreshAfterRead.current.clear()
 		setExpandedPaths(new Set())
 		setFinalContentByPath({})
+		const timers = refreshAfterRead.current
+		return () => {
+			for (const timer of timers.values()) clearTimeout(timer)
+			timers.clear()
+		}
 	}, [taskId])
 
 	// Originals are keyed by message id, which is stable across message updates, so they only reset per task
@@ -170,10 +178,17 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			}
 			// Coalesce request revisions while the host is reading the same open row.
 			if (sameRow && pendingPathsRef.current.has(key)) {
-				refreshAfterRead.current.add(key)
+				// A lost reply must not block every later revision of this open row.
+				if (!refreshAfterRead.current.has(key)) {
+					const timer = setTimeout(() => {
+						refreshAfterRead.current.delete(key)
+						requestPreview(key)
+					}, 5000)
+					refreshAfterRead.current.set(key, timer)
+				}
 				unchanged.add(key)
 			} else {
-				refreshAfterRead.current.delete(key)
+				cancelRefresh(key)
 				pendingPathsRef.current.delete(key)
 			}
 			discarded.push(key)
@@ -188,7 +203,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			if (unchanged.has(key)) continue
 			requestPreview(key)
 		}
-	}, [byPath, expandedPaths, taskId, revision, panelExpanded, requestPreview])
+	}, [byPath, expandedPaths, taskId, revision, panelExpanded, requestPreview, cancelRefresh])
 
 	// Aggregate total lines added/removed across all files for the panel header
 	const totalStats = useMemo(() => {
@@ -246,7 +261,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			if (message.type === "fileContent" && message.fileContent?.path != null) {
 				const fc = message.fileContent
 				if (!message.requestId || pendingPathsRef.current.get(fc.path) !== message.requestId) return
-				if (refreshAfterRead.current.delete(fc.path)) {
+				if (cancelRefresh(fc.path)) {
 					requestPreview(fc.path)
 					return
 				}
@@ -263,7 +278,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		}
 		window.addEventListener("message", handler)
 		return () => window.removeEventListener("message", handler)
-	}, [taskId, requestPreview])
+	}, [taskId, requestPreview, cancelRefresh])
 
 	if (fileChanges.length === 0) return null
 

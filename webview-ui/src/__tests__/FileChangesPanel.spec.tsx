@@ -500,6 +500,43 @@ describe("FileChangesPanel", () => {
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-base")
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("+changed")
 		})
+		it.each([true, false])("bounds a lost preview reply while expanded=%s", (open) => {
+			vi.useFakeTimers()
+			try {
+				const edit = createEditWithOriginal({ originalContent: "start\n" })
+				const { rerender } = renderPanel([edit], "task-A")
+				expandRow()
+				const stale = requestsOfType("readFileContent")[0].requestId
+				rerender(
+					<TranslationProvider>
+						<FileChangesPanel
+							taskId="task-A"
+							clineMessages={[edit, { ts: TS + 1, type: "say", say: "api_req_started" }]}
+						/>
+					</TranslationProvider>,
+				)
+				if (!open) fireEvent.click(screen.getByTestId("accordian-toggle"))
+				vi.advanceTimersByTime(4999)
+				expect(requestsOfType("readFileContent")).toHaveLength(1)
+				vi.advanceTimersByTime(1)
+				expect(requestsOfType("readFileContent")).toHaveLength(open ? 2 : 1)
+				if (open) {
+					respond({
+						type: "fileContent",
+						requestId: stale,
+						fileContent: { path: "src/foo.ts", content: "old row\n" },
+					})
+					expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("+old row")
+					respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "fresh row\n" } })
+					expect(screen.getByTestId("accordian-code")).toHaveTextContent("+fresh row")
+				}
+				vi.advanceTimersByTime(10000)
+				expect(requestsOfType("readFileContent")).toHaveLength(open ? 2 : 1)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
 		it("refreshes an open preview once per request even without a new tool edit", () => {
 			const edit = createEditWithOriginal({ originalContent: "start\n" })
 			const { rerender } = renderPanel([edit], "task-A")
