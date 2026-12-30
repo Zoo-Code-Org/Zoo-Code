@@ -74,6 +74,88 @@ describe("MessageManager", () => {
 			await manager.rewindToIndex(1, { apiCutoffMessageId: id, skipCleanup: true })
 			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([previous, answer])
 		})
+		it.each(["chat", "api", "rollback", "replaced"] as const)(
+			"protects history and artifacts on %s failure",
+			async (failure) => {
+				const rows = [{ ts: 300, type: "say", say: "user_feedback", messageId: "selected", text: "remove" }]
+				const api = [{ ts: 300, role: "user", messageId: "selected", content: "remove" }]
+				mockTask.clineMessages = rows
+				mockTask.apiConversationHistory = api
+				const cleanup = vi.fn(() => Promise.resolve())
+				manager["cleanupOrphanedArtifacts"] = cleanup
+				const newer = [...rows, { ...rows[0], ts: 400 }]
+				mockTask.overwriteClineMessages.mockImplementation(async (next: typeof rows) => {
+					mockTask.clineMessages = next
+					return next === rows ? failure !== "rollback" : failure !== "chat"
+				})
+				mockTask.overwriteApiConversationHistory.mockImplementation(async (next: typeof api) => {
+					mockTask.apiConversationHistory = next
+					if (failure === "replaced") mockTask.clineMessages = newer
+					return false
+				})
+				await expect(manager.rewindToIndex(0, { apiCutoffMessageId: "selected" })).rejects.toThrow(
+					failure === "rollback" ? "could not be restored" : "Failed to save rewound",
+				)
+				expect(cleanup).not.toHaveBeenCalled()
+				expect(mockTask.clineMessages).toBe(failure === "replaced" ? newer : rows)
+				expect(mockTask.apiConversationHistory).toBe(api)
+				if (failure === "chat") expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+				if (failure === "rollback" || failure === "api")
+					expect(mockTask.overwriteClineMessages).toHaveBeenLastCalledWith(rows)
+				if (failure === "replaced") expect(mockTask.overwriteClineMessages).toHaveBeenCalledOnce()
+			},
+		)
+
+		it.each(["chat", "api"] as const)(
+			"does not overwrite an append while %s persistence is stalled",
+			async (pending) => {
+				mockTask.clineMessages = [
+					{ ts: 300, type: "say", say: "user_feedback", messageId: "selected", text: "remove" },
+				]
+				mockTask.apiConversationHistory = [{ ts: 300, role: "user", messageId: "selected", content: "remove" }]
+
+				let started!: () => void
+				const waiting = new Promise<void>((resolve) => {
+					started = resolve
+				})
+				let finish!: (saved: boolean) => void
+				const write = new Promise<boolean>((resolve) => {
+					finish = resolve
+				})
+				mockTask.overwriteClineMessages.mockImplementationOnce((rows: typeof mockTask.clineMessages) => {
+					mockTask.clineMessages = rows
+					if (pending === "chat") {
+						started()
+						return write
+					}
+					return Promise.resolve(true)
+				})
+				mockTask.overwriteApiConversationHistory.mockImplementationOnce(
+					(messages: typeof mockTask.apiConversationHistory) => {
+						mockTask.apiConversationHistory = messages
+						started()
+						return write
+					},
+				)
+				const rewind = manager.rewindToIndex(0, { apiCutoffMessageId: "selected", skipCleanup: true })
+				await waiting
+				const row = { ts: 400, type: "say", say: "text", text: "later" }
+				const turn = { ts: 400, role: "assistant", content: "later" }
+				mockTask.clineMessages.push(row)
+				if (pending === "api") mockTask.apiConversationHistory.push(turn)
+				finish(pending === "chat")
+				await expect(rewind).rejects.toThrow(
+					pending === "chat" ? "Conversation changed" : "Failed to save rewound API history",
+				)
+				expect(mockTask.clineMessages).toEqual([row])
+				expect(mockTask.apiConversationHistory).toEqual(
+					pending === "chat" ? [{ ts: 300, role: "user", messageId: "selected", content: "remove" }] : [turn],
+				)
+				expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledTimes(pending === "chat" ? 0 : 1)
+				expect(mockTask.overwriteClineMessages).toHaveBeenCalledOnce()
+			},
+		)
+
 		it("propagates API history write failure instead of reporting a completed rewind", async () => {
 			mockTask.clineMessages = [
 				{ ts: 300, type: "say", say: "user_feedback", messageId: "selected", text: "remove" },

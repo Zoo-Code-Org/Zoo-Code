@@ -325,6 +325,7 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 			const keptApi = task.apiConversationHistory.slice(0, 2)
 			taskDouble.overwriteClineMessages.mockImplementationOnce(async (messages) => {
 				task.clineMessages = messages
+				return true
 			})
 			taskDouble.overwriteApiConversationHistory.mockImplementationOnce(async (messages) => {
 				task.apiConversationHistory = messages

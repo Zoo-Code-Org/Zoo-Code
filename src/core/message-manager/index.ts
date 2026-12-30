@@ -89,8 +89,37 @@ export class MessageManager {
 				: this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
 
 		const removedIds = this.collectRemovedContextEventIds(toIndex)
-		await this.truncateClineMessages(toIndex)
-		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
+		const originalRows = this.task.clineMessages
+		const retained = originalRows.slice(0, toIndex)
+		const ownsRows = () =>
+			this.task.clineMessages === retained && retained.length === toIndex && !this.task.abandoned
+		const sourceHistory = this.task.apiConversationHistory
+		const sourceLength = sourceHistory.length
+		const savingRows = this.task.overwriteClineMessages(retained)
+		const pendingRows = this.task.clineMessages
+		const pendingCount = pendingRows.length
+		if ((await savingRows) === false) {
+			if (ownsRows()) await this.task.overwriteClineMessages(originalRows, false)
+			throw new Error("Failed to save rewound chat history")
+		}
+		try {
+			if (
+				this.task.abandoned ||
+				this.task.clineMessages !== pendingRows ||
+				pendingRows.length !== pendingCount ||
+				sourceHistory !== this.task.apiConversationHistory ||
+				sourceHistory.length !== sourceLength
+			)
+				throw new Error("Conversation changed while saving the rewind")
+			await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
+		} catch (error) {
+			// Never replace a successor's rows or messages appended while the API write was pending.
+			if (ownsRows()) {
+				if ((await this.task.overwriteClineMessages(originalRows)) === false)
+					throw new AggregateError([error], "Rewind failed and chat history could not be restored")
+			}
+			throw error
+		}
 	}
 
 	/** Resolve before applying the workspace checkpoint or deleting either history. */
@@ -264,13 +293,6 @@ export class MessageManager {
 	}
 
 	/**
-	 * Truncate clineMessages to the specified index.
-	 */
-	private async truncateClineMessages(toIndex: number): Promise<void> {
-		await this.task.overwriteClineMessages(this.task.clineMessages.slice(0, toIndex))
-	}
-
-	/**
 	 * Truncate API history by timestamp, remove orphaned summaries/markers,
 	 * and clean up orphaned tags - all in a single write operation.
 	 *
@@ -355,7 +377,21 @@ export class MessageManager {
 			apiHistory = cleanupAfterTruncation(apiHistory)
 		}
 
-		// Step 6: Cleanup orphaned command output artifacts
+		const historyChanged =
+			apiHistory.length !== originalHistory.length || apiHistory.some((msg, i) => msg !== originalHistory[i])
+
+		const retainedCount = apiHistory.length
+		if (historyChanged && (await this.task.overwriteApiConversationHistory(apiHistory)) === false) {
+			if (
+				this.task.apiConversationHistory === apiHistory &&
+				apiHistory.length === retainedCount &&
+				!this.task.abandoned
+			)
+				await this.task.overwriteApiConversationHistory(originalHistory, false)
+			throw new Error("Failed to save rewound API history")
+		}
+
+		// Only remove artifacts once both histories have been saved.
 		// Collect timestamps from remaining messages to identify valid artifact IDs
 		// Artifacts whose IDs don't match any remaining message timestamp will be removed
 		if (!skipCleanup) {
@@ -379,15 +415,6 @@ export class MessageManager {
 			this.cleanupOrphanedArtifacts(validIds).catch((error) => {
 				console.error("[MessageManager] Error cleaning up orphaned command output artifacts:", error)
 			})
-		}
-
-		// Only write if the history actually changed
-		const historyChanged =
-			apiHistory.length !== originalHistory.length || apiHistory.some((msg, i) => msg !== originalHistory[i])
-
-		if (historyChanged) {
-			if ((await this.task.overwriteApiConversationHistory(apiHistory)) === false)
-				throw new Error("Failed to save rewound API history")
 		}
 	}
 

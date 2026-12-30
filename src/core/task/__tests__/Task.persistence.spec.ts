@@ -1684,6 +1684,18 @@ describe("Task persistence", () => {
 			expect(mockSaveTaskMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: true }))
 		})
 
+		it("reports a failed chat replacement to the rewind caller", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			mockSaveTaskMessages.mockRejectedValueOnce(new Error("replacement failed"))
+			expect(await task.overwriteClineMessages([])).toBe(false)
+			expect(mockSaveTaskMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: false, messages: [] }))
+		})
+
 		it("uses authoritative replacement for explicit UI history overwrites", async () => {
 			const task = new Task({
 				provider: mockProvider,
