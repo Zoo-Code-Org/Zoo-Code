@@ -373,7 +373,19 @@ export class OutputInterceptor {
 				file = null
 			} else {
 				const complete = file.replace(/\.partial$/, ".ready")
-				this.completedPath ??= fs.promises.rename(file, complete).then(() => complete)
+				const partial = file
+				this.completedPath ??= fs.promises
+					.rename(partial, complete)
+					.catch(async (error: unknown) => {
+						// A Windows reader may deny deletion but still allow linking the closed capture.
+						if (!["EBUSY", "EPERM", "EACCES"].includes(getErrorCode(error) ?? "")) throw error
+						if (ownsCapture && !(await ownsCapture())) throw error
+						await fs.promises.link(partial, complete)
+						await fs.promises
+							.unlink(partial)
+							.catch((cause) => console.warn("Could not remove staged capture", cause))
+					})
+					.then(() => complete)
 				file = await this.completedPath.catch((error: unknown) => {
 					this.recordSpillFailure(error)
 					return null

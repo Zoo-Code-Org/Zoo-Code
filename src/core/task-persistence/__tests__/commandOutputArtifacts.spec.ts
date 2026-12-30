@@ -175,11 +175,25 @@ describe("task command output references", () => {
 		expect(await fs.readFile(path.join(directory, "output-1.txt"), "utf8")).toBe("retry")
 	})
 
-	it("falls back to an exclusive copy when the filesystem cannot create hard links", async () => {
+	it("keeps the source private when linking is denied", async () => {
+		const source = path.join(directory, "source")
+		await fs.writeFile(source, "original")
+		const copy = vi.mocked(fs.copyFile).mockClear()
+		vi.mocked(fs.link).mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EACCES" }))
+		await expect(registerCommandOutput(directory, { file: source })).rejects.toMatchObject({ code: "EACCES" })
+		expect(copy).not.toHaveBeenCalled()
+		expect(await fs.readdir(directory)).toEqual(["source"])
+		expect(await fs.readFile(source, "utf8")).toBe("original")
+	})
+
+	it.each(["ENOTSUP", "EPERM", "EXDEV"])("falls back to a complete copy for %s", async (code) => {
+		const copy = vi.mocked(fs.copyFile).mockClear()
 		const source = path.join(directory, "cmd-123.txt")
 		await fs.writeFile(source, "portable output")
-		vi.mocked(fs.link).mockRejectedValueOnce(Object.assign(new Error("not supported"), { code: "ENOTSUP" }))
+		vi.mocked(fs.link).mockRejectedValueOnce(Object.assign(new Error("not supported"), { code }))
 		expect(await registerCommandOutput(directory, { file: source })).toBe("output-1")
+		expect(copy).toHaveBeenCalledWith(source, expect.stringMatching(/\.tmp$/))
+		expect(await fs.readFile(source, "utf8")).toBe("portable output")
 		expect(await fs.readFile(path.join(directory, "output-1.txt"), "utf8")).toBe("portable output")
 	})
 

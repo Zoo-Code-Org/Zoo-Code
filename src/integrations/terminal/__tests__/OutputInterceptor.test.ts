@@ -24,6 +24,7 @@ vi.mock("fs", () => ({
 	createWriteStream: vi.fn(),
 	promises: {
 		rename: vi.fn(),
+		link: vi.fn(),
 		readdir: vi.fn(),
 		unlink: vi.fn(),
 	},
@@ -307,7 +308,7 @@ describe("OutputInterceptor", () => {
 		expect(result.preview).toBe(head + "\n[...4 bytes omitted...]\n" + tail + "z")
 	})
 
-	it.each([false, true, "failed", "replaced"] as const)(
+	it.each([false, true, "failed", "replaced", "locked"] as const)(
 		"closes the staged capture before recovery (discard: %s)",
 		async (discard) => {
 			const realFs = await vi.importActual<typeof fs>("fs")
@@ -323,7 +324,13 @@ describe("OutputInterceptor", () => {
 				})
 				vi.mocked(fs.existsSync).mockReturnValueOnce(true)
 				if (discard === "failed") vi.mocked(fs.promises.rename).mockRejectedValueOnce(new Error("denied"))
-				else if (discard) vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
+				else if (discard === "locked") {
+					vi.mocked(fs.promises.rename).mockRejectedValueOnce(
+						Object.assign(new Error("busy"), { code: "EBUSY" }),
+					)
+					vi.mocked(fs.promises.link).mockImplementationOnce(realFs.promises.link)
+					vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
+				} else if (discard) vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
 				else vi.mocked(fs.promises.rename).mockImplementationOnce(realFs.promises.rename)
 				vi.mocked(fs.createWriteStream).mockImplementationOnce(realFs.createWriteStream)
 				const output = "z".repeat(60000)
@@ -349,7 +356,7 @@ describe("OutputInterceptor", () => {
 					expect(result.artifactPath).toBeNull()
 					expect(result.truncated).toBe(true)
 					expect(interceptor.getArtifactPath()).toBeNull()
-				} else if (discard) {
+				} else if (discard && discard !== "locked") {
 					expect(result.artifactPath).toBeNull()
 					expect(await realFs.promises.readdir(folder)).toEqual([])
 				} else {
@@ -357,6 +364,7 @@ describe("OutputInterceptor", () => {
 					expect((await interceptor.finalize()).artifactPath).toBe(result.artifactPath)
 					expect(interceptor.getArtifactPath()).toEqual(result.artifactPath)
 					expect(await realFs.promises.readFile(result.artifactPath!, "utf8")).toBe(output)
+					expect(await realFs.promises.readdir(folder)).toEqual([path.basename(result.artifactPath!)])
 				}
 			} finally {
 				await realFs.promises.rm(folder, { recursive: true, force: true })
