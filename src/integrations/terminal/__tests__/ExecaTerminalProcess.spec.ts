@@ -256,7 +256,7 @@ describe("ExecaTerminalProcess", () => {
 			}
 		})
 
-		it("signals the shell immediately while the Windows descendant lookup is pending", async () => {
+		it.each(["ESRCH", "EPERM"])("signals every Windows child even after %s", async (code) => {
 			Object.defineProperty(process, "platform", { value: "win32" })
 			let finish!: () => void
 			streamControl.wait = new Promise<void>((resolve) => {
@@ -268,7 +268,14 @@ describe("ExecaTerminalProcess", () => {
 					resolveLookup = resolve
 				}),
 			)
-			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+			const failure = Object.assign(new Error("child disappeared or was denied"), { code })
+			const kill = vi
+				.spyOn(process, "kill")
+				.mockReturnValue(true)
+				.mockImplementationOnce(() => {
+					throw failure
+				})
 			const running = terminalProcess.run("long command")
 			try {
 				expect(getChildProcesses).not.toHaveBeenCalled()
@@ -290,8 +297,12 @@ describe("ExecaTerminalProcess", () => {
 					[mockPid + 1, "SIGKILL"],
 				])
 				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+				if (code === "ESRCH") expect(warn).not.toHaveBeenCalled()
+				else expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(String(mockPid + 2)), failure)
 				expect(streamControl.kill.mock.invocationCallOrder[0]).toBeLessThan(kill.mock.invocationCallOrder[0])
 			} finally {
+				kill.mockRestore()
+				warn.mockRestore()
 				resolveLookup([])
 				finish()
 				await running
