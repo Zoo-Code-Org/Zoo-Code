@@ -12,6 +12,7 @@ import {
 	partialFlushDecision,
 	projectClineMessageForRemote,
 	projectClineMessagesForSnapshot,
+	projectPickerState,
 	readTaskMode,
 	remoteMessageKey,
 	requeueRemoteEventsKeepingNewest,
@@ -39,8 +40,6 @@ const PARTIAL_EVENT_MIN_INTERVAL_MS = 75
 const EVENT_BATCH_MAX_CHARS = 1_500_000
 /** Events kept while uploads wait; when older ones are dropped, a new snapshot replaces them. */
 const MAX_PENDING_EVENTS = 1_000
-/** The server refuses a whole presence update when one field is over its limit. */
-const PRESENCE_LIMITS = { modes: 100, slug: 64, name: 120, description: 500 }
 
 export type ZooRemoteControlBridgeDeps = {
 	api: Pick<RooCodeAPI, "on" | "off">
@@ -205,10 +204,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				}
 				this.lifecycleEpoch += 1
 				this.consentedTaskIds.clear()
+				this.transcripts.clear()
 				this.consentTask(taskId)
 				this.consentToken = getCachedZooCodeToken() || undefined
 				this.dropContentOfUnconsentedTasks()
-				this.transcripts.clear()
 			} else {
 				this.clearConsent()
 			}
@@ -237,6 +236,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private consentTask(taskId: string): void {
 		this.consentedTaskIds.add(taskId)
+		// The user can open another task before the first upload, for example while the server is unavailable.
+		this.transcripts.track(this.provider.getCurrentTask())
 		setZooRemoteControlConsentedTasks(this.consentedTaskIds)
 	}
 
@@ -550,11 +551,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	/** What the chat box's mode and model pickers show, so the dashboard can offer the same choices. */
-	private async readPickerState(): Promise<{
-		mode?: string
-		modes?: { slug: string; name: string; description?: string }[]
-		modelId?: string
-	}> {
+	private async readPickerState(): Promise<Partial<ReturnType<typeof projectPickerState>>> {
 		try {
 			const state = await this.provider.getState()
 			// A shared task can run on another profile and mode than the selected ones, and the chat box shows the task's.
@@ -562,21 +559,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			const shared = this.acceptsTaskContent(task?.taskId) ? task : undefined
 			const configuration = shared?.apiConfiguration ?? state.apiConfiguration
 			const mode = readTaskMode(shared) ?? state.mode
-			const fits = (slug: string | undefined) => slug !== undefined && slug.length <= PRESENCE_LIMITS.slug
-			return {
-				mode: fits(mode) ? mode : undefined,
-				modes: getAllModes(state.customModes)
-					.filter((mode) => fits(mode.slug))
-					.slice(0, PRESENCE_LIMITS.modes)
-					.map((mode) => ({
-						slug: mode.slug,
-						name: mode.name.slice(0, PRESENCE_LIMITS.name),
-						...(mode.description
-							? { description: mode.description.slice(0, PRESENCE_LIMITS.description) }
-							: {}),
-					})),
-				modelId: configuration?.zooGatewayModelId,
-			}
+			return projectPickerState(mode, getAllModes(state.customModes), configuration)
 		} catch {
 			return {}
 		}

@@ -54,6 +54,22 @@ describe("ZooRemoteTranscripts", () => {
 		expect(transcripts.outdated(reopened, all)).toBe(reopened)
 	})
 
+	it("remembers a new task before its first message, and forgets one that closed without any", () => {
+		const task = open("a")
+		const transcripts = new ZooRemoteTranscripts<Task>()
+		transcripts.track(task)
+		expect(transcripts.outdated(task, all)).toBeUndefined()
+		task.clineMessages.push(...messages(1))
+		expect(transcripts.outdated(undefined, all)).toBe(task)
+
+		const empty = open("b")
+		transcripts.clear()
+		transcripts.track(empty)
+		expect(transcripts.outdated(undefined, all)).toBeUndefined()
+		empty.clineMessages.push(...messages(1))
+		expect(transcripts.outdated(undefined, all)).toBeUndefined()
+	})
+
 	it("needs a snapshot for a task whose messages were all deleted, also in a new session", () => {
 		const task = open("a", 1)
 		const transcripts = sent(task)
