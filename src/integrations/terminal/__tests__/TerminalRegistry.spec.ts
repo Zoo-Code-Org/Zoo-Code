@@ -168,6 +168,32 @@ describe("TerminalRegistry", () => {
 			expect(await TerminalRegistry.getOrCreateTerminal("/test/path", "third", "vscode")).toBe(first)
 		})
 
+		it("keeps a detached command readable across reuse until its summary is saved", async () => {
+			const terminal = await TerminalRegistry.getOrCreateTerminal("/test/path", "reuse", "execa")
+			if (!(terminal instanceof ExecaTerminal)) throw new Error("Expected an Execa terminal")
+			const done = vi.fn()
+			const command = terminal.runCommand("test", {
+				onLine: vi.fn(),
+				onCompleted: done,
+				onShellExecutionStarted: vi.fn(),
+				onShellExecutionComplete: vi.fn(),
+			})
+			command.continue()
+			await vi.waitFor(() => expect(done).toHaveBeenCalledOnce())
+			const commits: Array<() => void> = []
+			expect(terminal.getUnretrievedOutput(commits)).toBe("output\n")
+			const later = terminal.runCommand("later", {
+				onLine: vi.fn(),
+				onCompleted: vi.fn(),
+				onShellExecutionStarted: vi.fn(),
+				onShellExecutionComplete: vi.fn(),
+			})
+			await later
+			expect(terminal.getProcessesWithOutput()).toEqual([command])
+			for (const commit of commits) commit()
+			expect(terminal.getProcessesWithOutput()).toEqual([])
+			expect(terminal.getUnretrievedOutput()).toBe("")
+		})
 		it("retains recent unread terminals without closing user tabs or evicting the live owner", async () => {
 			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "live", "vscode")
 			if (!(first instanceof Terminal)) throw new Error("Expected a VS Code terminal")

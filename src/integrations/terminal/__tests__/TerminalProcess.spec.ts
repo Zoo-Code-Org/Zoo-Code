@@ -941,6 +941,15 @@ describe("TerminalProcess", () => {
 	})
 
 	describe("getUnretrievedOutput", () => {
+		it("acknowledges only the observed prefix after the shell drops the end marker", () => {
+			terminalProcess["fullOutput"] = "saved\npending\x1b]633;D\x07"
+			terminalProcess["lastRetrievedIndex"] = 6
+			const actions: Array<() => void> = []
+			expect(terminalProcess.getUnretrievedOutput(actions)).toBe("pending")
+			terminalProcess["fullOutput"] = "saved\npending"
+			for (const action of actions) action()
+			expect(terminalProcess.getUnretrievedOutput()).toBe("")
+		})
 		it("returns and clears unretrieved output", () => {
 			terminalProcess["fullOutput"] = `\x1b]633;C\x07previous\nnew output\x1b]633;D\x07`
 			terminalProcess["lastRetrievedIndex"] = 17 // After "previous\n"

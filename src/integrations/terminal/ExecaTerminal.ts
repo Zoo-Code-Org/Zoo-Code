@@ -20,6 +20,8 @@ export class ExecaTerminal extends BaseTerminal {
 
 		const process = new ExecaTerminalProcess(this)
 		process.command = command
+		// The shell provider queues unread output on shell end. Execa replaces its slot here.
+		if (this.process?.hasUnretrievedOutput()) this.completedProcesses.unshift(this.process)
 		this.process = process
 
 		process.on("line", (line) => callbacks.onLine(line, process))

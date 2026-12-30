@@ -144,9 +144,9 @@ export abstract class BaseTerminalProcess extends EventEmitter<RooTerminalProces
 			return
 		}
 		const offset = this.lastRetrievedIndex
-		const buffer = this.fullOutput
+		const prefix = this.fullOutput.slice(offset, offset + length)
 		onCommit.push(() => {
-			if (this.lastRetrievedIndex === offset && this.fullOutput.startsWith(buffer))
+			if (this.lastRetrievedIndex === offset && this.fullOutput.startsWith(prefix, offset))
 				this.lastRetrievedIndex += length
 		})
 	}
