@@ -322,6 +322,17 @@ describe("remote commands on a real task", () => {
 					),
 				"messageResponse",
 			],
+			[
+				"feedback typed with a button in the IDE, which belongs to that decision",
+				(task: Task) =>
+					task.handleWebviewAskResponse(
+						"yesButtonClicked",
+						"use the trash instead",
+						[],
+						userSegments("use the trash instead"),
+					),
+				"yesButtonClicked",
+			],
 		] as const)("goes before %s, in the order they were sent", async (_name, decide, response) => {
 			const task = buildTask()
 			await attachQueue(task)

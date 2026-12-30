@@ -103,7 +103,13 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		expect(taskHistoryStore.atomicReadAndUpdate).not.toHaveBeenCalled()
 	})
 
-	it("hands the child the remote messages that arrived while the parent was closing", async () => {
+	it.each([
+		{ when: "to the child", navigates: false },
+		{
+			when: "to the parent when it opens again, if the user closed the child by opening another task",
+			navigates: true,
+		},
+	])("hands the remote messages that arrived while the parent was closing $when", async ({ navigates }) => {
 		const parentTask = { ...makeParentTask(), messageQueueService: new MessageQueueService() }
 		const child = {
 			taskId: "child-1",
@@ -123,10 +129,17 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				parentTask.messageQueueService.addMessage("last moment", undefined, undefined, { remote: true })
 				parentTask.messageQueueService.dispose()
 			}),
-			createTask: vi.fn().mockResolvedValue(child),
+			createTask: vi.fn(async () => {
+				provider["taskRegistry"].push(asTask(child))
+				return asTask(child)
+			}),
 			log: vi.fn(),
 			isViewLaunched: false,
-			taskHistoryStore: makeStoreStub(),
+			taskHistoryStore: makeStoreStub({
+				atomicReadAndUpdate: vi.fn(async () => {
+					if (navigates) provider["taskRegistry"].remove("child-1")
+				}),
+			}),
 		})
 
 		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
@@ -135,12 +148,16 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			initialTodos: [],
 			mode: "code",
 		})
+		const reopened = { taskId: "parent-1", messageQueueService: new MessageQueueService() }
+		provider["taskRegistry"].push(asTask(reopened))
 
-		// One from the IDE would approve the child's next prompt, so it is not passed on.
-		expect(child.messageQueueService.messages).toMatchObject([
+		// One from the IDE would approve the next prompt, so it is not passed on.
+		const passedOn = [
 			{ text: "from the dashboard", remote: true },
 			{ text: "last moment", remote: true },
-		])
+		]
+		expect(child.messageQueueService.messages).toMatchObject(navigates ? [] : passedOn)
+		expect(reopened.messageQueueService.messages).toMatchObject(navigates ? passedOn : [])
 	})
 
 	it.each([

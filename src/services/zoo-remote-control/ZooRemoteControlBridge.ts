@@ -265,6 +265,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private endLifecycle(): void {
 		this.lifecycleEpoch += 1
 		this.commandQueue.reset()
+		this.commandPollsToSkip = 0
 	}
 
 	private clearConsent(): void {
@@ -403,7 +404,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.active = true
 		this.activeToken = getCachedZooCodeToken() || undefined
 		this.serverWait.reset()
-		this.commandPollsToSkip = 0
 		this.bindTaskListeners(true)
 		this.presenceTimer = setInterval(() => void this.publishPresence(true), PRESENCE_INTERVAL_MS)
 		this.commandTimer = setInterval(() => void this.pollCommands(), COMMAND_POLL_INTERVAL_MS)

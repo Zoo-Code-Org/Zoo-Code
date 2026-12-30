@@ -21,6 +21,7 @@ import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { getReadablePath } from "../../utils/path"
+import { getImageMimeType, isSupportedImageMimeType } from "../../utils/imageMime"
 import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 import { extractTextFromFile, addLineNumbers, getSupportedBinaryFormats } from "../../integrations/misc/extract-text"
 import { readWithIndentation, readWithSlice } from "../../integrations/misc/indentation-reader"
@@ -36,6 +37,8 @@ import {
 	ImageMemoryTracker,
 } from "./helpers/imageHelpers"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
+
+const canSendImage = (dataUrl: string) => isSupportedImageMimeType(getImageMimeType(dataUrl))
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -247,14 +250,16 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			const relPath = filePath || "unknown"
 			const errorMsg = error instanceof Error ? error.message : String(error)
 
-			// A file the user refused stays refused, or what they wrote with it would be lost.
-			if (fileResults.every(({ status }) => status !== "denied")) {
-				updateFileResult(relPath, {
-					status: "error",
-					error: `Error reading file: ${errorMsg}`,
-					nativeContent: `File: ${relPath}\nError: ${errorMsg}`,
-				})
-			}
+			updateFileResult(relPath, {
+				status: "error",
+				error: `Error reading file: ${errorMsg}`,
+				nativeContent: `File: ${relPath}\nError: ${errorMsg}`,
+				// A file the user refused stays refused, or what they wrote with it would be lost.
+				...(fileResults[0].status === "denied" && fileResults[0]),
+				// An image that no model takes would fail again below, and the task would wait for a result forever.
+				imageDataUrl: undefined,
+				feedbackImages: fileResults[0].feedbackImages?.filter(canSendImage),
+			})
 
 			await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
 			task.didToolFailInCurrentTurn = true
@@ -721,7 +726,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				await task.say("user_feedback", text, images)
 				results.push(formatResponse[approved ? "toolApprovedWithFeedback" : "toolDeniedWithFeedback"](text))
 			}
-			feedbackImages.push(...(images ?? []))
+			feedbackImages.push(...(images ?? []).filter(canSendImage))
 
 			if (!approved) {
 				markToolRejected(task, toolCallId)

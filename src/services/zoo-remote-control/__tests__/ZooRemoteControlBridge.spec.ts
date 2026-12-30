@@ -1559,7 +1559,16 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(2_000)
 		expect(await pollsWithin(20_000)).toBe(2)
 
+		// So does sharing another task, without ending the session first.
+		serve()
+		useLiveTask({ taskId: "task-2" })
+		void bridge.setSessionActive(true, "task-2").catch(() => {})
+		await vi.advanceTimersByTimeAsync(0)
+		expect(await pollsWithin(2_000)).toBe(1)
+
 		// A new session starts at the normal pace.
+		serve(3_600_000)
+		await vi.advanceTimersByTimeAsync(2_000)
 		await bridge.setSessionActive(false)
 		serve()
 		useLiveTask()

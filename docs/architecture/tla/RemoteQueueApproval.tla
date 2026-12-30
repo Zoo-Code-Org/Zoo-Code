@@ -21,11 +21,14 @@
 \* that waited behind a local one. Task.remote-control.spec.ts keeps all five.
 \* Review: 0 covered, 5 added (PR 2014, CodeRabbit: dashboard chat can authorize a later action; the drain after
 \* an edit loses a message that a decision with feedback kept; a reply overtakes a waiting message; a message that
-\* comes after a reply overtakes it; a reply overtakes a message behind a local one), 4 gap.
+\* comes after a reply overtakes it; a reply overtakes a message behind a local one), 5 gap.
 \* The gaps are a prompt that reads only the button, such as api_req_failed, an answer that is data, such as the
 \* permissions for a batch of files, a message to a stopping task, and a message that the user is editing in the queue.
 \* Neither of the first two takes messages along. A message being edited waits, and those behind it go first: it
 \* counts as sent when the edit is saved. The model has one kind of prompt, only text answers, no Stop and no edits.
+\* The fifth gap is feedback typed with a button while a local message waits behind a remote one. It belongs to that
+\* decision, so it reaches the agent before the local message, which was sent first and stays queued. Reply leaves this
+\* out, because NothingLost would call it a wrong order.
 \* Task.remote-control.spec.ts and remoteHostTask.spec.ts test them.
 \* Findings about this file: 4 (each decision took the message; the settings were in this file; a reply was one step,
 \* which hid the time between its arrival and its reading; three messages were too few to show "First").
@@ -98,7 +101,7 @@ DecidePlain == /\ Decide("none")
                /\ UNCHANGED <<sent, answer>>
 
 \* A decision with feedback, or a typed reply, is stored. A message that can answer the prompt does so first, and
-\* the chat box queues its text behind a local message.
+\* the chat box queues a typed reply behind a local message. Feedback does not wait there: see the fifth gap.
 Reply(source) == /\ Decide("answered") /\ sent < MaxMessages /\ ~MayAnswer
                  /\ source = "local" => \A i \in 1..Len(queue) : queue[i].source # "local"
                  /\ sent' = sent + 1

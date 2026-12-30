@@ -42,10 +42,13 @@ export class TaskRegistry {
 		if (kept.length > 0) this.undelivered.set(taskId, kept)
 	}
 
-	/** Hands `next` what was kept for a task, before what `next` already has. Opening that task does this too. */
+	/**
+	 * Hands `next` what was kept for a task, before what `next` already has. Opening that task does this too. A `next`
+	 * that the user closed meanwhile gets nothing, because nobody would read it there.
+	 */
 	deliverRemoteMessages(taskId: string, next: Task): void {
 		const kept = this.undelivered.get(taskId)
-		if (!kept) return
+		if (!kept || this.tasks.get(next.taskId) !== next) return
 		this.undelivered.delete(taskId)
 		next.messageQueueService.putFirst(kept)
 	}

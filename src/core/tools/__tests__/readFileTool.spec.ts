@@ -341,6 +341,53 @@ describe("ReadFileTool", () => {
 			expect(callbacks.pushToolResult).toHaveBeenCalled()
 		})
 
+		it("gives one error result, with what the user sent along, for an image that no model takes", async () => {
+			const mockTask = createMockTask({ supportsImages: true })
+			const callbacks = createMockCallbacks()
+			const png = "data:image/png;base64,AAAA"
+			const bmp = "data:image/bmp;base64,Qk0="
+			mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: "see the logo", images: [png] })
+			mockedValidateImageForProcessing.mockResolvedValue({ isValid: true, sizeInMB: 0.1 })
+			mockedProcessImageFile.mockResolvedValue({
+				dataUrl: bmp,
+				buffer: Buffer.from("BM"),
+				sizeInKB: 1,
+				sizeInMB: 0.1,
+				notice: "Image processed successfully",
+			})
+
+			await readFileTool.execute({ path: "logo.bmp" }, asTask(mockTask), callbacks)
+
+			expect(callbacks.pushToolResult).toHaveBeenCalledTimes(1)
+			const [status, image, content] = callbacks.pushToolResult.mock.calls[0][0]
+			expect(status.text).toContain(JSON.stringify({ status: "approved", feedback: "see the logo" }))
+			expect(image.source).toEqual({ type: "base64", media_type: "image/png", data: "AAAA" })
+			expect(content.text).toContain("Unsupported image MIME type: image/bmp")
+			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
+		})
+
+		it.each([
+			{ format: "current", params: { path: "a.ts" } },
+			{ format: "legacy", params: { _legacyFormat: true as const, files: [{ path: "a.ts" }] } },
+		])(
+			"still gives a result when an image sent with a denial fits no model ($format format)",
+			async ({ params }) => {
+				const mockTask = createMockTask({ supportsImages: true })
+				const callbacks = createMockCallbacks()
+				const images = ["data:image/bmp;base64,Qk0=", "data:image/png;base64,AAAA"]
+				mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "use b.ts", images })
+
+				await readFileTool.execute(params, asTask(mockTask), callbacks)
+
+				expect(callbacks.pushToolResult).toHaveBeenCalledTimes(1)
+				const result = JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])
+				expect(result).toContain("use b.ts")
+				expect(result).toContain("Denied by user")
+				expect(result).toContain("AAAA")
+				expect(result).not.toContain("Qk0=")
+			},
+		)
+
 		it("should skip image when model does not support images", async () => {
 			const mockTask = createMockTask({ supportsImages: false })
 			const callbacks = createMockCallbacks()
