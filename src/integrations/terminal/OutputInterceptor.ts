@@ -389,7 +389,14 @@ export class OutputInterceptor {
 						// A Windows reader may deny deletion but still allow linking the closed capture.
 						if (!["EBUSY", "EPERM", "EACCES"].includes(getErrorCode(error) ?? "")) throw error
 						if (ownsCapture && !(await ownsCapture())) throw error
-						await fs.promises.link(partial, complete)
+						try {
+							await fs.promises.link(partial, complete)
+						} catch (linkError) {
+							// A temporary lock may have cleared on a volume without hard links.
+							if (ownsCapture && !(await ownsCapture())) throw linkError
+							await fs.promises.rename(partial, complete)
+							return
+						}
 						await fs.promises
 							.unlink(partial)
 							.catch((cause) => console.warn("Could not remove staged capture", cause))

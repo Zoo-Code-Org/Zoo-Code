@@ -623,7 +623,9 @@ describe("executeCommand", () => {
 				if (aborted === "unknown") {
 					const finalize = vitest.mocked(OutputInterceptor.prototype.finalize)
 					expect(finalize).toHaveBeenCalledExactlyOnceWith(false, expect.any(Function))
-					expect(await finalize.mock.calls[0][1]?.()).toBeUndefined()
+					expect(await finalize.mock.calls[0][1]?.()).toBe(true)
+					vitest.mocked(fs.stat).mockResolvedValueOnce({ ino: 99, isDirectory: () => true } as Stats)
+					expect(await finalize.mock.calls[0][1]?.()).toBe(false)
 					await vitest.advanceTimersByTimeAsync(0)
 					expect(mockTask.say).toHaveBeenCalledWith(
 						"command_output",

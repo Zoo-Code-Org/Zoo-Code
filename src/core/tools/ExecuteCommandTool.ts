@@ -630,7 +630,11 @@ export async function executeCommandInTerminal(
 					if (owned !== true) {
 						replaced = owned === false
 						if (replaced) await interceptor.finalize(true)
-						else await interceptor.finalize(false, async () => undefined)
+						else {
+							// Recheck after close so a transient stat failure cannot strand a private file.
+							const closed = await interceptor.finalize(false, ownsCapture)
+							if (closed.artifactPath) releaseClosedCapture(closed.artifactPath)
+						}
 						return
 					}
 					// Both terminals detach line listeners at the background transition. Append

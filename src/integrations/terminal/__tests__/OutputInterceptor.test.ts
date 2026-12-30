@@ -308,12 +308,14 @@ describe("OutputInterceptor", () => {
 		expect(result.preview).toBe(head + "\n[...4 bytes omitted...]\n" + tail + "z")
 	})
 
-	it.each([false, true, "failed", "replaced", "locked", "unknown", "busy"] as const)(
+	it.each([false, true, "failed", "replaced", "locked", "unknown", "busy", "retryRename", "ownerChanged"] as const)(
 		"closes the staged capture before recovery (discard: %s)",
 		async (discard) => {
 			const realFs = await vi.importActual<typeof fs>("fs")
 			const folder = await realFs.promises.mkdtemp(path.join(os.tmpdir(), "zoo-command-interrupted-"))
 			try {
+				vi.mocked(fs.promises.rename).mockReset()
+				vi.mocked(fs.promises.link).mockReset()
 				const interceptor = new OutputInterceptor({
 					executionId: "123",
 					taskId: "task",
@@ -324,12 +326,20 @@ describe("OutputInterceptor", () => {
 				})
 				vi.mocked(fs.existsSync).mockReturnValueOnce(true)
 				if (discard === "failed") vi.mocked(fs.promises.rename).mockRejectedValueOnce(new Error("denied"))
-				else if (discard === "locked") {
+				else if (discard === "locked" || discard === "retryRename" || discard === "ownerChanged") {
 					vi.mocked(fs.promises.rename).mockRejectedValueOnce(
 						Object.assign(new Error("busy"), { code: "EBUSY" }),
 					)
-					vi.mocked(fs.promises.link).mockImplementationOnce(realFs.promises.link)
-					vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
+					if (discard === "locked") {
+						vi.mocked(fs.promises.link).mockImplementationOnce(realFs.promises.link)
+						vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
+					} else {
+						vi.mocked(fs.promises.link).mockRejectedValueOnce(
+							Object.assign(new Error("unsupported"), { code: "EPERM" }),
+						)
+						if (discard === "retryRename")
+							vi.mocked(fs.promises.rename).mockImplementationOnce(realFs.promises.rename)
+					}
 				} else if (discard && discard !== "unknown" && discard !== "busy")
 					vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
 				else vi.mocked(fs.promises.rename).mockImplementationOnce(realFs.promises.rename)
@@ -345,15 +355,22 @@ describe("OutputInterceptor", () => {
 					.fn<() => Promise<boolean | undefined>>()
 					.mockResolvedValueOnce(undefined)
 					.mockResolvedValueOnce(true)
+				const ownerCheck = vi
+					.fn<() => Promise<boolean>>()
+					.mockResolvedValueOnce(true)
+					.mockResolvedValueOnce(true)
+					.mockResolvedValueOnce(discard !== "ownerChanged")
 				const capture = interceptor.finalize(
 					discard === true,
-					discard === "busy"
-						? retry
-						: discard === "unknown"
-							? async () => undefined
-							: discard === "replaced"
-								? check
-								: undefined,
+					discard === "retryRename" || discard === "ownerChanged"
+						? ownerCheck
+						: discard === "busy"
+							? retry
+							: discard === "unknown"
+								? async () => undefined
+								: discard === "replaced"
+									? check
+									: undefined,
 				)
 				if (discard === "replaced") {
 					try {
@@ -366,7 +383,14 @@ describe("OutputInterceptor", () => {
 					}
 				}
 				const result = await capture
-				if (discard === "unknown") {
+				if (discard === "ownerChanged") {
+					expect(ownerCheck).toHaveBeenCalledTimes(3)
+					expect(result.artifactPath).toBeNull()
+					const entries = await realFs.promises.readdir(folder)
+					expect(entries).toHaveLength(1)
+					expect(entries[0]).toMatch(/\.partial$/)
+					expect(await realFs.promises.readFile(path.join(folder, entries[0]), "utf8")).toBe(output)
+				} else if (discard === "unknown") {
 					expect(result.artifactPath).toBeNull()
 					expect(interceptor.getArtifactPath()).toBeNull()
 					const files = await realFs.promises.readdir(folder)
@@ -384,11 +408,12 @@ describe("OutputInterceptor", () => {
 					expect(result.artifactPath).toBeNull()
 					expect(result.truncated).toBe(true)
 					expect(interceptor.getArtifactPath()).toBeNull()
-				} else if (discard && discard !== "locked" && discard !== "busy") {
+				} else if (discard && discard !== "locked" && discard !== "busy" && discard !== "retryRename") {
 					expect(result.artifactPath).toBeNull()
 					expect(await realFs.promises.readdir(folder)).toEqual([])
 				} else {
 					if (discard === "busy") expect(retry).toHaveBeenCalledTimes(2)
+					if (discard === "retryRename") expect(ownerCheck).toHaveBeenCalledTimes(3)
 					expect(result.artifactPath).toMatch(/\.ready$/)
 					expect((await interceptor.finalize()).artifactPath).toBe(result.artifactPath)
 					expect(interceptor.getArtifactPath()).toEqual(result.artifactPath)
