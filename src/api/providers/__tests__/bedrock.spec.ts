@@ -1186,18 +1186,21 @@ describe("AwsBedrockHandler", () => {
 			expect(model.maxTokens).toBe(8192)
 		})
 
-		it("should apply global inference prefix for Claude Fable 5.1 when awsUseGlobalInference is true", () => {
-			const handler = new AwsBedrockHandler({
-				apiModelId: "anthropic.claude-fable-5-1",
-				awsAccessKey: "test",
-				awsSecretKey: "test",
-				awsRegion: "us-east-1",
-				awsUseGlobalInference: true,
-			})
+		it.each(["anthropic.claude-fable-5-1", "anthropic.claude-fable-5-2", "anthropic.claude-mythos-5-2"])(
+			"applies the global inference prefix for %s",
+			(apiModelId) => {
+				const handler = new AwsBedrockHandler({
+					apiModelId,
+					awsAccessKey: "test",
+					awsSecretKey: "test",
+					awsRegion: "us-east-1",
+					awsUseGlobalInference: true,
+				})
 
-			const model = handler.getModel()
-			expect(model.id).toBe("global.anthropic.claude-fable-5-1")
-		})
+				const model = handler.getModel()
+				expect(model.id).toBe(`global.${apiModelId}`)
+			},
+		)
 
 		it("should apply global inference prefix for Claude Fable 5 when awsUseGlobalInference is true", () => {
 			const handler = new AwsBedrockHandler({
@@ -2339,6 +2342,8 @@ describe("AwsBedrockHandler", () => {
 		it.each([
 			"anthropic.claude-fable-5",
 			"anthropic.claude-fable-5-1",
+			"anthropic.claude-fable-5-2",
+			"anthropic.claude-mythos-5-2",
 			"anthropic.claude-opus-5-5",
 			"global.anthropic.claude-opus-5-5",
 		])("omits thinking for adaptive-only %s when reasoning is disabled", async (apiModelId) => {
@@ -2354,6 +2359,33 @@ describe("AwsBedrockHandler", () => {
 			expect(commandArg.additionalModelRequestFields ?? {}).not.toHaveProperty("thinking")
 			expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
 		})
+
+		it.each(["anthropic.claude-fable-5-2", "anthropic.claude-mythos-5-2"])(
+			"sends adaptive thinking for %s when reasoning is enabled",
+			async (apiModelId) => {
+				const provider = new AwsBedrockHandler({ apiModelId, enableReasoningEffort: true })
+				expect(provider.getModel().info).toMatchObject({
+					maxTokens: 128_000,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsReasoningBudget: true,
+					supportsReasoningBinary: true,
+					supportsTemperature: false,
+				})
+
+				await collectStream(provider.createMessage("System prompt", messages))
+
+				const commandArg = mockConverseStreamCommand.mock.calls[0][0]
+				expect(commandArg.additionalModelRequestFields).toEqual(
+					expect.objectContaining({
+						thinking: { type: "adaptive", display: "summarized" },
+						output_config: { effort: "xhigh" },
+					}),
+				)
+				expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
+			},
+		)
 
 		it("should still send temperature and budget_tokens thinking for older Claude Opus 4.6", async () => {
 			// Regression guard: the adaptive-thinking branch must NOT activate for 4.6 or earlier.
@@ -2657,6 +2689,8 @@ describe("AwsBedrockHandler", () => {
 				expect(isAdaptiveThinkingModel("anthropic.claude-opus-4-7")).toBe(true)
 				expect(isAdaptiveThinkingModel("anthropic.claude-opus-4-8")).toBe(true)
 				expect(isAdaptiveThinkingModel("anthropic.claude-fable-5")).toBe(true)
+				expect(isAdaptiveThinkingModel("anthropic.claude-fable-5-2")).toBe(true)
+				expect(isAdaptiveThinkingModel("anthropic.claude-mythos-5-2")).toBe(true)
 				expect(isAdaptiveThinkingModel("anthropic.claude-sonnet-5")).toBe(true)
 				expect(isAdaptiveThinkingModel("anthropic.claude-opus-5")).toBe(true)
 				expect(isAdaptiveThinkingModel("anthropic.claude-opus-5-5")).toBe(true)
@@ -2669,6 +2703,7 @@ describe("AwsBedrockHandler", () => {
 			it("returns true when the id carries a cross-region or global prefix", () => {
 				expect(isAdaptiveThinkingModel("us.anthropic.claude-opus-4-8")).toBe(true)
 				expect(isAdaptiveThinkingModel("global.anthropic.claude-fable-5")).toBe(true)
+				expect(isAdaptiveThinkingModel("global.anthropic.claude-mythos-5-2")).toBe(true)
 				expect(isAdaptiveThinkingModel("global.anthropic.claude-sonnet-5")).toBe(true)
 				expect(isAdaptiveThinkingModel("global.anthropic.claude-opus-5")).toBe(true)
 				expect(isAdaptiveThinkingModel("global.anthropic.claude-opus-5-5")).toBe(true)

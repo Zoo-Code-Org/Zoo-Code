@@ -28,6 +28,7 @@ export const LMStudio = ({ apiConfiguration, setApiConfigurationField }: LMStudi
 	const { t } = useAppTranslation()
 
 	const [lmStudioModels, setLmStudioModels] = useState<ModelRecord>({})
+	const [lmStudioModelAliases, setLmStudioModelAliases] = useState<ModelRecord>({})
 	const routerModels = useRouterModels({ provider: providerIdentifiers.lmstudio })
 	const initialBaseUrlRef = useRef(apiConfiguration.lmStudioBaseUrl)
 
@@ -50,6 +51,7 @@ export const LMStudio = ({ apiConfiguration, setApiConfigurationField }: LMStudi
 				{
 					const newModels = message.lmStudioModels ?? {}
 					setLmStudioModels(newModels)
+					setLmStudioModelAliases(message.lmStudioModelAliases ?? {})
 				}
 				break
 		}
@@ -69,7 +71,7 @@ export const LMStudio = ({ apiConfiguration, setApiConfigurationField }: LMStudi
 		if (!selectedModel) return undefined
 
 		// Check if model exists in local LM Studio models
-		if (Object.keys(lmStudioModels).length > 0 && selectedModel in lmStudioModels) {
+		if (Object.hasOwn(lmStudioModels, selectedModel) || Object.hasOwn(lmStudioModelAliases, selectedModel)) {
 			return undefined // Model is available locally
 		}
 
@@ -84,7 +86,7 @@ export const LMStudio = ({ apiConfiguration, setApiConfigurationField }: LMStudi
 
 		// If neither source has loaded yet, don't show warning
 		return undefined
-	}, [apiConfiguration.lmStudioModelId, routerModels.data, lmStudioModels, t])
+	}, [apiConfiguration.lmStudioModelId, routerModels.data, lmStudioModels, lmStudioModelAliases, t])
 
 	// Check if the draft model exists
 	const draftModelNotAvailableError = useMemo(() => {
@@ -92,7 +94,7 @@ export const LMStudio = ({ apiConfiguration, setApiConfigurationField }: LMStudi
 		if (!draftModel) return undefined
 
 		// Check if model exists in local LM Studio models
-		if (Object.keys(lmStudioModels).length > 0 && draftModel in lmStudioModels) {
+		if (Object.hasOwn(lmStudioModels, draftModel) || Object.hasOwn(lmStudioModelAliases, draftModel)) {
 			return undefined // Model is available locally
 		}
 
@@ -107,7 +109,7 @@ export const LMStudio = ({ apiConfiguration, setApiConfigurationField }: LMStudi
 
 		// If neither source has loaded yet, don't show warning
 		return undefined
-	}, [apiConfiguration.lmStudioDraftModelId, routerModels.data, lmStudioModels, t])
+	}, [apiConfiguration.lmStudioDraftModelId, routerModels.data, lmStudioModels, lmStudioModelAliases, t])
 
 	return (
 		<>

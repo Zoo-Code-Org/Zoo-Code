@@ -804,7 +804,7 @@ describe("ZAiHandler", () => {
 			)
 		})
 
-		it.each(["glm-5.3-flash", "glm-5.3-flashx"])(
+		it.each(["glm-5.3-flash", "glm-5.3-flashx", "glm-5.3-flashx-legal"])(
 			"should use the official GLM-5.3-Flash thinking and sampling defaults for %s",
 			async (modelId) => {
 				const handlerWithModel = new ZAiHandler({
@@ -872,7 +872,7 @@ describe("ZAiHandler", () => {
 			})
 		})
 
-		it.each(["glm-5.3-flash", "glm-5.3-flashx"])(
+		it.each(["glm-5.3-flash", "glm-5.3-flashx", "glm-5.3-flashx-legal"])(
 			"should use the official GLM-5.3-Flash parameters for completePrompt for %s",
 			async (modelId) => {
 				const handlerWithModel = new ZAiHandler({

@@ -56,6 +56,7 @@ describe("MoonshotHandler", () => {
 	})
 
 	it.each([
+		{ modelId: "kimi-k3.2-flash", effort: "max", maxTokens: 131_072 },
 		{ modelId: "kimi-k3.1-pro", effort: "max", maxTokens: 131_072 },
 		{ modelId: "kimi-k3.1-pro-highspeed", effort: "max", maxTokens: 131_072 },
 		{ modelId: "kimi-future", effort: undefined, maxTokens: undefined },
