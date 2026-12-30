@@ -2763,10 +2763,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	/**
 	 * True while `ask()` is blocked waiting for a webview/remote response. False once a queued message is
-	 * about to answer the ask, because it would overwrite any other answer.
+	 * about to answer the ask, because it would overwrite any other answer. For a command it is only being
+	 * checked against the settings, and gives way to an answer that arrives meanwhile.
 	 */
 	public hasPendingAsk(): boolean {
-		return this.unansweredAskTs() !== undefined && !this.messageQueueService.isAnsweringAsk()
+		const open = this.clineMessages.find(({ ts, ask }) => ask && ts === this.unansweredAskTs())
+		return !!open && (open.ask === "command" || !this.messageQueueService.isAnsweringAsk())
 	}
 
 	public supersedePendingAsk(): void {

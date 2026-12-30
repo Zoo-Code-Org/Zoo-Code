@@ -280,6 +280,9 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 				text: typed,
 				segments,
 			})
+			await vi.waitFor(() => expect(resolveImageMentions).toHaveBeenCalledOnce())
+			expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
 			currentTask.unansweredAskTs.mockReturnValue(9)
 			finishScan()
 			await answered

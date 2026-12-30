@@ -727,11 +727,9 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	private async pollCommands(): Promise<void> {
 		if (!this.active || this.disposed || this.commandPollEpoch === this.lifecycleEpoch) return
 		// flushEvents ends a session that is no longer eligible.
-		if (!this.canCallServer() || !this.evaluateEligible()) return
-		if (this.commandPollsToSkip-- > 0) return
+		if (!this.canCallServer() || !this.evaluateEligible() || this.commandPollsToSkip-- > 0) return
 
-		const epoch = this.lifecycleEpoch
-		this.commandPollEpoch = epoch
+		const epoch = (this.commandPollEpoch = this.lifecycleEpoch)
 		try {
 			const result = await this.serverWait.track(() => this.client.getCommands(this.instanceId))
 			if (!this.isLifecycleCurrent(epoch)) return
@@ -784,9 +782,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		// The user no longer wants it, so it is not shared, and the dashboard learns that it never ran.
 		if (task.abort || task.abandoned) throw new Error("The task was closed in the IDE before it ran")
 		// The session may have ended while the task started; a late start must not share it again.
-		if (!this.isLifecycleCurrent(epoch) || !this.evaluateEligible()) return task.taskId
-		// The user started this task from the dashboard, so it belongs to the session.
-		this.consentTask(task.taskId)
+		if (this.isLifecycleCurrent(epoch) && this.evaluateEligible()) this.consentTask(task.taskId)
 		void this.flushEvents()
 		return task.taskId
 	}

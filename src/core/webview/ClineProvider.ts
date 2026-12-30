@@ -402,6 +402,7 @@ export class ClineProvider
 	public static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
 	private providerProfileMutationQueue = Promise.resolve()
 	private historyTaskCreationQueue = Promise.resolve()
+	private readonly lastSwitch: Record<string, object> = {}
 
 	private runDelegationTransition<T>(parentTaskId: string, fn: () => Promise<T>): Promise<T> {
 		return runDelegationTransition(ClineProvider.delegationTransitionLocks, parentTaskId, fn)
@@ -1598,12 +1599,14 @@ export class ClineProvider
 		const eviction = isRehydratingCurrentTask ? undefined : this.evictCurrentTask()
 		const openAfterEviction = this.getCurrentTask()
 		// Checked before each change to the IDE's mode or profile, which the user's newer task now uses. The end of the
-		// remote session only stops a restore in place, whose open task runs on until it is replaced below. Any other
-		// would leave the user without a task.
+		// remote session stops a restore in place only before the first change. After that it finishes, or the open task
+		// would go on with changed settings. Any other restore would leave the user without a task.
+		let started = !isRehydratingCurrentTask
 		const assertStillWanted = () => {
 			if (!options?.beforeReplace) return
 			if (this.getCurrentTask() !== openAfterEviction) throw new TaskSupersededError()
-			if (isRehydratingCurrentTask) options.beforeReplace()
+			if (!started) options.beforeReplace()
+			started = true
 		}
 		// A guarded restore can still be stopped, so the open task keeps its settings until it is replaced.
 		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {
@@ -1748,8 +1751,7 @@ export class ClineProvider
 			}
 
 			if (oldTask) {
-				// Abort the old task to stop running processes and mark as abandoned. From here on the restore
-				// finishes even if its remote session ends, or the user's open task would stay stopped for good.
+				// Abort the old task to stop running processes and mark as abandoned
 				try {
 					await oldTask.abortTask(true)
 				} catch (e) {
@@ -2146,6 +2148,7 @@ export class ClineProvider
 
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
+			const thisSwitch = (this.lastSwitch[task.taskId] = {})
 
 			try {
 				// Update the task history with the new mode first.
@@ -2153,15 +2156,14 @@ export class ClineProvider
 
 				if (taskHistoryItem) {
 					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
-					if (!isExpectedTask(this.getCurrentTask(), expectedCurrentTaskId)) {
+					if (signal?.aborted || !isExpectedTask(this.getCurrentTask(), expectedCurrentTaskId)) {
 						// The switch is refused, so the task must not have the new mode when the user opens it again.
 						// Never an upsert: that would bring back a task the user deleted meanwhile.
-						// A mode that was stored since stays.
-						const { mode } = taskHistoryItem
-						const putBack = (item: HistoryItem) => (item.mode === newMode ? { ...item, mode } : item)
-						if (this.taskHistoryStore.get(task.taskId))
+						// A mode that was stored since stays, also the same one from a later switch.
+						const undo = (h: HistoryItem) => (h.mode === newMode ? { ...h, mode: taskHistoryItem.mode } : h)
+						if (this.lastSwitch[task.taskId] === thisSwitch && this.taskHistoryStore.get(task.taskId))
 							await this.taskHistoryStore
-								.atomicReadAndUpdate(task.taskId, putBack)
+								.atomicReadAndUpdate(task.taskId, undo)
 								.catch((e) => Promise.reject(new Error(`The refused task keeps '${newMode}': ${e}`)))
 						this.recentTasksCache = undefined
 						await this.broadcastTaskHistoryUpdate()

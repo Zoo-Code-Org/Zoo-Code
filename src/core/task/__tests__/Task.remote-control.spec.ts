@@ -197,6 +197,30 @@ describe("remote commands on a real task", () => {
 		await expect(asked).resolves.toMatchObject({ response: "yesButtonClicked" })
 	})
 
+	it("denies a command while a message queued in the IDE is only being checked as its answer", async () => {
+		const task = buildTask()
+		await attachQueue(task)
+		task.messageQueueService.addMessage("typed in the IDE")
+		const state = { autoApprovalEnabled: false, allowedCommands: [], deniedCommands: [] }
+		let finishCheck!: (fresh: typeof state) => void
+		const getState = vi
+			.fn()
+			.mockResolvedValueOnce(state)
+			.mockReturnValueOnce(new Promise((resolve) => (finishCheck = resolve)))
+		fields(task).providerRef = { deref: () => ({ postMessageToWebview: vi.fn(), getState }) }
+
+		const asked = task.ask("command", "rm -rf data", false)
+		await vi.waitFor(() => expect(getState).toHaveBeenCalledTimes(2))
+		const payload = { askTs: task.lastMessageTs }
+		const acks = await runRemote(task, { commandId: "d1", type: "deny_ask", taskId: "task-1", payload })
+		finishCheck(state)
+
+		expect(acks).toEqual([{ commandId: "d1", status: "acked" }])
+		await expect(asked).resolves.toMatchObject({ response: "noButtonClicked" })
+		expect(task.messageQueueService.messages).toMatchObject([{ text: "typed in the IDE" }])
+		expect(task.messageQueueService.hasUnclaimed()).toBe(true)
+	})
+
 	it("refuses an approval aimed at an earlier ask and leaves the current one waiting", async () => {
 		const task = buildTask()
 		await attachQueue(task)
@@ -374,7 +398,7 @@ describe("remote commands on a real task", () => {
 
 			const asked = task.ask("command", "ls", false)
 			await vi.waitFor(() => expect(getState).toHaveBeenCalledTimes(2))
-			expect([task.unansweredAskTs(), task.hasPendingAsk()]).toEqual([task.lastMessageTs, false])
+			expect(task.unansweredAskTs()).toBe(task.lastMessageTs)
 			if (reply) task.handleWebviewAskResponse("messageResponse", "my reply", [], userSegments("my reply"))
 			finishCheck(state)
 

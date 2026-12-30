@@ -762,8 +762,8 @@ export const webviewMessageHandler = async (
 				vscode.window.showErrorMessage(
 					`Failed to create task: ${error instanceof Error ? error.message : String(error)}`,
 				)
-				// A reset would clear the draft and pending question of the task that is open now.
 				if (!provider.getCurrentTask())
+					// A reset would clear the draft and question of a task that is open now.
 					await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 				else await provider.postStateToWebview().catch((e) => provider.log(`[newTask] refresh failed: ${e}`))
 			}
@@ -777,7 +777,6 @@ export const webviewMessageHandler = async (
 				const segments = segmentsOf(message)
 				const { task, text, images } = await resolveForOpenTask(segments)
 				if (!task) break
-				// A late answer must not reach the next prompt. As a remote message its text waits and approves nothing.
 				if (!isStaleAskResponse(message, task.unansweredAskTs()))
 					task.handleWebviewAskResponse(message.askResponse!, text, images, segments)
 				else if (message.askResponse !== "objectResponse")

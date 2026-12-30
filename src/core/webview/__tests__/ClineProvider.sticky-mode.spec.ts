@@ -570,6 +570,61 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect(provider.taskHistoryStore.get(before.taskId)?.mode).toBe("debug")
 		})
 
+		it.each([
+			{ later: undefined, stored: "ask" },
+			{ later: "debug", stored: "debug" },
+			{ later: "architect", stored: "architect" },
+		])(
+			"a switch that timed out while it was saved does not undo a later one to $later",
+			async ({ later, stored }) => {
+				const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
+				const task = new Task(options)
+				await provider.addClineToStack(task)
+				const usage = { number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 }
+				await seedTaskHistory([{ id: task.taskId, ts: 1, task: "Task", ...usage, mode: "ask" }])
+				const save = provider.updateTaskHistory.bind(provider)
+				let finishSave!: () => void
+				const slow = new Promise<void>((resolve) => (finishSave = resolve))
+				let reachedSave!: () => void
+				const saving = new Promise<void>((resolve) => (reachedSave = resolve))
+				vi.spyOn(provider, "updateTaskHistory").mockImplementationOnce(async (item) => {
+					const saved = await save(item)
+					reachedSave()
+					await slow
+					return saved
+				})
+				const guard = { expectedCurrentTaskId: task.taskId, beforeApply: () => {} }
+				const announced: unknown[][] = vi.mocked(task.emit).mock.calls
+				const modes = () =>
+					announced.filter(([event]) => event === RooCodeEventName.TaskModeSwitched).map((c) => c[2])
+
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+				try {
+					const refused = expect(provider.handleModeSwitch("architect", undefined, guard)).rejects.toThrow(
+						"timed out",
+					)
+					await saving
+					await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+					await refused
+				} finally {
+					vi.useRealTimers()
+				}
+				await provider.handleModeSwitch("code", new Task({ ...options, taskId: "other" }))
+				if (later) await provider.handleModeSwitch(later, undefined, guard)
+				finishSave()
+				await vi.waitFor(() =>
+					expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
+						expect.stringContaining("mutation errored after cancellation"),
+					),
+				)
+
+				expect(provider.taskHistoryStore.get(task.taskId)?.mode).toBe(stored)
+				expect(task["_taskMode"]).toBe(later)
+				expect(provider.contextProxy.getValue("mode")).toBe(later ?? "code")
+				expect(modes()).toEqual(later ? [later] : [])
+			},
+		)
+
 		it("reports a refused switch whose stored mode could not be put back", async () => {
 			const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
 			const [before, opened] = [new Task(options), new Task({ ...options, taskId: "opened" })]

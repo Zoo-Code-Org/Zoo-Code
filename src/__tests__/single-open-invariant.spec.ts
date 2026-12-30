@@ -700,37 +700,47 @@ describe("Single-open-task invariant", () => {
 		})
 
 		it.each([
-			{ step: "getCustomModes", changesMode: false },
-			{ step: "getState", changesMode: true },
-		] as const)(
-			"keeps running when the remote session ends before a restore in place replaces it, during $step",
-			async ({ step, changesMode }) => {
-				const { provider, registry, updateGlobalState, schedule } = makeProvider()
-				const open = registry.current!
-				const abortTask = vi.fn()
-				Object.assign(open, { abortTask })
-				const ended = new Error("session ended")
-				let sessionOn = true
-				const owner = step === "getState" ? provider : provider.customModesManager
-				const original = (owner as unknown as Record<string, () => Promise<unknown>>)[step]
-				Object.assign(owner, { [step]: async () => ((sessionOn = false), original()) })
-				await expect(
-					privateClineProvider.createTaskWithHistoryItem.call(
-						provider,
-						{ ...historyItem, id: "open", apiConfigName: "gone" },
-						{
-							beforeReplace: () => {
-								if (!sessionOn) throw ended
-							},
-						},
-					),
-				).rejects.toBe(ended)
-				expect(updateGlobalState.mock.calls.some(([key]) => key === "mode")).toBe(changesMode)
+			{ outcome: "stops with nothing changed", step: "getCustomModes" },
+			{ outcome: "finishes, so that no changed settings are left behind", step: "listConfig" },
+			{ outcome: "finishes, so that no changed settings are left behind", step: "getState" },
+		] as const)("a restore in place $outcome when the remote session ends during $step", async ({ step }) => {
+			const { provider, registry, updateGlobalState, schedule } = makeProvider()
+			const open = registry.current!
+			const abortTask = vi.fn()
+			Object.assign(open, { abortTask })
+			const ended = new Error("session ended")
+			let sessionOn = true
+			const owners = {
+				getCustomModes: provider.customModesManager,
+				listConfig: provider.providerSettingsManager,
+				getState: provider,
+			}
+			const owner = owners[step]
+			const original = (owner as unknown as Record<string, () => Promise<unknown>>)[step]
+			Object.assign(owner, { [step]: async () => ((sessionOn = false), original()) })
+			const restore = privateClineProvider.createTaskWithHistoryItem.call(
+				provider,
+				{ ...historyItem, id: "open", apiConfigName: "gone" },
+				{
+					beforeReplace: () => {
+						if (!sessionOn) throw ended
+					},
+				},
+			)
+			if (step === "getCustomModes") {
+				await expect(restore).rejects.toBe(ended)
+				expect(updateGlobalState).not.toHaveBeenCalled()
 				expect(abortTask).not.toHaveBeenCalled()
 				expect(registry.getAll()).toEqual([open])
 				expect(schedule).not.toHaveBeenCalled()
-			},
-		)
+			} else {
+				const restored = await restore
+				expect(sessionOn).toBe(false)
+				expect(updateGlobalState).toHaveBeenCalledWith("mode", "code")
+				expect(registry.getAll()).toEqual([restored])
+				expect(schedule).toHaveBeenCalledTimes(1)
+			}
+		})
 
 		it("lets a restore in place be tried again when it fails before it changes anything", async () => {
 			const { provider, registry, updateGlobalState } = makeProvider()
