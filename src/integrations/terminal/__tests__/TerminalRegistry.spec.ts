@@ -13,7 +13,13 @@ import { TerminalRegistry } from "../TerminalRegistry"
 const PAGER = process.platform === "win32" ? "" : "cat"
 
 vi.mock("execa", () => ({
-	execa: vi.fn(),
+	execa: vi.fn(() => () => ({
+		pid: 123,
+		iterable: async function* () {
+			yield "output\n"
+		},
+	})),
+	ExecaError: class extends Error {},
 }))
 
 describe("TerminalRegistry", () => {
@@ -240,6 +246,34 @@ describe("TerminalRegistry", () => {
 
 			expect(second).not.toBe(first)
 			expect(mockCreateTerminal).toHaveBeenCalledTimes(2)
+		})
+
+		it("reuses a finished Execa process and bounds the released capture queue", async () => {
+			const limit = TerminalRegistry["maxIdleCaptures"]
+			const released = []
+			for (let i = 0; i <= limit; i++) {
+				const owner = "execa-" + i
+				const terminal = await TerminalRegistry.getOrCreateTerminal("/test/path", owner, "execa")
+				if (!(terminal instanceof ExecaTerminal)) throw new Error("Expected an Execa terminal")
+				const command = terminal.runCommand("test", {
+					onLine: vi.fn(),
+					onCompleted: vi.fn(),
+					onShellExecutionStarted: vi.fn(),
+					onShellExecutionComplete: vi.fn(),
+				})
+				expect(terminal.running).toBe(true)
+				await command
+				expect(terminal.running).toBe(false)
+				expect(terminal.busy).toBe(false)
+				expect(await TerminalRegistry.getOrCreateTerminal("/test/path", owner, "execa")).toBe(terminal)
+				vi.spyOn(command, "hasUnretrievedOutput").mockReturnValue(true)
+				released.push(terminal)
+				TerminalRegistry.releaseTerminalsForTask(owner)
+			}
+			const held = TerminalRegistry.getBackgroundTerminals(false)
+			expect(held).toHaveLength(limit)
+			expect(held).not.toContain(released[0])
+			expect(held).toContain(released.at(-1))
 		})
 
 		it("continues to reuse Execa terminals when the VS Code profile changes", async () => {

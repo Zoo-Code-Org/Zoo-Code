@@ -21,7 +21,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		this.terminalRef = new WeakRef(terminal)
 
 		this.once("completed", () => {
-			this.terminal.busy = false
+			if (!this.terminal.process || this.terminal.process === this) this.terminal.busy = false
 		})
 	}
 
@@ -149,7 +149,11 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			this.subprocess = undefined
 		}
 
-		this.terminal.setActiveStream(undefined)
+		// Execa has no VS Code shell-end event. Return only this command's slot to the registry.
+		if (!this.terminal.process || this.terminal.process === this) {
+			this.terminal.setActiveStream(undefined)
+			this.terminal.running = false
+		}
 		this.emitRemainingBufferIfListening(true)
 		this.stopHotTimer()
 		this.emit("completed", this.fullOutput)

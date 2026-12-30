@@ -198,6 +198,18 @@ describe("ExecaTerminalProcess", () => {
 			expect(spy).toHaveBeenCalledWith("test output\n")
 		})
 
+		it("does not clear another execution's stream when its predecessor finishes", async () => {
+			mockTerminal.process = terminalProcess
+			const running = terminalProcess.run("echo test")
+			expect(mockTerminal.setActiveStream).toHaveBeenCalledWith(expect.any(Object), mockPid)
+			mockTerminal.process = new ExecaTerminalProcess(mockTerminal)
+			mockTerminal.running = mockTerminal.busy = true
+			await running
+			expect(mockTerminal.setActiveStream).toHaveBeenCalledOnce()
+			expect(mockTerminal.running).toBe(true)
+			expect(mockTerminal.busy).toBe(true)
+		})
+
 		it("should set and clear active stream", async () => {
 			await terminalProcess.run("echo test")
 			expect(mockTerminal.setActiveStream).toHaveBeenCalledWith(expect.any(Object), mockPid)
