@@ -701,7 +701,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 		return this.lastRetrievedIndex < this.fullOutput.length
 	}
 
-	public override getUnretrievedOutput(): string {
+	public override getUnretrievedOutput(onCommit?: Array<() => void>): string {
 		// Get raw unretrieved output
 		let outputToProcess = this.fullOutput.slice(this.lastRetrievedIndex)
 
@@ -740,7 +740,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 		}
 
 		// Update index and slice output
-		this.lastRetrievedIndex += endIndex
+		this.noteRetrieved(endIndex, onCommit)
 		outputToProcess = outputToProcess.slice(0, endIndex)
 
 		// Clean and return output

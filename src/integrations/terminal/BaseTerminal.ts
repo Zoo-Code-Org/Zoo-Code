@@ -131,12 +131,12 @@ export abstract class BaseTerminal implements RooTerminal {
 	 * Gets all unretrieved output from both active and completed processes
 	 * @returns Combined unretrieved output from all processes
 	 */
-	public getUnretrievedOutput(): string {
+	public getUnretrievedOutput(onCommit?: Array<() => void>): string {
 		let output = ""
 
 		// First check completed processes to maintain chronological order
 		for (const process of this.completedProcesses) {
-			const processOutput = process.getUnretrievedOutput()
+			const processOutput = process.getUnretrievedOutput(onCommit)
 
 			if (processOutput) {
 				output += processOutput
@@ -144,13 +144,14 @@ export abstract class BaseTerminal implements RooTerminal {
 		}
 
 		// Then check active process for most recent output
-		const activeOutput = this.process?.getUnretrievedOutput()
+		const activeOutput = this.process?.getUnretrievedOutput(onCommit)
 
 		if (activeOutput) {
 			output += activeOutput
 		}
 
-		this.cleanCompletedProcessQueue()
+		if (onCommit) onCommit.push(() => this.cleanCompletedProcessQueue())
+		else this.cleanCompletedProcessQueue()
 		return output
 	}
 

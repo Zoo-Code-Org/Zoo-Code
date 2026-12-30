@@ -231,13 +231,13 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		return this.lastRetrievedIndex < this.fullOutput.length
 	}
 
-	public override getUnretrievedOutput() {
+	public override getUnretrievedOutput(onCommit?: Array<() => void>) {
 		const output = this.fullOutput.slice(this.lastRetrievedIndex)
 		// The final fragment may never receive another newline. A later process can
 		// already own the busy flag while this one is in the completed queue.
 		const terminal = this.terminalRef.deref()
 		if (!terminal?.busy || terminal.process !== this) {
-			this.lastRetrievedIndex = this.fullOutput.length
+			this.noteRetrieved(output.length, onCommit)
 			return output
 		}
 		let index = output.lastIndexOf("\n")
@@ -247,7 +247,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		}
 
 		index++
-		this.lastRetrievedIndex += index
+		this.noteRetrieved(index, onCommit)
 
 		// console.log(
 		// 	`[ExecaTerminalProcess#getUnretrievedOutput] fullOutput.length=${this.fullOutput.length} lastRetrievedIndex=${this.lastRetrievedIndex}`,

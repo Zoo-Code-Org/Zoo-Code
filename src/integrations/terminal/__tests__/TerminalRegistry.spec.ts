@@ -14,7 +14,7 @@ const PAGER = process.platform === "win32" ? "" : "cat"
 
 vi.mock("execa", () => ({
 	execa: vi.fn(() => () => ({
-		pid: 123,
+		pid: undefined,
 		iterable: async function* () {
 			yield "output\n"
 		},
@@ -255,18 +255,21 @@ describe("TerminalRegistry", () => {
 				const owner = "execa-" + i
 				const terminal = await TerminalRegistry.getOrCreateTerminal("/test/path", owner, "execa")
 				if (!(terminal instanceof ExecaTerminal)) throw new Error("Expected an Execa terminal")
+				const done = vi.fn()
 				const command = terminal.runCommand("test", {
 					onLine: vi.fn(),
-					onCompleted: vi.fn(),
+					onCompleted: done,
 					onShellExecutionStarted: vi.fn(),
 					onShellExecutionComplete: vi.fn(),
 				})
 				expect(terminal.running).toBe(true)
+				command.continue()
 				await command
+				await vi.waitFor(() => expect(done).toHaveBeenCalledExactlyOnceWith("output\n", command))
 				expect(terminal.running).toBe(false)
 				expect(terminal.busy).toBe(false)
 				expect(await TerminalRegistry.getOrCreateTerminal("/test/path", owner, "execa")).toBe(terminal)
-				vi.spyOn(command, "hasUnretrievedOutput").mockReturnValue(true)
+				expect(command.hasUnretrievedOutput()).toBe(true)
 				released.push(terminal)
 				TerminalRegistry.releaseTerminalsForTask(owner)
 			}

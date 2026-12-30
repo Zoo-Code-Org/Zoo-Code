@@ -6991,11 +6991,18 @@ describe("Cline", () => {
 								setAbortLatch(task, true)
 								return { tools }
 							})
+						const consume = vi.fn()
 						if (cancelAt === "environment") {
 							vi.mocked(summarizeConversation).mockImplementationOnce(async ({ environmentDetails }) => {
 								if (typeof environmentDetails !== "function")
 									throw new Error("Expected a deferred environment read")
-								await environmentDetails()
+								const blocks = await environmentDetails()
+								expect(blocks).toEqual(["pending terminal output"])
+								vi.spyOn(task.api, "countTokens").mockImplementationOnce(async () => {
+									setAbortLatch(task, true)
+									return 5
+								})
+								await task.api.countTokens([{ type: "text", text: blocks[0] }])
 								return {
 									messages: [],
 									summary: "cancelled during environment collection",
@@ -7003,9 +7010,10 @@ describe("Cline", () => {
 									newContextTokens: 1,
 								}
 							})
-							vi.mocked(getEnvironmentDetails).mockImplementationOnce(async () => {
-								setAbortLatch(task, true)
-								return []
+							vi.mocked(getEnvironmentDetails).mockImplementationOnce(async (_owner, _full, commits) => {
+								if (!commits) throw new Error("Expected staged observation reads")
+								commits.push(consume)
+								return ["pending terminal output"]
 							})
 						}
 						// Late-start and late-commit invariants in check-mcp-request-preparation.ts:
@@ -7031,6 +7039,7 @@ describe("Cline", () => {
 									"aborted during request construction",
 								)
 							else await task.attemptApiRequest(0).next()
+							expect(consume).not.toHaveBeenCalled()
 							if (path !== "manual" && !(path === "automatic" && cancelAt === "prompt")) {
 								const notifications = vi
 									.mocked(mockProvider.postMessageToWebview)
@@ -7071,6 +7080,44 @@ describe("Cline", () => {
 						} finally {
 							build.mockRestore()
 						}
+					},
+				)
+
+				it.each(["saved", "failed", "superseded", "aborted", "truncated"] as const)(
+					"commits one-shot data only for the saved summary (%s)",
+					async (outcome) => {
+						const task = new Task({
+							provider: mockProvider,
+							apiConfiguration: mockApiConfig,
+							task: "observation",
+							startTask: false,
+						})
+						const consume = vi.fn()
+						let release!: (ok: boolean) => void
+						const gate = new Promise<boolean>((resolve) => {
+							release = resolve
+						})
+						const save = vi
+							.spyOn(task, "overwriteApiConversationHistory")
+							.mockImplementationOnce((messages) => {
+								task.apiConversationHistory = messages
+								return gate
+							})
+						const result = {
+							messages: [],
+							summary: outcome === "truncated" ? "" : "summary",
+							cost: 0,
+							prevContextTokens: 100,
+							newContextTokens: 8,
+						}
+						const pending = task["replaceManagedHistory"](result, [consume])
+						expect(save).toHaveBeenCalledOnce()
+						expect(consume).not.toHaveBeenCalled()
+						if (outcome === "superseded") task.apiConversationHistory = []
+						if (outcome === "aborted") setAbortLatch(task, true)
+						release(outcome !== "failed")
+						expect(await pending).toBe(outcome !== "superseded" && outcome !== "aborted")
+						expect(consume).toHaveBeenCalledTimes(outcome === "saved" ? 1 : 0)
 					},
 				)
 

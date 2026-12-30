@@ -1665,9 +1665,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	/** Replaces the entire API conversation history and persists the new state. */
 	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true) {
 		this.hydrateApiConversationHistory(newHistory)
-		if (persist) {
-			await this.saveApiConversationHistory(false)
-		}
+		return persist ? this.saveApiConversationHistory(false) : undefined
 	}
 
 	/**
@@ -5757,6 +5755,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return this.api.getModel().info
 	}
 
+	// The live observations belong to this summary only after it is installed and saved.
+	private async replaceManagedHistory(result: ContextManagementResult, onSummarySaved: Array<() => void>) {
+		const saving = this.overwriteApiConversationHistory(result.messages)
+		const installed = this.apiConversationHistory
+		const saved = await saving
+		if (this.abort || this.abandoned || this.apiConversationHistory !== installed) return false
+		if (result.summary && saved) for (const commit of onSummarySaved) commit()
+		return true
+	}
+
 	/**
 	 * Report a manageContext result to the webview. Shared by the automatic and emergency
 	 * condense paths so both emit the same events: a surfaced error, and a condense event
@@ -5887,8 +5895,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			// Generate environment details to include in the condensed summary
+			const onSummarySaved: Array<() => void> = []
 			const environmentDetails = () =>
-				this.abort || this.abandoned ? Promise.resolve([]) : getEnvironmentDetails(this, true)
+				this.abort || this.abandoned ? Promise.resolve([]) : getEnvironmentDetails(this, true, onSummarySaved)
 			const filesReadByRoo = await this.getFilesReadByRooSafely("handleContextWindowExceededError")
 
 			// Pending refresh: read errors are tolerated here too; the refresh request reports them.
@@ -5926,7 +5935,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				this.onContextCondensed()
 			}
 			if (truncateResult.messages !== this.apiConversationHistory) {
-				await this.overwriteApiConversationHistory(truncateResult.messages)
+				if (!(await this.replaceManagedHistory(truncateResult, onSummarySaved))) return
 			}
 			await this.reportContextManagementResult(truncateResult)
 		} finally {
@@ -6163,9 +6172,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// Only generate environment details when context management will actually run.
 				// getEnvironmentDetails(this, true) triggers a recursive workspace listing which
 				// adds overhead - avoid this for the common case where context is below threshold.
+				const onSummarySaved: Array<() => void> = []
 				const contextMgmtEnvironmentDetails =
 					contextManagementWillRun && autoCondenseContext
-						? () => (this.abort || this.abandoned ? Promise.resolve([]) : getEnvironmentDetails(this, true))
+						? () =>
+								this.abort || this.abandoned
+									? Promise.resolve([])
+									: getEnvironmentDetails(this, true, onSummarySaved)
 						: undefined
 
 				// Get files read by Roo for code folding - only when context management will run
@@ -6202,7 +6215,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.onContextCondensed()
 				}
 				if (truncateResult.messages !== this.apiConversationHistory) {
-					await this.overwriteApiConversationHistory(truncateResult.messages)
+					if (!(await this.replaceManagedHistory(truncateResult, onSummarySaved))) return
 				}
 				await this.reportContextManagementResult(truncateResult)
 				if (truncateResult.summary) {

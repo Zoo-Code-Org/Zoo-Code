@@ -76,6 +76,19 @@ describe("ExecaTerminalProcess", () => {
 		expect(terminalProcess.hasUnretrievedOutput()).toBe(false)
 	})
 
+	it("keeps an uncommitted observation and acknowledges only the collected prefix", () => {
+		terminalProcess["fullOutput"] = "observed\n"
+		const discarded: Array<() => void> = []
+		expect(terminalProcess.getUnretrievedOutput(discarded)).toBe("observed\n")
+		expect(terminalProcess.hasUnretrievedOutput()).toBe(true)
+		const accepted: Array<() => void> = []
+		expect(terminalProcess.getUnretrievedOutput(accepted)).toBe("observed\n")
+		terminalProcess["fullOutput"] += "later\n"
+		for (const acknowledge of accepted) acknowledge()
+		expect(terminalProcess.getUnretrievedOutput()).toBe("later\n")
+		expect(terminalProcess.hasUnretrievedOutput()).toBe(false)
+	})
+
 	it("retains a final partial line while running and drains it exactly once when idle", () => {
 		mockTerminal.process = terminalProcess
 		mockTerminal.busy = true

@@ -182,7 +182,7 @@ describe("getEnvironmentDetails", () => {
 			getCurrentWorkingDirectory: () => mockCwd,
 		}
 		vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
-			busy ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
+			busy ? [terminal as unknown as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
 		)
 		vi.mocked(TerminalRegistry.getUnretrievedOutput).mockReturnValue(output)
 		const [state, workspace, observations] = await getEnvironmentDetails(mockCline as Task, true)
@@ -203,11 +203,62 @@ describe("getEnvironmentDetails", () => {
 		expect(observations).not.toContain("## Terminal 1 (Active)")
 	})
 
+	it("does not acknowledge an edit to the same file made during tokenization", () => {
+		const tracker = new FileContextTracker(mockProvider, mockTaskId)
+		const edits = tracker["recentlyModifiedFiles"]
+		edits.set("same.ts", Symbol())
+		edits.set("previous.ts", Symbol())
+		expect(tracker.getAndClearRecentlyModifiedFiles([])).toEqual(["same.ts", "previous.ts"])
+		const pending: Array<() => void> = []
+		expect(tracker.getAndClearRecentlyModifiedFiles(pending)).toEqual(["same.ts", "previous.ts"])
+		edits.set("same.ts", Symbol())
+		edits.set("later.ts", Symbol())
+		for (const commit of pending) commit()
+		expect(tracker.getAndClearRecentlyModifiedFiles()).toEqual(["same.ts", "later.ts"])
+		expect(tracker.getAndClearRecentlyModifiedFiles()).toEqual([])
+	})
+
+	it("retains one-shot output through a discarded collection and drains once on acceptance", async () => {
+		let unread = "pending"
+		const capture = {
+			command: "log",
+			getUnretrievedOutput: (commit?: Array<() => void>) => {
+				const output = unread
+				if (commit)
+					commit.push(() => {
+						unread = ""
+					})
+				else unread = ""
+				return output
+			},
+		}
+		const clean = vi.fn()
+		const terminal = {
+			id: 4,
+			getCurrentWorkingDirectory: () => mockCwd,
+			getProcessesWithOutput: () => (unread ? [capture] : []),
+			cleanCompletedProcessQueue: clean,
+		}
+		vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
+			busy ? [] : [terminal as unknown as ReturnType<typeof TerminalRegistry.getTerminals>[number]],
+		)
+		const dropped: Array<() => void> = []
+		const accepted: Array<() => void> = []
+		expect((await getEnvironmentDetails(mockCline as Task, true, dropped)).at(-1)).toContain("pending")
+		expect(clean).not.toHaveBeenCalled()
+		expect((await getEnvironmentDetails(mockCline as Task, true, accepted)).at(-1)).toContain("pending")
+		for (const commit of accepted) commit()
+		expect(clean).toHaveBeenCalledOnce()
+		expect((await getEnvironmentDetails(mockCline as Task, true)).join("")).not.toContain(
+			"Command: " + String.fromCharCode(96) + "log",
+		)
+	})
+
 	it("retains new terminal output without repeating unchanged terminal status or git status", async () => {
 		mockProvider.getState.mockResolvedValue({ ...mockState, maxGitStatusFiles: 10 })
 		const terminal = { id: 1, getLastCommand: () => "test", getCurrentWorkingDirectory: () => mockCwd }
 		vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
-			busy ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
+			busy ? [terminal as unknown as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
 		)
 		vi.mocked(TerminalRegistry.getUnretrievedOutput).mockReturnValueOnce("new terminal output")
 		const history: ApiMessage[] = []
@@ -265,7 +316,7 @@ describe("getEnvironmentDetails", () => {
 			const terminal = { id: 12, getLastCommand: () => readCommand(), getCurrentWorkingDirectory: () => mockCwd }
 			let owned = true
 			vi.mocked(TerminalRegistry.getTerminals).mockImplementation((busy) =>
-				busy && owned ? [terminal as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
+				busy && owned ? [terminal as unknown as ReturnType<typeof TerminalRegistry.getTerminals>[number]] : [],
 			)
 			mockCline.didEditFile = true
 			vi.mocked(listFiles).mockImplementationOnce(async () => {

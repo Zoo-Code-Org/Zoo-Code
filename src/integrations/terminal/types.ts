@@ -16,7 +16,7 @@ export interface RooTerminal {
 	setActiveStream(stream: AsyncIterable<string> | undefined, pid?: number): void
 	shellExecutionComplete(exitDetails: ExitCodeDetails): void
 	getProcessesWithOutput(): RooTerminalProcess[]
-	getUnretrievedOutput(): string
+	getUnretrievedOutput(onCommit?: Array<() => void>): string
 	getLastCommand(): string
 	cleanCompletedProcessQueue(): void
 }
@@ -50,7 +50,7 @@ export interface RooTerminalProcess extends EventEmitter<RooTerminalProcessEvent
 	continue: () => void
 	abort: () => void
 	hasUnretrievedOutput: () => boolean
-	getUnretrievedOutput: () => string
+	getUnretrievedOutput: (onCommit?: Array<() => void>) => string
 	trimRetrievedOutput: () => void
 }
 

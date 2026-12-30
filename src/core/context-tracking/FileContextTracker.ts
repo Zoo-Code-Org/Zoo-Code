@@ -26,7 +26,7 @@ export class FileContextTracker {
 
 	// File tracking and watching
 	private fileWatchers = new Map<string, vscode.FileSystemWatcher>()
-	private recentlyModifiedFiles = new Set<string>()
+	private recentlyModifiedFiles = new Map<string, symbol>()
 	private recentlyEditedByRoo = new Set<string>()
 	private checkpointPossibleFiles = new Set<string>()
 
@@ -67,7 +67,7 @@ export class FileContextTracker {
 			if (this.recentlyEditedByRoo.has(filePath)) {
 				this.recentlyEditedByRoo.delete(filePath) // This was an edit by Roo, no need to inform Roo
 			} else {
-				this.recentlyModifiedFiles.add(filePath) // This was a user edit, we will inform Roo
+				this.recentlyModifiedFiles.set(filePath, Symbol()) // This was a user edit, we will inform Roo
 				this.trackFileContext(filePath, "user_edited") // Update the task metadata with file tracking
 			}
 		})
@@ -174,7 +174,7 @@ export class FileContextTracker {
 				// user_edited: The user has edited the file
 				case "user_edited":
 					newEntry.user_edit_date = now
-					this.recentlyModifiedFiles.add(filePath)
+					this.recentlyModifiedFiles.set(filePath, Symbol())
 					break
 
 				// roo_edited: Roo has edited the file
@@ -200,9 +200,16 @@ export class FileContextTracker {
 	}
 
 	// Returns (and then clears) the set of recently modified files
-	getAndClearRecentlyModifiedFiles(): string[] {
-		const files = Array.from(this.recentlyModifiedFiles)
-		this.recentlyModifiedFiles.clear()
+	getAndClearRecentlyModifiedFiles(onCommit?: Array<() => void>): string[] {
+		const files = Array.from(this.recentlyModifiedFiles.keys())
+		if (!onCommit) this.recentlyModifiedFiles.clear()
+		else
+			for (const file of files) {
+				const version = this.recentlyModifiedFiles.get(file)
+				onCommit.push(() => {
+					if (this.recentlyModifiedFiles.get(file) === version) this.recentlyModifiedFiles.delete(file)
+				})
+			}
 		return files
 	}
 

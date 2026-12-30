@@ -286,8 +286,8 @@ export class TerminalRegistry {
 	 * @param id The terminal ID
 	 * @returns The unretrieved output as a string, or empty string if terminal not found
 	 */
-	public static getUnretrievedOutput(id: number): string {
-		return this.getTerminalById(id)?.getUnretrievedOutput() ?? ""
+	public static getUnretrievedOutput(id: number, onCommit?: Array<() => void>): string {
+		return this.getTerminalById(id)?.getUnretrievedOutput(onCommit) ?? ""
 	}
 
 	/**

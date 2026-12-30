@@ -19,7 +19,11 @@ import { formatEnvironmentBlock } from "./environmentSnapshots"
 import { formatReminderSection } from "./reminder"
 import { getFullModeDetails } from "./getFullModeDetails"
 
-export async function getEnvironmentDetails(cline: Task, includeFileDetails = false): Promise<string[]> {
+export async function getEnvironmentDetails(
+	cline: Task,
+	includeFileDetails = false,
+	onCommit?: Array<() => void>,
+): Promise<string[]> {
 	let details = ""
 	let observations = ""
 
@@ -202,7 +206,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 			const cwd = busyTerminal.getCurrentWorkingDirectory()
 			const terminalContext = `\n### Working Directory: \`${cwd}\`\n### Original command: \`${busyTerminal.getLastCommand()}\``
 			details += `\n## Terminal ${busyTerminal.id} (Active)${terminalContext}`
-			const newOutput = TerminalRegistry.getUnretrievedOutput(busyTerminal.id)
+			const newOutput = TerminalRegistry.getUnretrievedOutput(busyTerminal.id, onCommit)
 			if (newOutput) {
 				if (!terminalDetails) terminalDetails += "\n\n# Terminal Output"
 				terminalDetails += `\n## Terminal ${busyTerminal.id}${terminalContext}`
@@ -233,7 +237,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 				completedProcesses.push(attached)
 
 			for (const process of completedProcesses) {
-				let output = process.getUnretrievedOutput()
+				let output = process.getUnretrievedOutput(onCommit)
 
 				if (output) {
 					output = Terminal.compressTerminalOutput(output)
@@ -242,7 +246,8 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 			}
 
 			// Clean the queue after retrieving output.
-			inactiveTerminal.cleanCompletedProcessQueue()
+			if (onCommit) onCommit.push(() => inactiveTerminal.cleanCompletedProcessQueue())
+			else inactiveTerminal.cleanCompletedProcessQueue()
 
 			// Add this terminal's outputs to the details.
 			if (terminalOutputs.length > 0) {
@@ -256,7 +261,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails = fa
 	}
 
 	// Add recently modified files section.
-	const recentlyModifiedFiles = cline.fileContextTracker.getAndClearRecentlyModifiedFiles()
+	const recentlyModifiedFiles = cline.fileContextTracker.getAndClearRecentlyModifiedFiles(onCommit)
 
 	if (recentlyModifiedFiles.length > 0) {
 		observations +=
