@@ -48,6 +48,7 @@ export const LITELLM_PRESERVE_REASONING_MODEL_IDS = [
 
 	// moonshot.ts, opencode-go.ts
 	"kimi-k3",
+	"kimi-k3.2-flash",
 
 	// zai.ts
 	"glm-4.7",

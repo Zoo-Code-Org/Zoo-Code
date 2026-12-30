@@ -2049,6 +2049,64 @@ describe("Task persistence", () => {
 			todos: [],
 		}
 
+		it.each(["matching", "wrong call", "older turn", "wrong tool", "legacy action"] as const)(
+			"records recovered completion only for a matching saved tool call (%s)",
+			async (scenario) => {
+				const action = {
+					...pendingAction,
+					assistantMessageId: scenario === "legacy action" ? undefined : "completion-turn",
+				}
+				mockReadTaskMessages.mockResolvedValue([])
+				mockReadApiMessages.mockResolvedValue([
+					{
+						role: "assistant",
+						messageId: scenario === "older turn" ? "earlier-turn" : "completion-turn",
+						content: [
+							{
+								type: "tool_use",
+								id: scenario === "wrong call" ? "other-action" : pendingAction.actionId,
+								name: scenario === "wrong tool" ? "read_file" : "attempt_completion",
+								input: { result: "Done" },
+							},
+						],
+					},
+				])
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					historyItem: {
+						id: "child-1",
+						number: 1,
+						ts: 1,
+						task: "Child",
+						tokensIn: 0,
+						tokensOut: 0,
+						totalCost: 0,
+						pendingAction: action,
+					},
+					startTask: false,
+				})
+				vi.spyOn(mockProvider, "reopenParentFromDelegation").mockResolvedValue(false)
+				vi.spyOn(mockProvider, "clearPendingTaskAction").mockResolvedValue(true)
+				const ask = vi.spyOn(task, "ask").mockImplementation(async (type) => {
+					if (type !== "completion_result") return { response: "yesButtonClicked" }
+					task.markAskStarted({ tag: "completion", askTs: 30 })
+					task.markAskSettled(30)
+					return { response: "yesButtonClicked", askTs: 30 }
+				})
+				const completed = vi.fn()
+				task.on(RooCodeEventName.TaskCompleted, completed)
+
+				await getTaskPersistenceAccess(task).resumeTaskFromHistory()
+
+				expect(ask).toHaveBeenNthCalledWith(2, "completion_result", "", false)
+				expect(mockProvider.clearPendingTaskAction).toHaveBeenCalledWith("child-1", pendingAction.actionId)
+				expect(task.runState.phase).toBe(scenario === "matching" ? "completed" : "running")
+				expect(task.runRejections).toEqual([])
+				expect(completed).not.toHaveBeenCalled()
+			},
+		)
+
 		it("replays an unresolved pending action instead of a generic resume ask", async () => {
 			const messages: ClineMessage[] = [
 				{ ts: 1, type: "say", say: "text", text: "Child" },

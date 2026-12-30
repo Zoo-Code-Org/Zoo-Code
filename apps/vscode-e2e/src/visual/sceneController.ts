@@ -62,6 +62,9 @@ export async function run(): Promise<void> {
 	const donePath = process.env.ROO_CODE_VISUAL_DONE_PATH
 	const logPath = process.env.ROO_CODE_VISUAL_LOG_PATH
 	const aimockUrl = process.env.AIMOCK_URL
+	const lmStudioUrl = process.env.ROO_CODE_VISUAL_LM_STUDIO_URL
+	const lmStudioModelId = process.env.ROO_CODE_VISUAL_LM_STUDIO_MODEL
+	const zooPassPrompt = process.env.ROO_CODE_VISUAL_ZOO_PASS_PROMPT
 
 	if (!scene || !themeId || !readyPath || !donePath || !logPath) {
 		throw new Error("Electron visual scene, theme, ready path, done path, and log path are required")
@@ -95,19 +98,33 @@ export async function run(): Promise<void> {
 	await log(`theme-ready=${themeFixture.themeId}`)
 
 	let landmark = "Welcome to Zoo Code!"
-	if (scene === "chat") {
+	if (scene === "chat" && zooPassPrompt) {
+		await api.setConfiguration({
+			apiProvider: providerIdentifiers.zooPass,
+			zooSessionToken: "zoo_ext_visual_fixture",
+			lastShownAnnouncementId: api.getLatestAnnouncementId(),
+			telemetrySetting: "disabled",
+			taskTitleGenerationEnabled: false,
+		})
+		await api.startNewTask({ text: zooPassPrompt })
+		landmark = zooPassPrompt
+	} else if (scene === "chat") {
 		if (!aimockUrl) throw new Error("AIMOCK_URL is required for the populated chat scene")
 		const prompt = process.env.ROO_CODE_VISUAL_CHAT_PROMPT
 		const result = process.env.ROO_CODE_VISUAL_CHAT_RESULT
 		if (!prompt || !result) throw new Error("Chat prompt and result are required for the populated chat scene")
 
 		await api.setConfiguration({
-			apiProvider: providerIdentifiers.openrouter,
+			...(lmStudioUrl
+				? { apiProvider: providerIdentifiers.lmstudio, lmStudioBaseUrl: lmStudioUrl, lmStudioModelId }
+				: {
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterApiKey: "mock-key",
+						openRouterModelId: "openai/gpt-4.1",
+						// The OpenRouter route returns usage without stream_options.include_usage.
+						openRouterBaseUrl: `${aimockUrl}/api/v1`,
+					}),
 			lastShownAnnouncementId: api.getLatestAnnouncementId(),
-			openRouterApiKey: "mock-key",
-			openRouterModelId: "openai/gpt-4.1",
-			// AIMock's OpenRouter route returns streaming usage without stream_options.include_usage.
-			openRouterBaseUrl: `${aimockUrl}/api/v1`,
 			telemetrySetting: "disabled",
 			// A generated title lands asynchronously and would race the task header screenshot.
 			taskTitleGenerationEnabled: false,
