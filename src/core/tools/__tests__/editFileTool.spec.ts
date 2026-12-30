@@ -679,10 +679,12 @@ describe("editFileTool", () => {
 		})
 
 		it("still reports an unexpected error when passing on what the user wrote with its prompt fails", async () => {
-			const refused = new Error("the mode is not allowed")
+			const unsaved = new Error("the message cannot be saved")
 			const unexpected = new Error("disk full")
 			const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
-			mockTask.userInputContent = vi.fn().mockRejectedValue(refused)
+			mockTask.say.mockImplementation(async (type: string) => {
+				if (type === "user_feedback") throw unsaved
+			})
 			await executeEditFileTool({}, { isPartial: true })
 			await executeEditFileTool({}, { isPartial: true })
 			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "/deploy" })
@@ -690,7 +692,7 @@ describe("editFileTool", () => {
 
 			await executeEditFileTool()
 
-			expect(consoleError).toHaveBeenCalledWith(refused)
+			expect(consoleError).toHaveBeenCalledWith(unsaved)
 			expect(mockHandleError).toHaveBeenCalledExactlyOnceWith("edit_file", unexpected)
 			expect(mockTask.diffViewProvider.reset).toHaveBeenCalled()
 			expect(mockTask.didToolFailInCurrentTurn).toBe(true)

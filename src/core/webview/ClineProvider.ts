@@ -236,7 +236,7 @@ function scheduleTask(
 export type HistoryTaskOptions = {
 	startTask?: boolean
 	skipPreparation?: boolean
-	/** Called, possibly often, until the open task closes. Throwing leaves it open. Later, only a task the user opens stops this one. */
+	/** Called right before each change until the open task closes. Throwing leaves it open. Later, only a task the user opens stops this one. */
 	beforeReplace?: () => void
 	/** Refuses, before the open task closes, a task whose own or mode's profile uses another provider. */
 	onlyProvider?: ProviderSettings["apiProvider"]
@@ -1591,7 +1591,7 @@ export class ClineProvider
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
 
-		options?.beforeReplace?.()
+		if (!isRehydratingCurrentTask) options?.beforeReplace?.()
 
 		// Eviction takes the open task off the stack before it first waits, so any other change is the user's.
 		const eviction = isRehydratingCurrentTask ? undefined : this.evictCurrentTask()
@@ -1616,7 +1616,7 @@ export class ClineProvider
 			return this.activateProviderProfile({ name }, { ...base, beforeApply })
 		}
 		await eviction
-		assertStillWanted()
+		if (!isRehydratingCurrentTask) assertStillWanted()
 
 		// If the history item has a saved mode, restore it and its associated API configuration.
 		if (historyItem.mode) {

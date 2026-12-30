@@ -36,9 +36,10 @@ export type ZooRemoteCommandHost = {
 	/** The host must call `beforeStop` right before it begins to stop the task. Until then a failure may be retried. */
 	cancelCurrentTask: (beforeStop: () => void) => Promise<void>
 	/**
-	 * Resuming and starting close the open task. The host must call `beforeReplace` right before that, and may call
-	 * it earlier too, and let its error through: it throws when the session ended meanwhile, or when the open task or
-	 * the one to resume is not shared. Once the open task is closed the host must finish, or no task would be left open.
+	 * Resuming and starting close the open task. The host must call `beforeReplace` right before each change it makes
+	 * for that, and let its error through: it throws when the session ended meanwhile, or when the open task or the one
+	 * to resume is not shared. Until the first call a failure may be retried. Once the open task is closed the host must
+	 * finish, or no task would be left open.
 	 */
 	resumeTask: (taskId: string, beforeReplace: () => void) => Promise<void>
 	/** Resolves with the ID of the new task. */

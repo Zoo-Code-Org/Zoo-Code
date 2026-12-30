@@ -732,6 +732,24 @@ describe("Single-open-task invariant", () => {
 			},
 		)
 
+		it("lets a restore in place be tried again when it fails before it changes anything", async () => {
+			const { provider, registry, updateGlobalState } = makeProvider()
+			const open = registry.current
+			const unreadable = new Error("the custom modes cannot be read")
+			vi.spyOn(provider.customModesManager, "getCustomModes").mockRejectedValueOnce(unreadable)
+			const beforeReplace = vi.fn()
+			await expect(
+				privateClineProvider.createTaskWithHistoryItem.call(
+					provider,
+					{ ...historyItem, id: "open" },
+					{ beforeReplace },
+				),
+			).rejects.toBe(unreadable)
+			expect(beforeReplace).not.toHaveBeenCalled()
+			expect(updateGlobalState).not.toHaveBeenCalled()
+			expect(registry.getAll()).toEqual([open])
+		})
+
 		it.each(["start", "resume while evicting", "resume while restoring"] as const)(
 			"leaves a task open when the remote session ends during a %s, once the open one has closed",
 			async (step) => {
