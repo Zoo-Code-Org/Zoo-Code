@@ -96,7 +96,7 @@
 \* .CertifiesValuesNotPair, .IgnoresThePinRecheck, .PavesTheSiblingOwnOverlay,
 
 \* .CommitsWithoutJoiningTheQueue, .AcceptsAbsentRecordAlways, .RestoreLowersRev.
-\* RestoreLowersRev sets RestoreBumps to FALSE and fails InstalledMatchesStore (118 states).
+\* RestoreLowersRev sets RestoreBumps to FALSE and fails InstalledMatchesStore (235 states).
 \* Not modeled: a second profile name, the shared selection, secret storage, the webview,
 
 \* and any write that lands after the install (the next refresh sees that value).
@@ -157,7 +157,7 @@ Snapshot ==
 \* Before the snapshot, when RestoreBumps is FALSE, a save moves the record to revision 1
 \* so a later Restore can lower it back to 0 and a subsequent save can reuse revision 1.
 PreSnapshotSave ==
-  /\ ~RestoreBumps /\ ~pending /\ ~done /\ store.id # Nil /\ store.rev = 0
+  /\ ~RestoreBumps /\ ~pending /\ ~done /\ ~insideA /\ store.id # Nil /\ store.rev = 0
   /\ store' = [ id |-> store.id, rev |-> store.rev + 1, val |-> "n" ]
   /\ UNCHANGED <<pin, own, inst, cap, newerWrites, insideA, insideS, pending, done, writes, installedOverAbsent>>
 
