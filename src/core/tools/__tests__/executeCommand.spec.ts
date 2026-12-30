@@ -614,15 +614,26 @@ describe("executeCommand", () => {
 				await vitest.advanceTimersByTimeAsync(1100)
 				await execution
 				Object.assign(mockTask, { abort: aborted === true })
-				if (aborted === "unknown")
-					vitest.mocked(fs.stat).mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "EBUSY" }))
-				else vitest.mocked(fs.stat).mockResolvedValueOnce({ ino: 99, isDirectory: () => true } as Stats)
+				if (aborted === "unknown") {
+					const busy = Object.assign(new Error("busy"), { code: "EBUSY" })
+					vitest.mocked(fs.stat).mockRejectedValueOnce(busy).mockRejectedValueOnce(busy)
+				} else vitest.mocked(fs.stat).mockResolvedValueOnce({ ino: 99, isDirectory: () => true } as Stats)
 				await finish("z".repeat(200000), mockProcess)
 				expect(write).not.toHaveBeenCalled()
 				if (aborted === "unknown") {
 					const finalize = vitest.mocked(OutputInterceptor.prototype.finalize)
 					expect(finalize).toHaveBeenCalledExactlyOnceWith(false, expect.any(Function))
 					expect(await finalize.mock.calls[0][1]?.()).toBeUndefined()
+					await vitest.advanceTimersByTimeAsync(0)
+					expect(mockTask.say).toHaveBeenCalledWith(
+						"command_output",
+						expect.any(String),
+						undefined,
+						false,
+						undefined,
+						undefined,
+						{ isNonInteractive: true },
+					)
 				} else expect(vitest.mocked(OutputInterceptor.prototype.finalize)).toHaveBeenCalledWith(true)
 				expect(registerCommandOutput).not.toHaveBeenCalled()
 			},

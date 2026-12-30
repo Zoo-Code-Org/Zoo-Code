@@ -619,15 +619,17 @@ export async function executeCommandInTerminal(
 				postCommandExecutionStatus(provider, { executionId, status: "output", output: result })
 			}
 
+			let replaced = false
 			try {
 				// Finalize interceptor and get persisted result.
 				// We await finalize() to ensure the artifact file is fully flushed
 				// before we advertise the artifact_id to the LLM.
 				if (interceptor) {
 					// Disposal alone keeps the history. Only discard when the owner disappeared.
-					const owned = await ownsCapture()
+					const owned = (await ownsCapture()) ?? (await ownsCapture())
 					if (owned !== true) {
-						if (owned === false) await interceptor.finalize(true)
+						replaced = owned === false
+						if (replaced) await interceptor.finalize(true)
 						else await interceptor.finalize(false, async () => undefined)
 						return
 					}
@@ -644,12 +646,13 @@ export async function executeCommandInTerminal(
 					if (hasSuffix && agrees) interceptor.write(output.slice(interceptedChars))
 					persistedResult = await interceptor.finalize(mismatch, ownsCapture)
 					if (mismatch) persistedResult.artifactPath = null
-					if (persistedResult.artifactPath && !(await ownsCapture())) {
-						// The current path may already belong to a replacement. Do not unlink it.
-						persistedResult.artifactPath = null
-						return
-					}
 					if (persistedResult.artifactPath) {
+						const verified = (await ownsCapture()) ?? (await ownsCapture())
+						if (verified !== true) {
+							replaced = verified === false
+							persistedResult.artifactPath = null
+							return
+						}
 						const file = persistedResult.artifactPath
 						const directory = path.dirname(file)
 						try {
@@ -688,16 +691,9 @@ export async function executeCommandInTerminal(
 				// A deleted owner can return early. Unblock the tool even when no result is published.
 				completed = true
 				resolveOnCompleted?.()
+				// The chat row does not require a file. The queue preserves partial/final order.
+				if (!replaced && !task.abort) void queueCommandOutputMessage(result, false, true)
 			}
-
-			// Preserve order: wait for queued partial updates, then emit the final
-			// non-partial command_output update. Fire-and-forget from the main path —
-			// errors here are UI-only and must not surface to the tool result.
-			commandOutputSayChain
-				.then(() => queueCommandOutputMessage(result, false, true))
-				.catch((error) => {
-					console.error("[ExecuteCommandTool] Failed to flush final command_output:", error)
-				})
 		},
 		onShellExecutionStarted: (pid: number | undefined) => {
 			const status: CommandExecutionStatus = { executionId, status: "started", pid, command }

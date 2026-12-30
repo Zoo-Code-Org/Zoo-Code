@@ -81,6 +81,7 @@ export class OutputInterceptor {
 	private outputFile?: { stream: fs.WriteStream; completion: Promise<boolean> }
 	private spillFailed = false
 	private artifactPath: string | null
+	private unverifiedPath?: string
 	private completedPath?: Promise<string>
 	private totalBytes: number = 0
 	private overflowed = false
@@ -360,13 +361,16 @@ export class OutputInterceptor {
 		}
 		const saved = await this.outputFile?.completion
 		let file = saved && !this.spillFailed ? this.artifactPath : null
+		if (!file && ownsCapture && this.unverifiedPath) file = this.unverifiedPath
 		// A closed stream and an interrupted stream must remain distinguishable across host restarts.
 		if (file?.endsWith(".partial")) {
 			// The capture is still private here. A task may have been replaced during
 			// stream closure. Only a checked capture can enter the recoverable namespace.
-			const owned = ownsCapture ? await ownsCapture() : true
+			const owned = ownsCapture ? ((await ownsCapture()) ?? (await ownsCapture())) : true
+			this.unverifiedPath = undefined
 			if (owned === undefined) {
 				// An unreadable identity proves neither ownership nor replacement.
+				this.unverifiedPath = file
 				this.artifactPath = null
 				file = null
 			} else if (discard || !owned) {

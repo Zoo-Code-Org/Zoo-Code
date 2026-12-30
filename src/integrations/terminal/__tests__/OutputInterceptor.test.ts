@@ -308,7 +308,7 @@ describe("OutputInterceptor", () => {
 		expect(result.preview).toBe(head + "\n[...4 bytes omitted...]\n" + tail + "z")
 	})
 
-	it.each([false, true, "failed", "replaced", "locked", "unknown"] as const)(
+	it.each([false, true, "failed", "replaced", "locked", "unknown", "busy"] as const)(
 		"closes the staged capture before recovery (discard: %s)",
 		async (discard) => {
 			const realFs = await vi.importActual<typeof fs>("fs")
@@ -330,7 +330,7 @@ describe("OutputInterceptor", () => {
 					)
 					vi.mocked(fs.promises.link).mockImplementationOnce(realFs.promises.link)
 					vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
-				} else if (discard && discard !== "unknown")
+				} else if (discard && discard !== "unknown" && discard !== "busy")
 					vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
 				else vi.mocked(fs.promises.rename).mockImplementationOnce(realFs.promises.rename)
 				vi.mocked(fs.createWriteStream).mockImplementationOnce(realFs.createWriteStream)
@@ -341,9 +341,19 @@ describe("OutputInterceptor", () => {
 					confirm = resolve
 				})
 				const check = vi.fn(() => ownership)
+				const retry = vi
+					.fn<() => Promise<boolean | undefined>>()
+					.mockResolvedValueOnce(undefined)
+					.mockResolvedValueOnce(true)
 				const capture = interceptor.finalize(
 					discard === true,
-					discard === "unknown" ? async () => undefined : discard === "replaced" ? check : undefined,
+					discard === "busy"
+						? retry
+						: discard === "unknown"
+							? async () => undefined
+							: discard === "replaced"
+								? check
+								: undefined,
 				)
 				if (discard === "replaced") {
 					try {
@@ -364,14 +374,21 @@ describe("OutputInterceptor", () => {
 					expect(files[0]).toMatch(/\.partial$/)
 					expect(await realFs.promises.readFile(path.join(folder, files[0]), "utf8")).toBe(output)
 					expect((await interceptor.finalize()).artifactPath).toBeNull()
+					vi.mocked(fs.promises.rename).mockImplementationOnce(realFs.promises.rename)
+					const recheck = vi.fn(async () => true)
+					const retried = await interceptor.finalize(false, recheck)
+					expect(recheck).toHaveBeenCalledOnce()
+					expect(retried.artifactPath).toMatch(/\.ready$/)
+					expect(await realFs.promises.readFile(retried.artifactPath!, "utf8")).toBe(output)
 				} else if (discard === "failed") {
 					expect(result.artifactPath).toBeNull()
 					expect(result.truncated).toBe(true)
 					expect(interceptor.getArtifactPath()).toBeNull()
-				} else if (discard && discard !== "locked") {
+				} else if (discard && discard !== "locked" && discard !== "busy") {
 					expect(result.artifactPath).toBeNull()
 					expect(await realFs.promises.readdir(folder)).toEqual([])
 				} else {
+					if (discard === "busy") expect(retry).toHaveBeenCalledTimes(2)
 					expect(result.artifactPath).toMatch(/\.ready$/)
 					expect((await interceptor.finalize()).artifactPath).toBe(result.artifactPath)
 					expect(interceptor.getArtifactPath()).toEqual(result.artifactPath)
