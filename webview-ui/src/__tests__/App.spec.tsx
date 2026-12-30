@@ -210,7 +210,7 @@ describe("App", () => {
 		expect(chatView.getAttribute("data-hidden")).toBe("false")
 	}, 10000)
 
-	it("forwards the saved message ID when restoring a deleted steering message", () => {
+	it.each([true, false])("preserves the selected ID on delete (checkpoint=%s)", (hasCheckpoint) => {
 		render(<AppWithProviders />)
 		act(() => {
 			window.dispatchEvent(
@@ -219,17 +219,19 @@ describe("App", () => {
 						type: "showDeleteMessageDialog",
 						messageTs: 1234,
 						messageId: "steer-id",
-						hasCheckpoint: true,
+						hasCheckpoint,
 					},
 				}),
 			)
 		})
-		fireEvent.click(screen.getByText("common:confirmation.restoreToCheckpoint"))
+		fireEvent.click(
+			screen.getByText(hasCheckpoint ? "common:confirmation.restoreToCheckpoint" : "common:confirmation.proceed"),
+		)
 		expect(vscode.postMessage).toHaveBeenCalledWith({
 			type: "deleteMessageConfirm",
 			messageTs: 1234,
 			messageId: "steer-id",
-			restoreCheckpoint: true,
+			...(hasCheckpoint ? { restoreCheckpoint: true } : {}),
 		})
 	})
 

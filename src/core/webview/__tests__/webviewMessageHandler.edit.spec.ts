@@ -36,7 +36,15 @@ vi.mock("../checkpointRestoreHandler", () => ({
 	handleCheckpointRestoreOperation: vi.fn(),
 }))
 
+vi.mock("../../mentions/resolveImageMentions", () => ({
+	resolveImageMentions: vi.fn(async ({ text, images }) => ({ text, images })),
+}))
+
 // Import after mocks
+import * as vscode from "vscode"
+import { t } from "../../../i18n"
+import { saveTaskMessages } from "../../task-persistence"
+import { resolveImageMentions } from "../../mentions/resolveImageMentions"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 import type { ClineMessage } from "@roo-code/types"
@@ -77,6 +85,80 @@ describe("webviewMessageHandler - Edit Message with Timestamp Fallback", () => {
 			}),
 		} as unknown as ClineProvider
 	})
+
+	it.each(["switch", "duplicate"] as const)(
+		"keeps edit ownership while resolving an image (%s)",
+		async (scenario) => {
+			const owner = mockCurrentTask
+			owner.submitUserMessage = vi.fn()
+			Object.assign(mockClineProvider, {
+				postStateToWebview: vi.fn(),
+				contextProxy: { ...mockClineProvider.contextProxy, globalStorageUri: { fsPath: "/mock/storage" } },
+			})
+			owner.clineMessages = [{ ts: 1000, type: "say", say: "user_feedback", text: "hello" }]
+			owner.apiConversationHistory = [{ ts: 1000, role: "user", content: "hello" }]
+			const replacement = {
+				...owner,
+				taskId: "other",
+				submitUserMessage: vi.fn(),
+				overwriteClineMessages: vi.fn(),
+				overwriteApiConversationHistory: vi.fn(),
+				handleWebviewAskResponse: vi.fn(),
+			}
+			replacement.messageManager = new MessageManager(replacement)
+			let release!: () => void
+			const barrier = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			let enter!: () => void
+			const entered = new Promise<void>((resolve) => {
+				enter = resolve
+			})
+			vi.mocked(resolveImageMentions).mockImplementationOnce(async ({ text }) => {
+				enter()
+				await barrier
+				return { text, images: [] }
+			})
+			const request = {
+				type: "editMessageConfirm",
+				messageTs: 1000,
+				text: "first edit",
+				restoreCheckpoint: false,
+			} as const
+			const edit = webviewMessageHandler(mockClineProvider, request)
+			try {
+				await entered
+				if (scenario === "switch") vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue(replacement)
+				else {
+					await webviewMessageHandler(mockClineProvider, { ...request, text: "second edit" })
+					expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+						t("common:errors.checkpoint_failed"),
+					)
+				}
+				expect(resolveImageMentions).toHaveBeenCalledOnce()
+				expect(owner.overwriteClineMessages).not.toHaveBeenCalled()
+				expect(owner.overwriteApiConversationHistory).not.toHaveBeenCalled()
+			} finally {
+				release()
+				await edit
+			}
+			expect(owner.overwriteClineMessages).toHaveBeenCalledTimes(scenario === "switch" ? 0 : 1)
+			expect(owner.overwriteApiConversationHistory).toHaveBeenCalledTimes(scenario === "switch" ? 0 : 1)
+			expect(saveTaskMessages).toHaveBeenCalledTimes(scenario === "switch" ? 0 : 1)
+			expect(owner.submitUserMessage).toHaveBeenCalledTimes(scenario === "switch" ? 0 : 1)
+			if (scenario === "duplicate")
+				expect(owner.submitUserMessage).toHaveBeenCalledWith(
+					"first edit",
+					[],
+					undefined,
+					undefined,
+					expect.any(Array),
+				)
+			expect(replacement.overwriteClineMessages).not.toHaveBeenCalled()
+			expect(replacement.overwriteApiConversationHistory).not.toHaveBeenCalled()
+			expect(replacement.submitUserMessage).not.toHaveBeenCalled()
+		},
+	)
 
 	it("should not modify API history when apiConversationHistoryIndex is -1", async () => {
 		// Setup: User message followed by attempt_completion
