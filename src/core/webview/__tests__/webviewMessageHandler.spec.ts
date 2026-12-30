@@ -790,6 +790,14 @@ describe("webviewMessageHandler - transcript recovery", () => {
 		task.terminalProcesses.set("running", {})
 		await webviewMessageHandler(provider, abort)
 		expect(task.handleTerminalOperation).toHaveBeenCalledExactlyOnceWith("abort")
+		task.handleTerminalOperation.mockClear()
+		Object.assign(task.clineMessages[0], { type: "say", ask: undefined, say: "command_output", partial: false })
+		await webviewMessageHandler(provider, abort)
+		Object.assign(task.clineMessages[0], { partial: true })
+		await webviewMessageHandler(provider, { ...abort, messageTs: 6 })
+		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
+		await webviewMessageHandler(provider, abort)
+		expect(task.handleTerminalOperation).toHaveBeenCalledExactlyOnceWith("abort")
 	})
 	it.each([undefined, false, true])("negotiates transcript deltas when launch advertises %s", async (capability) => {
 		const provider = Object.assign({}, mockClineProvider, {

@@ -1,3 +1,4 @@
+import { isLiveCommandRow } from "../../../../src/shared/WebviewMessage"
 import React, {
 	forwardRef,
 	useCallback,
@@ -926,7 +927,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	})
 
 	const canKillDuringSync =
-		buttonsEnabled && clineAsk === "command_output" && currentTaskId && lastMessage?.ask === "command_output"
+		buttonsEnabled && clineAsk === "command_output" && currentTaskId && lastMessage && isLiveCommandRow(lastMessage)
 	const handleSecondaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
 		if (clineMessagesSyncNeeded) {
 			if (canKillDuringSync)

@@ -1,3 +1,4 @@
+import { isLiveCommandRow } from "../../shared/WebviewMessage"
 import { findLast } from "../../shared/array"
 import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import * as path from "path"
@@ -1279,10 +1280,8 @@ export const webviewMessageHandler = async (
 						!owner ||
 						owner.taskId !== message.taskId ||
 						ask?.ts !== message.messageTs ||
-						ask.ask !== "command_output" ||
-						ask.type !== "ask" ||
+						!isLiveCommandRow(ask) ||
 						owner.terminalProcesses.size === 0 ||
-						ask.isAnswered ||
 						message.terminalOperation !== "abort"
 					)
 						break

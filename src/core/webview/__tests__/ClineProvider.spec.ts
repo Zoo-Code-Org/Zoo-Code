@@ -3859,6 +3859,9 @@ describe("ClineProvider", () => {
 		"post dropped",
 		"superseded by dropped post",
 		"accepted then dropped",
+		"read pending",
+		"delivery pending",
+		"delivery pending then dropped",
 		"superseded by accepted post",
 		"recovered",
 		"pending recovery",
@@ -3868,6 +3871,13 @@ describe("ClineProvider", () => {
 		const task = new Task(defaultTaskOptions)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
 		const posted: ExtensionMessage[] = []
+		const waiting =
+			outcome === "read pending" || outcome === "delivery pending" || outcome === "delivery pending then dropped"
+		let acknowledgeLatest!: (ok: boolean) => void
+		const latestDelivery = new Promise<boolean>((resolve) => {
+			acknowledgeLatest = resolve
+		})
+		const newest = { type: "ask", ask: "command", ts: 124, text: "echo latest" } as const
 		let deliver!: (success: boolean) => void
 		const initialDelivery = new Promise<boolean>((resolve) => {
 			deliver = resolve
@@ -3877,6 +3887,7 @@ describe("ClineProvider", () => {
 			if (message.type !== "state") return Promise.resolve(true)
 			posted.push(message)
 			if (posted.length === 1) return initialDelivery
+			if (waiting && posted.length === 3) return latestDelivery
 			return Promise.resolve(
 				outcome === "accepted then dropped"
 					? posted.length !== 3
@@ -3899,6 +3910,7 @@ describe("ClineProvider", () => {
 			}
 			let finishDeferred: (() => void) | undefined
 			if (
+				waiting ||
 				outcome === "accepted then dropped" ||
 				outcome === "superseded by dropped post" ||
 				outcome === "superseded by accepted post" ||
@@ -3914,10 +3926,33 @@ describe("ClineProvider", () => {
 				deliver(true)
 				await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
 				try {
-					if (outcome === "accepted then dropped") {
+					if (waiting || outcome === "accepted then dropped") {
 						await provider.postStateToWebviewWithoutTaskHistory()
-						task.clineMessages.push({ ...ask, ts: 124, text: "echo latest" })
-						await provider.postStateToWebviewWithoutTaskHistory()
+						task.clineMessages.push(newest)
+						if (waiting) {
+							const snapshot = { ...state, clineMessages: [...task.clineMessages] }
+							const prepare = vi.spyOn(provider["clineMessageDelivery"], "prepare")
+							let release!: () => void
+							const pending = new Promise<ExtensionState>((resolve) => {
+								release = () => resolve(snapshot)
+							})
+							if (outcome === "read pending") read.mockReturnValueOnce(pending)
+							const latest = provider.postStateToWebviewWithoutTaskHistory()
+							try {
+								await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3))
+								if (outcome !== "read pending") await vi.waitFor(() => expect(posted).toHaveLength(3))
+								finishDeferred?.()
+								await vi.waitFor(() =>
+									expect(prepare).toHaveBeenCalledTimes(outcome === "read pending" ? 1 : 2),
+								)
+								provider.updateWebviewHeartbeat()
+								expect(hydrate).toHaveBeenCalledTimes(1)
+							} finally {
+								release()
+								acknowledgeLatest(outcome !== "delivery pending then dropped")
+								await latest
+							}
+						} else await provider.postStateToWebviewWithoutTaskHistory()
 						expect(posted).toHaveLength(3)
 					} else if (outcome === "superseded by dropped post" || outcome === "superseded by accepted post") {
 						await provider.postStateToWebviewWithoutTaskHistory()
@@ -3963,6 +3998,10 @@ describe("ClineProvider", () => {
 					length: 1,
 					updates: [],
 				})
+			} else if (outcome === "read pending" || outcome === "delivery pending") {
+				provider.updateWebviewHeartbeat()
+				expect(hydrate).toHaveBeenCalledTimes(1)
+				expect(posted[2].clineMessagesDelta?.updates).toEqual([{ index: 1, message: newest }])
 			} else if (outcome === "delivered" || outcome === "superseded by accepted post") {
 				provider.updateWebviewHeartbeat()
 				expect(hydrate).toHaveBeenCalledTimes(1)
@@ -3973,7 +4012,9 @@ describe("ClineProvider", () => {
 				expect(hydrate).toHaveBeenCalledTimes(2)
 				await hydrate.mock.results[1]?.value
 				expect(posted.at(-1)?.state?.clineMessages).toEqual(
-					outcome === "accepted then dropped" ? [ask, { ...ask, ts: 124, text: "echo latest" }] : [ask],
+					outcome === "accepted then dropped" || outcome === "delivery pending then dropped"
+						? [ask, newest]
+						: [ask],
 				)
 				provider.updateWebviewHeartbeat()
 				expect(hydrate).toHaveBeenCalledTimes(2)
@@ -4102,10 +4143,10 @@ describe("ClineProvider", () => {
 			vi.useRealTimers()
 		}
 	})
-	test.each(["match", "stale", "exited"])(
+	test.each(["match", "stale", "exited", "live", "late", "done", "ended"])(
 		"ties the API stop to the visible command during recovery (matches=%s)",
 		async (target) => {
-			const matches = target === "match"
+			const matches = target === "match" || target === "live"
 			await provider.resolveWebviewView(mockWebviewView)
 			const task = new Task(defaultTaskOptions)
 			vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
@@ -4117,7 +4158,11 @@ describe("ClineProvider", () => {
 					["command2", {}],
 				]),
 				handleTerminalOperation: abort,
-				clineMessages: [{ ts: 7, type: "ask", ask: "command_output" }],
+				clineMessages: [
+					["live", "late", "done", "ended"].includes(target)
+						? { ts: 7, type: "say", say: "command_output", partial: target !== "ended" }
+						: { ts: 7, type: "ask", ask: "command_output" },
+				],
 			})
 			provider.beginWebviewTranscriptSession(true)
 			mockPostMessage.mockClear()
@@ -4125,14 +4170,14 @@ describe("ClineProvider", () => {
 			mockWebviewView.webview.onDidReceiveMessage.mockImplementationOnce((receive: (reply: object) => void) => {
 				mockPostMessage.mockImplementationOnce(
 					async ({ requestId, terminalStopOnly, invokeExpiresAt }: ExtensionMessage) => {
-						if (target === "exited") task.terminalProcesses.clear()
+						if (target === "exited" || target === "done") task.terminalProcesses.clear()
 						expect(terminalStopOnly).toBe(true)
 						expect(invokeExpiresAt).toBeGreaterThan(Date.now())
 						receive({
 							type: "chatInvokeResult",
 							requestId,
 							taskId: "active",
-							messageTs: target === "stale" ? 6 : 7,
+							messageTs: target === "stale" || target === "late" ? 6 : 7,
 							terminalOperation: "abort",
 						})
 						return true
@@ -4141,6 +4186,12 @@ describe("ClineProvider", () => {
 				return { dispose }
 			})
 			const stop = provider.postMessageToWebview({ type: "invoke", invoke: "secondaryButtonClick" })
+			if (target === "ended") {
+				await expect(stop).rejects.toThrow("synchronizing")
+				expect(abort).not.toHaveBeenCalled()
+				expect(mockPostMessage).not.toHaveBeenCalled()
+				return
+			}
 			if (matches) {
 				await stop
 				expect(abort).toHaveBeenCalledExactlyOnceWith("abort")

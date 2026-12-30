@@ -367,12 +367,26 @@ describe("ChatView approval button behavior", () => {
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
 		expect(deny.closest("button")).toBeEnabled()
 	})
-	it.each([false, true])(
-		"keeps a targeted command stop available while repairing the transcript (API=%s)",
-		async (api) => {
+	it.each([
+		[false, false],
+		[false, true],
+		[true, false],
+		[true, true],
+	] as const)(
+		"keeps a targeted command stop available while repairing the transcript (API=%s, streaming=%s)",
+		async (api, streaming) => {
 			renderChatView()
 			await act(async () => hydrateState(askMessages("command_output")))
 			const button = await screen.findByText("chat:killCommand.title")
+			if (streaming) {
+				await act(async () =>
+					hydrateState([
+						...askMessages("command_output"),
+						{ ts: 3, type: "say", say: "command_output", partial: true, text: "streaming" },
+					]),
+				)
+				await waitFor(() => expect(button).toBeEnabled())
+			}
 			act(() => {
 				window.dispatchEvent(
 					new MessageEvent("message", {
@@ -397,7 +411,7 @@ describe("ChatView approval button behavior", () => {
 					type: "chatInvokeResult",
 					requestId: "stop",
 					taskId: "active",
-					messageTs: 2,
+					messageTs: streaming ? 3 : 2,
 					terminalOperation: "abort",
 				})
 				expect(button).toBeEnabled()
@@ -411,7 +425,7 @@ describe("ChatView approval button behavior", () => {
 				type: "terminalOperation",
 				terminalOperation: "abort",
 				taskId: "active",
-				messageTs: 2,
+				messageTs: streaming ? 3 : 2,
 			})
 		},
 	)

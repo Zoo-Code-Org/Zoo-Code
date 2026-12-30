@@ -3,6 +3,7 @@ import * as path from "path"
 import fs from "fs/promises"
 import EventEmitter from "events"
 import crypto from "crypto"
+import { isLiveCommandRow } from "../../shared/WebviewMessage"
 import { ClineMessageDelivery } from "./ClineMessageDelivery"
 
 import { Anthropic } from "@anthropic-ai/sdk"
@@ -436,6 +437,7 @@ export class ClineProvider
 	private clineMessagesSeq = 0
 	private transcriptRendererEpoch = 0
 	private pendingRecoveryPost?: Promise<void>
+	private pendingTranscriptPost?: Promise<void>
 	private lastDeliveredTranscriptSeq = -1
 	private awaitingTranscriptHydration = false
 	private retryTranscriptHydration = false
@@ -1777,12 +1779,7 @@ export class ClineProvider
 			!task.abort &&
 			!task.abandoned &&
 			(task.isStreaming || task.isWaitingForFirstChunk || task.clineMessages.at(-1)?.say === "api_req_started")
-		const stoppingCommand =
-			secondary &&
-			prompt?.type === "ask" &&
-			prompt.ask === "command_output" &&
-			!prompt.isAnswered &&
-			!!task?.terminalProcesses.size
+		const stoppingCommand = secondary && isLiveCommandRow(prompt) && !!task?.terminalProcesses.size
 		if (!webview || this._disposed || (terminalStopOnly && !stoppingCommand && !(secondary && canStopStream())))
 			throw new Error("Chat is synchronizing. Retry after the transcript reloads.")
 		const requestId = crypto.randomUUID()
@@ -1805,11 +1802,10 @@ export class ClineProvider
 							this._disposed ||
 							webview !== this.view?.webview ||
 							!owner ||
+							owner !== task ||
 							owner.taskId !== reply.taskId ||
-							prompt?.type !== "ask" ||
-							prompt.ask !== "command_output" ||
-							prompt.ts !== reply.messageTs ||
-							prompt.isAnswered ||
+							!isLiveCommandRow(prompt) ||
+							prompt?.ts !== reply.messageTs ||
 							owner.terminalProcesses.size === 0
 						) {
 							reject(new Error("Command changed. Check the current task before retrying."))
@@ -3093,6 +3089,7 @@ export class ClineProvider
 		this.transcriptRendererEpoch++
 		this.lastDeliveredTranscriptSeq = -1
 		this.pendingRecoveryPost = undefined
+		this.pendingTranscriptPost = undefined
 		this.awaitingTranscriptHydration = true
 		this.retryTranscriptHydration = false
 		this.deferredTranscriptPost = false
@@ -3163,16 +3160,24 @@ export class ClineProvider
 								delivered = true
 							})
 						} finally {
-							if (
+							// A newer read can supersede the catch-up before its own post settles.
+							while (
 								!delivered &&
 								this.lastDeliveredTranscriptSeq < this.clineMessagesSeq &&
 								!this._disposed &&
 								rendererEpoch === this.transcriptRendererEpoch &&
 								viewEpoch === this.webviewRecoveryEpoch
 							) {
+								const pending = this.pendingTranscriptPost ?? this.pendingRecoveryPost
+								if (pending) {
+									// The caller handles rejection. Only an accepted transcript advances the sequence.
+									await pending.catch(() => undefined)
+									continue
+								}
 								this.clineMessageDelivery.resetTranscript()
 								this.awaitingTranscriptHydration = true
 								this.retryTranscriptHydration = true
+								break
 							}
 						}
 					}
@@ -3235,6 +3240,16 @@ export class ClineProvider
 			this.deferredTranscriptPost = true
 			return
 		}
+		const posting = this.postTranscriptState(onDelivered)
+		this.pendingTranscriptPost = posting
+		try {
+			await posting
+		} finally {
+			if (this.pendingTranscriptPost === posting) this.pendingTranscriptPost = undefined
+		}
+	}
+
+	private async postTranscriptState(onDelivered?: () => void): Promise<void> {
 		const rendererEpoch = this.transcriptRendererEpoch
 		const viewEpoch = this.webviewRecoveryEpoch
 		const clineMessagesSeq = ++this.clineMessagesSeq
