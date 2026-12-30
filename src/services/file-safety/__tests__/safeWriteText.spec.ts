@@ -180,10 +180,8 @@ describe("safeWriteText", () => {
 			expect(fs.rmdir).toHaveBeenCalledTimes(1)
 			expect(fs.rmdir).toHaveBeenCalledWith(expect.stringContaining(".file-safety-staging"))
 			if (process.platform === "win32") {
-				// default platform is win32: the DACL save + restore still ran
-				// through the default icacls path (options?.execFileRunner must
-				// not throw when options is undefined)
-				expect(vi.mocked(execFile)).toHaveBeenCalledTimes(2)
+				// default platform is win32: restrict staging dir + staging file, then save + restore DACL
+				expect(vi.mocked(execFile)).toHaveBeenCalledTimes(4)
 				expect(vi.mocked(fs.unlink)).toHaveBeenCalledWith(expect.stringContaining("safeWriteText.acl"))
 			}
 		})
@@ -748,14 +746,14 @@ describe("safeWriteText", () => {
 
 	describe("win32 DACL", () => {
 		it.skipIf(process.platform !== "win32")(
-			"copies target DACL onto staging file via icacls before rename on Windows",
+			"restricts staging ACLs and saves/restores target DACL via icacls on Windows",
 			async () => {
 				const targetPath = "/tmp/test-dir/target.txt"
 				vi.mocked(fs.realpath).mockResolvedValue(targetPath)
 				await safeWriteText(targetPath, "data", { platform: "win32" })
 
-				// icacls dump + restore were called (execFile is callback-based mock)
-				expect(execFile).toHaveBeenCalledTimes(2)
+				// restrict staging dir + restrict staging file + save + restore
+				expect(execFile).toHaveBeenCalledTimes(4)
 			},
 		)
 
@@ -770,125 +768,91 @@ describe("safeWriteText", () => {
 			expect(execFile).not.toHaveBeenCalled()
 		})
 
-		it("win32 DACL capture failure warns and lets the commit run", async () => {
+		it("win32 DACL capture failure refuses publication and cleans up staging", async () => {
 			const targetPath = "/tmp/test-dir/target.txt"
 			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
 			vi.mocked(fsSync.openSync).mockReturnValue(1)
-			// icacls dump fails - the callback-based mock must invoke cb with an error.
-			vi.mocked(execFile).mockImplementation((_cmd, _args, _opts, cb) => {
-				if (typeof cb === "function") cb(new Error("icacls error"), "", "")
+			vi.mocked(execFile).mockImplementation((_cmd, args, _opts, cb) => {
+				const isSave = Array.isArray(args) && args[1] === "/save"
+				if (typeof cb === "function") cb(isSave ? new Error("icacls error") : null, "", "")
 				return fakeChild
 			})
-			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
 
-			// Captured once: calling safeWriteText twice here would double-count the single icacls
-			// attempt asserted below.
-			await safeWriteText(targetPath, "data", { platform: "win32" })
-
-			// Best-effort DACL (issue #2016): the capture failure is a notice delivered to the default
-			// sink and the commit still runs. The pin that matters is that the notice names the target
-			// and the save that failed, not which class a throw used to carry.
-			const printed = warnSpy.mock.calls.map((call: unknown[]) => String(call[0]))
-			expect(printed.some((m: string) => m.includes("could not save the DACL"))).toBe(true)
-			expect(printed.some((m: string) => m.includes(targetPath))).toBe(true)
-			// one icacls attempt only: a failed save leaves no dump to restore from
-			expect(execFile).toHaveBeenCalledTimes(1)
-			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
-			warnSpy.mockRestore()
+			await expect(safeWriteText(targetPath, "data", { platform: "win32" })).rejects.toThrow(
+				"could not save the DACL",
+			)
+			expect(fs.rename).not.toHaveBeenCalled()
+			expect(fs.unlink).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"))
+			expect(fs.rmdir).toHaveBeenCalledWith(expect.stringContaining(".file-safety-staging"))
 		})
 
-		it("win32: reports the DACL capture failure through the caller's sink and resolves", async () => {
+		it("win32: refuses to publish when restrictive ACL cannot be applied to the staging directory", async () => {
 			const targetPath = "/tmp/test-dir/target.txt"
 			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
 			vi.mocked(fsSync.openSync).mockReturnValue(1)
-			vi.mocked(execFile).mockImplementation((_cmd, _args, _opts, cb) => {
-				if (typeof cb === "function") cb(new Error("icacls error"), "", "")
+			vi.mocked(execFile).mockImplementation((_cmd, args, _opts, cb) => {
+				const isRestrictDir =
+					Array.isArray(args) &&
+					args[1] === "/inheritance:r" &&
+					String(args[0]).includes(".file-safety-staging")
+				if (typeof cb === "function") cb(isRestrictDir ? new Error("icacls dir error") : null, "", "")
 				return fakeChild
 			})
-			const warnings: string[] = []
 
-			const result = await safeWriteText(targetPath, "data", {
-				platform: "win32",
-				onWarning: (m) => warnings.push(m),
-			})
-
-			// Best-effort DACL (issue #2016): the notice replaces the refusal, so the caller's sink is
-			// how it learns the file at the target may answer to different access rights, and the
-			// publish still resolves with the residue list any other write would return.
-			expect(warnings).toHaveLength(1)
-			expect(warnings[0]).toContain("could not save the DACL")
-			expect(warnings[0]).toContain(targetPath)
-			expect(result).toEqual({ leftoverPaths: [] })
+			await expect(safeWriteText(targetPath, "data", { platform: "win32" })).rejects.toThrow(
+				"could not restrict the ACL on staging directory",
+			)
+			expect(fsSync.openSync).not.toHaveBeenCalled()
+			expect(fs.rename).not.toHaveBeenCalled()
+			expect(fs.rmdir).toHaveBeenCalledWith(expect.stringContaining(".file-safety-staging"))
 		})
 
-		it("win32: reports unreadable access rights and publishes instead of refusing", async () => {
+		it("win32: refuses to publish when restrictive ACL cannot be applied to the backup file", async () => {
 			const targetPath = "/tmp/test-dir/target.txt"
 			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
 			vi.mocked(fsSync.openSync).mockReturnValue(1)
-			// The target exists but is not readable: that is not "absent", and skipping DACL
-			// preservation has to be visible.
+			vi.mocked(execFile).mockImplementation((_cmd, args, _opts, cb) => {
+				const isRestrictBackup =
+					Array.isArray(args) &&
+					args[1] === "/inheritance:r" &&
+					String(args[0]).includes("safeWriteText.bak_")
+				if (typeof cb === "function") cb(isRestrictBackup ? new Error("icacls backup error") : null, "", "")
+				return fakeChild
+			})
+
+			await expect(safeWriteText(targetPath, "data", { backup: true, platform: "win32" })).rejects.toThrow(
+				"could not restrict the ACL on backup file",
+			)
+			expect(fs.copyFile).not.toHaveBeenCalled()
+			expect(fs.rename).not.toHaveBeenCalled()
+			expect(fs.unlink).toHaveBeenCalledWith(expect.stringContaining("safeWriteText.bak_"))
+		})
+
+		it("win32: refuses unreadable access rights instead of publishing", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
 			vi.mocked(fs.access).mockImplementation(async (p) => {
 				if (String(p) === targetPath) {
 					throw Object.assign(new Error("EACCES"), { code: "EACCES" })
 				}
 			})
-			const warnings: string[] = []
 
-			// Captured once: a second call would double-count the assertions below.
-			await safeWriteText(targetPath, "data", {
-				platform: "win32",
-				onWarning: (m) => warnings.push(m),
-			})
-
-			// Best-effort DACL (issue #2016): "there but unreadable" is a notice, not a refusal. It has
-			// to name the target, the code, and the rights that may change; no icacls runs because no
-			// dump was ever saved.
-			expect(warnings).toHaveLength(1)
-			expect(warnings[0]).toContain("could not read the access rights")
-			expect(warnings[0]).toContain(targetPath)
-			expect(warnings[0]).toContain("EACCES")
-			expect(execFile).not.toHaveBeenCalled()
-			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
+			await expect(safeWriteText(targetPath, "data", { platform: "win32" })).rejects.toThrow(
+				"could not read the access rights",
+			)
+			expect(fs.rename).not.toHaveBeenCalled()
+			expect(fs.unlink).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"))
 		})
 
-		// A DACL capture failure is a notice, not a refusal, so the staged file goes by the commit
-		// rename and only this write's staging directory needs removal. Counted, not matched with
-		// toHaveBeenCalledWith: that matcher passes however many times the same path is passed, so
-		// it cannot see a cleanup that runs twice.
-		it("win32: a publish that continues past a failed DACL capture consumes its staged file", async () => {
-			const targetPath = "/tmp/test-dir/target.txt"
-			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
-			vi.mocked(fsSync.openSync).mockReturnValue(1)
-			vi.mocked(execFile).mockImplementation((_cmd, _args, _opts, cb) => {
-				if (typeof cb === "function") cb(new Error("icacls error"), "", "")
-				return fakeChild
-			})
-
-			await safeWriteText(targetPath, "data", { platform: "win32" })
-
-			const unlinkCalls = vi.mocked(fs.unlink).mock.calls.map((call) => String(call[0]))
-			const rmdirCalls = vi.mocked(fs.rmdir).mock.calls.map((call) => String(call[0]))
-			// The commit consumed the staged file rather than this write unlinking it, and the
-			// directory it created is still removed exactly once.
-			expect(unlinkCalls.filter((p) => p.includes("safeWriteText_"))).toHaveLength(0)
-			expect(rmdirCalls.filter((p) => p.includes(".file-safety-staging"))).toHaveLength(1)
-			expect(fs.rename).toHaveBeenCalledTimes(1)
-		})
-
-		// Warning delivery is advisory: it must not be able to fail the save it is reporting on.
 		it("win32: a throwing onWarning does not abort the write", async () => {
 			const targetPath = "/tmp/test-dir/target.txt"
 			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
 			vi.mocked(fsSync.openSync).mockReturnValue(1)
-			// The DACL save succeeds here: the warning this test exercises has to come from a notice
-			// that still exists, which under the best-effort contract means a leftover rather than a
-			// capture failure, so a throwing sink is exercised against a committed write.
 			vi.mocked(execFile).mockImplementation((_cmd, _args, _opts, cb) => {
 				if (typeof cb === "function") cb(null, "", "")
 				return fakeChild
 			})
-			// The surviving notice is the leftover one: the publish committed and the copy of the
-			// previous content could not be removed (Windows reports EPERM while a handle is open).
 			vi.mocked(fs.unlink).mockImplementation(async (p) => {
 				if (String(p).includes("safeWriteText.bak_")) {
 					throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" })
@@ -912,115 +876,89 @@ describe("safeWriteText", () => {
 			const targetPath = "/tmp/test-dir/target.txt"
 			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
 			vi.mocked(fsSync.openSync).mockReturnValue(1)
-			// icacls save fails — a real icacls may have written a partial dump
-			// before erroring, so the dump path must be cleaned up and must never
-			// be used for a restore.
-			vi.mocked(execFile).mockImplementation((_cmd, _args, _opts, cb) => {
-				if (typeof cb === "function") cb(new Error("icacls save error"), "", "")
+			vi.mocked(execFile).mockImplementation((_cmd, args, _opts, cb) => {
+				const isSave = Array.isArray(args) && args[1] === "/save"
+				if (typeof cb === "function") cb(isSave ? new Error("icacls save error") : null, "", "")
 				return fakeChild
 			})
 
-			const warnings: string[] = []
-			const result = await safeWriteText(targetPath, "data", {
-				platform: "win32",
-				onWarning: (m) => warnings.push(m),
+			await expect(safeWriteText(targetPath, "data", { platform: "win32" })).rejects.toThrow(
+				"could not save the DACL",
+			)
+			expect(fs.rename).not.toHaveBeenCalled()
+			const calledVerbs = vi.mocked(execFile).mock.calls.map((c) => (c[1] as string[])[1])
+			expect(calledVerbs).toContain("/save")
+			expect(calledVerbs).not.toContain("/restore")
+			expect(fs.unlink).toHaveBeenCalledWith(expect.stringContaining("safeWriteText.acl"))
+		})
+
+		it("win32 DACL restricts staging/backup and saves/restores target DACL in order", async () => {
+			const targetPath = "/tmp/test-dir/target.txt"
+			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
+			vi.mocked(fsSync.openSync).mockReturnValue(1)
+
+			await safeWriteText(targetPath, "data", { backup: true, platform: "win32" })
+
+			const calls = vi.mocked(execFile).mock.calls.map((c) => ({ cmd: c[0], args: c[1] as string[] }))
+			expect(calls).toHaveLength(5)
+			expect(calls[0]).toEqual({
+				cmd: "icacls",
+				args: [expect.stringContaining(".file-safety-staging"), "/inheritance:r", "/grant:r", "*S-1-3-4:(F)"],
+			})
+			expect(calls[1]).toEqual({
+				cmd: "icacls",
+				args: [expect.stringContaining("safeWriteText_"), "/inheritance:r", "/grant:r", "*S-1-3-4:(F)"],
+			})
+			expect(calls[2]).toEqual({
+				cmd: "icacls",
+				args: [targetPath, "/save", expect.stringContaining("safeWriteText.acl"), "/T"],
+			})
+			expect(calls[3]).toEqual({
+				cmd: "icacls",
+				args: [expect.stringContaining("safeWriteText.bak_"), "/inheritance:r", "/grant:r", "*S-1-3-4:(F)"],
+			})
+			expect(calls[4]).toEqual({
+				cmd: "icacls",
+				args: [path.dirname(targetPath), "/restore", expect.stringContaining("safeWriteText.acl")],
 			})
 
-			// Best-effort DACL (issue #2016): the capture failure is a notice, so the publish still
-			// commits. Only the save was attempted - there is no dump to restore from - and the
-			// partial dump icacls may have written is removed and named.
-			expect(result).toEqual({ leftoverPaths: [] })
-			expect(warnings.some((m) => m.includes("could not save the DACL"))).toBe(true)
-			expect(fs.rename).toHaveBeenCalledTimes(1)
-			expect(execFile).toHaveBeenCalledTimes(1)
-			const saveArgs = vi.mocked(execFile).mock.calls[0]?.[1]
-			expect(saveArgs?.[1]).toBe("/save")
-			// the dump path (possibly partially created by icacls) was unlinked
+			// Order: save DACL < restrict backup < copyFile < commit rename < restore DACL
+			const order = vi.mocked(execFile).mock.invocationCallOrder
+			const copyOrder = vi.mocked(fs.copyFile).mock.invocationCallOrder[0]
+			const renameOrder = vi.mocked(fs.rename).mock.invocationCallOrder[0]
+			expect(order[2]).toBeLessThan(order[3])
+			expect(order[3]).toBeLessThan(copyOrder)
+			expect(copyOrder).toBeLessThan(renameOrder)
+			expect(renameOrder).toBeLessThan(order[4])
 			expect(fs.unlink).toHaveBeenCalledWith(expect.stringContaining("safeWriteText.acl"))
 		})
 
-		it("win32 DACL save args are [targetPath, /save, dumpPath, /T] before backup rename", async () => {
-			const targetPath = "/tmp/test-dir/target.txt"
-			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
-			vi.mocked(fsSync.openSync).mockReturnValue(1)
-
-			await safeWriteText(targetPath, "data", { backup: true, platform: "win32" })
-
-			// icacls was called twice (save + restore)
-			expect(execFile).toHaveBeenCalledTimes(2)
-
-			// First call: save DACL from target before backup rename
-			const firstCall = vi.mocked(execFile).mock.calls[0]
-			expect(firstCall[0]).toBe("icacls")
-			expect(firstCall[1]).toEqual([targetPath, "/save", expect.stringContaining("safeWriteText.acl"), "/T"])
-
-			// Second call: restore DACL onto directory after commit rename
-			const secondCall = vi.mocked(execFile).mock.calls[1]
-			expect(secondCall[0]).toBe("icacls")
-			expect(secondCall[1]).toEqual([
-				path.dirname(targetPath),
-				"/restore",
-				expect.stringContaining("safeWriteText.acl"),
-			])
-
-			// dump file was unlinked after restore
-			expect(fs.unlink).toHaveBeenCalledWith(expect.stringContaining("safeWriteText.acl"))
-		})
-
-		it("win32 DACL save runs before the backup copy, not after it", async () => {
-			const targetPath = "/tmp/test-dir/target.txt"
-			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
-			vi.mocked(fsSync.openSync).mockReturnValue(1)
-
-			// The title is about order, so assert the order the mocks were actually
-			// called in. If the save ran after the backup copy the dump could describe a
-			// file that a concurrent publish had already replaced.
-			await safeWriteText(targetPath, "data", { backup: true, platform: "win32" })
-
-			const callOrder = vi.mocked(execFile).mock.invocationCallOrder
-			const copyOrder = vi.mocked(fs.copyFile).mock.invocationCallOrder
-			const renameOrder = vi.mocked(fs.rename).mock.invocationCallOrder
-			const saveCall = callOrder[0]
-			const restoreCall = callOrder[1]
-			const backupCopy = copyOrder[0]
-			const commitRename = renameOrder[0]
-
-			expect(saveCall).toBeLessThan(backupCopy)
-			expect(backupCopy).toBeLessThan(commitRename)
-			expect(commitRename).toBeLessThan(restoreCall)
-		})
-
-		it("win32 DACL: a failed restore is a warning and the dump is kept for manual restore", async () => {
+		it("win32 DACL: a failed restore throws PostCommitDurabilityError and keeps the dump", async () => {
 			const targetPath = "/tmp/test-dir/target.txt"
 			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
 			vi.mocked(fsSync.openSync).mockReturnValue(1)
 			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
 
-			// icacls save succeeds, restore fails
-			let callCount = 0
-			vi.mocked(execFile).mockImplementation((_cmd, _args, _opts, cb) => {
-				callCount++
+			vi.mocked(execFile).mockImplementation((_cmd, args, _opts, cb) => {
+				const isRestore = Array.isArray(args) && args[1] === "/restore"
 				if (typeof cb === "function") {
-					cb(callCount === 1 ? null : new Error("icacls restore error"), "", "")
+					cb(isRestore ? new Error("icacls restore error") : null, "", "")
 				}
 				return fakeChild
 			})
 
-			// Captured, not caught: the restore is best-effort (issue #2016), so a failed restore is a
-			// notice on a publish that resolved.
-			const result = await safeWriteText(targetPath, "data", { platform: "win32" })
+			const failure = await safeWriteText(targetPath, "data", { platform: "win32" }).catch(
+				(error: unknown) => error,
+			)
 
-			// The content committed before the restore failed, so the rename happened exactly once.
+			expect(failure).toBeInstanceOf(PostCommitDurabilityError)
+			expect((failure as PublishResidue).leftoverPaths).toEqual([expect.stringContaining("safeWriteText.acl")])
 			expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
 			expect(fs.rename).toHaveBeenCalledTimes(1)
 
-			// The changed access rights reach the default sink, and the kept dump is surfaced both
-			// in the notice and in the result so it can be restored by hand.
 			const printed = warnSpy.mock.calls.map((call: unknown[]) => String(call[0]))
 			expect(printed.some((m: string) => m.includes("could not restore its saved access rights"))).toBe(true)
 			expect(printed.some((m: string) => m.includes("DACL dump is kept"))).toBe(true)
-			expect(result.leftoverPaths).toEqual([expect.stringContaining("safeWriteText.acl")])
-			// The dump must NOT be unlinked: it is the only artifact for a manual icacls /restore.
 			const dumpUnlinks = vi
 				.mocked(fs.unlink)
 				.mock.calls.map((call) => String(call[0]))
@@ -1029,12 +967,11 @@ describe("safeWriteText", () => {
 			warnSpy.mockRestore()
 		})
 
-		it("win32 DACL: when target does not exist, no save/restore/dump", async () => {
+		it("win32 DACL: when target does not exist, restricts staging ACLs with no save/restore/dump", async () => {
 			const targetPath = "/tmp/test-dir/target.txt"
 			vi.mocked(fs.realpath).mockResolvedValue(targetPath)
 			vi.mocked(fsSync.openSync).mockReturnValue(1)
 
-			// fs.access rejects for targetPath (ENOENT), but resolves for dirPath
 			vi.mocked(fs.access).mockImplementation(async (p) => {
 				if (typeof p === "string" && p.endsWith("target.txt")) throw { code: "ENOENT" }
 				return undefined
@@ -1042,10 +979,8 @@ describe("safeWriteText", () => {
 
 			await safeWriteText(targetPath, "data", { platform: "win32" })
 
-			// icacls was NOT called (target absent → skip DACL entirely)
-			expect(execFile).not.toHaveBeenCalled()
-
-			// no dump file created or unlinked
+			const verbs = vi.mocked(execFile).mock.calls.map((c) => (c[1] as string[])[1])
+			expect(verbs).toEqual(["/inheritance:r", "/inheritance:r"])
 			expect(fs.unlink).not.toHaveBeenCalled()
 		})
 	})
@@ -1647,7 +1582,7 @@ describe("residue a publish must not lose", () => {
 		// The publish committed and the restore ran: a dump that survives cleanup is a leftover to
 		// sweep, not a failed save.
 		expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
-		expect(execFile).toHaveBeenCalledTimes(2)
+		expect(execFile).toHaveBeenCalledTimes(4)
 
 		// The dump is retried once, and the result names the path once: recording each attempt would
 		// tell the caller there are two files to remove when there is one.
@@ -1655,61 +1590,51 @@ describe("residue a publish must not lose", () => {
 		expect(result).toEqual({ leftoverPaths: [dumpAttempts[0]] })
 	})
 
-	it("win32 DACL: a partial dump that cannot be removed is reported and the publish resolves", async () => {
+	it("win32 DACL: a partial dump that cannot be removed is reported on the thrown error", async () => {
 		const targetPath = "/tmp/test-dir/target.txt"
 		vi.mocked(fs.realpath).mockResolvedValue(targetPath)
 		vi.mocked(fsSync.openSync).mockReturnValue(1)
 		// icacls /save fails, so a partial dump may exist, and removing it fails too.
-		vi.mocked(execFile).mockImplementation((_cmd, _args, _opts, cb) => {
-			if (typeof cb === "function") cb(new Error("icacls error"), "", "")
+		vi.mocked(execFile).mockImplementation((_cmd, args, _opts, cb) => {
+			const isSave = Array.isArray(args) && args[1] === "/save"
+			if (typeof cb === "function") cb(isSave ? new Error("icacls error") : null, "", "")
 			return fakeChild
 		})
 		const dumpAttempts = stuckDumpUnlink()
 		const warnings: string[] = []
 
-		const result = await safeWriteText(targetPath, "data", {
+		const failure = await safeWriteText(targetPath, "data", {
 			platform: "win32",
 			onWarning: (m) => warnings.push(m),
-		})
+		}).catch((error: unknown) => error)
 
-		// Best-effort DACL (issue #2016): the capture failure no longer throws, so the structured
-		// result does reach the caller and has to name the partial dump itself - a file whose
-		// contents describe access rights is still on disk and nothing else refers to it.
-		expect(result.leftoverPaths).toEqual([dumpAttempts[0]])
-		expect(fs.rename).toHaveBeenCalledWith(expect.stringContaining("safeWriteText_"), targetPath)
-		// The removal is retried once, so the path is reported once; the notice that reports it
-		// names the dump path and why it survived.
+		expect(failure).toBeInstanceOf(Error)
+		expect((failure as PublishResidue).leftoverPaths).toContain(dumpAttempts[0])
+		expect(fs.rename).not.toHaveBeenCalled()
 		expect(dumpAttempts).toHaveLength(2)
 		expect(warnings.some((m) => m.includes("partial DACL dump could not be removed"))).toBe(true)
 		expect(warnings.some((m) => m.includes(dumpAttempts[0]))).toBe(true)
 	})
 
-	it("win32 DACL: a restore failure keeps the dump for a manual restore and resolves", async () => {
+	it("win32 DACL: a restore failure keeps the dump and throws PostCommitDurabilityError", async () => {
 		const targetPath = "/tmp/test-dir/target.txt"
 		vi.mocked(fs.realpath).mockResolvedValue(targetPath)
 		vi.mocked(fsSync.openSync).mockReturnValue(1)
-		// The save lands, the restore fails: the commit happened, so this is the exit where the
-		// dump's owner is the finally block, and under the best-effort contract it is a notice
-		// rather than a throw - the result has to carry the dump because no error does.
-		let icaclsCalls = 0
-		vi.mocked(execFile).mockImplementation((_cmd, _args, _opts, cb) => {
-			icaclsCalls++
-			if (typeof cb === "function") cb(icaclsCalls === 1 ? null : new Error("icacls restore error"), "", "")
+		vi.mocked(execFile).mockImplementation((_cmd, args, _opts, cb) => {
+			const isRestore = Array.isArray(args) && args[1] === "/restore"
+			if (typeof cb === "function") cb(isRestore ? new Error("icacls restore error") : null, "", "")
 			return fakeChild
 		})
 		const warnings: string[] = []
-		const result = await safeWriteText(targetPath, "data", {
+		const failure = await safeWriteText(targetPath, "data", {
 			platform: "win32",
 			onWarning: (m) => warnings.push(m),
-		})
+		}).catch((error: unknown) => error)
 
+		expect(failure).toBeInstanceOf(PostCommitDurabilityError)
 		expect(fs.rename).toHaveBeenCalledTimes(1)
-		// The notice is what tells the caller the committed file answers to different access
-		// rights, and it names the dump that can put them back.
 		expect(warnings.some((m) => m.includes("could not restore its saved access rights"))).toBe(true)
-		// The dump is kept so an operator can run `icacls /restore` by hand: the finally block
-		// must not delete it, and the resolved result must name it.
-		expect(result.leftoverPaths).toEqual([expect.stringContaining("safeWriteText.acl")])
+		expect((failure as PublishResidue).leftoverPaths).toEqual([expect.stringContaining("safeWriteText.acl")])
 		const aclUnlinks = vi
 			.mocked(fs.unlink)
 			.mock.calls.map((call) => String(call[0]))
@@ -2339,13 +2264,13 @@ describe("assertions ported from the changed-code mutation sweep", () => {
 		const spy = vi.spyOn(console, "warn").mockImplementation(() => {})
 		// The restore notice no longer aborts the write, so this resolves; the point of the test is
 		// which sink the warning reaches when there is no options object at all.
-		await withPlatformPinned("win32", () => safeWriteText(targetPath, "x"))
+		await withPlatformPinned("win32", () => safeWriteText(targetPath, "x")).catch(() => undefined)
 		const printed = spy.mock.calls.map((c: unknown[]) => String(c[0]))
 		expect(printed.some((m: string) => m.includes("could not restore its saved access rights"))).toBe(true)
 		// Under the sink-selection mutant the fallback lookup throws before any sink exists and the
 		// warning arrives only as a report about the callback, so the message text is the discriminating fact.
 		expect(printed.some((m: string) => m.includes("onWarning callback"))).toBe(false)
-		expect(execFile).toHaveBeenCalledTimes(2)
+		expect(execFile).toHaveBeenCalledTimes(4)
 		spy.mockRestore()
 	})
 	it("K572 K692 the DACL save and restore both run when no options object exists", async () => {
@@ -2355,8 +2280,10 @@ describe("assertions ported from the changed-code mutation sweep", () => {
 		const spy = vi.spyOn(console, "warn").mockImplementation(() => {})
 		const result = await withPlatformPinned("win32", () => safeWriteText(targetPath, "x"))
 		expect(result).toEqual({ leftoverPaths: [] })
-		expect(execFile).toHaveBeenCalledTimes(2)
+		expect(execFile).toHaveBeenCalledTimes(4)
 		expect(vi.mocked(execFile).mock.calls.map((c: unknown[]) => String((c[1] as unknown[])[1]))).toEqual([
+			"/inheritance:r",
+			"/inheritance:r",
 			"/save",
 			"/restore",
 		])
@@ -2371,8 +2298,10 @@ describe("assertions ported from the changed-code mutation sweep", () => {
 		vi.mocked(fs.realpath).mockResolvedValue(targetPath)
 		win32IcaclsOk()
 		await expect(safeWriteText(targetPath, "x", { platform: "win32" })).resolves.toEqual({ leftoverPaths: [] })
-		expect(execFile).toHaveBeenCalledTimes(2)
+		expect(execFile).toHaveBeenCalledTimes(4)
 		expect(vi.mocked(execFile).mock.calls.map((c: unknown[]) => String((c[1] as unknown[])[1]))).toEqual([
+			"/inheritance:r",
+			"/inheritance:r",
 			"/save",
 			"/restore",
 		])

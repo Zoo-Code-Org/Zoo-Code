@@ -28,12 +28,10 @@ export interface SafeWriteTextOptions {
 	execFileRunner?: typeof execFile
 
 	/**
-	 * Sink for non-fatal safety notices. The Windows DACL steps are best-effort, so a capture
-	 * that failed, access rights that could not be read, and a restore that failed after the
-	 * content was committed all arrive here, each naming the target and what went wrong; the
-	 * kept DACL dump from a failed restore is named here too and travels in
-	 * `SafeWriteTextResult.leftoverPaths`, as does any copy of the previous content this write
-	 * could not remove, whether the publish committed or failed. Defaults to console.warn.
+	 * Sink for non-fatal safety notices. Leftover cleanup failures (a backup copy, a partial DACL
+	 * dump, or a kept DACL dump from a failed post-commit restore) arrive here alongside the
+	 * structured `leftoverPaths` field. On Windows, DACL capture, ACL restriction, and restore
+	 * failures fail closed by throwing. Defaults to console.warn.
 	 */
 	onWarning?: (message: string) => void
 
@@ -71,9 +69,10 @@ export class StagingPathError extends Error {
 export class PostCommitDurabilityError extends Error {
 	readonly targetPath: string
 
-	constructor(targetPath: string, cause: unknown) {
+	constructor(targetPath: string, cause: unknown, message?: string) {
 		super(
-			"The rename committed but the parent directory could not be fsynced -- the content is at the target path reported on this error, and the directory entry may not be durable.",
+			message ??
+				"The rename committed but the parent directory could not be fsynced -- the content is at the target path reported on this error, and the directory entry may not be durable.",
 			{ cause },
 		)
 		this.name = "PostCommitDurabilityError"
@@ -160,6 +159,25 @@ function _stagingDir(dir: string): string {
 
 function _fsyncFile(fd: number): void {
 	fsSync.fsyncSync(fd)
+}
+
+/** Apply a restrictive owner-only ACL to *targetPath* on Windows.
+ * Returns null on success, otherwise the icacls error. Never throws. */
+async function _restrictAclWindows(targetPath: string, execFileRunner?: typeof execFile): Promise<unknown | null> {
+	const runner = execFileRunner ?? execFile
+	try {
+		await new Promise<void>((resolve, reject) => {
+			runner(
+				"icacls",
+				[targetPath, "/inheritance:r", "/grant:r", "*S-1-3-4:(F)"],
+				{ windowsHide: true },
+				(err) => (err ? reject(err) : resolve()),
+			)
+		})
+		return null
+	} catch (error: unknown) {
+		return error
+	}
 }
 
 /** Save the DACL of *srcPath* to a dump file on Windows.
@@ -451,12 +469,25 @@ export async function safeWriteText(
 		tempPath = _tempName(stagingDir, "safeWriteText")
 	}
 
+	const platform = options?.platform ?? process.platform
 	let backupPath: string | null = null
 	let releaseBackupOnSuccess = false
 	// Non-null only when the win32 step-2 block saved a successful DACL dump:
 	// it gates the step-5 restore and is tracked for the cleanup unlinks.
 	let daclDumpPath: string | null = null
 	try {
+		// Restrict the per-write staging directory before any staged file exists inside it.
+		if (stagingDir !== null && platform === "win32") {
+			const restrictDirError = await _restrictAclWindows(stagingDir, options?.execFileRunner)
+			if (restrictDirError !== null) {
+				throw new Error(
+					`safeWriteText: could not restrict the ACL on staging directory ${stagingDir} (${errorCode(restrictDirError) ?? "no error code"}); ` +
+						`refusing to publish.`,
+					{ cause: restrictDirError },
+				)
+			}
+		}
+
 		// -- Step 1: write content to staging temp file -------------------
 		if (!options?.tempPath) {
 			// Preserve the existing target's permissions: the staging file must
@@ -486,6 +517,16 @@ export async function safeWriteText(
 			try {
 				if (targetExists) {
 					fsSync.fchmodSync(fd, targetMode)
+				}
+				if (platform === "win32") {
+					const restrictFileError = await _restrictAclWindows(tempPath, options?.execFileRunner)
+					if (restrictFileError !== null) {
+						throw new Error(
+							`safeWriteText: could not restrict the ACL on staging file ${tempPath} (${errorCode(restrictFileError) ?? "no error code"}); ` +
+								`refusing to publish.`,
+							{ cause: restrictFileError },
+						)
+					}
 				}
 				// Loop until every byte is written: writeSync can report a short
 				// (partial) write, and publishing a truncated staging file would
@@ -524,7 +565,6 @@ export async function safeWriteText(
 		}
 
 		// -- Step 2 (win32): save DACL BEFORE the backup copy -----------
-		const platform = options?.platform ?? process.platform
 		if (platform === "win32") {
 			let accessError: unknown = null
 			try {
@@ -543,15 +583,6 @@ export async function safeWriteText(
 					// A failed icacls may have left a partial dump behind; remove it now so no partial
 					// dump survives and no later step can restore from it.
 					const stuckDump = await cleanResidue(dumpPath, fs.unlink)
-					// The DACL steps are best-effort (issue #2016): a target whose DACL could not be captured
-					// is still published, and the notice says so, because the replacement file inherits the
-					// directory's rights rather than the ones this call could not read. Nothing is swallowed
-					// here - the caller that passes a sink sees the target and the failure, and the residue
-					// bookkeeping below still reports the partial dump if removing it failed.
-					warn(
-						`safeWriteText: could not save the DACL of ${targetPath} (${errorCode(saveDaclError) ?? "no error code"}); ` +
-							`publishing without it means the file at the target may answer to different access rights.`,
-					)
 					if (stuckDump !== null) {
 						// A partial dump is a file whose contents describe access rights, so a dump this write
 						// could not remove is named here as well as recorded in the residue lists.
@@ -559,15 +590,19 @@ export async function safeWriteText(
 							`safeWriteText: the partial DACL dump could not be removed from ${dumpPath} (${errorCode(stuckDump) ?? "no error code"}).`,
 						)
 					}
+					throw new Error(
+						`safeWriteText: could not save the DACL of ${targetPath} (${errorCode(saveDaclError) ?? "no error code"}); ` +
+							`refusing to publish because the target access rights cannot be preserved.`,
+						{ cause: saveDaclError },
+					)
 				}
 			} else if (errorCode(accessError) !== "ENOENT") {
 				// Not "absent": the target is there but its access rights could not be read (EACCES, ...).
-				// Best-effort as above, so the publish continues and the notice names the rights the
-				// replacement may inherit: a caller that cares can act on it, and one that does not still
-				// gets the file it asked for.
-				warn(
+				// Fail closed so a restrictive target is never published with inherited parent permissions.
+				throw new Error(
 					`safeWriteText: could not read the access rights of ${targetPath} (${errorCode(accessError) ?? "no error code"}); ` +
-						`publishing without them means the file at the target may answer to different access rights.`,
+						`refusing to publish because the target access rights cannot be preserved.`,
+					{ cause: accessError },
 				)
 			}
 		}
@@ -576,7 +611,8 @@ export async function safeWriteText(
 			if (options?.backup) {
 				try {
 					await fs.access(targetPath)
-					backupPath = _tempName(dirPath, "safeWriteText.bak")
+					const candidateBackupPath = _tempName(dirPath, "safeWriteText.bak")
+					let ownsBackup = false
 					// Copy, never move. Renaming the target away leaves the canonical path absent for
 					// the whole commit window: readers see a missing file. A copy keeps the target
 					// present, so the step 4 rename is the only change to the canonical path. The
@@ -591,13 +627,25 @@ export async function safeWriteText(
 						// mode argument for an existing file, so this 0o600 survives the copy on POSIX;
 						// the chmod afterwards is what clears a copied read-only attribute on Windows
 						// and keeps a backup of a permissive file private.
-						const seedFd = fsSync.openSync(backupPath, "wx", 0o600)
+						const seedFd = fsSync.openSync(candidateBackupPath, "wx", 0o600)
+						backupPath = candidateBackupPath
+						ownsBackup = true
 						// Single close, no retry: on POSIX close(2) can release the descriptor before it
 						// reports an error (and leaves its state unspecified after EINTR), so a second
 						// close could release a descriptor some other operation has meanwhile reused.
-						// The failure propagates; backupPath is already recorded, so the outer cleanup
+						// The failure propagates; backupPath is already recorded, so the cleanup below
 						// removes the seeded file instead of leaving it beside the target.
 						fsSync.closeSync(seedFd)
+						if (platform === "win32") {
+							const restrictBackupError = await _restrictAclWindows(backupPath, options?.execFileRunner)
+							if (restrictBackupError !== null) {
+								throw new Error(
+									`safeWriteText: could not restrict the ACL on backup file ${backupPath} (${errorCode(restrictBackupError) ?? "no error code"}); ` +
+										`refusing to publish.`,
+									{ cause: restrictBackupError },
+								)
+							}
+						}
 						await fs.copyFile(targetPath, backupPath)
 						await fs.chmod(backupPath, 0o600)
 						// "r+" not "r": fsync on a read-only handle is EPERM on Windows, and the same
@@ -609,12 +657,17 @@ export async function safeWriteText(
 							fsSync.closeSync(backupFd)
 						}
 					} catch (backupError: unknown) {
+						if (!ownsBackup) {
+							// openSync(..., "wx") failed (for example EEXIST): this write does not own
+							// candidateBackupPath, so it must not delete a pre-existing file.
+							throw backupError
+						}
 						// A partial backup must not outlive this attempt: it is not a complete copy
 						// of anything, and once the write fails nothing else removes it. The unlink is
 						// retried once (Windows reports EPERM for a file whose handle has not been
 						// released yet); if it still fails the path is carried on the thrown error
 						// instead of being dropped where no caller can act on it.
-						const orphanPath = backupPath
+						const orphanPath = backupPath!
 						// Same rule as every other residue: one retry, ENOENT counts as removed, and a copy
 						// that stays is recorded so the error thrown below carries it too.
 						const backupCleanupError = await cleanResidue(orphanPath, fs.unlink)
@@ -663,22 +716,22 @@ export async function safeWriteText(
 				const restoredDir = path.dirname(targetPath)
 				const restoreDaclError = await _restoreDaclWindows(restoredDir, daclDumpPath, options?.execFileRunner)
 				if (restoreDaclError !== null) {
-					// The content is committed, but the published file answers to a different DACL from the
-					// one that was saved, and nothing here verified an equivalent restrictive ACL on the
-					// replacement. The restore is best-effort (issue #2016), so this is a notice on a publish
-					// that resolved rather than an error thrown after the commit: the caller learns the changed
-					// access rights through onWarning and the artifact that can put them back through the
-					// residue list, and a warning that aborts a committed write is the failure mode the
-					// sink contract above exists to avoid.
-					// Keep the dump: it is the only artifact an operator can use to run
-					// `icacls /restore` by hand, so the finally below must not delete it.
+					// The content is committed, but the published file does not hold the saved DACL.
+					// Keep the dump so an operator can run `icacls /restore` by hand, record it in
+					// leftoverPaths, warn the caller, and fail closed with PostCommitDurabilityError.
 					const keptDumpPath = daclDumpPath
 					daclDumpPath = null
 					leftoverPaths.push(keptDumpPath)
+					cleanupErrors.push(restoreDaclError)
 					warn(
 						`safeWriteText: committed ${targetPath} but could not restore its saved access rights ` +
 							`(${errorCode(restoreDaclError) ?? "no error code"}); the DACL dump is kept at ${keptDumpPath} ` +
 							`so it can be restored manually.`,
+					)
+					throw new PostCommitDurabilityError(
+						targetPath,
+						restoreDaclError,
+						`The rename committed but the saved Windows DACL could not be restored onto ${targetPath} (${errorCode(restoreDaclError) ?? "no error code"}); the DACL dump is kept at ${keptDumpPath} so it can be restored manually.`,
 					)
 				}
 			}

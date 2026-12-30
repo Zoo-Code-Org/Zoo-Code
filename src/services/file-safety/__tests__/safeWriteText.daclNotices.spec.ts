@@ -31,7 +31,13 @@ vi.mock("fs", () => ({
 	Stats: class Stats {},
 }))
 
-import { safeWriteText, StagingPathError, type SafeWriteTextOptions } from "../safeWriteText"
+import {
+	PostCommitDurabilityError,
+	safeWriteText,
+	StagingPathError,
+	type PublishResidue,
+	type SafeWriteTextOptions,
+} from "../safeWriteText"
 
 const TARGET = path.join(path.resolve("/safeWriteText-notice"), "notice.txt")
 const DIR = path.dirname(TARGET)
@@ -69,8 +75,10 @@ function icaclsDouble(outcome: { save?: Error; restore?: Error }): IcaclsDouble 
 		calls.push(Array.from(args))
 		if (args[1] === "/save") {
 			callback(outcome.save ?? null)
-		} else {
+		} else if (args[1] === "/restore") {
 			callback(outcome.restore ?? null)
+		} else {
+			callback(null)
 		}
 		return { kill: () => true }
 	}) as unknown as NonNullable<SafeWriteTextOptions["execFileRunner"]>
@@ -110,22 +118,17 @@ describe("safeWriteText win32 DACL notices", () => {
 		vi.mocked(fsSync.writeSync).mockImplementation(() => 1)
 	})
 
-	it("names the target, the icacls error and the consequence when the DACL save fails", async () => {
+	it("refuses to publish when the DACL save fails", async () => {
 		const { runner } = icaclsDouble({ save: codeError("EPERM", "icacls save failed") })
 
-		const { leftoverPaths, warnings } = await publish({ execFileRunner: runner })
-
-		// The code is printed, not swallowed: errorCode(saveDaclError) ?? "no error code" must print
-		// the code when there is one, and the notice has to say what the publish risks by continuing.
-		expect(warnings).toHaveLength(1)
-		expect(warnings[0]).toBe(
+		await expect(publish({ execFileRunner: runner })).rejects.toThrow(
 			`safeWriteText: could not save the DACL of ${TARGET} (EPERM); ` +
-				`publishing without it means the file at the target may answer to different access rights.`,
+				`refusing to publish because the target access rights cannot be preserved.`,
 		)
-		expect(leftoverPaths).toEqual([])
+		expect(vi.mocked(fs.rename)).not.toHaveBeenCalled()
 	})
 
-	it("names the dump path and the unlink error when the partial dump cannot be removed", async () => {
+	it("names the dump path and reports it on the thrown error when the partial dump cannot be removed", async () => {
 		const { calls, runner } = icaclsDouble({ save: codeError("EPERM", "icacls save failed") })
 		vi.mocked(fs.unlink).mockImplementation(async (residuePath) => {
 			if (String(residuePath).includes(".safeWriteText.acl_")) {
@@ -133,34 +136,39 @@ describe("safeWriteText win32 DACL notices", () => {
 			}
 		})
 
-		const { leftoverPaths, warnings } = await publish({ execFileRunner: runner })
+		const warnings: string[] = []
+		const failure = await safeWriteText(TARGET, "x", {
+			platform: "win32",
+			execFileRunner: runner,
+			onWarning: (message: string) => {
+				warnings.push(message)
+			},
+		}).catch((error: unknown) => error)
 
-		const dumpPath = String(calls[0]?.[2])
-		expect(warnings).toHaveLength(2)
-		expect(warnings[1]).toBe(`safeWriteText: the partial DACL dump could not be removed from ${dumpPath} (EPERM).`)
-		expect(leftoverPaths).toContain(dumpPath)
+		const saveCall = calls.find((args) => args[1] === "/save")
+		const dumpPath = String(saveCall?.[2])
+		expect(failure).toBeInstanceOf(Error)
+		expect((failure as PublishResidue).leftoverPaths).toContain(dumpPath)
+		expect(warnings).toHaveLength(1)
+		expect(warnings[0]).toBe(`safeWriteText: the partial DACL dump could not be removed from ${dumpPath} (EPERM).`)
+		expect(vi.mocked(fs.rename)).not.toHaveBeenCalled()
 	})
 
-	it("names the target, the access error and the consequence when access rights cannot be read", async () => {
+	it("refuses to publish when access rights cannot be read", async () => {
 		vi.mocked(fs.access).mockImplementation(async (target) => {
 			if (String(target) === TARGET) {
 				throw codeError("EACCES", "access rights unreadable")
 			}
 		})
 
-		const { leftoverPaths, warnings } = await publish({ execFileRunner: icaclsDouble({}).runner })
-
-		// An existing target whose rights cannot be read is not an absent target: the publish continues
-		// and the notice names the code, so it must not be confused with the ENOENT case below.
-		expect(warnings).toHaveLength(1)
-		expect(warnings[0]).toBe(
+		await expect(publish({ execFileRunner: icaclsDouble({}).runner })).rejects.toThrow(
 			`safeWriteText: could not read the access rights of ${TARGET} (EACCES); ` +
-				`publishing without them means the file at the target may answer to different access rights.`,
+				`refusing to publish because the target access rights cannot be preserved.`,
 		)
-		expect(leftoverPaths).toEqual([])
+		expect(vi.mocked(fs.rename)).not.toHaveBeenCalled()
 	})
 
-	it("publishes an absent target with no notice and no DACL save", async () => {
+	it("restricts staging ACLs and publishes an absent target with no DACL save", async () => {
 		const { calls, runner } = icaclsDouble({})
 		vi.mocked(fs.access).mockImplementation(async (target) => {
 			if (String(target) === TARGET) {
@@ -170,21 +178,33 @@ describe("safeWriteText win32 DACL notices", () => {
 
 		const { leftoverPaths, warnings } = await publish({ execFileRunner: runner })
 
-		// "could not read the access rights" is the notice for a target that is there; an absent target
-		// is the ordinary first write and must produce no notice at all, and no icacls run.
+		// An absent target has no existing DACL to save or restore, but the staging dir
+		// and staging file are still restricted before content is written.
 		expect(warnings).toEqual([])
-		expect(calls).toEqual([])
+		expect(calls.some((args) => args[1] === "/save")).toBe(false)
+		expect(calls.some((args) => args[1] === "/restore")).toBe(false)
+		expect(calls.filter((args) => args[1] === "/inheritance:r")).toHaveLength(2)
 		expect(vi.mocked(fs.rename)).toHaveBeenCalledTimes(1)
 		expect(String(vi.mocked(fs.rename).mock.calls[0]?.[1])).toBe(TARGET)
 		expect(leftoverPaths).toEqual([])
 	})
 
-	it("names the kept dump and the restore error when the restore fails after the commit", async () => {
+	it("throws PostCommitDurabilityError with kept dump in leftoverPaths when restore fails after commit", async () => {
 		const { calls, runner } = icaclsDouble({ restore: codeError("EPERM", "icacls restore failed") })
+		const warnings: string[] = []
 
-		const { leftoverPaths, warnings } = await publish({ execFileRunner: runner })
+		const failure = await safeWriteText(TARGET, "x", {
+			platform: "win32",
+			execFileRunner: runner,
+			onWarning: (message: string) => {
+				warnings.push(message)
+			},
+		}).catch((error: unknown) => error)
 
-		const dumpPath = String(calls[0]?.[2])
+		const saveCall = calls.find((args) => args[1] === "/save")
+		const dumpPath = String(saveCall?.[2])
+		expect(failure).toBeInstanceOf(PostCommitDurabilityError)
+		expect((failure as PublishResidue).leftoverPaths).toContain(dumpPath)
 		expect(warnings).toHaveLength(1)
 		expect(warnings[0]).toBe(
 			`safeWriteText: committed ${TARGET} but could not restore its saved access rights ` +
@@ -192,7 +212,6 @@ describe("safeWriteText win32 DACL notices", () => {
 				`so it can be restored manually.`,
 		)
 		// The dump is the operator's only way to put the rights back, so it is kept and reported.
-		expect(leftoverPaths).toContain(dumpPath)
 		expect(unlinkCalls().some((candidate) => candidate === dumpPath)).toBe(false)
 	})
 
@@ -202,7 +221,10 @@ describe("safeWriteText win32 DACL notices", () => {
 			return fileStatsWithIdentity(identity, 3)
 		})
 
-		const { leftoverPaths } = await publish({ tempPath: CALLER_STAGED })
+		const { leftoverPaths } = await publish({
+			tempPath: CALLER_STAGED,
+			execFileRunner: icaclsDouble({}).runner,
+		})
 
 		// A non-bigint ino pair is not an identity match: fs.lstat(path, { bigint: true }) answers
 		// bigint, so treating a number pair as proof of the same file would refuse a staging file that

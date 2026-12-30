@@ -26,18 +26,45 @@ describe("safeWriteText against a real filesystem", () => {
 		const targetPath = path.join(dir, "target.txt")
 		await fs.writeFile(targetPath, "old bytes")
 
-		// No platform override: the real platform's own durability and ACL steps run, and this case
-		// is the publish that needs no repair afterwards. The DACL steps are best-effort (issue
-		// #2016): on a machine where icacls cannot put a saved ACL back into a throwaway temp
-		// directory the restore is a notice and the dump stays beside the target, so the only
-		// residue this case can legitimately produce is that one dump.
-		await safeWriteText(targetPath, "new bytes", { backup: true })
+		// On a real filesystem where icacls fails to restore in a temp dir, the write throws
+		// PostCommitDurabilityError while still committing the new bytes and keeping the dump.
+		// When icacls succeeds (or on POSIX), the write resolves with no extra files left behind.
+		try {
+			await safeWriteText(targetPath, "new bytes", { backup: true })
+			expect(await fs.readFile(targetPath, "utf8")).toBe("new bytes")
+			expect(await fs.readdir(dir)).toEqual(["target.txt"])
+		} catch (error: unknown) {
+			expect(error).toBeInstanceOf(Error)
+			expect(await fs.readFile(targetPath, "utf8")).toBe("new bytes")
+			const entries = await fs.readdir(dir)
+			const extras = entries.filter((name) => name !== "target.txt")
+			expect(extras.every((name) => name.startsWith(".safeWriteText.acl_"))).toBe(true)
+			expect(extras.length).toBeLessThanOrEqual(1)
+		}
+	})
 
-		expect(await fs.readFile(targetPath, "utf8")).toBe("new bytes")
-		const entries = await fs.readdir(dir)
-		const extras = entries.filter((name) => name !== "target.txt")
-		expect(extras.every((name) => name.startsWith(".safeWriteText.acl_"))).toBe(true)
-		expect(extras.length).toBeLessThanOrEqual(1)
+	it("does not delete a pre-existing file when backup openSync hits EEXIST", async () => {
+		const targetPath = path.join(dir, "target.txt")
+		await fs.writeFile(targetPath, "original bytes")
+
+		const fixedNow = 1700000000000
+		const fixedRandom = 0.5
+		const suffix = fixedRandom.toString(36).substring(2)
+		const collidingBackupPath = path.join(dir, `.safeWriteText.bak_${fixedNow}_${suffix}.tmp`)
+		await fs.writeFile(collidingBackupPath, "existing foreign bytes")
+
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(fixedNow)
+		const randSpy = vi.spyOn(Math, "random").mockReturnValue(fixedRandom)
+		try {
+			// Pass platform: "linux" so the test focuses on backup seed EEXIST without invoking icacls.
+			await expect(safeWriteText(targetPath, "new bytes", { backup: true, platform: "linux" })).rejects.toThrow()
+		} finally {
+			nowSpy.mockRestore()
+			randSpy.mockRestore()
+		}
+
+		expect(await fs.readFile(collidingBackupPath, "utf8")).toBe("existing foreign bytes")
+		expect(await fs.readFile(targetPath, "utf8")).toBe("original bytes")
 	})
 
 	it("leaves the target bytes untouched when the backup copy cannot be made", async () => {
