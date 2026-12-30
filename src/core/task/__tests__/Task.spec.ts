@@ -745,10 +745,14 @@ describe("Cline", () => {
 		it("retries from a fresh attempt count when the user confirms", async () => {
 			const task = await createAutoApprovedTask()
 			vi.spyOn(task, "ask").mockResolvedValue({ response: "yesButtonClicked" } satisfies TaskAskResult)
+			let retryUserTurnCount: number | undefined
 			const attemptApiRequestSpy = vi
 				.spyOn(task, "attemptApiRequest")
 				.mockImplementationOnce(() => truncatedStream())
-				.mockImplementationOnce(() => asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "done" }]))
+				.mockImplementationOnce(() => {
+					retryUserTurnCount = task.apiConversationHistory.filter((message) => message.role === "user").length
+					return asyncStreamFrom<ApiStreamChunk>([{ type: "text", text: "done" }])
+				})
 				.mockImplementation(() => {
 					throw new Error("stop after retry response")
 				})
@@ -756,6 +760,7 @@ describe("Cline", () => {
 			await task.recursivelyMakeClineRequests([{ type: "text", text: "long request" }])
 
 			expect(attemptApiRequestSpy.mock.calls.slice(0, 2).map(([retryAttempt]) => retryAttempt)).toEqual([0, 0])
+			expect(retryUserTurnCount).toBe(1)
 		})
 	})
 
@@ -833,9 +838,8 @@ describe("Cline", () => {
 					)
 					TelemetryService.instance.captureException(apiError)
 					return {
-						// eslint-disable-next-line require-yield -- fault-injection stream: the provider contract under test throws on the first chunk
-						async *[Symbol.asyncIterator]() {
-							throw apiError
+						[Symbol.asyncIterator]() {
+							return this
 						},
 						async next() {
 							throw apiError
@@ -4667,9 +4671,8 @@ describe("Cline", () => {
 				// Create a stream that fails on first chunk
 				const mockError = new Error("API Error")
 				const mockFailedStream = {
-					// eslint-disable-next-line require-yield
-					async *[Symbol.asyncIterator]() {
-						throw mockError
+					[Symbol.asyncIterator]() {
+						return this
 					},
 					async next() {
 						throw mockError
@@ -4758,9 +4761,8 @@ describe("Cline", () => {
 
 				const mockError = new Error("API Error")
 				const mockFailedStream = {
-					// eslint-disable-next-line require-yield
-					async *[Symbol.asyncIterator]() {
-						throw mockError
+					[Symbol.asyncIterator]() {
+						return this
 					},
 					async next() {
 						throw mockError
@@ -4846,9 +4848,8 @@ describe("Cline", () => {
 				// Create a stream that fails on first chunk
 				const mockError = new Error("API Error")
 				const mockFailedStream = {
-					// eslint-disable-next-line require-yield
-					async *[Symbol.asyncIterator]() {
-						throw mockError
+					[Symbol.asyncIterator]() {
+						return this
 					},
 					async next() {
 						throw mockError

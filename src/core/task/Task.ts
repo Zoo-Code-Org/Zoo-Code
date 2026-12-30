@@ -73,9 +73,10 @@ import {
 	usesOpenRouterPromptCache,
 } from "../../api/providers/utils/prompt-cache"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
-import { ApiStream, GroundingSource } from "../../api/transform/stream"
+import { ApiStream, ApiStreamUsageChunk, GroundingSource } from "../../api/transform/stream"
 import { maybeRemoveImageBlocks } from "../../api/transform/image-cleaning"
 import { OutputTokenLimitError } from "../../api/providers/utils/output-token-limit-error"
+import { StreamStopError } from "../../api/providers/utils/stream-stop-error"
 
 // shared
 import { findLast, findLastIndex } from "../../shared/array"
@@ -4363,6 +4364,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// anyways, so it remains solely for legacy purposes to keep track
 				// of prices in tasks from history (it's worth removing a few months
 				// from now).
+				const addStreamUsage = (usage: ApiStreamUsageChunk) => {
+					inputTokens += usage.inputTokens
+					outputTokens += usage.outputTokens
+					cacheWriteTokens += usage.cacheWriteTokens ?? 0
+					cacheWrite1hTokens += usage.cacheWrite1hTokens ?? 0
+					cacheWrite12hTokens += usage.cacheWrite12hTokens ?? 0
+					cacheReadTokens += usage.cacheReadTokens ?? 0
+					totalCost = usage.totalCost
+				}
+
+				const describeStreamFailure = (message: string) =>
+					`${t("common:interruption.streamTerminatedByProvider")}: ${message}`
+
 				const updateApiReqMsg = (cancelReason?: ClineApiReqCancelReason, streamingFailedMessage?: string) => {
 					if (lastApiReqIndex < 0 || !this.clineMessages[lastApiReqIndex]) {
 						return
@@ -4410,9 +4424,20 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						cancelReason,
 						streamingFailedMessage,
 					} satisfies ClineApiReqInfo)
+					return {
+						inputTokens: costResult.totalInputTokens,
+						outputTokens: costResult.totalOutputTokens,
+						cacheWriteTokens,
+						cacheReadTokens,
+						cost: totalCost ?? costResult.totalCost,
+					}
 				}
 
-				const abortStream = async (cancelReason: ClineApiReqCancelReason, streamingFailedMessage?: string) => {
+				const abortStream = async (
+					cancelReason: ClineApiReqCancelReason,
+					streamingFailedMessage?: string,
+					reportCompletion = false,
+				) => {
 					if (this.diffViewProvider.isEditing) {
 						await this.diffViewProvider.revertChanges() // closes diff view
 					}
@@ -4428,8 +4453,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 					// Update `api_req_started` to have cancelled and cost, so that
 					// we can display the cost of the partial stream and the cancellation reason
-					updateApiReqMsg(cancelReason, streamingFailedMessage)
+					const usage = updateApiReqMsg(cancelReason, streamingFailedMessage)
 					await this.saveClineMessages()
+					if (reportCompletion && usage) TelemetryService.instance.captureLlmCompletion(this.taskId, usage)
 
 					// Signals to provider that it can retrieve the saved messages
 					// from disk, as abortTask can not be awaited on in nature.
@@ -4495,7 +4521,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					let item = await nextChunkWithAbort()
 					while (!item.done) {
 						const chunk = item.value
-						item = await nextChunkWithAbort()
+						let stop: StreamStopError | undefined
+						try {
+							item = await nextChunkWithAbort()
+						} catch (error) {
+							if (!(error instanceof StreamStopError)) throw error
+							// Keep the last displayed delta and usage. Do not dispatch a new tool after a stop.
+							if (chunk?.type !== "text" && chunk?.type !== "reasoning" && chunk?.type !== "usage") {
+								throw error
+							}
+							stop = error
+						}
 						if (!chunk) {
 							// Sometimes chunk is undefined, no idea that can cause
 							// it, but this workaround seems to fix it.
@@ -4520,13 +4556,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								break
 							}
 							case "usage":
-								inputTokens += chunk.inputTokens
-								outputTokens += chunk.outputTokens
-								cacheWriteTokens += chunk.cacheWriteTokens ?? 0
-								cacheWrite1hTokens += chunk.cacheWrite1hTokens ?? 0
-								cacheWrite12hTokens += chunk.cacheWrite12hTokens ?? 0
-								cacheReadTokens += chunk.cacheReadTokens ?? 0
-								totalCost = chunk.totalCost
+								addStreamUsage(chunk)
 								break
 							case "grounding":
 								// Handle grounding sources separately from regular content
@@ -4728,6 +4758,23 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							}
 						}
 
+						if (stop) {
+							if (
+								chunk.type === "text" &&
+								!this.didAlreadyUseTool &&
+								!this.didRejectTool &&
+								!this.assistantMessageContent.some(
+									(block) =>
+										(block.type === "tool_use" || block.type === "mcp_tool_use") && !block.partial,
+								)
+							) {
+								await pWaitFor(() => this.dispatchState === DispatchState.IDLE || this.abort, {
+									interval: 10,
+								})
+							}
+							throw stop
+						}
+
 						if (this.abort) {
 							console.log(`aborting stream, this.abandoned = ${this.abandoned}`)
 
@@ -4778,96 +4825,54 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						const timeoutMs = DEFAULT_USAGE_COLLECTION_TIMEOUT_MS
 						const startTime = performance.now()
 						const modelId = getModelId(this.apiConfiguration)
+						const requestTimestamp = this.clineMessages[apiReqIndex]?.ts
+						let streamStop: StreamStopError | undefined
 
-						// Local variables to accumulate usage data without affecting the main flow
-						let bgInputTokens = currentTokens.input
-						let bgOutputTokens = currentTokens.output
-						let bgCacheWriteTokens = currentTokens.cacheWrite
-						let bgCacheWrite1hTokens = currentTokens.cacheWrite1h
-						let bgCacheWrite12hTokens = currentTokens.cacheWrite12h
-						let bgCacheReadTokens = currentTokens.cacheRead
-						let bgTotalCost = currentTokens.total
+						const tokens = { ...currentTokens }
+						const addDrainUsage = (usage: ApiStreamUsageChunk) => {
+							tokens.input += usage.inputTokens
+							tokens.output += usage.outputTokens
+							tokens.cacheWrite += usage.cacheWriteTokens ?? 0
+							tokens.cacheWrite1h += usage.cacheWrite1hTokens ?? 0
+							tokens.cacheWrite12h += usage.cacheWrite12hTokens ?? 0
+							tokens.cacheRead += usage.cacheReadTokens ?? 0
+							tokens.total = usage.totalCost
+						}
+						const applyDrainUsage = () => {
+							inputTokens = tokens.input
+							outputTokens = tokens.output
+							cacheWriteTokens = tokens.cacheWrite
+							cacheWrite1hTokens = tokens.cacheWrite1h
+							cacheWrite12hTokens = tokens.cacheWrite12h
+							cacheReadTokens = tokens.cacheRead
+							totalCost = tokens.total
+						}
 
-						// Helper function to capture telemetry and update messages
-						const captureUsageData = async (
-							tokens: {
-								input: number
-								output: number
-								cacheWrite: number
-								cacheWrite1h: number
-								cacheWrite12h: number
-								cacheRead: number
-								total?: number
-							},
-							messageIndex: number = apiReqIndex,
-							_status: "completed" | "cancelled" = "completed",
-						) => {
+						const captureUsageData = async () => {
+							if (this.clineMessages[apiReqIndex]?.ts !== requestTimestamp) return
 							if (
 								tokens.input > 0 ||
 								tokens.output > 0 ||
 								tokens.cacheWrite > 0 ||
-								tokens.cacheRead > 0
+								tokens.cacheRead > 0 ||
+								streamStop
 							) {
-								// Update the shared variables atomically
-								inputTokens = tokens.input
-								outputTokens = tokens.output
-								cacheWriteTokens = tokens.cacheWrite
-								cacheWrite1hTokens = tokens.cacheWrite1h
-								cacheWrite12hTokens = tokens.cacheWrite12h
-								cacheReadTokens = tokens.cacheRead
-								totalCost = tokens.total
+								applyDrainUsage()
 
-								// Update the API request message with the latest usage data
-								updateApiReqMsg()
+								const cancelled = status === "cancelled" || requestAbortController?.signal.aborted
+								const completion = updateApiReqMsg(
+									streamStop && (cancelled ? "user_cancelled" : "streaming_failed"),
+									streamStop && !cancelled ? describeStreamFailure(streamStop.message) : undefined,
+								)
 								await this.saveClineMessages()
 
 								// Update the specific message in the webview
-								const apiReqMessage = this.clineMessages[messageIndex]
-								if (apiReqMessage) {
+								const apiReqMessage = this.clineMessages[apiReqIndex]
+								if (apiReqMessage && apiReqMessage.ts === requestTimestamp) {
 									await this.updateClineMessage(apiReqMessage)
 								}
 
-								// Capture telemetry with provider-aware cost calculation
-								const modelId = getModelId(this.apiConfiguration)
-								const apiProvider = this.apiConfiguration.apiProvider
-								const apiProtocol = getApiProtocol(
-									apiProvider && !isRetiredProvider(apiProvider) ? apiProvider : undefined,
-									modelId,
-								)
-
-								// Use the appropriate cost function based on the API protocol.
-								// The per-TTL split must be passed here too: without it this
-								// telemetry recompute bills every write at the short-TTL rate,
-								// which is exactly the under-report this PR exists to fix.
-								const costResult =
-									apiProtocol === "anthropic"
-										? calculateApiCostAnthropic(
-												streamModelInfo,
-												tokens.input,
-												tokens.output,
-												tokens.cacheWrite,
-												tokens.cacheRead,
-												tokens.cacheWrite1h,
-												tokens.cacheWrite12h,
-											)
-										: calculateApiCostOpenAI(
-												streamModelInfo,
-												tokens.input,
-												tokens.output,
-												tokens.cacheWrite,
-												tokens.cacheRead,
-												undefined,
-												tokens.cacheWrite1h,
-												tokens.cacheWrite12h,
-											)
-
-								TelemetryService.instance.captureLlmCompletion(this.taskId, {
-									inputTokens: costResult.totalInputTokens,
-									outputTokens: costResult.totalOutputTokens,
-									cacheWriteTokens: tokens.cacheWrite,
-									cacheReadTokens: tokens.cacheRead,
-									cost: tokens.total ?? costResult.totalCost,
-								})
+								if (completion) TelemetryService.instance.captureLlmCompletion(this.taskId, completion)
 							}
 						}
 
@@ -4892,49 +4897,44 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								}
 
 								const chunk = item.value
+								if (chunk && chunk.type === "usage") {
+									usageFound = true
+									addDrainUsage(chunk)
+								}
 								item = await (requestApi.requiresThoughtSignatureDrain
 									? nextChunkWithAbort()
 									: iterator.next())
 								chunkCount++
-
-								if (chunk && chunk.type === "usage") {
-									usageFound = true
-									bgInputTokens += chunk.inputTokens
-									bgOutputTokens += chunk.outputTokens
-									bgCacheWriteTokens += chunk.cacheWriteTokens ?? 0
-									bgCacheWrite1hTokens += chunk.cacheWrite1hTokens ?? 0
-									bgCacheWrite12hTokens += chunk.cacheWrite12hTokens ?? 0
-									bgCacheReadTokens += chunk.cacheReadTokens ?? 0
-									bgTotalCost = chunk.totalCost
-								}
 							}
+						} catch (error) {
+							if (!(error instanceof StreamStopError)) throw error
+							streamStop = error
+							if (requestApi.requiresThoughtSignatureDrain) {
+								// The request owns this stop and reports usage before it asks.
+								applyDrainUsage()
+								throw error
+							}
+							if (error.usage) addDrainUsage(error.usage)
 						} finally {
 							// Only stream consumption controls history readiness. Usage reporting stays independent.
 							const reportUsage = async () => {
+								if (streamStop && requestApi.requiresThoughtSignatureDrain) return
 								if (
+									!streamStop &&
 									!usageFound &&
-									bgInputTokens <= 0 &&
-									bgOutputTokens <= 0 &&
-									bgCacheWriteTokens <= 0 &&
-									bgCacheReadTokens <= 0
+									tokens.input <= 0 &&
+									tokens.output <= 0 &&
+									tokens.cacheWrite <= 0 &&
+									tokens.cacheRead <= 0
 								) {
 									console.warn(
 										`[Background Usage Collection] Suspicious: request ${apiReqIndex} is complete, but no usage info was found. Model: ${modelId}`,
 									)
 									return
 								}
-								const tokens = {
-									input: bgInputTokens,
-									output: bgOutputTokens,
-									cacheWrite: bgCacheWriteTokens,
-									cacheWrite1h: bgCacheWrite1hTokens,
-									cacheWrite12h: bgCacheWrite12hTokens,
-									cacheRead: bgCacheReadTokens,
-									total: bgTotalCost,
-								}
 								for (let attempt = 0; attempt < 2; attempt++) {
 									try {
-										await captureUsageData(tokens, lastApiReqIndex, status)
+										await captureUsageData()
 										return
 									} catch (error) {
 										console.error("Error reporting stream usage:", error)
@@ -4983,6 +4983,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// so this settles as soon as the aborted stream does.
 					Promise.resolve(stream.return?.(undefined)).catch(() => {})
 
+					// Providers attach the stopped response's final usage to the error.
+					if (error instanceof StreamStopError && error.usage) addStreamUsage(error.usage)
+
 					// Abandoned happens when extension is no longer waiting for the
 					// Cline instance to finish aborting (error is thrown here when
 					// any function in the for loop throws due to this.abort).
@@ -4991,12 +4994,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						const cancelReason: ClineApiReqCancelReason = this.abort ? "user_cancelled" : "streaming_failed"
 
 						const rawErrorMessage = error.message ?? JSON.stringify(serializeError(error), null, 2)
-						const streamingFailedMessage = this.abort
-							? undefined
-							: `${t("common:interruption.streamTerminatedByProvider")}: ${rawErrorMessage}`
+						const streamingFailedMessage = this.abort ? undefined : describeStreamFailure(rawErrorMessage)
 
 						// Clean up partial state
-						await abortStream(cancelReason, streamingFailedMessage)
+						await abortStream(cancelReason, streamingFailedMessage, error instanceof StreamStopError)
 
 						if (this.abort) {
 							// A cancel can land during abortStream after cancelReason was computed; setAbortReason keeps the first reason.
@@ -5067,9 +5068,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 								retryAttempt: 0,
 							})
 							continue
-						} else if (error instanceof OutputTokenLimitError || isZooPassSubscriptionError(error)) {
-							// These errors need a user decision before repeating the request.
-							const { response } = await this.ask("api_req_failed", rawErrorMessage)
+						} else if (
+							error instanceof OutputTokenLimitError ||
+							error instanceof StreamStopError ||
+							isZooPassSubscriptionError(error)
+						) {
+							// Save the failed request before asking for permission to resend.
+							const { response } =
+								error instanceof StreamStopError
+									? await this.ask("api_req_failed", rawErrorMessage, false, undefined, true)
+									: await this.ask("api_req_failed", rawErrorMessage)
 
 							if (response !== "yesButtonClicked") {
 								throw new Error("API request failed")
@@ -6412,6 +6420,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.markFirstChunkAwait(false)
 		} catch (error) {
 			this.markFirstChunkAwait(false)
+			// The task loop saves usage and handles consent for either stream timing.
+			if (error instanceof StreamStopError) {
+				this.currentRequestAbortController = undefined
+				throw error
+			}
+
 			const isContextWindowExceededError = checkContextWindowExceededError(error)
 
 			if (!isContextWindowExceededError) {
@@ -6431,7 +6445,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				return
 			}
 
-			// note that this api_req_failed ask is unique in that we only present this option if the api hasn't streamed any content yet (ie it fails on the first chunk due), as it would allow them to hit a retry button. However if the api failed mid-stream, it could be in any arbitrary state where some tools may have executed, so that error is handled differently and requires cancelling the task entirely.
+			// Generic first-chunk failures can retry here because no tool output has arrived.
 			if (
 				autoApprovalEnabled &&
 				!(error instanceof InvalidRequestyUrlError) &&
@@ -6923,6 +6937,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * @param context - Context string for logging (e.g., the calling tool name)
 	 */
 	public processQueuedMessages(): void {
+		const lastMessage = this.clineMessages.at(-1)
+		if (
+			this.activeBlockingAskId !== undefined &&
+			lastMessage?.type === "ask" &&
+			lastMessage.ts === this.lastMessageTs &&
+			lastMessage.isProtected
+		) {
+			return
+		}
 		try {
 			if (!this.messageQueueService.isEmpty()) {
 				const queued = this.messageQueueService.drain()

@@ -7,6 +7,7 @@ import { t } from "../../i18n"
 import { ApiHandler, ApiHandlerCreateMessageMetadata } from "../../api"
 import { ApiMessage } from "../task-persistence/apiMessages"
 import { projectEnvironmentHistory } from "../task/projectEnvironmentHistory"
+import { StreamStopError } from "../../api/providers/utils/stream-stop-error"
 import { maybeRemoveImageBlocks } from "../../api/transform/image-cleaning"
 import { findLast } from "../../shared/array"
 import { supportPrompt } from "../../shared/support-prompt"
@@ -425,6 +426,9 @@ export async function summarizeConversation(options: SummarizeConversationOption
 			}
 		}
 	} catch (error) {
+		if (error instanceof StreamStopError) {
+			cost = error.usage?.totalCost ?? cost
+		}
 		console.error("Error during condensing API call:", error)
 		const errorMessage = error instanceof Error ? error.message : String(error)
 
