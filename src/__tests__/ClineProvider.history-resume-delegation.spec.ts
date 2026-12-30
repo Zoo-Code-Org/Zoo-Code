@@ -767,7 +767,9 @@ describe("History resume delegation - parent metadata transitions", () => {
 					currentTask = undefined
 				}),
 				createTaskWithHistoryItem: vi.fn(async () => {
-					provider["taskRegistry"].push(parent as unknown as Task)
+					const opened = parent as unknown as Task
+					provider["taskRegistry"].push(opened)
+					provider["taskRegistry"].deliverRemoteMessages("parent-1", opened)
 					return (currentTask = parent)
 				}),
 				taskHistoryStore,

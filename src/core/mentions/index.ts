@@ -182,6 +182,9 @@ export async function parseMentions(
 		return match
 	})
 
+	// The workspace can be a folder inside a larger repository.
+	const gitPaths = workspaceOnly ? " -- ." : ""
+
 	for (const mention of mentions) {
 		if (mention.startsWith("/")) {
 			const mentionPath = mention.slice(1)
@@ -213,14 +216,14 @@ export async function parseMentions(
 			}
 		} else if (mention === "git-changes") {
 			try {
-				const workingState = await getWorkingState(cwd)
+				const workingState = await getWorkingState(cwd, gitPaths)
 				parsedText += `\n\n<git_working_state>\n${workingState}\n</git_working_state>`
 			} catch (error) {
 				parsedText += `\n\n<git_working_state>\nError fetching working state: ${error.message}\n</git_working_state>`
 			}
 		} else if (/^[a-f0-9]{7,40}$/.test(mention)) {
 			try {
-				const commitInfo = await getCommitInfo(mention, cwd)
+				const commitInfo = await getCommitInfo(mention + gitPaths, cwd)
 				parsedText += `\n\n<git_commit hash="${mention}">\n${commitInfo}\n</git_commit>`
 			} catch (error) {
 				parsedText += `\n\n<git_commit hash="${mention}">\nError fetching commit info: ${error.message}\n</git_commit>`

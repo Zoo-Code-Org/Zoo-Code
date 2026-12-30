@@ -1,5 +1,6 @@
 // npx vitest core/mentions/__tests__/index.spec.ts
 
+import { execFileSync } from "child_process"
 import fs from "fs/promises"
 import * as os from "os"
 import * as path from "path"
@@ -120,5 +121,64 @@ describe("parseMentions - files outside the workspace", () => {
 
 	it("still includes a file outside the workspace that was typed in the IDE", async () => {
 		expect((await contentsOf("@/../outside.txt"))[0]).toContain("private text")
+	})
+})
+
+describe("parseMentions - Git in a workspace that is a folder inside a larger repository", () => {
+	let root: string
+	let cwd: string
+	let both: string
+	let outsideOnly: string
+
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], {
+			cwd: root,
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+		}).trim()
+	const write = (inside: string, outside: string) =>
+		Promise.all([
+			fs.writeFile(path.join(cwd, "inside.txt"), inside),
+			fs.writeFile(path.join(root, "outside.txt"), outside),
+		])
+	const expand = async (text: string, workspaceOnly?: boolean) =>
+		(await parseMentions(text, cwd, undefined, undefined, false, true, 50, undefined, "code", workspaceOnly)).text
+
+	beforeAll(async () => {
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-git-mentions-"))
+		cwd = path.join(root, "project")
+		await fs.mkdir(cwd)
+		git("init", "-q")
+		await write("project one\n", "private one\n")
+		git("add", ".")
+		git("commit", "-q", "--no-gpg-sign", "-m", "change both")
+		both = git("rev-parse", "HEAD")
+		await write("project one\n", "private two\n")
+		git("commit", "-q", "--no-gpg-sign", "-am", "secret plan")
+		outsideOnly = git("rev-parse", "HEAD")
+		await write("project three\n", "private three\n")
+	})
+
+	afterAll(() => fs.rm(root, { recursive: true, force: true }))
+
+	it("limits the working changes of a remote message to the workspace", async () => {
+		const text = await expand("@git-changes", true)
+		expect(text).toContain("project three")
+		expect(text).not.toMatch(/private|outside\.txt/)
+		expect(await expand("@git-changes")).toContain("private three")
+	})
+
+	it("limits a commit in a remote message to the workspace", async () => {
+		const text = await expand(`@${both}`, true)
+		expect(text).toContain("project one")
+		expect(text).not.toMatch(/private|outside\.txt/)
+		expect(await expand(`@${both}`)).toContain("private one")
+	})
+
+	it("says nothing about a commit without workspace changes in a remote message", async () => {
+		const text = await expand(`@${outsideOnly}`, true)
+		expect(text).toContain("No changes in the workspace")
+		expect(text).not.toMatch(/private|outside\.txt|secret plan/)
+		expect(await expand(`@${outsideOnly}`)).toContain("secret plan")
 	})
 })

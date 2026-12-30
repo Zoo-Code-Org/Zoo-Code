@@ -791,6 +791,7 @@ export class ClineProvider
 		if (!state || typeof state.mode !== "string") {
 			throw new Error(t("common:errors.retrieve_current_mode"))
 		}
+		this.taskRegistry.deliverRemoteMessages(task.taskId, task)
 	}
 
 	async performPreparationTasks(cline: Task) {
@@ -2114,9 +2115,8 @@ export class ClineProvider
 	}
 
 	/** The profile that reopening the task from history would switch to, or undefined when it keeps the current one. */
-	private async getHistoryTaskProfile({ apiConfigName, mode }: HistoryItem) {
-		if (apiConfigName)
-			return (await this.providerSettingsManager.listConfig()).find((p) => p.name === apiConfigName)
+	private async getHistoryTaskProfile({ apiConfigName: name, mode }: HistoryItem) {
+		if (name) return (await this.providerSettingsManager.listConfig()).find((p) => p.name === name)
 		if (!mode || this.context.workspaceState.get("lockApiConfigAcrossModes", false)) return undefined
 		const modeExists = getModeBySlug(mode, await this.customModesManager.getCustomModes()) !== undefined
 		return this.getModeProfile(modeExists ? mode : defaultModeSlug)
@@ -4644,10 +4644,9 @@ export class ClineProvider
 			const eviction = this.evictCurrentTask().catch(() => {
 				// Non-fatal
 			})
-			const openAfterEviction = this.taskRegistry.current
+			const openAfter = this.taskRegistry.current
 			await eviction
-			if (options.beforeReplace && this.taskRegistry.current !== openAfterEviction)
-				throw new TaskSupersededError()
+			if (options.beforeReplace && this.taskRegistry.current !== openAfter) throw new TaskSupersededError()
 		}
 
 		const task = new Task({

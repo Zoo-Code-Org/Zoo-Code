@@ -1078,6 +1078,31 @@ describe("ClineProvider flicker-free cancel", () => {
 		expect(order).toEqual(["beforeStop", "stops"])
 	})
 
+	it("leaves the task running when beforeStop refuses", async () => {
+		const refusal = new Error("the remote session ended")
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		seedRegistry(provider, mockTask1)
+		vi.spyOn(provider, "getTaskWithId").mockResolvedValue({ historyItem: { id: mockTask1.taskId } } as never)
+		const restore = vi.spyOn(provider, "createTaskWithHistoryItem")
+
+		const beforeStop = () => {
+			throw refusal
+		}
+		await expect(provider.cancelTask(beforeStop)).rejects.toBe(refusal)
+
+		expect(mockTask1.setAbortReason).not.toHaveBeenCalled()
+		expect(mockTask1.cancelCurrentRequest).not.toHaveBeenCalled()
+		expect(mockTask1.abortTask).not.toHaveBeenCalled()
+		expect(restore).not.toHaveBeenCalled()
+		expect(provider.getCurrentTask()).toBe(mockTask1)
+	})
+
 	it("reports a restore that fails for another reason", async () => {
 		Object.assign(mockTask1, {
 			cancelCurrentRequest: vi.fn(),

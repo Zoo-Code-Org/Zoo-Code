@@ -29,7 +29,6 @@ export class TaskRegistry {
 		this.tasks.set(task.taskId, task)
 		this.stack.push(task.taskId)
 		this._currentTaskId = task.taskId
-		this.deliverRemoteMessages(task.taskId, task)
 	}
 
 	/**
@@ -43,12 +42,13 @@ export class TaskRegistry {
 	}
 
 	/**
-	 * Hands `next` what was kept for a task, before what `next` already has. Opening that task does this too. A `next`
-	 * that the user closed meanwhile gets nothing, because nobody would read it there.
+	 * Hands `next` what was kept for a task, before what `next` already has. A task that opens gets its own once its
+	 * setup is done, so a failed setup loses nothing. A `next` that the user closed or stopped meanwhile gets
+	 * nothing, because nobody would read it there.
 	 */
 	deliverRemoteMessages(taskId: string, next: Task): void {
 		const kept = this.undelivered.get(taskId)
-		if (!kept || this.tasks.get(next.taskId) !== next) return
+		if (!kept || next.abort || this.tasks.get(next.taskId) !== next) return
 		this.undelivered.delete(taskId)
 		next.messageQueueService.putFirst(kept)
 	}

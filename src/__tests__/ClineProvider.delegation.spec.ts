@@ -27,6 +27,12 @@ const parentHistoryItem: HistoryItem = {
 /** For a double that has only what the registry reads. */
 const asTask = (double: { taskId: string; messageQueueService: MessageQueueService }) => double as unknown as Task
 
+/** Opens a double for good, as far as its messages go. */
+function open(provider: ClineProvider, double: Parameters<typeof asTask>[0]) {
+	provider["taskRegistry"].push(asTask(double))
+	provider["taskRegistry"].deliverRemoteMessages(double.taskId, asTask(double))
+}
+
 /** Minimal taskHistoryStore stub whose atomicReadAndUpdate calls the updater with the parent item. */
 function makeStoreStub(
 	overrides: Partial<
@@ -149,7 +155,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			mode: "code",
 		})
 		const reopened = { taskId: "parent-1", messageQueueService: new MessageQueueService() }
-		provider["taskRegistry"].push(asTask(reopened))
+		open(provider, reopened)
 
 		// One from the IDE would approve the next prompt, so it is not passed on.
 		const passedOn = [
@@ -187,7 +193,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			taskHistoryStore: makeStoreStub({ atomicReadAndUpdate: vi.fn().mockRejectedValue(persistError) }),
 		})
 		createTaskWithHistoryItem.mockImplementation(async () => {
-			if (reopens) provider["taskRegistry"].push(asTask(restored))
+			if (reopens) open(provider, restored)
 			else throw new Error("the parent cannot be opened")
 		})
 
@@ -199,11 +205,48 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 				mode: "code",
 			}),
 		).rejects.toThrow(persistError)
-		if (!reopens) provider["taskRegistry"].push(asTask(restored))
+		if (!reopens) open(provider, restored)
 
 		expect(restored.messageQueueService.messages).toMatchObject([{ text: "from the dashboard", remote: true }])
 		expect(restored.messageQueueService.messages).toHaveLength(1)
 		expect(child.messageQueueService.messages).toEqual([])
+	})
+
+	it("keeps the remote messages of a parent whose setup fails after it opened, for the next try", async () => {
+		const makeParent = () => ({
+			taskId: "parent-1",
+			emit: vi.fn(),
+			messageQueueService: new MessageQueueService(),
+		})
+		const [failed, restored] = [makeParent(), makeParent()]
+		const provider = makeProviderStub({
+			getState: vi.fn().mockRejectedValue(new Error("the settings cannot be read")),
+		})
+		const closed = new MessageQueueService()
+		closed.addMessage("from the dashboard", undefined, undefined, { remote: true })
+		provider["taskRegistry"].keepRemoteMessages("parent-1", closed.messages)
+
+		await expect(ClineProvider.prototype.addClineToStack.call(provider, asTask(failed), true)).rejects.toThrow(
+			"the settings cannot be read",
+		)
+		expect(provider["taskRegistry"].current).toBe(failed)
+		expect(failed.messageQueueService.messages).toEqual([])
+
+		// The next try replaces the failed instance in place.
+		provider["taskRegistry"].replace("parent-1", asTask(restored))
+		expect(restored.messageQueueService.messages).toMatchObject([{ text: "from the dashboard", remote: true }])
+		expect(restored.messageQueueService.messages).toHaveLength(1)
+	})
+
+	it("hands a task its kept remote messages once it is open", async () => {
+		const task = { taskId: "parent-1", emit: vi.fn(), messageQueueService: new MessageQueueService() }
+		const provider = makeProviderStub({ getState: vi.fn().mockResolvedValue({ mode: "code" }) })
+		const closed = new MessageQueueService()
+		closed.addMessage("from the dashboard", undefined, undefined, { remote: true })
+		provider["taskRegistry"].keepRemoteMessages("parent-1", closed.messages)
+
+		await ClineProvider.prototype.addClineToStack.call(provider, asTask(task), true)
+		expect(task.messageQueueService.messages).toMatchObject([{ text: "from the dashboard", remote: true }])
 	})
 
 	describe("when the child cannot be created", () => {
@@ -216,7 +259,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			const clearPendingActionIfMatching = vi.fn(async () => void steps.push("clear the action"))
 			const createTaskWithHistoryItem = vi.fn(async (_item: HistoryItem, _options: { beforeReplace(): void }) => {
 				steps.push("reopen the parent")
-				provider["taskRegistry"].push(asTask(restored))
+				open(provider, restored)
 				return restored
 			})
 			const provider: ClineProvider = makeProviderStub({
@@ -269,7 +312,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			await expect(delegate()).rejects.toBe(creationError)
 			expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("the history cannot be read"))
 
-			provider["taskRegistry"].push(asTask(restored))
+			open(provider, restored)
 			expect(restored.messageQueueService.messages).toMatchObject([{ text: "from the dashboard", remote: true }])
 			expect(restored.messageQueueService.messages).toHaveLength(1)
 		})

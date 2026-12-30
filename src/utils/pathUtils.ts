@@ -154,8 +154,8 @@ export async function isRealPathOutsideWorkspace(filePath: string): Promise<bool
 	if (realFolders.length === 0) {
 		return true
 	}
+	// A filesystem root already ends with the separator.
 	return !realFolders.some((folderPath) => {
-		// A filesystem root already ends with the separator.
 		const prefix = folderPath.endsWith(path.sep) ? folderPath : folderPath + path.sep
 		return target === folderPath || target.startsWith(prefix)
 	})

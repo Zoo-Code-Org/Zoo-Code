@@ -30,16 +30,22 @@ describe("TaskRegistry", () => {
 			registry.keepRemoteMessages(taskId, queue.messages)
 		}
 
+		/** What the provider does: it hands over the messages once the setup of the task is done. */
+		function open(registry: TaskRegistry, task: Task) {
+			registry.push(task)
+			registry.deliverRemoteMessages(task.taskId, task)
+		}
+
 		it("go once to the task they are for, before what it already has", () => {
 			const r = new TaskRegistry()
 			keep(r, "a", "first")
 			keep(r, "a", "second")
-			const [other, open, reopened] = [makeOpenTask("b"), makeOpenTask("a"), makeOpenTask("a")]
-			open.messageQueueService.addMessage("third")
-			r.push(other)
-			r.push(open)
-			r.push(reopened)
-			expect([other, open, reopened].map(texts)).toEqual([[], ["first", "second", "third"], []])
+			const [other, first, reopened] = [makeOpenTask("b"), makeOpenTask("a"), makeOpenTask("a")]
+			first.messageQueueService.addMessage("third")
+			open(r, other)
+			open(r, first)
+			open(r, reopened)
+			expect([other, first, reopened].map(texts)).toEqual([[], ["first", "second", "third"], []])
 		})
 
 		it("reach a task that is restored in place", () => {
@@ -51,14 +57,23 @@ describe("TaskRegistry", () => {
 			expect(texts(restored)).toEqual(["first"])
 		})
 
+		it("wait for the instance that replaces one that is stopping", () => {
+			const r = new TaskRegistry()
+			keep(r, "a", "first")
+			const [stopping, restored] = [Object.assign(makeOpenTask("a"), { abort: true }), makeOpenTask("a")]
+			open(r, stopping)
+			r.replace("a", restored)
+			expect([stopping, restored].map(texts)).toEqual([[], ["first"]])
+		})
+
 		it("can go to the task that takes over, and then not to the one they were for", () => {
 			const r = new TaskRegistry()
 			keep(r, "parent", "first")
 			const [child, parent] = [makeOpenTask("child"), makeOpenTask("parent")]
-			r.push(child)
+			open(r, child)
 			expect(texts(child)).toEqual([])
 			r.deliverRemoteMessages("parent", child)
-			r.push(parent)
+			open(r, parent)
 			expect([child, parent].map(texts)).toEqual([["first"], []])
 		})
 	})
