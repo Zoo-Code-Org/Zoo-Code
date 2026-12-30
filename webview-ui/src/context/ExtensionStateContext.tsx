@@ -689,21 +689,13 @@ export const ExtensionStateContextProvider: React.FC<{
 		[historyCache, messageCache, setListApiConfigMeta],
 	)
 
-	useEffect(() => {
+	// App announces delta support in a passive effect. Listen before it can receive a synchronous baseline.
+	React.useLayoutEffect(() => {
 		window.addEventListener("message", handleMessage)
 		return () => {
 			window.removeEventListener("message", handleMessage)
 		}
 	}, [handleMessage])
-
-	useEffect(() => {
-		vscode.postMessage({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
-		// Announce launch before the first heartbeat so a recovering webview can resume liveness checks.
-		const postHeartbeat = () => vscode.postMessage({ type: "webviewHeartbeat", timestamp: Date.now() })
-		postHeartbeat()
-		const interval = setInterval(postHeartbeat, 30_000)
-		return () => clearInterval(interval)
-	}, [])
 
 	useEffect(() => {
 		if (!state.clineMessagesSyncNeeded) return

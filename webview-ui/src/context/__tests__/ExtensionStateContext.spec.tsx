@@ -1318,30 +1318,6 @@ describe("incremental transcript integration", () => {
 		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
 	})
 
-	it("announces launch before the first heartbeat and stops heartbeats on unmount", () => {
-		vi.useFakeTimers()
-		const post = vi.spyOn(vscode, "postMessage")
-		const { unmount } = render(
-			<ExtensionStateContextProvider>
-				<Transcript />
-			</ExtensionStateContextProvider>,
-		)
-		const startupMessages = () =>
-			post.mock.calls
-				.map(([message]) => message)
-				.filter(({ type }) => type === "webviewDidLaunch" || type === "webviewHeartbeat")
-		const launch = { type: "webviewDidLaunch", supportsClineMessagesDelta: true }
-		const heartbeat = { type: "webviewHeartbeat", timestamp: expect.any(Number) }
-		expect(startupMessages()).toEqual([launch, heartbeat])
-		vi.advanceTimersByTime(29_999)
-		expect(startupMessages()).toEqual([launch, heartbeat])
-		vi.advanceTimersByTime(30_001)
-		expect(startupMessages()).toEqual([launch, heartbeat, heartbeat, heartbeat])
-		unmount()
-		vi.advanceTimersByTime(90_000)
-		expect(startupMessages()).toEqual([launch, heartbeat, heartbeat, heartbeat])
-	})
-
 	it("requests settings as well as history when the first delivery is an old renderer delta", () => {
 		const post = vi.spyOn(vscode, "postMessage")
 		render(
@@ -1358,7 +1334,7 @@ describe("incremental transcript integration", () => {
 		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 9, clineMessages: [] } })
 		expect(screen.getByTestId("transcript").textContent).toBe("a:")
 	})
-	it("negotiates support, appends, recovers a gap and rejects background updates", () => {
+	it("appends, recovers a gap and rejects background updates", () => {
 		vi.useFakeTimers()
 		const post = vi.spyOn(vscode, "postMessage")
 		render(
@@ -1366,7 +1342,7 @@ describe("incremental transcript integration", () => {
 				<Transcript />
 			</ExtensionStateContextProvider>,
 		)
-		expect(post).toHaveBeenCalledWith({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
+
 		const first = { ts: 1, type: "say" as const, say: "text" as const, text: "first" }
 		const second = { ...first, ts: 2, text: "second" }
 		receive({ type: "state", state: { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [first] } })
