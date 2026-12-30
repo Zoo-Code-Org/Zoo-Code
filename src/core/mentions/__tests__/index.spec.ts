@@ -227,6 +227,20 @@ describe("parseMentions - Git in a workspace that is a folder inside a larger re
 
 	afterAll(() => fs.rm(root, { recursive: true, force: true }))
 
+	beforeEach(() => void Object.assign(workspace, { workspaceFolders: [{ uri: { fsPath: cwd } }] }))
+
+	it("shows a remote message no Git changes of a task whose folder is not in the open workspace", async () => {
+		const other = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-other-workspace-"))
+		Object.assign(workspace, { workspaceFolders: [{ uri: { fsPath: other } }] })
+		for (const mention of ["@git-changes", `@${both}`]) {
+			const text = await expand(mention, true)
+			expect(text).toContain("It is outside the workspace")
+			expect(text).not.toMatch(/project (one|three)|inside\.txt|change both/)
+			expect(await expand(mention)).toMatch(/project (one|three)/)
+		}
+		await fs.rm(other, { recursive: true, force: true })
+	})
+
 	it("limits the working changes of a remote message to the workspace", async () => {
 		const text = await expand("@git-changes", true)
 		expect(text).toContain("project three")

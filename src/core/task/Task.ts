@@ -19,7 +19,7 @@ import debounce from "lodash.debounce"
 import delay from "delay"
 import pWaitFor from "p-wait-for"
 import { serializeError } from "serialize-error"
-import { blockingAskTimestamp } from "@roo-code/core"
+import { blockingAsk } from "@roo-code/core"
 
 import { Package } from "../../shared/package"
 
@@ -2754,21 +2754,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.handleWebviewAskResponse("noButtonClicked", text, images)
 	}
 
-	/** Timestamp of the ask `ask()` is blocked on, while it has no answer yet. */
-	public unansweredAskTs(): number | undefined {
-		// A superseded ask can share its millisecond with the new timestamp, but it no longer owns the wait.
-		const settled = this.askResponse !== undefined || this.abort || this.activeBlockingAskId === undefined
-		return blockingAskTimestamp(this.clineMessages, this.lastMessageTs, settled)
-	}
-
 	/**
 	 * True while `ask()` is blocked waiting for a webview/remote response. False once a queued message is
 	 * about to answer the ask, because it would overwrite any other answer. For a command it is only being
 	 * checked against the settings, and gives way to an answer that arrives meanwhile.
 	 */
 	public hasPendingAsk(): boolean {
-		const q = this.unansweredAskTs() && findLast(this.clineMessages, (m) => !!m.ask && m.ts === this.lastMessageTs)
-		return !!q && (q.ask === "command" || !this.messageQueueService.isAnsweringAsk())
+		// A superseded ask can share its millisecond with the new timestamp, but it no longer owns the wait.
+		const settled = this.askResponse !== undefined || this.abort || this.activeBlockingAskId === undefined
+		const waiting = blockingAsk(this.clineMessages, this.lastMessageTs, settled)
+		return !!waiting && (waiting.ask === "command" || !this.messageQueueService.isAnsweringAsk())
 	}
 
 	public supersedePendingAsk(): void {

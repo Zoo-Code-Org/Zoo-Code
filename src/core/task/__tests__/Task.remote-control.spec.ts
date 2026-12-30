@@ -3,6 +3,8 @@ import { executeRemoteCommand, type ZooRemoteCommand } from "@roo-code/core"
 import { providerIdentifiers, RooCodeEventName, type ClineMessage } from "@roo-code/types"
 
 import { Task } from "../Task"
+import type { ClineProvider } from "../../webview/ClineProvider"
+import { webviewMessageHandler } from "../../webview/webviewMessageHandler"
 import { setAbortLatch } from "../../../test-utils/run-state"
 import { joinSegments, remoteSegments, userSegments } from "../../../shared/mentionSegments"
 import { toRemoteHostTask } from "../../../services/zoo-remote-control/remoteHostTask"
@@ -413,12 +415,12 @@ describe("remote commands on a real task", () => {
 
 			const asked = task.ask("command", "ls", false)
 			await vi.waitFor(() => expect(getState).toHaveBeenCalledTimes(2))
-			expect(task.unansweredAskTs()).toBe(task.lastMessageTs)
+			expect(task.hasPendingAsk()).toBe(true)
 			if (reply) task.handleWebviewAskResponse("messageResponse", "my reply", [], userSegments("my reply"))
 			finishCheck(state)
 
 			expect((await asked).text).toBe(reply ? `${text}\n\nmy reply` : "typed in the IDE")
-			expect(task.unansweredAskTs()).toBeUndefined()
+			expect(task.hasPendingAsk()).toBe(false)
 			expect(task.messageQueueService.messages).toMatchObject([{ text: reply ? "typed in the IDE" : text }])
 		})
 
@@ -572,6 +574,28 @@ describe("remote commands on a real task", () => {
 
 			await expect(task.ask("followup", "Which one?", false)).resolves.toMatchObject({ text })
 			await expect(task.ask("followup", "And now?", false)).resolves.toMatchObject({ text: "and use tabs" })
+		})
+
+		it("does not lose a reply typed in the IDE while it is about to answer a question", async () => {
+			const task = buildTask()
+			await attachQueue(task)
+			await sendWhileBusy(task)
+			const provider = {
+				getCurrentTask: () => task,
+				getState: async () => ({ maxImageFileSize: 5, maxTotalImageSize: 20 }),
+				contextProxy: { globalStorageUri: { fsPath: "/tmp/storage" } },
+			} as unknown as ClineProvider
+			// The question is on screen, but saving it is still going on, so the queued message has not answered it.
+			fields(task).addToClineMessages = vi.fn(async (message: ClineMessage) => {
+				task.clineMessages.push(message)
+				if (message.text !== "Which one?") return
+				const [reply, askTs] = ["use tabs", message.ts]
+				const answer = { type: "askResponse", askResponse: "messageResponse", askTs, text: reply } as const
+				await webviewMessageHandler(provider, { ...answer, segments: userSegments(reply) })
+			})
+
+			await expect(task.ask("followup", "Which one?", false)).resolves.toMatchObject({ text })
+			await expect(task.ask("followup", "And now?", false)).resolves.toMatchObject({ text: "use tabs" })
 		})
 
 		it("still answers a question", async () => {

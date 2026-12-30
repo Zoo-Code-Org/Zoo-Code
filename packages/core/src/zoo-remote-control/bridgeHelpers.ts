@@ -241,20 +241,19 @@ export function partitionRemoteCommands(data: unknown): ZooRemoteCommandsRespons
 }
 
 /**
- * Timestamp of the ask `lastMessageTs` still points at, even if a later say was appended.
+ * The ask that `lastMessageTs` still points at, even if a later say was appended.
  * An ask that auto-approval decided is shown as answered before its answer is set, so it never waits.
  */
-export function blockingAskTimestamp(
-	messages: ReadonlyArray<{ ts?: number; type?: string; partial?: boolean; isAnswered?: boolean }>,
+export function blockingAsk<T extends { ts?: number; type?: string; partial?: boolean; isAnswered?: boolean }>(
+	messages: ReadonlyArray<T>,
 	lastMessageTs: number | undefined,
 	settled: boolean,
-): number | undefined {
+): T | undefined {
 	if (settled || typeof lastMessageTs !== "number") return undefined
-	// A say or an earlier, answered ask can share the ask's millisecond, so match the open ask itself.
-	const isOpen = messages.some(
-		({ ts, type, partial, isAnswered }) => ts === lastMessageTs && type === "ask" && !partial && !isAnswered,
-	)
-	return isOpen ? lastMessageTs : undefined
+	// A say or an earlier ask can share the ask's millisecond, so match the open ask itself, which is the last one.
+	const isOpen = ({ ts, type, partial, isAnswered }: T) =>
+		ts === lastMessageTs && type === "ask" && !partial && !isAnswered
+	return messages.filter(isOpen).at(-1)
 }
 
 /**

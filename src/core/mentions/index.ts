@@ -97,6 +97,12 @@ File: ${filePath}
 ${result.content}`
 }
 
+/** Returns the `target` that a mention may read. Without `workspaceOnly`, that is any. */
+async function readable(target: string, workspaceOnly: boolean) {
+	if (!workspaceOnly || !(await isRealPathOutsideWorkspace(target))) return target
+	throw new Error("It is outside the workspace, so reading it needs the user's approval.")
+}
+
 export async function parseMentions(
 	text: string,
 	cwd: string,
@@ -182,15 +188,15 @@ export async function parseMentions(
 		return match
 	})
 
-	// The workspace can be a folder inside a larger repository.
-	const gitPaths = workspaceOnly ? " -- ." : ""
+	// The workspace can be a folder inside a larger repository, and a task can belong to a folder that is not open.
+	// "~0" takes a commit only, because the path limit does not apply to the ID of a file or folder.
+	const [gitPaths, commitPaths] = workspaceOnly ? [" -- .", "~0 -- ."] : ["", ""]
 
 	for (const mention of mentions) {
 		if (mention.startsWith("/")) {
 			const mentionPath = mention.slice(1)
 			try {
-				if (workspaceOnly && (await isRealPathOutsideWorkspace(path.resolve(cwd, unescapeSpaces(mentionPath)))))
-					throw new Error("It is outside the workspace, so reading it needs the user's approval.")
+				await readable(path.resolve(cwd, unescapeSpaces(mentionPath)), workspaceOnly)
 				const fileResult = await getFileOrFolderContentWithMetadata(
 					mentionPath,
 					cwd,
@@ -216,15 +222,14 @@ export async function parseMentions(
 			}
 		} else if (mention === "git-changes") {
 			try {
-				const workingState = await getWorkingState(cwd, gitPaths)
+				const workingState = await getWorkingState(await readable(cwd, workspaceOnly), gitPaths)
 				parsedText += `\n\n<git_working_state>\n${workingState}\n</git_working_state>`
 			} catch (error) {
 				parsedText += `\n\n<git_working_state>\nError fetching working state: ${error.message}\n</git_working_state>`
 			}
 		} else if (/^[a-f0-9]{7,40}$/.test(mention)) {
 			try {
-				// "~0" takes a commit only. The path limit does not apply to the ID of a file or folder.
-				const commitInfo = await getCommitInfo(mention + (workspaceOnly ? "~0" : "") + gitPaths, cwd)
+				const commitInfo = await getCommitInfo(mention + commitPaths, await readable(cwd, workspaceOnly))
 				parsedText += `\n\n<git_commit hash="${mention}">\n${commitInfo}\n</git_commit>`
 			} catch (error) {
 				parsedText += `\n\n<git_commit hash="${mention}">\nError fetching commit info: ${error.message}\n</git_commit>`

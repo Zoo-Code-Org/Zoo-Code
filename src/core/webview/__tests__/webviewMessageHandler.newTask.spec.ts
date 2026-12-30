@@ -60,7 +60,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	}
 	let providerAsClineProvider: ClineProvider
 	let currentTask: {
-		unansweredAskTs: ReturnType<typeof vi.fn>
+		hasPendingAsk: ReturnType<typeof vi.fn>
+		lastMessageTs: number
 		handleWebviewAskResponse: ReturnType<typeof vi.fn>
 		messageQueueService: {
 			addMessage: ReturnType<typeof vi.fn>
@@ -72,7 +73,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		currentTask = {
-			unansweredAskTs: vi.fn((): number | undefined => 5),
+			hasPendingAsk: vi.fn(() => true),
+			lastMessageTs: 5,
 			handleWebviewAskResponse: vi.fn(),
 			messageQueueService: {
 				addMessage: vi.fn(),
@@ -147,7 +149,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	describe.each(["askResponse", "queueMessage"] as const)("%s, when the image scan takes a while", (type) => {
 		const makeTask = (taskId: string) => ({
 			taskId,
-			unansweredAskTs: vi.fn((): number | undefined => 5),
+			hasPendingAsk: vi.fn(() => true),
+			lastMessageTs: 5,
 			handleWebviewAskResponse: vi.fn(),
 			messageQueueService: { addMessage: vi.fn() },
 		})
@@ -219,7 +222,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		["queues a reply, which the next prompt would discard", "messageResponse", true],
 		["still forwards a button", "noButtonClicked", false],
 	] as const)("%s, when the prompt was answered from the dashboard already", async (_name, askResponse, queued) => {
-		currentTask.unansweredAskTs.mockReturnValue(undefined)
+		currentTask.hasPendingAsk.mockReturnValue(false)
 		resolveImageMentions.mockResolvedValueOnce({ text, images: ["pasted"] })
 		await webviewMessageHandler(providerAsClineProvider, { type: "askResponse", askResponse, text, segments })
 		expect(currentTask.messageQueueService.addMessage.mock.calls).toEqual(
@@ -229,7 +232,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	})
 
 	it("does not let a button for a prompt that was answered already change what the task does next", async () => {
-		currentTask.unansweredAskTs.mockReturnValue(undefined)
+		currentTask.hasPendingAsk.mockReturnValue(false)
 		resolveImageMentions.mockResolvedValueOnce({ text, images: [] })
 		await webviewMessageHandler(providerAsClineProvider, {
 			type: "askResponse",
@@ -245,7 +248,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	it("keeps a reply to an answered prompt for the next one, also when a file edit finishes before it", async () => {
 		const queue = new MessageQueueService()
 		Object.assign(currentTask, { messageQueueService: queue })
-		currentTask.unansweredAskTs.mockReturnValue(undefined)
+		currentTask.hasPendingAsk.mockReturnValue(false)
 		resolveImageMentions.mockResolvedValueOnce({ text, images: [] })
 		await webviewMessageHandler(providerAsClineProvider, {
 			type: "askResponse",
@@ -283,7 +286,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			await vi.waitFor(() => expect(resolveImageMentions).toHaveBeenCalledOnce())
 			expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
 			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
-			currentTask.unansweredAskTs.mockReturnValue(9)
+			currentTask.lastMessageTs = 9
 			finishScan()
 			await answered
 			expect(currentTask.handleWebviewAskResponse).toHaveBeenCalledTimes(reaches === "the prompt" ? 1 : 0)

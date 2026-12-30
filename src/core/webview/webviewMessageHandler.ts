@@ -774,7 +774,8 @@ export const webviewMessageHandler = async (
 			{
 				const segments = segmentsOf(message)
 				const { task, text, images } = await resolveForOpenTask(segments)
-				if (task && !isStaleAskResponse(message, task.unansweredAskTs()))
+				// A queued message that is about to answer the prompt would overwrite this answer.
+				if (task && !isStaleAskResponse(message, task.hasPendingAsk() ? task.lastMessageTs : undefined))
 					task.handleWebviewAskResponse(message.askResponse!, text, images, segments)
 				else if (message.askResponse !== "objectResponse")
 					task?.messageQueueService.addMessage(text, images, segments, { remote: true })

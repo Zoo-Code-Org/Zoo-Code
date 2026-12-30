@@ -201,7 +201,7 @@ import {
 	remoteMessageKey,
 	requeueRemoteEventsKeepingNewest,
 	resolveRemoteMessageAction,
-	blockingAskTimestamp,
+	blockingAsk,
 	partitionRemoteCommands,
 	remotePollsToSkip,
 	nextZooRemoteEventSeq,
@@ -277,23 +277,18 @@ describe("bridgeHelpers", () => {
 			{ ts: 42, type: "ask", partial: false },
 			{ ts: 50, type: "say", partial: false },
 		]
-		expect(blockingAskTimestamp(messages, 42, false)).toBe(42)
-		expect(blockingAskTimestamp(messages, 42, true)).toBeUndefined()
-		expect(
-			blockingAskTimestamp(
-				[
-					{ ts: 42, type: "say" },
-					{ ts: 42, type: "ask", partial: false },
-				],
-				42,
-				false,
-			),
-		).toBe(42)
-		expect(blockingAskTimestamp([{ ts: 42, type: "ask", partial: true }], 42, false)).toBeUndefined()
+		expect(blockingAsk(messages, 42, false)).toBe(messages[0])
+		expect(blockingAsk(messages, 42, true)).toBeUndefined()
+		const sameTime = [{ type: "say" }, { type: "ask", ask: "command" }, { type: "ask", ask: "followup" }].map(
+			(message) => ({ ts: 42, ...message }),
+		)
+		expect(blockingAsk(sameTime, 42, false)).toBe(sameTime[2])
+		expect(blockingAsk([{ ts: 42, type: "ask", partial: true }], 42, false)).toBeUndefined()
 		const answered = { ts: 42, type: "ask", isAnswered: true }
-		expect(blockingAskTimestamp([answered], 42, false)).toBeUndefined()
-		expect(blockingAskTimestamp([answered, { ts: 42, type: "ask" }], 42, false)).toBe(42)
-		expect(blockingAskTimestamp(messages, 50, false)).toBeUndefined()
+		expect(blockingAsk([answered], 42, false)).toBeUndefined()
+		const open = { ts: 42, type: "ask" }
+		expect(blockingAsk([answered, open], 42, false)).toBe(open)
+		expect(blockingAsk(messages, 50, false)).toBeUndefined()
 	})
 
 	it("derives a nickname from posix and windows paths", () => {
