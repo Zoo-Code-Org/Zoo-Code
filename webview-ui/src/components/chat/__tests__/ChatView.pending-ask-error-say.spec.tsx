@@ -226,46 +226,170 @@ describe("ChatView when a diagnostics error say follows a pending ask", () => {
 	})
 })
 
-it("keeps an unanswered diff ask enabled and answerable when a non-interactive error say shares a single snapshot", async () => {
-	renderChatView()
-	await act(async () => {
-		hydrateState([taskMessage, diffAsk, errorSayRow])
+describe("ChatView single-snapshot and active-message handling with non-interactive error says", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	it("keeps an unanswered diff ask enabled and answerable when a non-interactive error say shares a single snapshot", async () => {
+		renderChatView()
+		await act(async () => {
+			hydrateState([taskMessage, diffAsk, errorSayRow])
+		})
+
+		await waitFor(() => {
+			expect(screen.getByRole("button", { name: SAVE_BUTTON_LABEL })).not.toBeDisabled()
+			expect(screen.getByRole("button", { name: DENY_BUTTON_LABEL })).not.toBeDisabled()
+		})
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: SAVE_BUTTON_LABEL }))
+		})
+
+		const askResponses = vi.mocked(vscode.postMessage).mock.calls.filter(([msg]) => msg?.type === "askResponse")
+		expect(askResponses).toEqual([
+			[expect.objectContaining({ type: "askResponse", askResponse: "yesButtonClicked" })],
+		])
 	})
 
-	await waitFor(() => {
-		expect(screen.getByRole("button", { name: SAVE_BUTTON_LABEL })).not.toBeDisabled()
-		expect(screen.getByRole("button", { name: DENY_BUTTON_LABEL })).not.toBeDisabled()
+	it.each([
+		{
+			label: "does not show approval controls when the diff ask is already answered",
+			ask: { ...diffAsk, isAnswered: true },
+			error: errorSayRow,
+		},
+		{
+			label: "does not show approval controls when the trailing error say is interactive",
+			ask: diffAsk,
+			error: { ...errorSayRow, isNonInteractive: undefined },
+		},
+	])("$label in a single snapshot", async ({ ask, error }) => {
+		renderChatView()
+		await act(async () => {
+			hydrateState([taskMessage, ask, error])
+		})
+
+		await waitFor(() => {
+			const rows = screen.queryAllByTestId("chat-row")
+			expect(rows.some((row) => (row.textContent ?? "").includes(error.text ?? ""))).toBe(true)
+		})
+		expect(screen.queryByRole("button", { name: SAVE_BUTTON_LABEL })).toBeNull()
+		expect(screen.queryByRole("button", { name: DENY_BUTTON_LABEL })).toBeNull()
 	})
 
-	await act(async () => {
-		fireEvent.click(screen.getByRole("button", { name: SAVE_BUTTON_LABEL }))
+	it.each([
+		{
+			label: "keeps a manually approved command ask closed when a non-interactive error say arrives",
+			ask: { type: "ask" as const, ask: "command", ts: 2, text: "echo hi", partial: false },
+			buttonLabel: "chat:runCommand.title",
+			expectedAskResponse: "yesButtonClicked",
+		},
+		{
+			label: "keeps a rejected diff ask closed when a non-interactive error say arrives",
+			ask: diffAsk,
+			buttonLabel: DENY_BUTTON_LABEL,
+			expectedAskResponse: "noButtonClicked",
+		},
+	])("$label", async ({ ask, buttonLabel, expectedAskResponse }) => {
+		renderChatView()
+		await act(async () => {
+			hydrateState([taskMessage, ask])
+		})
+
+		await waitFor(() => {
+			expect(screen.getByRole("button", { name: buttonLabel })).not.toBeDisabled()
+		})
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: buttonLabel }))
+		})
+
+		await waitFor(() => {
+			expect(screen.queryByRole("button", { name: buttonLabel })).toBeNull()
+		})
+
+		await act(async () => {
+			hydrateState([taskMessage, ask, errorSayRow])
+		})
+
+		await waitFor(() => {
+			const rows = screen.queryAllByTestId("chat-row")
+			expect(rows.some((row) => (row.textContent ?? "").includes(errorSayRow.text ?? ""))).toBe(true)
+		})
+
+		expect(screen.queryByRole("button", { name: buttonLabel })).toBeNull()
+		const askResponses = vi.mocked(vscode.postMessage).mock.calls.filter(([msg]) => msg?.type === "askResponse")
+		expect(askResponses).toEqual([
+			[expect.objectContaining({ type: "askResponse", askResponse: expectedAskResponse })],
+		])
 	})
 
-	const askResponses = vi.mocked(vscode.postMessage).mock.calls.filter(([msg]) => msg?.type === "askResponse")
-	expect(askResponses).toEqual([[expect.objectContaining({ type: "askResponse", askResponse: "yesButtonClicked" })]])
-})
+	it("sends noButtonClicked instead of cancelTask when rejecting a diff ask with an unfinished api request and trailing non-interactive error say", async () => {
+		const unfinishedApiReq: ClineMessage = {
+			type: "say",
+			say: "api_req_started",
+			ts: 2,
+			text: "{}",
+		}
+		const pendingDiffAsk: ClineMessage = { ...diffAsk, ts: 3 }
+		const trailingError: ClineMessage = { ...errorSayRow, ts: 4 }
 
-it.each([
-	{
-		label: "does not show approval controls when the diff ask is already answered",
-		ask: { ...diffAsk, isAnswered: true },
-		error: errorSayRow,
-	},
-	{
-		label: "does not show approval controls when the trailing error say is interactive",
-		ask: diffAsk,
-		error: { ...errorSayRow, isNonInteractive: undefined },
-	},
-])("$label in a single snapshot", async ({ ask, error }) => {
-	renderChatView()
-	await act(async () => {
-		hydrateState([taskMessage, ask, error])
+		renderChatView()
+		await act(async () => {
+			hydrateState([taskMessage, unfinishedApiReq, pendingDiffAsk, trailingError])
+		})
+
+		await waitFor(() => {
+			expect(screen.getByRole("button", { name: SAVE_BUTTON_LABEL })).not.toBeDisabled()
+			expect(screen.getByRole("button", { name: DENY_BUTTON_LABEL })).not.toBeDisabled()
+		})
+
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: DENY_BUTTON_LABEL }))
+		})
+
+		expect(vi.mocked(vscode.postMessage)).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "askResponse", askResponse: "noButtonClicked" }),
+		)
+		expect(vi.mocked(vscode.postMessage)).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cancelTask" }))
 	})
 
-	await waitFor(() => {
-		const rows = screen.queryAllByTestId("chat-row")
-		expect(rows.some((row) => (row.textContent ?? "").includes(error.text ?? ""))).toBe(true)
+	it("routes typed feedback to the pending diff ask instead of queueing when an api request is unfinished and a non-interactive error say trails", async () => {
+		const unfinishedApiReq: ClineMessage = {
+			type: "say",
+			say: "api_req_started",
+			ts: 2,
+			text: "{}",
+		}
+		const pendingDiffAsk: ClineMessage = { ...diffAsk, ts: 3 }
+		const trailingError: ClineMessage = { ...errorSayRow, ts: 4 }
+
+		renderChatView()
+		await act(async () => {
+			hydrateState([taskMessage, unfinishedApiReq, pendingDiffAsk, trailingError])
+		})
+
+		await waitFor(() => {
+			expect(screen.getByRole("button", { name: SAVE_BUTTON_LABEL })).not.toBeDisabled()
+		})
+
+		const textbox = screen.getByRole("textbox")
+		await act(async () => {
+			fireEvent.input(textbox, { target: { value: "please adjust the line" } })
+		})
+		await act(async () => {
+			fireEvent.keyDown(textbox, { key: "Enter" })
+		})
+
+		await waitFor(() => {
+			expect(vi.mocked(vscode.postMessage)).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "askResponse",
+					askResponse: "messageResponse",
+					text: "please adjust the line",
+				}),
+			)
+		})
+		expect(vi.mocked(vscode.postMessage)).not.toHaveBeenCalledWith(
+			expect.objectContaining({ type: "queueMessage" }),
+		)
 	})
-	expect(screen.queryByRole("button", { name: SAVE_BUTTON_LABEL })).toBeNull()
-	expect(screen.queryByRole("button", { name: DENY_BUTTON_LABEL })).toBeNull()
 })

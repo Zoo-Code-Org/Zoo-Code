@@ -91,6 +91,29 @@ const CHAT_VIEWPORT_BUFFER = {
 
 const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0
 
+// Returns the latest unanswered interactive ask when only non-interactive say rows follow it.
+function findActiveMessage(messages: ClineMessage[], answeredAskTs: ReadonlySet<number>): ClineMessage | undefined {
+	const latest = messages.at(-1)
+	if (latest?.type !== "say" || latest.isNonInteractive !== true) {
+		return latest
+	}
+
+	const latestInteractive = findLast(
+		messages,
+		(message) => !(message.type === "say" && message.isNonInteractive === true),
+	)
+	if (
+		latestInteractive?.type === "ask" &&
+		latestInteractive.isAnswered !== true &&
+		!answeredAskTs.has(latestInteractive.ts) &&
+		latestInteractive.ask !== "command_output"
+	) {
+		return latestInteractive
+	}
+
+	return latest
+}
+
 const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewProps> = (
 	{ isHidden, showAnnouncement, hideAnnouncement },
 	ref,
@@ -238,6 +261,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		return joinSegments(trimmed) === text ? trimmed : generatedSegments(text)
 	}, [])
 	const [currentFollowUpTs, setCurrentFollowUpTs] = useState<number | null>(null)
+	// Tracks asks answered locally so trailing non-interactive says do not reopen their controls.
+	const answeredAskTsRef = useRef<Set<number>>(new Set())
 	const [aggregatedCostsMap, setAggregatedCostsMap] = useState<
 		Map<
 			string,
@@ -335,14 +360,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// If a trailing non-interactive say follows an unanswered interactive ask,
 		// keep that ask active so a single-snapshot hydration still renders its controls.
 		// Keep command_output on the raw lastMessage so a final say still clears it.
-		const activeMessage =
-			lastMessage?.type === "say" &&
-			lastMessage.isNonInteractive === true &&
-			lastInteractiveMessage?.type === "ask" &&
-			lastInteractiveMessage.isAnswered !== true &&
-			lastInteractiveMessage.ask !== "command_output"
-				? lastInteractiveMessage
-				: lastMessage
+		const activeMessage = findActiveMessage(messages, answeredAskTsRef.current)
 
 		if (activeMessage) {
 			switch (activeMessage.type) {
@@ -563,6 +581,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	useEffect(() => {
 		if (messages.length === 0) {
+			answeredAskTsRef.current.clear()
 			setSendingDisabled(false)
 			setClineAsk(undefined)
 			setEnableButtons(false)
@@ -576,6 +595,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	useEffect(() => {
 		setExpandedRows({})
 		everVisibleMessagesTsRef.current.clear()
+		answeredAskTsRef.current.clear()
 		setCurrentFollowUpTs(null)
 		setIsCondensing(false)
 		setAggregatedCostsMap(new Map())
@@ -620,7 +640,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// and should be resolved with optimizations as it's likely a rendering
 		// bug. But as a final guard for now, the cancel button will show if the
 		// last message is not an ask.
-		const isLastAsk = !!modifiedMessages.at(-1)?.ask
+		const activeModifiedMessage = findActiveMessage(modifiedMessages, answeredAskTsRef.current)
+		const isLastAsk = !!activeModifiedMessage?.ask
 
 		const isToolCurrentlyAsking =
 			isLastAsk && clineAsk !== undefined && enableButtons && primaryButtonText !== undefined
@@ -629,7 +650,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			return false
 		}
 
-		const isLastMessagePartial = modifiedMessages.at(-1)?.partial === true
+		const isLastMessagePartial = activeModifiedMessage?.partial === true
 
 		if (isLastMessagePartial) {
 			return true
@@ -660,6 +681,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		const lastFollowUpMessage = messagesRef.current.findLast((msg: ClineMessage) => msg.ask === "followup")
 		if (lastFollowUpMessage) {
 			setCurrentFollowUpTs(lastFollowUpMessage.ts)
+		}
+	}, [])
+
+	const markActiveAskAsAnswered = useCallback(() => {
+		const activeAsk = findActiveMessage(messagesRef.current, answeredAskTsRef.current)
+		if (activeAsk?.type === "ask" && activeAsk.ask !== "command_output") {
+			answeredAskTsRef.current.add(activeAsk.ts)
 		}
 	}, [])
 
@@ -759,6 +787,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					if (clineAskRef.current === "followup") {
 						markFollowUpAsAnswered()
 					}
+					markActiveAskAsAnswered()
 
 					// Use clineAskRef.current
 					switch (
@@ -799,6 +828,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[
 			handleChatReset,
 			markFollowUpAsAnswered,
+			markActiveAskAsAnswered,
 			sendingDisabled,
 			isStreaming,
 			messageQueue.length,
@@ -946,9 +976,17 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 			}
 
+			markActiveAskAsAnswered()
 			clearApprovalButtons()
 		},
-		[clineAsk, startNewTask, currentTaskItem?.parentTaskId, clearApprovalButtons, postDraft],
+		[
+			clineAsk,
+			startNewTask,
+			currentTaskItem?.parentTaskId,
+			clearApprovalButtons,
+			postDraft,
+			markActiveAskAsAnswered,
+		],
 	)
 
 	const handleSecondaryButtonClick = useCallback(
@@ -985,9 +1023,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					vscode.postMessage({ type: "terminalOperation", terminalOperation: "abort" })
 					break
 			}
+			markActiveAskAsAnswered()
 			clearApprovalButtons()
 		},
-		[clineAsk, startNewTask, isStreaming, setDidClickCancel, clearApprovalButtons, postDraft],
+		[
+			clineAsk,
+			startNewTask,
+			isStreaming,
+			setDidClickCancel,
+			clearApprovalButtons,
+			postDraft,
+			markActiveAskAsAnswered,
+		],
 	)
 
 	const { info: model } = useSelectedModel(apiConfiguration)
