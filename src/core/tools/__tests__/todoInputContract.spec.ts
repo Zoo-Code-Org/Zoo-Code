@@ -1,4 +1,4 @@
-import { getLatestTodo } from "../../../shared/todo"
+import { getLatestTodo, isTodoAcknowledgment } from "../../../shared/todo"
 import type { ClineMessage, TodoItem } from "@roo-code/types"
 import type { Task } from "../../task/Task"
 import type { ToolCallbacks } from "../BaseTool"
@@ -27,6 +27,20 @@ function fixture(taskId = "task") {
 	}
 	return { state, task, callbacks }
 }
+
+describe("accepted checklist rows", () => {
+	it.each([
+		[undefined, false],
+		["{", false],
+		["{}", false],
+		['{"acceptedUnchanged":false}', false],
+		['{"acceptedUnchanged":"true"}', false],
+		['{"acceptedUnchanged":true}', true],
+	] as const)("recognizes only explicit acceptance (%s)", (text, accepted) => {
+		expect(isTodoAcknowledgment({ ts: 1, type: "say", say: "user_edit_todos", text })).toBe(accepted)
+		expect(isTodoAcknowledgment({ ts: 2, type: "say", say: "text", text })).toBe(false)
+	})
+})
 
 describe("native TODO calls", () => {
 	it.each([

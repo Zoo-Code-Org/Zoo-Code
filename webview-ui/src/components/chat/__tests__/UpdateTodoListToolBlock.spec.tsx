@@ -10,6 +10,13 @@ describe("UpdateTodoListToolBlock", () => {
 		vi.clearAllMocks()
 	})
 
+	it("starts an edit without a supplied checklist with no phantom entries", () => {
+		render(<UpdateTodoListToolBlock onChange={onChange} />)
+		fireEvent.click(screen.getByRole("button", { name: "chat:todo.edit" }))
+		expect(screen.queryByTitle("chat:todo.remove")).not.toBeInTheDocument()
+		expect(onChange).not.toHaveBeenCalled()
+	})
+
 	function renderEditableList() {
 		return render(
 			<UpdateTodoListToolBlock

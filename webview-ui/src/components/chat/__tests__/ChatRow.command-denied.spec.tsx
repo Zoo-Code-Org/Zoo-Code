@@ -76,45 +76,76 @@ describe("ChatRow - denied commands", () => {
 	})
 })
 
-it.each(["proposedTodos", "todos", "clear"])("renders the %s checklist even after the active task advances", (key) => {
-	const item = { id: "a", content: "original", status: "pending" as const }
-	const proposal = { ...item, content: "replacement", status: key === "todos" ? "completed" : "pending" }
-	const tool = "updateTodoList"
-	const message = {
-		type: "ask" as const,
-		ask: "tool" as const,
-		ts: 3,
-		text: JSON.stringify({ tool, ...(key === "clear" ? { proposedTodos: [] } : { [key]: [proposal] }) }),
-	}
-	renderWithExtensionState(
-		<ChatRowContent
-			message={message}
-			isExpanded={false}
-			isLast={false}
-			isStreaming={false}
-			onToggleExpand={vi.fn()}
-			onSuggestionClick={vi.fn()}
-			onBatchFileResponse={vi.fn()}
-			onFollowUpUnmount={vi.fn()}
-			isFollowUpAnswered={false}
-		/>,
-		{
-			state: {
-				currentTaskTodos: [{ ...item, content: "newer task state" }],
-				clineMessages: [
-					{ type: "say", say: "user_edit_todos", ts: 1, text: JSON.stringify({ tool, todos: [item] }) },
-					{ ...message, ts: 2, autoApprovalDecision: "deny", text: JSON.stringify({ tool, todos: [] }) },
-					message,
-					{ type: "say", say: "user_edit_todos", ts: 4, text: JSON.stringify({ tool, todos: [] }) },
-				],
+it.each(["proposedTodos", "todos", "clear", "missing", "first", "idle"])(
+	"renders the %s checklist even after the active task advances",
+	(key) => {
+		const item = { id: "a", content: "original", status: "pending" as const }
+		const proposal = { ...item, content: "replacement", status: key === "todos" ? "completed" : "pending" }
+		const tool = "updateTodoList"
+		const message = {
+			type: "ask" as const,
+			ask: "tool" as const,
+			ts: 3,
+			text: JSON.stringify({
+				tool,
+				...(key === "missing"
+					? {}
+					: key === "clear"
+						? { proposedTodos: [] }
+						: { [key === "first" || key === "idle" ? "todos" : key]: [proposal] }),
+			}),
+		}
+		renderWithExtensionState(
+			<ChatRowContent
+				message={message}
+				isExpanded={false}
+				isLast={false}
+				isStreaming={false}
+				onToggleExpand={vi.fn()}
+				onSuggestionClick={vi.fn()}
+				onBatchFileResponse={vi.fn()}
+				onFollowUpUnmount={vi.fn()}
+				isFollowUpAnswered={false}
+			/>,
+			{
+				state: {
+					currentTaskTodos: [{ ...item, content: "newer task state" }],
+					clineMessages:
+						key === "first"
+							? [message]
+							: [
+									{
+										type: "say",
+										say: "user_edit_todos",
+										ts: 1,
+										text: JSON.stringify({ tool, todos: [item] }),
+									},
+									{
+										...message,
+										ts: 2,
+										autoApprovalDecision: "deny",
+										text: JSON.stringify({ tool, todos: [] }),
+									},
+									message,
+									{
+										type: "say",
+										say: "user_edit_todos",
+										ts: 4,
+										text: JSON.stringify({ tool, todos: [] }),
+									},
+								],
+				},
 			},
-		},
-	)
-	expect(screen.queryByText("newer task state")).toBeNull()
-	expect(screen.queryByText("original")).toBeNull()
-	if (key === "clear") expect(screen.getByText(/\(0\)/)).toBeInTheDocument()
-	else expect(screen.getByText("replacement")).toBeInTheDocument()
-})
+		)
+		expect(screen.queryByText("newer task state")).toBeNull()
+		expect(screen.queryByText("original")).toBeNull()
+		if (key === "idle" || key === "missing") {
+			expect(screen.queryByText("replacement")).toBeNull()
+			expect(screen.queryByText(/chat:todo.updated/)).toBeNull()
+		} else if (key === "clear") expect(screen.getByText(/\(0\)/)).toBeInTheDocument()
+		else expect(screen.getByText("replacement")).toBeInTheDocument()
+	},
+)
 
 it.each([true, undefined])("only attributes real edits to the user (accepted unchanged: %s)", (acceptedUnchanged) => {
 	const { container } = renderWithExtensionState(
