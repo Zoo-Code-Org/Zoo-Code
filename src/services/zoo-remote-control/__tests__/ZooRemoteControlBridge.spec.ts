@@ -1978,6 +1978,25 @@ describe("ZooRemoteControlBridge", () => {
 			bridge.dispose()
 		})
 
+		it("keeps a finished task finished when a copy of it in an editor tab is answered", async () => {
+			const task = useLiveTask({ pendingAskTs: 42 })
+			const result = { ts: 42, type: "ask", ask: "completion_result", partial: false }
+			Object.assign(task, { clineMessages: [result] })
+			const bridge = await activateEligibleBridge()
+			answerAsk(task)
+			task.runState.phase = "completed"
+			provider.emit(RooCodeEventName.TaskCompleted, "task-1")
+			await vi.advanceTimersByTimeAsync(200)
+			const statuses = () => sentEvents().flatMap(({ type }) => (type.startsWith("task_") ? [type] : []))
+			expect(statuses().at(-1)).toBe("task_completed")
+			client.postEvents.mockClear()
+
+			api.emit(RooCodeEventName.TaskAskResponded, "task-1")
+			await vi.advanceTimersByTimeAsync(200)
+			expect(statuses()).toEqual([])
+			bridge.dispose()
+		})
+
 		it("tells the dashboard that a task shared again is now waiting for an answer", async () => {
 			const task = useLiveTask()
 			const bridge = await activateEligibleBridge()
