@@ -351,7 +351,7 @@ export class OutputInterceptor {
 	 * }
 	 * ```
 	 */
-	async finalize(discard = false, ownsCapture?: () => Promise<boolean>): Promise<PersistedCommandOutput> {
+	async finalize(discard = false, ownsCapture?: () => Promise<boolean | undefined>): Promise<PersistedCommandOutput> {
 		// Close write stream if open and wait for it to fully flush.
 		// This ensures the artifact is completely written before we advertise the artifact_id.
 		if (!this.finalized) {
@@ -364,7 +364,12 @@ export class OutputInterceptor {
 		if (file?.endsWith(".partial")) {
 			// The capture is still private here. A task may have been replaced during
 			// stream closure. Only a checked capture can enter the recoverable namespace.
-			if (discard || (ownsCapture && !(await ownsCapture()))) {
+			const owned = ownsCapture ? await ownsCapture() : true
+			if (owned === undefined) {
+				// An unreadable identity proves neither ownership nor replacement.
+				this.artifactPath = null
+				file = null
+			} else if (discard || !owned) {
 				await fs.promises.unlink(file).catch((error: unknown) => {
 					if (getErrorCode(error) !== "ENOENT")
 						console.warn("Could not discard cancelled command capture", error)

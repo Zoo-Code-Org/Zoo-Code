@@ -308,7 +308,7 @@ describe("OutputInterceptor", () => {
 		expect(result.preview).toBe(head + "\n[...4 bytes omitted...]\n" + tail + "z")
 	})
 
-	it.each([false, true, "failed", "replaced", "locked"] as const)(
+	it.each([false, true, "failed", "replaced", "locked", "unknown"] as const)(
 		"closes the staged capture before recovery (discard: %s)",
 		async (discard) => {
 			const realFs = await vi.importActual<typeof fs>("fs")
@@ -330,7 +330,8 @@ describe("OutputInterceptor", () => {
 					)
 					vi.mocked(fs.promises.link).mockImplementationOnce(realFs.promises.link)
 					vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
-				} else if (discard) vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
+				} else if (discard && discard !== "unknown")
+					vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
 				else vi.mocked(fs.promises.rename).mockImplementationOnce(realFs.promises.rename)
 				vi.mocked(fs.createWriteStream).mockImplementationOnce(realFs.createWriteStream)
 				const output = "z".repeat(60000)
@@ -340,7 +341,10 @@ describe("OutputInterceptor", () => {
 					confirm = resolve
 				})
 				const check = vi.fn(() => ownership)
-				const capture = interceptor.finalize(discard === true, discard === "replaced" ? check : undefined)
+				const capture = interceptor.finalize(
+					discard === true,
+					discard === "unknown" ? async () => undefined : discard === "replaced" ? check : undefined,
+				)
 				if (discard === "replaced") {
 					try {
 						await vi.waitFor(() => expect(check).toHaveBeenCalledOnce())
@@ -352,7 +356,15 @@ describe("OutputInterceptor", () => {
 					}
 				}
 				const result = await capture
-				if (discard === "failed") {
+				if (discard === "unknown") {
+					expect(result.artifactPath).toBeNull()
+					expect(interceptor.getArtifactPath()).toBeNull()
+					const files = await realFs.promises.readdir(folder)
+					expect(files).toHaveLength(1)
+					expect(files[0]).toMatch(/\.partial$/)
+					expect(await realFs.promises.readFile(path.join(folder, files[0]), "utf8")).toBe(output)
+					expect((await interceptor.finalize()).artifactPath).toBeNull()
+				} else if (discard === "failed") {
 					expect(result.artifactPath).toBeNull()
 					expect(result.truncated).toBe(true)
 					expect(interceptor.getArtifactPath()).toBeNull()

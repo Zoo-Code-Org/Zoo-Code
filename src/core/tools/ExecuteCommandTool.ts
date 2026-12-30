@@ -487,7 +487,7 @@ export async function executeCommandInTerminal(
 	// Get global storage path for persisted output artifacts
 	const globalStoragePath = provider?.context?.globalStorageUri?.fsPath
 	let interceptor: OutputInterceptor | undefined
-	let ownsCapture: () => Promise<boolean> = async () => false
+	let ownsCapture: () => Promise<boolean | undefined> = async () => undefined
 
 	// Create OutputInterceptor if we have storage available
 	if (globalStoragePath) {
@@ -503,7 +503,14 @@ export async function executeCommandInTerminal(
 			)
 		}
 		const initial = await identity().catch(() => undefined)
-		ownsCapture = async () => initial !== undefined && (await identity().catch(() => undefined)) === initial
+		ownsCapture = async () => {
+			if (initial === undefined) return undefined
+			try {
+				return (await identity()) === initial
+			} catch (error) {
+				return error instanceof Error && "code" in error && error.code === "ENOENT" ? false : undefined
+			}
+		}
 		const storageDir = path.join(taskDir, "command-output")
 		const providerState = await provider?.getState()
 		const terminalOutputPreviewSize =
@@ -618,8 +625,10 @@ export async function executeCommandInTerminal(
 				// before we advertise the artifact_id to the LLM.
 				if (interceptor) {
 					// Disposal alone keeps the history. Only discard when the owner disappeared.
-					if (!(await ownsCapture())) {
-						await interceptor.finalize(true)
+					const owned = await ownsCapture()
+					if (owned !== true) {
+						if (owned === false) await interceptor.finalize(true)
+						else await interceptor.finalize(false, async () => undefined)
 						return
 					}
 					// Both terminals detach line listeners at the background transition. Append

@@ -588,8 +588,8 @@ describe("executeCommand", () => {
 			})
 		})
 
-		it.each([false, true])(
-			"a replaced directory blocks a late spill even across providers (local abort=%s)",
+		it.each([false, true, "unknown"] as const)(
+			"blocks late publication when ownership changes or cannot be read (abort=%s)",
 			async (aborted) => {
 				vitest.spyOn(OutputInterceptor.prototype, "finalize")
 				vitest.useFakeTimers()
@@ -613,11 +613,17 @@ describe("executeCommand", () => {
 				})
 				await vitest.advanceTimersByTimeAsync(1100)
 				await execution
-				Object.assign(mockTask, { abort: aborted })
-				vitest.mocked(fs.stat).mockResolvedValueOnce({ ino: 99, isDirectory: () => true } as Stats)
+				Object.assign(mockTask, { abort: aborted === true })
+				if (aborted === "unknown")
+					vitest.mocked(fs.stat).mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "EBUSY" }))
+				else vitest.mocked(fs.stat).mockResolvedValueOnce({ ino: 99, isDirectory: () => true } as Stats)
 				await finish("z".repeat(200000), mockProcess)
 				expect(write).not.toHaveBeenCalled()
-				expect(vitest.mocked(OutputInterceptor.prototype.finalize)).toHaveBeenCalledWith(true)
+				if (aborted === "unknown") {
+					const finalize = vitest.mocked(OutputInterceptor.prototype.finalize)
+					expect(finalize).toHaveBeenCalledExactlyOnceWith(false, expect.any(Function))
+					expect(await finalize.mock.calls[0][1]?.()).toBeUndefined()
+				} else expect(vitest.mocked(OutputInterceptor.prototype.finalize)).toHaveBeenCalledWith(true)
 				expect(registerCommandOutput).not.toHaveBeenCalled()
 			},
 		)
