@@ -321,6 +321,7 @@ describe("ZooRemoteControlBridge", () => {
 		Object.assign(provider, {
 			getState: vi.fn(async () => ({
 				currentApiConfigName: "default",
+				mode: "code",
 				customModes: [],
 				apiConfiguration: { zooGatewayModelId: modelId },
 			})),
