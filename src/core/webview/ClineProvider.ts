@@ -3635,6 +3635,8 @@ export class ClineProvider
 			...zooCodeState,
 			remoteControlEnabled: isZooRemoteControlTaskConsented(currentTask?.taskId),
 			remoteControlSessionActive: isZooRemoteControlSessionActive(),
+			// Of the selected profile, which the session depends on. The open task can run on another one.
+			remoteControlNeedsGateway: apiConfiguration.apiProvider !== providerIdentifiers.zooGateway,
 			remoteControlAvailable: getZooRemoteControlAvailable(),
 			platform: process.platform,
 			arch: process.arch,

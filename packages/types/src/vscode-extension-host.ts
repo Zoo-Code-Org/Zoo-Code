@@ -499,6 +499,8 @@ export type ExtensionState = Pick<
 	remoteControlEnabled?: boolean
 	/** True while any task of this window is shared, so the session can also be ended from another task. */
 	remoteControlSessionActive?: boolean
+	/** True while the window's selected profile is not on Zoo Gateway, which a remote session needs. */
+	remoteControlNeedsGateway?: boolean
 	/** True when the Zoo remote-control bridge is active and the remote endpoint is reachable. */
 	remoteControlAvailable?: boolean
 	deviceName?: string

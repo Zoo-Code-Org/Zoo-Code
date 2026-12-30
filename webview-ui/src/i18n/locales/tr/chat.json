@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "Uzak oturum etkin",
 		"steerRemotelyActiveHint": "Bu görevi Zoo panelinden yönet.",
 		"steerRemotelyReconnecting": "Uzak oturuma yeniden bağlanılıyor",
-		"steerRemotelyReconnectingHint": "Panel şu anda güncelleme almıyor. Zoo Code kendiliğinden denemeyi sürdürür ve bağlantı geri gelince paneli günceller.",
+		"steerRemotelyReconnectingHint": "Panel şu anda güncelleme almıyor. Zoo Code kendiliğinden denemeyi sürdürür ve bağlantı geri gelince güncellemeleri gönderir.",
 		"remoteSession": "Uzak",
 		"openRemoteDashboard": "Paneli aç",
 		"endRemoteSession": "Uzak oturumu sonlandır"

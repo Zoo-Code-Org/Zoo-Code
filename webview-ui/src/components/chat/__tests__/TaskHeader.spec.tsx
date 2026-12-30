@@ -65,6 +65,7 @@ const mockExtensionState: {
 	zooCodeBaseUrl?: string
 	remoteControlEnabled?: boolean
 	remoteControlSessionActive?: boolean
+	remoteControlNeedsGateway?: boolean
 	remoteControlAvailable?: boolean
 	renderContext?: "sidebar" | "editor"
 	timeFormat?: "auto" | "12h" | "24h"
@@ -518,6 +519,7 @@ describe("TaskHeader", () => {
 				apiProvider: providerIdentifiers.zooGateway,
 			} as ProviderSettings
 			mockExtensionState.zooCodeIsAuthenticated = true
+			mockExtensionState.remoteControlNeedsGateway = false
 			mockExtensionState.remoteControlEnabled = false
 			mockExtensionState.remoteControlSessionActive = false
 			mockExtensionState.remoteControlAvailable = false
@@ -743,6 +745,7 @@ describe("TaskHeader", () => {
 
 		it("keeps showing a running session, and can end it, while the task uses another provider", () => {
 			mockExtensionState.apiConfiguration = { apiProvider: providerIdentifiers.anthropic } as ProviderSettings
+			mockExtensionState.remoteControlNeedsGateway = true
 			mockExtensionState.remoteControlEnabled = true
 			mockExtensionState.remoteControlAvailable = true
 			renderTaskHeader()
@@ -768,7 +771,8 @@ describe("TaskHeader", () => {
 		it.each([true, false])(
 			"explains that Zoo Gateway is needed on another provider (signed in: %s)",
 			(signedIn) => {
-				mockExtensionState.apiConfiguration = { apiProvider: providerIdentifiers.anthropic } as ProviderSettings
+				// The open task can still run on Zoo Gateway; the session depends on the selected profile.
+				mockExtensionState.remoteControlNeedsGateway = true
 				mockExtensionState.zooCodeIsAuthenticated = signedIn
 				renderTaskHeader()
 
@@ -779,6 +783,13 @@ describe("TaskHeader", () => {
 				expect(mockPostMessage).toHaveBeenCalledWith({ type: "switchTab", tab: "settings" })
 			},
 		)
+
+		it("offers a session while only the open task runs on another provider", () => {
+			mockExtensionState.apiConfiguration = { apiProvider: providerIdentifiers.anthropic } as ProviderSettings
+			renderTaskHeader()
+			openRemoteSession()
+			expect(screen.getByText("chat:task.steerRemotelyStart")).toBeInTheDocument()
+		})
 
 		it("shows no button on a signed-out Zoo Gateway profile or without a current task", () => {
 			mockExtensionState.zooCodeIsAuthenticated = false

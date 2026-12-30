@@ -12,7 +12,7 @@ import {
 } from "lucide-react"
 import prettyBytes from "pretty-bytes"
 
-import { providerIdentifiers, type ClineMessage, type ExtensionMessage } from "@roo-code/types"
+import { type ClineMessage, type ExtensionMessage } from "@roo-code/types"
 
 import { getModelMaxOutputTokens } from "@roo/api"
 
@@ -76,6 +76,7 @@ const TaskHeader = ({
 		zooCodeBaseUrl,
 		remoteControlEnabled,
 		remoteControlSessionActive,
+		remoteControlNeedsGateway,
 		remoteControlAvailable,
 		renderContext,
 	} = useExtensionState()
@@ -89,10 +90,9 @@ const TaskHeader = ({
 	const contextWindow = model?.contextWindow
 	const hasContextWindow = typeof contextWindow === "number" && contextWindow > 0
 
-	const isZooGateway = apiConfiguration?.apiProvider === providerIdentifiers.zooGateway
 	// Remote control follows the sidebar's task; an editor tab runs its own.
 	const canShowRemoteSession = Boolean(
-		currentTaskItem && renderContext !== "editor" && (zooCodeIsAuthenticated || !isZooGateway),
+		currentTaskItem && renderContext !== "editor" && (zooCodeIsAuthenticated || remoteControlNeedsGateway),
 	)
 
 	const openRemoteDashboard = () => {
@@ -137,7 +137,7 @@ const TaskHeader = ({
 	const remoteSessionState = ((): RemoteSessionState => {
 		// The session turns on before its first contact with Zoo, which would read as a lost connection.
 		if (remoteControlEnabled && !steerStarting) return remoteControlAvailable ? "active" : "reconnecting"
-		return isZooGateway ? "offer" : "needs-gateway"
+		return remoteControlNeedsGateway ? "needs-gateway" : "offer"
 	})()
 
 	const remoteSessionButton = canShowRemoteSession && (

@@ -110,6 +110,13 @@ export function withoutEventsInSnapshot(
 	)
 }
 
+/** Drops the queued statuses of a task up to `lastSeq`. */
+export function withoutStatusesUpTo(events: ZooRemoteEvent[], statusTaskId: string, lastSeq: number) {
+	return events.filter(
+		({ taskId, type, seq }) => taskId !== statusTaskId || !type.startsWith("task_") || (seq ?? 0) > lastSeq,
+	)
+}
+
 /**
  * Keep failed batch ahead of newer events, and at most `max` of them. The oldest go first, except the last
  * status of each task: a later snapshot brings back messages, but not that a task has finished.

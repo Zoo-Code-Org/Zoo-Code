@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "De externe sessie is actief",
 		"steerRemotelyActiveHint": "Bestuur deze taak vanuit het Zoo-dashboard.",
 		"steerRemotelyReconnecting": "Opnieuw verbinden met externe sessie",
-		"steerRemotelyReconnectingHint": "Het dashboard krijgt nu geen updates. Zoo Code blijft het vanzelf proberen en werkt het dashboard bij zodra de verbinding terug is.",
+		"steerRemotelyReconnectingHint": "Het dashboard krijgt nu geen updates. Zoo Code blijft het vanzelf proberen en stuurt de updates zodra de verbinding terug is.",
 		"remoteSession": "Extern",
 		"openRemoteDashboard": "Dashboard openen",
 		"endRemoteSession": "Externe sessie beëindigen"

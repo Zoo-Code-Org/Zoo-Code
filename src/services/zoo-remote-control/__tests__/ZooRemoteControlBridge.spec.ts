@@ -2242,6 +2242,32 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it.each([
+		["at once", { ok: false, status: 400 }],
+		["after a retry", { ok: false, status: 500 }],
+	])(
+		"brings rejected messages back as a snapshot after the user left the task (rejected %s)",
+		async (_when, first) => {
+			const task = useLiveTask()
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(100)
+			client.postSnapshot.mockClear()
+			client.postEvents.mockResolvedValueOnce(first).mockResolvedValueOnce({ ok: false, status: 400 })
+			task.clineMessages.push({ ts: 5, type: "say", say: "text", text: "rejected" } as never)
+			emitMessage(5, "rejected")
+			useLiveTask({ taskId: "private" })
+			await vi.advanceTimersByTimeAsync(10_000)
+
+			expect(
+				client.postSnapshot.mock.calls.map(([body]) => [
+					body.taskId,
+					body.messages.map(({ ts }: { ts: number }) => ts),
+				]),
+			).toEqual([["task-1", [1, 5]]])
+			bridge.dispose()
+		},
+	)
+
 	it("splits large event batches into requests under the size budget", async () => {
 		const bridge = await activateEligibleBridge()
 		client.postEvents.mockClear()
@@ -3283,6 +3309,21 @@ describe("ZooRemoteControlBridge", () => {
 			finish({ ok: true, status: 200 })
 			await vi.advanceTimersByTimeAsync(1_000)
 			expect(sentEvents().map(({ type }) => type)).toEqual(["task_aborted"])
+			bridge.dispose()
+		})
+
+		it("shows a task that was reopened during an outage as it is now, not as its closed copy was", async () => {
+			useLiveTask()
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(100)
+			client.postEvents.mockClear().mockResolvedValueOnce({ ok: false, status: 503 })
+
+			provider.emit(RooCodeEventName.TaskAborted, "task-1")
+			await vi.advanceTimersByTimeAsync(100)
+			client.postEvents.mockClear()
+			useLiveTask()
+			await vi.advanceTimersByTimeAsync(10_000)
+			expect(sentEvents().map(({ type }) => type)).toEqual(["task_active"])
 			bridge.dispose()
 		})
 

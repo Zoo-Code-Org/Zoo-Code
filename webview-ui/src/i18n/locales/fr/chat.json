@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "La session à distance est active",
 		"steerRemotelyActiveHint": "Pilote cette tâche depuis le tableau de bord Zoo.",
 		"steerRemotelyReconnecting": "Reconnexion à la session à distance",
-		"steerRemotelyReconnectingHint": "Le tableau de bord ne reçoit pas de mises à jour pour le moment. Zoo Code continue d'essayer tout seul et mettra le tableau de bord à jour dès que la connexion reviendra.",
+		"steerRemotelyReconnectingHint": "Le tableau de bord ne reçoit pas de mises à jour pour le moment. Zoo Code continue d'essayer tout seul et enverra les mises à jour dès que la connexion reviendra.",
 		"remoteSession": "À distance",
 		"openRemoteDashboard": "Ouvrir le tableau de bord",
 		"endRemoteSession": "Terminer la session à distance"

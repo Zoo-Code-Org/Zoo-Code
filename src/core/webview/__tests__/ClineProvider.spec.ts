@@ -1490,6 +1490,24 @@ describe("ClineProvider", () => {
 		})
 	})
 
+	test.each([
+		{ selected: providerIdentifiers.zooGateway, ofTask: providerIdentifiers.anthropic, needsGateway: false },
+		{ selected: providerIdentifiers.anthropic, ofTask: providerIdentifiers.zooGateway, needsGateway: true },
+	])(
+		"a remote session depends on the selected profile ($selected), not on the one of the open task ($ofTask)",
+		async ({ selected, ofTask, needsGateway }) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("apiProvider", selected)
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				taskId: "task-1",
+				apiConfiguration: { apiProvider: ofTask },
+			} as never)
+			const state = await provider.getStateToPostToWebview()
+			expect(state.apiConfiguration.apiProvider).toBe(ofTask)
+			expect(state.remoteControlNeedsGateway).toBe(needsGateway)
+		},
+	)
+
 	test("getStateToPostToWebview returns an empty string when execaShellPath is unset", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")

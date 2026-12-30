@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "Phiên từ xa đang hoạt động",
 		"steerRemotelyActiveHint": "Điều khiển tác vụ này từ bảng điều khiển Zoo.",
 		"steerRemotelyReconnecting": "Đang kết nối lại với phiên từ xa",
-		"steerRemotelyReconnectingHint": "Bảng điều khiển hiện không nhận được cập nhật. Zoo Code tự tiếp tục thử và sẽ cập nhật bảng điều khiển khi có kết nối trở lại.",
+		"steerRemotelyReconnectingHint": "Bảng điều khiển hiện không nhận được cập nhật. Zoo Code tự tiếp tục thử và sẽ gửi các cập nhật khi có kết nối trở lại.",
 		"remoteSession": "Từ xa",
 		"openRemoteDashboard": "Mở bảng điều khiển",
 		"endRemoteSession": "Kết thúc phiên từ xa"

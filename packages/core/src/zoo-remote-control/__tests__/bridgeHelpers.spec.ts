@@ -9,6 +9,7 @@ import {
 	isStaleAskResponse,
 	wasDeletedFrom,
 	withoutEventsInSnapshot,
+	withoutStatusesUpTo,
 } from "../bridgeHelpers.js"
 
 describe("currentStatusEventType", () => {
@@ -100,6 +101,25 @@ describe("wasDeletedFrom", () => {
 		["a message when no task is open", undefined, "t1", message(3), false],
 	])("knows about %s", (_case, open, taskId, message, deleted) => {
 		expect(wasDeletedFrom(open, { taskId, message })).toBe(deleted)
+	})
+})
+
+describe("withoutStatusesUpTo", () => {
+	it("drops only the task's own statuses, up to the given number", () => {
+		const event = (seq: number, type: ZooRemoteEvent["type"], taskId = "t1") => ({
+			seq,
+			type,
+			taskId,
+			timestamp: seq,
+		})
+		const kept = [
+			event(1, "message"),
+			event(1, "mode_switched"),
+			event(2, "task_idle", "t2"),
+			event(3, "task_active"),
+		]
+		const dropped = [event(1, "task_idle"), event(2, "task_aborted")]
+		expect(withoutStatusesUpTo([...dropped, ...kept] as ZooRemoteEvent[], "t1", 2)).toEqual(kept)
 	})
 })
 

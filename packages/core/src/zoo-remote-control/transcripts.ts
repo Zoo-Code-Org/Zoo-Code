@@ -6,10 +6,15 @@ import type { ClineMessage } from "@roo-code/types"
  * because a deleted message can still be queued, or be on the dashboard already.
  */
 export class ZooRemoteTranscripts<T extends { taskId: string; clineMessages: ClineMessage[] }> {
-	/** `sent` is the list the dashboard's copy was built from. Unset when a snapshot is due for the same list. */
-	private readonly copies = new Map<string, { task: T; sent?: ClineMessage[] }>()
+	/**
+	 * `sent` is the list the dashboard's copy was built from. Unset when a snapshot is due for the same list.
+	 * `reopenedAt` is the last event number of the copy before this one.
+	 */
+	private readonly copies = new Map<string, { task: T; sent?: ClineMessage[]; reopenedAt?: number }>()
 	/** Tasks that have had messages. When such a task has none, the user deleted them. */
 	private readonly loaded = new WeakSet<T>()
+
+	constructor(private readonly lastSeq: () => number) {}
 
 	/** Remembers the open task. */
 	track(task: T | undefined): void {
@@ -18,23 +23,42 @@ export class ZooRemoteTranscripts<T extends { taskId: string; clineMessages: Cli
 		const isLoaded = this.hasLoaded(task)
 		// A reopened copy has no messages until its saved ones load. Until then the earlier copy counts.
 		if (known && !isLoaded) return
-		if (known?.task !== task) this.copies.set(task.taskId, { task, sent: known?.sent })
+		if (known?.task === task) return
+		this.copies.set(task.taskId, { task, sent: known?.sent, reopenedAt: known && this.lastSeq() })
 	}
 
-	/** A shared task that needs a snapshot. Forgets tasks no longer shared, and closed ones with nothing left to send. */
+	/** A shared task that needs a snapshot. Forgets tasks that are no longer shared. */
 	outdated(open: T | undefined, isShared: (taskId: string) => boolean): T | undefined {
 		this.track(open)
 		for (const [taskId, { task, sent }] of this.copies) {
-			const shared = isShared(taskId)
-			if (shared && this.hasLoaded(task) && task.clineMessages !== sent) return task
-			if (!shared || taskId !== open?.taskId) this.copies.delete(taskId)
+			if (!isShared(taskId)) this.copies.delete(taskId)
+			else if (this.isDue(task, sent)) return task
 		}
 		return undefined
+	}
+
+	/**
+	 * Forgets closed tasks with nothing left to send. One with queued events stays, because the server can still
+	 * reject them, and only a snapshot brings their messages back.
+	 */
+	forgetClosed(open: T | undefined, hasQueued: (taskId: string) => boolean): void {
+		for (const [taskId, { task, sent }] of this.copies) {
+			if (taskId !== open?.taskId && !this.isDue(task, sent) && !hasQueued(taskId)) this.copies.delete(taskId)
+		}
+	}
+
+	private isDue(task: T, sent: ClineMessage[] | undefined): boolean {
+		return this.hasLoaded(task) && task.clineMessages !== sent
 	}
 
 	private hasLoaded(task: T): boolean {
 		if (task.clineMessages.length > 0) this.loaded.add(task)
 		return this.loaded.has(task)
+	}
+
+	/** Events of the task up to this number came from an earlier copy of it. */
+	reopenedAt(taskId: string): number {
+		return this.copies.get(taskId)?.reopenedAt ?? 0
 	}
 
 	setSent(taskId: string, messages: ClineMessage[] | undefined): void {

@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "La sessió remota està activa",
 		"steerRemotelyActiveHint": "Controla aquesta tasca des del tauler de Zoo.",
 		"steerRemotelyReconnecting": "S'està tornant a connectar a la sessió remota",
-		"steerRemotelyReconnectingHint": "Ara mateix el tauler no rep actualitzacions. Zoo Code ho continua provant tot sol i posarà el tauler al dia quan torni la connexió.",
+		"steerRemotelyReconnectingHint": "Ara mateix el tauler no rep actualitzacions. Zoo Code ho continua provant tot sol i enviarà les actualitzacions quan torni la connexió.",
 		"remoteSession": "Remota",
 		"openRemoteDashboard": "Obre el tauler",
 		"endRemoteSession": "Finalitza la sessió remota"
