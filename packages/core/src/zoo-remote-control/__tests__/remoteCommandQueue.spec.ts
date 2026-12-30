@@ -133,7 +133,7 @@ describe("RemoteCommandQueue", () => {
 	})
 
 	describe("arrive", () => {
-		const open = (taskId: string, instanceId = `${taskId}-1`) => ({ taskId, instanceId })
+		const open = (taskId: string) => ({ taskId })
 
 		it("tells the batches that wait which task replaced the one that was open when they arrived", () => {
 			add("slow", "start_task", deferred().promise)
@@ -141,28 +141,32 @@ describe("RemoteCommandQueue", () => {
 			const sameTask = queue.arrive(open("x"))
 			const noTask = queue.arrive(undefined)
 			const openedByUser = queue.arrive(open("y"))
-			first.replacing("x-1")("a")
+			first.replacing()("a")
 			expect([first, sameTask, noTask, openedByUser].map((arrival) => arrival.openTaskId)).toEqual([
 				"a",
 				"a",
 				"a",
 				"y",
 			])
-			sameTask.replacing("a-1")("b")
+			sameTask.replacing()("b")
 			expect(noTask.openTaskId).toBe("b")
 		})
 
-		it("knows the task that was about to be replaced from the same task opened again afterwards", () => {
+		it("gives the new task only the batches that arrived before it opened", () => {
 			add("slow", "resume_task", deferred().promise)
+			queue.onTaskOpened()
 			const first = queue.arrive(open("x"))
-			const restored = queue.arrive(open("x", "x-2"))
-			const report = first.replacing("x-2")
-			const justBefore = queue.arrive(open("x", "x-2"))
-			const whileNoneWasOpen = queue.arrive(undefined)
-			const wentBack = queue.arrive(open("x", "x-3"))
+			const report = first.replacing()
+			const justBefore = queue.arrive(open("x"))
+			const beforeItOpened = queue.arrive(undefined)
+			queue.onTaskOpened()
+			const onIt = queue.arrive(open("a"))
+			const afterItClosed = queue.arrive(undefined)
+			queue.onTaskOpened()
+			const wentBack = queue.arrive(open("x"))
 			report("a")
-			const arrivals = [first, restored, justBefore, whileNoneWasOpen, wentBack]
-			expect(arrivals.map((arrival) => arrival.openTaskId)).toEqual(["a", "a", "a", "a", "x"])
+			const arrivals = [first, justBefore, beforeItOpened, onIt, afterItClosed, wentBack]
+			expect(arrivals.map((arrival) => arrival.openTaskId)).toEqual(["a", "a", "a", "a", undefined, "x"])
 		})
 
 		it("forgets the batches of an ended session, and those whose commands have all run", async () => {
@@ -173,9 +177,9 @@ describe("RemoteCommandQueue", () => {
 			const before = queue.arrive(open("x"))
 			queue.reset()
 			const next = queue.arrive(open("x"))
-			before.replacing("x-1")("a")
+			before.replacing()("a")
 			expect(next.openTaskId).toBe("x")
-			next.replacing("x-1")("b")
+			next.replacing()("b")
 			expect(next.openTaskId).toBe("b")
 			slow.resolve()
 

@@ -442,6 +442,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** From the sidebar, not from the API, which also reports a copy of the same task open in an editor tab. */
 	private bindTaskListeners(bind: boolean): void {
 		const method = bind ? "on" : "off"
+		this.provider[method](RooCodeEventName.TaskFocused, this.commandQueue.onTaskOpened)
 		this.provider[method](RooCodeEventName.Message, this.onMessage)
 		this.provider[method](RooCodeEventName.TaskActive, this.onTaskActive)
 		this.provider[method](RooCodeEventName.TaskInteractive, this.onTaskInteractive)

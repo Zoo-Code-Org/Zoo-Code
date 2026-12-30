@@ -12,7 +12,9 @@ export class RemoteCommandQueue {
 	private waitingIds = new Set<string>()
 	private readonly runningIds = new Set<string>()
 	/** The open task of every batch with a command that can still wait. */
-	private arrivals: Array<{ openTaskId: string | undefined; instanceId: string | undefined }> = []
+	private arrivals: Array<{ openTaskId: string | undefined }> = []
+	/** Those of them that arrived before the start or resume that runs now opened its task. */
+	private beforeOpening: ReadonlySet<object> | undefined
 
 	constructor(private readonly log: (message: string) => void) {}
 
@@ -24,29 +26,31 @@ export class RemoteCommandQueue {
 	}
 
 	/** Records which task is open for the batch of commands that arrives now. */
-	arrive(openTask: { taskId: string; instanceId: string } | undefined): ZooRemoteCommandArrival {
+	arrive(openTask: { taskId: string } | undefined): ZooRemoteCommandArrival {
 		if (this.waitingIds.size === 0 && this.runningIds.size === 0) this.arrivals = []
 		const { arrivals } = this
 		const arrival = {
 			openTaskId: openTask?.taskId,
-			instanceId: openTask?.instanceId,
-			replacing: (replacedInstanceId: string | undefined) => {
+			replacing: () => {
 				const replacedId = arrival.openTaskId
-				const earlier = new Set(arrivals)
+				this.beforeOpening = undefined
 				return (taskId: string) => {
 					for (const other of arrivals) {
-						// A later batch can have arrived before the new task opened. If the user has gone back to the
-						// replaced task since, that is another instance of it, which the batch was meant for.
-						const isReplaced = earlier.has(other)
-							? other.openTaskId === replacedId
-							: other.instanceId === replacedInstanceId
-						if (isReplaced || other.openTaskId === undefined) other.openTaskId = taskId
+						// The user can close the new task, or go back to the replaced one, before the start or resume ends.
+						// A batch that arrives after that was meant for what is open then.
+						if (this.beforeOpening && !this.beforeOpening.has(other)) continue
+						if (other.openTaskId === replacedId || other.openTaskId === undefined) other.openTaskId = taskId
 					}
 				}
 			},
 		}
 		arrivals.push(arrival)
 		return arrival
+	}
+
+	/** Call this whenever a task opens. The first one after a start or resume closed the open task is the new task. */
+	readonly onTaskOpened = (): void => {
+		this.beforeOpening ??= new Set(this.arrivals)
 	}
 
 	enqueue(command: ZooRemoteCommand, isCurrent: () => boolean, execute: () => Promise<void>): void {

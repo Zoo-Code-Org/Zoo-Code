@@ -176,7 +176,7 @@ export type ZooRemoteCommandArrival = {
 	 * A start or resume calls this just before it closes the open task, and the result with the task it opened, so
 	 * that a later command can replace that one.
 	 */
-	replacing: (instanceId: string | undefined) => (openedTaskId: string) => void
+	replacing: () => (openedTaskId: string) => void
 }
 
 export type ZooRemoteCommandDelivery = {
@@ -280,7 +280,7 @@ export async function executeRemoteCommand(
 		let replacedBy: ((taskId: string) => void) | undefined
 		const openedTaskId = await replace(() => {
 			assertMayReplace()
-			replacedBy ??= options.arrival?.replacing(host.getCurrentTask()?.instanceId)
+			replacedBy ??= options.arrival?.replacing()
 		})
 		replacedBy?.(openedTaskId)
 		applied = true

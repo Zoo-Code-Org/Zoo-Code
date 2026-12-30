@@ -996,7 +996,7 @@ describe("executeRemoteCommand", () => {
 		) => {
 			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 			const arrival = new RemoteCommandQueue(vi.fn()).arrive(arrived ? liveTask({ taskId: arrived }) : undefined)
-			if (replacedBy) arrival.replacing(undefined)(replacedBy)
+			if (replacedBy) arrival.replacing()(replacedBy)
 			const apply = vi.fn().mockResolvedValue(undefined)
 			await executeRemoteCommand({
 				command: { commandId: "c", ...command, taskId: named },
@@ -1023,23 +1023,27 @@ describe("executeRemoteCommand", () => {
 		expect(await run("t1", "t2", "t1")).toEqual([0, "task_mismatch"])
 	})
 
-	it("applies a switch to the task the user went back to while a resume was still finishing", async () => {
+	it.each([
+		{ now: "the task the user went back to", back: "t1" },
+		{ now: "the next task, when the user closed the resumed one", back: undefined },
+	])("applies a switch to $now while a resume was still finishing", async ({ back }) => {
 		const queue = new RemoteCommandQueue(vi.fn())
 		queue.enqueue(
 			{ commandId: "running", type: "message" },
 			() => true,
 			() => new Promise(() => {}),
 		)
-		let open = liveTask({ taskId: "t1", instanceId: "t1-first" })
-		const switched: string[] = []
+		let open: ZooRemoteCommandHostTask | undefined = liveTask({ taskId: "t1", instanceId: "t1-first" })
+		const switched: Array<string | undefined> = []
 		const later: Array<ReturnType<RemoteCommandQueue["arrive"]>> = []
 		const host = makeHost({
 			getCurrentTask: () => open,
-			handleModeSwitch: async () => void switched.push(open.taskId),
+			handleModeSwitch: async () => void switched.push(open?.taskId),
 			resumeTask: async (taskId, beforeReplace) => {
 				beforeReplace()
 				open = liveTask({ taskId, instanceId: "t2-first" })
-				open = liveTask({ taskId: "t1", instanceId: "t1-again" })
+				queue.onTaskOpened()
+				open = back ? liveTask({ taskId: back, instanceId: "again" }) : undefined
 				later.push(queue.arrive(open))
 			},
 		})
@@ -1053,7 +1057,7 @@ describe("executeRemoteCommand", () => {
 		await deliver({ commandId: "m", type: "switch_mode", payload: { mode: "ask" } }, later[0]!)
 
 		expect(ackCommand.mock.calls.map(([ack]) => ack.errorCode ?? ack.status)).toEqual(["acked", "acked"])
-		expect(switched).toEqual(["t1"])
+		expect(switched).toEqual([back])
 	})
 
 	describe.each([

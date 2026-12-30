@@ -1058,6 +1058,43 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		}
 	})
 
+	test("the recovery of a timed out profile change that times out too does not overlap the next change", async () => {
+		vi.useFakeTimers()
+		try {
+			const manager = provider["providerSettingsManager"]
+			let stored = "test-config"
+			let finishRecovery!: () => void
+			const recovering = new Promise<void>((resolve) => (finishRecovery = resolve))
+			manager.activateProfile = vi.fn(async (params: { name: string } | { id: string }) => {
+				if (!("name" in params)) throw new Error("by name only")
+				if (params.name === "test-config") await recovering
+				stored = params.name
+				return { name: params.name, apiProvider: providerIdentifiers.openrouter }
+			})
+			let failRead!: (error: Error) => void
+			const read = new Promise<never>((_, reject) => (failRead = reject))
+			const entries = await manager.listConfig()
+			manager.listConfig = vi.fn().mockReturnValueOnce(read).mockResolvedValue(entries)
+			await provider.contextProxy.setValue("currentApiConfigName", "test-config")
+
+			const slow = expect(provider.activateProviderProfile({ name: "slow-config" })).rejects.toThrow("timed out")
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			await slow
+			failRead(new Error("the store cannot be read"))
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			const later = provider.activateProviderProfile({ name: "later-config" })
+			await vi.advanceTimersByTimeAsync(100)
+			finishRecovery()
+			await later
+			await vi.advanceTimersByTimeAsync(100)
+
+			expect(stored).toBe("later-config")
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("later-config")
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
 	test.each(["storing it", "reading the list"])(
 		"a profile change that finishes %s after it timed out replaces nothing",
 		async (slowStep) => {

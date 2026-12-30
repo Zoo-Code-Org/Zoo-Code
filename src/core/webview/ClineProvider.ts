@@ -875,6 +875,9 @@ export class ClineProvider
 	}
 
 	private async cleanupFailedHistoryTask(task: Task, error: unknown): Promise<void> {
+		// It can fail before it reads any message, so the next try gets the remote ones. Stop drops them on purpose.
+		if (!task.abort) this.taskRegistry.keepRemoteMessages(task.taskId, task.messageQueueService.messages)
+
 		if (!(error instanceof PendingActionSettlementError)) {
 			return
 		}
@@ -1611,15 +1614,14 @@ export class ClineProvider
 			if (!started) options.beforeReplace()
 			started = true
 		}
-		// A guarded restore can still be stopped, so the open task keeps its settings until it is replaced.
+		// In place, the open task follows the profile, so that the two still match if a later step fails and it goes on.
 		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {
-			const expectedCurrentTaskId = options?.beforeReplace ? null : historyItem.id
 			const beforeApply = (profile?: ProviderSettings) => {
 				assertStillWanted()
 				assertOnProvider(profile?.apiProvider, options?.onlyProvider)
 				if (profile && !profile.apiProvider) throw new Error("it has no provider")
 			}
-			const base = { persistModeConfig: false, ...persistence, expectedCurrentTaskId }
+			const base = { persistModeConfig: false, ...persistence, expectedCurrentTaskId: historyItem.id }
 			return this.activateProviderProfile({ name }, { ...base, beforeApply })
 		}
 		await eviction
@@ -2659,10 +2661,11 @@ export class ClineProvider
 			} catch (error) {
 				// The profile store already names the profile that is not applied, and an export would carry that name.
 				// After a timeout this waits for its turn, because a later activation can be running, and then keeps that one.
+				// It runs to completion, so that the next change cannot overlap it.
 				const keep = () => this.providerSettingsManager.activateProfile(used())
-				const message = t("common:errors.update_profile_model_partial")
-				const report = (e: unknown) => vscode.window.showErrorMessage(`${message} ${e}`)
-				await (signal?.aborted ? this.enqueueProviderProfileMutation(keep) : keep()).catch(report)
+				const later = () => this.enqueueProviderProfileMutation(keep, { runToCompletion: true })
+				const text = t("common:errors.update_profile_model_partial")
+				await (signal?.aborted ? later() : keep()).catch((e) => vscode.window.showErrorMessage(`${text} ${e}`))
 				throw error
 			}
 			// See `upsertProviderProfile` for a description of what this is doing.

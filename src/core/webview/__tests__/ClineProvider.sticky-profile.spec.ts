@@ -626,6 +626,44 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			)
 		})
 
+		it("keeps the open copy of a task on the settings in use when a remote resume fails after changing them", async () => {
+			const updateApiConfiguration = vi.fn()
+			// Supplies only the members that profile activation touches on the current task.
+			const open = { taskId: "h", updateApiConfiguration, emit: vi.fn() } as unknown as Task
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(open)
+			const saved = {
+				id: "saved-id",
+				name: "saved",
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "new",
+			}
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([saved])
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue(saved)
+			const profileInUse = () => provider.contextProxy.getValue("currentApiConfigName")
+			await provider.contextProxy.setValue("currentApiConfigName", "kept")
+			const getState = provider.getState.bind(provider)
+			let restored = false
+			const activate = provider.activateProviderProfile.bind(provider)
+			vi.spyOn(provider, "activateProviderProfile").mockImplementation(async (...args) => {
+				await activate(...args)
+				restored = true
+			})
+			vi.spyOn(provider, "getState").mockImplementation(async (...args) => {
+				if (restored) throw new Error("the settings cannot be read")
+				return getState(...args)
+			})
+			const item = { id: "h", number: 1, ts: 1, task: "Test", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+
+			await expect(
+				provider.createTaskWithHistoryItem({ ...item, apiConfigName: "saved" }, { beforeReplace: () => {} }),
+			).rejects.toThrow("the settings cannot be read")
+
+			expect(profileInUse()).toBe("saved")
+			expect(updateApiConfiguration).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ apiModelId: "new" }),
+			)
+		})
+
 		it("leaves the open copy of a task on its own settings when the user opens another while it is resumed", async () => {
 			const historyItem = { number: 1, ts: 1, task: "Test", tokensIn: 0, tokensOut: 0, totalCost: 0 }
 			const updateApiConfiguration = vi.fn()

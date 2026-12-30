@@ -563,6 +563,38 @@ describe("ZooRemoteControlBridge", () => {
 		},
 	)
 
+	it("applies a mode to the next task when the user closed the resumed one before the resume was done", async () => {
+		useLiveTask()
+		api.resumeTask.mockImplementation(async (_taskId: string, options: { beforeReplace: () => void }) => {
+			options.beforeReplace()
+			useLiveTask()
+			provider.emit(RooCodeEventName.TaskFocused, "task-1")
+			await new Promise((resolve) => setTimeout(resolve, 1_000))
+			provider.getCurrentTask.mockReturnValue(undefined)
+			await new Promise((resolve) => setTimeout(resolve, 5_000))
+		})
+		const bridge = await activateEligibleBridge()
+		for (const command of [
+			{ commandId: "r", type: "resume_task", taskId: "task-1" },
+			{ commandId: "m", type: "switch_mode", payload: { mode: "code" } },
+		]) {
+			client.getCommands.mockResolvedValueOnce({ ok: true, status: 200, body: { commands: [command] } })
+		}
+		await vi.advanceTimersByTimeAsync(10_000)
+
+		expect(client.ackCommand.mock.calls).toEqual([
+			[{ commandId: "r", status: "acked" }],
+			[{ commandId: "m", status: "acked" }],
+		])
+		expect(provider.handleModeSwitch).toHaveBeenCalledWith(
+			"code",
+			undefined,
+			expect.objectContaining({ expectedCurrentTaskId: null }),
+		)
+		bridge.dispose()
+		expect(provider.listenerCount(RooCodeEventName.TaskFocused)).toBe(0)
+	})
+
 	it("lets a start replace the task of an earlier start that was still opening when it arrived", async () => {
 		useLiveTask()
 		let count = 0

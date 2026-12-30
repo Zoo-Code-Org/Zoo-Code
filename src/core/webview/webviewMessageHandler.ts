@@ -762,8 +762,7 @@ export const webviewMessageHandler = async (
 					`Failed to create task: ${error instanceof Error ? error.message : String(error)}`,
 				)
 				if (!provider.getCurrentTask())
-					// A reset would clear the draft and question of a task that is open now.
-					await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+					await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" }) // Clears an open task's draft.
 				else await provider.postStateToWebview().catch((e) => provider.log(`[newTask] refresh failed: ${e}`))
 			}
 			break
