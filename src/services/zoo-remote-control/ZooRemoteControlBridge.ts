@@ -652,11 +652,14 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		} else {
 			this.pendingEvents = withoutEventsInSnapshot(this.pendingEvents, taskId, lastCoveredSeq, snapshot)
 		}
-		// The copy that was closed before the user reopened the task can have left its last status in the queue.
+		// The copy that was closed before the user reopened the task can have left its last status in the queue. The
+		// user can also reopen it during this upload, and then the snapshot of the new copy brings the status.
+		this.transcripts.track(this.provider.getCurrentTask())
 		this.pendingEvents = withoutStatusesUpTo(this.pendingEvents, taskId, this.transcripts.reopenedAt(taskId))
 		// A snapshot has no status, and the last one sent can be from before a time the task was not shared.
 		// One that is still queued is newer than this task object, which can have been stopped meanwhile.
-		if (!this.pendingEvents.some((event) => event.taskId === taskId && event.type.startsWith("task_"))) {
+		const hasStatus = this.pendingEvents.some((e) => e.taskId === taskId && e.type.startsWith("task_"))
+		if (!hasStatus && this.transcripts.isTracked(task)) {
 			this.enqueueEvent({ type: currentStatusEventType(task, isAnswered), taskId, timestamp: this.now() })
 		}
 		// Sharing can have moved to another task meanwhile, whose snapshot must also go before its events.

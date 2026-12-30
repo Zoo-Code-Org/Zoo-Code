@@ -56,6 +56,11 @@ export class ZooRemoteTranscripts<T extends { taskId: string; clineMessages: Cli
 		return this.loaded.has(task)
 	}
 
+	/** False once a reopened copy of the task has taken its place. */
+	isTracked(task: T): boolean {
+		return this.copies.get(task.taskId)?.task === task
+	}
+
 	/** Events of the task up to this number came from an earlier copy of it. */
 	reopenedAt(taskId: string): number {
 		return this.copies.get(taskId)?.reopenedAt ?? 0

@@ -3327,6 +3327,23 @@ describe("ZooRemoteControlBridge", () => {
 			bridge.dispose()
 		})
 
+		it("shows a task that was reopened while its closed copy was on its way as it is now", async () => {
+			let finish!: (result: { ok: boolean; status: number }) => void
+			client.postSnapshot.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+			const closed = useLiveTask()
+			const bridge = await activateEligibleBridge()
+			Object.assign(closed, { abort: true })
+			provider.emit(RooCodeEventName.TaskAborted, "task-1")
+			useLiveTask()
+			provider.emit(RooCodeEventName.TaskModeSwitched, "task-1", "code")
+			finish({ ok: true, status: 200 })
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(2)
+			const statuses = sentEvents().filter(({ type }) => type.startsWith("task_"))
+			expect(statuses.map(({ type }) => type)).toEqual(["task_active"])
+			bridge.dispose()
+		})
+
 		it("sends the queued events after an outage filled the queue with status events", async () => {
 			useLiveTask()
 			const bridge = await activateEligibleBridge()
