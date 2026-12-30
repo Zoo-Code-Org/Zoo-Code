@@ -20,7 +20,15 @@ vi.mock("../../../integrations/kimi-code/oauth", () => ({
 
 vi.mock("../fetchers/modelCache", () => ({ getModels: mockGetModels }))
 
-const mockFetch = vi.fn<typeof fetch>()
+const { mockFetch } = vi.hoisted(() => ({ mockFetch: vi.fn<typeof fetch>() }))
+
+// The deadline transport hands the SDK the bundled undici fetch, so the
+// SDK never reads the global fetch stub. Alias the undici fetch export
+// to the same double; Agent classes stay real (PR 2690 review round).
+vi.mock("undici", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("undici")>()
+	return { ...actual, fetch: mockFetch }
+})
 const finalUsage: OpenAI.CompletionUsage = {
 	prompt_tokens: 12,
 	completion_tokens: 7,

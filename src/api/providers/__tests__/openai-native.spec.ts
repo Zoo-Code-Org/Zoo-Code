@@ -110,7 +110,13 @@ describe("OpenAiNativeHandler", () => {
 				openAiNativeApiKey: "test-key",
 				openAiNativeBaseUrl: "",
 			})
-			expect(OpenAI).toHaveBeenCalledWith(expect.objectContaining({ baseURL: undefined }))
+			expect(OpenAI).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					baseURL: undefined,
+					fetch: expect.any(Function),
+					fetchOptions: { dispatcher: expect.anything() },
+				}),
+			)
 		})
 
 		it("should pass custom baseURL when openAiNativeBaseUrl is a valid URL", () => {

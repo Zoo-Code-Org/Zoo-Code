@@ -7,6 +7,7 @@ import { ApiHandlerOptions, RouterName } from "../../shared/api"
 import { BaseProvider } from "./base-provider"
 import { getModels, getModelsFromCache, refreshModels } from "./fetchers/modelCache"
 import { detachOnAbort } from "./utils/abort-signal"
+import { createRequestDeadlineFetchOptions } from "./utils/request-deadlines"
 
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 
@@ -60,6 +61,7 @@ export abstract class RouterProvider extends BaseProvider {
 				...(options.openAiHeaders || {}),
 			},
 			timeout: this.timeoutMs,
+			...createRequestDeadlineFetchOptions(this.timeoutMs, baseURL),
 		})
 	}
 

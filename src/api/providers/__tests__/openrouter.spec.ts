@@ -162,6 +162,8 @@ describe("OpenRouterHandler", () => {
 				"User-Agent": `ZooCode/${Package.version}`,
 			},
 			timeout: MOCK_TIMEOUT_MS,
+			fetch: expect.any(Function),
+			fetchOptions: { dispatcher: expect.anything() },
 		})
 	})
 

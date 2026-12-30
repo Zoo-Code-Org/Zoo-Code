@@ -17,6 +17,16 @@ vi.mock("../../../integrations/kimi-code/oauth", () => ({
 	},
 }))
 
+const { mockUndiciFetch } = vi.hoisted(() => ({ mockUndiciFetch: vi.fn<typeof fetch>() }))
+
+// The deadline transport hands the SDK the bundled undici fetch, so the
+// SDK never reads a globalThis.fetch spy. Alias the undici fetch export
+// to the double this suite drives (PR 2690 review round).
+vi.mock("undici", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("undici")>()
+	return { ...actual, fetch: mockUndiciFetch }
+})
+
 vi.mock("../fetchers/modelCache", () => ({
 	getModels: mockGetModels,
 	refreshModels: mockGetModels,
@@ -25,6 +35,7 @@ vi.mock("../fetchers/modelCache", () => ({
 describe("KimiCodeHandler", () => {
 	beforeEach(() => {
 		clearAllMocks()
+		mockUndiciFetch.mockReset()
 		mockGetAccessToken.mockResolvedValue("oauth-token")
 		mockForceRefreshAccessToken.mockResolvedValue("refreshed-token")
 		mockGetModels.mockRejectedValue(new Error("offline"))
@@ -65,7 +76,7 @@ describe("KimiCodeHandler", () => {
 	it("uses API key when auth method is api-key", async () => {
 		const handler = new KimiCodeHandler({ kimiCodeAuthMethod: "api-key", kimiCodeApiKey: "my-api-key" })
 		const gen = handler.createMessage("system", [{ role: "user", content: "test" }])
-		vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+		mockUndiciFetch.mockResolvedValueOnce(
 			new Response(JSON.stringify({ choices: [{ message: { content: "response" }, finish_reason: "stop" }] }), {
 				status: 200,
 			}),
@@ -116,7 +127,7 @@ describe("KimiCodeHandler", () => {
 
 	it("retries with forced refresh on 401 when using OAuth", async () => {
 		const handler = new KimiCodeHandler({ kimiCodeAuthMethod: "oauth" })
-		const fetchSpy = vi.spyOn(globalThis, "fetch")
+		const fetchSpy = mockUndiciFetch
 		fetchSpy.mockResolvedValueOnce(new Response(null, { status: 401 }))
 		fetchSpy.mockResolvedValueOnce(
 			new Response(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }), {
@@ -149,7 +160,7 @@ describe("KimiCodeHandler", () => {
 
 	it("does not retry on 401 when using API key auth", async () => {
 		const handler = new KimiCodeHandler({ kimiCodeAuthMethod: "api-key", kimiCodeApiKey: "key" })
-		vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 401 }))
+		mockUndiciFetch.mockResolvedValueOnce(new Response(null, { status: 401 }))
 		const gen = handler.createMessage("system", [{ role: "user", content: "test" }])
 		await expect(async () => {
 			for await (const _chunk of gen) {
@@ -161,7 +172,7 @@ describe("KimiCodeHandler", () => {
 
 	it("does not force-refresh on non-401 OAuth failures", async () => {
 		const handler = new KimiCodeHandler({ kimiCodeAuthMethod: "oauth" })
-		vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 500 }))
+		mockUndiciFetch.mockResolvedValueOnce(new Response(null, { status: 500 }))
 		const gen = handler.createMessage("system", [{ role: "user", content: "test" }])
 		await expect(async () => {
 			for await (const _chunk of gen) {
@@ -204,7 +215,7 @@ describe("KimiCodeHandler", () => {
 		["empty response", () => Promise.resolve({})],
 	])("does not repeatedly block requests after model discovery %s", async (_case, discovery) => {
 		mockGetModels.mockImplementationOnce(discovery)
-		vi.spyOn(globalThis, "fetch").mockImplementation(
+		mockUndiciFetch.mockImplementation(
 			async () => new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }),
 		)
 		const handler = new KimiCodeHandler({ kimiCodeAuthMethod: "api-key", kimiCodeApiKey: "key" })
