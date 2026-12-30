@@ -16,7 +16,7 @@ describe("projectPickerState", () => {
 
 	it("keeps modes within the server's limits", () => {
 		const modes = Array.from({ length: 101 }, (_, i) => ({ slug: `m${i}`, name: "n" }))
-		expect(projectPickerState("code", modes, gateway).modes).toHaveLength(100)
+		expect(projectPickerState("code", modes, gateway).modes).toEqual(modes.slice(0, 100))
 
 		const long = [
 			{ slug: "s".repeat(65), name: "dropped" },
