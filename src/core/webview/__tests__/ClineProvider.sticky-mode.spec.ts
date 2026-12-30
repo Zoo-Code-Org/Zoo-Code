@@ -402,9 +402,10 @@ describe("ClineProvider - Sticky Mode", () => {
 			const blocked = { ...allowed, apiProvider: providerIdentifiers.openrouter }
 			const task = new Task({ provider, apiConfiguration: { apiProvider: providerIdentifiers.anthropic } })
 			await provider.addClineToStack(task)
-			// Only the two fields that the mode switch reads, out of the whole extension state.
+			// Only the fields that the mode switch and its refresh read, out of the whole extension state.
 			vi.spyOn(provider, "getState").mockResolvedValue({
 				mode: "code",
+				apiConfiguration: {},
 				organizationAllowList: {
 					allowAll: false,
 					providers: { [providerIdentifiers.anthropic]: { allowAll: true } },
