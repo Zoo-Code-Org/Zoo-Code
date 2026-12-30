@@ -11,7 +11,7 @@ vi.mock("vscode", () => ({
 		showTextDocument: vi.fn(),
 	},
 	workspace: {
-		workspaceFolders: [{ uri: { fsPath: require("path").resolve("/mock/workspace") } }],
+		workspaceFolders: [{ uri: { fsPath: "/mock/workspace" } }],
 		openTextDocument: vi.fn().mockResolvedValue({}),
 	},
 }))
@@ -20,27 +20,17 @@ vi.mock("../../../i18n", () => ({
 	t: vi.fn((key: string) => key),
 }))
 
-const previewHandle = vi.hoisted(() => ({ stat: vi.fn(), readFile: vi.fn(), close: vi.fn() }))
 vi.mock("fs/promises", () => {
-	const realpath = vi.fn((file: string) => Promise.resolve(file))
-	const readFile = previewHandle.readFile
-	const lstat = vi.fn().mockResolvedValue({ ino: 12n, dev: 1n, isFile: () => true })
-	const open = vi.fn().mockResolvedValue(previewHandle)
+	const readFile = vi.fn().mockResolvedValue("file content here")
 	return {
 		default: {
 			rm: vi.fn(),
 			mkdir: vi.fn(),
-			realpath,
-			lstat,
-			open,
 			readFile,
 			writeFile: vi.fn(),
 		},
 		rm: vi.fn(),
 		mkdir: vi.fn(),
-		realpath,
-		lstat,
-		open,
 		readFile,
 		writeFile: vi.fn(),
 	}
@@ -50,10 +40,17 @@ vi.mock("../../../utils/fs")
 vi.mock("../../../utils/path")
 vi.mock("../../../utils/globalContext")
 
-vi.mock("fs", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("fs")>()
-	return { ...actual, promises: { ...actual.promises, realpath: async (p: string) => p } }
-})
+vi.mock("../../../utils/pathUtils", () => ({
+	isPathOutsideWorkspace: vi.fn((filePath: string) => {
+		const nodePath = require("path")
+		const normalized = nodePath.resolve(filePath)
+		const workspaceRoot = nodePath.resolve("/mock/workspace")
+		// Path is inside workspace if it equals or is under workspace root
+		if (normalized === workspaceRoot) return false
+		if (normalized.startsWith(workspaceRoot + nodePath.sep)) return false
+		return true
+	}),
+}))
 
 vi.mock("../../mentions/resolveImageMentions", () => ({
 	resolveImageMentions: vi.fn(async ({ text, images }: { text: string; images?: string[] }) => ({
@@ -65,7 +62,6 @@ vi.mock("../../mentions/resolveImageMentions", () => ({
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 import * as fs from "fs/promises"
-import { resolve } from "node:path"
 
 const MOCK_CWD = "/mock/workspace/project"
 
@@ -99,7 +95,6 @@ const mockProvider = {
 describe("webviewMessageHandler - readFileContent path traversal prevention", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
-		previewHandle.stat.mockResolvedValue({ ino: 12n, dev: 1n, isFile: () => true })
 		vi.mocked(fs.readFile).mockResolvedValue("file content here")
 		vi.mocked(mockProvider.getCurrentTask).mockReturnValue({ cwd: MOCK_CWD } as any)
 	})
@@ -124,84 +119,6 @@ describe("webviewMessageHandler - readFileContent path traversal prevention", ()
 		)
 	})
 
-	it("rejects a directory before attempting to open it", async () => {
-		vi.mocked(fs.lstat).mockResolvedValueOnce({ isFile: () => false } as Awaited<ReturnType<typeof fs.lstat>>)
-		await webviewMessageHandler(mockProvider, { type: "readFileContent", text: "src", requestId: "folder" })
-		expect(fs.open).not.toHaveBeenCalled()
-		expect(mockProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
-			type: "fileContent",
-			requestId: "folder",
-			fileContent: { path: "src", content: null, error: "Path is outside workspace" },
-		})
-	})
-	it.each(["directory", ...(process.platform === "win32" ? [] : ["device"]), "redirected parent"])(
-		"refuses an opened file after replacement by a %s",
-		async (kind) => {
-			previewHandle.stat.mockResolvedValueOnce({
-				ino: 12n,
-				dev: kind === "device" ? 2n : 1n,
-				isFile: () => kind !== "directory",
-			})
-			if (kind === "redirected parent")
-				vi.mocked(fs.realpath)
-					.mockResolvedValueOnce(resolve(MOCK_CWD, "src/file.ts"))
-					.mockResolvedValueOnce("/outside/other")
-			await webviewMessageHandler(mockProvider, {
-				type: "readFileContent",
-				text: "src/file.ts",
-				requestId: "changed",
-			})
-			expect(previewHandle.close).toHaveBeenCalledOnce()
-			expect(previewHandle.readFile).not.toHaveBeenCalled()
-			expect(mockProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
-				type: "fileContent",
-				requestId: "changed",
-				fileContent: { path: "src/file.ts", content: null, error: "Preview target changed" },
-			})
-		},
-	)
-	it("closes a replaced file without reading from the swapped handle", async () => {
-		const { close, readFile } = previewHandle
-		previewHandle.stat.mockResolvedValueOnce({ ino: 99n, dev: 1n, isFile: () => true })
-		let release!: () => void
-		const closing = new Promise<void>((resolve) => {
-			release = resolve
-		})
-		close.mockReturnValueOnce(closing)
-		const response = webviewMessageHandler(mockProvider, {
-			type: "readFileContent",
-			text: "src/file.ts",
-			requestId: "swap",
-		})
-		try {
-			await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
-			expect(mockProvider.postMessageToWebview).not.toHaveBeenCalled()
-		} finally {
-			release()
-			await response
-		}
-		expect(close).toHaveBeenCalledOnce()
-		expect(readFile).not.toHaveBeenCalled()
-		expect(mockProvider.postMessageToWebview).toHaveBeenCalledWith(
-			expect.objectContaining({
-				requestId: "swap",
-				fileContent: expect.objectContaining({ content: null, error: "Preview target changed" }),
-			}),
-		)
-	})
-	it("rechecks the target after an in-workspace file becomes an external symlink", async () => {
-		const req = { type: "readFileContent" as const, text: "src/foo.ts" }
-		await webviewMessageHandler(mockProvider, { ...req, requestId: "first" })
-		expect(fs.readFile).toHaveBeenCalledOnce()
-		vi.mocked(fs.realpath).mockResolvedValueOnce("/outside/secret")
-		await webviewMessageHandler(mockProvider, { ...req, requestId: "second" })
-		expect(fs.readFile).toHaveBeenCalledOnce()
-		expect(mockProvider.postMessageToWebview).toHaveBeenLastCalledWith({
-			type: "fileContent",
-			requestId: "second",
-			fileContent: { path: "src/foo.ts", content: null, error: "Path is outside workspace" },
-		})
-	})
 	it("blocks path traversal with ../", async () => {
 		await webviewMessageHandler(mockProvider, {
 			type: "readFileContent",
