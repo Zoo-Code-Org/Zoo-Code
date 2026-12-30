@@ -70,9 +70,11 @@ describe("ZooRemoteTranscripts", () => {
 		const reopened = open("a")
 		transcripts.track(reopened)
 		expect(transcripts.reopenedAt("a")).toBe(0)
+		expect(transcripts.isTracked(task)).toBe(true)
 		reopened.clineMessages = messages(1)
 		transcripts.track(reopened)
 		expect(transcripts.reopenedAt("a")).toBe(7)
+		expect(transcripts.isTracked(task)).toBe(false)
 		expect(transcripts.reopenedAt("b")).toBe(0)
 	})
 
