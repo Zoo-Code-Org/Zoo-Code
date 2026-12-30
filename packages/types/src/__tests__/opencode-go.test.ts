@@ -15,6 +15,7 @@ import { reasoningEffortsExtended } from "../model.js"
 
 describe("opencode-go registry", () => {
 	const anthropicFormatModels = [
+		"claude-haiku-5-5",
 		"qwen4-max",
 		"qwen3.8-max",
 		"qwen3.8-flash",
@@ -30,6 +31,7 @@ describe("opencode-go registry", () => {
 		"glm-5.1",
 		"glm-5.2",
 		"glm-5.3",
+		"glm-5.4",
 		"kimi-k3",
 		"kimi-k2.5",
 		"kimi-k2.6",
@@ -48,8 +50,12 @@ describe("opencode-go registry", () => {
 		"gpt-5.6-luna",
 		"gpt-6-luna",
 		"grok-4.6",
+		"grok-4.7",
 		"muse-spark-1.3-contributor",
 		"muse-spark-1.2-contributor",
+		"muse-ember-1.1",
+		"subq-savant-1.4",
+		"subq-savant-1.5",
 	]
 
 	describe("isOpencodeGoAnthropicFormatModel", () => {
@@ -152,10 +158,114 @@ describe("opencode-go registry", () => {
 			expect(info?.outputPrice).toBe(4.4)
 			expect(info?.cacheReadsPrice).toBe(0.26)
 		})
+
+		it("glm-5.4 exposes multimodal input and the shared GLM-5.3 capability set", () => {
+			const info = getOpencodeGoModelInfo("glm-5.4")
+			expect(info).toBeDefined()
+			expect(info?.maxTokens).toBe(131_072)
+			expect(info?.contextWindow).toBe(1_000_000)
+			expect(info?.supportsImages).toBe(true)
+			expect(info?.supportsPromptCache).toBe(true)
+			expect(info?.supportsMaxTokens).toBe(true)
+			expect(info?.supportsReasoningEffort).toEqual(["low", "high", "max"])
+			expect(info?.reasoningEffort).toBe("max")
+			expect(info?.preserveReasoning).toBe(true)
+			expect(info?.defaultTemperature).toBe(1)
+			expect(info?.inputPrice).toBe(1.4)
+			expect(info?.outputPrice).toBe(4.4)
+			expect(info?.cacheReadsPrice).toBe(0.26)
+		})
+
+		it("kimi-k3.2-flash mirrors the Moonshot vendor entry with flat TTL cache pricing", () => {
+			const info = getOpencodeGoModelInfo("kimi-k3.2-flash")
+			expect(info).toBeDefined()
+			expect(info?.maxTokens).toBe(131_072)
+			expect(info?.contextWindow).toBe(1_048_576)
+			expect(info?.supportsImages).toBe(true)
+			expect(info?.supportsPromptCache).toBe(true)
+			expect(info?.supportsReasoningEffort).toEqual(["low", "medium", "high", "xhigh", "max"])
+			expect(info?.reasoningEffort).toBe("max")
+			expect(info?.preserveReasoning).toBe(true)
+			expect(info?.defaultTemperature).toBe(1.0)
+			expect(info?.inputPrice).toBe(0.3)
+			expect(info?.outputPrice).toBe(1.2)
+			expect(info?.cacheWritesPrice).toBe(0.3)
+			expect(info?.cacheWritesPrice1h).toBe(0.6)
+			expect(info?.cacheReadsPrice).toBe(0.006)
+		})
+
+		it("minimax-m4 exposes the vendor flagship capabilities and Go pricing", () => {
+			const info = getOpencodeGoModelInfo("minimax-m4")
+			expect(info).toMatchObject({
+				maxTokens: 262_144,
+				contextWindow: 1_000_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				preserveReasoning: true,
+				inputPrice: 0.8,
+				outputPrice: 3.1,
+				cacheReadsPrice: 0.05,
+			})
+			// M4's recommended Go route is chat completions, so it is not in the
+			// Anthropic-format set and carries no client-side cache-write price.
+			expect(isOpencodeGoAnthropicFormatModel("minimax-m4")).toBe(false)
+			expect(info?.cacheWritesPrice).toBeUndefined()
+		})
+
+		it("claude-haiku-5-5 routes through the Anthropic Messages format with cache-write pricing", () => {
+			const info = getOpencodeGoModelInfo("claude-haiku-5-5")
+			expect(info).toMatchObject({
+				maxTokens: 128_000,
+				contextWindow: 1_000_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				inputPrice: 0.1,
+				outputPrice: 0.5,
+				cacheWritesPrice: 0.125,
+				cacheWritesPrice1h: 0.2,
+				cacheReadsPrice: 0.01,
+				supportsReasoningBudget: true,
+				supportsReasoningBinary: true,
+				supportsTemperature: false,
+			})
+			expect(isOpencodeGoAnthropicFormatModel("claude-haiku-5-5")).toBe(true)
+		})
+
+		it("grok-4.7 routes through the Responses format with long-context pricing", () => {
+			const info = getOpencodeGoModelInfo("grok-4.7")
+			expect(info).toMatchObject({
+				maxTokens: 500_000,
+				contextWindow: 500_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
+				reasoningEffort: "high",
+				inputPrice: 2.0,
+				outputPrice: 6.0,
+				cacheReadsPrice: 0.5,
+				longContextPricing: {
+					thresholdTokens: 200_000,
+					inputPriceMultiplier: 2,
+					outputPriceMultiplier: 2,
+					cacheReadsPriceMultiplier: 2,
+				},
+			})
+			expect(isOpencodeGoResponsesFormatModel("grok-4.7")).toBe(true)
+		})
+
+		it("free contributor models are marked free with zero pricing", () => {
+			for (const id of ["beam-contributor", "iceman-contributor-free"]) {
+				const info = getOpencodeGoModelInfo(id)
+				expect(info).toBeDefined()
+				expect(info?.isFree).toBe(true)
+				expect(info?.inputPrice).toBe(0)
+				expect(info?.outputPrice).toBe(0)
+			}
+		})
 	})
 
 	describe("OPENCODE_GO_ANTHROPIC_FORMAT_MODELS", () => {
-		it("contains exactly the Qwen and MiniMax models", () => {
+		it("contains exactly the Anthropic-format models", () => {
 			expect([...OPENCODE_GO_ANTHROPIC_FORMAT_MODELS].sort()).toEqual([...anthropicFormatModels].sort())
 		})
 
@@ -562,6 +672,144 @@ describe("opencode-go registry", () => {
 					cacheReadsPrice: 0.002,
 				},
 			})),
+			{
+				id: "glm-5.3-fast",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_000_000,
+					supportsImages: false,
+					supportsPromptCache: true,
+					supportsReasoningEffort: ["low", "high", "max"],
+					inputPrice: 2.8,
+					outputPrice: 8.8,
+					cacheReadsPrice: 0.52,
+				},
+			},
+			{
+				id: "kimi-k3.1-pro-fast",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_048_576,
+					supportsImages: true,
+					supportsReasoningEffort: ["low", "high", "max"],
+					inputPrice: 4.0,
+					outputPrice: 20.0,
+					cacheWritesPrice1h: 8.0,
+					cacheReadsPrice: 0.4,
+				},
+			},
+			{
+				id: "minimax-m3.1-flash",
+				expected: {
+					maxTokens: 524_288,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsPromptCache: true,
+					preserveReasoning: true,
+					inputPrice: 0.15,
+					outputPrice: 0.6,
+					cacheReadsPrice: 0.015,
+				},
+			},
+			{
+				id: "longcat-2.5",
+				expected: {
+					maxTokens: 262_144,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsReasoningBinary: true,
+					inputPrice: 0.3,
+					outputPrice: 1.2,
+					cacheReadsPrice: 0.006,
+				},
+			},
+			{
+				id: "hy4",
+				expected: {
+					maxTokens: 65_536,
+					contextWindow: 1_048_576,
+					supportsImages: true,
+					supportsReasoningEffort: ["none", "high"],
+					inputPrice: 0.834,
+					outputPrice: 2.501,
+					cacheReadsPrice: 0.042,
+				},
+			},
+			{
+				id: "hy4-flash",
+				expected: {
+					maxTokens: 65_536,
+					contextWindow: 1_048_576,
+					supportsImages: true,
+					supportsReasoningEffort: ["none", "high"],
+					inputPrice: 0.07,
+					outputPrice: 0.281,
+					cacheReadsPrice: 0.003,
+				},
+			},
+			{
+				id: "step-5",
+				expected: {
+					maxTokens: 65_536,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+					inputPrice: 1.0,
+					outputPrice: 2.7,
+					cacheReadsPrice: 0.1,
+				},
+			},
+			{
+				id: "muse-ember-1.1",
+				expected: {
+					maxTokens: 270_000,
+					contextWindow: 1_048_576,
+					supportsImages: true,
+					supportsTemperature: false,
+					supportsReasoningEffort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+					inputPrice: 0.07,
+					outputPrice: 0.35,
+					cacheReadsPrice: 0.002,
+				},
+			},
+			...(["subq-savant-1.4", "subq-savant-1.5"] as const).map((id) => ({
+				id,
+				expected: {
+					maxTokens: 4_194_304,
+					contextWindow: 4_194_304,
+					supportsImages: true,
+					supportsTemperature: false,
+					supportsReasoningEffort: ["low", "high", "max"],
+					inputPrice: 0.1,
+					outputPrice: 0.5,
+					cacheReadsPrice: 0.01,
+				},
+			})),
+			{
+				id: "beam-contributor",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_048_576,
+					supportsImages: false,
+					supportsPromptCache: true,
+					isFree: true,
+					inputPrice: 0,
+					outputPrice: 0,
+				},
+			},
+			{
+				id: "iceman-contributor-free",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_048_576,
+					supportsImages: false,
+					supportsPromptCache: false,
+					supportsReasoningBinary: true,
+					isFree: true,
+					inputPrice: 0,
+					outputPrice: 0,
+				},
+			},
 		])("keeps independently asserted metadata for $id", ({ id, expected }) => {
 			expect(getOpencodeGoModelInfo(id)).toMatchObject(expected)
 		})
