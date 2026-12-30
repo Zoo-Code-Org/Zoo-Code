@@ -241,6 +241,43 @@ describe("MessageManager", () => {
 			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([earlierApi])
 		})
 
+		it.each([true, false])("keeps the prior paired follow-up answer (skipCleanup=%s)", async (skipCleanup) => {
+			const row = { ts: 100, type: "say", say: "user_feedback", messageId: "one", text: "yes" }
+			const answer = (ts: number) => ({
+				role: "user",
+				ts,
+				content: [
+					{ type: "tool_result", tool_use_id: String(ts), content: "<user_message>\nyes\n</user_message>" },
+					{ type: "text", text: "<user_message>\nyes\n</user_message>" },
+				],
+			})
+			const previous = answer(110)
+			const question = { ts: 150, role: "assistant", content: "Check the next item?" }
+			mockTask.clineMessages = [row, { ...row, ts: 200, messageId: "two" }]
+			mockTask.apiConversationHistory = [previous, question, answer(210)]
+			await manager.rewindToIndex(1, { apiCutoffTs: 200, apiCutoffMessageId: "two", skipCleanup })
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith([row])
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([previous, question])
+		})
+
+		it("rejects another matching prompt combined with a follow-up answer", async () => {
+			const row = { ts: 100, type: "say", say: "user_feedback", messageId: "one", text: "yes" }
+			mockTask.clineMessages = [row, { ...row, ts: 200, messageId: "two" }]
+			const answer = { type: "text", text: "<user_message>\nyes\n</user_message>" }
+			mockTask.apiConversationHistory = [
+				{
+					role: "user",
+					ts: 210,
+					content: [answer, { type: "tool_result", tool_use_id: "q", content: answer.text }, answer],
+				},
+			]
+			await expect(manager.rewindToIndex(1, { apiCutoffTs: 200, apiCutoffMessageId: "two" })).rejects.toThrow(
+				"Cannot identify",
+			)
+			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+		})
+
 		it("keeps an earlier, separately saved turn with the same prompt text", async () => {
 			const earlierUi = { ts: 100, type: "say", say: "user_feedback", messageId: "earlier", text: "continue" }
 			const selectedUi = { ...earlierUi, ts: 200, messageId: "selected" }

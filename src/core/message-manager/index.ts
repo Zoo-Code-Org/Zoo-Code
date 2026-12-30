@@ -226,11 +226,17 @@ export class MessageManager {
 		const wrapped = `<user_message>\n${text}\n</user_message>`
 		const matches = (value: string) => value.trim() === text || value.trim() === wrapped
 		if (typeof message.content === "string") return Number(matches(message.content))
-		return message.content.reduce((count, block) => {
-			if (block.type === "text") return count + Number(matches(block.text))
+		let wrappedResults = 0
+		let topLevel = 0
+		const total = message.content.reduce((count, block) => {
+			if (block.type === "text") {
+				if (matches(block.text)) topLevel++
+				return count
+			}
 			if (block.type !== "tool_result") return count
 			const matchesFeedback = (value: string) => {
 				const trimmed = value.trim()
+				if (trimmed === wrapped) wrappedResults++
 				if (trimmed === wrapped || trimmed.endsWith(`\n${wrapped}`)) return true
 				if (!trimmed.startsWith("{")) return false
 				try {
@@ -257,8 +263,9 @@ export class MessageManager {
 					: (block.content?.filter((item) => item.type === "text" && matchesFeedback(item.text)).length ?? 0))
 			)
 		}, 0)
+		// A follow-up is saved as user text and as a bare tool result. Preserve other matches.
+		return total + topLevel - Math.min(topLevel, wrappedResults)
 	}
-
 	/**
 	 * Collect condenseIds and truncationIds from context-management events
 	 * that will be removed during the rewind.
