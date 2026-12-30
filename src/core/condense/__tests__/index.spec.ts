@@ -952,6 +952,48 @@ describe("summarizeConversation", () => {
 		expect(finalMessage.content).toContain("Your task is to create a detailed summary of the conversation")
 	})
 
+	it("should not resend accumulated image blocks in the summarization request", async () => {
+		const imageBlock: Anthropic.Messages.ImageBlockParam = {
+			type: "image",
+			source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" },
+		}
+		const messages: ApiMessage[] = [
+			{ role: "user", content: "Hello", ts: 1 },
+			{ role: "assistant", content: "Hi there", ts: 2 },
+			{
+				role: "user",
+				content: [{ type: "text", text: "First screenshot" }, imageBlock],
+				ts: 3,
+			},
+			{ role: "assistant", content: "I see it", ts: 4 },
+			{
+				role: "user",
+				content: [{ type: "text", text: "Second screenshot" }, imageBlock],
+				ts: 5,
+			},
+			{ role: "assistant", content: "Noted", ts: 6 },
+			{ role: "user", content: "Please summarize", ts: 7 },
+		]
+
+		await summarizeConversation({
+			messages,
+			apiHandler: mockApiHandler,
+			systemPrompt: defaultSystemPrompt,
+			taskId,
+		})
+
+		expect(mockApiHandler.createMessage).toHaveBeenCalled()
+		const [, requestMessages] = (mockApiHandler.createMessage as Mock).mock.calls[0]
+		const allBlocks = (requestMessages as { content: unknown }[]).flatMap((message) =>
+			Array.isArray(message.content) ? message.content : [],
+		) as { type: string; text?: string }[]
+
+		// The model supports images, so maybeRemoveImageBlocks keeps them; the condense
+		// transform must still replace them with placeholders before the request.
+		expect(allBlocks.some((block) => block.type === "image")).toBe(false)
+		expect(allBlocks.some((block) => block.type === "text" && block.text === "[Image]")).toBe(true)
+	})
+
 	it("should include the original first user message in summarization input", async () => {
 		const messages: ApiMessage[] = [
 			{ role: "user", content: "Initial ask", ts: 1 },
@@ -1628,6 +1670,27 @@ describe("convertToolBlocksToText", () => {
 		expect((resultArray[1] as Anthropic.Messages.TextBlockParam).text).toContain("[Tool Result]")
 		expect((resultArray[1] as Anthropic.Messages.TextBlockParam).text).toContain("contents of a.ts")
 	})
+
+	it("should replace top-level image blocks with compact text placeholders", () => {
+		const content: Anthropic.Messages.ContentBlockParam[] = [
+			{ type: "text", text: "Screenshot of the bug:" },
+			{
+				type: "image",
+				source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" },
+			},
+			{ type: "text", text: "Please fix it." },
+		]
+
+		const result = convertToolBlocksToText(content)
+
+		expect(Array.isArray(result)).toBe(true)
+		const resultArray = result as Anthropic.Messages.ContentBlockParam[]
+		expect(resultArray).toHaveLength(3)
+		expect(resultArray.every((block) => block.type === "text")).toBe(true)
+		expect(resultArray[0]).toEqual({ type: "text", text: "Screenshot of the bug:" })
+		expect(resultArray[1]).toEqual({ type: "text", text: "[Image]" })
+		expect(resultArray[2]).toEqual({ type: "text", text: "Please fix it." })
+	})
 })
 
 describe("transformMessagesForCondensing", () => {
@@ -1710,6 +1773,33 @@ describe("transformMessagesForCondensing", () => {
 
 		// Original should still have tool_use type
 		expect(messages[0].content[0].type).toBe("tool_use")
+	})
+
+	it("should replace top-level image blocks with text placeholders", () => {
+		const imageBlock: Anthropic.Messages.ImageBlockParam = {
+			type: "image",
+			source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" },
+		}
+		const messages = [
+			{
+				role: "user" as const,
+				content: [{ type: "text" as const, text: "Here is the first screenshot" }, imageBlock],
+			},
+			{
+				role: "user" as const,
+				content: [{ type: "text" as const, text: "Here is the second screenshot" }, imageBlock],
+			},
+		]
+
+		const result = transformMessagesForCondensing(messages)
+
+		expect(result).toHaveLength(2)
+		for (const message of result) {
+			expect(Array.isArray(message.content)).toBe(true)
+			const blocks = message.content as { type: string; text?: string }[]
+			expect(blocks.some((block) => block.type === "image")).toBe(false)
+			expect(blocks.some((block) => block.type === "text" && block.text === "[Image]")).toBe(true)
+		}
 	})
 })
 

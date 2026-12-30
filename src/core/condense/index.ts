@@ -135,6 +135,9 @@ export function toolResultToText(block: Anthropic.Messages.ToolResultBlockParam)
  * Converts all tool_use and tool_result blocks in a message's content to text representations.
  * This is necessary for providers like Bedrock that require the tools parameter when tool blocks are present.
  * By converting to text, we can send the conversation for summarization without the tools parameter.
+ * Top-level image blocks are replaced with compact text placeholders: the summarization
+ * request only needs to know that an image existed, so accumulated base64 payloads are
+ * never resent in the condense call.
  *
  * @param content - The message content (string or array of content blocks)
  * @returns The transformed content with tool blocks converted to text blocks
@@ -159,13 +162,21 @@ export function convertToolBlocksToText(
 				text: toolResultToText(block),
 			}
 		}
+		if (block.type === "image") {
+			return {
+				type: "text" as const,
+				text: "[Image]",
+			}
+		}
 		return block
 	})
 }
 
 /**
- * Transforms all messages by converting tool_use and tool_result blocks to text representations.
- * This ensures the conversation can be sent for summarization without requiring the tools parameter.
+ * Transforms all messages by converting tool_use and tool_result blocks to text representations
+ * and replacing image blocks with text placeholders.
+ * This ensures the conversation can be sent for summarization without requiring the tools
+ * parameter and without resending accumulated image payloads.
  *
  * @param messages - The messages to transform
  * @returns The transformed messages with tool blocks converted to text
