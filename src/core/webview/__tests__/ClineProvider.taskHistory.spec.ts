@@ -1300,6 +1300,28 @@ describe("ClineProvider Task History Synchronization", () => {
 			expect(getTask).not.toHaveBeenCalled()
 		})
 
+		it.each([
+			{ name: "deleteTaskWithId", remove: () => provider.deleteTaskWithId("parent"), left: ["other"] },
+			{
+				name: "deleteTaskFromState",
+				remove: () => provider.deleteTaskFromState("parent"),
+				left: ["child", "other"],
+			},
+		])("$name drops the remote messages kept for what it deletes", async ({ remove, left }) => {
+			await provider.updateTaskHistory(createHistoryItem({ id: "parent", task: "Parent", childIds: ["child"] }), {
+				broadcast: false,
+			})
+			await provider.updateTaskHistory(createHistoryItem({ id: "child", task: "Child" }), { broadcast: false })
+			vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
+			const registry = provider["taskRegistry"]
+			const message = { id: "m", timestamp: 1, text: "from the dashboard", remote: true }
+			for (const id of ["parent", "child", "other"]) registry.keepRemoteMessages(id, [message])
+
+			await remove()
+
+			expect([...registry.undelivered.keys()]).toEqual(left)
+		})
+
 		it("skips unsafe child IDs when deleting a valid task", async () => {
 			await provider.updateTaskHistory(createHistoryItem({ id: "parent", task: "Parent", childIds: ["."] }), {
 				broadcast: false,

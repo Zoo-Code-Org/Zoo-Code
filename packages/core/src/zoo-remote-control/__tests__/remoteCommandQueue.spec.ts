@@ -186,6 +186,15 @@ describe("RemoteCommandQueue", () => {
 			const idle = new RemoteCommandQueue(log)
 			for (const id of ["1", "2", "3"]) idle.arrive(open(id))
 			expect(idle["arrivals"]).toHaveLength(1)
+			idle.enqueue(
+				{ commandId: "waits", type: "message" },
+				() => true,
+				() => new Promise(() => {}),
+			)
+			idle.arrive(open("x"), 0)
+			expect(idle["arrivals"]).toHaveLength(1)
+			idle.arrive(open("x"), 2)
+			expect(idle["arrivals"]).toHaveLength(2)
 		})
 	})
 

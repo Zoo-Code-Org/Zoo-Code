@@ -1053,6 +1053,30 @@ describe("ClineProvider flicker-free cancel", () => {
 		expect(provider["taskRegistry"].getAll()).toEqual([])
 	})
 
+	it("drops the remote messages kept from a failed try, so that the stopped task waits for a new decision", async () => {
+		seedRegistry(provider, mockTask1)
+		const registry = provider["taskRegistry"]
+		const message = { id: "m", timestamp: 1, text: "from the dashboard", remote: true }
+		registry.keepRemoteMessages(mockTask1.taskId, [message])
+		registry.keepRemoteMessages("another-task", [message])
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		const keptAtRestore: string[][] = []
+		vi.spyOn(provider, "createTaskWithHistoryItem").mockImplementation(async () => {
+			keptAtRestore.push([...registry.undelivered.keys()])
+			return mockTask1 as unknown as Task
+		})
+
+		await provider.cancelTask()
+
+		expect(keptAtRestore).toEqual([["another-task"]])
+	})
+
 	it("calls beforeStop right before the task stops, and not when reading its history fails first", async () => {
 		const order: string[] = []
 		// Only the members that cancelTask uses. Constructing a real Task starts it.

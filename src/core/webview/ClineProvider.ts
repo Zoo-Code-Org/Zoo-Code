@@ -1608,18 +1608,18 @@ export class ClineProvider
 		// remote session stops a restore in place only before the first change. After that it finishes, or the open task
 		// would go on with changed settings. Any other restore would leave the user without a task.
 		let started = !isRehydratingCurrentTask
-		const assertStillWanted = () => {
+		const assertStillWanted = (changesNow = false) => {
 			if (!options?.beforeReplace) return
 			if (this.getCurrentTask() !== openAfterEviction) throw new TaskSupersededError()
 			if (!started) options.beforeReplace()
-			started = true
+			started ||= changesNow
 		}
 		// In place, the open task follows the profile, so that the two still match if a later step fails and it goes on.
 		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {
 			const beforeApply = (profile?: ProviderSettings) => {
-				assertStillWanted()
 				assertOnProvider(profile?.apiProvider, options?.onlyProvider)
 				if (profile && !profile.apiProvider) throw new Error("it has no provider")
+				assertStillWanted(!!profile)
 			}
 			const base = { persistModeConfig: false, ...persistence, expectedCurrentTaskId: historyItem.id }
 			return this.activateProviderProfile({ name }, { ...base, beforeApply })
@@ -1641,7 +1641,7 @@ export class ClineProvider
 				historyItem.mode = defaultModeSlug
 			}
 
-			assertStillWanted()
+			assertStillWanted(true)
 			await this.updateGlobalState("mode", historyItem.mode)
 
 			// Load the saved API config for the restored mode if it exists.
@@ -1655,7 +1655,6 @@ export class ClineProvider
 
 				// Update listApiConfigMeta first to ensure UI has latest data.
 				await this.updateGlobalState("listApiConfigMeta", listApiConfig)
-				assertStillWanted()
 
 				// If this mode has a saved config, use it.
 				if (savedConfigId) {
@@ -1694,7 +1693,6 @@ export class ClineProvider
 			const listApiConfig = await this.providerSettingsManager.listConfig()
 			// Keep global state/UI in sync with latest profiles for parity with mode restoration above.
 			await this.updateGlobalState("listApiConfigMeta", listApiConfig)
-			assertStillWanted()
 			const profile = listApiConfig.find(({ name }) => name === historyItem.apiConfigName)
 
 			if (profile?.name) {
@@ -3129,6 +3127,7 @@ export class ClineProvider
 
 			for (const taskId of allIdsToDelete) {
 				this.taskTitleService.cancel(taskId, "deleted")
+				this.taskRegistry.undelivered.delete(taskId)
 			}
 
 			// Delete all tasks from state in one batch
@@ -3175,6 +3174,7 @@ export class ClineProvider
 
 	async deleteTaskFromState(id: string) {
 		this.taskTitleService.cancel(id, "deleted")
+		this.taskRegistry.undelivered.delete(id)
 		await this.taskHistoryStore.delete(id)
 		this.recentTasksCache = undefined
 
@@ -4553,13 +4553,12 @@ export class ClineProvider
 
 	/** Checks the settings a new task would get from `configuration`, before any of them are saved. */
 	public async assertConfigurationAllowed(configuration: RooCodeSettings = {}, handoff?: DelegatedChildContext) {
-		const { organizationAllowList } = await this.getState({ includeTaskHistory: false })
+		const { organizationAllowList: policy } = await this.getState({ includeTaskHistory: false })
 		// A named profile is activated last and replaces every provider setting.
 		const requested = configuration.currentApiConfigName
 			? await this.providerSettingsManager.getProfile({ name: configuration.currentApiConfigName })
 			: { ...this.contextProxy.getValues(), ...configuration }
-		const settings = this.resolveProviderSettings(requested)
-		assertProfileAllowed(getEffectiveTaskApiConfiguration(settings, handoff), organizationAllowList)
+		assertProfileAllowed(getEffectiveTaskApiConfiguration(this.resolveProviderSettings(requested), handoff), policy)
 	}
 
 	// When initializing a new task, (not from history but from a tool command
@@ -4745,6 +4744,8 @@ export class ClineProvider
 		// this ensures task.initialStatus ("active") cannot overwrite "interrupted" after we
 		// persist it (issue #560).
 		const abortPromise = task.abortTask()
+		// A stopped task waits for a new decision, so a message kept from a failed try must not make it go on.
+		this.taskRegistry.undelivered.delete(task.taskId)
 
 		// Immediately mark the original instance as abandoned to prevent any residual activity
 		task.requestAbandon()

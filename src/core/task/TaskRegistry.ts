@@ -15,7 +15,8 @@ export class TaskRegistry {
 	private tasks = new Map<string, Task>()
 	private stack: string[] = []
 	private _currentTaskId: string | undefined
-	private undelivered = new Map<string, QueuedMessage[]>()
+	/** The remote messages that wait for their task to open, by task ID. A Stop or a deletion of the task drops them. */
+	readonly undelivered = new Map<string, QueuedMessage[]>()
 
 	/**
 	 * Add a task and focus it. If the task ID already exists, remove the

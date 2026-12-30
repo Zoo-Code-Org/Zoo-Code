@@ -25,8 +25,8 @@ export class RemoteCommandQueue {
 		this.arrivals = []
 	}
 
-	/** Records which task is open for the batch of commands that arrives now. */
-	arrive(openTask: { taskId: string } | undefined): ZooRemoteCommandArrival {
+	/** Records which task is open for the batch of commands that arrives now. An empty batch needs no record. */
+	arrive(openTask: { taskId: string } | undefined, commandCount = 1): ZooRemoteCommandArrival {
 		if (this.waitingIds.size === 0 && this.runningIds.size === 0) this.arrivals = []
 		const { arrivals } = this
 		const arrival = {
@@ -44,7 +44,7 @@ export class RemoteCommandQueue {
 				}
 			},
 		}
-		arrivals.push(arrival)
+		if (commandCount > 0) arrivals.push(arrival)
 		return arrival
 	}
 

@@ -499,9 +499,13 @@ describe("Single-open-task invariant", () => {
 			"keeps its mode and profile when it opens while the resume waits for %s",
 			async (step) => {
 				const { provider, registry, newer, updateGlobalState } = makeProvider()
-				const activateProviderProfile = vi.fn().mockResolvedValue(undefined)
+				const changeProfile = vi.fn()
 				Object.assign(provider, {
-					activateProviderProfile,
+					// The real one also asks before it changes anything.
+					activateProviderProfile: async (_args: unknown, options?: { beforeApply?: () => void }) => {
+						options?.beforeApply?.()
+						changeProfile()
+					},
 					evictCurrentTask: vi.fn(async () => void registry.remove("open")),
 				})
 				vi.spyOn(provider.customModesManager, "getCustomModes").mockImplementation(async () => {
@@ -520,7 +524,7 @@ describe("Single-open-task invariant", () => {
 					),
 				).rejects.toBeInstanceOf(TaskSupersededError)
 				expect(registry.getAll()).toEqual([newer])
-				expect(activateProviderProfile).not.toHaveBeenCalled()
+				expect(changeProfile).not.toHaveBeenCalled()
 				if (step === "getCustomModes") expect(updateGlobalState).not.toHaveBeenCalled()
 			},
 		)
@@ -740,6 +744,53 @@ describe("Single-open-task invariant", () => {
 				expect(registry.getAll()).toEqual([restored])
 				expect(schedule).toHaveBeenCalledTimes(1)
 			}
+		})
+
+		it.each([
+			{ profile: "a deleted profile", apiProvider: undefined, listed: false },
+			{ profile: "a profile without a provider", apiProvider: undefined, listed: true },
+			{ profile: "a profile that is refused", apiProvider: providerIdentifiers.openrouter, listed: true },
+		])("a restore in place that changed nothing, with $profile, stops when the session ends", async (saved) => {
+			const { provider, registry, updateGlobalState, schedule } = makeProvider()
+			const open = registry.current!
+			const abortTask = vi.fn()
+			Object.assign(open, { abortTask })
+			const ended = new Error("session ended")
+			let sessionOn = true
+			const { apiProvider, listed } = saved
+			// The list names a provider that the profile can have lost, or changed, by the time it is loaded.
+			const entry = { id: "p", name: "saved", apiProvider: providerIdentifiers.anthropic }
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue(listed ? [entry] : [])
+			Object.assign(provider, {
+				activateProviderProfile: vi.fn(
+					async (_args: unknown, options?: { beforeApply?: (profile?: object) => void }) => {
+						options?.beforeApply?.()
+						options?.beforeApply?.({ apiProvider })
+					},
+				),
+				assertConfigurationAllowed: vi.fn(),
+				getHistoryTaskProfile: vi.fn().mockResolvedValue(entry),
+			})
+			const state = await provider.getState()
+			Object.assign(provider, { getState: async () => ((sessionOn = false), state) })
+
+			await expect(
+				privateClineProvider.createTaskWithHistoryItem.call(
+					provider,
+					{ ...historyItem, id: "open", mode: undefined, apiConfigName: "saved" },
+					{
+						beforeReplace: () => {
+							if (!sessionOn) throw ended
+						},
+						onlyProvider: providerIdentifiers.anthropic,
+					},
+				),
+			).rejects.toBe(ended)
+
+			expect(updateGlobalState).not.toHaveBeenCalledWith("mode", expect.anything())
+			expect(abortTask).not.toHaveBeenCalled()
+			expect(registry.getAll()).toEqual([open])
+			expect(schedule).not.toHaveBeenCalled()
 		})
 
 		it("lets a restore in place be tried again when it fails before it changes anything", async () => {
