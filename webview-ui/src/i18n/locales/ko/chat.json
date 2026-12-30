@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "원격 세션이 활성화되었습니다",
 		"steerRemotelyActiveHint": "Zoo 대시보드에서 이 작업을 확인하세요.",
 		"steerRemotelyReconnecting": "원격 세션에 다시 연결하는 중",
-		"steerRemotelyReconnectingHint": "지금은 대시보드가 업데이트되지 않습니다. Zoo Code가 자동으로 계속 시도하며, 연결이 돌아오면 대시보드를 최신 상태로 맞춥니다.",
+		"steerRemotelyReconnectingHint": "지금은 대시보드가 업데이트되지 않습니다. Zoo Code가 자동으로 계속 시도하며, 연결이 돌아오면 업데이트를 다시 보냅니다.",
 		"remoteSession": "원격",
 		"openRemoteDashboard": "대시보드 열기",
 		"endRemoteSession": "원격 세션 종료"

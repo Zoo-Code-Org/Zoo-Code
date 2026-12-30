@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "远程会话已开启",
 		"steerRemotelyActiveHint": "请在 Zoo 控制台中查看此任务。",
 		"steerRemotelyReconnecting": "正在重新连接远程会话",
-		"steerRemotelyReconnectingHint": "控制台目前收不到更新。Zoo Code 会自动继续尝试，连接恢复后会将控制台同步到最新状态。",
+		"steerRemotelyReconnectingHint": "控制台目前收不到更新。Zoo Code 会自动继续尝试，连接恢复后会继续发送更新。",
 		"remoteSession": "远程",
 		"openRemoteDashboard": "打开控制台",
 		"endRemoteSession": "结束远程会话"

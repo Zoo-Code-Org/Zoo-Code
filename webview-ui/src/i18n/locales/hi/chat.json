@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "रिमोट सत्र सक्रिय है",
 		"steerRemotelyActiveHint": "इस कार्य को Zoo डैशबोर्ड से देखें।",
 		"steerRemotelyReconnecting": "रिमोट सत्र से फिर से कनेक्ट हो रहा है",
-		"steerRemotelyReconnectingHint": "डैशबोर्ड को अभी अपडेट नहीं मिल रहे हैं। Zoo Code अपने आप कोशिश करता रहता है और कनेक्शन लौटने पर डैशबोर्ड को अपडेट कर देगा।",
+		"steerRemotelyReconnectingHint": "डैशबोर्ड को अभी अपडेट नहीं मिल रहे हैं। Zoo Code अपने आप कोशिश करता रहता है और कनेक्शन लौटने पर अपडेट भेजेगा।",
 		"remoteSession": "रिमोट",
 		"openRemoteDashboard": "डैशबोर्ड खोलें",
 		"endRemoteSession": "रिमोट सत्र समाप्त करें"

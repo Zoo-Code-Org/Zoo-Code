@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "Sesja zdalna jest aktywna",
 		"steerRemotelyActiveHint": "Śledź to zadanie z panelu Zoo.",
 		"steerRemotelyReconnecting": "Ponowne łączenie z sesją zdalną",
-		"steerRemotelyReconnectingHint": "Panel nie otrzymuje teraz aktualizacji. Zoo Code sam ponawia próby i zaktualizuje panel, gdy połączenie wróci.",
+		"steerRemotelyReconnectingHint": "Panel nie otrzymuje teraz aktualizacji. Zoo Code sam ponawia próby i wyśle aktualizacje, gdy połączenie wróci.",
 		"remoteSession": "Zdalna",
 		"openRemoteDashboard": "Otwórz panel",
 		"endRemoteSession": "Zakończ sesję zdalną"

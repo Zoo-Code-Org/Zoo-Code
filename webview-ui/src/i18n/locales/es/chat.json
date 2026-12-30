@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "La sesión remota está activa",
 		"steerRemotelyActiveHint": "Sigue esta tarea desde el panel de Zoo.",
 		"steerRemotelyReconnecting": "Reconectando con la sesión remota",
-		"steerRemotelyReconnectingHint": "El panel no está recibiendo actualizaciones. Zoo Code lo sigue intentando por su cuenta y pondrá el panel al día cuando vuelva la conexión.",
+		"steerRemotelyReconnectingHint": "El panel no está recibiendo actualizaciones. Zoo Code lo sigue intentando por su cuenta y enviará las actualizaciones cuando vuelva la conexión.",
 		"remoteSession": "Remota",
 		"openRemoteDashboard": "Abrir panel",
 		"endRemoteSession": "Finalizar sesión remota"

@@ -20,6 +20,7 @@ import {
 	setZooRemoteControlAvailable,
 	setZooRemoteControlConsentedTasks,
 	withoutEventsInSnapshot,
+	withoutStatusesUpTo,
 	workspaceNicknameFromFsPath,
 	ZooRemoteControlClient,
 	ZooRemoteServerWait,
@@ -77,7 +78,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	/** The token the active session was started with; offline presence goes only to that account. */
 	private activeToken: string | undefined
 	private offlineNotice?: Promise<void>
-	private readonly transcripts = new ZooRemoteTranscripts<Task>()
+	private readonly transcripts = new ZooRemoteTranscripts<Task>(() => this.eventSeq)
 	/** The task the last online presence named. */
 	private announcedTaskId: string | undefined
 	private pendingEvents: ZooRemoteEvent[] = []
@@ -600,6 +601,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		} else {
 			this.pendingEvents = withoutEventsInSnapshot(this.pendingEvents, taskId, lastCoveredSeq, snapshot)
 		}
+		// The copy that was closed before the user reopened the task can have left its last status in the queue.
+		this.pendingEvents = withoutStatusesUpTo(this.pendingEvents, taskId, this.transcripts.reopenedAt(taskId))
 		// A snapshot has no status, and the last one sent can be from before a time the task was not shared.
 		// One that is still queued is newer than this task object, which can have been stopped meanwhile.
 		if (!this.pendingEvents.some((event) => event.taskId === taskId && event.type.startsWith("task_"))) {
@@ -619,6 +622,9 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.flushInFlight = true
 		try {
 			if (await this.publishSnapshot()) await this.flushEventsOnce()
+			this.transcripts.forgetClosed(this.provider.getCurrentTask(), (taskId) =>
+				this.pendingEvents.some((event) => event.taskId === taskId),
+			)
 		} finally {
 			this.flushInFlight = false
 		}

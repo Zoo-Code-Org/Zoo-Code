@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "リモートセッションが有効です",
 		"steerRemotelyActiveHint": "Zoo ダッシュボードからこのタスクを確認できます。",
 		"steerRemotelyReconnecting": "リモートセッションに再接続しています",
-		"steerRemotelyReconnectingHint": "現在、ダッシュボードは更新されていません。Zoo Code が自動で再試行を続け、接続が戻るとダッシュボードを最新の状態にします。",
+		"steerRemotelyReconnectingHint": "現在、ダッシュボードは更新されていません。Zoo Code が自動で再試行を続け、接続が戻ると更新の送信を再開します。",
 		"remoteSession": "リモート",
 		"openRemoteDashboard": "ダッシュボードを開く",
 		"endRemoteSession": "リモートセッションを終了"

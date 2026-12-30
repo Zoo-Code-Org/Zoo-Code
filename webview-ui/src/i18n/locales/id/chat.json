@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "Sesi jarak jauh aktif",
 		"steerRemotelyActiveHint": "Ikuti tugas ini dari dasbor Zoo.",
 		"steerRemotelyReconnecting": "Menghubungkan kembali ke sesi jarak jauh",
-		"steerRemotelyReconnectingHint": "Dasbor sedang tidak menerima pembaruan. Zoo Code terus mencoba sendiri dan akan memperbarui dasbor setelah koneksi kembali.",
+		"steerRemotelyReconnectingHint": "Dasbor sedang tidak menerima pembaruan. Zoo Code terus mencoba sendiri dan akan mengirim pembaruan setelah koneksi kembali.",
 		"remoteSession": "Jarak jauh",
 		"openRemoteDashboard": "Buka dasbor",
 		"endRemoteSession": "Akhiri sesi jarak jauh"

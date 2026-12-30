@@ -26,7 +26,7 @@
 		"steerRemotelyActive": "遠端工作階段已開啟",
 		"steerRemotelyActiveHint": "請在 Zoo 主控台中查看此任務。",
 		"steerRemotelyReconnecting": "正在重新連線到遠端工作階段",
-		"steerRemotelyReconnectingHint": "主控台目前收不到更新。Zoo Code 會自動繼續嘗試，連線恢復後會將主控台同步到最新狀態。",
+		"steerRemotelyReconnectingHint": "主控台目前收不到更新。Zoo Code 會自動繼續嘗試，連線恢復後會繼續傳送更新。",
 		"remoteSession": "遠端",
 		"openRemoteDashboard": "開啟主控台",
 		"endRemoteSession": "結束遠端工作階段"

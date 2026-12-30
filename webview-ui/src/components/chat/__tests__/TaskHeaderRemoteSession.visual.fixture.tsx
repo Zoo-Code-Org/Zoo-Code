@@ -16,10 +16,8 @@ export function TaskHeaderRemoteSessionStory({ state }: { state: RemoteSessionSt
 	return (
 		<AppProviders
 			initialState={{
-				apiConfiguration: {
-					apiProvider:
-						state === "needs-gateway" ? providerIdentifiers.anthropic : providerIdentifiers.zooGateway,
-				},
+				apiConfiguration: { apiProvider: providerIdentifiers.zooGateway },
+				remoteControlNeedsGateway: state === "needs-gateway",
 				zooCodeIsAuthenticated: true,
 				zooCodeBaseUrl: "https://www.zoocode.dev",
 				remoteControlEnabled: state === "active" || state === "reconnecting",
