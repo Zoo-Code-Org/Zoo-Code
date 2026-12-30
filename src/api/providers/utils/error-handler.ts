@@ -9,7 +9,11 @@
  * - Enables telemetry and debugging with complete error context
  */
 
+import { APIConnectionTimeoutError, APIUserAbortError } from "openai"
+
 import i18n from "../../../i18n/setup"
+import { createAbortError, isRequestAborted, isTimeoutAbort } from "./abort-signal"
+import { createTimeoutError } from "./request-timeout"
 
 /**
  * Handles API provider errors and transforms them into user-friendly messages
@@ -162,4 +166,66 @@ export function handleProviderError(
  */
 export function handleOpenAIError(error: unknown, providerName: string): Error {
 	return handleProviderError(error, providerName, { messagePrefix: "completion" })
+}
+
+/**
+ * Handles errors from OpenAI Node SDK request sites with abort awareness.
+ *
+ * An abort failure (the external signal already aborted, the SDK's
+ * APIUserAbortError, or a fetch-level AbortError) is normalized to a fresh
+ * Error with name "AbortError" and a message ending in "aborted" (the Task.ts
+ * contract) instead of being wrapped as a regular completion error, which a
+ * plain rethrow of the SDK abort error would produce.
+ *
+ * When a distinct `requestSignal` records a timeout reason from the provider
+ * deadline and the error is abort-shaped, the first signal wins and this
+ * function returns a TimeoutError even if `abortSignal` aborts later. When
+ * `requestSignal` is the same object as `abortSignal` or carries the same
+ * abort reason as an aborted `abortSignal` (for example, a caller timeout
+ * signal that fired with no provider deadline or before a longer provider
+ * deadline), it stays an AbortError. An SDK APIConnectionTimeoutError carries
+ * no signal order, so it returns a TimeoutError only when `abortSignal` is
+ * not aborted.
+ *
+ * @internal Exported for the provider request sites that adopt it in the follow-up
+ * #1311 splits; direct contract tests cover it here (docs/development-quality-checks.md
+ * "intentional direct-test seam").
+ */
+export function handleOpenAIRequestError(
+	error: unknown,
+	providerName: string,
+	abortSignal?: AbortSignal,
+	requestSignal?: AbortSignal,
+): Error {
+	// A terminal HTTP failure keeps its own identity even when the caller stops in the same tick:
+	// backoff reads the top-level status, so masking a 401/429 as AbortError hides the provider error.
+	if (hasNumericHttpStatus(error)) return handleOpenAIError(error, providerName)
+
+	// Classify timeouts before the abort branch so the first signal wins on a merged signal and a
+	// native AbortError from the SDK JSON body read stays a timeout. Require requestSignal to differ
+	// from abortSignal and not share the abort reason of an aborted caller signal, so a caller
+	// timeout signal stays an AbortError whether or not a longer provider deadline is merged.
+	// Non-abort failures (such as a SyntaxError after the deadline fired) still fall through to the
+	// provider wrap. APIConnectionTimeoutError has no signal-order data, so an aborted caller signal
+	// wins for it.
+	if (
+		(error instanceof APIConnectionTimeoutError && !abortSignal?.aborted) ||
+		(requestSignal !== abortSignal &&
+			isTimeoutAbort(requestSignal) &&
+			!(abortSignal?.aborted && requestSignal?.reason === abortSignal.reason) &&
+			isRequestAborted(error))
+	) {
+		// Keep a timeout distinct from a user cancellation and attach the original SDK error as cause.
+		const timeoutError = createTimeoutError(providerName, "completion request")
+		timeoutError.cause = error
+		return timeoutError
+	}
+
+	if (
+		abortSignal?.aborted ||
+		(error instanceof Error && (error.name === "AbortError" || error instanceof APIUserAbortError))
+	) {
+		return createAbortError(providerName, error)
+	}
+	return handleOpenAIError(error, providerName)
 }
