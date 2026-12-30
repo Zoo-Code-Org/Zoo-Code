@@ -73,15 +73,14 @@ describe("isOutdatedCompletion", () => {
 	const completed = { type: "task_completed", taskId: "t1" } as const
 
 	it.each([
-		["the reopened copy offers to resume", completed, { taskId: "t1", taskStatus: TaskStatus.Resumable }, true],
-		["the reopened copy shows its result", completed, { taskId: "t1", taskStatus: TaskStatus.Idle }, true],
-		["the task itself is open", completed, { taskId: "t1", taskStatus: TaskStatus.Running }, false],
-		["another task is open", completed, { taskId: "t2", taskStatus: TaskStatus.Resumable }, false],
+		["a reopened copy is open", completed, { taskId: "t1", runState: { phase: "running" } }, true],
+		["the task itself is open", completed, { taskId: "t1", runState: { phase: "completed" } }, false],
+		["another task is open", completed, { taskId: "t2", runState: { phase: "running" } }, false],
 		["no task is open", completed, undefined, false],
 		[
 			"it is another event",
 			{ type: "task_resumable", taskId: "t1" } as const,
-			{ taskId: "t1", taskStatus: TaskStatus.Resumable },
+			{ taskId: "t1", runState: { phase: "running" } },
 			false,
 		],
 	])("when %s", (_case, event, open, outdated) => {

@@ -1184,7 +1184,8 @@ describe("ZooRemoteControlBridge", () => {
 
 			vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_other_account")
 			fireTokenChange()
-			provider.getCurrentTask.mockReturnValue({ taskId: "task-1", taskStatus: TaskStatus.Running })
+			const runState = { phase: "completed" }
+			provider.getCurrentTask.mockReturnValue({ taskId: "task-1", taskStatus: TaskStatus.Running, runState })
 			const started = bridge.setSessionActive(true, "task-1")
 			provider.emit(RooCodeEventName.TaskCompleted, "task-1")
 			finishSync({ ok: true, status: 200 })
@@ -1891,10 +1892,11 @@ describe("ZooRemoteControlBridge", () => {
 		})
 
 		it("still reports that a task finished when more messages follow than the queue holds", async () => {
-			useLiveTask()
+			const task = useLiveTask()
 			const bridge = await activateEligibleBridge()
 			await vi.advanceTimersByTimeAsync(100)
 			client.postEvents.mockClear()
+			task.runState.phase = "completed"
 			provider.emit(RooCodeEventName.TaskCompleted, "task-1")
 			for (let ts = 1; ts <= 1_001; ts += 1) emitMessage(ts)
 			await vi.advanceTimersByTimeAsync(200)
@@ -1940,19 +1942,29 @@ describe("ZooRemoteControlBridge", () => {
 			bridge.dispose()
 		})
 
-		it("does not show a reopened task as finished when the save of its old copy ends late", async () => {
-			const task = useLiveTask({ pendingAskTs: 42 })
-			const bridge = await activateEligibleBridge()
-			await vi.advanceTimersByTimeAsync(200)
-			client.postEvents.mockClear()
+		it.each([
+			{ copy: "waits to be resumed", resumed: false, expected: ["task_resumable"] },
+			{ copy: "is running again", resumed: true, expected: ["task_resumable", "task_active"] },
+		])(
+			"does not show a reopened task that $copy as finished when the save of its old copy ends late",
+			async ({ resumed, expected }) => {
+				const task = useLiveTask({ pendingAskTs: 42 })
+				const bridge = await activateEligibleBridge()
+				await vi.advanceTimersByTimeAsync(200)
+				client.postEvents.mockClear()
 
-			task.taskStatus = TaskStatus.Resumable
-			provider.emit(RooCodeEventName.TaskResumable, "task-1")
-			provider.emit(RooCodeEventName.TaskCompleted, "task-1")
-			await vi.advanceTimersByTimeAsync(200)
-			expect(sentEvents().map(({ type }) => type)).toEqual(["task_resumable"])
-			bridge.dispose()
-		})
+				task.taskStatus = TaskStatus.Resumable
+				provider.emit(RooCodeEventName.TaskResumable, "task-1")
+				if (resumed) {
+					task.taskStatus = TaskStatus.Running
+					provider.emit(RooCodeEventName.TaskActive, "task-1")
+				}
+				provider.emit(RooCodeEventName.TaskCompleted, "task-1")
+				await vi.advanceTimersByTimeAsync(200)
+				expect(sentEvents().map(({ type }) => type)).toEqual(expected)
+				bridge.dispose()
+			},
+		)
 
 		it("shows a task as finished only once its accepted result is saved", async () => {
 			const task = useLiveTask({ pendingAskTs: 42 })
