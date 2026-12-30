@@ -236,7 +236,7 @@ function scheduleTask(
 export type HistoryTaskOptions = {
 	startTask?: boolean
 	skipPreparation?: boolean
-	/** Called before the open task closes, where throwing leaves it open. Later, only a task the user opens stops this one. */
+	/** Called, possibly often, until the open task closes. Throwing leaves it open. Later, only a task the user opens stops this one. */
 	beforeReplace?: () => void
 	/** Refuses, before the open task closes, a task whose own or mode's profile uses another provider. */
 	onlyProvider?: ProviderSettings["apiProvider"]
@@ -1596,11 +1596,13 @@ export class ClineProvider
 		// Eviction takes the open task off the stack before it first waits, so any other change is the user's.
 		const eviction = isRehydratingCurrentTask ? undefined : this.evictCurrentTask()
 		const openAfterEviction = this.getCurrentTask()
-		const isSuperseded = () => Boolean(options?.beforeReplace) && this.getCurrentTask() !== openAfterEviction
-		// Checked before each change to the IDE's mode or profile, which the user's newer task now uses. Nothing else
-		// stops the restore from here on, even the end of the remote session: the user would be left without a task.
+		// Checked before each change to the IDE's mode or profile, which the user's newer task now uses. The end of the
+		// remote session only stops a restore in place, whose open task runs on until it is replaced below. Any other
+		// would leave the user without a task.
 		const assertStillWanted = () => {
-			if (isSuperseded()) throw new TaskSupersededError()
+			if (!options?.beforeReplace) return
+			if (this.getCurrentTask() !== openAfterEviction) throw new TaskSupersededError()
+			if (isRehydratingCurrentTask) options.beforeReplace()
 		}
 		// A guarded restore can still be stopped, so the open task keeps its settings until it is replaced.
 		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {

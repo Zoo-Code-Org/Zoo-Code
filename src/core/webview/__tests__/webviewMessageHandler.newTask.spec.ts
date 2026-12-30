@@ -228,6 +228,20 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		expect(currentTask.handleWebviewAskResponse).toHaveBeenCalledTimes(queued ? 0 : 1)
 	})
 
+	it("does not let a button for a prompt that was answered already change what the task does next", async () => {
+		currentTask.unansweredAskTs.mockReturnValue(undefined)
+		resolveImageMentions.mockResolvedValueOnce({ text, images: [] })
+		await webviewMessageHandler(providerAsClineProvider, {
+			type: "askResponse",
+			askResponse: "noButtonClicked",
+			askTs: 5,
+			text,
+			segments,
+		})
+		expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+		expect(currentTask.messageQueueService.addMessage.mock.calls).toEqual([[text, [], segments, { remote: true }]])
+	})
+
 	it("keeps a reply to an answered prompt for the next one, also when a file edit finishes before it", async () => {
 		const queue = new MessageQueueService()
 		Object.assign(currentTask, { messageQueueService: queue })

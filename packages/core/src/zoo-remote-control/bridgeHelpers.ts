@@ -259,13 +259,14 @@ export function blockingAskTimestamp(
 
 /**
  * Whether the chat box answered a prompt that is no longer the open one, because the dashboard answered it first.
- * Without an open prompt only a typed reply is stale: the next prompt would discard it.
+ * Without an open prompt, a typed reply is stale because the next prompt would discard it, and an answer that names its
+ * prompt is stale because that prompt is closed.
  */
 export function isStaleAskResponse(
 	{ askResponse, askTs }: { askResponse?: string; askTs?: number },
 	openAskTs: number | undefined,
 ) {
-	if (openAskTs === undefined) return askResponse === "messageResponse"
+	if (openAskTs === undefined && askResponse === "messageResponse") return true
 	return askTs !== undefined && askTs !== openAskTs
 }
 

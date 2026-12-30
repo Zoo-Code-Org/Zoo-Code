@@ -422,7 +422,8 @@ describe("isStaleAskResponse", () => {
 		{ askResponse: "messageResponse", askTs: 5, open: 9, stale: true },
 		{ askResponse: "yesButtonClicked", askTs: undefined, open: 9, stale: false },
 		{ askResponse: "messageResponse", askTs: 5, open: undefined, stale: true },
-		{ askResponse: "yesButtonClicked", askTs: 5, open: undefined, stale: false },
+		{ askResponse: "yesButtonClicked", askTs: 5, open: undefined, stale: true },
+		{ askResponse: "yesButtonClicked", askTs: undefined, open: undefined, stale: false },
 	])("is $stale for $askResponse to prompt $askTs when prompt $open is open", ({ open, stale, ...answer }) => {
 		expect(isStaleAskResponse(answer, open)).toBe(stale)
 	})

@@ -699,6 +699,39 @@ describe("Single-open-task invariant", () => {
 			expect(schedule).toHaveBeenCalledTimes(1)
 		})
 
+		it.each([
+			{ step: "getCustomModes", changesMode: false },
+			{ step: "getState", changesMode: true },
+		] as const)(
+			"keeps running when the remote session ends before a restore in place replaces it, during $step",
+			async ({ step, changesMode }) => {
+				const { provider, registry, updateGlobalState, schedule } = makeProvider()
+				const open = registry.current!
+				const abortTask = vi.fn()
+				Object.assign(open, { abortTask })
+				const ended = new Error("session ended")
+				let sessionOn = true
+				const owner = step === "getState" ? provider : provider.customModesManager
+				const original = (owner as unknown as Record<string, () => Promise<unknown>>)[step]
+				Object.assign(owner, { [step]: async () => ((sessionOn = false), original()) })
+				await expect(
+					privateClineProvider.createTaskWithHistoryItem.call(
+						provider,
+						{ ...historyItem, id: "open", apiConfigName: "gone" },
+						{
+							beforeReplace: () => {
+								if (!sessionOn) throw ended
+							},
+						},
+					),
+				).rejects.toBe(ended)
+				expect(updateGlobalState.mock.calls.some(([key]) => key === "mode")).toBe(changesMode)
+				expect(abortTask).not.toHaveBeenCalled()
+				expect(registry.getAll()).toEqual([open])
+				expect(schedule).not.toHaveBeenCalled()
+			},
+		)
+
 		it.each(["start", "resume while evicting", "resume while restoring"] as const)(
 			"leaves a task open when the remote session ends during a %s, once the open one has closed",
 			async (step) => {
