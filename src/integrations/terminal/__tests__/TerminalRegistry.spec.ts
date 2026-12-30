@@ -140,6 +140,15 @@ describe("TerminalRegistry", () => {
 	})
 
 	describe("getOrCreateTerminal", () => {
+		it.each(["same", "other"])("does not reuse a running shell for %s", async (taskId) => {
+			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "same", "vscode")
+			first.busy = false
+			first.running = true
+			expect(await TerminalRegistry.getOrCreateTerminal("/test/path", taskId, "vscode")).not.toBe(first)
+			first.running = false
+			expect(await TerminalRegistry.getOrCreateTerminal("/test/path", "same", "vscode")).toBe(first)
+		})
+
 		it.each([true, false])("keeps queued output with its task during transfer (released=%s)", async (released) => {
 			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "owner", "vscode")
 			if (!(first instanceof Terminal)) throw new Error("Expected a VS Code terminal")

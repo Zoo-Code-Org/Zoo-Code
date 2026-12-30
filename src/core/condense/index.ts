@@ -519,13 +519,9 @@ ${commandBlocks}
 		}
 	}
 
-	// Add environment details as a separate text block if provided AND this is an automatic trigger.
-	// For manual condensing, fresh environment details will be injected on the next turn.
-	// For automatic condensing, the API request is already in progress so we need them in the summary.
-	if (isAutomaticTrigger && environmentDetails) {
-		// Consume terminal output and file notices only after a summary exists.
-		const blocks = typeof environmentDetails === "function" ? await environmentDetails() : environmentDetails
-		for (const text of blocks) {
+	// Pre-collected blocks can be counted exactly without draining any live output.
+	if (isAutomaticTrigger && typeof environmentDetails !== "function") {
+		for (const text of environmentDetails ?? []) {
 			if (text.trim()) summaryContent.push({ type: "text", text })
 		}
 	}
@@ -589,7 +585,17 @@ ${commandBlocks}
 		toolTokens = await apiHandler.countTokens([{ text: toolsText, type: "text" }])
 	}
 
-	const newContextTokens = messageTokens + toolTokens
+	let newContextTokens = messageTokens + toolTokens
+	// The live collector consumes terminal output and file notices. Run it last so a
+	// failed token count cannot discard them. Use a byte bound for these late blocks.
+	if (isAutomaticTrigger && typeof environmentDetails === "function") {
+		const blocks = await environmentDetails()
+		for (const text of blocks) {
+			if (!text.trim()) continue
+			summaryContent.splice(summaryContent.length - 1, 0, { type: "text", text })
+			newContextTokens += Buffer.byteLength(text, "utf8")
+		}
+	}
 	return { messages: newMessages, summary, cost, newContextTokens, condenseId }
 }
 

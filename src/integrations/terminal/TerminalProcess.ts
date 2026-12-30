@@ -467,10 +467,6 @@ export class TerminalProcess extends BaseTerminalProcess {
 				)
 			}
 
-			// The stream can prove completion before VS Code publishes the shell event.
-			if (sawEndMarker && this.terminal.process === this) this.terminal.running = false
-			this.terminal.activeShellExecution = undefined
-
 			this.cleanupScriptFile()
 
 			this.isHot = false
@@ -491,6 +487,15 @@ export class TerminalProcess extends BaseTerminalProcess {
 			// command is finished, we still want to consider it 'hot' in case
 			// so that api request stalls to let diagnostics catch up").
 			this.stopHotTimer()
+			// A D marker can precede the shell event. Retire only our own stream before reuse.
+			if (this.terminal.process === this) {
+				this.terminal.activeShellExecution = undefined
+				if (sawEndMarker) {
+					if (this.hasUnretrievedOutput()) this.terminal.completedProcesses.unshift(this)
+					this.terminal.process = undefined
+					this.terminal.running = false
+				}
+			}
 			this.emit("completed", this.stripCursorSequences(this.removeVSCodeShellIntegration(this.fullOutput)))
 			this.emit("continue")
 		} catch (error) {

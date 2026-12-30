@@ -196,10 +196,10 @@ describe("TerminalProcess", () => {
 			expect(terminalProcess.isHot).toBe(false)
 		})
 
-		it(
+		it.each(["listening", "continued", "replaced"])(
 			"completes promptly when the D marker arrives but the stream never closes and " +
-				"onDidEndTerminalShellExecution never fires (VSCode #316556 / #250764)",
-			async () => {
+				"onDidEndTerminalShellExecution never fires (owner=%s, VSCode #316556 / #250764)",
+			async (owner) => {
 				let lines: string[] = []
 				let completedOutput: string | undefined
 
@@ -236,6 +236,9 @@ describe("TerminalProcess", () => {
 
 				mockTerminalInfo.running = true
 				const runPromise = terminalProcess.run("test command")
+				const replacement = new TestTerminalProcess(mockTerminalInfo)
+				if (owner !== "listening") terminalProcess.continue()
+				if (owner === "replaced") mockTerminalInfo.process = replacement
 				terminalProcess.emit("stream_available", mockStream)
 
 				// No shell_execution_complete is ever emitted here -- the fix must not
@@ -244,8 +247,20 @@ describe("TerminalProcess", () => {
 
 				expect(lines).toEqual(["some output", ""])
 				expect(completedOutput).toBe("some output\n")
-				expect(mockTerminalInfo.running).toBe(false)
+				expect(mockTerminalInfo.running).toBe(owner === "replaced")
 				expect(terminalProcess.isHot).toBe(false)
+				if (owner === "replaced") {
+					expect(mockTerminalInfo.process).toBe(replacement)
+					expect(mockTerminalInfo.completedProcesses).toEqual([])
+					hangForever()
+					return
+				}
+				expect(mockTerminalInfo.process).toBeUndefined()
+				expect(mockTerminalInfo.completedProcesses).toEqual(owner === "continued" ? [terminalProcess] : [])
+				mockTerminalInfo.shellExecutionComplete({ exitCode: 0 })
+				mockTerminalInfo.process = replacement
+				expect(mockTerminalInfo.getUnretrievedOutput()).toBe(owner === "continued" ? "some output\n" : "")
+				expect(mockTerminalInfo.getUnretrievedOutput()).toBe("")
 
 				// Clean up the still-pending generator await so it doesn't leak between tests.
 				hangForever()

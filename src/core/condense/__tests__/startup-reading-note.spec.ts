@@ -145,8 +145,9 @@ describe("startup-reading note", () => {
 			expect(result.summary).toBe(summaryText)
 			expect(provider.countTokens).toHaveBeenCalledWith([
 				{ type: "text", text: "Current mode instructions require reading rules and an applicable skill" },
-				...content,
+				...content.filter((block) => block.text !== environmentDetails),
 			])
+			expect(result.newContextTokens).toBe(100 + (isAutomaticTrigger ? Buffer.byteLength(environmentDetails) : 0))
 			for (const reader of [readFile, readFileCallback, readFileSync, readWorkspaceFile, executeCommand]) {
 				expect(reader).not.toHaveBeenCalled()
 			}
@@ -154,6 +155,29 @@ describe("startup-reading note", () => {
 			expect(provider.createMessage.mock.calls[0][2]).toBeUndefined()
 		},
 	)
+
+	it.each([1, 2])("leaves observations unread when token count %i fails", async (failure) => {
+		const provider = createProvider()
+		const collect = vi.fn(async () => [environmentDetails])
+		if (failure === 2) provider.countTokens.mockResolvedValueOnce(100)
+		provider.countTokens.mockRejectedValueOnce(new Error("count failed"))
+		await expect(
+			summarizeConversation({
+				messages: initialHistory(),
+				apiHandler: provider.apiHandler,
+				systemPrompt: "system",
+				taskId: "late-observations",
+				isAutomaticTrigger: true,
+				environmentDetails: collect,
+				metadata: {
+					taskId: "late-observations",
+					tools: [{ type: "function", function: { name: "read_file", parameters: { type: "object" } } }],
+				},
+			}),
+		).rejects.toThrow("count failed")
+		expect(provider.countTokens).toHaveBeenCalledTimes(failure)
+		expect(collect).not.toHaveBeenCalled()
+	})
 
 	it("projects old snapshots out of the summary request and keeps generated snapshots replaceable", async () => {
 		const text = (text: string) => ({ type: "text" as const, text })
