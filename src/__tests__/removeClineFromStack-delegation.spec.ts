@@ -232,10 +232,10 @@ describe("ClineProvider failed history restoration cleanup", () => {
 	})
 
 	it.each([
-		{ outcome: "gives the next try the remote messages, once", stopped: false, error: new Error("read failed") },
-		{ outcome: "gives them too when it is removed", stopped: false, error: new PendingActionSettlementError("no") },
-		{ outcome: "drops them when the user stopped it", stopped: true, error: new Error("aborted") },
-	])("$outcome", async ({ stopped, error }) => {
+		{ outcome: "gives the next try the remote messages, once", got: 2, error: new Error("read failed") },
+		{ outcome: "gives them too when it is removed", got: 1, error: new PendingActionSettlementError("no") },
+		{ outcome: "drops them when the user stopped it", got: 0, error: new Error("aborted") },
+	])("$outcome", async ({ got, error }) => {
 		// Supplies only the members of Task that the registry and the clean-up use: taskId, abort, emit, dispose and
 		// messageQueueService. A real one needs a provider and storage.
 		const makeTask = (abort = false) => {
@@ -243,7 +243,7 @@ describe("ClineProvider failed history restoration cleanup", () => {
 			const dispose = async () => messageQueueService.dispose()
 			return { taskId: "parent", abort, emit: vi.fn(), dispose, messageQueueService } as unknown as Task
 		}
-		const [failed, retried, reopened] = [makeTask(stopped), makeTask(), makeTask()]
+		const [failed, retried, reopened] = [makeTask(got === 0), makeTask(), makeTask()]
 		const taskRegistry = new TaskRegistry()
 		const provider = { taskRegistry, taskEventListeners: new Map(), log: vi.fn() } as unknown as ClineProvider
 		taskRegistry.push(failed)
@@ -251,6 +251,12 @@ describe("ClineProvider failed history restoration cleanup", () => {
 		failed.messageQueueService.addMessage("from the dashboard", undefined, undefined, { remote: true })
 
 		await privateClineProvider.cleanupFailedHistoryTask.call(provider, failed, error)
+		// It stays open unless it was removed, so it still takes messages, and the user can remove one.
+		const send = (text: string) =>
+			failed.messageQueueService.addMessage(text, undefined, undefined, { remote: true })
+		const removed = send("removed by the user")
+		send("sent after it failed")
+		failed.messageQueueService.removeMessage(removed!.id)
 		await failed.dispose()
 		for (const next of [retried, reopened]) {
 			taskRegistry.push(next)
@@ -258,7 +264,7 @@ describe("ClineProvider failed history restoration cleanup", () => {
 		}
 
 		expect(retried.messageQueueService.messages.map(({ text }) => text)).toEqual(
-			stopped ? [] : ["from the dashboard"],
+			["from the dashboard", "sent after it failed"].slice(0, got),
 		)
 		expect(reopened.messageQueueService.messages).toEqual([])
 	})

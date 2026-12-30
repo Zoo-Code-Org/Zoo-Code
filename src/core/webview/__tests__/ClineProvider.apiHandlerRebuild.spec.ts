@@ -1013,6 +1013,34 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		}
 	})
 
+	test.each([{ runToCompletion: true }, {}])(
+		"a change that timed out while it waited lets no later one overtake the running one (%o)",
+		async (options) => {
+			vi.useFakeTimers()
+			try {
+				const ran: string[] = []
+				let finishRunning!: () => void
+				const running = new Promise<void>((resolve) => (finishRunning = resolve))
+				const change = (name: string) => async (signal: AbortSignal) => void (signal.aborted || ran.push(name))
+				const enqueue = provider["enqueueProviderProfileMutation"].bind(provider)
+				const first = enqueue(() => running, { runToCompletion: true })
+				const waits = enqueue(change("waits"), options)
+				const timeouts = Promise.all([first, waits].map((c) => expect(c).rejects.toThrow("timed out")))
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+				await timeouts
+				const later = enqueue(change("later"))
+				await vi.advanceTimersByTimeAsync(100)
+				expect(ran).toEqual([])
+
+				finishRunning()
+				await later
+				expect(ran).toEqual(options.runToCompletion ? ["waits", "later"] : ["later"])
+			} finally {
+				vi.useRealTimers()
+			}
+		},
+	)
+
 	test.each([
 		{ later: "another profile", name: "later-config" },
 		{ later: "the same profile", name: "slow-config" },

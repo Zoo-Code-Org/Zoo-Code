@@ -455,10 +455,9 @@ export class ClineProvider
 
 		// Advance from the timeout-bounded result. Each fn checks its AbortSignal before
 		// writing state, so advancing the queue on timeout cannot produce stale overwrites.
-		this.providerProfileMutationQueue = (options.runToCompletion ? run : callerResult).then(
-			() => undefined,
-			() => undefined,
-		)
+		// One that times out while it waits must not let the next one overtake what it waited for.
+		const turn = options.runToCompletion ? run : callerResult
+		this.providerProfileMutationQueue = Promise.allSettled([this.providerProfileMutationQueue, turn]).then(() => {})
 		return callerResult
 	}
 
@@ -2383,10 +2382,9 @@ export class ClineProvider
 		guard?: QueuedChangeGuard,
 	): Promise<boolean> {
 		let partialState = false
-		// Stays set when the guard throws.
-		let refused = false
-		// Set once the caller hears of a failure, which can be a timeout while the change still waits for its turn.
-		let reported = false
+		// `refused` stays set when the guard throws. `reported` is set once the caller hears of a failure, which can be
+		// a timeout while the change still waits for its turn.
+		let [refused, reported] = [false, false]
 		const openTaskId = guard?.expectedCurrentTaskId
 
 		try {

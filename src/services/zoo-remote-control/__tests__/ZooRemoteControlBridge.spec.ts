@@ -6,6 +6,7 @@ import { providerIdentifiers, RooCodeEventName, TaskStatus, zooGatewayDefaultMod
 import {
 	getZooRemoteControlAvailable,
 	isZooRemoteControlTaskConsented,
+	OpenedTaskStoppedError,
 	type ZooRemoteControlClient,
 	ZooRemoteServerWait,
 } from "@roo-code/core"
@@ -2113,9 +2114,38 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("runs the next start after one whose task the user closed before it ran", async () => {
+		useLiveTask()
+		// The provider's own tests cover that it makes this call before it closes anything.
+		type StartOptions = { beforeReplace: () => void }
+		provider.createTask.mockImplementationOnce(async (...args: unknown[]) => {
+			;(args[3] as StartOptions).beforeReplace()
+			return Object.assign(useLiveTask({ taskId: "task-2" }), { abort: true })
+		})
+		provider.createTask.mockImplementationOnce(async (...args: unknown[]) => {
+			;(args[3] as StartOptions).beforeReplace()
+			return useLiveTask({ taskId: "task-3" })
+		})
+		const bridge = await activateEligibleBridge()
+		const commands = ["closed", "next"].map((commandId) => ({
+			commandId,
+			type: "start_task",
+			payload: { text: commandId },
+		}))
+		client.getCommands.mockResolvedValueOnce({ ok: true, status: 200, body: { commands } })
+		// This shares the task that the first start opens, so only the order of the starts can refuse the second one.
+		provider.emit(RooCodeEventName.TaskDelegated, "task-1", "task-2")
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.ackCommand.mock.calls.map(([ack]) => [ack.commandId, ack.errorCode ?? ack.status])).toEqual([
+			["closed", "execution_failed"],
+			["next", "acked"],
+		])
+		bridge.dispose()
+	})
+
 	it("reports a resume as failed when the user stopped the task before it was ready", async () => {
 		useLiveTask()
-		api.resumeTask.mockRejectedValueOnce(new Error("The task was stopped before it resumed"))
+		api.resumeTask.mockRejectedValueOnce(new OpenedTaskStoppedError("task-1"))
 		const bridge = await activateEligibleBridge()
 		client.getCommands.mockResolvedValueOnce({
 			ok: true,
@@ -2127,7 +2157,7 @@ describe("ZooRemoteControlBridge", () => {
 			commandId: "r",
 			status: "failed",
 			errorCode: "execution_failed",
-			message: "The task was stopped before it resumed",
+			message: "The task was stopped before it ran",
 		})
 		bridge.dispose()
 	})
