@@ -7,6 +7,7 @@ import {
 	currentStatusEventType,
 	isOutdatedCompletion,
 	wasDeletedFrom,
+	withoutDeletedMessages,
 	withoutEventsInSnapshot,
 	withoutStatusesUpTo,
 } from "../bridgeHelpers.js"
@@ -119,6 +120,33 @@ describe("withoutStatusesUpTo", () => {
 		]
 		const dropped = [event(1, "task_idle"), event(2, "task_aborted")]
 		expect(withoutStatusesUpTo([...dropped, ...kept] as ZooRemoteEvent[], "t1", 2)).toEqual(kept)
+	})
+})
+
+describe("withoutDeletedMessages", () => {
+	it("drops only the task's messages that the user deleted", () => {
+		const event = (seq: number, ts?: number, taskId = "t1") =>
+			({
+				type: ts === undefined ? "task_idle" : "message",
+				taskId,
+				seq,
+				timestamp: seq,
+				...(ts === undefined ? {} : { message: { ts, type: "say" } }),
+			}) as ZooRemoteEvent
+		const [kept, deleted, otherTask, status, keptUpdate] = [
+			event(1, 10),
+			event(2, 20),
+			event(3, 20, "t2"),
+			event(4),
+			event(5, 10),
+		]
+		const task = { taskId: "t1", clineMessages: [{ ts: 10, type: "say" }] as ClineMessage[] }
+		expect(withoutDeletedMessages([kept, deleted, otherTask, status, keptUpdate], task)).toEqual([
+			kept,
+			otherTask,
+			status,
+			keptUpdate,
+		])
 	})
 })
 
