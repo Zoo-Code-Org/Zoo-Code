@@ -3858,6 +3858,7 @@ describe("ClineProvider", () => {
 		"read failed",
 		"post dropped",
 		"superseded by dropped post",
+		"accepted then dropped",
 		"superseded by accepted post",
 		"recovered",
 		"pending recovery",
@@ -3877,7 +3878,9 @@ describe("ClineProvider", () => {
 			posted.push(message)
 			if (posted.length === 1) return initialDelivery
 			return Promise.resolve(
-				!["post dropped", "superseded by dropped post"].includes(outcome) || posted.length !== 2,
+				outcome === "accepted then dropped"
+					? posted.length !== 3
+					: !["post dropped", "superseded by dropped post"].includes(outcome) || posted.length !== 2,
 			)
 		})
 
@@ -3896,6 +3899,7 @@ describe("ClineProvider", () => {
 			}
 			let finishDeferred: (() => void) | undefined
 			if (
+				outcome === "accepted then dropped" ||
 				outcome === "superseded by dropped post" ||
 				outcome === "superseded by accepted post" ||
 				outcome === "recovered" ||
@@ -3910,7 +3914,12 @@ describe("ClineProvider", () => {
 				deliver(true)
 				await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
 				try {
-					if (outcome === "superseded by dropped post" || outcome === "superseded by accepted post") {
+					if (outcome === "accepted then dropped") {
+						await provider.postStateToWebviewWithoutTaskHistory()
+						task.clineMessages.push({ ...ask, ts: 124, text: "echo latest" })
+						await provider.postStateToWebviewWithoutTaskHistory()
+						expect(posted).toHaveLength(3)
+					} else if (outcome === "superseded by dropped post" || outcome === "superseded by accepted post") {
 						await provider.postStateToWebviewWithoutTaskHistory()
 						expect(posted).toHaveLength(2)
 					} else {
@@ -3963,7 +3972,9 @@ describe("ClineProvider", () => {
 				provider.updateWebviewHeartbeat()
 				expect(hydrate).toHaveBeenCalledTimes(2)
 				await hydrate.mock.results[1]?.value
-				expect(posted.at(-1)?.state?.clineMessages).toEqual([ask])
+				expect(posted.at(-1)?.state?.clineMessages).toEqual(
+					outcome === "accepted then dropped" ? [ask, { ...ask, ts: 124, text: "echo latest" }] : [ask],
+				)
 				provider.updateWebviewHeartbeat()
 				expect(hydrate).toHaveBeenCalledTimes(2)
 			}

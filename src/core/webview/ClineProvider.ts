@@ -3157,7 +3157,6 @@ export class ClineProvider
 						viewEpoch === this.webviewRecoveryEpoch
 					) {
 						this.deferredTranscriptPost = false
-						const beforeCatchUp = this.clineMessagesSeq
 						let delivered = false
 						try {
 							await this.postStateToWebviewWithoutTaskHistory(() => {
@@ -3166,7 +3165,7 @@ export class ClineProvider
 						} finally {
 							if (
 								!delivered &&
-								this.lastDeliveredTranscriptSeq <= beforeCatchUp &&
+								this.lastDeliveredTranscriptSeq < this.clineMessagesSeq &&
 								!this._disposed &&
 								rendererEpoch === this.transcriptRendererEpoch &&
 								viewEpoch === this.webviewRecoveryEpoch
