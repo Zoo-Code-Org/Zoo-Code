@@ -26,6 +26,10 @@ function isEnoent(error: unknown): boolean {
 	return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT"
 }
 
+function isEnotempty(error: unknown): boolean {
+	return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOTEMPTY"
+}
+
 /**
  * The approved document save reported failure: the content the user accepted never reached disk.
  * Typed so the caller's failure handling can tell a failed write from an unrelated teardown error,
@@ -223,7 +227,15 @@ export class DiffViewProvider {
 		// directories to delete if the user denies the operation. Keep them local
 		// until the stale checks pass so a cancelled open cannot overwrite a newer
 		// transaction's createdDirs.
-		const localCreatedDirs = await createDirectoriesForFile(absolutePath)
+		let localCreatedDirs: string[]
+		try {
+			localCreatedDirs = await createDirectoriesForFile(absolutePath)
+		} catch (err) {
+			if (!isEnoent(err) || isStale()) {
+				throw err
+			}
+			localCreatedDirs = await createDirectoriesForFile(absolutePath)
+		}
 		if (isStale()) {
 			await cleanupOrTransferDirs(localCreatedDirs)
 			return
@@ -883,22 +895,33 @@ export class DiffViewProvider {
 						await this.removeCreatedFile(absolutePath)
 					}
 					const remaining = [...localCreatedDirs]
+					const rmdirFailures: Array<{ dir: string; err: unknown }> = []
 					for (let i = localCreatedDirs.length - 1; i >= 0; i--) {
+						const dir = localCreatedDirs[i]
 						if (ownsSamePath()) {
 							transferCreatedDirs(remaining)
 							return
 						}
 						try {
-							await fs.rmdir(localCreatedDirs[i])
+							await fs.rmdir(dir)
 							remaining.splice(i, 1)
 						} catch (err) {
 							if (isEnoent(err)) {
 								remaining.splice(i, 1)
+							} else if (!isEnotempty(err)) {
+								rmdirFailures.push({ dir, err })
 							}
 						}
 					}
 					if (remaining.length > 0 && ownsSamePath()) {
 						transferCreatedDirs(remaining)
+						return
+					}
+					if (rmdirFailures.length > 0) {
+						const failedDirs = rmdirFailures.map((f) => f.dir).join(", ")
+						throw new Error(`Failed to remove stale directories: ${failedDirs}`, {
+							cause: rmdirFailures[0].err,
+						})
 					}
 					return
 				}

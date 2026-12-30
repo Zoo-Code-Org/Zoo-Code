@@ -2192,5 +2192,103 @@ describe("DiffViewProvider", () => {
 				resetSpy.mockRestore()
 			}
 		})
+
+		it("open() retries createDirectoriesForFile() once after ENOENT when still active", async () => {
+			const retryDir = `${mockCwd}/mkdir-retry-dir`
+			const targetPath = `${mockCwd}/mkdir-retry-dir/new-file.ts`
+			const enoentError = Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" })
+			const editor = makeTextEditor({
+				document: makeTextDocument({
+					uri: makeUri(targetPath),
+					getText: vi.fn().mockReturnValue(""),
+					isDirty: false,
+					positionAt: vi.fn().mockReturnValue(makePosition()),
+				}),
+			})
+
+			vi.mocked(createDirectoriesForFile).mockRejectedValueOnce(enoentError).mockResolvedValueOnce([retryDir])
+			vi.mocked(fs.writeFile).mockResolvedValueOnce(undefined)
+			vi.spyOn(
+				diffViewProvider as unknown as { openDiffEditor: () => Promise<vscode.TextEditor> },
+				"openDiffEditor",
+			).mockResolvedValueOnce(editor)
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "create"
+
+			await diffViewProvider.open("mkdir-retry-dir/new-file.ts")
+
+			expect(createDirectoriesForFile).toHaveBeenCalledTimes(2)
+			expect(fs.writeFile).toHaveBeenCalledWith(targetPath, "")
+			expect(diffViewProvider["createdDirs"]).toEqual([retryDir])
+			expect(diffViewProvider["activeDiffEditor"]).toBe(editor)
+		})
+
+		it("revertChanges() throws with affected directory path when stale different-path rmdir fails with EACCES", async () => {
+			const oldRelPath = "old-eacces/a.ts"
+			const oldDir = `${mockCwd}/old-eacces`
+			const oldTargetPath = `${mockCwd}/old-eacces/a.ts`
+			const newRelPath = "b-eacces.ts"
+			const newTargetPath = `${mockCwd}/b-eacces.ts`
+			const eaccesError = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+			const newerEditor = makeTextEditor({
+				document: makeTextDocument({
+					uri: makeUri(newTargetPath),
+					getText: vi.fn().mockReturnValue(""),
+					isDirty: false,
+					positionAt: vi.fn().mockReturnValue(makePosition()),
+				}),
+			})
+
+			let resolveStat!: (value: { size: number }) => void
+			let markStatEntered!: () => void
+			const statEntered = new Promise<void>((resolve) => {
+				markStatEntered = resolve
+			})
+			const statGate = new Promise<{ size: number }>((resolve) => {
+				resolveStat = resolve
+			})
+
+			vi.mocked(fs.stat).mockImplementationOnce(async () => {
+				markStatEntered()
+				return statGate as unknown as ReturnType<typeof fs.stat> extends Promise<infer R> ? R : never
+			})
+			vi.mocked(createDirectoriesForFile).mockResolvedValueOnce([])
+			vi.mocked(fs.writeFile).mockResolvedValueOnce(undefined)
+			vi.mocked(fs.rmdir).mockRejectedValueOnce(eaccesError)
+			vi.spyOn(
+				diffViewProvider as unknown as { openDiffEditor: () => Promise<vscode.TextEditor> },
+				"openDiffEditor",
+			).mockResolvedValueOnce(newerEditor)
+			const resetSpy = vi.spyOn(diffViewProvider, "reset")
+
+			diffViewProvider["activeDiffEditor"] = undefined
+			diffViewProvider.editType = "create"
+			diffViewProvider["isEditing"] = true
+			diffViewProvider["relPath"] = oldRelPath
+			diffViewProvider["createdDirs"] = [oldDir]
+
+			const revertPromise = diffViewProvider.revertChanges()
+			try {
+				await statEntered
+
+				diffViewProvider.editType = "create"
+				await diffViewProvider.open(newRelPath)
+
+				resolveStat({ size: 0 })
+				await expect(revertPromise).rejects.toThrow(oldDir)
+
+				expect(fs.unlink).toHaveBeenCalledWith(oldTargetPath)
+				expect(fs.rmdir).toHaveBeenCalledWith(oldDir)
+				expect(resetSpy).not.toHaveBeenCalled()
+				expect(diffViewProvider["isEditing"]).toBe(true)
+				expect(diffViewProvider["relPath"]).toBe(newRelPath)
+				expect(diffViewProvider["activeDiffEditor"]).toBe(newerEditor)
+			} finally {
+				resolveStat({ size: 0 })
+				await revertPromise.catch(() => {})
+				resetSpy.mockRestore()
+			}
+		})
 	})
 })
