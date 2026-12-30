@@ -602,6 +602,7 @@ describe("executeCommand", () => {
 				const write = vitest.spyOn(OutputInterceptor.prototype, "write")
 				mockTerminal.runCommand.mockImplementation((_cmd: string, events: RooTerminalCallbacks) => {
 					finish = events.onCompleted
+					if (aborted === "unknown") void events.onLine("prefix", mockProcess)
 					return pending
 				})
 				const execution = executeCommandInTerminal(mockTask, {
@@ -618,8 +619,10 @@ describe("executeCommand", () => {
 					const busy = Object.assign(new Error("busy"), { code: "EBUSY" })
 					vitest.mocked(fs.stat).mockRejectedValueOnce(busy).mockRejectedValueOnce(busy)
 				} else vitest.mocked(fs.stat).mockResolvedValueOnce({ ino: 99, isDirectory: () => true } as Stats)
-				await finish("z".repeat(200000), mockProcess)
-				expect(write).not.toHaveBeenCalled()
+				write.mockClear()
+				await finish("prefix" + "z".repeat(200000), mockProcess)
+				if (aborted === "unknown") expect(write).toHaveBeenCalledExactlyOnceWith("z".repeat(200000))
+				else expect(write).not.toHaveBeenCalled()
 				if (aborted === "unknown") {
 					const finalize = vitest.mocked(OutputInterceptor.prototype.finalize)
 					expect(finalize).toHaveBeenCalledExactlyOnceWith(false, expect.any(Function))

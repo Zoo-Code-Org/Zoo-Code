@@ -627,14 +627,9 @@ export async function executeCommandInTerminal(
 				if (interceptor) {
 					// Disposal alone keeps the history. Only discard when the owner disappeared.
 					const owned = (await ownsCapture()) ?? (await ownsCapture())
-					if (owned !== true) {
-						replaced = owned === false
-						if (replaced) await interceptor.finalize(true)
-						else {
-							// Recheck after close so a transient stat failure cannot strand a private file.
-							const closed = await interceptor.finalize(false, ownsCapture)
-							if (closed.artifactPath) releaseClosedCapture(closed.artifactPath)
-						}
+					if (owned === false) {
+						replaced = true
+						await interceptor.finalize(true)
 						return
 					}
 					// Both terminals detach line listeners at the background transition. Append
@@ -648,6 +643,12 @@ export async function executeCommandInTerminal(
 					// Foreground terminals can normalize escape sequences differently on completion.
 					const mismatch = detachedBeforeCompletion && !agrees
 					if (hasSuffix && agrees) interceptor.write(output.slice(interceptedChars))
+					if (owned === undefined && !mismatch) {
+						// Recheck after close so a transient stat failure cannot strand a private file.
+						const closed = await interceptor.finalize(false, ownsCapture)
+						if (closed.artifactPath) releaseClosedCapture(closed.artifactPath)
+						return
+					}
 					persistedResult = await interceptor.finalize(mismatch, ownsCapture)
 					if (mismatch) persistedResult.artifactPath = null
 					if (persistedResult.artifactPath) {
