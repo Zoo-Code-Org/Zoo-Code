@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest"
 import * as vscode from "vscode"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
+import { MessageQueueService } from "../../message-queue/MessageQueueService"
 import type { MentionSegment } from "@roo-code/types"
 import type { WebviewMessage } from "../../../shared/WebviewMessage"
 
@@ -222,9 +223,25 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		resolveImageMentions.mockResolvedValueOnce({ text, images: ["pasted"] })
 		await webviewMessageHandler(providerAsClineProvider, { type: "askResponse", askResponse, text, segments })
 		expect(currentTask.messageQueueService.addMessage.mock.calls).toEqual(
-			queued ? [[text, ["pasted"], segments]] : [],
+			queued ? [[text, ["pasted"], segments, { remote: true }]] : [],
 		)
 		expect(currentTask.handleWebviewAskResponse).toHaveBeenCalledTimes(queued ? 0 : 1)
+	})
+
+	it("keeps a reply to an answered prompt for the next one, also when a file edit finishes before it", async () => {
+		const queue = new MessageQueueService()
+		Object.assign(currentTask, { messageQueueService: queue })
+		currentTask.unansweredAskTs.mockReturnValue(undefined)
+		resolveImageMentions.mockResolvedValueOnce({ text, images: [] })
+		await webviewMessageHandler(providerAsClineProvider, {
+			type: "askResponse",
+			askResponse: "messageResponse",
+			text,
+			segments,
+		})
+		// The file edit tools drain the queue while no prompt waits, and the next prompt discards what they took.
+		expect(queue.drain()).toBeUndefined()
+		expect(queue.messages).toMatchObject([{ text }])
 	})
 
 	it.each([

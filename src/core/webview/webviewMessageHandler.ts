@@ -779,11 +779,12 @@ export const webviewMessageHandler = async (
 				const { task, text, images } = await resolveForOpenTask(segments)
 				if (!task) break
 				// The prompt can have been answered from the dashboard meanwhile. An answer must not reach the prompt
-				// that replaced it, and its text waits in the queue like any other text sent while the agent is busy.
+				// that replaced it. Its text waits like text from the dashboard, which no tool takes before a prompt can
+				// pass it on, and which approves nothing.
 				if (!isStaleAskResponse(message, task.unansweredAskTs()))
 					task.handleWebviewAskResponse(message.askResponse!, text, images, segments)
 				else if (message.askResponse !== "objectResponse")
-					task.messageQueueService.addMessage(text, images, segments)
+					task.messageQueueService.addMessage(text, images, segments, { remote: true })
 			}
 			break
 

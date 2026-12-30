@@ -151,12 +151,18 @@ describe("RemoteCommandQueue", () => {
 		})
 
 		it("forgets the batches of an ended session, and those whose commands have all run", async () => {
-			add("slow", "start_task", deferred().promise)
+			const slow = deferred()
+			add("slow", "start_task", slow.promise)
+			await settle()
+			expect(ran).toEqual(["slow"])
 			const before = queue.arrive("x")
 			queue.reset()
 			const next = queue.arrive("x")
 			before.replacedBy("a")
 			expect(next.openTaskId).toBe("x")
+			next.replacedBy("b")
+			expect(next.openTaskId).toBe("b")
+			slow.resolve()
 
 			const idle = new RemoteCommandQueue(log)
 			for (const id of ["1", "2", "3"]) idle.arrive(id)
