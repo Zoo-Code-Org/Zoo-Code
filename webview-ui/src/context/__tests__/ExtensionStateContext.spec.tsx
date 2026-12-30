@@ -817,7 +817,36 @@ describe("ExtensionStateContext", () => {
 		expect(JSON.parse(screen.getByTestId("skill-diagnostics").textContent!)).toEqual([])
 
 		// A message that omits skills entirely defaults the skills state the
-		// same way.
+		// same way (both with no prior skills and when skills are populated).
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "skills" } }))
+		})
+
+		expect(JSON.parse(screen.getByTestId("skills").textContent!)).toEqual([])
+		expect(JSON.parse(screen.getByTestId("skill-diagnostics").textContent!)).toEqual([])
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "skills",
+						skills: [
+							{
+								name: "good-skill",
+								description: "A healthy skill",
+								path: "/workspace/.roo/skills/good-skill/SKILL.md",
+								source: "project",
+							},
+						],
+					},
+				}),
+			)
+		})
+
+		expect(JSON.parse(screen.getByTestId("skills").textContent!)).toEqual([
+			expect.objectContaining({ name: "good-skill" }),
+		])
+
 		act(() => {
 			window.dispatchEvent(new MessageEvent("message", { data: { type: "skills" } }))
 		})

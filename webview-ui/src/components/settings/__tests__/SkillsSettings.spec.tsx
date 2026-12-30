@@ -357,6 +357,29 @@ describe("SkillsSettings", () => {
 		expect(reordered.map((row) => row.dataset.initialPosition)).toEqual(["2", "1", "0"])
 	})
 
+	it("keeps diagnostics and healthy skill rows in the same scrollable area while keeping Add Skill fixed", () => {
+		const manyDiagnostics: SkillDiagnostic[] = Array.from({ length: 12 }, (_, index) => ({
+			path: `/workspace/.roo/skills/broken-${index}/SKILL.md`,
+			source: "project",
+			message: `syntax error ${index}`,
+			line: index + 1,
+		}))
+
+		renderSkillsSettings(mockSkills, undefined, manyDiagnostics)
+
+		const warning = screen.getByRole("alert")
+		const scrollContainer = warning.closest(".overflow-y-auto")
+		expect(scrollContainer).not.toBeNull()
+		expect(scrollContainer).toHaveClass("flex-1", "min-h-0")
+
+		const healthySkill = screen.getByText("project-skill")
+		expect(scrollContainer).toContainElement(healthySkill)
+
+		const addSkillButton = screen.getByText("settings:skills.addSkill").closest("button")
+		expect(addSkillButton).not.toBeNull()
+		expect(scrollContainer).not.toContainElement(addSkillButton!)
+	})
+
 	it("displays project skills section when in a workspace", () => {
 		renderSkillsSettings()
 

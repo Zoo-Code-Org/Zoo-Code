@@ -3156,6 +3156,32 @@ Body.`
 			expect(mockRename).not.toHaveBeenCalled()
 		})
 
+		it("allows updating a SKILL.md inside a skills root whose relative path starts with two dots", async () => {
+			const skillDir = p(globalSkillsDir, "dotted")
+			const skillMd = p(skillDir, "SKILL.md")
+			const containedPath = p(globalSkillsDir, "..shared", "alias", "SKILL.md")
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === globalSkillsDir)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === globalSkillsDir ? ["dotted"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === skillDir) {
+					return { isDirectory: () => true }
+				}
+				throw enoent()
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === skillMd)
+			mockReadFile.mockResolvedValue("---\nname: dotted\ndescription: A skill\n---\nInstructions")
+			mockRealpath.mockImplementation(async (pathArg: string) => (pathArg === skillMd ? containedPath : pathArg))
+			mockWriteFile.mockResolvedValue(undefined)
+			mockRename.mockResolvedValue(undefined)
+
+			await skillsManager.discoverSkills()
+
+			await expect(skillsManager.updateSkillModes("dotted", "global", ["code"])).resolves.toBeUndefined()
+			expect(mockWriteFile).toHaveBeenCalledTimes(1)
+			const staged = String(mockWriteFile.mock.calls[0][0])
+			expect(mockRename).toHaveBeenCalledWith(staged, containedPath)
+		})
+
 		it("should throw error for invalid skill name", async () => {
 			await expect(skillsManager.createSkill("Invalid-Name", "global", "Description")).rejects.toThrow(
 				"Skill name must be lowercase letters/numbers/hyphens only",

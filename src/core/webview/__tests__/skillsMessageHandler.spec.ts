@@ -389,47 +389,80 @@ describe("skillsMessageHandler", () => {
 	})
 
 	describe("handleUpdateSkillModes", () => {
+		const createDeferred = () => {
+			let resolve!: () => void
+			const promise = new Promise<void>((res) => {
+				resolve = res
+			})
+			return { promise, resolve }
+		}
+
 		it("updates a skill's mode slugs successfully", async () => {
 			const provider = createMockProvider(true)
-			mockUpdateSkillModes.mockResolvedValue(undefined)
-			mockGetSkillsMetadata.mockReturnValue([mockSkills[0]])
+			const deferred = createDeferred()
+			mockUpdateSkillModes.mockReturnValue(deferred.promise)
 
-			const result = await handleUpdateSkillModes(provider, {
+			const resultPromise = handleUpdateSkillModes(provider, {
 				type: "updateSkillModes",
 				skillName: "test-skill",
 				source: "global",
 				newSkillModeSlugs: ["code"],
 			} as WebviewMessage)
 
-			expect(result).toEqual([mockSkills[0]])
 			expect(mockUpdateSkillModes).toHaveBeenCalledWith("test-skill", "global", ["code"])
+			expect(mockGetSkillsMetadata).not.toHaveBeenCalled()
+			expect(mockGetSkillDiagnostics).not.toHaveBeenCalled()
+			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
+
+			const updatedSkills = [{ ...mockSkills[0], modeSlugs: ["code"] }]
+			mockGetSkillsMetadata.mockReturnValue(updatedSkills)
+			deferred.resolve()
+
+			const result = await resultPromise
+
+			expect(result).toEqual(updatedSkills)
 			expect(mockPostMessageToWebview).toHaveBeenCalledWith({
 				type: "skills",
-				skills: [mockSkills[0]],
+				skills: updatedSkills,
 				skillDiagnostics: [],
 			})
 		})
 
 		it("clears a skill's mode restriction with empty slugs", async () => {
 			const provider = createMockProvider(true)
-			mockUpdateSkillModes.mockResolvedValue(undefined)
-			mockGetSkillsMetadata.mockReturnValue([mockSkills[1]])
+			const deferred = createDeferred()
+			mockUpdateSkillModes.mockReturnValue(deferred.promise)
 
-			const result = await handleUpdateSkillModes(provider, {
+			const resultPromise = handleUpdateSkillModes(provider, {
 				type: "updateSkillModes",
 				skillName: "project-skill",
 				source: "project",
 				newSkillModeSlugs: [],
 			} as WebviewMessage)
 
-			expect(result).toEqual([mockSkills[1]])
 			expect(mockUpdateSkillModes).toHaveBeenCalledWith("project-skill", "project", [])
+			expect(mockGetSkillsMetadata).not.toHaveBeenCalled()
+			expect(mockGetSkillDiagnostics).not.toHaveBeenCalled()
+			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
+
+			const updatedSkills = [{ ...mockSkills[1], modeSlugs: undefined }]
+			mockGetSkillsMetadata.mockReturnValue(updatedSkills)
+			deferred.resolve()
+
+			const result = await resultPromise
+
+			expect(result).toEqual(updatedSkills)
+			expect(mockPostMessageToWebview).toHaveBeenCalledWith({
+				type: "skills",
+				skills: updatedSkills,
+				skillDiagnostics: [],
+			})
 		})
 
 		it("passes undefined mode slugs and refreshes state when newSkillModeSlugs is omitted", async () => {
 			const provider = createMockProvider(true)
-			mockUpdateSkillModes.mockResolvedValue(undefined)
-			mockGetSkillsMetadata.mockReturnValue([mockSkills[0]])
+			const deferred = createDeferred()
+			mockUpdateSkillModes.mockReturnValue(deferred.promise)
 			// Forward a concrete (non-empty) diagnostic so the assertion proves the
 			// handler relays the diagnostics list rather than always posting []
 			// (which would pass even if the field were dropped or hard-coded).
@@ -442,7 +475,6 @@ describe("skillsMessageHandler", () => {
 					column: 10,
 				},
 			]
-			mockGetSkillDiagnostics.mockReturnValue(diagnostics)
 
 			const message: WebviewMessage = {
 				type: "updateSkillModes",
@@ -450,13 +482,24 @@ describe("skillsMessageHandler", () => {
 				source: "global",
 				// newSkillModeSlugs omitted
 			}
-			const result = await handleUpdateSkillModes(provider, message)
+			const resultPromise = handleUpdateSkillModes(provider, message)
 
-			expect(result).toEqual([mockSkills[0]])
 			expect(mockUpdateSkillModes).toHaveBeenCalledWith("test-skill", "global", undefined)
+			expect(mockGetSkillsMetadata).not.toHaveBeenCalled()
+			expect(mockGetSkillDiagnostics).not.toHaveBeenCalled()
+			expect(mockPostMessageToWebview).not.toHaveBeenCalled()
+
+			const updatedSkills = [{ ...mockSkills[0], modeSlugs: undefined }]
+			mockGetSkillsMetadata.mockReturnValue(updatedSkills)
+			mockGetSkillDiagnostics.mockReturnValue(diagnostics)
+			deferred.resolve()
+
+			const result = await resultPromise
+
+			expect(result).toEqual(updatedSkills)
 			expect(mockPostMessageToWebview).toHaveBeenCalledWith({
 				type: "skills",
-				skills: [mockSkills[0]],
+				skills: updatedSkills,
 				skillDiagnostics: diagnostics,
 			})
 		})
