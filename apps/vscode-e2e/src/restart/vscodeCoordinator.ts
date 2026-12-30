@@ -7,7 +7,7 @@ import type { ScenarioWorkspace } from "./scenarioWorkspace"
 export type RestartCoordinatorOptions = {
 	vscodeExecutablePath: string
 	extensionDevelopmentPath: string
-	extensionTestsPath: string
+	launch: { extensionTestsPath: string } | { driverExtensionPath: string }
 	scenario: string
 	workspace: ScenarioWorkspace
 	environment: NodeJS.ProcessEnv
@@ -35,23 +35,19 @@ function phaseArguments(options: RestartCoordinatorOptions): string[] {
 		options.workspace.workspace,
 		`--user-data-dir=${options.workspace.userData}`,
 		`--extensions-dir=${options.workspace.extensions}`,
-		// A headless runner has no keyring. Without a password store the safeStorage
-		// backend keeps context.secrets in memory, so a restart phase cannot see the
-		// profiles the create phase saved.
-		"--password-store=basic",
+		// Use the basic store for the fake profile on headless Linux.
+		...(process.platform === "linux" && "driverExtensionPath" in options.launch ? ["--password-store=basic"] : []),
 		"--no-sandbox",
 		"--disable-gpu-sandbox",
 		"--disable-updates",
 		"--skip-welcome",
 		"--skip-release-notes",
 		"--disable-workspace-trust",
-		`--extensionTestsPath=${options.extensionTestsPath}`,
+		...("driverExtensionPath" in options.launch
+			? [`--extensionDevelopmentPath=${options.launch.driverExtensionPath}`]
+			: [`--extensionTestsPath=${options.launch.extensionTestsPath}`]),
 		`--extensionDevelopmentPath=${options.extensionDevelopmentPath}`,
 	]
-}
-
-function isEnvironmentSkip(result: PhaseResult): boolean {
-	return result.status === "failed" && result.error?.message.startsWith("ENVIRONMENT_SKIP:") === true
 }
 
 async function runPhase(options: RestartCoordinatorOptions, phase: RestartPhase): Promise<PhaseResult> {
@@ -73,16 +69,6 @@ async function runPhase(options: RestartCoordinatorOptions, phase: RestartPhase)
 	})
 
 	const result = await readPhaseResult(options.workspace.results, phase)
-
-	if (isEnvironmentSkip(result)) {
-		// The scenario proves nothing where VS Code secret storage cannot persist at all.
-		// Report the limitation loudly but keep the run green; a keyring environment runs
-		// the real restart assertion.
-		console.warn(
-			`[restart:${phase}] environment skip: ${result.error?.message.slice("ENVIRONMENT_SKIP:".length).trim()}`,
-		)
-		return result
-	}
 
 	if (result.status !== "passed") {
 		throw new Error(`[restart:${phase}] phase result was not passed: ${result.error?.message ?? "unknown failure"}`)

@@ -250,6 +250,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 	const extensionState = useExtensionState()
 	const { currentApiConfigName, listApiConfigMeta, uriScheme, settingsImportedAt, mode } = extensionState
 
+	const [discardCount, setDiscardCount] = useState(0)
 	const [isDiscardDialogShow, setDiscardDialogShow] = useState(false)
 	const [isChangeDetected, setChangeDetected] = useState(false)
 	const [errorMessage, setErrorMessage] = useState<string | undefined>(undefined)
@@ -1000,6 +1001,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 	const onConfirmDialogResult = useCallback(
 		(confirm: boolean) => {
 			if (confirm) {
+				setDiscardCount((count) => count + 1)
 				// Discard changes: Reset state and flag
 				setCachedState(extensionState) // Revert to original state
 				lastDisplayedCommandSnapshot.current = displayedCommandListStamp(extensionState)
@@ -1327,6 +1329,11 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 										setApiConfigurationField={setApiConfigurationField}
 										errorMessage={errorMessage}
 										setErrorMessage={setErrorMessage}
+										headerEditorKey={JSON.stringify([
+											cachedState.mode,
+											cachedState.settingsImportedAt,
+											discardCount,
+										])}
 									/>
 								</Section>
 							</div>

@@ -1,31 +1,26 @@
 ---- MODULE ProviderHeaderSettings ----
-\* Source: the OpenAICompatible.tsx header rows (customHeaders handlers) and the row sync.
-\* Cache: SettingsView.cachedState.apiConfiguration.openAiHeaders through setApiConfigurationField.
-\* Sink: the SettingsView handleSubmit upsertApiConfiguration payload.
-\* Failure 1: a profile load or switch is replaced by stale editor rows (issue #2770).
-\* Failure 2: Save omits a header edit made less than 300 ms earlier (issue #2770).
-\* Invariant 1: LoadedHeadersSurvive. In phase "loaded" the cache and the editor hold the loaded headers.
-\* Invariant 2: SaveKeepsLatestHeaders. The saved headers equal the latest user choice.
-\* Expect: Immediate holds. StaleEditor fails invariant 1. EarlySave fails invariant 2.
-\* The two variants factor the unfixed behavior: missing row sync plus a delayed cache write.
-\* The delayed write came from PR 3415 (commit c1aa0ec5) as a keystroke debounce. Other
-\* controls already write the cache per keystroke, so the immediate write is not new churn.
-\* Result: Immediate holds in 16 states. StaleEditor fails LoadedHeadersSurvive in 4 states.
-\* EarlySave fails SaveKeepsLatestHeaders in 16 states. The fix mirrors the Immediate variant.
-\* Replay: the StaleEditor trace is the issue profile-load replay (mount rows, load, timer).
-\* The EarlySave trace is the edit-then-early-Save replay. Both reached the real Save payload.
-\* Cost: each TLC run takes less than 1 second. Agent work takes about 10 minutes.
-\* Finding: no failure beyond the two known ones. The Immediate model is the reference the
-\* investigation proposed; this commit brings the committed model in line with the fix.
-\* Property test: webview-ui/src/components/settings/__tests__/SettingsView.headers.property.spec.tsx.
-\* Storage and the restart path are oracles. The extension-host E2E covers them.
-\* Scope: one header value. Two values show every overwrite. The empty-key rule stays a util test.
+\* Source: OpenAICompatible header handlers and SettingsView profile loads.
+\* Sinks: SettingsView.handleSubmit and the ApiOptions model-list request.
+\* Failure: a load reuses the previous profile's rows or leaves Save dirty.
+\* Failure: Save loses an edit, or a cache write clears unfinished input.
+\* Expect: the old marker accepts a loaded value that equals an earlier write.
+\* Review ratchet, PR #2772 review summary: covered 0, added 8, gap 8.
+\* Added #1, #4, #5, #6, #8, #10, #12 and #14.
+\* Gaps #2, #3, #7, #9, #11, #13, #15, #16 concern the harness, branch or review text.
+\* ProfileLoad also models cache replacement on import or discard.
+\* Host persistence and restart are outside this model.
+\* Result: the fixed model holds in 339 states. All six variants fail.
+\* The stale marker and first-write failures reproduced on the original branch.
+\* The drafts and import replays also failed there. No new model failures.
+\* Cost: the full TLC run took about four seconds. Model edits and checks took about five minutes.
+\* Replays: webview-ui/src/components/settings/__tests__/SettingsView.headers.property.spec.tsx.
 
 EXTENDS TLC
 CONSTANT Variant
-VARIABLES editor, cache, saved, loaded, latest, phase
+VARIABLES editor, cache, saved, loaded, latest, phase, profile, lastWritten, dirty, draft
 
-Values == {"a", "b"}
+Values == {"a", "b", "empty"}
+Profiles == {"A", "B"}
 None == "none"
 
 Init ==
@@ -36,54 +31,80 @@ Init ==
         /\ loaded = None
         /\ latest = mount
         /\ phase = "mounted"
+        /\ profile = "A"
+        /\ lastWritten = None
+        /\ dirty = FALSE
+        /\ draft = FALSE
 
-\* A profile load or switch brings its headers into the cache and the editor rows.
-\* StaleEditor skips the row sync, as the unfixed editor did.
-ProfileLoad(p) ==
-    /\ phase # "saved"
+\* A load supplies normalized rows. A profile switch also remounts the editor.
+ProfileLoad(id, p) ==
+    /\ profile' = id
     /\ loaded' = p
     /\ latest' = p
     /\ cache' = p
-    /\ editor' = IF Variant = "StaleEditor" THEN editor ELSE p
+    /\ editor' = IF Variant = "StaleEditor" \/ (Variant = "StaleMarker" /\ p = lastWritten)
+                  THEN editor ELSE p
+    /\ lastWritten' = IF Variant = "StaleMarker" \/ id = profile THEN lastWritten ELSE None
     /\ phase' = "loaded"
+    /\ dirty' = FALSE
+    /\ draft' = (Variant = "SharedDraft" /\ p = cache /\ draft)
     /\ UNCHANGED saved
 
 \* A user edit. Immediate and StaleEditor write the cache at once. EarlySave waits
 \* for Timer, as the unfixed 300 ms write did.
 Edit(v) ==
-    /\ phase \in {"mounted", "loaded", "edited"}
+    /\ phase \in {"mounted", "loaded", "edited", "drafting"}
+    /\ v # cache
     /\ editor' = v
     /\ latest' = v
     /\ cache' = IF Variant = "EarlySave" THEN cache ELSE v
     /\ phase' = "edited"
-    /\ UNCHANGED <<saved, loaded>>
+    /\ dirty' = IF Variant = "FirstWriteClean" /\ cache = "empty" THEN FALSE ELSE TRUE
+    /\ lastWritten' = IF Variant = "StaleMarker" THEN v ELSE lastWritten
+    /\ draft' = IF Variant = "LostDraft" THEN FALSE ELSE draft
+    /\ UNCHANGED <<saved, loaded, profile>>
 
 \* The removed 300 ms write: it pushed the editor rows into the cache late.
 Timer ==
-    /\ Variant # "Immediate"
+    /\ Variant \in {"EarlySave", "StaleEditor", "StaleMarker"}
     /\ cache' = editor
     /\ phase' = phase
-    /\ UNCHANGED <<editor, saved, loaded, latest>>
+    /\ UNCHANGED <<editor, saved, loaded, latest, profile, lastWritten, dirty, draft>>
 
 \* Save reads the cache at once and posts it.
 Save ==
-    /\ phase \in {"loaded", "edited"}
+    /\ phase \in {"edited", "drafting"}
+    /\ dirty
     /\ saved' = cache
     /\ phase' = "saved"
-    /\ UNCHANGED <<editor, cache, loaded, latest>>
+    /\ UNCHANGED <<editor, cache, loaded, latest, profile, lastWritten, dirty, draft>>
+
+\* The raw draft represents trailing spaces or an unfinished row.
+Draft ==
+    /\ draft' = TRUE
+    /\ phase' = "drafting"
+    /\ UNCHANGED <<editor, cache, saved, loaded, latest, profile, lastWritten, dirty>>
 
 Next ==
-    \/ \E p \in Values: ProfileLoad(p)
+    \/ \E id \in Profiles, p \in Values: ProfileLoad(id, p)
     \/ \E v \in Values: Edit(v)
+    \/ Draft
     \/ Timer
     \/ Save
 
-Spec == Init /\ [][Next]_<<editor, cache, saved, loaded, latest, phase>>
+Spec == Init /\ [][Next]_<<editor, cache, saved, loaded, latest, phase, profile, lastWritten, dirty, draft>>
+
+RequestHeaders == IF Variant \in {"StaleMarker", "StaleEditor"} THEN editor ELSE cache
 
 LoadedHeadersSurvive ==
-    (phase = "loaded") => (cache = loaded /\ editor = loaded)
+    (phase = "loaded") => (cache = loaded /\ editor = loaded /\ RequestHeaders = loaded /\ ~dirty /\ ~draft)
 
 SaveKeepsLatestHeaders ==
     (phase = "saved") => (saved = latest)
+
+EditsEnableSave == (phase = "edited") => dirty
+
+DraftSurvivesWrite == (phase = "drafting" /\ phase' = "edited") => draft'
+DraftSafety == [][DraftSurvivesWrite]_<<editor, cache, saved, loaded, latest, phase, profile, lastWritten, dirty, draft>>
 
 ====

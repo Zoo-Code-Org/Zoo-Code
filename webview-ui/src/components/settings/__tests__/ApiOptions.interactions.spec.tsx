@@ -331,19 +331,21 @@ describe("ApiOptions interactions", () => {
 			})
 		})
 
-		it("syncs processed custom headers into the configuration", () => {
+		it("leaves loaded headers unchanged after refreshing models", () => {
 			vi.useFakeTimers()
 			const setApiConfigurationField = vi.fn()
 
-			// The empty header key is dropped by convertHeadersToObject, so the
-			// processed object differs from the stored one and the sync fires.
 			renderApiOptions({
 				apiConfiguration: { apiProvider: providerIdentifiers.openai, openAiHeaders: { "": "ignored" } },
 				setApiConfigurationField,
 			})
 			act(() => vi.advanceTimersByTime(300))
 
-			expect(setApiConfigurationField).toHaveBeenCalledWith("openAiHeaders", {}, false)
+			expect(setApiConfigurationField).not.toHaveBeenCalledWith(
+				"openAiHeaders",
+				expect.anything(),
+				expect.anything(),
+			)
 		})
 
 		it("requests LM Studio models using its configured base URL", () => {

@@ -1,25 +1,13 @@
 import React from "react"
 import { QueryClient } from "@tanstack/react-query"
-import { act, configure, fireEvent, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, screen } from "@testing-library/react"
 import { providerIdentifiers, type ProviderSettings } from "@roo-code/types"
-import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest"
+import { describe, it, expect, vi, beforeEach, beforeAll, afterEach } from "vitest"
 
 import { renderWithExtensionState } from "@/utils/test-utils"
 
-// Regression replays for issue #2770. Each test uses the real OpenAICompatible editor
-// inside SettingsView with the real cachedState and Save handler. A test adapter replaces
-// the surrounding provider picker.
-//
-// Safety contracts (mirrored by docs/architecture/tla/ProviderHeaderSettings.tla):
-// - LoadedHeadersSurvive: a profile load or switch must not be replaced by stale editor
-//   rows, and Save must send the loaded headers.
-// - SaveKeepsLatestHeaders: Save must include the latest header addition, edit, or
-//   removal without a timing requirement.
-
-configure({ asyncUtilTimeout: 10000 })
-
+// Replays the invariants in docs/architecture/tla/ProviderHeaderSettings.tla.
 const mockPostMessage = vi.hoisted(() => vi.fn())
-;(global as any).acquireVsCodeApi = () => ({ postMessage: mockPostMessage })
 
 vi.mock("@src/utils/vscode", () => ({
 	vscode: { postMessage: mockPostMessage },
@@ -28,7 +16,7 @@ vi.mock("@src/utils/vscode", () => ({
 const { useExtensionState } = vi.hoisted(() => ({ useExtensionState: vi.fn() }))
 
 vi.mock("@src/context/ExtensionStateContext", () => ({
-	ExtensionStateContextProvider: ({ children }: any) => children,
+	ExtensionStateContextProvider: ({ children }: React.PropsWithChildren) => children,
 	useExtensionState,
 }))
 
@@ -39,7 +27,11 @@ vi.mock("@src/i18n/TranslationContext", () => ({
 }))
 
 vi.mock("vscrui", () => ({
-	Checkbox: ({ children, checked, onChange }: any) => (
+	Checkbox: ({
+		children,
+		checked,
+		onChange,
+	}: React.PropsWithChildren<Pick<React.ComponentProps<"input">, "checked" | "onChange">>) => (
 		<label data-testid={`checkbox-${children?.toString().replace(/\s+/g, "-").toLowerCase()}`}>
 			<input
 				type="checkbox"
@@ -52,8 +44,13 @@ vi.mock("vscrui", () => ({
 	),
 }))
 
+type FieldProps<Tag extends "input" | "textarea"> = Omit<React.ComponentPropsWithRef<Tag>, "onInput" | "ref"> & {
+	onInput?: React.ChangeEventHandler<Tag extends "input" ? HTMLInputElement : HTMLTextAreaElement>
+}
+
 vi.mock("@vscode/webview-ui-toolkit/react", () => ({
-	VSCodeTextField: ({ children, value, onInput, placeholder, className, ...rest }: any) => (
+	VSCodeLink: ({ children }: React.PropsWithChildren) => <a>{children}</a>,
+	VSCodeTextField: ({ children, value, onInput, placeholder, className, ...rest }: FieldProps<"input">) => (
 		<div className={className}>
 			<input
 				type="text"
@@ -65,41 +62,53 @@ vi.mock("@vscode/webview-ui-toolkit/react", () => ({
 			{children}
 		</div>
 	),
-	VSCodeButton: ({ children, onClick }: any) => (
+	VSCodeButton: ({ children, onClick }: React.ComponentProps<"button">) => (
 		<button
 			onClick={onClick}
-			data-testid={`icon-button-${String((children as any)?.props?.className ?? "").includes("codicon-add") ? "add" : "remove"}`}>
+			data-testid={`icon-button-${React.isValidElement<{ className?: string }>(children) && children.props.className?.includes("codicon-add") ? "add" : "remove"}`}>
 			{children}
 		</button>
 	),
-	VSCodeTextArea: ({ value, onInput, placeholder, ...rest }: any) => (
+	VSCodeTextArea: ({ value, onInput, placeholder, ...rest }: FieldProps<"textarea">) => (
 		<textarea value={value ?? ""} onChange={(event) => onInput?.(event)} placeholder={placeholder} {...rest} />
 	),
 }))
 
-vi.mock("react-use", () => ({
-	useEvent: vi.fn(),
-}))
-
-vi.mock("@src/components/ui", () => ({
-	Button: ({ children, onClick, variant, disabled, ...rest }: any) => (
+vi.mock("@src/components/ui", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@src/components/ui")>()),
+	SearchableSelect: () => null,
+	Collapsible: () => null,
+	Button: ({
+		children,
+		onClick,
+		variant,
+		disabled,
+		...rest
+	}: React.ComponentProps<"button"> & { variant?: string }) => (
 		<button onClick={onClick} disabled={disabled} data-testid={`button-${variant ?? "default"}`} {...rest}>
 			{children}
 		</button>
 	),
-	StandardTooltip: ({ children, content }: any) => <div title={content}>{children}</div>,
-	AlertDialog: ({ open, children }: any) => (open ? <div data-testid="alert-dialog">{children}</div> : null),
-	AlertDialogContent: ({ children }: any) => <div>{children}</div>,
-	AlertDialogTitle: ({ children }: any) => <div data-testid="alert-title">{children}</div>,
-	AlertDialogDescription: ({ children }: any) => <div>{children}</div>,
-	AlertDialogCancel: ({ children, onClick }: any) => <button onClick={onClick}>{children}</button>,
-	AlertDialogAction: ({ children, onClick }: any) => <button onClick={onClick}>{children}</button>,
-	AlertDialogHeader: ({ children }: any) => <div>{children}</div>,
-	AlertDialogFooter: ({ children }: any) => <div>{children}</div>,
-	Tooltip: ({ children }: any) => <>{children}</>,
-	TooltipContent: ({ children }: any) => <div>{children}</div>,
-	TooltipProvider: ({ children }: any) => <>{children}</>,
-	TooltipTrigger: ({ children }: any) => <>{children}</>,
+	StandardTooltip: ({ children, content }: React.PropsWithChildren<{ content?: string }>) => (
+		<div title={content}>{children}</div>
+	),
+	AlertDialog: ({ open, children }: React.PropsWithChildren<{ open?: boolean }>) =>
+		open ? <div data-testid="alert-dialog">{children}</div> : null,
+	AlertDialogContent: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	AlertDialogTitle: ({ children }: React.PropsWithChildren) => <div data-testid="alert-title">{children}</div>,
+	AlertDialogDescription: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	AlertDialogCancel: ({ children, onClick }: React.ComponentProps<"button">) => (
+		<button onClick={onClick}>{children}</button>
+	),
+	AlertDialogAction: ({ children, onClick }: React.ComponentProps<"button">) => (
+		<button onClick={onClick}>{children}</button>
+	),
+	AlertDialogHeader: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	AlertDialogFooter: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	Tooltip: ({ children }: React.PropsWithChildren) => <>{children}</>,
+	TooltipContent: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	TooltipProvider: ({ children }: React.PropsWithChildren) => <>{children}</>,
+	TooltipTrigger: ({ children }: React.PropsWithChildren) => <>{children}</>,
 }))
 
 vi.mock("../ModelPicker", () => ({
@@ -142,11 +151,13 @@ vi.mock("../SkillsSettings", () => ({ SkillsSettings: () => null }))
 vi.mock("../RulesSettings", () => ({ RulesSettings: () => null }))
 vi.mock("../UISettings", () => ({ UISettings: () => null }))
 vi.mock("../SettingsSearch", () => ({ SettingsSearch: () => null }))
-vi.mock("../SectionHeader", () => ({ SectionHeader: ({ children }: any) => <div>{children}</div> }))
-vi.mock("../Section", () => ({ Section: ({ children }: any) => <div>{children}</div> }))
-vi.mock("../SearchableSetting", () => ({ SearchableSetting: ({ children }: any) => <div>{children}</div> }))
+vi.mock("../SectionHeader", () => ({ SectionHeader: ({ children }: React.PropsWithChildren) => <div>{children}</div> }))
+vi.mock("../Section", () => ({ Section: ({ children }: React.PropsWithChildren) => <div>{children}</div> }))
+vi.mock("../SearchableSetting", () => ({
+	SearchableSetting: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+}))
 vi.mock("../useSettingsSearch", () => ({
-	SearchIndexProvider: ({ children }: any) => <>{children}</>,
+	SearchIndexProvider: ({ children }: React.PropsWithChildren) => <>{children}</>,
 	useSearchIndexRegistry: () => ({ contextValue: { registerSetting: vi.fn() }, index: [] }),
 	useSettingsSearch: () => ({
 		searchQuery: "",
@@ -158,10 +169,10 @@ vi.mock("../useSettingsSearch", () => ({
 	}),
 }))
 vi.mock("@src/components/settings/SearchableSetting", () => ({
-	SearchableSetting: ({ children }: any) => <div>{children}</div>,
+	SearchableSetting: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
 }))
 vi.mock("@src/components/settings/useSettingsSearch", () => ({
-	SearchIndexProvider: ({ children }: any) => <>{children}</>,
+	SearchIndexProvider: ({ children }: React.PropsWithChildren) => <>{children}</>,
 	useSearchIndexRegistry: () => ({ contextValue: { registerSetting: vi.fn() }, index: [] }),
 	useSettingsSearch: () => ({
 		searchQuery: "",
@@ -176,64 +187,65 @@ vi.mock("@src/components/modes/ModesView", () => ({ default: () => null }))
 vi.mock("@src/components/mcp/McpView", () => ({ default: () => null }))
 vi.mock("@src/components/worktrees/WorktreesView", () => ({ WorktreesView: () => null }))
 vi.mock("../../common/Tab", () => ({
-	Tab: ({ children }: any) => <div>{children}</div>,
-	TabContent: React.forwardRef<HTMLDivElement, any>(({ children, ...props }, ref) => (
-		<div ref={ref} {...props}>
-			{children}
-		</div>
-	)),
-	TabHeader: ({ children }: any) => <div>{children}</div>,
-	TabList: ({ children, value, onValueChange }: any) => (
+	Tab: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	TabContent: React.forwardRef<HTMLDivElement, React.ComponentPropsWithoutRef<"div">>(
+		({ children, ...props }, ref) => (
+			<div ref={ref} {...props}>
+				{children}
+			</div>
+		),
+	),
+	TabHeader: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	TabList: ({
+		children,
+		value,
+		onValueChange,
+	}: React.PropsWithChildren<{ value: string; onValueChange: (value: string) => void }>) => (
 		<div>
 			{React.Children.map(children, (child) => {
-				if (!React.isValidElement(child)) {
+				if (!React.isValidElement<{ value: string; isSelected?: boolean; onSelect?: () => void }>(child)) {
 					return child
 				}
 
-				const element = child as React.ReactElement<any>
-				return React.cloneElement(element, {
-					isSelected: element.props.value === value,
-					onSelect: () => onValueChange(element.props.value),
+				return React.cloneElement(child, {
+					isSelected: child.props.value === value,
+					onSelect: () => onValueChange(child.props.value),
 				})
 			})}
 		</div>
 	),
-	TabTrigger: React.forwardRef<HTMLButtonElement, any>(({ children, onSelect, ...props }, ref) => (
-		<button ref={ref} onClick={onSelect} {...props}>
-			{children}
-		</button>
-	)),
+	TabTrigger: React.forwardRef<HTMLButtonElement, React.ComponentPropsWithoutRef<"button">>(
+		({ children, onSelect, ...props }, ref) => (
+			<button ref={ref} onClick={onSelect} {...props}>
+				{children}
+			</button>
+		),
+	),
 }))
 
-// The adapter mounts the real OpenAICompatible editor against the cached state and
-// exposes the cached headers plus a non-header control for the replays.
-vi.mock("../ApiOptions", async () => {
-	const { OpenAICompatible } = await import("../providers/OpenAICompatible")
-
+// Expose the cache while running the real provider picker and editor.
+vi.mock("../ApiOptions", async (importOriginal) => {
+	const { default: ApiOptions } = await importOriginal<typeof import("../ApiOptions")>()
 	return {
-		default: ({ apiConfiguration, setApiConfigurationField }: any) => (
-			<div>
-				<span data-testid="cached-headers">{JSON.stringify(apiConfiguration.openAiHeaders ?? {})}</span>
-				<button
-					data-testid="probe-other-setting"
-					onClick={() => setApiConfigurationField("openAiBaseUrl", "https://probe.example/v1")}>
-					probe-other-setting
-				</button>
-				<OpenAICompatible
-					apiConfiguration={apiConfiguration}
-					setApiConfigurationField={setApiConfigurationField}
-					organizationAllowList={{ allowAll: true, providers: {} }}
-				/>
-			</div>
+		default: (props: React.ComponentProps<typeof ApiOptions>) => (
+			<>
+				<span data-testid="cached-headers">{JSON.stringify(props.apiConfiguration.openAiHeaders ?? {})}</span>
+				<ApiOptions {...props} />
+			</>
 		),
 	}
 })
 
-const HEADERS_TIMEOUT_MS = 350
-
-const createExtensionState = (overrides = {}) => ({
+const createExtensionState = (
+	overrides: Partial<{
+		currentApiConfigName: string
+		settingsImportedAt: number
+		apiConfiguration: ProviderSettings
+	}> = {},
+) => ({
 	currentApiConfigName: "default",
 	listApiConfigMeta: [],
+	organizationAllowList: { allowAll: true, providers: {} },
 	uriScheme: "vscode",
 	settingsImportedAt: undefined,
 	apiConfiguration: {
@@ -270,235 +282,153 @@ const createExtensionState = (overrides = {}) => ({
 	...overrides,
 })
 
-const typeHeaderRow = async (index: number, placeholder: string, value: string) => {
-	await act(async () => {
-		fireEvent.change(screen.getAllByPlaceholderText(placeholder)[index], { target: { value } })
-	})
-}
+const nameField = "settings:providers.headerName"
+const valueField = "settings:providers.headerValue"
+const save = () => screen.getByTestId("save-button")
+const cachedHeaders = () => screen.getByTestId("cached-headers").textContent
+const rows = () => screen.queryAllByPlaceholderText<HTMLInputElement>(valueField).map((row) => row.value)
+const addRow = () => fireEvent.click(screen.getByTestId("icon-button-add"))
+const typeRow = (index: number, placeholder: string, value: string) =>
+	fireEvent.change(screen.getAllByPlaceholderText(placeholder)[index], { target: { value } })
 
-const clickSave = async () => {
-	await act(async () => {
-		fireEvent.click(screen.getByTestId("save-button"))
+const profile = (name: string, headers?: Record<string, string>) =>
+	createExtensionState({
+		currentApiConfigName: name,
+		apiConfiguration: {
+			apiProvider: providerIdentifiers.openai,
+			openAiModelId: "test-model",
+			openAiApiKey: "mock-key",
+			openAiBaseUrl: `https://${name}.example/v1`,
+			openAiHeaders: headers,
+		},
+	})
+
+function expectSave(name: string, headers: Record<string, string>) {
+	expect(save()).toBeEnabled()
+	fireEvent.click(save())
+	expect(mockPostMessage).toHaveBeenCalledWith({
+		type: "upsertApiConfiguration",
+		text: name,
+		apiConfiguration: expect.objectContaining({ openAiHeaders: headers }),
 	})
 }
 
 let SettingsView: typeof import("../SettingsView").default
 
 describe("SettingsView headers safety contracts", () => {
-	let queryClient: QueryClient
-
 	beforeAll(async () => {
 		SettingsView = (await import("../SettingsView")).default
 	})
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+		vi.useFakeTimers()
 	})
 
-	describe("LoadedHeadersSurvive", () => {
-		it.each([
-			["empty mount", {}],
-			["alpha mount", { "X-Test": "alpha" }],
-		])(
-			"a profile loaded before any timer replaces %s headers and Save sends it",
-			async (_name, mountHeaders) => {
-				let extensionState = createExtensionState({
-					apiConfiguration: {
-						apiProvider: providerIdentifiers.openai,
-						openAiBaseUrl: "https://initial.example/v1",
-						openAiHeaders: mountHeaders,
-					},
-				})
-				;(useExtensionState as any).mockImplementation(() => extensionState)
+	afterEach(() => vi.useRealTimers())
 
-				const { rerender } = renderWithExtensionState(<SettingsView onDone={vi.fn()} />, { queryClient })
-				await waitFor(() => expect(screen.getByTestId("save-button")).toBeInTheDocument())
-
-				// Deliver a different profile before any delayed write could fire.
-				await act(async () => {
-					extensionState = createExtensionState({
-						currentApiConfigName: "work",
-						apiConfiguration: {
-							apiProvider: providerIdentifiers.openai,
-							openAiBaseUrl: "https://work.example/v1",
-							openAiHeaders: { "X-Test": "beta" },
-						},
-					})
-					;(useExtensionState as any).mockImplementation(() => extensionState)
-					rerender(<SettingsView onDone={vi.fn()} />)
-				})
-
-				// The loaded headers are in the cache right away.
-				expect(screen.getByTestId("cached-headers").textContent).toBe(JSON.stringify({ "X-Test": "beta" }))
-
-				// And they are in the editor rows.
-				expect(screen.getAllByPlaceholderText("settings:providers.headerName")[0]).toHaveValue("X-Test")
-				expect(screen.getAllByPlaceholderText("settings:providers.headerValue")[0]).toHaveValue("beta")
-
-				// Wait past the window where the removed delayed write used to overwrite the cache.
-				await act(async () => {
-					await new Promise((resolve) => setTimeout(resolve, HEADERS_TIMEOUT_MS))
-				})
-
-				expect(screen.getByTestId("cached-headers").textContent).toBe(JSON.stringify({ "X-Test": "beta" }))
-
-				// Change another setting so Save is available, then Save.
-				await act(async () => {
-					fireEvent.click(screen.getByTestId("probe-other-setting"))
-				})
-				await clickSave()
-
-				expect(mockPostMessage).toHaveBeenCalledWith({
-					type: "upsertApiConfiguration",
-					text: "work",
-					apiConfiguration: expect.objectContaining({ openAiHeaders: { "X-Test": "beta" } }),
-				})
+	function mount(state: ReturnType<typeof createExtensionState>) {
+		useExtensionState.mockReturnValue(state)
+		const ref = React.createRef<import("../SettingsView").SettingsViewRef>()
+		const view = <SettingsView onDone={vi.fn()} ref={ref} />
+		const { rerender } = renderWithExtensionState(view, {
+			queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+		})
+		return {
+			ref,
+			load(next: ReturnType<typeof createExtensionState>) {
+				useExtensionState.mockReturnValue(next)
+				rerender(React.cloneElement(view))
 			},
-			10000,
-		)
+		}
+	}
+
+	it("keeps loaded headers in the editor, cache and model request across A to B to A", async () => {
+		const { load } = mount(profile("a", { "X-Test": "alpha" }))
+		typeRow(0, valueField, "edited-alpha")
+		expectSave("a", { "X-Test": "edited-alpha" })
+
+		for (const [name, value] of [
+			["b", "beta"],
+			["a", "edited-alpha"],
+		] as const) {
+			mockPostMessage.mockClear()
+			load(profile(name, { "X-Test": value }))
+			expect(rows()).toEqual([value])
+			expect(cachedHeaders()).toBe(JSON.stringify({ "X-Test": value }))
+			expect(save()).toBeDisabled()
+
+			await act(async () => vi.advanceTimersByTime(300))
+			expect(
+				mockPostMessage.mock.calls
+					.map(([message]) => message)
+					.filter((message) => message.type === "requestOpenAiModels"),
+			).toEqual([
+				expect.objectContaining({
+					values: expect.objectContaining({
+						baseUrl: `https://${name}.example/v1`,
+						openAiHeaders: { "X-Test": value },
+					}),
+				}),
+			])
+		}
+
+		typeRow(0, valueField, "new-alpha")
+		expectSave("a", { "X-Test": "new-alpha" })
 	})
 
-	describe("SaveKeepsLatestHeaders", () => {
-		it("a header edit saved right away reaches the cache and the Save payload", async () => {
-			const extensionState = createExtensionState({
-				apiConfiguration: {
-					apiProvider: providerIdentifiers.openai,
-					openAiBaseUrl: "https://initial.example/v1",
-					openAiHeaders: { "X-Test": "alpha" },
-				},
-			})
-			;(useExtensionState as any).mockImplementation(() => extensionState)
+	it.each([undefined, { "X-Test": "same" }])(
+		"drops unfinished rows when switching profiles with equal headers (%j)",
+		(headers) => {
+			const { load } = mount(profile("a", headers))
+			addRow()
+			typeRow(rows().length - 1, valueField, "pending-a")
+			load(profile("b", headers))
+			expect(rows()).toEqual(headers ? ["same"] : [])
+			expect(save()).toBeDisabled()
+		},
+	)
 
-			renderWithExtensionState(<SettingsView onDone={vi.fn()} />, { queryClient })
-			await waitFor(() => expect(screen.getByTestId("save-button")).toBeInTheDocument())
+	it("preserves raw typing and an unfinished row when a completed row writes to the cache", () => {
+		mount(profile("a", { "X-Test": "alpha" }))
+		addRow()
+		typeRow(1, valueField, "pending")
+		typeRow(0, valueField, "beta ")
+		expect(rows()).toEqual(["beta ", "pending"])
+		expectSave("a", { "X-Test": "beta" })
+	})
 
-			// Let the old mount-write window pass first, as the reported replay does.
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, HEADERS_TIMEOUT_MS))
-			})
+	it("enables Save on the first named header after switching to a profile without headers", () => {
+		const { load } = mount(profile("a", { "X-Test": "alpha" }))
+		load(profile("b"))
+		expect(save()).toBeDisabled()
+		addRow()
+		typeRow(0, nameField, "X-New")
+		expectSave("b", { "X-New": "" })
+	})
 
-			await typeHeaderRow(0, "settings:providers.headerValue", "beta")
+	it("saves a removed header immediately", () => {
+		mount(profile("a", { "X-Test": "alpha" }))
+		fireEvent.click(screen.getByTestId("icon-button-remove"))
+		expectSave("a", {})
+	})
 
-			// The edit is in the cache immediately, without waiting for any timer.
-			expect(screen.getByTestId("cached-headers").textContent).toBe(JSON.stringify({ "X-Test": "beta" }))
-			expect(screen.getAllByPlaceholderText("settings:providers.headerValue")[0]).toHaveValue("beta")
+	it("resets the editor on import even when the imported headers equal the last edit", () => {
+		const { load } = mount(profile("a", { "X-Test": "alpha" }))
+		typeRow(0, valueField, "beta ")
+		load({ ...profile("a", { "X-Test": "beta" }), settingsImportedAt: 1 })
+		expect(rows()).toEqual(["beta"])
+		expect(save()).toBeDisabled()
+	})
 
-			// Save right away: the payload carries the new value.
-			await clickSave()
-
-			expect(mockPostMessage).toHaveBeenCalledWith({
-				type: "upsertApiConfiguration",
-				text: "default",
-				apiConfiguration: expect.objectContaining({ openAiHeaders: { "X-Test": "beta" } }),
-			})
-		}, 10000)
-
-		it("a header added and saved right away is included in the Save payload", async () => {
-			const extensionState = createExtensionState()
-			;(useExtensionState as any).mockImplementation(() => extensionState)
-
-			renderWithExtensionState(<SettingsView onDone={vi.fn()} />, { queryClient })
-			await waitFor(() => expect(screen.getByTestId("save-button")).toBeInTheDocument())
-
-			await act(async () => {
-				fireEvent.click(screen.getByTestId("icon-button-add"))
-			})
-			await typeHeaderRow(0, "settings:providers.headerName", "X-Test")
-			await typeHeaderRow(0, "settings:providers.headerValue", "alpha")
-
-			expect(screen.getByTestId("cached-headers").textContent).toBe(JSON.stringify({ "X-Test": "alpha" }))
-
-			await clickSave()
-
-			expect(mockPostMessage).toHaveBeenCalledWith({
-				type: "upsertApiConfiguration",
-				text: "default",
-				apiConfiguration: expect.objectContaining({ openAiHeaders: { "X-Test": "alpha" } }),
-			})
-		}, 10000)
-
-		it("a header removed and saved right away is absent from the Save payload", async () => {
-			const extensionState = createExtensionState({
-				apiConfiguration: {
-					apiProvider: providerIdentifiers.openai,
-					openAiBaseUrl: "https://initial.example/v1",
-					openAiHeaders: { "X-Test": "alpha" },
-				},
-			})
-			;(useExtensionState as any).mockImplementation(() => extensionState)
-
-			renderWithExtensionState(<SettingsView onDone={vi.fn()} />, { queryClient })
-			await waitFor(() => expect(screen.getByTestId("save-button")).toBeInTheDocument())
-
-			await act(async () => {
-				fireEvent.click(screen.getByTestId("icon-button-remove"))
-			})
-
-			expect(screen.getByTestId("cached-headers").textContent).toBe(JSON.stringify({}))
-
-			await clickSave()
-
-			expect(mockPostMessage).toHaveBeenCalledWith({
-				type: "upsertApiConfiguration",
-				text: "default",
-				apiConfiguration: expect.objectContaining({ openAiHeaders: {} }),
-			})
-		}, 10000)
-
-		it("a write echo does not reset rows the user is still typing in", async () => {
-			const extensionState = createExtensionState({
-				apiConfiguration: {
-					apiProvider: providerIdentifiers.openai,
-					openAiBaseUrl: "https://initial.example/v1",
-					openAiHeaders: { "X-Test": "alpha" },
-				},
-			})
-			;(useExtensionState as any).mockImplementation(() => extensionState)
-
-			renderWithExtensionState(<SettingsView onDone={vi.fn()} />, { queryClient })
-			await waitFor(() => expect(screen.getByTestId("save-button")).toBeInTheDocument())
-
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, HEADERS_TIMEOUT_MS))
-			})
-
-			await typeHeaderRow(0, "settings:providers.headerValue", "beta")
-
-			// The immediate write echoes back through the cached state; the input keeps the typed value.
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, HEADERS_TIMEOUT_MS))
-			})
-
-			expect(screen.getAllByPlaceholderText("settings:providers.headerValue")[0]).toHaveValue("beta")
-			expect(screen.getByTestId("cached-headers").textContent).toBe(JSON.stringify({ "X-Test": "beta" }))
-		}, 10000)
-
-		it("an in-progress row with an empty key survives the write round trip", async () => {
-			const extensionState = createExtensionState()
-			;(useExtensionState as any).mockImplementation(() => extensionState)
-
-			renderWithExtensionState(<SettingsView onDone={vi.fn()} />, { queryClient })
-			await waitFor(() => expect(screen.getByTestId("save-button")).toBeInTheDocument())
-
-			await act(async () => {
-				fireEvent.click(screen.getByTestId("icon-button-add"))
-			})
-
-			// Key still empty: nothing is written to the cache yet, but the row must stay.
-			await typeHeaderRow(0, "settings:providers.headerValue", "pending")
-			expect(screen.getByTestId("cached-headers").textContent).toBe(JSON.stringify({}))
-			expect(screen.getAllByPlaceholderText("settings:providers.headerValue")[0]).toHaveValue("pending")
-
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, HEADERS_TIMEOUT_MS))
-			})
-
-			expect(screen.getAllByPlaceholderText("settings:providers.headerValue")[0]).toHaveValue("pending")
-
-			// Finishing the key persists the row.
-			await typeHeaderRow(0, "settings:providers.headerName", "X-Done")
-			expect(screen.getByTestId("cached-headers").textContent).toBe(JSON.stringify({ "X-Done": "pending" }))
-		}, 10000)
+	it("restores the original headers on discard", () => {
+		const { ref } = mount(profile("a", { "X-Test": "alpha" }))
+		typeRow(0, valueField, "beta")
+		const onDiscard = vi.fn()
+		act(() => ref.current?.checkUnsaveChanges(onDiscard))
+		fireEvent.click(screen.getByText("settings:unsavedChangesDialog.discardButton"))
+		expect(rows()).toEqual(["alpha"])
+		expect(save()).toBeDisabled()
+		expect(onDiscard).toHaveBeenCalledOnce()
 	})
 })

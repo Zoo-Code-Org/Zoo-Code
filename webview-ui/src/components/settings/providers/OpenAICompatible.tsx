@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react"
+import { useState, useCallback, useEffect } from "react"
 import { useEvent } from "react-use"
 import { Checkbox } from "vscrui"
 import { VSCodeButton, VSCodeTextArea, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
@@ -67,75 +67,37 @@ export const OpenAICompatible = ({
 		setContextWindowText((text) => (parseInt(text) === savedContextWindow ? text : savedContextWindow.toString()))
 	}, [savedContextWindow])
 
-	// The header object this editor last wrote to the cached state, as JSON, and the
-	// cached headers seen by the previous render. A write echo keeps the rows the user
-	// is typing in; any other change to `openAiHeaders` is a profile load or switch,
-	// so the rows must show the loaded headers. Resetting during render keeps the
-	// write effect below from running against rows the new profile replaces.
-	const lastWrittenHeadersRef = useRef<string | null>(null)
+	const extraBodyResult = parseOpenAiExtraBody(apiConfiguration.openAiExtraBody)
+	const extraBodyError = formatOpenAiExtraBodyValidationError(extraBodyResult, t)
+
+	// The cache returns the same object for a local write. Keep raw input on that render.
 	const [seenHeaders, setSeenHeaders] = useState(apiConfiguration.openAiHeaders)
 
 	if (apiConfiguration.openAiHeaders !== seenHeaders) {
 		setSeenHeaders(apiConfiguration.openAiHeaders)
+		setCustomHeaders(Object.entries(apiConfiguration.openAiHeaders ?? {}))
+	}
 
-		const incoming = JSON.stringify(apiConfiguration.openAiHeaders || {})
-
-		if (incoming !== lastWrittenHeadersRef.current) {
-			const entries = Object.entries(apiConfiguration.openAiHeaders || {})
-			setCustomHeaders((prev) => (JSON.stringify(prev) === JSON.stringify(entries) ? prev : entries))
+	const updateCustomHeaders = (rows: [string, string][]) => {
+		setCustomHeaders(rows)
+		const headers = convertHeadersToObject(rows)
+		if (JSON.stringify(headers) !== JSON.stringify(apiConfiguration.openAiHeaders ?? {})) {
+			setSeenHeaders(headers)
+			setApiConfigurationField("openAiHeaders", headers)
 		}
 	}
 
-	// Header edits reach the cached state immediately, so Save always sees the latest
-	// addition, edit, or removal. Non-header controls keep the cache-until-Save flow.
-	useEffect(() => {
-		const headerObject = convertHeadersToObject(customHeaders)
-		const currentHeaders = apiConfiguration.openAiHeaders || {}
+	const handleAddCustomHeader = () => setCustomHeaders([...customHeaders, ["", ""]])
 
-		if (JSON.stringify(headerObject) === JSON.stringify(currentHeaders)) {
-			return
-		}
+	const handleUpdateHeaderKey = (index: number, key: string) =>
+		updateCustomHeaders(customHeaders.map(([name, value], i) => [i === index ? key : name, value]))
 
-		lastWrittenHeadersRef.current = JSON.stringify(headerObject)
-		setApiConfigurationField("openAiHeaders", headerObject, false)
-	}, [customHeaders, apiConfiguration.openAiHeaders, setApiConfigurationField])
+	const handleUpdateHeaderValue = (index: number, value: string) =>
+		updateCustomHeaders(
+			customHeaders.map(([name, previousValue], i) => [name, i === index ? value : previousValue]),
+		)
 
-	const extraBodyResult = parseOpenAiExtraBody(apiConfiguration.openAiExtraBody)
-	const extraBodyError = formatOpenAiExtraBodyValidationError(extraBodyResult, t)
-
-	const handleAddCustomHeader = useCallback(() => {
-		// Only update the local state to show the new row in the UI.
-		setCustomHeaders((prev) => [...prev, ["", ""]])
-		// Do not update the main configuration yet, wait for user input.
-	}, [])
-
-	const handleUpdateHeaderKey = useCallback((index: number, newKey: string) => {
-		setCustomHeaders((prev) => {
-			const updated = [...prev]
-
-			if (updated[index]) {
-				updated[index] = [newKey, updated[index][1]]
-			}
-
-			return updated
-		})
-	}, [])
-
-	const handleUpdateHeaderValue = useCallback((index: number, newValue: string) => {
-		setCustomHeaders((prev) => {
-			const updated = [...prev]
-
-			if (updated[index]) {
-				updated[index] = [updated[index][0], newValue]
-			}
-
-			return updated
-		})
-	}, [])
-
-	const handleRemoveCustomHeader = useCallback((index: number) => {
-		setCustomHeaders((prev) => prev.filter((_, i) => i !== index))
-	}, [])
+	const handleRemoveCustomHeader = (index: number) => updateCustomHeaders(customHeaders.filter((_, i) => i !== index))
 
 	const handleInputChange = useCallback(
 		<K extends keyof ProviderSettings, E>(

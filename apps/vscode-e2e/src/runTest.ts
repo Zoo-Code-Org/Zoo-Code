@@ -121,7 +121,7 @@ async function main() {
 			testWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "roo-test-workspace-"))
 		}
 
-		if (useMock) {
+		if (useMock && !isProviderHeadersRestartTest) {
 			const fixturesDir = path.resolve(__dirname, "../fixtures")
 
 			mock = new LLMock({
@@ -203,7 +203,13 @@ async function main() {
 		const extensionTestsEnv = {
 			...process.env,
 			...(testGrep && { TEST_GREP: testGrep }),
-			...(testFile && { TEST_FILE: testFile }),
+			...(testFile
+				? { TEST_FILE: testFile }
+				: isRestartScenarioTest && {
+						TEST_FILE: isProviderHeadersRestartTest
+							? "provider-headers-restart.test"
+							: "restart-persistence.test",
+					}),
 			...(mock && { AIMOCK_URL: mock.url, E2E_AIMOCK_API_KEY: mockApiKey }),
 			...(mock && { E2E_MOCK_MODEL_LIST_FALLBACK: "true" }),
 		}
@@ -222,7 +228,10 @@ async function main() {
 			await runRestartScenario({
 				vscodeExecutablePath,
 				extensionDevelopmentPath,
-				extensionTestsPath,
+				// VS Code uses in-memory application storage with --extensionTestsPath.
+				launch: isProviderHeadersRestartTest
+					? { driverExtensionPath: path.resolve(__dirname, "../restart-driver") }
+					: { extensionTestsPath },
 				scenario: isProviderHeadersRestartTest ? "provider-headers-restart" : "restart-persistence",
 				workspace: scenarioWorkspace,
 				environment: extensionTestsEnv,
@@ -255,7 +264,7 @@ async function main() {
 			// A failed restart scenario must stay inspectable: the phase
 			// results, VS Code logs, and task files are copied to a stable
 			// directory for CI artifact upload before the temp root goes away.
-			if (runFailed) {
+			if (runFailed && ((useMock && !isRecord) || isProviderHeadersRestartTest)) {
 				try {
 					const preservedAt = await preserveScenarioWorkspace(scenarioWorkspace)
 					console.error(`Restart scenario workspace preserved for failure inspection: ${preservedAt}`)
