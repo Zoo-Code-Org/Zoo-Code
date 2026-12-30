@@ -170,6 +170,11 @@ function createMockTask(options: MockTaskOptions = {}) {
 				}),
 			}),
 		},
+		imageMemoryTracker: {
+			getTotalMemoryUsed: vi.fn().mockReturnValue(0),
+			addMemoryUsage: vi.fn(),
+			reset: vi.fn(),
+		},
 	}
 }
 
@@ -427,6 +432,91 @@ describe("ReadFileTool", () => {
 
 			expect(mockTask.say).toHaveBeenCalledWith("error", expect.stringContaining("Error reading image file"))
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Error"))
+		})
+
+		it("should consult and update the task-scoped image memory tracker", async () => {
+			const mockTask = createMockTask({ supportsImages: true })
+			mockTask.imageMemoryTracker.getTotalMemoryUsed.mockReturnValue(19)
+			const callbacks = createMockCallbacks()
+
+			mockedValidateImageForProcessing.mockResolvedValue({
+				isValid: true,
+				sizeInMB: 0.5,
+			})
+			mockedProcessImageFile.mockResolvedValue({
+				dataUrl: "data:image/png;base64,abc123",
+				buffer: Buffer.from("test"),
+				sizeInKB: 512,
+				sizeInMB: 0.5,
+				notice: "Image processed successfully",
+			})
+
+			// This reader-boundary double omits Task fields unrelated to file reading.
+			await readFileTool.execute({ path: "image.png" }, mockTask as unknown as Task, callbacks)
+
+			// The validation must see the cumulative usage already charged to the task,
+			// and the processed image must be charged back to the same tracker.
+			expect(mockedValidateImageForProcessing).toHaveBeenCalledWith(expect.any(String), true, 5, 20, 19)
+			expect(mockTask.imageMemoryTracker.addMemoryUsage).toHaveBeenCalledWith(0.5)
+		})
+
+		// Regression test for #3221: the budget lives on the Task, so a second
+		// read_file call sees the memory charged by the first one and skips the
+		// image once `maxTotalImageSize` would be exceeded.
+		it("should enforce maxTotalImageSize across multiple read_file calls on the same task", async () => {
+			const realFs = await vi.importActual<typeof import("fs/promises")>("fs/promises")
+			const realPath = await vi.importActual<typeof import("path")>("path")
+			const tempDir = await realFs.mkdtemp(realPath.join(os.tmpdir(), "read-file-image-budget-"))
+			// ~0.6 MB payload: two reads exceed the 1 MB total budget while each
+			// read stays under the 5 MB per-file cap.
+			const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+			await realFs.writeFile(
+				realPath.join(tempDir, "big.png"),
+				Buffer.concat([pngHeader, Buffer.alloc(600 * 1024 - pngHeader.length)]),
+			)
+
+			vi.doUnmock("fs/promises")
+			vi.doUnmock("path")
+			vi.doUnmock("isbinaryfile")
+			vi.doUnmock("../../../integrations/misc/indentation-reader")
+			vi.doUnmock("../helpers/imageHelpers")
+			vi.resetModules()
+
+			try {
+				const { ReadFileTool } = await import("../ReadFileTool")
+				const { ImageMemoryTracker } = await import("../helpers/imageHelpers")
+				// This reader-boundary double omits Task fields unrelated to file reading.
+				const mockTask = {
+					...createMockTask({ supportsImages: true, maxImageFileSize: 5, maxTotalImageSize: 1 }),
+					cwd: tempDir,
+					imageMemoryTracker: new ImageMemoryTracker(),
+				}
+				const callbacks = createMockCallbacks()
+
+				await new ReadFileTool().execute({ path: "big.png" }, mockTask as unknown as Task, callbacks)
+
+				// An accepted image is pushed as content blocks; find the text part.
+				const firstResult = callbacks.pushToolResult.mock.calls[0]?.[0]
+				const firstText = Array.isArray(firstResult)
+					? firstResult.find((block: { type: string }) => block.type === "text")?.text
+					: firstResult
+				expect(String(firstText)).toContain("File: big.png")
+				expect(mockTask.imageMemoryTracker.getTotalMemoryUsed()).toBeGreaterThan(0.5)
+				expect(callbacks.pushToolResult).not.toHaveBeenCalledWith(
+					expect.stringContaining("Image skipped to avoid size limit"),
+				)
+
+				callbacks.pushToolResult.mockClear()
+				await new ReadFileTool().execute({ path: "big.png" }, mockTask as unknown as Task, callbacks)
+
+				expect(callbacks.pushToolResult).toHaveBeenCalledWith(
+					expect.stringContaining("Image skipped to avoid size limit"),
+				)
+				expect(mockTask.imageMemoryTracker.getTotalMemoryUsed()).toBeLessThan(1)
+			} finally {
+				vi.resetModules()
+				await realFs.rm(tempDir, { recursive: true, force: true }).catch(() => {})
+			}
 		})
 	})
 
@@ -1073,6 +1163,37 @@ describe("ReadFileTool", () => {
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(
 				expect.stringContaining("Image file - content processed"),
 			)
+		})
+
+		it("should track cumulative memory through the task-scoped tracker in legacy format", async () => {
+			const mockTask = createMockTask({ supportsImages: true })
+			mockTask.imageMemoryTracker.getTotalMemoryUsed.mockReturnValue(19)
+			const callbacks = createMockCallbacks()
+
+			mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: undefined, images: undefined })
+			mockedIsBinaryFile.mockResolvedValue(true)
+			mockedIsSupportedImageFormat.mockReturnValue(true)
+			mockedValidateImageForProcessing.mockResolvedValue({
+				isValid: true,
+				sizeInMB: 0.5,
+			})
+			mockedProcessImageFile.mockResolvedValue({
+				dataUrl: "data:image/png;base64,abc123",
+				buffer: Buffer.from("test"),
+				sizeInKB: 512,
+				sizeInMB: 0.5,
+				notice: "Image processed successfully",
+			})
+
+			// This reader-boundary double omits Task fields unrelated to file reading.
+			await readFileTool.execute(
+				{ files: [{ path: "image.png" }], _legacyFormat: true },
+				mockTask as unknown as Task,
+				callbacks,
+			)
+
+			expect(mockedValidateImageForProcessing).toHaveBeenCalledWith(expect.any(String), true, 5, 20, 19)
+			expect(mockTask.imageMemoryTracker.addMemoryUsage).toHaveBeenCalledWith(0.5)
 		})
 
 		it("should handle binary image validation failure in legacy format", async () => {

@@ -3515,6 +3515,24 @@ describe("Cline", () => {
 			expect([...selection.names]).toEqual([])
 		})
 
+		it("releases the image memory budget when a condense lands", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			await task.getTaskMode()
+			vi.spyOn(getTaskTestAccess(task), "getSystemPrompt").mockResolvedValue("mock system prompt")
+			// A condense drops the accumulated images from the effective history, so
+			// their charged memory must be released back to read_file's budget.
+			task.imageMemoryTracker.addMemoryUsage(18)
+
+			await task.condenseContext()
+
+			expect(task.imageMemoryTracker.getTotalMemoryUsed()).toBe(0)
+		})
+
 		it("uses the task mode when manually condensing after focused state changes", async () => {
 			vi.spyOn(mockProvider, "getState").mockResolvedValue(providerStateWith({ mode: "architect" }))
 			const task = new Task({

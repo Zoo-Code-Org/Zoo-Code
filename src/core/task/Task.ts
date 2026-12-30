@@ -113,6 +113,7 @@ import type { ToolDoc } from "../../services/tools/types"
 // core modules
 import { ToolRepetitionDetector } from "../tools/ToolRepetitionDetector"
 import { restoreTodoListForTask } from "../tools/UpdateTodoListTool"
+import { ImageMemoryTracker } from "../tools/helpers/imageHelpers"
 import { FileContextTracker } from "../context-tracking/FileContextTracker"
 import { ObservationRegistry } from "./observationRegistry"
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
@@ -457,6 +458,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	/** Spec: McpToolSelectionLifecycle, Condense. Each path that writes a summary calls this. */
 	private onContextCondensed(): void {
 		this.mcpToolSelection.reset()
+		this.imageMemoryTracker.reset()
 		this.pendingInstructionRefresh = true
 		this.instructionRefreshWarned = false
 		this.instructionRefreshGeneration++
@@ -493,6 +495,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	rooIgnoreController?: RooIgnoreController
 	rooProtectedController?: RooProtectedController
 	fileContextTracker: FileContextTracker
+	/**
+	 * Cumulative size of image payloads this task has read into its API context.
+	 * ReadFileTool consults it so `maxTotalImageSize` is enforced across calls and
+	 * turns, and a condensation releases the budget because it drops the images
+	 * from the effective history.
+	 */
+	imageMemoryTracker = new ImageMemoryTracker()
 	terminalProcesses = new Map<string, RooTerminalProcess>()
 	activeToolContexts = new Map<string, ToolExecutionContext>()
 
