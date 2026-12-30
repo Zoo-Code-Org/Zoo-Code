@@ -886,6 +886,7 @@ describe("changeJournal", () => {
 		})
 
 		it("rejects an append with an invalid operation value", async () => {
+			// Intentionally bypass the type check to pass an invalid "rename" operation and verify rejection.
 			const badEntry = {
 				...entry({ checkpointId: "bad-op" }),
 				operation: "rename",
