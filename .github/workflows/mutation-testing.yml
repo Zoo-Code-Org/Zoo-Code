@@ -79,12 +79,12 @@ jobs:
             contents: read
             actions: write
         steps:
-            - name: Record merge-queue enforcement
+            - name: Record merge-queue summary
               if: github.event_name == 'merge_group'
               run: |
                   {
                       echo "## Changed-code mutation testing"
-                      echo "Mutation testing was enforced on each pull request before it entered the merge queue."
+                      echo "Merge-queue runs do not re-run mutation testing. Stacked units accept draft open pull request heads as parents, and draft parent commits are measured when the draft pull request is marked ready for review."
                   } >> "$GITHUB_STEP_SUMMARY" || echo "::warning title=Mutation test advisory::Could not write the job summary"
 
             - name: Checkout pull request merge result

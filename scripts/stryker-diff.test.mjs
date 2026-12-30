@@ -177,10 +177,20 @@ describe("mutation testing workflow", () => {
 	})
 
 	it("retains mutation testing for reviewable pull request updates and the merge queue", () => {
+		const workflow = readWorkflow()
+
 		for (const action of ["opened", "ready_for_review", "synchronize", "reopened"]) {
 			assert.equal(shouldRun({ eventName: "pull_request", draft: false }), true, action)
 		}
 		assert.equal(shouldRun({ eventName: "merge_group" }), true, "merge queue")
+		assert.ok(
+			workflow.includes(
+				"Merge-queue runs do not re-run mutation testing. Stacked units accept draft open pull request heads as parents, and draft parent commits are measured when the draft pull request is marked ready for review.",
+			),
+		)
+		assert.ok(
+			!workflow.includes("Mutation testing was enforced on each pull request before it entered the merge queue."),
+		)
 	})
 })
 
