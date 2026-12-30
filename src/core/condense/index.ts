@@ -586,14 +586,19 @@ ${commandBlocks}
 	}
 
 	let newContextTokens = messageTokens + toolTokens
-	// The live collector consumes terminal output and file notices. Run it last so a
-	// failed token count cannot discard them. Use a byte bound for these late blocks.
+	// Finish fallible provider work before draining single-use terminal and file notices.
 	if (isAutomaticTrigger && typeof environmentDetails === "function") {
-		const blocks = await environmentDetails()
-		for (const text of blocks) {
-			if (!text.trim()) continue
-			summaryContent.splice(summaryContent.length - 1, 0, { type: "text", text })
-			newContextTokens += Buffer.byteLength(text, "utf8")
+		const blocks = (await environmentDetails())
+			.filter((text) => text.trim())
+			.map((text) => ({ type: "text" as const, text }))
+		if (blocks.length) {
+			summaryContent.splice(summaryContent.length - 1, 0, ...blocks)
+			try {
+				newContextTokens += await apiHandler.countTokens(blocks)
+			} catch {
+				// These observations cannot be collected again. Keep them even if the tokenizer fails.
+				for (const block of blocks) newContextTokens += Buffer.byteLength(block.text, "utf8")
+			}
 		}
 	}
 	return { messages: newMessages, summary, cost, newContextTokens, condenseId }

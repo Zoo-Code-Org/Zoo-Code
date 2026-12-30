@@ -147,7 +147,10 @@ describe("startup-reading note", () => {
 				{ type: "text", text: "Current mode instructions require reading rules and an applicable skill" },
 				...content.filter((block) => block.text !== environmentDetails),
 			])
-			expect(result.newContextTokens).toBe(100 + (isAutomaticTrigger ? Buffer.byteLength(environmentDetails) : 0))
+			expect(provider.countTokens).toHaveBeenCalledTimes(isAutomaticTrigger ? 2 : 1)
+			if (isAutomaticTrigger)
+				expect(provider.countTokens).toHaveBeenLastCalledWith([{ type: "text", text: environmentDetails }])
+			expect(result.newContextTokens).toBe(isAutomaticTrigger ? 200 : 100)
 			for (const reader of [readFile, readFileCallback, readFileSync, readWorkspaceFile, executeCommand]) {
 				expect(reader).not.toHaveBeenCalled()
 			}
@@ -155,6 +158,37 @@ describe("startup-reading note", () => {
 			expect(provider.createMessage.mock.calls[0][2]).toBeUndefined()
 		},
 	)
+
+	it.each([true, false])("preserves a consumed observation when counting succeeds=%s", async (success) => {
+		const provider = createProvider()
+		provider.countTokens.mockResolvedValueOnce(41).mockResolvedValueOnce(7)
+		if (success) provider.countTokens.mockResolvedValueOnce(5)
+		else provider.countTokens.mockRejectedValueOnce(new Error("tokenizer unavailable"))
+		const collect = vi.fn(async () => [" ", environmentDetails, "second block"])
+		const result = await summarizeConversation({
+			messages: initialHistory(),
+			apiHandler: provider.apiHandler,
+			systemPrompt: "system",
+			taskId: "live-count",
+			isAutomaticTrigger: true,
+			environmentDetails: collect,
+			metadata: {
+				taskId: "live-count",
+				tools: [{ type: "function", function: { name: "read_file", parameters: { type: "object" } } }],
+			},
+		})
+		expect(collect).toHaveBeenCalledOnce()
+		const extra = [
+			{ type: "text", text: environmentDetails },
+			{ type: "text", text: "second block" },
+		]
+		expect(provider.countTokens).toHaveBeenCalledTimes(3)
+		expect(provider.countTokens).toHaveBeenLastCalledWith(extra)
+		expect(result.messages.at(-1)?.content.slice(-3)).toEqual([...extra, noteBlock])
+		expect(result.newContextTokens).toBe(
+			48 + (success ? 5 : Buffer.byteLength(environmentDetails + "second block")),
+		)
+	})
 
 	it.each([1, 2])("leaves observations unread when token count %i fails", async (failure) => {
 		const provider = createProvider()
