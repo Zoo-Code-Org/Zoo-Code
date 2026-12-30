@@ -377,7 +377,8 @@ describe("ChatView approval button behavior", () => {
 		async (api, streaming) => {
 			renderChatView()
 			await act(async () => hydrateState(askMessages("command_output")))
-			const button = await screen.findByText("chat:killCommand.title")
+			const killButton = () => screen.getByRole("button", { name: "chat:killCommand.title" })
+			await screen.findByRole("button", { name: "chat:killCommand.title" })
 			if (streaming) {
 				await act(async () =>
 					hydrateState([
@@ -385,7 +386,7 @@ describe("ChatView approval button behavior", () => {
 						{ ts: 3, type: "say", say: "command_output", partial: true, text: "streaming" },
 					]),
 				)
-				await waitFor(() => expect(button).toBeEnabled())
+				await waitFor(() => expect(killButton()).toBeEnabled())
 			}
 			act(() => {
 				window.dispatchEvent(
@@ -399,6 +400,7 @@ describe("ChatView approval button behavior", () => {
 				)
 			})
 			expect(screen.getByText("chat:proceedWhileRunning.title").closest("button")).toBeDisabled()
+			expect(killButton()).toBeEnabled()
 			if (api) {
 				act(() => {
 					window.dispatchEvent(
@@ -414,13 +416,13 @@ describe("ChatView approval button behavior", () => {
 					messageTs: streaming ? 3 : 2,
 					terminalOperation: "abort",
 				})
-				expect(button).toBeEnabled()
+				expect(killButton()).toBeEnabled()
 				expect(vscode.postMessage).not.toHaveBeenCalledWith(
 					expect.objectContaining({ type: "terminalOperation" }),
 				)
 				return
 			}
-			fireEvent.click(button)
+			fireEvent.click(killButton())
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "terminalOperation",
 				terminalOperation: "abort",
