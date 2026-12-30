@@ -1903,6 +1903,79 @@ describe("DiffViewProvider", () => {
 				vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() => [])
 			}
 		})
+
+		it.each([
+			{
+				label: "omits diagnostics when includeDiagnosticMessages is false",
+				state: { includeDiagnosticMessages: false, maxDiagnosticMessages: 50 },
+				problemCount: 2,
+				expectedCallCount: 0,
+				expectedOmitted: 0,
+			},
+			{
+				label: "uses default includeDiagnosticMessages (true) and maxDiagnosticMessages (50) when unset",
+				state: {},
+				problemCount: 51,
+				expectedCallCount: 1,
+				expectedOmitted: 1,
+			},
+			{
+				label: "truncates diagnostics when maxDiagnosticMessages is below the problem count",
+				state: { includeDiagnosticMessages: true, maxDiagnosticMessages: 2 },
+				problemCount: 5,
+				expectedCallCount: 1,
+				expectedOmitted: 3,
+			},
+		])("$label", async ({ state, problemCount, expectedCallCount, expectedOmitted }) => {
+			const provider = mockTask.providerRef.deref()
+			const originalGetState = provider.getState
+			const fileUri = makeUri(`${mockCwd}/test.ts`)
+			const problems: vscode.Diagnostic[] = Array.from({ length: problemCount }, (_, index) => ({
+				severity: vscode.DiagnosticSeverity.Error,
+				range: new vscode.Range(index, 0, index, 1),
+				message: `problem-${index + 1}`,
+			}))
+			const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+			const waitForCondition = async (
+				predicate: () => boolean,
+				label: string,
+				timeoutMs = 1000,
+			): Promise<void> => {
+				const deadline = Date.now() + timeoutMs
+				while (!predicate()) {
+					if (Date.now() >= deadline) {
+						throw new Error(`Timed out waiting for ${label}`)
+					}
+					await tick()
+				}
+			}
+
+			mockTask.say.mockClear()
+			vi.mocked(vscode.languages.getDiagnostics).mockClear()
+			vi.mocked(vscode.languages.getDiagnostics)
+				.mockReturnValueOnce([])
+				.mockReturnValue([[fileUri, problems]])
+			provider.getState = vi.fn().mockResolvedValueOnce(state)
+
+			try {
+				await diffViewProvider.saveDirectly("test.ts", "content", true, true, 0)
+				await waitForCondition(() => diffViewProvider["postSaveTails"].size === 0, "tail to finish")
+
+				expect(mockTask.say).toHaveBeenCalledTimes(expectedCallCount)
+				if (expectedCallCount > 0) {
+					const message = String(mockTask.say.mock.calls[0]?.[1])
+					expect(message).toContain("problem-1")
+					expect(message).toContain(
+						`... ${expectedOmitted} more problems omitted to prevent context overflow`,
+					)
+				}
+				expect(diffViewProvider["pendingSaveReports"].size).toBe(0)
+				expect(diffViewProvider["activeReportGenerations"].size).toBe(0)
+			} finally {
+				provider.getState = originalGetState
+				vi.mocked(vscode.languages.getDiagnostics).mockImplementation(() => [])
+			}
+		})
 	})
 
 	describe("saveChanges method with diagnostic settings", () => {

@@ -226,8 +226,46 @@ describe("ChatView when a diagnostics error say follows a pending ask", () => {
 	})
 })
 
-// Single-snapshot hydration of an unanswered ask followed by a non-interactive error say
-// is intentionally left out of this PR: ChatView only inspects lastMessage, and fixing it
-// safely without resurrecting stale approval controls after a denied or feedback-answered
-// ask requires persisting `isNonInteractive` in `clineMessageSchema` / `Task.say()` and
-// marking `isAnswered` on all responses in a separate follow-up PR.
+it("keeps an unanswered diff ask enabled and answerable when a non-interactive error say shares a single snapshot", async () => {
+	renderChatView()
+	await act(async () => {
+		hydrateState([taskMessage, diffAsk, errorSayRow])
+	})
+
+	await waitFor(() => {
+		expect(screen.getByRole("button", { name: SAVE_BUTTON_LABEL })).not.toBeDisabled()
+		expect(screen.getByRole("button", { name: DENY_BUTTON_LABEL })).not.toBeDisabled()
+	})
+
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: SAVE_BUTTON_LABEL }))
+	})
+
+	const askResponses = vi.mocked(vscode.postMessage).mock.calls.filter(([msg]) => msg?.type === "askResponse")
+	expect(askResponses).toEqual([[expect.objectContaining({ type: "askResponse", askResponse: "yesButtonClicked" })]])
+})
+
+it.each([
+	{
+		label: "does not show approval controls when the diff ask is already answered",
+		ask: { ...diffAsk, isAnswered: true },
+		error: errorSayRow,
+	},
+	{
+		label: "does not show approval controls when the trailing error say is interactive",
+		ask: diffAsk,
+		error: { ...errorSayRow, isNonInteractive: undefined },
+	},
+])("$label in a single snapshot", async ({ ask, error }) => {
+	renderChatView()
+	await act(async () => {
+		hydrateState([taskMessage, ask, error])
+	})
+
+	await waitFor(() => {
+		const rows = screen.queryAllByTestId("chat-row")
+		expect(rows.some((row) => (row.textContent ?? "").includes(error.text ?? ""))).toBe(true)
+	})
+	expect(screen.queryByRole("button", { name: SAVE_BUTTON_LABEL })).toBeNull()
+	expect(screen.queryByRole("button", { name: DENY_BUTTON_LABEL })).toBeNull()
+})

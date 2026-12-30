@@ -2890,6 +2890,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						text,
 						images,
 						partial,
+						...(options.isNonInteractive ? { isNonInteractive: true } : {}),
 						contextCondense,
 						contextTruncation,
 					})
@@ -2933,6 +2934,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						say: type,
 						text,
 						images,
+						...(options.isNonInteractive ? { isNonInteractive: true } : {}),
 						contextCondense,
 						contextTruncation,
 					})
@@ -2957,6 +2959,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				text,
 				images,
 				checkpoint,
+				...(options.isNonInteractive ? { isNonInteractive: true } : {}),
 				contextCondense,
 				contextTruncation,
 			})

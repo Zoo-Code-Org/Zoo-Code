@@ -283,6 +283,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// hitting button sets enableButtons to false,  and this effect otherwise
 	// would have to true again even if messages didn't change.
 	const lastMessage = useMemo(() => messages.at(-1), [messages])
+	// Ignore trailing non-interactive say rows so a background notice does not hide an unanswered ask.
+	const lastInteractiveMessage = useMemo(
+		() => findLast(messages, (message) => !(message.type === "say" && message.isNonInteractive === true)),
+		[messages],
+	)
 	const secondLastMessage = useMemo(() => messages.at(-2), [messages])
 
 	const volume = typeof soundVolume === "number" ? soundVolume : 0.5
@@ -327,23 +332,32 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	}
 
 	useDeepCompareEffect(() => {
-		// if last message is an ask, show user ask UI
-		// if user finished a task, then start a new task with a new conversation history since in this moment that the extension is waiting for user response, the user could close the extension and the conversation history would be lost.
-		// basically as long as a task is active, the conversation history will be persisted
-		if (lastMessage) {
-			switch (lastMessage.type) {
+		// If a trailing non-interactive say follows an unanswered interactive ask,
+		// keep that ask active so a single-snapshot hydration still renders its controls.
+		// Keep command_output on the raw lastMessage so a final say still clears it.
+		const activeMessage =
+			lastMessage?.type === "say" &&
+			lastMessage.isNonInteractive === true &&
+			lastInteractiveMessage?.type === "ask" &&
+			lastInteractiveMessage.isAnswered !== true &&
+			lastInteractiveMessage.ask !== "command_output"
+				? lastInteractiveMessage
+				: lastMessage
+
+		if (activeMessage) {
+			switch (activeMessage.type) {
 				case "ask":
 					// Skip button setup when the ask was already resolved by the backend
 					// before the state snapshot reached the webview. isAnswered:true is
 					// stamped on the message atomically with addToClineMessages, so the
 					// webview never needs to show -- and then clear -- approval buttons.
-					if (lastMessage.isAnswered) {
+					if (activeMessage.isAnswered) {
 						break
 					}
 					// Reset user response flag when a new ask arrives to allow auto-approval
 					userRespondedRef.current = false
-					const isPartial = lastMessage.partial === true
-					switch (lastMessage.ask) {
+					const isPartial = activeMessage.partial === true
+					switch (activeMessage.ask) {
 						case "api_req_failed":
 							playSound("progress_loop")
 							setSendingDisabled(true)
@@ -375,7 +389,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							setSendingDisabled(isPartial)
 							setClineAsk("tool")
 							setEnableButtons(!isPartial)
-							const tool = JSON.parse(lastMessage.text || "{}") as ClineSayTool
+							const tool = JSON.parse(activeMessage.text || "{}") as ClineSayTool
 							switch (tool.tool) {
 								case "editedExistingFile":
 								case "appliedDiff":
@@ -490,7 +504,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "say":
 					// Don't want to reset since there could be a "say" after
 					// an "ask" while ask is waiting for response.
-					switch (lastMessage.say) {
+					switch (activeMessage.say) {
 						case "api_req_retry_delayed":
 						case "api_req_rate_limit_wait":
 							setSendingDisabled(true)
@@ -517,7 +531,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							// finished; clear any lingering Proceed/Kill controls
 							// from the interactive ask so they don't stay up after
 							// completion.
-							if (lastMessage.partial !== true && clineAskRef.current === "command_output") {
+							if (activeMessage.partial !== true && clineAskRef.current === "command_output") {
 								setClineAsk(undefined)
 								setEnableButtons(false)
 								setPrimaryButtonKey(undefined)
@@ -532,7 +546,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 			}
 		}
-	}, [lastMessage, secondLastMessage])
+	}, [lastInteractiveMessage, lastMessage, secondLastMessage])
 
 	// Update button text when messages change (e.g., completion_result is added) for subtasks in resume_task state
 	useEffect(() => {
