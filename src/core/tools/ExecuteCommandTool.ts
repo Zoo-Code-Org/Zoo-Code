@@ -469,6 +469,7 @@ export async function executeCommandInTerminal(
 	let runInBackground = false
 	let detached = false
 	let completed = false
+	let receivedSnapshot = false
 	let result: string = ""
 	let persistedResult: PersistedCommandOutput | undefined
 	let exitDetails: ExitCodeDetails | undefined
@@ -613,6 +614,7 @@ export async function executeCommandInTerminal(
 			clearTimeout(pendingCommandOutputEmitTimer)
 			pendingCommandOutputEmitTimer = undefined
 
+			receivedSnapshot = output !== undefined
 			result = Terminal.compressTerminalOutput(output ?? "")
 			if (result !== latestCompressedOutput) {
 				latestCompressedOutput = result
@@ -626,6 +628,13 @@ export async function executeCommandInTerminal(
 				// before we advertise the artifact_id to the LLM.
 				if (interceptor) {
 					// Disposal alone keeps the history. Only discard when the owner disappeared.
+					// Never wait for filesystem recovery before handing off the terminal snapshot.
+					const verifyClosed = async () => {
+						const owned = await ownsCapture()
+						if (owned !== undefined) return owned
+						await new Promise<void>((resolve) => setTimeout(resolve, 100))
+						return ownsCapture()
+					}
 					const owned = (await ownsCapture()) ?? (await ownsCapture())
 					if (owned === false) {
 						replaced = true
@@ -645,11 +654,11 @@ export async function executeCommandInTerminal(
 					if (hasSuffix && agrees) interceptor.write(output.slice(interceptedChars))
 					if (owned === undefined && !mismatch) {
 						// Recheck after close so a transient stat failure cannot strand a private file.
-						const closed = await interceptor.finalize(false, ownsCapture)
+						const closed = await interceptor.finalize(false, verifyClosed)
 						if (closed.artifactPath) releaseClosedCapture(closed.artifactPath)
 						return
 					}
-					persistedResult = await interceptor.finalize(mismatch, ownsCapture)
+					persistedResult = await interceptor.finalize(mismatch, verifyClosed)
 					if (mismatch) persistedResult.artifactPath = null
 					if (persistedResult.artifactPath) {
 						const verified = (await ownsCapture()) ?? (await ownsCapture())
@@ -845,15 +854,15 @@ export async function executeCommandInTerminal(
 			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}`,
 		]
 	} else {
-		const preview = exitDetails ? latestCompressedOutput : interceptor?.getPreview() || latestCompressedOutput
+		const preview = receivedSnapshot ? result : interceptor?.getPreview() || latestCompressedOutput
 		return [
 			false,
 			[
-				exitDetails
-					? formatExitStatus(exitDetails) + " Output is being saved."
+				receivedSnapshot || exitDetails
+					? (exitDetails ? formatExitStatus(exitDetails) : "Command finished.") + " Output is being saved."
 					: `Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
 				preview.length > 0 ? `Here's the output so far:\n${preview}\n` : "\n",
-				exitDetails
+				receivedSnapshot || exitDetails
 					? "Use read_command_output to list saved output once available."
 					: "You will be updated on the terminal status and new output in the future.",
 			].join("\n"),

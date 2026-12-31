@@ -58,6 +58,8 @@ describe("task command output references", () => {
 		await fs.writeFile(file, "preserved")
 		expect(await listCommandOutputs(directory)).toEqual([])
 		expect(releaseClosedCapture("bad.ready")).toBe(false)
+		expect(releaseClosedCapture("cmd-124." + process.pid + ".partial")).toBe(false)
+		expect(releaseClosedCapture("cmd-124." + process.pid + ".ready.bak")).toBe(false)
 		expect(releaseClosedCapture("cmd-124." + (process.pid + 1) + ".ready")).toBe(false)
 		expect(releaseClosedCapture(file)).toBe(true)
 		expect(await listCommandOutputs(directory)).toEqual([name])

@@ -626,7 +626,11 @@ describe("executeCommand", () => {
 				if (aborted === "unknown") {
 					const finalize = vitest.mocked(OutputInterceptor.prototype.finalize)
 					expect(finalize).toHaveBeenCalledExactlyOnceWith(false, expect.any(Function))
-					expect(await finalize.mock.calls[0][1]?.()).toBe(true)
+					expect(write.mock.invocationCallOrder[0]).toBeLessThan(finalize.mock.invocationCallOrder[0])
+					vitest.mocked(fs.stat).mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "EBUSY" }))
+					const checking = finalize.mock.calls[0][1]?.()
+					await vitest.advanceTimersByTimeAsync(100)
+					expect(await checking).toBe(true)
 					vitest.mocked(fs.stat).mockResolvedValueOnce({ ino: 99, isDirectory: () => true } as Stats)
 					expect(await finalize.mock.calls[0][1]?.()).toBe(false)
 					await vitest.advanceTimersByTimeAsync(0)
@@ -660,7 +664,6 @@ describe("executeCommand", () => {
 				}),
 			)
 			mockTerminal.runCommand.mockImplementation((_command: string, events: RooTerminalCallbacks) => {
-				events.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
 				void events.onLine("incomplete", mockProcess)
 				finish = Promise.resolve(events.onCompleted("final snapshot", mockProcess))
 				return mockProcess
