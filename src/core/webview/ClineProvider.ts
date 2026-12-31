@@ -5459,7 +5459,7 @@ export class ClineProvider
 			// 7) Reopen the parent from history as the sole active task (restores saved mode)
 			//    IMPORTANT: startTask=false to suppress resume-from-history ask scheduling
 			const parentInstance = await this.createTaskWithHistoryItem(
-				updatedHistory,
+				{ ...updatedHistory, parentTask: parent?.parentTask, rootTask: parent?.rootTask },
 				inlineProvider ? { startTask: false, inlineProvider } : { startTask: false },
 			)
 
