@@ -24,6 +24,7 @@ import { ApiProviderError, extractApiProviderErrorProperties, getErrorMessage } 
 import { applyOpenRouterMoonshotK3Profile } from "../fetchers/openrouter"
 
 import { OpenRouterHandler } from "../openrouter"
+import { StreamStopError } from "../utils/stream-stop-error"
 import { checkContextWindowExceededError } from "../../../core/context/context-management/context-error-handling"
 import { Package } from "../../../shared/package"
 import { makeApiHandlerOptions } from "../../../test-utils/api"
@@ -1548,6 +1549,259 @@ describe("OpenRouterHandler", () => {
 				const forwarded = (mockCreate.mock.calls[0][1] as { signal: AbortSignal }).signal
 				expect(forwarded).not.toBe(controller.signal)
 				expect(forwarded.aborted).toBe(false)
+				// Closing the generator aborts the per-request signal in finally cleanup.
+				await generator.return(undefined)
+				expect(forwarded.aborted).toBe(true)
+			} finally {
+				await generator?.return(undefined)
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("rejects with AbortError when the caller aborts after the first chunk and the stream ends normally", async () => {
+			const controller = new AbortController()
+			const mockStream = asyncStreamFrom([
+				{ id: "normal-end-abort-1", choices: [{ delta: { content: "first" }, index: 0 }] },
+			])
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			let generator: ReturnType<OpenRouterHandler["createMessage"]> | undefined
+			try {
+				const handler = new OpenRouterHandler(mockOptions)
+				generator = handler.createMessage("test system prompt", [], {
+					taskId: "normal-end-abort-task",
+					abortSignal: controller.signal,
+				})
+
+				const first = await generator.next()
+				expect(first.value).toEqual({ type: "text", text: "first" })
+
+				controller.abort()
+
+				let rejection: unknown
+				try {
+					await generator.next()
+				} catch (error) {
+					rejection = error
+				}
+				expect(rejection).toBeInstanceOf(Error)
+				expect((rejection as Error).name).toBe("AbortError")
+				expect((rejection as Error).message).toBe(`The ${providerIdentifiers.openrouter} request was aborted`)
+				expect(rejection).not.toBeInstanceOf(ApiProviderError)
+				expect(mockCaptureException).not.toHaveBeenCalled()
+				expect((await generator.next()).done).toBe(true)
+			} finally {
+				await generator?.return(undefined)
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("rejects with AbortError before the second event of the same chunk when aborted after the first yield", async () => {
+			const controller = new AbortController()
+			const mockStream = asyncStreamFrom([
+				{
+					id: "same-chunk-abort-1",
+					choices: [{ delta: { reasoning: "Thinking...", content: "should not yield" }, index: 0 }],
+				},
+			])
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			let generator: ReturnType<OpenRouterHandler["createMessage"]> | undefined
+			try {
+				const handler = new OpenRouterHandler(mockOptions)
+				generator = handler.createMessage("test system prompt", [], {
+					taskId: "same-chunk-abort-task",
+					abortSignal: controller.signal,
+				})
+
+				const first = await generator.next()
+				expect(first.value).toEqual({ type: "reasoning", text: "Thinking..." })
+
+				controller.abort()
+
+				let rejection: unknown
+				try {
+					await generator.next()
+				} catch (error) {
+					rejection = error
+				}
+				expect(rejection).toBeInstanceOf(Error)
+				expect((rejection as Error).name).toBe("AbortError")
+				expect((rejection as Error).message).toBe(`The ${providerIdentifiers.openrouter} request was aborted`)
+				expect(rejection).not.toBeInstanceOf(ApiProviderError)
+				expect(mockCaptureException).not.toHaveBeenCalled()
+				expect((await generator.next()).done).toBe(true)
+			} finally {
+				await generator?.return(undefined)
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("forwards a per-request abort signal for non-Anthropic models", async () => {
+			const controller = new AbortController()
+			const mockCreate = vitest
+				.fn()
+				.mockResolvedValue(
+					asyncStreamFrom([{ id: "non-anthropic-1", choices: [{ delta: { content: "hello" }, index: 0 }] }]),
+				)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			let generator: ReturnType<OpenRouterHandler["createMessage"]> | undefined
+			try {
+				const handler = new OpenRouterHandler(
+					makeApiHandlerOptions({ ...mockOptions, openRouterModelId: "openai/gpt-4o" }),
+				)
+				generator = handler.createMessage("test system prompt", [], {
+					taskId: "non-anthropic-abort-task",
+					abortSignal: controller.signal,
+				})
+
+				const first = await generator.next()
+				expect(first.value).toEqual({ type: "text", text: "hello" })
+
+				const requestOptions = mockCreate.mock.calls[0][1] as {
+					headers?: Record<string, string>
+					signal: AbortSignal
+				}
+				expect(requestOptions.headers).toBeUndefined()
+				expect(requestOptions.signal).toBeDefined()
+				expect(requestOptions.signal).not.toBe(controller.signal)
+				expect(requestOptions.signal.aborted).toBe(false)
+
+				await generator.return(undefined)
+				expect(requestOptions.signal.aborted).toBe(true)
+			} finally {
+				await generator?.return(undefined)
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("raises StreamStopError with usage for a content_filter response when not aborted", async () => {
+			const mockStream = asyncStreamFrom([
+				{
+					id: "stop-1",
+					choices: [{ delta: { content: "partial" }, finish_reason: "content_filter", index: 0 }],
+				},
+				{
+					id: "stop-1",
+					choices: [],
+					usage: { prompt_tokens: 12, completion_tokens: 5, cost: 0.002 },
+				},
+			])
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			let generator: ReturnType<OpenRouterHandler["createMessage"]> | undefined
+			try {
+				const handler = new OpenRouterHandler(mockOptions)
+				generator = handler.createMessage("test system prompt", [], {
+					taskId: "stream-stop-task",
+				})
+
+				const first = await generator.next()
+				expect(first.value).toEqual({ type: "text", text: "partial" })
+
+				let rejection: unknown
+				try {
+					await generator.next()
+				} catch (error) {
+					rejection = error
+				}
+				expect(rejection).toBeInstanceOf(StreamStopError)
+				expect((rejection as StreamStopError).stopReason).toBe("content_filter")
+				expect((rejection as StreamStopError).usage).toEqual({
+					type: "usage",
+					inputTokens: 12,
+					outputTokens: 5,
+					cacheReadTokens: undefined,
+					cacheWriteTokens: undefined,
+					reasoningTokens: undefined,
+					totalCost: 0.002,
+				})
+			} finally {
+				await generator?.return(undefined)
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("prefers caller AbortError over a buffered StreamStopError", async () => {
+			const controller = new AbortController()
+			const mockStream = asyncStreamFrom([
+				{
+					id: "stop-abort-1",
+					choices: [{ delta: { content: "partial" }, finish_reason: "content_filter", index: 0 }],
+				},
+				{
+					id: "stop-abort-1",
+					choices: [],
+					usage: { prompt_tokens: 12, completion_tokens: 5, cost: 0.002 },
+				},
+			])
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			let generator: ReturnType<OpenRouterHandler["createMessage"]> | undefined
+			try {
+				const handler = new OpenRouterHandler(mockOptions)
+				generator = handler.createMessage("test system prompt", [], {
+					taskId: "stream-stop-abort-task",
+					abortSignal: controller.signal,
+				})
+
+				const first = await generator.next()
+				expect(first.value).toEqual({ type: "text", text: "partial" })
+
+				controller.abort()
+
+				let rejection: unknown
+				try {
+					await generator.next()
+				} catch (error) {
+					rejection = error
+				}
+				expect(rejection).toBeInstanceOf(Error)
+				expect((rejection as Error).name).toBe("AbortError")
+				expect((rejection as Error).message).toBe(`The ${providerIdentifiers.openrouter} request was aborted`)
+				expect(rejection).not.toBeInstanceOf(StreamStopError)
+				expect(rejection).not.toBeInstanceOf(ApiProviderError)
+				expect(mockCaptureException).not.toHaveBeenCalled()
 			} finally {
 				await generator?.return(undefined)
 				if (originalChat) {

@@ -743,6 +743,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 			// or the signal is already aborted.
 			teardownController.abort()
 		}
+	}
 
 	public async fetchModel() {
 		const [models, endpoints] = await Promise.all([

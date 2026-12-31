@@ -14,6 +14,7 @@
 \*
 \* Configs (run with OpenRouterCancellationMC.tla):
 \* - OpenRouterCancellation.cfg (FixedMode): PASS (TypeOK + all 6 invariants).
+\* - OpenRouterCancellation.AllowSdkCallAfterAbort.cfg: FAIL on NoSdkCallAfterAbort.
 \* - OpenRouterCancellation.LookupNotRaced.cfg: FAIL on LookupAbortStopsBeforeSdk.
 \* - OpenRouterCancellation.YieldAfterAbort.cfg: FAIL on NoYieldAfterAbort.
 \* - OpenRouterCancellation.SilentStreamReturn.cfg: FAIL on NoSilentReturnAfterAbort.
@@ -24,6 +25,7 @@
 \* Cost: TLC verification under 1 second per config (single worker).
 \* Results:
 \* - OpenRouterCancellation.cfg: PASS exit 0 (53 generated, 43 distinct, depth 10).
+\* - OpenRouterCancellation.AllowSdkCallAfterAbort.cfg: FAIL exit 12 (11 generated, 10 distinct, depth 5).
 \* - OpenRouterCancellation.LookupNotRaced.cfg: FAIL exit 12 (8 generated, 8 distinct, depth 4).
 \* - OpenRouterCancellation.YieldAfterAbort.cfg: FAIL exit 12 (22 generated, 17 distinct, depth 7).
 \* - OpenRouterCancellation.SilentStreamReturn.cfg: FAIL exit 12 (23 generated, 17 distinct, depth 7).
@@ -35,6 +37,7 @@ CONSTANT Variant
 
 Modes == {
   "Fixed",
+  "AllowSdkCallAfterAbort",
   "LookupNotRaced",
   "YieldAfterAbort",
   "SilentStreamReturn",
@@ -118,7 +121,7 @@ LookupDone ==
 \* Start the SDK request unless the signal is already aborted.
 StartSdkRequest ==
   /\ phase = "ready"
-  /\ IF callerAborted
+  /\ IF callerAborted /\ Variant # "AllowSdkCallAfterAbort"
      THEN /\ phase' = "exiting"
           /\ outcome' = "aborted"
           /\ UNCHANGED sdkStartedAfterAbort
