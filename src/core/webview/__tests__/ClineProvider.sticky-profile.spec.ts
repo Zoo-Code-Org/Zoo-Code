@@ -6,6 +6,7 @@ import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
+import { webviewMessageHandler } from "../webviewMessageHandler"
 import { Task } from "../../task/Task"
 import { ContextProxy } from "../../config/ContextProxy"
 import type { HistoryItem } from "@roo-code/types"
@@ -612,6 +613,26 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 
 		expect(evict).not.toHaveBeenCalled()
 		expect(post).not.toHaveBeenCalled()
+	})
+
+	it("saves the profile without rebinding an inline task", async () => {
+		const inlineSettings = { apiProvider: providerIdentifiers.openai, openAiApiKey: "inline-key" }
+		const task = await provider.createTask("Test", undefined, undefined, { startTask: false }, inlineSettings)
+		task.usesInlineProvider = true
+		task.apiConfiguration = inlineSettings
+		const settings = { apiProvider: providerIdentifiers.anthropic, apiKey: "saved-key" }
+
+		await webviewMessageHandler(provider, {
+			type: "upsertApiConfiguration",
+			text: "saved-profile",
+			apiConfiguration: settings,
+		})
+
+		expect(await provider.providerSettingsManager.getProfile({ name: "saved-profile" })).toMatchObject(settings)
+		expect(task.apiConfiguration).toEqual(inlineSettings)
+		expect(task.usesInlineProvider).toBe(true)
+		expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+		expect(task.setTaskApiConfigName).not.toHaveBeenCalled()
 	})
 
 	describe("createTaskWithHistoryItem", () => {

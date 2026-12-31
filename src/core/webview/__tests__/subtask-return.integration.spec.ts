@@ -198,6 +198,10 @@ describe("subtask return production contract (#2677)", () => {
 				{ ...storedChild, parentTask: liveParent },
 				{ startTask: false },
 			)
+			// A checkpoint delete reopens the child from plain stored history.
+			child = await provider.createTaskWithHistoryItem(storedChild, { startTask: false })
+			expect(child.parentTask).toBe(liveParent)
+
 			await expect(
 				provider.reopenParentFromDelegation({
 					parentTaskId: "parent",

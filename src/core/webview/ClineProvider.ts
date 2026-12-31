@@ -1648,8 +1648,8 @@ export class ClineProvider
 					}
 				: historyItem,
 			experiments,
-			rootTask: historyItem.rootTask,
-			parentTask: historyItem.parentTask,
+			rootTask: historyItem.rootTask ?? (isRehydratingCurrentTask ? currentTask.rootTask : undefined),
+			parentTask: historyItem.parentTask ?? (isRehydratingCurrentTask ? currentTask.parentTask : undefined),
 			taskNumber: historyItem.number,
 			workspacePath: historyItem.workspace,
 			onCreated: this.taskCreationCallback,
@@ -2341,12 +2341,11 @@ export class ClineProvider
 
 			if (signal.aborted) return id
 
-			// Change the provider for the current task.
-			// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
-			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
-
-			// Keep the current task's sticky provider profile in sync with the newly-activated profile.
-			await this.persistStickyProviderProfileToCurrentTask(name, id)
+			// A saved profile edit must not rebind a task that uses inline settings.
+			if (!this.getCurrentTask()?.usesInlineProvider) {
+				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+				await this.persistStickyProviderProfileToCurrentTask(name, id)
+			}
 		} else {
 			await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
 		}
