@@ -320,12 +320,32 @@ describe("checkpointRestoreHandler", () => {
 		expect(Task).not.toHaveBeenCalled()
 	})
 
+	it("rejects before the restart notification closes and ignores a later response for another owner", async () => {
+		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
+		let answer!: (value: string) => void
+		const warning = new Promise<string>((resolve) => {
+			answer = resolve
+		})
+		showWarningMessage.mockReturnValueOnce(warning)
+		const failure = handleCheckpointRestoreOperation(fixture.config)
+		try {
+			await expect(failure).rejects.toThrow("Missing commit")
+			expect(showWarningMessage).toHaveBeenCalledOnce()
+			expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
+			fixture.providerDouble.getCurrentTask.mockReturnValue(undefined)
+		} finally {
+			answer("common:checkpoints.restart")
+			await warning
+		}
+		expect(fixture.providerDouble.getTaskWithId).not.toHaveBeenCalled()
+		expect(Task).not.toHaveBeenCalled()
+	})
 	it("restarts the failed task when it is still current and the user accepts", async () => {
 		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
 		showWarningMessage.mockResolvedValueOnce("common:checkpoints.restart")
 		await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toThrow("Missing commit")
+		await vi.waitFor(() => expect(Task).toHaveBeenCalledOnce())
 		expect(fixture.providerDouble.getTaskWithId).toHaveBeenCalledExactlyOnceWith(fixture.task.taskId)
-		expect(Task).toHaveBeenCalledOnce()
 		expect(fixture.taskDouble.abort).toBe(true)
 		expect(fixture.replacement.abort).toBe(false)
 		expect(fixture.providerDouble.taskScheduler.schedule).toHaveBeenCalledExactlyOnceWith(
@@ -406,7 +426,7 @@ describe("checkpointRestoreHandler", () => {
 		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
 		setup(fixture)
 		await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toThrow("Missing commit")
-		expect(fixture.providerDouble.getTaskWithId).toHaveBeenCalledTimes(loadsHistory ? 1 : 0)
+		await vi.waitFor(() => expect(fixture.providerDouble.getTaskWithId).toHaveBeenCalledTimes(loadsHistory ? 1 : 0))
 		expect(Task).not.toHaveBeenCalled()
 		expect(saveTaskMessages).not.toHaveBeenCalled()
 	})

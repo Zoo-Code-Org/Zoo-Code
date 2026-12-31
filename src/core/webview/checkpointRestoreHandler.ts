@@ -97,7 +97,8 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 			}),
 		)
 		if (operation === "delete" && currentCline.abort && provider.getCurrentTask() === currentCline) {
-			try {
+			// A notification can stay open indefinitely. Only the failed task may restart.
+			const offerRestart = async () => {
 				const restart = t("common:checkpoints.restart")
 				const response = await vscode.window.showWarningMessage(
 					t("common:checkpoints.restart_after_restore_failure"),
@@ -106,9 +107,10 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 				if (response === restart) {
 					await provider.restartTaskIfCurrent(currentCline)
 				}
-			} catch (restartError) {
-				console.error("Failed to restart task after checkpoint restore failure:", restartError)
 			}
+			void offerRestart().catch((error: unknown) =>
+				console.error("Failed to restart task after checkpoint restore failure:", error),
+			)
 		}
 		throw error
 	}
