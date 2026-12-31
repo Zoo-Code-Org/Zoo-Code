@@ -100,7 +100,7 @@ export class ProviderCatalogStore {
 
 	/** Provision a new domain only after explicit migration or setup.
 	 * A prior reservation or existing secret requires recovery instead. */
-	provision(initial: ProviderCatalog) {
+	provision(prepare: () => ProviderCatalog | Promise<ProviderCatalog>) {
 		return withFileLock(this.lockPath, async () => {
 			try {
 				await this.revision()
@@ -111,7 +111,7 @@ export class ProviderCatalogStore {
 			if ((await this.secrets.get(this.secretKey)) !== undefined) {
 				throw new ProviderCatalogConflict()
 			}
-			return this.commit(null, initial)
+			return this.commit(null, await prepare())
 		})
 	}
 

@@ -59,15 +59,17 @@ it("does not import again after interrupted provisioning or missing metadata", a
 			persisted = raw
 		})
 		const open = () => new ProviderCatalogStore(directory, { get: async () => persisted, store }, "catalog")
+		const prepare = vi.fn(() => ({ ...catalog, version: 1 as const }))
 		store.mockRejectedValueOnce(new Error("Interrupted migration"))
-		await expect(open().provision({ ...catalog, version: 1 })).rejects.toThrow("Interrupted migration")
-		await expect(open().provision({ ...catalog, version: 1 })).rejects.toBeInstanceOf(ProviderCatalogConflict)
+		await expect(open().provision(prepare)).rejects.toThrow("Interrupted migration")
+		await expect(open().provision(prepare)).rejects.toBeInstanceOf(ProviderCatalogConflict)
 		expect(store).toHaveBeenCalledOnce()
 		await open().reset()
 		expect((await open().read()).catalog.profiles).toEqual({})
 		await rm(join(directory, "revision.json"))
-		await expect(open().provision({ ...catalog, version: 1 })).rejects.toBeInstanceOf(ProviderCatalogConflict)
+		await expect(open().provision(prepare)).rejects.toBeInstanceOf(ProviderCatalogConflict)
 		expect(store).toHaveBeenCalledTimes(2)
+		expect(prepare).toHaveBeenCalledOnce()
 	} finally {
 		await rm(directory, { recursive: true, force: true })
 	}
@@ -113,6 +115,28 @@ it("does not use a host reservation for a different secret even when revisions m
 		await expect(catalogStore.reset()).rejects.toBeInstanceOf(ProviderCatalogConflict)
 		expect(get).not.toHaveBeenCalled()
 		expect(store).not.toHaveBeenCalled()
+	} finally {
+		await rm(directory, { recursive: true, force: true })
+	}
+})
+
+it("reads legacy data once when two windows try to migrate the same catalog", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "provider-migrate-"))
+	try {
+		let persisted: string | undefined
+		const secrets = {
+			get: async () => persisted,
+			store: async (_key: string, raw: string) => {
+				persisted = raw
+			},
+		}
+		const prepare = vi.fn(async () => ({ ...catalog, version: 1 as const }))
+		const first = new ProviderCatalogStore(directory, secrets, "catalog")
+		const second = new ProviderCatalogStore(directory, secrets, "catalog")
+		const results = await Promise.allSettled([first.provision(prepare), second.provision(prepare)])
+		expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1)
+		expect(prepare).toHaveBeenCalledOnce()
+		expect((await second.read()).catalog.selectedId).toBe("a")
 	} finally {
 		await rm(directory, { recursive: true, force: true })
 	}
