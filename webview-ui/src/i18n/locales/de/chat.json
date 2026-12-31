@@ -281,6 +281,9 @@
 		"proxyProvider": "Du scheinst einen Proxy-basierten Anbieter zu verwenden. Überprüfe unbedingt seine Protokolle und stelle sicher, dass er Zoos Anfragen nicht umschreibt."
 	},
 	"autoApprove": {
+		"crossModeAsk": "Teilaufgaben in anderen Modi erfordern eine Genehmigung",
+		"crossModeApproved": "Teilaufgaben in anderen Modi werden automatisch genehmigt",
+		"crossModeSettings": "Genehmigung für andere Modi verwalten",
 		"tooltipManage": "Einstellungen für die automatische Genehmigung verwalten",
 		"tooltipStatus": "Automatische Genehmigung aktiviert für: {{toggles}}",
 		"title": "Automatische Genehmigung",

@@ -315,10 +315,11 @@
 		},
 		"subtasks": {
 			"label": "Công việc phụ",
-			"description": "Cho phép tạo và hoàn thành các công việc phụ mà không cần phê duyệt",
+			"description": "Tự động phê duyệt việc tạo tác vụ con trong chế độ hiện tại và hoàn thành tác vụ con",
 			"crossMode": {
-				"label": "Công việc phụ trong chế độ khác",
-				"description": "Cho phép Zoo tạo công việc phụ trong chế độ khác mà không cần phê duyệt. Việc chuyển chế độ trực tiếp vẫn theo cài đặt Chế độ."
+				"label": "Tự động phê duyệt tác vụ con ở chế độ khác",
+				"description": "Cho phép Zoo tạo công việc phụ trong chế độ khác mà không cần phê duyệt. Việc chuyển chế độ trực tiếp vẫn theo cài đặt Chế độ.",
+				"requiresSubtasks": "Bật Công việc phụ để sử dụng tùy chọn này."
 			}
 		},
 		"followupQuestions": {

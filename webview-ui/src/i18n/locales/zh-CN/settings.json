@@ -315,10 +315,11 @@
 		},
 		"subtasks": {
 			"label": "子任务",
-			"description": "允许创建和完成子任务而无需批准",
+			"description": "自动批准在当前模式下创建子任务以及完成子任务",
 			"crossMode": {
-				"label": "包含其他模式的子任务",
-				"description": "允许 Zoo 在其他模式中创建子任务而无需批准。直接切换模式仍遵循“模式”设置。"
+				"label": "自动批准其他模式下的子任务",
+				"description": "允许 Zoo 在其他模式中创建子任务而无需批准。直接切换模式仍遵循“模式”设置。",
+				"requiresSubtasks": "请开启子任务以使用此选项。"
 			}
 		},
 		"followupQuestions": {

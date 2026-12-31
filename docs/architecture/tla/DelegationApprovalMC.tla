@@ -24,4 +24,12 @@ DroppedSave(value) == "off"
 \* The tool starts a child after any decision, including a pending ask.
 EarlyLaunch(result) == TRUE
 
+\* The previous Settings view hid the checkbox while Subtasks was off.
+HiddenSetting(master, sub, ovr) ==
+    [FixedPresentation(master, sub, ovr) EXCEPT !.findable = sub]
+
+\* The menu shows automatic approval even when the master switch is off.
+StatusWithoutMasterSwitch(master, sub, ovr) ==
+    FixedPresentation(TRUE, sub, ovr)
+
 ====

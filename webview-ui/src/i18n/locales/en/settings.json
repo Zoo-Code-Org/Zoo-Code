@@ -388,10 +388,11 @@
 		},
 		"subtasks": {
 			"label": "Subtasks",
-			"description": "Allow creation and completion of subtasks without requiring approval",
+			"description": "Auto-approve creation of subtasks in the current mode and completion of subtasks",
 			"crossMode": {
-				"label": "Include cross-mode subtasks",
-				"description": "Allow Zoo to create subtasks in other modes without approval. Direct mode switches still follow the Mode setting."
+				"label": "Auto-approve subtasks in other modes",
+				"description": "Allow Zoo to create subtasks in other modes without approval. Direct mode switches still follow the Mode setting.",
+				"requiresSubtasks": "Turn on Subtasks to use this option."
 			}
 		},
 		"followupQuestions": {

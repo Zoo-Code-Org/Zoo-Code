@@ -316,10 +316,11 @@
 		},
 		"subtasks": {
 			"label": "Teilaufgaben",
-			"description": "Erstellung und Abschluss von Unteraufgaben ohne Genehmigung erlauben",
+			"description": "Erstellung von Teilaufgaben im aktuellen Modus und Abschluss von Teilaufgaben automatisch genehmigen",
 			"crossMode": {
-				"label": "Teilaufgaben in anderen Modi einschließen",
-				"description": "Erlaube Zoo, Teilaufgaben in anderen Modi ohne Genehmigung zu erstellen. Direkte Moduswechsel folgen weiterhin der Modus-Einstellung."
+				"label": "Teilaufgaben in anderen Modi automatisch genehmigen",
+				"description": "Erlaube Zoo, Teilaufgaben in anderen Modi ohne Genehmigung zu erstellen. Direkte Moduswechsel folgen weiterhin der Modus-Einstellung.",
+				"requiresSubtasks": "Aktiviere Teilaufgaben, um diese Option zu nutzen."
 			}
 		},
 		"followupQuestions": {

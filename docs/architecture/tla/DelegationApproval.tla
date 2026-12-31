@@ -51,7 +51,20 @@
 \* Prior gap: the model assumes Auto-approve is on and the current mode is known.
 \* delegation.spec.ts checks the unknown-mode case.
 
-CONSTANTS Decision(_, _, _, _, _), SaveOverride(_), CanLaunch(_)
+\* PR #3231 UI review. Source: the saved approval settings and the Subtasks toggle.
+\* Sinks: AutoApproveSettings registration and AutoApproveDropdown status.
+\* Failure 6: users cannot find the override when Subtasks is off.
+\* Failure 7: chat shows automatic approval when the runtime asks.
+\* Expected: hiding the setting or omitting the master switch fails a check.
+\* TLC result: 160 base states. HiddenSetting fails OverrideStaysFindable.
+\* StatusWithoutMasterSwitch fails ChatStatusFollowsDecision.
+\* The six previous variants still fail. The nine runs took about five seconds.
+\* The UX review added two invariants. Focus, layout and wording are gaps.
+\* SettingsView.spec.tsx checks search. AutoApproveDropdown.spec.tsx checks status.
+\* Both tests failed when the matching UI change was replayed on the code.
+\* Scope: the model checks availability and status, with no layout or focus.
+
+CONSTANTS Decision(_, _, _, _, _), SaveOverride(_), CanLaunch(_), Present(_, _, _)
 
 VARIABLES subtasksOn, overrideOn, modeSwitchOn, currentMode, targetSlug, decision, savedOverride, childStarted
 vars == <<subtasksOn, overrideOn, modeSwitchOn, currentMode, targetSlug, decision, savedOverride, childStarted>>
@@ -142,5 +155,19 @@ SaveKeepsOverride ==
 
 CrossModeLaunchNeedsApproval ==
     (childStarted /\ CrossMode) => decision = "approve" /\ subtasksOn /\ overrideOn
+
+\* The panel stays searchable while the checkbox is unavailable.
+FixedPresentation(master, sub, ovr) ==
+    [findable |-> TRUE, editable |-> sub, autoApproved |-> master /\ sub /\ ovr]
+
+OverrideStaysFindable ==
+    \A master \in BOOLEAN:
+        LET ui == Present(master, subtasksOn, overrideOn)
+        IN ui.findable /\ ui.editable = subtasksOn
+
+ChatStatusFollowsDecision ==
+    (CrossMode /\ decision # "none") =>
+        \A master \in BOOLEAN:
+            Present(master, subtasksOn, overrideOn).autoApproved = (master /\ decision = "approve")
 
 ====

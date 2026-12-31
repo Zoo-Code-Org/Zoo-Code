@@ -282,6 +282,9 @@
 		"proxyProvider": "Sembla que estàs utilitzant un proveïdor basat en proxy. Assegura't de comprovar els seus registres i de garantir que no estàs reescrivint les sol·licituds de Zoo."
 	},
 	"autoApprove": {
+		"crossModeAsk": "Les subtasques en altres modes requereixen aprovació",
+		"crossModeApproved": "Les subtasques en altres modes s’aproven automàticament",
+		"crossModeSettings": "Gestiona l’aprovació en altres modes",
 		"tooltipManage": "Gestiona la configuració d'aprovació automàtica",
 		"tooltipStatus": "Aprovació automàtica activada per a: {{toggles}}",
 		"title": "Aprovació automàtica",

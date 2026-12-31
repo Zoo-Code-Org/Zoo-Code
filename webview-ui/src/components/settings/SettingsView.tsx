@@ -242,9 +242,11 @@ export type SectionName = (typeof sectionNames)[number]
 type SettingsViewProps = {
 	onDone: () => void
 	targetSection?: string
+	targetSettingId?: string
 }
 
-const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, targetSection }, ref) => {
+const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref) => {
+	const { onDone, targetSection, targetSettingId } = props
 	const { t } = useAppTranslation()
 
 	const extensionState = useExtensionState()
@@ -1163,6 +1165,20 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 
 	// Determine which tab content to render (for indexing or active display)
 	const renderTab = isIndexing ? sectionNames[indexingTabIndex] : activeTab
+
+	// The destination is ready after the initial search indexing visits each tab.
+	useEffect(() => {
+		if (isIndexing || activeTab !== targetSection || !targetSettingId) {
+			return
+		}
+		const frame = requestAnimationFrame(() => {
+			const settings = contentRef.current?.querySelectorAll<HTMLElement>("[data-setting-id]")
+			const setting = Array.from(settings ?? []).find(({ dataset }) => dataset.settingId === targetSettingId)
+			setting?.focus({ preventScroll: true })
+			setting?.scrollIntoView({ block: "center" })
+		})
+		return () => cancelAnimationFrame(frame)
+	}, [isIndexing, activeTab, targetSection, targetSettingId])
 
 	// Handle search navigation - switch to the correct tab and scroll to the element
 	const handleSearchNavigate = useCallback(

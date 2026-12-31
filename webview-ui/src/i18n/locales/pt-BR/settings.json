@@ -317,10 +317,11 @@
 		},
 		"subtasks": {
 			"label": "Subtarefas",
-			"description": "Permitir a criação e conclusão de subtarefas sem exigir aprovação",
+			"description": "Aprove automaticamente a criação de subtarefas no modo atual e a conclusão de subtarefas",
 			"crossMode": {
-				"label": "Incluir subtarefas em outros modos",
-				"description": "Permite que o Zoo crie subtarefas em outros modos sem aprovação. Mudanças diretas de modo ainda seguem a configuração Modo."
+				"label": "Aprovar automaticamente subtarefas em outros modos",
+				"description": "Permite que o Zoo crie subtarefas em outros modos sem aprovação. Mudanças diretas de modo ainda seguem a configuração Modo.",
+				"requiresSubtasks": "Ative Subtarefas para usar esta opção."
 			}
 		},
 		"followupQuestions": {
