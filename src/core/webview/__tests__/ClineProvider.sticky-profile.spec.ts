@@ -621,6 +621,33 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			})
 		})
 
+		it("rehydrates the current task using its live settings after its saved profile disappears", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const historyItem: HistoryItem = {
+				id: "rehydration",
+				number: 1,
+				ts: 1,
+				task: "test",
+				tokensIn: 0,
+				tokensOut: 0,
+				totalCost: 0,
+				apiConfigName: "saved-profile",
+				apiConfigId: "saved-profile-id",
+			}
+			const settings = { apiProvider: providerIdentifiers.openai, openAiApiKey: "task-key" }
+			const read = vi.spyOn(provider.providerSettingsManager, "getTaskProfile").mockResolvedValueOnce({
+				profileId: "saved-profile-id",
+				profileName: "saved-profile",
+				settings,
+			})
+			const current = await provider.createTaskWithHistoryItem(historyItem, { startTask: false })
+			current.apiConfiguration = settings
+			read.mockRejectedValue(new Error("Profile disappeared"))
+			await provider.createTaskWithHistoryItem({ ...historyItem, id: current.taskId }, { startTask: false })
+			expect(read).toHaveBeenCalledOnce()
+			expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration).toEqual(settings)
+		})
+
 		it("refuses a saved default profile with no provider", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 

@@ -1524,20 +1524,29 @@ export class ClineProvider
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
 		options?: { startTask?: boolean; skipPreparation?: boolean },
 	): Promise<Task> {
+		const currentTask = this.getCurrentTask()
+		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
+		// Rehydration after cancellation keeps the task's own provider. A
+		// changed or missing saved profile must not rebind a running task.
 		const restoredProfile =
-			historyItem.apiConfigId || historyItem.apiConfigName
-				? await this.providerSettingsManager.getTaskProfile(historyItem.apiConfigName, historyItem.apiConfigId)
-				: undefined
+			isRehydratingCurrentTask && currentTask.apiConfiguration
+				? {
+						profileId: currentTask.taskApiConfigId,
+						profileName: currentTask.taskApiConfigName,
+						settings: structuredClone(currentTask.apiConfiguration),
+					}
+				: historyItem.apiConfigId || historyItem.apiConfigName
+					? await this.providerSettingsManager.getTaskProfile(
+							historyItem.apiConfigName,
+							historyItem.apiConfigId,
+						)
+					: undefined
 		if (restoredProfile) {
 			const { organizationAllowList } = await this.getState()
 			if (!ProfileValidator.isProfileAllowed(restoredProfile.settings, organizationAllowList)) {
 				throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
 			}
 		}
-
-		// Check if we're rehydrating the current task to avoid flicker
-		const currentTask = this.getCurrentTask()
-		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
 
 		if (!isRehydratingCurrentTask) {
 			await this.evictCurrentTask()
