@@ -9,7 +9,7 @@ import { prepareApiConversationMessage } from "../../../core/task/apiConversatio
 import { OpenAiHandler, getOpenAiModels } from "../openai"
 import { ApiHandlerOptions } from "../../../shared/api"
 import { Anthropic } from "@anthropic-ai/sdk"
-import OpenAI, { AzureOpenAI, APIUserAbortError } from "openai"
+import OpenAI, { APIConnectionTimeoutError, AzureOpenAI, APIUserAbortError } from "openai"
 import {
 	openAiModelInfoSaneDefaults,
 	DEEP_SEEK_DEFAULT_TEMPERATURE,
@@ -3808,6 +3808,19 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 			name: "AbortError",
 		})
 		expect(mockResponsesCreate.mock.calls[0][1].signal).toBe(controller.signal)
+	})
+
+	it("normalizes an SDK APIConnectionTimeoutError on Responses completePrompt with no timeoutMs and a live caller", async () => {
+		const handler = new OpenAiHandler(baseOptions)
+		const controller = new AbortController()
+		const sdkTimeout = new APIConnectionTimeoutError({ message: "Request timed out" })
+		mockResponsesCreate.mockRejectedValueOnce(sdkTimeout)
+
+		const failure = await captureError(handler.completePrompt("prompt", { abortSignal: controller.signal }))
+		expect(controller.signal.aborted).toBe(false)
+		expect(failure.name).toBe("TimeoutError")
+		expect(failure.message).toBe("The OpenAI completion request timed out")
+		expect(failure.cause).toBe(sdkTimeout)
 	})
 
 	it("settles the Responses deadline during an SDK retry wait while the caller stays live", async () => {

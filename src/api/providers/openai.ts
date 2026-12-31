@@ -1,5 +1,5 @@
 import { Anthropic } from "@anthropic-ai/sdk"
-import OpenAI, { AzureOpenAI } from "openai"
+import OpenAI, { APIConnectionTimeoutError, AzureOpenAI } from "openai"
 import axios from "axios"
 
 import {
@@ -993,7 +993,10 @@ export class OpenAiHandler extends BaseProvider implements SingleCompletionHandl
 			})
 			return await settleOnAbort(create, requestSignal, this.providerName)
 		} catch (error) {
-			const isAbortOrTimeout = isRequestAborted(error, abortSignal) || isTimeoutAbort(requestSignal)
+			const isAbortOrTimeout =
+				error instanceof APIConnectionTimeoutError ||
+				isRequestAborted(error, abortSignal) ||
+				isTimeoutAbort(requestSignal)
 			if (terminalError !== undefined && isAbortOrTimeout) {
 				throw terminalError
 			}
