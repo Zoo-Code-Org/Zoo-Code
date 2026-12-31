@@ -23,6 +23,9 @@ vi.mock("openai", () => ({
 			},
 		}
 	}),
+	// Named exports consumed by the provider for abort- and timeout-error normalization
+	APIConnectionTimeoutError: class extends Error {},
+	APIUserAbortError: class extends Error {},
 }))
 
 describe("FireworksHandler", () => {

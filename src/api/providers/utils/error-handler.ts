@@ -9,7 +9,11 @@
  * - Enables telemetry and debugging with complete error context
  */
 
+import { APIConnectionTimeoutError, APIUserAbortError } from "openai"
+
 import i18n from "../../../i18n/setup"
+import { createAbortError, isRequestAborted, isTimeoutAbort } from "./abort-signal"
+import { createTimeoutError } from "./request-timeout"
 
 /**
  * Handles API provider errors and transforms them into user-friendly messages
@@ -83,7 +87,12 @@ export function handleProviderError(
 
 	if (error instanceof Error) {
 		const anyErr = error as any
-		const msg = anyErr?.error?.metadata?.raw || error.message || ""
+		// metadata.raw is provider-supplied and can be an object: only a non-empty string
+		// may feed the message checks below, so fall back to error.message instead of
+		// handing the object to them (msg.includes would throw a TypeError that escapes
+		// the handler and drops the status).
+		const raw = anyErr?.error?.metadata?.raw
+		const msg = (typeof raw === "string" && raw) || error.message || ""
 
 		// Log the original error details for debugging
 		console.error(`[${providerName}] API error:`, {
@@ -162,4 +171,54 @@ export function handleProviderError(
  */
 export function handleOpenAIError(error: unknown, providerName: string): Error {
 	return handleProviderError(error, providerName, { messagePrefix: "completion" })
+}
+
+/**
+ * Handles errors from OpenAI Node SDK request sites with abort awareness.
+ *
+ * An abort failure (the external signal already aborted, the SDK's
+ * APIUserAbortError, or a fetch-level AbortError) is normalized to a fresh
+ * Error with name "AbortError" and a message ending in "aborted" (the Task.ts
+ * contract) instead of being wrapped as a regular completion error, which a
+ * plain rethrow of the SDK abort error would produce. An SDK
+ * APIConnectionTimeoutError or a deadline-triggered abort on `requestSignal`
+ * is classified as a TimeoutError when the caller did not abort.
+ *
+ * @internal Exported for the provider request sites that adopt it in the follow-up
+ * #1311 splits; direct contract tests cover it here (docs/development-quality-checks.md
+ * "intentional direct-test seam").
+ */
+export function handleOpenAIRequestError(
+	error: unknown,
+	providerName: string,
+	abortSignal?: AbortSignal,
+	requestSignal?: AbortSignal,
+): Error {
+	// A terminal HTTP failure keeps its own identity even when the caller stops in the same tick:
+	// backoff reads the top-level status, so masking a 401/429 as AbortError hides the provider error.
+	if (hasNumericHttpStatus(error)) return handleOpenAIError(error, providerName)
+
+	// The deadline, not the caller's stop, ended this request. Classified before the abort branch so
+	// both the SDK's APIConnectionTimeoutError and a native AbortError from the SDK's JSON body read
+	// stay timeouts, while non-abort failures (such as a SyntaxError after the deadline fired) fall
+	// through to the provider wrap.
+	if (
+		!abortSignal?.aborted &&
+		(error instanceof APIConnectionTimeoutError || (isTimeoutAbort(requestSignal) && isRequestAborted(error)))
+	) {
+		// Keep a timeout distinguishable from a user cancellation by using the shared helper's name
+		// and message, and attach the original SDK error as the cause. When the caller also pressed
+		// stop, the abort branch below runs instead (covered in error-handler.spec.ts).
+		const timeoutError = createTimeoutError(providerName, "completion request")
+		timeoutError.cause = error
+		return timeoutError
+	}
+
+	if (
+		abortSignal?.aborted ||
+		(error instanceof Error && (error.name === "AbortError" || error instanceof APIUserAbortError))
+	) {
+		return createAbortError(providerName, error)
+	}
+	return handleOpenAIError(error, providerName)
 }

@@ -21,6 +21,9 @@ import { clearAllMocks } from "../../../test-utils/reset"
 vitest.mock("openai", () => {
 	const createMock = vitest.fn()
 	return {
+		// Named exports consumed by BaseOpenAiCompatibleProvider's error-handler import
+		APIConnectionTimeoutError: class extends Error {},
+		APIUserAbortError: class extends Error {},
 		default: vitest.fn(function () {
 			return { chat: { completions: { create: createMock } } }
 		}),
