@@ -28,7 +28,8 @@ const originalFetch = global.fetch
 global.fetch = mockFetch
 
 // Mock SDK auth discovery functions
-vi.mock("@modelcontextprotocol/sdk/client/auth.js", () => ({
+vi.mock("@modelcontextprotocol/sdk/client/auth.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@modelcontextprotocol/sdk/client/auth.js")>()),
 	discoverOAuthProtectedResourceMetadata: vi.fn().mockResolvedValue({
 		resource: "https://example.com/",
 		authorization_servers: ["https://auth.example.com"],
@@ -320,6 +321,21 @@ describe("McpOAuthClientProvider", () => {
 
 			expect(discoverOAuthProtectedResourceMetadata).not.toHaveBeenCalled()
 			expect(provider.hasMetadata).toBe(false)
+			expect(() => provider.discoveryState()).toThrow("metadata is unavailable")
+		})
+
+		it("keeps a valid stored access token after discovery fails", async () => {
+			const storage = createMockSecretStorage()
+			await storage.saveOAuthData("https://example.com/mcp", {
+				tokens: { access_token: "saved-token", refresh_token: "private-refresh", token_type: "Bearer" },
+				expires_at: Date.now() + 60 * 60 * 1000,
+				issuer: "https://auth.example.com",
+			})
+			vi.mocked(discoverOAuthProtectedResourceMetadata).mockRejectedValueOnce(new Error("discovery unavailable"))
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", storage)
+			expect(provider.hasMetadata).toBe(false)
+			expect(await provider.tokens()).toEqual({ access_token: "saved-token", token_type: "Bearer" })
+			expect(() => provider.discoveryState()).toThrow("metadata is unavailable")
 		})
 
 		it("should have hasMetadata true when discovery succeeds", async () => {
@@ -328,6 +344,11 @@ describe("McpOAuthClientProvider", () => {
 
 			expect(discoverOAuthProtectedResourceMetadata).toHaveBeenCalled()
 			expect(provider.hasMetadata).toBe(true)
+			expect(provider.discoveryState()).toMatchObject({
+				authorizationServerUrl: "https://auth.example.com",
+				authorizationServerMetadata: { issuer: "https://auth.example.com" },
+				resourceMetadata: { authorization_servers: ["https://auth.example.com"] },
+			})
 		})
 
 		it("should cache server as non-OAuth when discovery fails", async () => {
@@ -1444,6 +1465,42 @@ describe("McpOAuthClientProvider", () => {
 	})
 
 	describe("redirectToAuthorization", () => {
+		it.each([
+			{ endpoint: undefined, error: "endpoint is unavailable" },
+			{ endpoint: "http://other.example.com/authorize", error: "endpoint is unsafe" },
+		])("rejects an unsafe authorization endpoint: $error", async ({ endpoint, error }) => {
+			mockFetch.mockResolvedValueOnce({
+				ok: true,
+				json: async () => ({ issuer: "https://auth.example.com", authorization_endpoint: endpoint }),
+			})
+			setupCallbackServerMock()
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
+			await expect(
+				provider.redirectToAuthorization(new URL("https://auth.example.com/authorize?client_id=test")),
+			).rejects.toThrow(error)
+			expect(vscode.env.openExternal).not.toHaveBeenCalled()
+			await provider.close()
+		})
+
+		it("accepts a safe authorization endpoint on another origin", async () => {
+			setupCallbackServerMock()
+			mockFetch.mockResolvedValueOnce({
+				ok: true,
+				json: async () => ({
+					issuer: "https://auth.example.com",
+					authorization_endpoint: "https://login.example.com/authorize",
+				}),
+			})
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
+			await provider.redirectToAuthorization(new URL("https://auth.example.com/authorize?client_id=test"))
+			await provider.openBrowser()
+			expect(vscode.env.openExternal).toHaveBeenCalledWith(
+				expect.objectContaining({ toString: expect.any(Function) }),
+			)
+			expect(vi.mocked(vscode.Uri.parse).mock.calls[0][0]).toContain("https://login.example.com/authorize")
+			await provider.close()
+		})
+
 		it("should store the authorization URL without opening the browser", async () => {
 			setupCallbackServerMock()
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
@@ -1458,6 +1515,17 @@ describe("McpOAuthClientProvider", () => {
 	})
 
 	describe("openBrowser", () => {
+		it("does not open the browser when discovery metadata is unavailable", async () => {
+			setupCallbackServerMock()
+			mockFetch.mockResolvedValueOnce(Response.redirect("https://metadata.example.com/"))
+			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
+			provider["_pendingAuthorizationUrl"] = new URL("https://auth.example.com/authorize?client_id=test")
+
+			await expect(provider.openBrowser()).rejects.toThrow("metadata is unavailable")
+			expect(vscode.env.openExternal).not.toHaveBeenCalled()
+			await provider.close()
+		})
+
 		it("should open the pending authorization URL in the browser", async () => {
 			setupCallbackServerMock()
 			const provider = await McpOAuthClientProvider.create("https://example.com/mcp", createMockSecretStorage())
@@ -2410,6 +2478,29 @@ describe("McpOAuthClientProvider", () => {
 
 			expect((await provider.clientInformation())?.client_id).toBe("new-client-id")
 			await provider.close()
+		})
+
+		it("does not use stored credentials without validated metadata", async () => {
+			const serverUrl = "https://example.com/mcp"
+			const storage = createMockSecretStorage()
+			await storage.saveOAuthData(serverUrl, {
+				tokens: { access_token: "cached-token", refresh_token: "cached-refresh", token_type: "Bearer" },
+				expires_at: 0,
+				client_info: {
+					client_id: "cached-client",
+					client_secret: "cached-secret",
+					redirect_uris: ["http://127.0.0.1:9999/callback"],
+				},
+			})
+			mockFetch.mockResolvedValueOnce(Response.redirect("https://metadata.example.com/"))
+			const provider = await McpOAuthClientProvider.create(serverUrl, storage)
+			mockFetch.mockClear()
+
+			await provider.registerClientIfNeeded()
+			expect(await provider.clientInformation()).toBeUndefined()
+			expect(await provider.tokens()).toBeUndefined()
+			expect(mockFetch).not.toHaveBeenCalled()
+			expect(storage.deleteOAuthData).not.toHaveBeenCalled()
 		})
 
 		it("should perform DCR when no cached client_id exists", async () => {

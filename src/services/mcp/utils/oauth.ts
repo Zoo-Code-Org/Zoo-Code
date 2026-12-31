@@ -8,6 +8,8 @@ import type { OAuthProtectedResourceMetadata } from "@modelcontextprotocol/sdk/s
 export interface OAuthDiscoveryResult {
 	/** The raw OAuth Authorization Server metadata (RFC 8414). */
 	authServerMeta: Record<string, any>
+	/** The validated resource metadata used by the SDK during authorization. */
+	resourceMetadata: OAuthProtectedResourceMetadata
 	/**
 	 * The RFC 8707 resource indicator — the `resource` field from the Protected
 	 * Resource Metadata (RFC 9728).  `null` when the server didn't advertise one.
@@ -86,18 +88,22 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 
 		const response = await fetch(discoveryUrl, {
 			headers: { Accept: "application/json" },
+			// Only the requested discovery endpoint can vouch for the issuer.
+			redirect: "manual",
 			signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
 		})
 		if (!response.ok) return null
 		const authServerMeta = (await response.json()) as Record<string, unknown>
-		if (
-			typeof authServerMeta.issuer !== "string" ||
-			authServerMeta.issuer.replace(/\/+$/, "") !== authServers[0].replace(/\/+$/, "")
-		) {
+		if (typeof authServerMeta.issuer !== "string" || authServerMeta.issuer !== authServers[0]) {
 			console.warn("[MCP OAuth] Discovery issuer does not match the requested issuer")
 			return null
 		}
-		return { authServerMeta, resourceIndicator }
+		return {
+			authServerMeta,
+			// The SDK requires a resource. Use this server when PRM named an unrelated one.
+			resourceMetadata: { ...resourceMeta, resource: resourceIndicator ?? serverUrl },
+			resourceIndicator,
+		}
 	} catch {
 		return null
 	}
@@ -105,8 +111,9 @@ export async function fetchOAuthAuthServerMetadata(serverUrl: string): Promise<O
 
 async function discoverProtectedResourceMetadata(serverUrl: string): Promise<OAuthProtectedResourceMetadata> {
 	try {
-		return await withDiscoveryTimeout((fetchFn) =>
-			discoverOAuthProtectedResourceMetadata(serverUrl, undefined, fetchFn),
+		return await withDiscoveryTimeout(
+			(fetchFn) => discoverOAuthProtectedResourceMetadata(serverUrl, undefined, fetchFn),
+			{ redirect: "manual" },
 		)
 	} catch (wellKnownError) {
 		// A lookup that timed out may still be running, so do not start another.
