@@ -3277,7 +3277,10 @@ export class ClineProvider
 		} catch {
 			// A just-created task may still be initializing its mode; retain the persisted projection for this post.
 		}
-		const currentTaskApiConfigName = currentTask?.taskApiConfigName
+		const currentTaskApiConfigName =
+			this.contextProxy.providerCatalogStore && currentTask?.taskApiConfigId
+				? (listApiConfigMeta?.find(({ id }) => id === currentTask.taskApiConfigId)?.name ?? "")
+				: currentTask?.taskApiConfigName
 		const currentTaskApiConfiguration = currentTask?.apiConfiguration
 		let zooCodeState: {
 			zooCodeIsAuthenticated: boolean

@@ -746,6 +746,14 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	}
 
 	public async deleteProfile(name: string): Promise<void> {
+		if (this.sidebarProvider.contextProxy.providerCatalogStore) {
+			const manager = this.sidebarProvider.providerSettingsManager
+			const entry = (await manager.listConfig()).find((profile) => profile.name === name)
+			if (!entry) throw new Error(`Profile with name "${name}" does not exist`)
+			await manager.deleteCatalogProfile(name, entry.id)
+			await this.sidebarProvider.postStateToWebview()
+			return
+		}
 		const entry = this.getProfileEntry(name)
 
 		if (!entry) {

@@ -250,6 +250,24 @@ describe("subtask return production contract (#2677)", () => {
 			const task = await view.createTask("catalog task", undefined, undefined, { startTask: false })
 			expect(task.apiConfiguration).toEqual(state.apiConfiguration)
 
+			await view.setModeConfig("ask", "keyless")
+			write.mockClear()
+			await view.providerSettingsManager.renameCatalogProfile("Keyless", "Renamed", "keyless")
+			expect(write).toHaveBeenCalledOnce()
+			expect((await catalog.read()).active).toMatchObject({ name: "Renamed", profileId: "keyless" })
+
+			write.mockClear()
+			await expect(view.providerSettingsManager.deleteCatalogProfile("Renamed", "stale-id")).rejects.toThrow(
+				"The saved provider profile changed",
+			)
+			expect(write).not.toHaveBeenCalled()
+			await view.providerSettingsManager.deleteCatalogProfile("Renamed", "keyless")
+			expect(write).toHaveBeenCalledOnce()
+			const { catalog: afterDelete } = await catalog.read()
+			expect(afterDelete.selectedId).toBeNull()
+			expect(afterDelete.modeProfileIds).toEqual({ code: "before" })
+			expect(afterDelete.profiles).not.toHaveProperty("Renamed")
+
 			saved = undefined
 			expect((await view.getState()).apiConfiguration).toEqual({})
 			await expect(

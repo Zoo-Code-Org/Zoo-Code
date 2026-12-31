@@ -1308,12 +1308,25 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 											)
 										}
 										onDeleteConfig={(configName: string) =>
-											vscode.postMessage({ type: "deleteApiConfiguration", text: configName })
+											vscode.postMessage({
+												type: "deleteApiConfiguration",
+												text: configName,
+												values: {
+													profileId: listApiConfigMeta?.find(
+														({ name }) => name === configName,
+													)?.id,
+												},
+											})
 										}
 										onRenameConfig={(oldName: string, newName: string) => {
 											vscode.postMessage({
 												type: "renameApiConfiguration",
-												values: { oldName, newName },
+												values: {
+													oldName,
+													newName,
+													profileId: listApiConfigMeta?.find(({ name }) => name === oldName)
+														?.id,
+												},
 												apiConfiguration,
 											})
 											prevApiConfigName.current = newName

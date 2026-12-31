@@ -2848,13 +2848,28 @@ export const webviewMessageHandler = async (
 			break
 		}
 		case "renameApiConfiguration":
-			if (message.values && message.apiConfiguration) {
+			if (message.values) {
 				try {
-					const { oldName, newName } = message.values
+					const { oldName, newName, profileId } = message.values
 
 					if (oldName === newName) {
 						break
 					}
+
+					if (provider.contextProxy.providerCatalogStore) {
+						if (
+							typeof oldName !== "string" ||
+							typeof newName !== "string" ||
+							typeof profileId !== "string"
+						) {
+							throw new Error("Missing catalog profile identity")
+						}
+						await provider.providerSettingsManager.renameCatalogProfile(oldName, newName, profileId)
+						await provider.postStateToWebview()
+						break
+					}
+
+					if (!message.apiConfiguration) break
 
 					// Load the old configuration to get its ID.
 					const { id } = await provider.providerSettingsManager.getProfile({ name: oldName })
@@ -2914,6 +2929,19 @@ export const webviewMessageHandler = async (
 				}
 
 				const oldName = message.text
+
+				if (provider.contextProxy.providerCatalogStore) {
+					try {
+						const profileId = message.values?.profileId
+						if (typeof profileId !== "string") throw new Error("Missing catalog profile identity")
+						await provider.providerSettingsManager.deleteCatalogProfile(oldName, profileId)
+						await provider.postStateToWebview()
+					} catch (error) {
+						provider.log(`Error deleting catalog profile: ${error}`)
+						void vscode.window.showErrorMessage(t("common:errors.delete_api_config"))
+					}
+					break
+				}
 
 				const newName = (await provider.providerSettingsManager.listConfig()).filter(
 					(c) => c.name !== oldName,

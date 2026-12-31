@@ -623,6 +623,56 @@ export class ProviderSettingsManager {
 		}
 	}
 
+	public async renameCatalogProfile(oldName: string, newName: string, expectedId: string) {
+		const store = this.catalogStore
+		if (!store) throw new Error("An authoritative catalog is required to rename a profile")
+		await this.lock(async () => {
+			const { catalog } = await store.read()
+			await store.update(catalog.revision, (current) => {
+				const entry = this.catalogEntry(current, oldName, expectedId)
+				if (!newName || newName === "__proto__" || Object.hasOwn(current.profiles, newName)) {
+					throw new Error("The replacement profile name is unavailable")
+				}
+				const profiles = { ...current.profiles }
+				delete profiles[oldName]
+				profiles[newName] = entry
+				return { ...current, profiles }
+			})
+		})
+	}
+
+	private catalogEntry(catalog: ProviderCatalog, name: string, expectedId: string) {
+		const entry = Object.hasOwn(catalog.profiles, name) ? catalog.profiles[name] : undefined
+		const identity = z.object({ id: z.string().min(1) }).safeParse(entry)
+		if (!identity.success || identity.data.id !== expectedId) {
+			throw new Error("The saved provider profile changed")
+		}
+		return entry
+	}
+
+	public async deleteCatalogProfile(name: string, expectedId: string) {
+		const store = this.catalogStore
+		if (!store) throw new Error("An authoritative catalog is required to delete a profile")
+		await this.lock(async () => {
+			const { catalog } = await store.read()
+			await store.update(catalog.revision, (current) => {
+				this.catalogEntry(current, name, expectedId)
+				const profiles = { ...current.profiles }
+				delete profiles[name]
+				const modeProfileIds = current.modeProfileIds
+					? Object.fromEntries(Object.entries(current.modeProfileIds).filter(([, id]) => id !== expectedId))
+					: undefined
+				return {
+					...current,
+					profiles,
+					selectedId: current.selectedId === expectedId ? null : current.selectedId,
+					modeProfileIds,
+					cloudProfileIds: current.cloudProfileIds?.filter((id) => id !== expectedId),
+				}
+			})
+		})
+	}
+
 	/**
 	 * Delete a config by name.
 	 */
