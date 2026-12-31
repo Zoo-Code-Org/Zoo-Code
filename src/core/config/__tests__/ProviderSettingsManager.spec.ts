@@ -1161,6 +1161,22 @@ describe("ProviderSettingsManager", () => {
 			})
 		})
 
+		it("selects and returns the profile from one storage read", async () => {
+			await providerSettingsManager.initialize()
+			const config = { id: "test-id", apiProvider: providerIdentifiers.anthropic, apiKey: "test-key" }
+			mockSecrets.get.mockClear()
+			mockSecrets.get.mockResolvedValueOnce(
+				JSON.stringify({ currentApiConfigName: "default", apiConfigs: { test: config } }),
+			)
+			mockSecrets.get.mockResolvedValue(JSON.stringify({ currentApiConfigName: "default", apiConfigs: {} }))
+
+			await expect(providerSettingsManager.activateProfile({ id: "test-id" })).resolves.toEqual({
+				...config,
+				name: "test",
+			})
+			expect(mockSecrets.get).toHaveBeenCalledOnce()
+		})
+
 		it("should throw error when config does not exist", async () => {
 			mockSecrets.get.mockResolvedValue(
 				JSON.stringify({
