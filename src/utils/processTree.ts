@@ -105,5 +105,9 @@ export async function getChildProcesses(
 			},
 		)
 	})
-	return descendantsOf(rootPid, parseProcessSnapshot(output, platform, rootPid, shellStart))
+	const snapshot = parseProcessSnapshot(output, platform, rootPid, shellStart)
+	// Unix reparents orphaned children. Trust the tree only if the shell was
+	// still a direct child of this host in the same snapshot as its descendants.
+	if (platform !== "win32" && !snapshot.some((row) => row.pid === rootPid && row.parentPid === process.pid)) return []
+	return descendantsOf(rootPid, snapshot)
 }

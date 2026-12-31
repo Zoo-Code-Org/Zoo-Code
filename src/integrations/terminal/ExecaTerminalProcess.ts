@@ -196,8 +196,17 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				if (!windows && (subprocess.exitCode != null || subprocess.signalCode != null)) throw error
 				return lookup()
 			})
-			// A shell can finish naturally during ps. Discard its obsolete snapshot.
-			if (!windows && (subprocess.exitCode != null || subprocess.signalCode != null)) return
+			// A child can keep pipes open after its parent exits. Keep the owned
+			// snapshot only if the shell PID has not already been reassigned. Never
+			// start a new lookup or signal an exited shell by its old number.
+			if (!windows && children.length && (subprocess.exitCode != null || subprocess.signalCode != null)) {
+				try {
+					process.kill(shellPid, 0)
+					return
+				} catch (error) {
+					if (getErrorCode(error) !== "ESRCH") return
+				}
+			}
 			for (const { pid } of children.reverse()) {
 				if (pid === process.pid || pid === shellPid) continue
 				try {

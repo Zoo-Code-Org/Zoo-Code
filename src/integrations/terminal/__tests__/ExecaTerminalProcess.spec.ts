@@ -369,29 +369,42 @@ describe("ExecaTerminalProcess", () => {
 			},
 		)
 
-		it.each([false, true])("does not suspend the Unix shell during lookup (shell exited=%s)", async (exited) => {
-			Object.defineProperty(process, "platform", { value: "linux" })
-			let finishLookup!: (children: Array<{ pid: number; parentPid: number }>) => void
-			vi.mocked(getChildProcesses).mockReturnValueOnce(
-				new Promise((resolve) => {
-					finishLookup = resolve
-				}),
-			)
-			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
-			const running = terminalProcess.run("long command")
-			try {
-				terminalProcess.abort()
-				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
-				expect(streamControl.kill).not.toHaveBeenCalled()
-				expect(kill).not.toHaveBeenCalled()
-				if (exited) streamControl.exitCode = 0
-			} finally {
-				finishLookup([{ pid: mockPid + 1, parentPid: mockPid }])
-				await running
-				expect(streamControl.kill.mock.calls).toEqual(exited ? [] : [["SIGKILL"]])
-				expect(kill).toHaveBeenCalledTimes(exited ? 0 : 1)
-			}
-		})
+		it.each(["live", "gone", "reused", "denied"])(
+			"signals only verified Unix descendants when the shell is %s after lookup",
+			async (state) => {
+				const exited = state !== "live"
+				Object.defineProperty(process, "platform", { value: "linux" })
+				let finishLookup!: (children: Array<{ pid: number; parentPid: number }>) => void
+				vi.mocked(getChildProcesses).mockReturnValueOnce(
+					new Promise((resolve) => {
+						finishLookup = resolve
+					}),
+				)
+				const kill = vi.spyOn(process, "kill").mockReturnValue(true)
+				const running = terminalProcess.run("long command")
+				try {
+					terminalProcess.abort()
+					expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
+					expect(streamControl.kill).not.toHaveBeenCalled()
+					expect(kill).not.toHaveBeenCalled()
+					if (exited) {
+						streamControl.exitCode = 0
+						if (state !== "reused")
+							kill.mockImplementationOnce(() => {
+								throw Object.assign(new Error(state), { code: state === "gone" ? "ESRCH" : "EPERM" })
+							})
+					}
+				} finally {
+					finishLookup([{ pid: mockPid + 1, parentPid: mockPid }])
+					await running
+					expect(streamControl.kill.mock.calls).toEqual(exited ? [] : [["SIGKILL"]])
+					expect(kill.mock.calls).toEqual([
+						...(exited ? [[mockPid, 0]] : []),
+						...(state === "live" || state === "gone" ? [[mockPid + 1, "SIGKILL"]] : []),
+					])
+				}
+			},
+		)
 
 		it.each([false, true])(
 			"preserves Execa cleanup and signals only known Unix children (lookup fails: %s)",

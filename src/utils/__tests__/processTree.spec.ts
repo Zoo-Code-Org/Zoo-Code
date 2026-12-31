@@ -57,8 +57,14 @@ describe("bounded process snapshots", () => {
 		])
 		expect(mocks.execFile.mock.calls[0][1].at(-1)).toContain("CreationDate")
 	})
+	it.each(["10 20\n", "1 10\n10 20\n"])("rejects missing or foreign shell ancestry (%j)", async (table) => {
+		mocks.execFile.mockImplementation((_file, _args, _options, callback) => callback(null, table))
+		await expect(getChildProcesses(10, "linux")).resolves.toEqual([])
+	})
 	it("uses the PID-only ps format on Unix", async () => {
-		mocks.execFile.mockImplementation((_file, _args, _options, callback) => callback(null, " 1 10\n 10 20\n"))
+		mocks.execFile.mockImplementation((_file, _args, _options, callback) =>
+			callback(null, ` ${process.pid} 10\n 10 20\n`),
+		)
 		await expect(getChildProcesses(10, "linux")).resolves.toEqual([{ pid: 20, parentPid: 10 }])
 		expect(mocks.execFile.mock.calls[0].slice(0, 2)).toEqual(["ps", ["-A", "-o", "ppid=,pid="]])
 	})
