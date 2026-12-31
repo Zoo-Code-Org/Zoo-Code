@@ -10964,3 +10964,126 @@ describe("pushToolResultToUserContent", () => {
 		expect(task.userMessageContent).toEqual([toolResult1, toolResult2, image, text1, text2])
 	})
 })
+
+describe("Task.say non-interactive lastMessageTs handling", () => {
+	function createSayTask(): Task {
+		const storageUri = { fsPath: path.join(os.tmpdir(), "test-storage") }
+		const mockContext = {
+			globalState: {
+				get: vi.fn().mockReturnValue(undefined),
+				update: vi.fn().mockResolvedValue(undefined),
+			},
+			secrets: {
+				get: vi.fn().mockResolvedValue(undefined),
+				store: vi.fn().mockResolvedValue(undefined),
+				delete: vi.fn().mockResolvedValue(undefined),
+			},
+			workspaceState: {
+				get: vi.fn().mockReturnValue(undefined),
+				update: vi.fn().mockResolvedValue(undefined),
+			},
+			extensionPath: "/test/extension",
+			globalStorageUri: storageUri,
+			subscriptions: [],
+		} as unknown as vscode.ExtensionContext
+		const mockProvider = {
+			context: mockContext,
+			globalStoragePath: storageUri.fsPath,
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+			postStateToWebviewThrottled: vi.fn().mockResolvedValue(undefined),
+			flushPostStateToWebviewThrottled: vi.fn().mockResolvedValue(undefined),
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			getState: vi.fn().mockResolvedValue({}),
+			log: vi.fn(),
+			cwd: "/test/cwd",
+		} as unknown as ClineProvider
+		const task = new Task({
+			provider: mockProvider,
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "test-key" },
+			task: "test task",
+			startTask: false,
+		})
+		vi.spyOn(getTaskTestAccess(task), "saveClineMessages").mockResolvedValue(true)
+		vi.spyOn(getTaskTestAccess(task), "updateClineMessage").mockResolvedValue(undefined)
+		return task
+	}
+
+	it("leaves lastMessageTs unchanged and omits isNonInteractive for a complete non-interactive say", async () => {
+		const task = createSayTask()
+		const initialTs = 12345
+		;(task as unknown as { lastMessageTs: number }).lastMessageTs = initialTs
+
+		await task.say(
+			"error",
+			"New problems detected after saving file: src/index.ts\n\nerror",
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			{ isNonInteractive: true },
+		)
+
+		expect((task as unknown as { lastMessageTs: number }).lastMessageTs).toBe(initialTs)
+		expect(task.clineMessages).toHaveLength(1)
+		expect("isNonInteractive" in task.clineMessages[0]).toBe(false)
+	})
+
+	it("leaves lastMessageTs unchanged for a new partial non-interactive say", async () => {
+		const task = createSayTask()
+		const initialTs = 12345
+		;(task as unknown as { lastMessageTs: number }).lastMessageTs = initialTs
+
+		await task.say("text", "partial update", undefined, true, undefined, undefined, { isNonInteractive: true })
+
+		expect((task as unknown as { lastMessageTs: number }).lastMessageTs).toBe(initialTs)
+		expect(task.clineMessages).toHaveLength(1)
+		expect(task.clineMessages[0].partial).toBe(true)
+		expect("isNonInteractive" in task.clineMessages[0]).toBe(false)
+	})
+
+	it("leaves lastMessageTs unchanged when completing a partial non-interactive say", async () => {
+		const task = createSayTask()
+		const initialTs = 12345
+		;(task as unknown as { lastMessageTs: number }).lastMessageTs = initialTs
+
+		await task.say("text", "partial update", undefined, true, undefined, undefined, { isNonInteractive: true })
+		await task.say("text", "complete update", undefined, false, undefined, undefined, { isNonInteractive: true })
+
+		expect((task as unknown as { lastMessageTs: number }).lastMessageTs).toBe(initialTs)
+		expect(task.clineMessages).toHaveLength(1)
+		expect(task.clineMessages[0].partial).toBe(false)
+		expect(task.clineMessages[0].text).toBe("complete update")
+		expect("isNonInteractive" in task.clineMessages[0]).toBe(false)
+	})
+
+	it("bumps lastMessageTs for a normal say without isNonInteractive", async () => {
+		const task = createSayTask()
+		const initialTs = 12345
+		;(task as unknown as { lastMessageTs: number }).lastMessageTs = initialTs
+
+		await task.say("text", "normal message")
+
+		expect((task as unknown as { lastMessageTs: number }).lastMessageTs).not.toBe(initialTs)
+		expect(task.clineMessages).toHaveLength(1)
+		expect((task as unknown as { lastMessageTs: number }).lastMessageTs).toBe(task.clineMessages[0].ts)
+	})
+
+	it.each(["command", "use_mcp_server"] as const)(
+		"marks the active %s ask as answered in handleWebviewAskResponse and leaves older asks untouched",
+		(askType) => {
+			const task = createSayTask()
+			const olderTs = 100
+			const activeTs = 200
+			task.clineMessages = [
+				{ ts: olderTs, type: "ask", ask: askType, text: "older", partial: false },
+				{ ts: activeTs, type: "ask", ask: askType, text: "active", partial: false },
+			]
+			;(task as unknown as { lastMessageTs: number }).lastMessageTs = activeTs
+
+			task.handleWebviewAskResponse("yesButtonClicked")
+
+			expect(task.clineMessages[0].isAnswered).toBeUndefined()
+			expect(task.clineMessages[1].isAnswered).toBe(true)
+		},
+	)
+})

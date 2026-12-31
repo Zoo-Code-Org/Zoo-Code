@@ -15,7 +15,6 @@ interface ClineMessage {
 	text?: string
 	partial?: boolean
 	isAnswered?: boolean
-	isNonInteractive?: boolean
 }
 
 vi.mock("@src/utils/vscode", () => ({
@@ -123,13 +122,12 @@ const commandOutputAsk: ClineMessage = {
 }
 
 // The post-save diagnostics tail appends this row after the approval ask is already
-// on screen, with the same isNonInteractive marker the unit sends it with.
+// on screen using the same message prefix emitted by DiffViewProvider.
 const errorSayRow: ClineMessage = {
 	type: "say",
 	say: "error",
 	ts: 3,
-	text: "2 problems reported after saving: src/core/task/Task.ts",
-	isNonInteractive: true,
+	text: "New problems detected after saving file: src/core/task/Task.ts\n\n2 problems",
 }
 
 describe("ChatView when a diagnostics error say follows a pending ask", () => {
@@ -140,19 +138,18 @@ describe("ChatView when a diagnostics error say follows a pending ask", () => {
 	// so it could not prove that the trailing row leaves it standing. Each step asserts
 	// its own expected state: an absence check would otherwise pass vacuously when the
 	// ask UI never appeared at all.
+	const rowMatchesMessage = (row: HTMLElement, expected: ClineMessage): boolean => {
+		const content = row.textContent ?? ""
+		const textMatch = expected.text ? content.includes(JSON.stringify(expected.text)) : true
+		const partialMatch =
+			expected.partial === true ? content.includes('"partial":true') : !content.includes('"partial":true')
+		return textMatch && partialMatch
+	}
+
 	const waitForErrorRow = async (errorRow: ClineMessage) => {
 		await waitFor(() => {
 			const rows = screen.queryAllByTestId("chat-row")
-			const matched = rows.some((row) => {
-				const content = row.textContent ?? ""
-				return (
-					content.includes(errorRow.text ?? "") &&
-					(errorRow.partial === true
-						? content.includes('"partial":true')
-						: !content.includes('"partial":true'))
-				)
-			})
-			expect(matched).toBe(true)
+			expect(rows.some((row) => rowMatchesMessage(row, errorRow))).toBe(true)
 		})
 	}
 
@@ -257,9 +254,9 @@ describe("ChatView single-snapshot and active-message handling with non-interact
 			error: errorSayRow,
 		},
 		{
-			label: "does not show approval controls when the trailing error say is interactive",
+			label: "does not show approval controls when the trailing error say is not a post-save diagnostics notice",
 			ask: diffAsk,
-			error: { ...errorSayRow, isNonInteractive: undefined },
+			error: { ...errorSayRow, text: "Request failed" },
 		},
 	])("$label in a single snapshot", async ({ ask, error }) => {
 		renderChatView()
@@ -269,7 +266,7 @@ describe("ChatView single-snapshot and active-message handling with non-interact
 
 		await waitFor(() => {
 			const rows = screen.queryAllByTestId("chat-row")
-			expect(rows.some((row) => (row.textContent ?? "").includes(error.text ?? ""))).toBe(true)
+			expect(rows.some((row) => (row.textContent ?? "").includes(JSON.stringify(error.text)))).toBe(true)
 		})
 		expect(screen.queryByRole("button", { name: SAVE_BUTTON_LABEL })).toBeNull()
 		expect(screen.queryByRole("button", { name: DENY_BUTTON_LABEL })).toBeNull()
@@ -312,7 +309,7 @@ describe("ChatView single-snapshot and active-message handling with non-interact
 
 		await waitFor(() => {
 			const rows = screen.queryAllByTestId("chat-row")
-			expect(rows.some((row) => (row.textContent ?? "").includes(errorSayRow.text ?? ""))).toBe(true)
+			expect(rows.some((row) => (row.textContent ?? "").includes(JSON.stringify(errorSayRow.text)))).toBe(true)
 		})
 
 		expect(screen.queryByRole("button", { name: buttonLabel })).toBeNull()
@@ -391,5 +388,57 @@ describe("ChatView single-snapshot and active-message handling with non-interact
 		expect(vi.mocked(vscode.postMessage)).not.toHaveBeenCalledWith(
 			expect.objectContaining({ type: "queueMessage" }),
 		)
+	})
+
+	it("keeps Stop available and queues feedback on fresh hydration of an approved command with partial output", async () => {
+		const unfinishedApiReq: ClineMessage = {
+			type: "say",
+			say: "api_req_started",
+			ts: 2,
+			text: "{}",
+		}
+		const approvedCommand: ClineMessage = {
+			type: "ask",
+			ask: "command",
+			ts: 3,
+			text: "pnpm test",
+			partial: false,
+			isAnswered: true,
+		}
+		const partialOutput: ClineMessage = {
+			type: "say",
+			say: "command_output",
+			ts: 4,
+			text: "running tests...",
+			partial: true,
+		}
+
+		renderChatView()
+		await act(async () => {
+			hydrateState([taskMessage, unfinishedApiReq, approvedCommand, partialOutput])
+		})
+
+		await waitFor(() => {
+			expect(screen.getByRole("button", { name: "chat:stop.title" })).not.toBeDisabled()
+		})
+		expect(screen.queryByRole("button", { name: "chat:runCommand.title" })).toBeNull()
+
+		const textbox = screen.getByRole("textbox")
+		await act(async () => {
+			fireEvent.input(textbox, { target: { value: "follow-up note" } })
+		})
+		await act(async () => {
+			fireEvent.keyDown(textbox, { key: "Enter" })
+		})
+
+		await waitFor(() => {
+			expect(vi.mocked(vscode.postMessage)).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "queueMessage",
+					text: "follow-up note",
+				}),
+			)
+		})
+		expect(vi.mocked(vscode.postMessage)).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
 	})
 })

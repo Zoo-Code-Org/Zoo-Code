@@ -2702,6 +2702,25 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				})
 			}
 		}
+
+		// Mark the active command or MCP server ask as answered so a reloaded webview
+		// does not treat it as pending behind later messages or diagnostics notices.
+		const lastAskIndex = findLastIndex(this.clineMessages, (msg) => msg.type === "ask")
+		const lastAsk = lastAskIndex !== -1 ? this.clineMessages[lastAskIndex] : undefined
+		if (
+			lastAsk &&
+			lastAsk.ts === this.lastMessageTs &&
+			!lastAsk.isAnswered &&
+			(lastAsk.ask === "command" || lastAsk.ask === "use_mcp_server")
+		) {
+			lastAsk.isAnswered = true
+			void this.updateClineMessage(lastAsk).catch((error) => {
+				console.error("[Task#handleWebviewAskResponse] updateClineMessage failed:", error)
+			})
+			this.saveClineMessages().catch((error) => {
+				console.error("Failed to save answered ask state:", error)
+			})
+		}
 	}
 
 	/**
@@ -3069,7 +3088,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						text,
 						images,
 						partial,
-						...(options.isNonInteractive ? { isNonInteractive: true } : {}),
 						contextCondense,
 						contextTruncation,
 					})
@@ -3113,7 +3131,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						say: type,
 						text,
 						images,
-						...(options.isNonInteractive ? { isNonInteractive: true } : {}),
 						contextCondense,
 						contextTruncation,
 					})
@@ -3138,7 +3155,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				text,
 				images,
 				checkpoint,
-				...(options.isNonInteractive ? { isNonInteractive: true } : {}),
 				contextCondense,
 				contextTruncation,
 			})
