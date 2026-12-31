@@ -315,7 +315,11 @@
 		},
 		"subtasks": {
 			"label": "하위 작업",
-			"description": "승인 없이 하위 작업 생성 및 완료 허용"
+			"description": "승인 없이 하위 작업 생성 및 완료 허용",
+			"crossMode": {
+				"label": "다른 모드의 하위 작업 포함",
+				"description": "Zoo가 다른 모드의 하위 작업을 승인 없이 만들 수 있도록 허용합니다. 직접적인 모드 전환은 모드 설정을 따릅니다."
+			}
 		},
 		"followupQuestions": {
 			"label": "질문",

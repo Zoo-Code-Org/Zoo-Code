@@ -318,7 +318,11 @@
 		},
 		"subtasks": {
 			"label": "Podzadania",
-			"description": "Zezwalaj na tworzenie i ukończenie podzadań bez konieczności zatwierdzania"
+			"description": "Zezwalaj na tworzenie i ukończenie podzadań bez konieczności zatwierdzania",
+			"crossMode": {
+				"label": "Uwzględnij podzadania w innych trybach",
+				"description": "Zezwól Zoo na tworzenie podzadań w innych trybach bez zatwierdzania. Bezpośrednie zmiany trybu nadal podlegają ustawieniu Tryb."
+			}
 		},
 		"followupQuestions": {
 			"label": "Pytanie",

@@ -319,6 +319,45 @@ describe("AutoApproveSettings - Save/Discard contract", () => {
 		expectNoImmediateUpdateSettings()
 	})
 
+	it("buffers the cross-mode subtask override", () => {
+		const { setCachedStateField } = renderSettings({ alwaysAllowSubtasks: true })
+
+		fireEvent.click(screen.getByTestId("always-allow-cross-mode-subtasks-checkbox"))
+
+		expect(setCachedStateField).toHaveBeenCalledWith("alwaysAllowCrossModeSubtasks", true)
+		expectNoImmediateUpdateSettings()
+	})
+
+	it("renders the cross-mode subtask override unchecked by default", () => {
+		renderSettings({ alwaysAllowSubtasks: true })
+
+		expect(screen.getByTestId("always-allow-cross-mode-subtasks-checkbox")).not.toBeChecked()
+	})
+
+	it("renders the cross-mode subtask override checked from cached settings", () => {
+		renderSettings({ alwaysAllowSubtasks: true, alwaysAllowCrossModeSubtasks: true })
+
+		expect(screen.getByTestId("always-allow-cross-mode-subtasks-checkbox")).toBeChecked()
+	})
+
+	it("hides the cross-mode subtask override while subtask auto-approval is off", () => {
+		renderSettings({ alwaysAllowSubtasks: false, alwaysAllowCrossModeSubtasks: true })
+
+		expect(screen.queryByTestId("always-allow-cross-mode-subtasks-checkbox")).not.toBeInTheDocument()
+	})
+
+	it("buffers disabling the cross-mode subtask override", () => {
+		const { setCachedStateField } = renderSettings({
+			alwaysAllowSubtasks: true,
+			alwaysAllowCrossModeSubtasks: true,
+		})
+
+		fireEvent.click(screen.getByTestId("always-allow-cross-mode-subtasks-checkbox"))
+
+		expect(setCachedStateField).toHaveBeenCalledWith("alwaysAllowCrossModeSubtasks", false)
+		expectNoImmediateUpdateSettings()
+	})
+
 	it("hides the blanket auto-deny toggle while command auto-approval is off", () => {
 		// With alwaysAllowExecute off, the whole Execute section (and its
 		// toggles, including the blanket auto-deny toggle) is hidden.

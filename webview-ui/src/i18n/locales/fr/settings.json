@@ -317,7 +317,11 @@
 		},
 		"subtasks": {
 			"label": "Sous-tâches",
-			"description": "Permettre la création et l'achèvement des sous-tâches sans nécessiter d'approbation"
+			"description": "Permettre la création et l'achèvement des sous-tâches sans nécessiter d'approbation",
+			"crossMode": {
+				"label": "Inclure les sous-tâches dans d'autres modes",
+				"description": "Autorise Zoo à créer des sous-tâches dans d'autres modes sans approbation. Les changements de mode directs suivent le réglage Mode."
+			}
 		},
 		"followupQuestions": {
 			"label": "Question",

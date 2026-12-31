@@ -316,7 +316,11 @@
 		},
 		"subtasks": {
 			"label": "Teilaufgaben",
-			"description": "Erstellung und Abschluss von Unteraufgaben ohne Genehmigung erlauben"
+			"description": "Erstellung und Abschluss von Unteraufgaben ohne Genehmigung erlauben",
+			"crossMode": {
+				"label": "Teilaufgaben in anderen Modi einschließen",
+				"description": "Erlaube Zoo, Teilaufgaben in anderen Modi ohne Bestätigung zu erstellen. Direkte Moduswechsel folgen weiterhin der Modus-Einstellung."
+			}
 		},
 		"followupQuestions": {
 			"label": "Frage",

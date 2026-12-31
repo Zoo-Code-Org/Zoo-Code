@@ -316,7 +316,11 @@
 		},
 		"subtasks": {
 			"label": "Alt Görevler",
-			"description": "Onay gerektirmeden alt görevlerin oluşturulmasına ve tamamlanmasına izin ver"
+			"description": "Onay gerektirmeden alt görevlerin oluşturulmasına ve tamamlanmasına izin ver",
+			"crossMode": {
+				"label": "Diğer modlardaki alt görevleri dahil et",
+				"description": "Zoo'nun diğer modlarda onay olmadan alt görev oluşturmasına izin verir. Doğrudan mod değişiklikleri Mod ayarını izler."
+			}
 		},
 		"followupQuestions": {
 			"label": "Soru",

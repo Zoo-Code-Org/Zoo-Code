@@ -30,6 +30,7 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	alwaysAllowMcp?: boolean
 	alwaysAllowModeSwitch?: boolean
 	alwaysAllowSubtasks?: boolean
+	alwaysAllowCrossModeSubtasks?: boolean
 	alwaysAllowExecute?: boolean
 	destructiveCommandGuardEnabled?: boolean
 	alwaysDenyUnapprovedCommands?: boolean
@@ -50,6 +51,7 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 		| "alwaysAllowMcp"
 		| "alwaysAllowModeSwitch"
 		| "alwaysAllowSubtasks"
+		| "alwaysAllowCrossModeSubtasks"
 		| "alwaysAllowExecute"
 		| "destructiveCommandGuardEnabled"
 		| "alwaysDenyUnapprovedCommands"
@@ -80,6 +82,7 @@ export const AutoApproveSettings = ({
 	alwaysAllowMcp,
 	alwaysAllowModeSwitch,
 	alwaysAllowSubtasks,
+	alwaysAllowCrossModeSubtasks,
 	alwaysAllowExecute,
 	destructiveCommandGuardEnabled,
 	alwaysDenyUnapprovedCommands,
@@ -255,6 +258,36 @@ export const AutoApproveSettings = ({
 							</VSCodeCheckbox>
 							<div className="text-vscode-descriptionForeground text-sm mt-1 mb-3">
 								{t("settings:autoApprove.write.protected.description")}
+							</div>
+						</SearchableSetting>
+					</div>
+				)}
+
+				{alwaysAllowSubtasks && (
+					<div className="flex flex-col gap-3 pl-3 border-l-2 border-vscode-button-background">
+						<div className="flex items-center gap-4 font-bold">
+							<span className="codicon codicon-list-tree" />
+							<div>{t("settings:autoApprove.subtasks.label")}</div>
+						</div>
+						<SearchableSetting
+							settingId="settings-auto-approve-subtasks-cross-mode"
+							section="autoApprove"
+							label={t("settings:autoApprove.subtasks.crossMode.label")}>
+							<VSCodeCheckbox
+								checked={alwaysAllowCrossModeSubtasks ?? false}
+								onChange={(e) => {
+									if (!isCheckboxTarget(e.target)) {
+										return
+									}
+									setCachedStateField("alwaysAllowCrossModeSubtasks", e.target.checked)
+								}}
+								data-testid="always-allow-cross-mode-subtasks-checkbox">
+								<span className="font-medium">
+									{t("settings:autoApprove.subtasks.crossMode.label")}
+								</span>
+							</VSCodeCheckbox>
+							<div className="text-vscode-descriptionForeground text-sm mt-1">
+								{t("settings:autoApprove.subtasks.crossMode.description")}
 							</div>
 						</SearchableSetting>
 					</div>

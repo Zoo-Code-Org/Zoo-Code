@@ -316,7 +316,11 @@
 		},
 		"subtasks": {
 			"label": "Subtaken",
-			"description": "Subtaken aanmaken en afronden zonder goedkeuring"
+			"description": "Subtaken aanmaken en afronden zonder goedkeuring",
+			"crossMode": {
+				"label": "Subtaken in andere modi opnemen",
+				"description": "Sta Zoo toe om subtaken in andere modi zonder goedkeuring te maken. Directe moduswisselingen volgen nog steeds de Modus-instelling."
+			}
 		},
 		"followupQuestions": {
 			"label": "Vraag",

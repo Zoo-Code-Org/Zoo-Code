@@ -182,6 +182,16 @@ export const globalSettingsSchema = z.object({
 	alwaysAllowMcp: z.boolean().optional(),
 	alwaysAllowModeSwitch: z.boolean().optional(),
 	alwaysAllowSubtasks: z.boolean().optional(),
+	/**
+	 * Explicit override for cross-mode subtask delegation, nested under
+	 * `alwaysAllowSubtasks`. While both are true, a `new_task` ask that
+	 * delegates into another mode is auto-approved without consulting
+	 * `alwaysAllowModeSwitch`, which governs only `switch_mode` (issue #3196).
+	 * With the override off (default), cross-mode delegation asks exactly as
+	 * PR #2919 made it. It has no effect while `alwaysAllowSubtasks` is off.
+	 * @default false
+	 */
+	alwaysAllowCrossModeSubtasks: z.boolean().optional(),
 	alwaysAllowExecute: z.boolean().optional(),
 	destructiveCommandGuardEnabled: z.boolean().optional(),
 	/**

@@ -11,6 +11,7 @@ interface AutoApproveState {
 	alwaysAllowMcp: boolean
 	alwaysAllowModeSwitch: boolean
 	alwaysAllowSubtasks: boolean
+	alwaysAllowCrossModeSubtasks: boolean
 	alwaysAllowExecute: boolean
 	alwaysAllowFollowupQuestions: boolean
 	destructiveCommandGuardEnabled: boolean
@@ -33,6 +34,7 @@ export function AutoApproveSettingsStory() {
 		alwaysAllowMcp: false,
 		alwaysAllowModeSwitch: false,
 		alwaysAllowSubtasks: false,
+		alwaysAllowCrossModeSubtasks: false,
 		alwaysAllowExecute: true,
 		alwaysAllowFollowupQuestions: false,
 		destructiveCommandGuardEnabled: true,
@@ -50,6 +52,7 @@ export function AutoApproveSettingsStory() {
 				case "alwaysAllowMcp":
 				case "alwaysAllowModeSwitch":
 				case "alwaysAllowSubtasks":
+				case "alwaysAllowCrossModeSubtasks":
 				case "alwaysAllowExecute":
 				case "alwaysAllowFollowupQuestions":
 				case "destructiveCommandGuardEnabled":

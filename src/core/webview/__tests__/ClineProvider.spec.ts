@@ -1433,6 +1433,29 @@ describe("ClineProvider", () => {
 		expect(state.execaShellPath).toBe("")
 	})
 
+	test.each([true, false])("returns the saved cross-mode subtask override to the webview (%s)", async (value) => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.contextProxy.setValue("alwaysAllowCrossModeSubtasks", value)
+
+		const state = await provider.getState()
+		const postedState = await provider.getStateToPostToWebview()
+
+		expect(state.alwaysAllowCrossModeSubtasks).toBe(value)
+		expect(postedState.alwaysAllowCrossModeSubtasks).toBe(value)
+	})
+
+	test("returns the cross-mode subtask override default to the webview when unset", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+
+		const state = await provider.getState()
+		const postedState = await provider.getStateToPostToWebview()
+
+		// The default is off (issue #3196): without the override, a cross-mode
+		// delegation asks exactly as #2919 made it.
+		expect(state.alwaysAllowCrossModeSubtasks).toBe(false)
+		expect(postedState.alwaysAllowCrossModeSubtasks).toBe(false)
+	})
+
 	test("resolveWebviewView sets up webview correctly", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 

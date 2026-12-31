@@ -341,7 +341,11 @@
 		},
 		"subtasks": {
 			"label": "子任務",
-			"description": "無需核准即可建立與完成子任務"
+			"description": "無需核准即可建立與完成子任務",
+			"crossMode": {
+				"label": "包含其他模式的子任務",
+				"description": "允許 Zoo 在其他模式中建立子任務而無需核准。直接切換模式仍遵循「模式」設定。"
+			}
 		},
 		"followupQuestions": {
 			"label": "後續提問",

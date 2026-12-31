@@ -315,7 +315,11 @@
 		},
 		"subtasks": {
 			"label": "サブタスク",
-			"description": "承認なしでサブタスクの作成と完了を許可"
+			"description": "承認なしでサブタスクの作成と完了を許可",
+			"crossMode": {
+				"label": "他モードのサブタスクを含める",
+				"description": "Zoo が他のモードのサブタスクを承認なしで作成できるようにします。直接のモード切り替えはモード設定に従います。"
+			}
 		},
 		"followupQuestions": {
 			"label": "質問",
