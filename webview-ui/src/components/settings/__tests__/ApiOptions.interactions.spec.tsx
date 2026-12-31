@@ -341,11 +341,7 @@ describe("ApiOptions interactions", () => {
 			})
 			act(() => vi.advanceTimersByTime(300))
 
-			expect(setApiConfigurationField).not.toHaveBeenCalledWith(
-				"openAiHeaders",
-				expect.anything(),
-				expect.anything(),
-			)
+			expect(setApiConfigurationField.mock.calls.map(([field]) => field)).not.toContain("openAiHeaders")
 		})
 
 		it("requests LM Studio models using its configured base URL", () => {

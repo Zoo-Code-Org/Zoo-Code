@@ -115,23 +115,11 @@ vi.mock("../ModelPicker", () => ({
 	ModelPicker: () => <div data-testid="model-picker" />,
 }))
 
-vi.mock("@src/components/settings/ModelPicker", () => ({
-	ModelPicker: () => <div data-testid="model-picker" />,
-}))
-
 vi.mock("../R1FormatSetting", () => ({
 	R1FormatSetting: () => <div data-testid="r1-format-setting" />,
 }))
 
-vi.mock("@src/components/settings/R1FormatSetting", () => ({
-	R1FormatSetting: () => <div data-testid="r1-format-setting" />,
-}))
-
 vi.mock("../ThinkingBudget", () => ({
-	ThinkingBudget: () => <div data-testid="thinking-budget" />,
-}))
-
-vi.mock("@src/components/settings/ThinkingBudget", () => ({
 	ThinkingBudget: () => <div data-testid="thinking-budget" />,
 }))
 
@@ -157,21 +145,6 @@ vi.mock("../SearchableSetting", () => ({
 	SearchableSetting: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
 }))
 vi.mock("../useSettingsSearch", () => ({
-	SearchIndexProvider: ({ children }: React.PropsWithChildren) => <>{children}</>,
-	useSearchIndexRegistry: () => ({ contextValue: { registerSetting: vi.fn() }, index: [] }),
-	useSettingsSearch: () => ({
-		searchQuery: "",
-		setSearchQuery: vi.fn(),
-		results: [],
-		isOpen: false,
-		setIsOpen: vi.fn(),
-		clearSearch: vi.fn(),
-	}),
-}))
-vi.mock("@src/components/settings/SearchableSetting", () => ({
-	SearchableSetting: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
-}))
-vi.mock("@src/components/settings/useSettingsSearch", () => ({
 	SearchIndexProvider: ({ children }: React.PropsWithChildren) => <>{children}</>,
 	useSearchIndexRegistry: () => ({ contextValue: { registerSetting: vi.fn() }, index: [] }),
 	useSettingsSearch: () => ({
@@ -291,6 +264,9 @@ const addRow = () => fireEvent.click(screen.getByTestId("icon-button-add"))
 const typeRow = (index: number, placeholder: string, value: string) =>
 	fireEvent.change(screen.getAllByPlaceholderText(placeholder)[index], { target: { value } })
 
+const modelRequests = () =>
+	mockPostMessage.mock.calls.map(([message]) => message).filter((message) => message.type === "requestOpenAiModels")
+
 const profile = (name: string, headers?: Record<string, string>) =>
 	createExtensionState({
 		currentApiConfigName: name,
@@ -359,11 +335,7 @@ describe("SettingsView headers safety contracts", () => {
 			expect(save()).toBeDisabled()
 
 			await act(async () => vi.advanceTimersByTime(300))
-			expect(
-				mockPostMessage.mock.calls
-					.map(([message]) => message)
-					.filter((message) => message.type === "requestOpenAiModels"),
-			).toEqual([
+			expect(modelRequests()).toEqual([
 				expect.objectContaining({
 					values: expect.objectContaining({
 						baseUrl: `https://${name}.example/v1`,
@@ -419,6 +391,67 @@ describe("SettingsView headers safety contracts", () => {
 		load({ ...profile("a", { "X-Test": "beta" }), settingsImportedAt: 1 })
 		expect(rows()).toEqual(["beta"])
 		expect(save()).toBeDisabled()
+	})
+
+	it("keeps an unnamed row local without enabling Save", () => {
+		mount(profile("a"))
+		addRow()
+		typeRow(0, valueField, "draft")
+		expect(rows()).toEqual(["draft"])
+		expect(cachedHeaders()).toBe("{}")
+		expect(save()).toBeDisabled()
+	})
+
+	it.each([
+		["import", { settingsImportedAt: 1 }],
+		["mode change", { mode: "ask" }],
+	] as const)("drops an unfinished row on %s with no saved headers", (_, update) => {
+		const state = profile("a")
+		const { load } = mount(state)
+		addRow()
+		typeRow(0, valueField, "draft")
+		load({ ...state, ...update })
+		expect(rows()).toEqual([])
+		expect(save()).toBeDisabled()
+	})
+
+	it("drops an unfinished row when discarding an edit to the base URL", () => {
+		const { ref } = mount(profile("a"))
+		addRow()
+		typeRow(0, valueField, "draft")
+		fireEvent.change(screen.getByPlaceholderText("settings:placeholders.baseUrl"), {
+			target: { value: "https://edited.example/v1" },
+		})
+		expect(save()).toBeEnabled()
+		act(() => ref.current?.checkUnsaveChanges(vi.fn()))
+		fireEvent.click(screen.getByText("settings:unsavedChangesDialog.discardButton"))
+		expect(rows()).toEqual([])
+		expect(save()).toBeDisabled()
+	})
+
+	it("requests models again when only the headers change", () => {
+		mount(profile("a", { "X-Test": "alpha" }))
+		act(() => vi.advanceTimersByTime(250))
+		mockPostMessage.mockClear()
+		typeRow(0, valueField, "beta")
+		act(() => vi.advanceTimersByTime(250))
+		expect(modelRequests()).toEqual([
+			expect.objectContaining({ values: expect.objectContaining({ openAiHeaders: { "X-Test": "beta" } }) }),
+		])
+	})
+
+	it("requests models for the remounted editor when a mode change keeps the same empty profile", () => {
+		const state = profile("a")
+		const { load } = mount(state)
+		act(() => vi.advanceTimersByTime(250))
+		mockPostMessage.mockClear()
+		load({ ...state, mode: "ask" })
+		act(() => vi.advanceTimersByTime(250))
+		expect(modelRequests()).toEqual([
+			expect.objectContaining({
+				values: expect.objectContaining({ baseUrl: "https://a.example/v1", openAiHeaders: {} }),
+			}),
+		])
 	})
 
 	it("restores the original headers on discard", () => {

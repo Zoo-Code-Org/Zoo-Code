@@ -44,6 +44,14 @@ export async function run(): Promise<void> {
 		assert.deepStrictEqual(configuration.openAiHeaders, EXPECTED_HEADERS)
 		assert.strictEqual(configuration.openAiBaseUrl, BASE_URL)
 
+		if (phase === "verify") {
+			// Activation reads the saved profile and replaces the cached provider settings.
+			assert.strictEqual(await api.setActiveProfile(PROFILE_NAME), PROFILE_NAME)
+			const restored = api.getConfiguration()
+			assert.deepStrictEqual(restored.openAiHeaders, EXPECTED_HEADERS)
+			assert.strictEqual(restored.openAiBaseUrl, BASE_URL)
+		}
+
 		await writePhaseResult(getResultsDir(), {
 			version: PHASE_RESULT_VERSION,
 			phase,

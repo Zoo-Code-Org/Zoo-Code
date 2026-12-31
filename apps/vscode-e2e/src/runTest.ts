@@ -203,15 +203,16 @@ async function main() {
 		const extensionTestsEnv = {
 			...process.env,
 			...(testGrep && { TEST_GREP: testGrep }),
-			...(testFile
-				? { TEST_FILE: testFile }
-				: isRestartScenarioTest && {
-						TEST_FILE: isProviderHeadersRestartTest
-							? "provider-headers-restart.test"
-							: "restart-persistence.test",
-					}),
+			...(testFile && { TEST_FILE: testFile }),
 			...(mock && { AIMOCK_URL: mock.url, E2E_AIMOCK_API_KEY: mockApiKey }),
 			...(mock && { E2E_MOCK_MODEL_LIST_FALLBACK: "true" }),
+		}
+
+		if (isProviderHeadersRestartTest) {
+			delete extensionTestsEnv.TEST_FILE
+		} else if (isRestartPersistenceTest && !testFile) {
+			// A grep-only restart run still needs the Mocha file filter.
+			extensionTestsEnv.TEST_FILE = "restart-persistence.test"
 		}
 
 		// Download VS Code, unzip it and run the integration test
@@ -264,6 +265,8 @@ async function main() {
 			// A failed restart scenario must stay inspectable: the phase
 			// results, VS Code logs, and task files are copied to a stable
 			// directory for CI artifact upload before the temp root goes away.
+			// Keep restart-persistence artifacts only for mock runs without recording.
+			// A live or recording run can include real provider data in the artifacts.
 			if (runFailed && ((useMock && !isRecord) || isProviderHeadersRestartTest)) {
 				try {
 					const preservedAt = await preserveScenarioWorkspace(scenarioWorkspace)

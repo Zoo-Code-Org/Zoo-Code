@@ -258,6 +258,7 @@ const ApiOptions = ({
 			apiConfiguration.poeApiKey,
 			apiConfiguration.poeBaseUrl,
 			apiConfiguration.openAiHeaders,
+			selectedProvider === providerIdentifiers.openai ? headerEditorKey : undefined,
 		],
 	)
 
