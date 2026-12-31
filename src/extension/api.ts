@@ -21,8 +21,6 @@ import {
 	RooCodeEventName,
 	TaskCommandName,
 	isSecretStateKey,
-	taskProviderTuningSchema,
-	modelIdKeys,
 	IpcOrigin,
 	IpcMessageType,
 	TASK_START_FAILURE_ERROR_CODE,
@@ -45,6 +43,44 @@ import { tracePersistenceEvent } from "../core/task-persistence/persistenceTrace
 import { Terminal } from "../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../integrations/terminal/TerminalRegistry"
 import { getCommands } from "../services/command/commands"
+
+// Changes to these fields can send requests to a different service.
+const providerRoutingFields: ReadonlySet<string> = new Set([
+	"apiProvider",
+	"anthropicBaseUrl",
+	"anthropicUseAuthToken",
+	"awsBedrockEndpoint",
+	"awsBedrockEndpointEnabled",
+	"awsRegion",
+	"awsUseCrossRegionInference",
+	"deepSeekBaseUrl",
+	"googleGeminiBaseUrl",
+	"litellmBaseUrl",
+	"lmStudioBaseUrl",
+	"mimoBaseUrl",
+	"minimaxBaseUrl",
+	"mistralCodestralUrl",
+	"moonshotBaseUrl",
+	"ollamaBaseUrl",
+	"openAiBaseUrl",
+	"openAiNativeBaseUrl",
+	"openAiNativeDeploymentName",
+	"openAiUseAzure",
+	"openRouterBaseUrl",
+	"poeBaseUrl",
+	"requestyBaseUrl",
+	"vertexProjectId",
+	"vertexRegion",
+	"zaiApiLine",
+] satisfies (keyof ProviderSettings)[])
+
+const catalogCredentialFields: ReadonlySet<string> = new Set([
+	"openAiHeaders",
+	"poeApiKey",
+	"vertexJsonCredentials",
+	"vertexKeyFile",
+	"zooSessionToken",
+] satisfies (keyof ProviderSettings)[])
 
 export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	private readonly outputChannel: vscode.OutputChannel
@@ -653,7 +689,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 
 	public getConfiguration(): RooCodeSettings {
 		return Object.fromEntries(
-			Object.entries(this.sidebarProvider.getValues()).filter(([key]) => !isSecretStateKey(key)),
+			Object.entries(this.sidebarProvider.getValues()).filter(
+				([key]) =>
+					!isSecretStateKey(key) &&
+					(!this.sidebarProvider.contextProxy.providerCatalogStore || !catalogCredentialFields.has(key)),
+			),
 		)
 	}
 
@@ -691,11 +731,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		const entries = Object.entries(rest)
 		const providerEntries = entries.filter(([key]) => isCatalogProviderKey(key))
 		const globals = Object.fromEntries(entries.filter(([key]) => !isCatalogProviderKey(key)))
-		const catalog = await providerSettingsManager.getCatalogState()
-		if (!catalog?.revision) throw new Error("Provider profiles are unavailable")
-		await contextProxy.setValues(globals)
+		const savesProfile = providerEntries.length > 0 || !!currentApiConfigName
+		const catalog = savesProfile || modeApiConfigs ? await providerSettingsManager.getCatalogState() : undefined
+		if ((savesProfile || modeApiConfigs) && !catalog?.revision) throw new Error("Provider profiles are unavailable")
 
-		if (providerEntries.length || currentApiConfigName) {
+		if (catalog?.revision && savesProfile) {
 			const name = currentApiConfigName || catalog.active?.name || ""
 			const profile = catalog.entries.find((entry) => entry.name === name)
 			const saved =
@@ -704,28 +744,29 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 					: profile
 						? (await providerSettingsManager.getTaskProfile(name, profile.id)).settings
 						: undefined
-			const portable = new Set<string>([...taskProviderTuningSchema.keyof().options, ...modelIdKeys])
 			const routingChanged = providerEntries.some(
 				([key, value]) =>
-					!portable.has(key) &&
-					!isSecretStateKey(key) &&
-					!isDeepStrictEqual(saved?.[key as keyof ProviderSettings], value),
+					providerRoutingFields.has(key) && !isDeepStrictEqual(saved?.[key as keyof ProviderSettings], value),
 			)
-			// A different endpoint or provider must use credentials supplied by the caller.
-			const settings = {
-				...(routingChanged ? { apiProvider: saved?.apiProvider } : saved),
-				...Object.fromEntries(providerEntries),
-			}
+			// Keep model options when routing changes. Credentials for the new route must come from the caller.
+			const settings = Object.fromEntries([
+				...Object.entries(saved ?? {}).filter(
+					([key]) => !routingChanged || (!isSecretStateKey(key) && !catalogCredentialFields.has(key)),
+				),
+				...providerEntries,
+			])
 			await providerSettingsManager.saveAndActivateConfig(
 				name,
 				settings,
-				contextProxy.getValue("mode") ?? defaultModeSlug,
+				values.mode ?? contextProxy.getValue("mode") ?? defaultModeSlug,
 				catalog.revision,
-				modeApiConfigs,
+				// Refresh the window's mode lookup after an API selection, even without mode overrides.
+				modeApiConfigs ?? {},
 			)
-		} else if (modeApiConfigs) {
+		} else if (modeApiConfigs && catalog?.revision) {
 			await providerSettingsManager.setCatalogModeConfigs(modeApiConfigs, catalog.revision)
 		}
+		await contextProxy.setValues(globals)
 		await this.sidebarProvider.postStateToWebview()
 	}
 

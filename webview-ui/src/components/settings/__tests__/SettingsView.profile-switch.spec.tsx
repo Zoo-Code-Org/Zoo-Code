@@ -110,6 +110,9 @@ it("saves the confirmed name after a profile rename", async () => {
 		apiConfiguration: { apiProvider: providerIdentifiers.openaiNative, openAiNativeApiKey: "test" },
 	}
 	renderWithExtensionState(<SettingsView onDone={vi.fn()} />, { state })
+	fireEvent.click(await screen.findByTestId("tab-language"))
+	fireEvent.click(await screen.findByTestId("relative-times-checkbox"))
+	fireEvent.click(await screen.findByTestId("tab-providers"))
 	fireEvent.click(await screen.findByRole("button", { name: "Rename profile" }))
 	act(() => {
 		window.dispatchEvent(
@@ -121,10 +124,15 @@ it("saves the confirmed name after a profile rename", async () => {
 			}),
 		)
 	})
-	const apiKey = document.querySelector('input[type="password"]')
-	if (!apiKey) throw new Error("API key input is missing")
-	fireEvent.input(apiKey, { target: { value: "edited-key" } })
-	fireEvent.click(await screen.findByTestId("save-button"))
+	const save = await screen.findByTestId("save-button")
+	expect(save).toBeEnabled()
+	fireEvent.click(save)
+	expect(vscode.postMessage).toHaveBeenCalledWith(
+		expect.objectContaining({
+			type: "updateSettings",
+			updatedSettings: expect.objectContaining({ showRelativeTimes: false }),
+		}),
+	)
 	expect(vscode.postMessage).toHaveBeenCalledWith(
 		expect.objectContaining({
 			type: "upsertApiConfiguration",
@@ -132,4 +140,34 @@ it("saves the confirmed name after a profile rename", async () => {
 			catalogRevision: "after-rename",
 		}),
 	)
+})
+
+it.each([false, true])("creates a profile with no selection only after a provider edit (%s)", async (editProvider) => {
+	vi.mocked(vscode.postMessage).mockClear()
+	renderWithExtensionState(<SettingsView onDone={vi.fn()} />, {
+		state: {
+			currentApiConfigName: "",
+			providerCatalogRevision: "empty-selection",
+			apiConfiguration: { apiProvider: providerIdentifiers.openaiNative },
+		},
+	})
+	if (editProvider) {
+		const apiKey = document.querySelector('input[type="password"]')
+		if (!apiKey) throw new Error("API key input is missing")
+		fireEvent.input(apiKey, { target: { value: "edited-key" } })
+	} else {
+		fireEvent.click(await screen.findByTestId("tab-language"))
+		fireEvent.click(await screen.findByTestId("relative-times-checkbox"))
+	}
+	fireEvent.click(await screen.findByTestId("save-button"))
+	const saves = vi
+		.mocked(vscode.postMessage)
+		.mock.calls.filter(([message]) => message.type === "upsertApiConfiguration")
+	expect(saves).toHaveLength(editProvider ? 1 : 0)
+	if (editProvider)
+		expect(saves[0]?.[0]).toMatchObject({
+			text: "",
+			catalogRevision: "empty-selection",
+			apiConfiguration: { openAiNativeApiKey: "edited-key" },
+		})
 })

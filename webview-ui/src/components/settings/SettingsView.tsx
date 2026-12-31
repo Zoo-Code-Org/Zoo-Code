@@ -271,6 +271,8 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 	const contentRef = useRef<HTMLDivElement | null>(null)
 
 	const prevApiConfigName = useRef(currentApiConfigName)
+	const pendingProfileRename = useRef<{ name: string; baseline: ProviderSettings }>()
+	const providerFieldsEdited = useRef(false)
 	const prevMode = useRef(mode)
 	const handledSettingsImportedAt = useRef<number | undefined>(undefined)
 	const confirmDialogHandler = useRef<() => void>()
@@ -439,6 +441,22 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 			return
 		}
 
+		const rename = pendingProfileRename.current
+		pendingProfileRename.current = undefined
+		if (rename && rename.name === currentApiConfigName && prevMode.current === mode) {
+			prevApiConfigName.current = currentApiConfigName
+			setCachedState((previous) => ({
+				...previous,
+				currentApiConfigName,
+				// Keep the old fence if provider settings changed while the rename was in flight.
+				providerCatalogRevision:
+					JSON.stringify(rename.baseline) === JSON.stringify(extensionState.apiConfiguration)
+						? extensionState.providerCatalogRevision
+						: previous.providerCatalogRevision,
+			}))
+			return
+		}
+		providerFieldsEdited.current = false
 		setCachedState((prevCachedState) => ({ ...prevCachedState, ...extensionState }))
 		prevApiConfigName.current = currentApiConfigName
 		prevMode.current = mode
@@ -464,6 +482,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		}
 
 		handledSettingsImportedAt.current = settingsImportedAt
+		providerFieldsEdited.current = false
 		setCachedState((prevCachedState) => ({ ...prevCachedState, ...extensionState }))
 		lastDisplayedCommandSnapshot.current = displayedCommandListStamp(extensionState)
 		commandListsTouched.current = false
@@ -586,6 +605,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 			const isAutomaticNoOpSync = !isUserAction && areValuesEqual(previousValue, value)
 
 			if (!isInitialSync && !isAutomaticNoOpSync) {
+				if (isUserAction) providerFieldsEdited.current = true
 				markUserEdit()
 			}
 
@@ -836,12 +856,18 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 
 			// These have more complex logic so they aren't (yet) handled
 			// by the `updateSettings` message.
-			vscode.postMessage({
-				type: "upsertApiConfiguration",
-				text: cachedState.currentApiConfigName,
-				apiConfiguration,
-				...(catalogRevision === undefined ? {} : { catalogRevision }),
-			})
+			if (
+				cachedState.currentApiConfigName !== "" ||
+				catalogRevision === undefined ||
+				providerFieldsEdited.current
+			) {
+				vscode.postMessage({
+					type: "upsertApiConfiguration",
+					text: cachedState.currentApiConfigName,
+					apiConfiguration,
+					...(catalogRevision === undefined ? {} : { catalogRevision }),
+				})
+			}
 			vscode.postMessage({ type: "telemetrySetting", text: telemetrySetting })
 			vscode.postMessage({ type: "debugSetting", bool: cachedState.debug })
 
@@ -1031,6 +1057,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		(confirm: boolean) => {
 			if (confirm) {
 				// Discard changes: Reset state and flag
+				providerFieldsEdited.current = false
 				setCachedState(extensionState) // Revert to original state
 				lastDisplayedCommandSnapshot.current = displayedCommandListStamp(extensionState)
 				commandListsTouched.current = false // Buffered edits are gone, so live lists are not held off
@@ -1343,6 +1370,10 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 											})
 										}
 										onRenameConfig={(oldName: string, newName: string) => {
+											pendingProfileRename.current = {
+												name: newName,
+												baseline: extensionState.apiConfiguration,
+											}
 											vscode.postMessage({
 												type: "renameApiConfiguration",
 												values: {

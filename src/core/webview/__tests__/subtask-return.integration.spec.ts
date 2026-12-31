@@ -256,17 +256,34 @@ describe("subtask return production contract (#2677)", () => {
 			await api.setConfiguration({ timeFormat: "24h" })
 			expect(write).not.toHaveBeenCalled()
 			expect(proxy.getValue("timeFormat")).toBe("24h")
-			await api.setConfiguration({ openAiApiKey: "updated-through-api" })
-			expect((await catalog.read()).active?.settings.openAiApiKey).toBe("updated-through-api")
+			await api.setConfiguration({
+				openAiApiKey: "updated-through-api",
+				openAiHeaders: { Authorization: "configuration-header" },
+				openAiModelId: "saved-model",
+			})
+			await api.setConfiguration({ modelTemperature: 0.2 })
+			expect((await catalog.read()).active?.settings).toMatchObject({
+				openAiApiKey: "updated-through-api",
+				openAiHeaders: { Authorization: "configuration-header" },
+				openAiModelId: "saved-model",
+				modelTemperature: 0.2,
+			})
+			expect(api.getConfiguration()).not.toHaveProperty("openAiHeaders")
 			await api.setConfiguration({ openAiBaseUrl: "https://different.invalid/v1" })
 			expect((await catalog.read()).active?.settings).toEqual({
 				apiProvider: providerIdentifiers.openai,
 				openAiBaseUrl: "https://different.invalid/v1",
+				openAiModelId: "saved-model",
+				modelTemperature: 0.2,
 			})
 			expect(proxy.getProviderSettings().openAiApiKey).toBe("legacy-key")
 
-			const previous = await catalog.read()
-			await catalog.update(previous.catalog.revision, (current) => ({ ...current, selectedId: "keyless" }))
+			await view.setModeConfig("code", "before")
+			await api.setConfiguration({ currentApiConfigName: "Keyless" })
+			await view.handleModeSwitch("ask", null)
+			await view.handleModeSwitch("code", null)
+			expect((await view.getState()).currentApiConfigName).toBe("Keyless")
+			await view.setModeConfig("code", "before")
 
 			const state = await view.getState()
 			expect(state.currentApiConfigName).toBe("Keyless")

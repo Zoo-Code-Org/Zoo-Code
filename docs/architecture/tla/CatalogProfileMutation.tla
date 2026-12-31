@@ -3,11 +3,16 @@
    A save that selects a profile must publish its record and both selections together.
    Cost: one save and one acknowledgement outcome. Storage is an oracle. *)
 (* Result: base passed in 6 states. SplitCommit, StaleName, EmptyName, and ReuseKey
-   failed their invariants in 3, 4, 5, and 6 states. No new failure in the base model. *)
+   failed their invariants in 3, 4, 5, and 6 states before the review extensions.
+   The extended base passed in 10 states. DropReviewGuards violated all four review invariants
+   with TLC continuation enabled. No new failure in the base model. *)
 (* PR #3092 Claude review 0e9dfa38: Save uses the confirmed name after rename,
    and setup with no selection uses an unused name. API endpoint changes must not reuse a saved key.
    Expected: removing any guard admits the invalid save. Each source runs one save. *)
-CONSTANTS SplitCommit, StaleName, EmptyName, ReuseKey
+(* PR #3092 Claude review 4fad27b2: tuning preserves the saved key, rename preserves
+   the form edits, a display-only save preserves an empty selection, and mode restore
+   sees the new mapping. Expected: removing the four review guards admits each failure. *)
+CONSTANTS SplitCommit, StaleName, EmptyName, ReuseKey, DropReviewGuards
 VARIABLES record, selected, mode, phase
 vars == <<record, selected, mode, phase>>
 Init == /\ record = "old" /\ selected = "old" /\ mode = "old" /\ phase = "pending"
@@ -24,9 +29,26 @@ SetupSave == /\ phase = "pending" /\ phase' = "setup"
 EndpointSave == /\ phase = "pending" /\ phase' = "endpoint"
                 /\ record' = IF ReuseKey THEN "old-key" ELSE "no-key"
                 /\ UNCHANGED <<selected, mode>>
-Spec == Init /\ [][Commit \/ RenameSave \/ SetupSave \/ EndpointSave]_vars
+TuningSave == /\ phase = "pending" /\ phase' = "tuning"
+              /\ record' = IF DropReviewGuards THEN "no-key" ELSE "old-key"
+              /\ UNCHANGED <<selected, mode>>
+RenameDraft == /\ phase = "pending" /\ phase' = "draft"
+               /\ record' = IF DropReviewGuards THEN "saved-display" ELSE "edited-display"
+               /\ UNCHANGED <<selected, mode>>
+DisplaySave == /\ phase = "pending" /\ phase' = "display"
+               /\ selected' = IF DropReviewGuards THEN "default" ELSE "none"
+               /\ UNCHANGED <<record, mode>>
+RestoreMode == /\ phase = "pending" /\ phase' = "restored"
+               /\ record' = "new" /\ mode' = "new"
+               /\ selected' = IF DropReviewGuards THEN "old" ELSE mode'
+Next == Commit \/ RenameSave \/ SetupSave \/ EndpointSave \/ TuningSave \/ RenameDraft \/ DisplaySave \/ RestoreMode
+Spec == Init /\ [][Next]_vars
 ConsistentSelection == phase \in {"pending", "done"} => record = selected /\ record = mode
 ConfirmedName == phase = "rename" => record = "renamed"
 AvailableName == phase = "setup" => record = "default 2"
 BoundKey == phase = "endpoint" => record = "no-key"
+TuningPreservesKey == phase = "tuning" => record = "old-key"
+RenamePreservesDraft == phase = "draft" => record = "edited-display"
+DisplayPreservesSelection == phase = "display" => selected = "none"
+RestoredModeUsesMapping == phase = "restored" => selected = mode
 ====
