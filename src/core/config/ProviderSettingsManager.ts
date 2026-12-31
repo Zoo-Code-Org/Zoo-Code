@@ -24,7 +24,7 @@ import { buildApiHandler } from "../../api"
 import { hasManagedZooCodeSession } from "../../services/zoo-code-auth"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
-import type { ProviderCatalog } from "./providerCatalog"
+import type { ProviderCatalog, ProviderCatalogRead } from "./providerCatalog"
 import { prepareProviderCatalogMigration } from "./providerCatalogMigration"
 import { ProviderCatalogStore } from "./providerCatalogStore"
 import { taskProviderSnapshot } from "./taskProviderSnapshot"
@@ -90,6 +90,7 @@ export class ProviderSettingsManager {
 		ProviderProfiles,
 		{
 			catalog: ProviderCatalog
+			active: Extract<ProviderCatalogRead, { kind: "loaded" }>["active"]
 			readableProfiles: ProviderProfiles["apiConfigs"]
 		}
 	>()
@@ -421,21 +422,32 @@ export class ProviderSettingsManager {
 		return modelId
 	}
 
+	private profileEntries(profiles: ProviderProfiles): ProviderSettingsEntry[] {
+		return Object.entries(profiles.apiConfigs).map(([name, settings]) => ({
+			name,
+			id: settings.id || "",
+			apiProvider: settings.apiProvider,
+			modelId: this.cleanModelId(getModelId(settings)),
+		}))
+	}
+
+	/** Read the selection and profile list from the same encrypted record. */
+	public async getCatalogState() {
+		const store = this.catalogStore
+		if (!store) return undefined
+		return this.lock(async () => {
+			const profiles = await this.loadCatalog(store)
+			const active = this.catalogReads.get(profiles)?.active
+			return { active, entries: this.profileEntries(profiles) }
+		})
+	}
+
 	/**
 	 * List all available configs with metadata.
 	 */
 	public async listConfig(): Promise<ProviderSettingsEntry[]> {
 		try {
-			return await this.lock(async () => {
-				const providerProfiles = await this.load()
-
-				return Object.entries(providerProfiles.apiConfigs).map(([name, apiConfig]) => ({
-					name,
-					id: apiConfig.id || "",
-					apiProvider: apiConfig.apiProvider,
-					modelId: this.cleanModelId(getModelId(apiConfig)),
-				}))
-			})
+			return await this.lock(async () => this.profileEntries(await this.load()))
 		} catch (error) {
 			throw new Error(`Failed to list configs: ${error}`)
 		}
@@ -776,7 +788,7 @@ export class ProviderSettingsManager {
 			modeApiConfigs: catalog.modeProfileIds,
 			cloudProfileIds: catalog.cloudProfileIds,
 		}
-		this.catalogReads.set(profiles, { catalog, readableProfiles: structuredClone(apiConfigs) })
+		this.catalogReads.set(profiles, { catalog, active, readableProfiles: structuredClone(apiConfigs) })
 		return profiles
 	}
 

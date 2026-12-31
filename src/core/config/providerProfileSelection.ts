@@ -7,7 +7,9 @@ import {
 } from "@roo-code/types"
 import { z } from "zod"
 
-const unconfiguredDefaultSchema = taskProviderTuningSchema.extend({ id: z.string() }).strict()
+const unconfiguredProfileSchema = taskProviderTuningSchema
+	.extend({ id: z.string(), todoListEnabled: z.boolean().optional() })
+	.strict()
 
 /**
  * Resolve the selected profile from one catalog. Keep raw entries in storage
@@ -27,10 +29,10 @@ export function resolveProviderProfile(
 		const parsed = providerSettingsWithIdSchema.safeParse(entry)
 		if (!parsed.success) return undefined
 		if (!parsed.data.apiProvider) {
-			// The original default starts unconfigured. It may use the default
-			// provider only when the raw profile contains no routing or credentials.
-			const seed = name === "default" ? unconfiguredDefaultSchema.safeParse(entry) : undefined
-			if (!seed?.success) return undefined
+			// An unconfigured profile can use the keyless default provider.
+			// Check the raw fields before assigning a provider.
+			const seed = unconfiguredProfileSchema.safeParse(entry)
+			if (!seed.success) return undefined
 			const { id: _id, ...tuning } = seed.data
 			match = { profileId: selectedId, name, settings: { ...tuning, apiProvider: providerIdentifiers.anthropic } }
 			continue

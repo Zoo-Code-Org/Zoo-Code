@@ -98,17 +98,17 @@ describe("ProviderSettingsManager", () => {
 		providerSettingsManager = new ProviderSettingsManager(mockContext)
 	})
 
-	it("starts with the unconfigured default without using legacy credentials", async () => {
+	it.each(["default", "Work"])("starts with an unconfigured profile (%s)", async (name) => {
 		mockSecrets.get.mockResolvedValue(
 			JSON.stringify({
-				currentApiConfigName: "default",
-				apiConfigs: { default: { id: "default", rateLimitSeconds: 0 } },
+				currentApiConfigName: name,
+				apiConfigs: { [name]: { id: "seed-id", rateLimitSeconds: 0, todoListEnabled: true } },
 			}),
 		)
-		await expect(providerSettingsManager.getTaskProfile("default", "default")).resolves.toEqual({
-			profileName: "default",
-			profileId: "default",
-			settings: { apiProvider: providerIdentifiers.anthropic, rateLimitSeconds: 0 },
+		await expect(providerSettingsManager.getTaskProfile(name, "seed-id")).resolves.toEqual({
+			profileName: name,
+			profileId: "seed-id",
+			settings: { apiProvider: providerIdentifiers.anthropic, rateLimitSeconds: 0, todoListEnabled: true },
 		})
 	})
 

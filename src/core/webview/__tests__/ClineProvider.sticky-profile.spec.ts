@@ -700,10 +700,12 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 	})
 
 	it("keeps task tuning separate when posting and saving a saved profile", async () => {
-		const saved = { apiProvider: providerIdentifiers.anthropic, apiModelId: "saved-model" }
+		const saved = { apiProvider: providerIdentifiers.anthropic, apiModelId: "saved-model", apiKey: "old-key" }
+		const id = await provider.providerSettingsManager.saveConfig("work", saved)
 		await provider.contextProxy.setProviderSettings(saved)
 		await provider.contextProxy.setValue("currentApiConfigName", "work")
 		const task = await provider.createTask("Test", undefined, undefined, { startTask: false })
+		Object.defineProperty(task, "taskApiConfigId", { value: id })
 		task.providerTuning = { apiModelId: "task-model" }
 		task.apiConfiguration = { ...saved, ...task.providerTuning }
 
@@ -713,12 +715,19 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		await webviewMessageHandler(provider, {
 			type: "upsertApiConfiguration",
 			text: "work",
-			apiConfiguration: state.settingsProviderProfile?.settings,
+			apiConfiguration: { ...state.settingsProviderProfile?.settings, apiKey: "new-key" },
 		})
 
-		expect(await provider.providerSettingsManager.getProfile({ name: "work" })).toMatchObject(saved)
+		expect(await provider.providerSettingsManager.getProfile({ name: "work" })).toMatchObject({
+			...saved,
+			apiKey: "new-key",
+		})
 		expect(task.apiConfiguration.apiModelId).toBe("task-model")
-		expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+		expect(task.updateApiConfiguration).toHaveBeenCalledExactlyOnceWith({
+			...saved,
+			apiModelId: "task-model",
+			apiKey: "new-key",
+		})
 	})
 
 	it.each([false, true])("opens a task with a missing provider only after profile selection (%s)", async (select) => {
@@ -730,7 +739,9 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			tokensIn: 0,
 			tokensOut: 0,
 			totalCost: 0,
-			usesInlineProvider: true,
+			...(select
+				? { apiConfigId: "missing-profile", providerTuning: { apiModelId: "old-model", rateLimitSeconds: 0 } }
+				: { usesInlineProvider: true }),
 		}
 		await provider.taskHistoryStore.upsert(historyItem)
 		vi.spyOn(provider, "getTaskWithId").mockResolvedValue({
@@ -754,11 +765,12 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		if (select) {
 			expect(evict).toHaveBeenCalledOnce()
 			expect(vi.mocked(Task).mock.calls.at(-1)?.[0]).toMatchObject({
-				apiConfiguration: settings,
+				apiConfiguration: { ...settings, rateLimitSeconds: 0 },
 				historyItem: { apiConfigId: id, apiConfigName: "replacement" },
 			})
 			expect(provider.taskHistoryStore.get(historyItem.id)?.apiConfigId).toBe(id)
 			expect(provider.taskHistoryStore.get(historyItem.id)?.usesInlineProvider).toBeUndefined()
+			expect(provider.taskHistoryStore.get(historyItem.id)?.providerTuning).toEqual({ rateLimitSeconds: 0 })
 		} else {
 			expect(evict).not.toHaveBeenCalled()
 			expect(provider.taskHistoryStore.get(historyItem.id)?.usesInlineProvider).toBe(true)

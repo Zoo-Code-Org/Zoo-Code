@@ -8,6 +8,7 @@ import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { ContextProxy } from "../../config/ContextProxy"
+import { ProviderCatalogStore } from "../../config/providerCatalogStore"
 import { presentAssistantMessage } from "../../assistant-message/presentAssistantMessage"
 import { Task } from "../../task/Task"
 import {
@@ -178,6 +179,60 @@ describe("subtask return production contract (#2677)", () => {
 		await provider?.dispose()
 		vi.restoreAllMocks()
 		await fs.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+	})
+
+	it("reads a supplied catalog and starts tasks without falling back to legacy credentials", async () => {
+		const context = provider.context
+		let saved: string | undefined
+		const catalog = new ProviderCatalogStore(
+			await fs.mkdtemp(path.join(storage, "catalog-")),
+			{
+				get: async () => saved,
+				store: async (_key, raw) => {
+					saved = raw
+				},
+			},
+			"catalog",
+		)
+		await catalog.open(() => ({
+			version: 1,
+			revision: "00000000-0000-4000-8000-000000000001",
+			selectedId: "before",
+			profiles: {
+				Before: { id: "before", apiProvider: providerIdentifiers.openai, openAiApiKey: "prior-key" },
+				Keyless: { id: "keyless", apiProvider: providerIdentifiers.openai },
+			},
+		}))
+		const proxy = new ContextProxy(context, catalog)
+		await proxy.initialize()
+		await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "legacy-key" })
+		const view = new ClineProvider(
+			context,
+			vscode.window.createOutputChannel("catalog test"),
+			"sidebar",
+			proxy,
+			new WebviewFocusTracker(),
+		)
+		try {
+			expect((await view.getState()).apiConfiguration.openAiApiKey).toBe("prior-key")
+			const previous = await catalog.read()
+			await catalog.update(previous.catalog.revision, (current) => ({ ...current, selectedId: "keyless" }))
+
+			const state = await view.getState()
+			expect(state.currentApiConfigName).toBe("Keyless")
+			expect(state.apiConfiguration).toEqual({ apiProvider: providerIdentifiers.openai })
+			const task = await view.createTask("catalog task", undefined, undefined, { startTask: false })
+			expect(task.apiConfiguration).toEqual(state.apiConfiguration)
+
+			saved = undefined
+			expect((await view.getState()).apiConfiguration).toEqual({})
+			await expect(
+				view.createTask("unavailable catalog", undefined, undefined, { startTask: false }),
+			).rejects.toThrow("Select a provider profile")
+			expect(view.getCurrentTask()).toBe(task)
+		} finally {
+			await view.dispose()
+		}
 	})
 
 	it("resumes an inline parent after the child leaves the task registry", async () => {

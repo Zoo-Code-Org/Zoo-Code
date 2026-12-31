@@ -525,11 +525,15 @@ export class ClineProvider
 
 		this._workspaceTracker = new WorkspaceTracker(this)
 
-		this.providerSettingsManager = new ProviderSettingsManager(this.context, (modeConfigIds) => {
-			// Imports replace this provider's previous mode choices.
-			this.localModeConfigIds.clear()
-			this.initialModeConfigIds = Promise.resolve(modeConfigIds)
-		})
+		this.providerSettingsManager = new ProviderSettingsManager(
+			this.context,
+			(modeConfigIds) => {
+				// Imports replace this provider's previous mode choices.
+				this.localModeConfigIds.clear()
+				this.initialModeConfigIds = Promise.resolve(modeConfigIds)
+			},
+			this.contextProxy.providerCatalogStore,
+		)
 		this.captureInitialModeConfigIds()
 
 		this.customModesManager = new CustomModesManager(this.context, async () => {
@@ -1566,11 +1570,17 @@ export class ClineProvider
 								historyItem.apiConfigId,
 							)
 						: undefined)
-		const providerTuning = restoredProfile
+		const originalTuning = restoredProfile
 			? isRehydratingCurrentTask
 				? currentTask.providerTuning
 				: historyItem.providerTuning
 			: undefined
+		const { apiModelId: _previousModel, ...portableTuning } = originalTuning ?? {}
+		const providerTuning = replacementProfile
+			? Object.keys(portableTuning).length
+				? portableTuning
+				: undefined
+			: originalTuning
 		if (restoredProfile) {
 			const { organizationAllowList } = await this.getState()
 			if (
@@ -1583,12 +1593,17 @@ export class ClineProvider
 			}
 		}
 
+		if (this.contextProxy.providerCatalogStore && !restoredProfile) {
+			throw new TaskProviderUnavailableError("The saved task provider profile is unavailable")
+		}
+
 		if (replacementProfile) {
 			await this.taskHistoryStore.atomicReadAndUpdate(historyItem.id, (current) => ({
 				...current,
 				apiConfigName: replacementProfile.profileName,
 				apiConfigId: replacementProfile.profileId,
 				usesInlineProvider: undefined,
+				providerTuning,
 			}))
 			this.recentTasksCache = undefined
 		}
@@ -2370,9 +2385,10 @@ export class ClineProvider
 
 			if (signal.aborted) return id
 
-			// A saved profile edit must not overwrite settings supplied for this task.
 			const task = this.getCurrentTask()
-			if (!task?.usesInlineProvider && !task?.providerTuning) {
+			if (task?.providerTuning && id && task.taskApiConfigId === id) {
+				await task.updateApiConfiguration({ ...providerSettings, ...task.providerTuning })
+			} else if (!task?.usesInlineProvider && !task?.providerTuning) {
 				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
 				await this.persistStickyProviderProfileToCurrentTask(name, id)
 			}
@@ -3500,18 +3516,23 @@ export class ClineProvider
 	> {
 		const stateValues = this.contextProxy.getValues()
 
-		// Determine apiProvider with the same logic as before, while filtering retired providers.
-		const apiProvider: ProviderName =
-			stateValues.apiProvider && !isRetiredProvider(stateValues.apiProvider)
-				? stateValues.apiProvider
-				: providerIdentifiers.anthropic
-
-		// Build the apiConfiguration object combining state values and secrets.
-		const providerSettings = this.contextProxy.getProviderSettings()
-
-		// Ensure apiProvider is set properly if not already in state
-		if (!providerSettings.apiProvider) {
-			providerSettings.apiProvider = apiProvider
+		const catalogState = this.contextProxy.providerCatalogStore
+			? await this.providerSettingsManager.getCatalogState().catch((error: unknown) => {
+					this.log(
+						`Failed to read provider catalog: ${error instanceof Error ? error.message : String(error)}`,
+					)
+					return { active: undefined, entries: [] }
+				})
+			: undefined
+		const providerSettings = catalogState
+			? (catalogState.active?.settings ?? {})
+			: this.contextProxy.getProviderSettings()
+		if (!catalogState && !providerSettings.apiProvider) {
+			const fallback: ProviderName =
+				stateValues.apiProvider && !isRetiredProvider(stateValues.apiProvider)
+					? stateValues.apiProvider
+					: providerIdentifiers.anthropic
+			providerSettings.apiProvider = fallback
 		}
 
 		const customModes = await this.customModesManager.getCustomModes()
@@ -3683,8 +3704,10 @@ export class ClineProvider
 			mcpEnabled: stateValues.mcpEnabled ?? true,
 			...resolveMcpDynamicLoadSettings(stateValues),
 			mcpServers: this.mcpHub?.getAllServers() ?? [],
-			currentApiConfigName: stateValues.currentApiConfigName ?? "default",
-			listApiConfigMeta: stateValues.listApiConfigMeta ?? [],
+			currentApiConfigName: catalogState
+				? (catalogState.active?.name ?? "")
+				: (stateValues.currentApiConfigName ?? "default"),
+			listApiConfigMeta: catalogState?.entries ?? stateValues.listApiConfigMeta ?? [],
 			pinnedApiConfigs: stateValues.pinnedApiConfigs ?? {},
 			modeApiConfigs: stateValues.modeApiConfigs ?? ({} as Record<Mode, string>),
 			customModePrompts: stateValues.customModePrompts ?? {},
@@ -4479,6 +4502,10 @@ export class ClineProvider
 					}
 				: undefined)
 		const effectiveApiConfiguration = getEffectiveTaskApiConfiguration(apiConfiguration, handoffExecutionContext)
+
+		if (this.contextProxy.providerCatalogStore && !effectiveApiConfiguration.apiProvider) {
+			throw new TaskProviderUnavailableError("Select a provider profile before starting a task")
+		}
 
 		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
 			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
