@@ -15,6 +15,7 @@ const catalog: ProviderCatalog = {
 
 it("restores the saved profile without changing global selection or borrowing a key", () => {
 	expect(taskProviderSnapshot(catalog, { kind: "saved", name: "B" })).toEqual({
+		profileId: "b",
 		profileName: "B",
 		settings: { apiProvider: providerIdentifiers.openai },
 	})
@@ -30,4 +31,11 @@ it("keeps task overrides separate from saved profiles", () => {
 	const settings = { apiProvider: providerIdentifiers.openai, openAiApiKey: "task-only" }
 	expect(taskProviderSnapshot(catalog, { kind: "override", settings })).toEqual({ settings })
 	expect(taskProviderSnapshot(catalog, { kind: "current" }).settings.apiKey).toBe("current-key")
+})
+
+it("uses a saved ID after rename and refuses reuse of an old name", () => {
+	expect(taskProviderSnapshot(catalog, { kind: "saved", name: "Old B", profileId: "b" }).profileName).toBe("B")
+	expect(() => taskProviderSnapshot(catalog, { kind: "saved", name: "A", profileId: "deleted" })).toThrow(
+		"saved task",
+	)
 })

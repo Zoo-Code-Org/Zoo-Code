@@ -414,6 +414,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * @see {@link taskApiConfigName} - For sync access after initialization
 	 */
 	private _taskApiConfigName: string | undefined
+	private _taskApiConfigId: string | undefined
 
 	/**
 	 * Promise that resolves when the task API config name has been initialized.
@@ -911,6 +912,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		} else if (historyItem) {
 			this._taskMode = historyItem.mode || defaultModeSlug
 			this._taskApiConfigName = historyItem.apiConfigName
+			this._taskApiConfigId = historyItem.apiConfigId
 			this.taskModeReady = Promise.resolve()
 			this.taskApiConfigReady = Promise.resolve()
 			TelemetryService.instance.captureTaskRestarted(this.taskId)
@@ -1224,6 +1226,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * @internal
 	 */
 	public setTaskApiConfigName(apiConfigName: string | undefined): void {
+		if (apiConfigName !== this._taskApiConfigName) this._taskApiConfigId = undefined
 		this._taskApiConfigName = apiConfigName
 	}
 
@@ -1989,6 +1992,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				globalStoragePath: this.globalStoragePath,
 				workspace: this.cwd,
 				mode: this._taskMode || defaultModeSlug, // Use the task's own mode, not the current provider mode.
+				apiConfigId: this._taskApiConfigId,
 				apiConfigName: this._taskApiConfigName, // Use the task's own provider profile, not the current provider profile.
 				initialStatus: this.initialStatus,
 				attachedMcpToolNames: this.mcpToolSelection.initialized ? [...this.attachedMcpToolNames] : undefined,

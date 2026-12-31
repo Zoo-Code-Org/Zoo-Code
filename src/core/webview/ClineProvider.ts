@@ -1524,6 +1524,17 @@ export class ClineProvider
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
 		options?: { startTask?: boolean; skipPreparation?: boolean },
 	): Promise<Task> {
+		const restoredProfile =
+			historyItem.apiConfigId || historyItem.apiConfigName
+				? await this.providerSettingsManager.getTaskProfile(historyItem.apiConfigName, historyItem.apiConfigId)
+				: undefined
+		if (restoredProfile) {
+			const { organizationAllowList } = await this.getState()
+			if (!ProfileValidator.isProfileAllowed(restoredProfile.settings, organizationAllowList)) {
+				throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+			}
+		}
+
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
@@ -1553,7 +1564,7 @@ export class ClineProvider
 			// since the task's specific provider profile will override it anyway.
 			const lockApiConfigAcrossModes = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 
-			if (!historyItem.apiConfigName && !lockApiConfigAcrossModes) {
+			if (!restoredProfile && !lockApiConfigAcrossModes) {
 				const savedConfigId = await this.getModeConfigId(historyItem.mode)
 				const listApiConfig = await this.providerSettingsManager.listConfig()
 
@@ -1592,45 +1603,9 @@ export class ClineProvider
 			}
 		}
 
-		// If the history item has a saved API config name (provider profile), restore it.
-		// This overrides any mode-based config restoration above, because the task's
-		// specific provider profile takes precedence over mode defaults.
-		if (historyItem.apiConfigName) {
-			const listApiConfig = await this.providerSettingsManager.listConfig()
-			// Keep global state/UI in sync with latest profiles for parity with mode restoration above.
-			await this.updateGlobalState("listApiConfigMeta", listApiConfig)
-			const profile = listApiConfig.find(({ name }) => name === historyItem.apiConfigName)
-
-			if (profile?.name) {
-				try {
-					if (profile.apiProvider) {
-						await this.activateProviderProfile(
-							{ name: profile.name },
-							{
-								persistModeConfig: false,
-								persistTaskHistory: false,
-								expectedCurrentTaskId: historyItem.id,
-							},
-						)
-					}
-				} catch (error) {
-					// Log the error but continue with task restoration.
-					this.log(
-						`Failed to restore API configuration '${historyItem.apiConfigName}' for task: ${
-							error instanceof Error ? error.message : String(error)
-						}. Continuing with current configuration.`,
-					)
-				}
-			} else {
-				// Profile no longer exists, log warning but continue
-				this.log(
-					`Provider profile '${historyItem.apiConfigName}' from history no longer exists. Using current configuration.`,
-				)
-			}
-		}
-
-		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
-			await this.getState()
+		const state = await this.getState()
+		const { enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } = state
+		const apiConfiguration = restoredProfile?.settings ?? state.apiConfiguration
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -1638,7 +1613,9 @@ export class ClineProvider
 			checkpointTimeout,
 			consecutiveMistakeLimit: apiConfiguration.consecutiveMistakeLimit,
 			toolRepetitionSoftLimit: apiConfiguration.toolRepetitionSoftLimit,
-			historyItem,
+			historyItem: restoredProfile
+				? { ...historyItem, apiConfigName: restoredProfile.profileName, apiConfigId: restoredProfile.profileId }
+				: historyItem,
 			experiments,
 			rootTask: historyItem.rootTask,
 			parentTask: historyItem.parentTask,

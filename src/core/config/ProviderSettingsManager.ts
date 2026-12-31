@@ -23,6 +23,7 @@ import { buildApiHandler } from "../../api"
 import { hasManagedZooCodeSession } from "../../services/zoo-code-auth"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
+import { taskProviderSnapshot } from "./taskProviderSnapshot"
 
 // Type-safe model migrations mapping
 type ModelMigrations = {
@@ -483,6 +484,14 @@ export class ProviderSettingsManager {
 				}
 			}
 			if (changed) await this.store(profiles)
+		})
+	}
+
+	/** Read task settings without activating a profile or changing mode defaults. */
+	public async getTaskProfile(name?: string, profileId?: string) {
+		return this.lock(async () => {
+			const { apiConfigs } = await this.load()
+			return taskProviderSnapshot({ profiles: apiConfigs, selectedId: null }, { kind: "saved", name, profileId })
 		})
 	}
 
