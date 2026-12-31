@@ -41,14 +41,24 @@ const getWelcomeApiConfiguration = (
 }
 
 const WelcomeViewProvider = () => {
-	const { apiConfiguration, currentApiConfigName, setApiConfiguration, uriScheme, zooCodeIsAuthenticated } =
-		useExtensionState()
+	const {
+		apiConfiguration,
+		currentApiConfigName,
+		listApiConfigMeta,
+		settingsProviderProfile,
+		providerCatalogRevision,
+		setApiConfiguration,
+		uriScheme,
+		zooCodeIsAuthenticated,
+	} = useExtensionState()
 	const { t } = useAppTranslation()
 	const [errorMessage, setErrorMessage] = useState<string | undefined>(undefined)
 	const [showProviderSetup, setShowProviderSetup] = useState(false)
 	const [welcomeApiConfiguration, setWelcomeApiConfiguration] = useState<ProviderSettings>()
+	const [welcomeProfile, setWelcomeProfile] = useState<{ name?: string; revision?: string | null }>()
+	const savedSettings = settingsProviderProfile?.settings ?? apiConfiguration
 	const effectiveApiConfiguration =
-		welcomeApiConfiguration ?? getWelcomeApiConfiguration(t, apiConfiguration, zooCodeIsAuthenticated)
+		welcomeApiConfiguration ?? getWelcomeApiConfiguration(t, savedSettings, zooCodeIsAuthenticated)
 
 	const setApiConfigurationFieldForApiOptions = useCallback(
 		<K extends keyof ProviderSettings>(field: K, value: ProviderSettings[K]) => {
@@ -63,8 +73,15 @@ const WelcomeViewProvider = () => {
 
 	const handleGetStarted = useCallback(() => {
 		if (!showProviderSetup) {
-			const initialApiConfiguration = getWelcomeApiConfiguration(t, apiConfiguration, zooCodeIsAuthenticated)
+			const initialApiConfiguration = getWelcomeApiConfiguration(t, savedSettings, zooCodeIsAuthenticated)
 			setWelcomeApiConfiguration(initialApiConfiguration)
+			let name = settingsProviderProfile?.name ?? currentApiConfigName
+			if (providerCatalogRevision && !name) {
+				const taken = new Set(listApiConfigMeta?.map((entry) => entry.name))
+				name = "default"
+				for (let suffix = 2; taken.has(name); suffix++) name = `default ${suffix}`
+			}
+			setWelcomeProfile({ name, revision: providerCatalogRevision })
 
 			setApiConfiguration(initialApiConfiguration)
 
@@ -88,15 +105,20 @@ const WelcomeViewProvider = () => {
 		setErrorMessage(undefined)
 		vscode.postMessage({
 			type: "upsertApiConfiguration",
-			text: currentApiConfigName,
+			text: welcomeProfile?.name,
+			...(welcomeProfile?.revision == null ? {} : { catalogRevision: welcomeProfile.revision }),
 			apiConfiguration: effectiveApiConfiguration,
 		})
 	}, [
 		showProviderSetup,
-		apiConfiguration,
+		savedSettings,
+		settingsProviderProfile?.name,
 		setApiConfiguration,
 		effectiveApiConfiguration,
+		listApiConfigMeta,
+		welcomeProfile,
 		currentApiConfigName,
+		providerCatalogRevision,
 		zooCodeIsAuthenticated,
 		t,
 	])

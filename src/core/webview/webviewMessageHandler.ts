@@ -658,6 +658,11 @@ export const webviewMessageHandler = async (
 						return
 					}
 
+					if (provider.contextProxy.providerCatalogStore) {
+						await provider.postMessageToWebview({ type: "listApiConfig", listApiConfig })
+						return
+					}
+
 					if (listApiConfig.length === 1) {
 						// Check if first time init then sync with exist config.
 						if (!checkExistKey(listApiConfig[0])) {
@@ -2830,7 +2835,20 @@ export const webviewMessageHandler = async (
 			break
 		case "upsertApiConfiguration":
 			if (message.text && message.apiConfiguration) {
-				await provider.upsertProviderProfile(message.text, message.apiConfiguration)
+				if (provider.contextProxy.providerCatalogStore) {
+					if (typeof message.catalogRevision !== "string") {
+						void vscode.window.showWarningMessage(t("common:errors.save_api_config"))
+						break
+					}
+					await provider.upsertProviderProfile(
+						message.text,
+						message.apiConfiguration,
+						true,
+						message.catalogRevision,
+					)
+				} else {
+					await provider.upsertProviderProfile(message.text, message.apiConfiguration)
+				}
 			}
 			break
 		case "updateProfileModel": {
@@ -2843,7 +2861,15 @@ export const webviewMessageHandler = async (
 				typeof patch === "object" &&
 				!Array.isArray(patch)
 			) {
-				await provider.updateProfileModel(message.text, expectedProvider, patch)
+				if (provider.contextProxy.providerCatalogStore) {
+					if (typeof message.catalogRevision !== "string") {
+						void vscode.window.showWarningMessage(t("common:errors.update_profile_model"))
+						break
+					}
+					await provider.updateProfileModel(message.text, expectedProvider, patch, message.catalogRevision)
+				} else {
+					await provider.updateProfileModel(message.text, expectedProvider, patch)
+				}
 			}
 			break
 		}

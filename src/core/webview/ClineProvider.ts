@@ -2094,12 +2094,15 @@ export class ClineProvider
 
 		// Load the saved API config for the new mode if it exists.
 		const savedConfigId = await this.getModeConfigId(newMode)
-		const listApiConfig = await this.providerSettingsManager.listConfig()
+		const catalogState = this.contextProxy.providerCatalogStore
+			? await this.providerSettingsManager.getCatalogState()
+			: undefined
+		const listApiConfig = catalogState?.entries ?? (await this.providerSettingsManager.listConfig())
 
 		if (signal?.aborted) return
 
 		// Update listApiConfigMeta first to ensure UI has latest data.
-		await this.updateGlobalState("listApiConfigMeta", listApiConfig)
+		if (!catalogState) await this.updateGlobalState("listApiConfigMeta", listApiConfig)
 
 		// If this mode has a saved config, use it.
 		if (savedConfigId) {
@@ -2129,7 +2132,9 @@ export class ClineProvider
 			}
 		} else {
 			// Keep an unmapped mode's default local; another window may already have saved a shared choice.
-			const currentApiConfigNameAfter = this.getGlobalState("currentApiConfigName")
+			const currentApiConfigNameAfter = catalogState
+				? catalogState.active?.name
+				: this.getGlobalState("currentApiConfigName")
 
 			if (currentApiConfigNameAfter) {
 				const config = listApiConfig.find((c) => c.name === currentApiConfigNameAfter)
@@ -2224,10 +2229,11 @@ export class ClineProvider
 		name: string,
 		providerSettings: ProviderSettings,
 		activate: boolean = true,
+		catalogRevision?: string,
 	): Promise<string | undefined> {
 		try {
 			return await this.enqueueProviderProfileMutation(
-				(signal) => this.persistProviderProfile(name, providerSettings, activate, signal),
+				(signal) => this.persistProviderProfile(name, providerSettings, activate, signal, catalogRevision),
 				{ runToCompletion: true },
 			)
 		} catch (error) {
@@ -2245,7 +2251,12 @@ export class ClineProvider
 	 * so a stale webview snapshot cannot overwrite newer profile settings.
 	 * A `null` patch value clears the key.
 	 */
-	async updateProfileModel(name: string, expectedProvider: string, patch: Record<string, unknown>): Promise<void> {
+	async updateProfileModel(
+		name: string,
+		expectedProvider: string,
+		patch: Record<string, unknown>,
+		catalogRevision?: string,
+	): Promise<void> {
 		let partialState = false
 
 		try {
@@ -2309,7 +2320,13 @@ export class ClineProvider
 					if (signal.aborted) return
 
 					try {
-						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal)
+						await this.persistProviderProfile(
+							name,
+							merged as ProviderSettings,
+							true,
+							signal,
+							catalogRevision,
+						)
 					} catch (persistError) {
 						if (this.contextProxy.providerCatalogStore) throw persistError
 						// Saving and activating are separate writes. Put the previous profile back so
@@ -2346,17 +2363,28 @@ export class ClineProvider
 		providerSettings: ProviderSettings,
 		activate: boolean,
 		signal: AbortSignal,
+		catalogRevision?: string,
 	): Promise<string | undefined> {
 		const catalog = this.contextProxy.providerCatalogStore
 		let id: string
 		if (catalog && activate) {
 			const mode = this.contextProxy.getValue("mode") ?? defaultModeSlug
-			const saved = await this.providerSettingsManager.saveAndActivateConfig(name, providerSettings, mode)
+			const saved = await this.providerSettingsManager.saveAndActivateConfig(
+				name,
+				providerSettings,
+				mode,
+				catalogRevision,
+			)
 			id = saved.id
 			providerSettings = saved.settings
 			this.localModeConfigIds.set(mode, id)
 		} else {
-			id = await this.providerSettingsManager.saveConfig(name, providerSettings)
+			id =
+				catalogRevision === undefined
+					? await this.providerSettingsManager.saveConfig(name, providerSettings)
+					: await this.providerSettingsManager.saveConfig(name, providerSettings, {
+							expectedRevision: catalogRevision,
+						})
 		}
 
 		if (signal.aborted) return id
@@ -3190,6 +3218,7 @@ export class ClineProvider
 			"mcp.dynamicLoad.searchK": mcpDynamicLoadSearchK,
 			currentApiConfigName,
 			listApiConfigMeta,
+			providerCatalogRevision,
 			pinnedApiConfigs,
 			mode,
 			customModePrompts,
@@ -3318,8 +3347,9 @@ export class ClineProvider
 		return {
 			version: this.context.extension?.packageJSON?.version ?? "",
 			apiConfiguration: currentTaskApiConfiguration ?? apiConfiguration,
+			providerCatalogRevision,
 			settingsProviderProfile:
-				currentTask?.usesInlineProvider || currentTask?.providerTuning
+				this.contextProxy.providerCatalogStore || currentTask?.usesInlineProvider || currentTask?.providerTuning
 					? { name: currentApiConfigName, settings: apiConfiguration }
 					: null,
 			customInstructions,
@@ -3521,7 +3551,7 @@ export class ClineProvider
 					this.log(
 						`Failed to read provider catalog: ${error instanceof Error ? error.message : String(error)}`,
 					)
-					return { active: undefined, entries: [] }
+					return { active: undefined, entries: [], revision: null }
 				})
 			: undefined
 		const providerSettings = catalogState
@@ -3637,6 +3667,7 @@ export class ClineProvider
 		// Return the same structure as before.
 		return {
 			apiConfiguration: providerSettings,
+			providerCatalogRevision: catalogState?.revision,
 			lastShownAnnouncementId: stateValues.lastShownAnnouncementId,
 			customInstructions: stateValues.customInstructions,
 			apiModelId: stateValues.apiModelId,

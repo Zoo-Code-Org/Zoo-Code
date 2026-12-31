@@ -20,6 +20,7 @@ import {
 } from "../../task-persistence"
 import * as taskMessages from "../../task-persistence/taskMessages"
 import { ClineProvider } from "../ClineProvider"
+import { webviewMessageHandler } from "../webviewMessageHandler"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { GlobalFileNames } from "../../../shared/globalFileNames"
 
@@ -261,12 +262,37 @@ describe("subtask return production contract (#2677)", () => {
 				"The saved provider profile changed",
 			)
 			expect(write).not.toHaveBeenCalled()
+			const formRevision = (await view.getStateToPostToWebview()).providerCatalogRevision
+			expect(formRevision).toEqual(expect.any(String))
+
 			await view.providerSettingsManager.deleteCatalogProfile("Renamed", "keyless")
 			expect(write).toHaveBeenCalledOnce()
 			const { catalog: afterDelete } = await catalog.read()
 			expect(afterDelete.selectedId).toBeNull()
 			expect(afterDelete.modeProfileIds).toEqual({ code: "before" })
 			expect(afterDelete.profiles).not.toHaveProperty("Renamed")
+
+			write.mockClear()
+			await webviewMessageHandler(view, {
+				type: "upsertApiConfiguration",
+				text: "Renamed",
+				apiConfiguration: { apiProvider: providerIdentifiers.openai, openAiApiKey: "stale-key" },
+				catalogRevision: formRevision ?? undefined,
+			})
+			expect(write).not.toHaveBeenCalled()
+			expect((await catalog.read()).catalog.profiles).not.toHaveProperty("Renamed")
+
+			const beforeReset = await view.getStateToPostToWebview()
+			await view.providerSettingsManager.resetAllConfigs()
+			write.mockClear()
+			await webviewMessageHandler(view, {
+				type: "upsertApiConfiguration",
+				text: "Before",
+				apiConfiguration: { apiProvider: providerIdentifiers.openai, openAiApiKey: "stale-key" },
+				catalogRevision: beforeReset.providerCatalogRevision ?? undefined,
+			})
+			expect(write).not.toHaveBeenCalled()
+			expect((await catalog.read()).catalog.profiles).toEqual({})
 
 			saved = undefined
 			expect((await view.getState()).apiConfiguration).toEqual({})

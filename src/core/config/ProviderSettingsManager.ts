@@ -26,7 +26,7 @@ import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
 import type { ProviderCatalog, ProviderCatalogRead } from "./providerCatalog"
 import { prepareProviderCatalogMigration } from "./providerCatalogMigration"
-import { ProviderCatalogStore } from "./providerCatalogStore"
+import { ProviderCatalogConflict, ProviderCatalogStore } from "./providerCatalogStore"
 import { taskProviderSnapshot } from "./taskProviderSnapshot"
 
 // Type-safe model migrations mapping
@@ -437,8 +437,12 @@ export class ProviderSettingsManager {
 		if (!store) return undefined
 		return this.lock(async () => {
 			const profiles = await this.loadCatalog(store)
-			const active = this.catalogReads.get(profiles)?.active
-			return { active, entries: this.profileEntries(profiles) }
+			const snapshot = this.catalogReads.get(profiles)
+			return {
+				active: snapshot?.active,
+				revision: snapshot?.catalog.revision,
+				entries: this.profileEntries(profiles),
+			}
 		})
 	}
 
@@ -462,25 +466,34 @@ export class ProviderSettingsManager {
 	public async saveConfig(
 		name: string,
 		config: ProviderSettingsWithId,
-		options: { ifAbsent?: boolean } = {},
+		options: { ifAbsent?: boolean; expectedRevision?: string } = {},
 	): Promise<string> {
 		const { id } = await this.saveProfile(name, config, options)
 		return id
 	}
 
 	/** Save and select a profile with its mode reference in a single catalog write. */
-	public async saveAndActivateConfig(name: string, config: ProviderSettingsWithId, mode: Mode) {
-		return this.saveProfile(name, config, { mode })
+	public async saveAndActivateConfig(
+		name: string,
+		config: ProviderSettingsWithId,
+		mode: Mode,
+		expectedRevision?: string,
+	) {
+		return this.saveProfile(name, config, { mode, expectedRevision })
 	}
 
 	private async saveProfile(
 		name: string,
 		config: ProviderSettingsWithId,
-		options: { ifAbsent?: boolean; mode?: Mode },
+		options: { ifAbsent?: boolean; mode?: Mode; expectedRevision?: string },
 	) {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
+				const loaded = this.catalogReads.get(providerProfiles)
+				if (options.expectedRevision !== undefined && loaded?.catalog.revision !== options.expectedRevision) {
+					throw new ProviderCatalogConflict()
+				}
 				// Preserve the existing ID if this is an update to an existing config.
 				const existing = Object.hasOwn(providerProfiles.apiConfigs, name)
 					? providerProfiles.apiConfigs[name]
@@ -512,7 +525,6 @@ export class ProviderSettingsManager {
 				const entry = { ...filteredConfig, id }
 				providerProfiles.apiConfigs[name] = entry
 				if (options.mode !== undefined) {
-					const loaded = this.catalogReads.get(providerProfiles)
 					if (!loaded) throw new Error("An authoritative catalog is required to save and select a profile")
 					const { settings } = taskProviderSnapshot(
 						{ profiles: { ...loaded.catalog.profiles, [name]: entry }, selectedId: id },

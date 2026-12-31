@@ -67,15 +67,28 @@ describe("SettingsView – saving the time and date settings", () => {
 			state: {
 				currentApiConfigName: "previous-profile",
 				apiConfiguration: { apiProvider: providerIdentifiers.openai, openAiApiKey: "inline-key" },
+				providerCatalogRevision: "form-revision",
 				settingsProviderProfile: { name: "saved-profile", settings: savedSettings },
 			},
 		})
 		await editDisplaySetting()
 
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "state", state: { providerCatalogRevision: "incoming-revision" } },
+				}),
+			)
+		})
 		fireEvent.click(screen.getByTestId("save-button"))
 
 		expect(posted("upsertApiConfiguration")).toEqual([
-			{ type: "upsertApiConfiguration", text: "saved-profile", apiConfiguration: savedSettings },
+			{
+				type: "upsertApiConfiguration",
+				text: "saved-profile",
+				apiConfiguration: savedSettings,
+				catalogRevision: "form-revision",
+			},
 		])
 	})
 
