@@ -11,7 +11,10 @@ import { recoverMissingJsonFile } from "../../utils/jsonFileRecovery"
 import { safeWriteJson } from "../../utils/safeWriteJson"
 import { readProviderCatalog, type ProviderCatalog } from "./providerCatalog"
 
-const revisionSchema = z.object({ catalogKey: z.string().min(1), revision: z.string().uuid() }).strict()
+const revisionSchema = z
+	.object({ catalogKey: z.string().min(1), revision: z.string().uuid(), initializing: z.literal(true).optional() })
+	.strict()
+type Reservation = z.infer<typeof revisionSchema>
 
 export class ProviderCatalogConflict extends Error {
 	constructor() {
@@ -34,7 +37,7 @@ export class ProviderCatalogStore {
 		this.lockPath = join(domainDirectory, "mutation")
 	}
 
-	private async revision(): Promise<string> {
+	private async reservation(): Promise<Reservation> {
 		const content = await readFile(this.reservationPath, "utf8").catch(async (error: unknown) => {
 			if (getErrorCode(error) !== "ENOENT") throw error
 			await recoverMissingJsonFile(this.reservationPath, { waitForStaleLock: false })
@@ -43,7 +46,7 @@ export class ProviderCatalogStore {
 		const raw: unknown = JSON.parse(content)
 		const reservation = revisionSchema.parse(raw)
 		if (reservation.catalogKey !== this.secretKey) throw new ProviderCatalogConflict()
-		return reservation.revision
+		return reservation
 	}
 
 	private async readAt(revision: string) {
@@ -55,21 +58,16 @@ export class ProviderCatalogStore {
 	}
 
 	async read() {
-		const revision = await this.revision()
-		const result = await this.readAt(revision)
-		if ((await this.revision()) !== revision) throw new ProviderCatalogConflict()
+		const reservation = await this.reservation()
+		if (reservation.initializing) throw new ProviderCatalogConflict()
+		const result = await this.readAt(reservation.revision)
+		if ((await this.reservation()).revision !== reservation.revision) throw new ProviderCatalogConflict()
 		return result
 	}
 
-	private async commit(expectedRevision: string | null, next: Omit<ProviderCatalog, "revision">) {
-		const revision = randomUUID()
-		const raw = JSON.stringify({ ...next, revision })
-		const result = readProviderCatalog(raw)
-		if (result.kind !== "loaded") throw new Error("Invalid provider catalog update")
-
+	private async reserve(expectedRevision: string | null, reservation: Reservation) {
 		// Compare and reserve under the metadata writer's own lock. A
 		// compromised outer lock must not overwrite a newer reservation.
-		const reservation = { catalogKey: this.secretKey, revision }
 		await safeWriteJson(this.reservationPath, reservation, {
 			merge: (existing) => {
 				// safeWriteJson presents malformed JSON as null too. Only a
@@ -93,20 +91,45 @@ export class ProviderCatalogStore {
 				return reservation
 			},
 		})
+	}
+
+	private async commit(
+		expectedRevision: string | null,
+		next: Omit<ProviderCatalog, "revision">,
+		initializing = false,
+	) {
+		const revision = randomUUID()
+		const raw = JSON.stringify({ ...next, revision })
+		const result = readProviderCatalog(raw)
+		if (result.kind !== "loaded") throw new Error("Invalid provider catalog update")
+
+		const reservation = { catalogKey: this.secretKey, revision }
+		await this.reserve(expectedRevision, initializing ? { ...reservation, initializing: true } : reservation)
 		await this.secrets.store(this.secretKey, raw)
-		if ((await this.revision()) !== revision) throw new ProviderCatalogConflict()
+		if (initializing) await this.reserve(revision, reservation)
+		if ((await this.reservation()).revision !== revision) throw new ProviderCatalogConflict()
 		return result
 	}
 
 	/** Open an existing catalog, or prepare its first record under the writer lock. */
 	open(prepare: () => ProviderCatalog | Promise<ProviderCatalog>) {
 		return withFileLock(this.lockPath, async () => {
-			try {
-				return await this.read()
-			} catch (error) {
+			const reservation = await this.reservation().catch((error: unknown) => {
 				if (getErrorCode(error) !== "ENOENT") throw error
+				return undefined
+			})
+			if (!reservation) return this.provisionNew(prepare)
+			if (!reservation.initializing) return this.read()
+
+			const pending = readProviderCatalog(await this.secrets.get(this.secretKey))
+			if (pending.kind === "absent") {
+				return this.commit(reservation.revision, await prepare(), true)
 			}
-			return this.provisionNew(prepare)
+			if (pending.kind !== "loaded" || pending.catalog.revision !== reservation.revision) {
+				throw new ProviderCatalogConflict()
+			}
+			await this.reserve(reservation.revision, { catalogKey: this.secretKey, revision: reservation.revision })
+			return this.read()
 		})
 	}
 
@@ -115,7 +138,7 @@ export class ProviderCatalogStore {
 	provision(prepare: () => ProviderCatalog | Promise<ProviderCatalog>) {
 		return withFileLock(this.lockPath, async () => {
 			try {
-				await this.revision()
+				await this.reservation()
 				throw new ProviderCatalogConflict()
 			} catch (error) {
 				if (getErrorCode(error) !== "ENOENT") throw error
@@ -128,13 +151,13 @@ export class ProviderCatalogStore {
 		if ((await this.secrets.get(this.secretKey)) !== undefined) {
 			throw new ProviderCatalogConflict()
 		}
-		return this.commit(null, await prepare())
+		return this.commit(null, await prepare(), true)
 	}
 
 	async update(expectedRevision: string, change: (catalog: ProviderCatalog) => ProviderCatalog) {
 		return withFileLock(this.lockPath, async () => {
-			const revision = await this.revision()
-			if (revision !== expectedRevision) throw new ProviderCatalogConflict()
+			const { revision, initializing } = await this.reservation()
+			if (initializing || revision !== expectedRevision) throw new ProviderCatalogConflict()
 			const { catalog } = await this.readAt(revision)
 			return this.commit(revision, change(catalog))
 		})
@@ -144,7 +167,7 @@ export class ProviderCatalogStore {
 	 * handles a provisioned catalog whose previous secret write failed. */
 	reset() {
 		return withFileLock(this.lockPath, async () =>
-			this.commit(await this.revision(), { version: 1, selectedId: null, profiles: {} }),
+			this.commit((await this.reservation()).revision, { version: 1, selectedId: null, profiles: {} }),
 		)
 	}
 }

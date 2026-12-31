@@ -51,7 +51,7 @@ it.each(["acknowledged", "failed", "lost acknowledgement"] as const)(
 	},
 )
 
-it("does not import again after interrupted provisioning or missing metadata", async () => {
+it("does not import again after reset or missing metadata with an existing secret", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "provider-provision-"))
 	try {
 		let persisted: string | undefined
@@ -62,7 +62,7 @@ it("does not import again after interrupted provisioning or missing metadata", a
 		const prepare = vi.fn(() => ({ ...catalog, version: 1 as const }))
 		store.mockRejectedValueOnce(new Error("Interrupted migration"))
 		await expect(open().provision(prepare)).rejects.toThrow("Interrupted migration")
-		await expect(open().open(prepare)).rejects.toBeInstanceOf(ProviderCatalogConflict)
+		await expect(open().read()).rejects.toBeInstanceOf(ProviderCatalogConflict)
 		expect(store).toHaveBeenCalledOnce()
 		await open().reset()
 		expect((await open().read()).catalog.profiles).toEqual({})
@@ -70,6 +70,33 @@ it("does not import again after interrupted provisioning or missing metadata", a
 		await expect(open().open(prepare)).rejects.toBeInstanceOf(ProviderCatalogConflict)
 		expect(store).toHaveBeenCalledTimes(2)
 		expect(prepare).toHaveBeenCalledOnce()
+	} finally {
+		await rm(directory, { recursive: true, force: true })
+	}
+})
+
+it.each([false, true])("recovers only a first write with a missing acknowledgement (stored: %s)", async (stored) => {
+	const directory = await mkdtemp(join(tmpdir(), "provider-initialization-"))
+	try {
+		let persisted: string | undefined
+		const store = vi.fn(async (_key: string, raw: string) => {
+			persisted = raw
+		})
+		store.mockImplementationOnce(async (_key, raw) => {
+			if (stored) persisted = raw
+			throw new Error("Interrupted migration")
+		})
+		const open = () => new ProviderCatalogStore(directory, { get: async () => persisted, store }, "catalog")
+		const prepare = vi.fn(() => ({ ...catalog, version: 1 as const }))
+		await expect(open().open(prepare)).rejects.toThrow("Interrupted migration")
+		await expect(open().read()).rejects.toBeInstanceOf(ProviderCatalogConflict)
+		expect((await open().open(prepare)).catalog.selectedId).toBe("a")
+		expect(prepare).toHaveBeenCalledTimes(stored ? 1 : 2)
+
+		await open().reset()
+		persisted = undefined
+		await expect(open().open(prepare)).rejects.toBeInstanceOf(ProviderCatalogConflict)
+		expect(prepare).toHaveBeenCalledTimes(stored ? 1 : 2)
 	} finally {
 		await rm(directory, { recursive: true, force: true })
 	}
