@@ -3425,7 +3425,6 @@ export class ClineProvider
 			McpDynamicLoadSettings
 	> {
 		const stateValues = this.contextProxy.getValues()
-		const customModes = await this.customModesManager.getCustomModes()
 
 		// Determine apiProvider with the same logic as before, while filtering retired providers.
 		const apiProvider: ProviderName =
@@ -3440,6 +3439,8 @@ export class ClineProvider
 		if (!providerSettings.apiProvider) {
 			providerSettings.apiProvider = apiProvider
 		}
+
+		const customModes = await this.customModesManager.getCustomModes()
 
 		let organizationAllowList = ORGANIZATION_ALLOW_ALL
 
@@ -4373,6 +4374,8 @@ export class ClineProvider
 
 		const {
 			apiConfiguration,
+			currentApiConfigName,
+			listApiConfigMeta,
 			mode,
 			enableCheckpoints,
 			checkpointTimeout,
@@ -4380,14 +4383,20 @@ export class ClineProvider
 			organizationAllowList,
 			diffFuzzyThreshold,
 		} = await this.getState()
-		const taskSettings = namedProfile?.settings ?? override
+		const selectedId = listApiConfigMeta?.find(({ name }) => name === currentApiConfigName)?.id
+		const taskProfile =
+			namedProfile ??
+			(!override && !options.handoffExecutionContext && selectedId
+				? await this.providerSettingsManager.getTaskProfile(currentApiConfigName, selectedId)
+				: undefined)
+		const taskSettings = taskProfile?.settings ?? override
 		const handoffExecutionContext =
 			options.handoffExecutionContext ??
 			(taskSettings
 				? {
 						mode: mode ?? defaultModeSlug,
-						apiConfigName: namedProfile?.profileName,
-						apiConfigId: namedProfile?.profileId,
+						apiConfigName: taskProfile?.profileName,
+						apiConfigId: taskProfile?.profileId,
 						usesInlineProvider: override ? true : undefined,
 						apiConfiguration: taskSettings,
 					}
