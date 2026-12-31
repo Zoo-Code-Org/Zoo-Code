@@ -45,6 +45,35 @@ const gpt62NativeModelInfo = {
 	},
 } as const satisfies ModelInfo
 
+// GPT-6.2 Cyber and GPT-6 Cyber are Daybreak Red cyber models served only
+// through the Responses API, so the native handler's Responses path covers
+// them. GPT-6.2 Cyber additionally needs separate model approval. No
+// Fast/priority tier is published, so long-context pricing applies to the
+// default tier only. The effort levels follow the GPT-6.2 family convention;
+// the model pages document "Reasoning token support" without enumerating them.
+// https://developers.openai.com/api/docs/models/gpt-6.2-cyber
+// https://developers.openai.com/api/docs/models/gpt-6-cyber
+// https://developers.openai.com/api/docs/guides/daybreak
+const gptCyberNativeModelInfo = {
+	maxTokens: 128_000,
+	contextWindow: 1_050_000,
+	includedTools: ["apply_patch"],
+	excludedTools: ["apply_diff", "write_to_file"],
+	supportsPromptCache: true,
+	supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+	requiredReasoningEffort: true,
+	reasoningEffort: "medium",
+	supportsTemperature: false,
+	longContextPricing: {
+		thresholdTokens: 272_000,
+		inputPriceMultiplier: 2,
+		outputPriceMultiplier: 1.5,
+		cacheWritesPriceMultiplier: 2,
+		cacheReadsPriceMultiplier: 2,
+		appliesToServiceTiers: ["default"],
+	},
+} as const satisfies ModelInfo
+
 export const openAiNativeModels = {
 	// https://developers.openai.com/api/docs/models/gpt-6.3-astra
 	"gpt-6.3-astra": {
@@ -108,6 +137,31 @@ export const openAiNativeModels = {
 			},
 		],
 		description: "GPT-6.2 Astra for complex software engineering and professional work",
+	},
+	// https://developers.openai.com/api/docs/models/gpt-6.2-cyber
+	"gpt-6.2-cyber": {
+		...gptCyberNativeModelInfo,
+		// The 6.2 Cyber page lists text as the only input modality.
+		supportsImages: false,
+		inputPrice: 40,
+		outputPrice: 200,
+		cacheWritesPrice: 50,
+		cacheWritesPrice12h: 100,
+		cacheReadsPrice: 2,
+		description:
+			"GPT-6.2 Cyber: Investigate vulnerabilities in code and binaries, then verify fixes. Requires Daybreak Red and separate model approval.",
+	},
+	// https://developers.openai.com/api/docs/models/gpt-6-cyber
+	"gpt-6-cyber": {
+		...gptCyberNativeModelInfo,
+		supportsImages: true,
+		inputPrice: 20,
+		outputPrice: 100,
+		cacheWritesPrice: 25,
+		cacheWritesPrice12h: 50,
+		cacheReadsPrice: 2,
+		description:
+			"GPT-6 Cyber: Investigate a vulnerability, reproduce it in an authorized test environment, or verify a fix. Requires Daybreak Red.",
 	},
 	// https://developers.openai.com/api/docs/models/gpt-6.1-terra
 	"gpt-6.1-terra": {
