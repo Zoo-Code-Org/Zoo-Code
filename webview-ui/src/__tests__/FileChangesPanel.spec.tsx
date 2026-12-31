@@ -377,7 +377,7 @@ describe("FileChangesPanel", () => {
 
 			expect(requestsOfType("readOriginalContent").filter((m) => m.taskId === "task-A")).toHaveLength(1)
 			const reads = requestsOfType("readFileContent")
-			expect(reads).toHaveLength(2)
+			expect(reads).toHaveLength(1)
 			respond({
 				type: "fileContent",
 				requestId: reads[0].requestId,
@@ -388,8 +388,8 @@ describe("FileChangesPanel", () => {
 				originalContentInfo: { ts: TS, taskId: "task-A", content: "old line\n" },
 			})
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("the recorded diff")
-			fireEvent.click(screen.getByTestId("accordian-toggle"))
-			fireEvent.click(screen.getByTestId("accordian-toggle"))
+			expect(requestsOfType("readFileContent")).toHaveLength(2)
+			expect(screen.queryByRole("status")).not.toBeInTheDocument()
 			respond({ type: "fileContent", fileContent: { path: "src/foo.ts", content: "new line\n" } })
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-old line")
 		})

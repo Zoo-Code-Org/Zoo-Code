@@ -91,11 +91,34 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 		clearTimeout(refreshAfterRead.current.get(key))
 		return refreshAfterRead.current.delete(key)
 	}, [])
-	const requestPreview = useCallback((key: string) => {
-		const requestId = crypto.randomUUID()
-		pendingPathsRef.current.set(key, requestId)
-		vscode.postMessage({ type: "readFileContent", text: key, requestId })
-	}, [])
+	// Keep outstanding reads across task changes. A reply from the old expansion
+	// can trigger a fresh read, but must never populate the new expansion.
+	const inFlight = useRef(new Map<string, { id: string; expires: number }>())
+	const requestPreview = useCallback(
+		(key: string) => {
+			const identity = JSON.stringify([taskId, key])
+			const now = Date.now()
+			for (const [id, read] of inFlight.current) if (read.expires <= now) inFlight.current.delete(id)
+			const prior = inFlight.current.get(identity)
+			if (prior && !pendingPathsRef.current.has(key)) {
+				pendingPathsRef.current.set(key, prior.id)
+				refreshAfterRead.current.set(
+					key,
+					setTimeout(() => {
+						refreshAfterRead.current.delete(key)
+						if (pendingPathsRef.current.get(key) === prior.id) requestPreview(key)
+					}, prior.expires - now),
+				)
+				return
+			}
+
+			const requestId = crypto.randomUUID()
+			inFlight.current.set(identity, { id: requestId, expires: now + 5000 })
+			pendingPathsRef.current.set(key, requestId)
+			vscode.postMessage({ type: "readFileContent", text: key, requestId })
+		},
+		[taskId],
+	)
 	// The extension omits `originalContent` from the messages it posts; it is requested when a row is expanded.
 	const [originalContentByKey, setOriginalContentByKey] = useState<Record<string, string | null>>({})
 	// In-flight requests, keyed by task and message. Deliberately not reset with the caches below: a request cannot
@@ -189,6 +212,7 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 				unchanged.add(key)
 			} else {
 				cancelRefresh(key)
+				if (pendingPathsRef.current.has(key)) inFlight.current.delete(JSON.stringify([taskId, key]))
 				pendingPathsRef.current.delete(key)
 			}
 			discarded.push(key)
@@ -260,7 +284,10 @@ const FileChangesPanel = memo(({ clineMessages, taskId, className }: FileChanges
 			const message: ExtensionMessage = event.data
 			if (message.type === "fileContent" && message.fileContent?.path != null) {
 				const fc = message.fileContent
-				if (!message.requestId || pendingPathsRef.current.get(fc.path) !== message.requestId) return
+				if (!message.requestId) return
+				for (const [identity, read] of inFlight.current)
+					if (read.id === message.requestId) inFlight.current.delete(identity)
+				if (pendingPathsRef.current.get(fc.path) !== message.requestId) return
 				if (cancelRefresh(fc.path)) {
 					requestPreview(fc.path)
 					return
