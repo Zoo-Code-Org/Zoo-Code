@@ -31,19 +31,15 @@
 \* F4 The withdrawal is dropped, so the entry the call's own read left behind stays as authority
 \* for a later edit.
 
-\* Invariants, each the opposite of one failure: NoOrphanAuthority (F1, F4),
-\* WithdrawKeepsEarnedEntry (F2), CasRunsOnSnapshotValues (F3). TypeOK bounds the state.
+\* Invariants: NoOrphanAuthority (F1, F4), WithdrawKeepsEarnedEntry (F2), CasRunsOnSnapshotValues (F3),
+\* NoPreviewAfterSave (unobserved edit save). TypeOK bounds the state.
+\* Modes name proposed design, not shipped code. Fixed restores only when the entry differs from the
+\* snapshot. Parent replaces every time; NoRestore skips restore; NoWithdraw skips withdrawal;
+\* WithdrawByValue keys withdrawal by value; NoForget skips SaveForgets.
 
-\* Modes name the design, not shipped code: the guarded write is unmerged. Fixed is the proposed rule:
-\* the save restores only when the current entry differs from the snapshot.
-
-\* Parent is the rule the proposal would replace: a new entry every time.
-
-\* NoRestore sabotages the restore away; NoWithdraw the withdrawal. WithdrawByValue keys the
-\* withdrawal to the stored values instead of the stored object.
-
-\* Result: the primary passes, 1093 distinct states. Parent violates NoOrphanAuthority (388);
-\* NoWithdraw the same (403); NoRestore CasRunsOnSnapshotValues (390); WithdrawByValue WithdrawKeepsEarnedEntry (93).
+\* Result: primary passes (1093 distinct, 2206 generated, depth 10). Parent violates NoOrphanAuthority
+\* (388, 552, 7); NoWithdraw the same (403, 574, 7); NoRestore CasRunsOnSnapshotValues (390, 547, 7);
+\* WithdrawByValue WithdrawKeepsEarnedEntry (93, 114, 5); NoForget NoPreviewAfterSave (21, 22, 3).
 
 \* Every counterexample replays onto a real code shape: the rule this change replaces, a finally that
 \* forgets nothing, a save that never restores, a withdrawal keyed by value dropping a read's entry.
@@ -170,7 +166,9 @@ SaveForgets ==
   /\ ~saveRan
   /\ ~snapSet
   /\ "preview" \in minted
-  /\ Withdraws(IF regId = "preview" THEN regId ELSE NoEntry)
+  /\ IF Mode = "NoForget"
+       THEN UNCHANGED <<regId, droppedId>>
+       ELSE Withdraws(IF regId = "preview" THEN regId ELSE NoEntry)
   /\ saveRan' = TRUE
   /\ UNCHANGED <<regVer, regComplete, minted, toolId, toolVer, toolComplete, snapSet,
                  snapVer, snapComplete, diskVer, earned>>
@@ -291,8 +289,10 @@ NoOrphanAuthority == ~harm
 \* F2: the withdrawal never discards an entry a model read or a publish earned.
 WithdrawKeepsEarnedEntry == droppedId \notin {"look", "pub"}
 
-\* F3: the compare the save ran named the version the snapshot carried, so the accepted
-\* write was checked against the version its own content was built on.
+\* F3: the compare the save ran named the version the snapshot carried.
 CasRunsOnSnapshotValues == casRan /\ snapSet => casVer = snapVer
+
+\* An unobserved edit save leaves no preview entry behind to authorize a write.
+NoPreviewAfterSave == (saveRan /\ ~snapSet) => regId # "preview"
 
 ====

@@ -1,6 +1,6 @@
 ---- MODULE WriteChainReservation ----
-\* Functions: the per-path FIFO chain of guardedWrite.ts, for two writes by ONE task to ONE path, and
-\* only the ordering question: does the chain publish the writes in the order the model issued them?
+\* Functions: the per-path FIFO chain of guardedWrite.ts (proposed design, not on main; added by
+\* PR #1917 and PR #1405), for two writes by ONE task to ONE path, and only the ordering question.
 
 \* Issue is the call to guardedWrite; the target check is verifyTarget; the primitives re-run it under
 \* the lock; the commit is the sink. realpath, the lock, version tokens, the registry and cancellation are oracles.
@@ -47,7 +47,8 @@
 \* proper-lockfile's retry, steal and stale; a check that fails for a writer that commits anyway.
 
 \* Gap (thread 4904337171): both write-chain modules repeat the same transition rules; a shared INSTANCE
-\* is deferred as a heavy lift, so the recheck guard must land in both specs.
+\* is deferred as a heavy lift, so the recheck guard must land in both specs. The lock requirement on
+\* RecheckUnderLock is verified by WriteChainTargetCheck.RecheckNoLock.cfg (RecheckHoldsLock).
 
 \* Cost: three configs take 3-4 s end to end through ./check.sh; the two specs together 8-9 s; the
 \* sweep lists 281 configs and exits 0.

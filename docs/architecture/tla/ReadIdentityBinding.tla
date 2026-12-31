@@ -33,8 +33,9 @@
 \* Invariants, each the opposite of one failure: AuthorityNamesBytesSource (F1, F3), AuthorityNamesPathFile
 \* (F2), AuthorityIsHandleIdentity (F3), HandleReleasedAfterDelivery (F4), ReadDeliversWhatItOpened (F5).
 
-\* A failed identity lookup still delivers bytes: the delivery action is not gated on it at all, which
-\* is how the code reads; the unit spec asserts the same against a real handle.
+\* A failed identity lookup still delivers bytes: delivery is not gated on lookup success
+\* (identitySeen = 0). Deliver waits for HandleLookUp to return so the lookup precedes delivery;
+\* deliveredVer records the version delivered so AuthorityNamesBytesSource catches stale authority.
 
 \* Modes name the design, not shipped code: the guarded write is unmerged. Bound is the proposed rule:
 \* the identity comes through the open that supplies the bytes; the record needs the lookup to agree.
@@ -45,8 +46,9 @@
 \* PathToken is the tempting half-fix: the open supplies the bytes, but the recorded version is still the
 \* one a lookup named. NoAgreementCheck sabotages the agreement check only; NoCloseOnStatFailure the release.
 
-\* Result: the primary is clean at 128 distinct states (340 generated, depth 7). .Parent violates
-\* AuthorityNamesBytesSource (98); .PathToken AuthorityIsHandleIdentity (409); .NoAgreementCheck AuthorityNamesPathFile (110); .NoCloseOnStatFailure HandleReleasedAfterDelivery (43).
+\* Result: primary passes with 144 distinct states (364 generated, depth 7). .Parent violates
+\* AuthorityNamesBytesSource (117, 202, 5); .PathToken AuthorityIsHandleIdentity (447, 997, 7);
+\* .NoAgreementCheck AuthorityNamesPathFile (120, 252, 6); .NoCloseOnStatFailure HandleReleasedAfterDelivery (43, 73, 4).
 
 \* The .Parent trace: DeliverByPath takes A's bytes, LinkMoves the path to B, PathLookUp names B, and
 \* Record records B's version against bytes that came from A.
@@ -100,10 +102,10 @@ nameOf[i \in Ids] == IF i % 2 = 1 THEN "A" ELSE "B"
 \* link is what the path names now, gen what each file holds now, openTarget the file the open landed on, identitySeen what
 \* that handle answered, delivered the file whose bytes reached the tool, pathToken the identity a lookup named.
 
-VARIABLES link, gen, openTarget, identitySeen, delivered, authority, pathToken,
+VARIABLES link, gen, openTarget, identitySeen, delivered, deliveredVer, authority, pathToken,
           pathAtRecord, closed, recorded
 
-vars == <<link, gen, openTarget, identitySeen, delivered, authority, pathToken,
+vars == <<link, gen, openTarget, identitySeen, delivered, deliveredVer, authority, pathToken,
           pathAtRecord, closed, recorded>>
 
 ver[f \in Files] == idOf[f, gen[f]]
@@ -114,6 +116,7 @@ Init ==
   /\ openTarget = "none"
   /\ identitySeen = NOTASKED
   /\ delivered = "none"
+  /\ deliveredVer = 0
   /\ authority = 0
   /\ pathToken = 0
   /\ pathAtRecord = 0
@@ -124,13 +127,13 @@ Init ==
 Write ==
   \E f \in Files: /\ gen[f] < MaxGen
                      /\ gen' = [gen EXCEPT ![f] = @ + 1]
-                     /\ UNCHANGED <<link, openTarget, identitySeen, delivered, authority,
+                     /\ UNCHANGED <<link, openTarget, identitySeen, delivered, deliveredVer, authority,
                                     pathToken, pathAtRecord, closed, recorded>>
 
 \* The link moves: the path starts naming another file. Nothing else notices.
 LinkMoves ==
   /\ link' \in Files \ {link}
-  /\ UNCHANGED <<gen, openTarget, identitySeen, delivered, authority, pathToken,
+  /\ UNCHANGED <<gen, openTarget, identitySeen, delivered, deliveredVer, authority, pathToken,
                pathAtRecord, closed, recorded>>
 
 \* A lookup of the path, taken before the read: it answers the file the path names now.
@@ -139,7 +142,7 @@ PathLookUp ==
   /\ Mode \in {"Parent", "PathToken"}
   /\ pathToken = 0
   /\ pathToken' = ver[link]
-  /\ UNCHANGED <<link, gen, openTarget, identitySeen, delivered, authority,
+  /\ UNCHANGED <<link, gen, openTarget, identitySeen, delivered, deliveredVer, authority,
                pathAtRecord, closed, recorded>>
 
 \* The open. It lands on the file the path names at that moment, which a link move can
@@ -148,7 +151,7 @@ Open ==
   /\ Mode # "Parent"
   /\ openTarget = "none"
   /\ openTarget' = link
-  /\ UNCHANGED <<link, gen, identitySeen, delivered, authority, pathToken,
+  /\ UNCHANGED <<link, gen, identitySeen, delivered, deliveredVer, authority, pathToken,
                pathAtRecord, closed, recorded>>
 
 \* The handle's own identity lookup, or its failure. It reads through the handle, so a
@@ -157,7 +160,7 @@ HandleLookUp ==
   /\ openTarget # "none"
   /\ identitySeen = NOTASKED
   /\ identitySeen' \in {0, ver[openTarget]}
-  /\ UNCHANGED <<link, gen, openTarget, delivered, authority, pathToken,
+  /\ UNCHANGED <<link, gen, openTarget, delivered, deliveredVer, authority, pathToken,
                pathAtRecord, closed, recorded>>
 
 \* The bytes, and the release that comes back with them. The Bound rule takes the bytes through the handle, so they belong
@@ -167,6 +170,7 @@ Deliver ==
   /\ identitySeen # NOTASKED
   /\ delivered = "none"
   /\ delivered' = openTarget
+  /\ deliveredVer' = ver[openTarget]
   /\ closed' = IF identitySeen = 0 /\ Mode = "NoCloseOnStatFailure"
                  THEN FALSE ELSE TRUE
   /\ UNCHANGED <<link, gen, openTarget, identitySeen, authority, pathToken,
@@ -178,6 +182,7 @@ DeliverByPath ==
   /\ Mode = "Parent"
   /\ delivered = "none"
   /\ delivered' = link
+  /\ deliveredVer' = ver[link]
   /\ UNCHANGED <<link, gen, openTarget, identitySeen, authority, pathToken,
                pathAtRecord, closed, recorded>>
 
@@ -200,7 +205,7 @@ Record ==
            ELSE FALSE
   /\ pathAtRecord' = ver[link]
   /\ recorded' = TRUE
-  /\ UNCHANGED <<link, gen, openTarget, identitySeen, delivered, pathToken, closed>>
+  /\ UNCHANGED <<link, gen, openTarget, identitySeen, delivered, deliveredVer, pathToken, closed>>
 
 Next ==
   \/ Write
@@ -220,16 +225,17 @@ TypeOK ==
   /\ openTarget \in Files \cup {"none"}
   /\ identitySeen \in (Ids \cup {0}) \cup {NOTASKED}
   /\ delivered \in Files \cup {"none"}
+  /\ deliveredVer \in Ids \cup {0}
   /\ authority \in Ids \cup {0}
   /\ pathToken \in Ids \cup {0}
   /\ pathAtRecord \in Ids \cup {0}
   /\ closed \in BOOLEAN
   /\ recorded \in BOOLEAN
 
-\* F1 and F3: the version the tool records names the file its bytes came from - an authority over
-\* one file may not be bought by a read of another.
+\* F1 and F3: the version the tool records names the file and version its bytes came from - an
+\* authority over one file or version may not be bought by a read of another.
 AuthorityNamesBytesSource ==
-  authority # 0 => nameOf[authority] = delivered
+  authority # 0 => nameOf[authority] = delivered /\ authority = deliveredVer
 
 \* F2: at the moment it is recorded, the version names the file the path names, so the
 \* publish that compares against it is comparing against the file it will replace.

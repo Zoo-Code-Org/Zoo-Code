@@ -6,4 +6,6 @@ InterloperMode == "Interloper"
 RemoveFirstMode == "RemoveFirst"
 SilentReportMode == "SilentReport"
 TokenlessMode == "Tokenless"
+BadProbeMode == "BadProbe"
+BlindAsSameMode == "BlindAsSame"
 ====

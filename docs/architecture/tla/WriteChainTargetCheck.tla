@@ -1,6 +1,6 @@
 ---- MODULE WriteChainTargetCheck ----
-\* Functions: the target check of guardedWrite.ts and the recheck its guard primitives run while the
-\* file lock is held, for two writes by ONE task to ONE path: what must be true before a commit is enabled.
+\* Functions: the target check of guardedWrite.ts (proposed design, not on main; added by PR #1917
+\* and PR #1405) and the recheck its guard primitives run while the file lock is held, for two writes.
 
 \* Source: the check that authorized a write and the input its key was named from; sink: the commit.
 \* The chain is here because it decides who is under the lock - the link at the head acquires and re-resolves.
@@ -37,13 +37,11 @@
 \* what the authorization returned; "spelling" is the parent naming it from the referent, no authorization.
 
 \* Result: primary clean at 278 distinct states (514 generated, depth 12); .CheckOff 44 (65, 5), .RecheckOff
-\* 37 (55, 5), .LockIdentityOff 106 (206, 7), .SpellingKey 7 (7, 3), each violating its named invariant.
-
-\* The .LockIdentityOff counterexample: issue w1, check w1, take the lock, recheck w1 under it - the
-\* key names file a; the alias moves, the spelling resolves to file b; commit; drifted = {w1}.
+\* 37 (55, 5), .LockIdentityOff 106 (206, 7), .SpellingKey 7 (7, 3), .RecheckNoLock 7 (7, 3).
 
 \* Configs: WriteChainTargetCheck.cfg (ReserveThenVerify, all mechanisms on) must pass. Must fail: .CheckOff
-\* (CheckBeforeCommit), .RecheckOff (RecheckUnderLockBeforeCommit), .LockIdentityOff (NoDriftedPublish), .SpellingKey (KeyFromAuthorization).
+\* (CheckBeforeCommit), .RecheckOff (RecheckUnderLockBeforeCommit), .LockIdentityOff (NoDriftedPublish),
+\* .SpellingKey (KeyFromAuthorization), .RecheckNoLock (RecheckHoldsLock).
 
 \* Review ratchet (PR #1918): 2 threads covered, 0 added, 0 gap. Thread 4509011480 is CheckBeforeCommit and
 \* RecheckUnderLockBeforeCommit; 4508417303 is NoDriftedPublish; 4508420830 shares the reservation site.
@@ -60,11 +58,11 @@ EXTENDS Naturals, Sequences
 
 Mode == "ReserveThenVerify"
 
-CONSTANTS Writers, Files, CheckOn, RecheckOn, PropagateRefusal, LockIdentityCheck, LockKeySource
+CONSTANTS Writers, Files, CheckOn, RecheckOn, RecheckLockGuard, PropagateRefusal, LockIdentityCheck, LockKeySource
 
-VARIABLES issueOrder, chain, checked, rechecked, commitOrder, refused, link, lockKey, drifted, authorized
+VARIABLES issueOrder, chain, checked, rechecked, recheckedUnlocked, commitOrder, refused, link, lockKey, drifted, authorized
 
-vars == <<issueOrder, chain, checked, rechecked, commitOrder, refused, link, lockKey, drifted, authorized>>
+vars == <<issueOrder, chain, checked, rechecked, recheckedUnlocked, commitOrder, refused, link, lockKey, drifted, authorized>>
 
 \* The set of values a sequence carries. Sequences.tla does not name it, and a sequence is a
 \* function, not a set, so spell it out.
@@ -90,6 +88,7 @@ TypeOK ==
   /\ commitOrder \in Seq(Writers)
   /\ checked \subseteq Writers
   /\ rechecked \subseteq Writers
+  /\ recheckedUnlocked \subseteq Writers
   /\ refused \subseteq Writers
   /\ link \in Files
   /\ lockKey \in Files \cup {NoLock}
@@ -101,6 +100,7 @@ Init ==
   /\ chain = <<>>
   /\ checked = {}
   /\ rechecked = {}
+  /\ recheckedUnlocked = {}
   /\ commitOrder = <<>>
   /\ refused = {}
   /\ link = "a"
@@ -116,7 +116,7 @@ Issue(w) ==
   /\ IF Mode = "ReserveThenVerify"
        THEN chain' = Append(chain, w)
        ELSE UNCHANGED chain
-  /\ UNCHANGED <<checked, rechecked, commitOrder, refused, link, lockKey, drifted, authorized>>
+  /\ UNCHANGED <<checked, rechecked, recheckedUnlocked, commitOrder, refused, link, lockKey, drifted, authorized>>
 
 \* The parent's half: the slot came after the check, so a write issued first can queue second.
 Reserve(w) ==
@@ -126,7 +126,7 @@ Reserve(w) ==
   /\ w \in Elements(issueOrder)
   /\ w \notin Elements(chain)
   /\ chain' = Append(chain, w)
-  /\ UNCHANGED <<issueOrder, checked, rechecked, commitOrder, refused, link, lockKey, drifted, authorized>>
+  /\ UNCHANGED <<issueOrder, checked, rechecked, recheckedUnlocked, commitOrder, refused, link, lockKey, drifted, authorized>>
 
 \* The asynchronous target check: a write cannot be checked before it holds its chain place.
 TargetCheck(w) ==
@@ -135,7 +135,7 @@ TargetCheck(w) ==
   /\ w \notin checked
   /\ (Mode = "VerifyThenReserve") \/ w \in Elements(chain)
   /\ checked' = checked \cup {w}
-  /\ UNCHANGED <<issueOrder, chain, rechecked, commitOrder, refused, link, lockKey, drifted, authorized>>
+  /\ UNCHANGED <<issueOrder, chain, rechecked, recheckedUnlocked, commitOrder, refused, link, lockKey, drifted, authorized>>
 
 \* The recheck the primitives run while the lock is held: the head of the chain, because that is the
 \* link the lock covers. A fresh resolution of the target, not a lookup of an earlier verdict.
@@ -144,9 +144,10 @@ RecheckUnderLock(w) ==
   /\ RecheckOn
   /\ Len(chain) > 0
   /\ w = Head(chain)
-  /\ lockKey # NoLock
+  /\ (~RecheckLockGuard \/ lockKey # NoLock)
   /\ w \notin rechecked
   /\ rechecked' = rechecked \cup {w}
+  /\ recheckedUnlocked' = recheckedUnlocked \cup IF lockKey = NoLock THEN {w} ELSE {}
   /\ UNCHANGED <<issueOrder, chain, checked, commitOrder, refused, link, lockKey, drifted, authorized>>
 
 \* The referent moves while a write is queued or waiting for its lock: file A becomes file B. One
@@ -154,7 +155,7 @@ RecheckUnderLock(w) ==
 MoveAlias ==
   /\ link = "a"
   /\ link' = "b"
-  /\ UNCHANGED <<issueOrder, chain, checked, rechecked, commitOrder, refused, lockKey, drifted, authorized>>
+  /\ UNCHANGED <<issueOrder, chain, checked, rechecked, recheckedUnlocked, commitOrder, refused, lockKey, drifted, authorized>>
 
 \* The primitive names the key before awaiting the acquisition: the fixed code authorizes in that step
 \* and names from the answer; the parent names it from the referent. The head of the chain acquires.
@@ -168,7 +169,7 @@ TakeLock(w) ==
        /\ lockKey' = authorized'
        ELSE /\ UNCHANGED authorized
        /\ lockKey' = link
-  /\ UNCHANGED <<issueOrder, chain, checked, rechecked, commitOrder, refused, link, drifted>>
+  /\ UNCHANGED <<issueOrder, chain, checked, rechecked, recheckedUnlocked, commitOrder, refused, link, drifted>>
 
 Commit(w) ==
   /\ Outstanding(w)
@@ -182,7 +183,7 @@ Commit(w) ==
   /\ chain' = Tail(chain)
   /\ lockKey' = NoLock
   /\ drifted' = drifted \cup IF lockKey # link THEN {w} ELSE {}
-  /\ UNCHANGED <<issueOrder, checked, rechecked, refused, link, authorized>>
+  /\ UNCHANGED <<issueOrder, checked, rechecked, recheckedUnlocked, refused, link, authorized>>
 
 \* The write's own check refused it: the link leaves the chain. enqueue skips a rejected
 \* predecessor rather than propagating it, so the link behind it still runs.
@@ -199,7 +200,7 @@ Refusal(w) ==
                       THEN <<>>
                       ELSE Tail(Tail(chain))
   /\ lockKey' = NoLock
-  /\ UNCHANGED <<issueOrder, checked, rechecked, commitOrder, link, drifted, authorized>>
+  /\ UNCHANGED <<issueOrder, checked, rechecked, recheckedUnlocked, commitOrder, link, drifted, authorized>>
 
 Next ==
   \/ \E w \in Writers : Issue(w)
@@ -219,7 +220,9 @@ CheckBeforeCommit == \A w \in Elements(commitOrder) : w \in checked
 \* F3. Every commit re-ran that check under the lock.
 RecheckUnderLockBeforeCommit == \A w \in Elements(commitOrder) : w \in rechecked
 
-\* F5. No write is published under a lock that does not cover it: drifted collects exactly the commits
-\* whose held key and the key of the file actually published disagree, so no publish is ever drifted.
+\* F5. No write is published under a lock that does not cover it.
 NoDriftedPublish == drifted = {}
+
+\* Under-lock recheck never runs while no lock is held.
+RecheckHoldsLock == recheckedUnlocked = {}
 ====

@@ -1,6 +1,7 @@
 ---- MODULE MoveSourceRemoval ----
 \* Functions: the removal of a file apply_patch has read - the source cleanup at the end of a move
-\* (ApplyPatchTool.ts handleUpdateFile) and the standalone delete (handleDeleteFile).
+\* (ApplyPatchTool.ts handleUpdateFile) and the standalone delete (handleDeleteFile). Proposed design,
+\* not on main: PR #1915 updates ApplyPatchTool.ts; guardedWrite.ts is added by PR #1917 and PR #1405.
 
 \* Source: the bytes sitting at the source path. Sink: the unlink that destroys them.
 
@@ -44,13 +45,13 @@
 \* Configs: MoveSourceRemoval.cfg (Checked, both shapes) must pass. Must fail: .NoCheck and
 \* .DeleteNoCheck (OnlyReadRemoved), .SilentReport (ReportHonest), .RemoveFirst (Coordinated).
 
-\* .Interloper (OnlyReadRemoved, F5), .Tokenless (OnlyReadRemoved, F6).
+\* .Interloper (OnlyReadRemoved, F5), .Tokenless (OnlyReadRemoved, F6),
+\* .BadProbe (ProbeAnswerSound), .BlindAsSame (NoBlindUnlink).
 
-\* Result: primary clean at 54 distinct (82 generated, depth 6); every variant violated exactly
-\* the invariant the Configs sentence assigns it and no other.
-
-\* .NoCheck 16 (17, depth 3), .DeleteNoCheck 8 (8, 3), .SilentReport 19 (20, 3), .RemoveFirst 15
-\* (17, 4), .Interloper 47 (64, 5), .Tokenless 19 (20, 3).
+\* Result: primary clean at 59 distinct (87 generated, depth 6); every variant violated exactly
+\* the invariant its config assigns. .NoCheck 10 (11, 5, F1), .DeleteNoCheck 7 (7, 4, F2),
+\* .SilentReport 19 (20, 3), .RemoveFirst 16 (17, 4), .Interloper 51 (66, 5), .Tokenless 19 (20, 3),
+\* .BadProbe 13 (13, 3, ProbeAnswerSound), .BlindAsSame 34 (39, 4, NoBlindUnlink).
 
 \* .Interloper: read proves version 1, probe answers same, a write lands (the path now holds 2),
 \* unlink - gone = {2} while readVer = 1.
@@ -101,10 +102,10 @@ EXTENDS Naturals
 
 Mode == "Checked"
 
-CONSTANTS Shapes, MaxWrites
+CONSTANTS Shapes, MaxWrites, AllowReadNoToken
 
-VARIABLES shape, cur, readVer, pub, gone, reported, readState, probe
-vars == <<shape, cur, readVer, pub, gone, reported, readState, probe>>
+VARIABLES shape, cur, readVer, pub, gone, reported, readState, probe, probeCur
+vars == <<shape, cur, readVer, pub, gone, reported, readState, probe, probeCur>>
 
 \* Version 0 is the absence of a payload: no read yet, nothing published, nothing at the path.
 \* Payloads are counted, not described - the model is about which one survives.
@@ -113,7 +114,7 @@ vars == <<shape, cur, readVer, pub, gone, reported, readState, probe>>
 \* readVer = 0 alone cannot tell them apart.
 
 \* probe is what the version probe answered, kept separate from readVer so that a write
-\* between the probe and the unlink is visible.
+\* between the probe and the unlink is visible. probeCur records cur when Probe ran.
 
 Init ==
   /\ shape \in Shapes
@@ -124,6 +125,7 @@ Init ==
   /\ reported = "none"
   /\ readState = "none"
   /\ probe = "none"
+  /\ probeCur = 0
 
 \* The hunk read: it records the version it finds. Which version that is stays a choice
 \* of the model, because another writer may already have landed.
@@ -132,14 +134,15 @@ Read ==
   /\ cur # 0
   /\ readState' = "proved"
   /\ readVer' = cur
-  /\ UNCHANGED <<shape, cur, pub, gone, reported, probe>>
+  /\ UNCHANGED <<shape, cur, pub, gone, reported, probe, probeCur>>
 
 \* A read that completes and verifies nothing: the tool has no version to compare against
 \* for this path afterwards, which is the state the review asks to keep distinct.
 ReadNoToken ==
+  /\ AllowReadNoToken
   /\ readState = "none"
   /\ readState' = "blind"
-  /\ UNCHANGED <<shape, cur, readVer, pub, gone, reported, probe>>
+  /\ UNCHANGED <<shape, cur, readVer, pub, gone, reported, probe, probeCur>>
 
 \* Somebody else writes the source path. This is the whole of F1 and F2, and the interloper of
 \* F5: the version the read proved, or the probe accepted, is no longer what is there.
@@ -147,7 +150,7 @@ Write ==
   /\ cur # 0
   /\ cur < MaxWrites
   /\ cur' = cur + 1
-  /\ UNCHANGED <<shape, readVer, pub, gone, reported, readState, probe>>
+  /\ UNCHANGED <<shape, readVer, pub, gone, reported, readState, probe, probeCur>>
 
 \* The destination commit. Its guard is an oracle here: it is about the destination's version,
 \* which this model does not have.
@@ -159,21 +162,21 @@ Publish ==
   /\ readVer # 0
   /\ (Mode # "RemoveFirst" \/ cur = 0)
   /\ pub' = readVer
-  /\ UNCHANGED <<shape, cur, readVer, gone, reported, readState, probe>>
+  /\ UNCHANGED <<shape, cur, readVer, gone, reported, readState, probe, probeCur>>
 
 \* The version probe, as one action. It answers with the version at the source path now, or
-\* refuses.
-
-\* It never clears anything: the answer is stored so that the unlink can be compared against
-\* it, which is what makes the order between the two expressible.
+\* refuses. BadProbe lets the probe answer "same" even when cur # readVer.
 Probe ==
   /\ probe = "none"
   /\ readState = "proved"
   /\ cur # 0
   /\ Mode # "NoCheck"
-  /\ IF cur = readVer
-       THEN probe' \in {"same", "blind"}
-       ELSE probe' \in {"other", "blind"}
+  /\ probeCur' = cur
+  /\ IF Mode = "BadProbe"
+       THEN probe' \in {"same", "other", "blind"}
+       ELSE IF cur = readVer
+         THEN probe' \in {"same", "blind"}
+         ELSE probe' \in {"other", "blind"}
   /\ UNCHANGED <<shape, cur, readVer, pub, gone, reported, readState>>
 
 \* The report a kept source earns: SilentReport claims the delete or move finished though
@@ -197,10 +200,10 @@ Unlink ==
        THEN /\ gone' = gone \cup {cur}
             /\ cur' = 0
             /\ reported' = "clean"
-     ELSE IF probe = "blind" \/ probe = "other"
+     ELSE IF probe = "other" \/ (probe = "blind" /\ Mode # "BlindAsSame")
        THEN /\ UNCHANGED <<cur, gone>>
             /\ reported' = KeptReport
-     ELSE IF probe = "same"
+     ELSE IF probe = "same" \/ (probe = "blind" /\ Mode = "BlindAsSame")
        THEN IF Mode = "Interloper" \/ cur = readVer
             THEN /\ gone' = gone \cup {cur}
                  /\ cur' = 0
@@ -212,7 +215,7 @@ Unlink ==
             /\ cur' = IF Mode = "Tokenless" THEN 0 ELSE cur
             /\ reported' = IF Mode = "Tokenless" THEN "clean" ELSE KeptReport
      ELSE FALSE \* probe has only the four answers above, so no fifth branch exists
-  /\ UNCHANGED <<shape, readVer, pub, readState, probe>>
+  /\ UNCHANGED <<shape, readVer, pub, readState, probe, probeCur>>
 
 Next == Read \/ ReadNoToken \/ Write \/ Publish \/ Probe \/ Unlink
 
@@ -223,7 +226,7 @@ TypeOK ==
   /\ reported \in {"none", "clean", "partial", "refused"}
   /\ readState \in {"none", "blind", "proved"}
   /\ probe \in {"none", "blind", "same", "other"}
-  /\ {cur, readVer, pub} \subseteq 0..MaxWrites
+  /\ {cur, readVer, pub, probeCur} \subseteq 0..MaxWrites
   /\ gone \subseteq 1..MaxWrites
 
 \* F1, F2, F5 and F6: nothing leaves the source path except the payload the read proved. An interloper's
@@ -238,6 +241,15 @@ ReportHonest ==
 \* F4: a move's source is destroyed only after the destination holds the content.
 Coordinated ==
   shape = "move" => (cur = 0 => pub # 0)
+
+\* The stored probe verdict matches what the source held at probe time.
+ProbeAnswerSound ==
+  /\ (probe = "same" => probeCur = readVer)
+  /\ (probe = "other" => probeCur # readVer)
+
+\* Unlink never removes a file after a blind probe verdict.
+NoBlindUnlink ==
+  (probe = "blind") => (gone = {})
 
 ====
 

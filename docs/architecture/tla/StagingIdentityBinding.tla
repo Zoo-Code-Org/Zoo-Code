@@ -39,12 +39,12 @@
 \* SplitCommit splits the commit's re-check from the rename, so the actor can swap between them. Adopted
 \* adopts a taken name; RecordedAfterWrite records a lookup's answer; NoRetry reports a taken name.
 
-\* Result: the primary passes with no error over 512 distinct states. Adopted violates StagesInOwnDirectory
-\* (13), NoRetry FreshNameOnTakenName (13), RecordedAfterWrite RecordIsHandleIdentity (330), SplitCommit
-\* PublishesWhatItStaged (486), TwoSwaps RecordIsHandleIdentity (855).
-
-\* Ratchet: PR #1918 thread 4507642574 covered F1 and F2, added none; PR #2958 threads 5016111697 and
-\* 5016111704 added: SplitCommit splits the re-check from the rename, frozen identities are compared.
+\* Result: primary passes with 476 distinct states (1162 generated, depth 11). Adopted violates
+\* StagesInOwnDirectory (13, 13, 3); NoRetry FreshNameOnTakenName (13, 13, 3); RecordedAfterWrite
+\* RecordIsHandleIdentity (168, 281, 6); SplitCommit PublishesWhatItStaged (460, 1102, 10); TwoSwaps
+\* RecordIsHandleIdentity (346, 558, 6).
+\* Ratchet: PR #1918 thread 4507642574 covered F1 and F2; PR #2958 threads 5016111697, 5016111704,
+\* and 5102387383 added SplitCommit, frozen identity compares, and StageFile binding fdFile.
 
 \* Gaps and not modeled: F3 and F4 are model-side readings; one write cycle only; the staging path, the
 \* retry count, the rights question (an oracle), the publish's lock and the commit block's atomicity.
@@ -143,13 +143,14 @@ NarrowDir ==
   /\ UNCHANGED <<dirTaken, attempted, retried, dirOwner, stagedDir, nameAnswers, fdFile, handleId,
                 pathId, recorded, wrote, published, committed, failed, refuted, gen, checked, pubId>>
 
-\* The staged file is made inside the directory that answers the name. In an adopted directory the
-\* file that lands there is the actor's.
+\* The staged file is created and opened inside the directory that answers the name. In an adopted
+\* directory the file that lands there is the actor's.
 StageFile ==
   /\ stagedDir # "none"
   /\ nameAnswers = "none"
   /\ nameAnswers' = IF stagedDir = "writer" THEN "A" ELSE "B"
-  /\ UNCHANGED <<dirTaken, attempted, retried, dirOwner, stagedDir, narrowed, fdFile, handleId,
+  /\ fdFile' = IF stagedDir = "writer" THEN "A" ELSE "B"
+  /\ UNCHANGED <<dirTaken, attempted, retried, dirOwner, stagedDir, narrowed, handleId,
                 pathId, recorded, wrote, published, committed, failed, refuted, gen, checked, pubId>>
 
 \* The actor puts their own file at the staged name, and the name answers a new generation of it.
@@ -162,15 +163,14 @@ ActorSwaps ==
   /\ UNCHANGED <<dirTaken, attempted, retried, dirOwner, stagedDir, narrowed, fdFile, handleId,
                 pathId, recorded, wrote, published, committed, failed, refuted, checked, pubId>>
 
-\* The descriptor's own identity lookup. It reads through the handle, so a later swap of the name
-\* cannot change its answer.
+\* The descriptor's own identity lookup. It reads through the handle bound at StageFile, so a later
+\* swap of the name cannot change its answer.
 FstatHandle ==
-  /\ nameAnswers # "none"
-  /\ fdFile = "none"
-  /\ fdFile' = nameAnswers
-  /\ handleId' = ver[nameAnswers]
+  /\ fdFile # "none"
+  /\ handleId = NOTASKED
+  /\ handleId' = ver[fdFile]
   /\ UNCHANGED <<dirTaken, attempted, retried, dirOwner, stagedDir, narrowed, nameAnswers,
-                pathId, recorded, wrote, published, committed, failed, refuted, gen, checked, pubId>>
+                fdFile, pathId, recorded, wrote, published, committed, failed, refuted, gen, checked, pubId>>
 
 \* The bytes, written through that descriptor.
 WriteBytes ==

@@ -5,4 +5,5 @@ NoRestoreMode == "NoRestore"
 NoWithdrawMode == "NoWithdraw"
 ParentMode == "Parent"
 WithdrawByValueMode == "WithdrawByValue"
+NoForgetMode == "NoForget"
 ====
