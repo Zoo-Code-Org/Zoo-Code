@@ -1,7 +1,5 @@
 import {
-	codebaseIndexProviderSchema,
 	isRetiredProvider,
-	PROVIDER_SETTINGS_KEYS,
 	providerSettingsSchema,
 	taskProviderTuningSchema,
 	type ProviderSettings,
@@ -10,7 +8,7 @@ import {
 import { z } from "zod"
 
 import { resolveProviderProfile } from "./providerProfileSelection"
-import type { ProviderCatalog } from "./providerCatalog"
+import { isCatalogProviderKey, type ProviderCatalog } from "./providerCatalog"
 
 export class TaskProviderUnavailableError extends Error {}
 
@@ -19,15 +17,12 @@ type Selection =
 	| { kind: "saved"; name?: string; profileId?: string }
 	| { kind: "override"; settings: ProviderSettings }
 
-const indexKeys = new Set<string>(codebaseIndexProviderSchema.keyof().options)
-const taskProviderKeys = new Set<string>(PROVIDER_SETTINGS_KEYS.filter((key) => !indexKeys.has(key)))
-
 const taskTuningKeys = new Set<string>(taskProviderTuningSchema.keyof().options)
 
 export function splitTaskConfiguration(configuration: RooCodeSettings) {
 	const { currentApiConfigName: profileName, ...values } = configuration
 	const entries = Object.entries(values)
-	const providerEntries = entries.filter(([key, value]) => taskProviderKeys.has(key) && value !== undefined)
+	const providerEntries = entries.filter(([key, value]) => isCatalogProviderKey(key) && value !== undefined)
 	const tuningEntries = providerEntries.filter(([key]) => taskTuningKeys.has(key))
 	const tuningOnly = !profileName && !configuration.apiProvider
 	if (tuningOnly && providerEntries.length !== tuningEntries.length) {
@@ -46,7 +41,7 @@ export function splitTaskConfiguration(configuration: RooCodeSettings) {
 		profileName,
 		override,
 		tuning,
-		globals: Object.fromEntries(entries.filter(([key]) => !taskProviderKeys.has(key))) as RooCodeSettings,
+		globals: Object.fromEntries(entries.filter(([key]) => !isCatalogProviderKey(key))) as RooCodeSettings,
 	}
 }
 

@@ -94,6 +94,9 @@ export class ContextProxy {
 		this.stateCache = {}
 		this.secretCache = {}
 		this._isInitialized = false
+		if (providerCatalogStore && typeof context.secrets.onDidChange === "function") {
+			context.subscriptions.push(providerCatalogStore.watch(context.secrets.onDidChange))
+		}
 	}
 
 	public get isInitialized() {

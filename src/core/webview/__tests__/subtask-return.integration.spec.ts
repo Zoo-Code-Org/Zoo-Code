@@ -6,6 +6,8 @@ import * as vscode from "vscode"
 import { RooCodeEventName, historyItemSchema, type HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
+import { API } from "../../../extension/api"
+import { makeClineProviderFactory } from "../../../test-utils/provider"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { ContextProxy } from "../../config/ContextProxy"
 import { ProviderCatalogStore } from "../../config/providerCatalogStore"
@@ -24,7 +26,8 @@ import { webviewMessageHandler } from "../webviewMessageHandler"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { GlobalFileNames } from "../../../shared/globalFileNames"
 
-// Editor services and telemetry are external to the return protocol.
+// Editor services, telemetry and IPC are external to the return protocol.
+vi.mock("@roo-code/ipc", () => ({ IpcServer: class {} }))
 vi.mock("vscode", async (importOriginal) => ({
 	...(await importOriginal<typeof import("vscode")>()),
 	RelativePattern: class {
@@ -215,13 +218,20 @@ describe("subtask return production contract (#2677)", () => {
 			proxy,
 			new WebviewFocusTracker(),
 		)
+		const api = new API(vscode.window.createOutputChannel("catalog API"), view, makeClineProviderFactory())
 		const mirror = vi.spyOn(proxy, "setProviderSettings")
 		await proxy.setValue("mode", "code")
 
 		try {
 			expect((await view.getState()).apiConfiguration.openAiApiKey).toBe("prior-key")
+			expect(api.getProfiles()).toEqual(["Before", "Keyless"])
+			expect(api.getActiveProfile()).toBe("Before")
+			expect(api.getConfiguration().openAiApiKey).toBeUndefined()
+			await expect(
+				api.createProfile("Before", { apiProvider: providerIdentifiers.openai, openAiApiKey: "duplicate-key" }),
+			).rejects.toThrow('Profile with name "Before" already exists')
 			write.mockClear()
-			await view.activateProviderProfile({ name: "Keyless" })
+			await expect(api.setActiveProfile("Keyless")).resolves.toBe("Keyless")
 			expect(write).toHaveBeenCalledOnce()
 			expect((await catalog.read()).catalog).toMatchObject({
 				selectedId: "keyless",
@@ -229,7 +239,7 @@ describe("subtask return production contract (#2677)", () => {
 			})
 
 			write.mockClear()
-			const id = await view.upsertProviderProfile("Before", {
+			const id = await api.updateProfile("Before", {
 				apiProvider: providerIdentifiers.openai,
 				openAiApiKey: "rotated-key",
 			})
@@ -248,6 +258,7 @@ describe("subtask return production contract (#2677)", () => {
 			const state = await view.getState()
 			expect(state.currentApiConfigName).toBe("Keyless")
 			expect(state.apiConfiguration).toEqual({ apiProvider: providerIdentifiers.openai })
+			expect(api.getActiveProfile()).toBe("Keyless")
 			const task = await view.createTask("catalog task", undefined, undefined, { startTask: false })
 			expect(task.apiConfiguration).toEqual(state.apiConfiguration)
 
@@ -296,6 +307,8 @@ describe("subtask return production contract (#2677)", () => {
 
 			saved = undefined
 			expect((await view.getState()).apiConfiguration).toEqual({})
+			expect(api.getActiveProfile()).toBeUndefined()
+			expect(api.getProfiles()).toEqual([])
 			await expect(
 				view.createTask("unavailable catalog", undefined, undefined, { startTask: false }),
 			).rejects.toThrow("Select a provider profile")

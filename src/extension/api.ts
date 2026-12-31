@@ -695,14 +695,27 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		return this.sidebarProvider.getProviderProfileEntry(name)
 	}
 
+	private async profileMutationState(name: string) {
+		const catalog = this.sidebarProvider.contextProxy?.providerCatalogStore
+			? await this.sidebarProvider.providerSettingsManager.getCatalogState()
+			: undefined
+		return {
+			entry: catalog ? catalog.entries.find((profile) => profile.name === name) : this.getProfileEntry(name),
+			revision: catalog?.revision,
+		}
+	}
+
 	public async createProfile(name: string, profile?: ProviderSettings, activate: boolean = true) {
-		const entry = this.getProfileEntry(name)
+		const { entry, revision } = await this.profileMutationState(name)
 
 		if (entry) {
 			throw new Error(`Profile with name "${name}" already exists`)
 		}
 
-		const id = await this.sidebarProvider.upsertProviderProfile(name, profile ?? {}, activate)
+		const id =
+			revision === undefined
+				? await this.sidebarProvider.upsertProviderProfile(name, profile ?? {}, activate)
+				: await this.sidebarProvider.upsertProviderProfile(name, profile ?? {}, activate, revision)
 
 		if (!id) {
 			throw new Error(`Failed to create profile with name "${name}"`)
@@ -716,13 +729,16 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		profile: ProviderSettings,
 		activate: boolean = true,
 	): Promise<string | undefined> {
-		const entry = this.getProfileEntry(name)
+		const { entry, revision } = await this.profileMutationState(name)
 
 		if (!entry) {
 			throw new Error(`Profile with name "${name}" does not exist`)
 		}
 
-		const id = await this.sidebarProvider.upsertProviderProfile(name, profile, activate)
+		const id =
+			revision === undefined
+				? await this.sidebarProvider.upsertProviderProfile(name, profile, activate)
+				: await this.sidebarProvider.upsertProviderProfile(name, profile, activate, revision)
 
 		if (!id) {
 			throw new Error(`Failed to update profile with name "${name}"`)
@@ -768,9 +784,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	}
 
 	public async setActiveProfile(name: string): Promise<string | undefined> {
-		const entry = this.getProfileEntry(name)
-
-		if (!entry) {
+		if (!this.sidebarProvider.contextProxy?.providerCatalogStore && !this.getProfileEntry(name)) {
 			throw new Error(`Profile with name "${name}" does not exist`)
 		}
 

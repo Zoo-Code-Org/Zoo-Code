@@ -422,8 +422,8 @@ export class ProviderSettingsManager {
 		return modelId
 	}
 
-	private profileEntries(profiles: ProviderProfiles): ProviderSettingsEntry[] {
-		return Object.entries(profiles.apiConfigs).map(([name, settings]) => ({
+	private profileEntries(configs: ProviderProfiles["apiConfigs"]): ProviderSettingsEntry[] {
+		return Object.entries(configs).map(([name, settings]) => ({
 			name,
 			id: settings.id || "",
 			apiProvider: settings.apiProvider,
@@ -441,9 +441,20 @@ export class ProviderSettingsManager {
 			return {
 				active: snapshot?.active,
 				revision: snapshot?.catalog.revision,
-				entries: this.profileEntries(profiles),
+				entries: this.profileEntries(profiles.apiConfigs),
 			}
 		})
+	}
+
+	/** Latest verified catalog state for the synchronous extension API. */
+	public getCachedCatalogState() {
+		const snapshot = this.catalogStore?.getSnapshot()
+		if (!snapshot) return undefined
+		return {
+			active: snapshot.active,
+			entries: this.profileEntries(this.readableCatalogProfiles(snapshot.catalog)),
+			modeApiConfigs: snapshot.catalog.modeProfileIds,
+		}
 	}
 
 	/**
@@ -451,7 +462,7 @@ export class ProviderSettingsManager {
 	 */
 	public async listConfig(): Promise<ProviderSettingsEntry[]> {
 		try {
-			return await this.lock(async () => this.profileEntries(await this.load()))
+			return await this.lock(async () => this.profileEntries((await this.load()).apiConfigs))
 		} catch (error) {
 			throw new Error(`Failed to list configs: ${error}`)
 		}
@@ -867,14 +878,18 @@ export class ProviderSettingsManager {
 		return `${ProviderSettingsManager.SCOPE_PREFIX}api_config`
 	}
 
-	private async loadCatalog(store: ProviderCatalogStore): Promise<ProviderProfiles> {
-		const { catalog, active } = await store.read()
-		const apiConfigs = Object.fromEntries(
+	private readableCatalogProfiles(catalog: ProviderCatalog) {
+		return Object.fromEntries(
 			Object.entries(catalog.profiles).flatMap(([name, raw]) => {
 				const parsed = providerSettingsWithIdSchema.safeParse(raw)
 				return parsed.success ? [[name, parsed.data] as const] : []
 			}),
 		)
+	}
+
+	private async loadCatalog(store: ProviderCatalogStore): Promise<ProviderProfiles> {
+		const { catalog, active } = await store.read()
+		const apiConfigs = this.readableCatalogProfiles(catalog)
 		const currentApiConfigName = active?.name ?? ""
 		const profiles = {
 			apiConfigs,

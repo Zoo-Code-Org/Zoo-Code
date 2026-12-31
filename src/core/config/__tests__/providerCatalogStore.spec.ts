@@ -168,3 +168,37 @@ it("reads legacy data once when two windows try to migrate the same catalog", as
 		await rm(directory, { recursive: true, force: true })
 	}
 })
+
+it("invalidates the synchronous projection before refreshing an external secret change", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "catalog-snapshot-"))
+	try {
+		let persisted: string | undefined
+		const secrets = {
+			get: async () => persisted,
+			store: async (_key: string, raw: string) => {
+				persisted = raw
+			},
+		}
+		const reader = new ProviderCatalogStore(directory, secrets, "catalog")
+		const writer = new ProviderCatalogStore(directory, secrets, "catalog")
+		await reader.open(() => ({ ...catalog, version: 1 }))
+		expect(reader.getSnapshot()?.active?.settings.apiKey).toBe("dummy")
+		let notify: (event: { key: string }) => void = () => {}
+		const subscription = reader.watch((listener) => {
+			notify = listener
+			return { dispose: vi.fn() }
+		})
+		try {
+			await writer.reset()
+			notify({ key: "other" })
+			expect(reader.getSnapshot()?.active?.settings.apiKey).toBe("dummy")
+			notify({ key: "catalog" })
+			expect(reader.getSnapshot()).toBeUndefined()
+			await vi.waitFor(() => expect(reader.getSnapshot()?.catalog.profiles).toEqual({}))
+		} finally {
+			subscription.dispose()
+		}
+	} finally {
+		await rm(directory, { recursive: true, force: true })
+	}
+})

@@ -102,6 +102,7 @@ import { experimentDefault } from "../../shared/experiments"
 import { formatLanguage } from "../../shared/language"
 import { WebviewMessage } from "../../shared/WebviewMessage"
 import { EMBEDDING_MODEL_PROFILES } from "../../shared/embeddingModels"
+import { isCatalogProviderKey } from "../config/providerCatalog"
 import { splitTaskConfiguration, TaskProviderUnavailableError } from "../config/taskProviderSnapshot"
 import { ProfileValidator } from "../../shared/ProfileValidator"
 
@@ -2214,6 +2215,8 @@ export class ClineProvider
 	}
 
 	getProviderProfileEntries(): ProviderSettingsEntry[] {
+		if (this.contextProxy.providerCatalogStore)
+			return this.providerSettingsManager.getCachedCatalogState()?.entries ?? []
 		return this.contextProxy.getValues().listApiConfigMeta || []
 	}
 
@@ -3886,7 +3889,17 @@ export class ClineProvider
 	}
 
 	public getValues() {
-		return this.contextProxy.getValues()
+		const values = this.contextProxy.getValues()
+		if (!this.contextProxy.providerCatalogStore) return values
+
+		const catalog = this.providerSettingsManager.getCachedCatalogState()
+		return {
+			...Object.fromEntries(Object.entries(values).filter(([key]) => !isCatalogProviderKey(key))),
+			...catalog?.active?.settings,
+			currentApiConfigName: catalog?.active?.name,
+			listApiConfigMeta: catalog?.entries ?? [],
+			modeApiConfigs: catalog?.modeApiConfigs,
+		}
 	}
 
 	public async setValues(values: RooCodeSettings) {

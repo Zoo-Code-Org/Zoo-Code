@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto"
 import { lstatSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import type { SecretStorage } from "vscode"
+import type { Event, SecretStorage, SecretStorageChangeEvent } from "vscode"
 import { z } from "zod"
 
 import { withFileLock } from "../../utils/fileLock"
 import { getErrorCode } from "../../utils/errorCode"
 import { recoverMissingJsonFile } from "../../utils/jsonFileRecovery"
 import { safeWriteJson } from "../../utils/safeWriteJson"
-import { readProviderCatalog, type ProviderCatalog } from "./providerCatalog"
+import { readProviderCatalog, type ProviderCatalog, type ProviderCatalogRead } from "./providerCatalog"
 
 const revisionSchema = z
 	.object({ catalogKey: z.string().min(1), revision: z.string().uuid(), initializing: z.literal(true).optional() })
@@ -27,6 +27,8 @@ export class ProviderCatalogConflict extends Error {
 export class ProviderCatalogStore {
 	private readonly reservationPath: string
 	private readonly lockPath: string
+	private snapshot?: Extract<ProviderCatalogRead, { kind: "loaded" }>
+	private snapshotVersion = 0
 
 	constructor(
 		domainDirectory: string,
@@ -35,6 +37,25 @@ export class ProviderCatalogStore {
 	) {
 		this.reservationPath = join(domainDirectory, "revision.json")
 		this.lockPath = join(domainDirectory, "mutation")
+	}
+
+	private replaceSnapshot(snapshot?: Extract<ProviderCatalogRead, { kind: "loaded" }>) {
+		this.snapshotVersion++
+		this.snapshot = snapshot ? structuredClone(snapshot) : undefined
+	}
+
+	getSnapshot() {
+		return this.snapshot ? structuredClone(this.snapshot) : undefined
+	}
+
+	watch(onDidChange: Event<SecretStorageChangeEvent>) {
+		return onDidChange((event) => {
+			if (event.key !== this.secretKey) return
+			this.replaceSnapshot()
+			void this.read().catch(() => {
+				// Keep the synchronous API projection empty until a verified read succeeds.
+			})
+		})
 	}
 
 	private async reservation(): Promise<Reservation> {
@@ -58,11 +79,18 @@ export class ProviderCatalogStore {
 	}
 
 	async read() {
-		const reservation = await this.reservation()
-		if (reservation.initializing) throw new ProviderCatalogConflict()
-		const result = await this.readAt(reservation.revision)
-		if ((await this.reservation()).revision !== reservation.revision) throw new ProviderCatalogConflict()
-		return result
+		const version = this.snapshotVersion
+		try {
+			const reservation = await this.reservation()
+			if (reservation.initializing) throw new ProviderCatalogConflict()
+			const result = await this.readAt(reservation.revision)
+			if ((await this.reservation()).revision !== reservation.revision) throw new ProviderCatalogConflict()
+			if (version === this.snapshotVersion) this.replaceSnapshot(result)
+			return result
+		} catch (error) {
+			if (version === this.snapshotVersion) this.replaceSnapshot()
+			throw error
+		}
 	}
 
 	private async reserve(expectedRevision: string | null, reservation: Reservation) {
@@ -104,10 +132,12 @@ export class ProviderCatalogStore {
 		if (result.kind !== "loaded") throw new Error("Invalid provider catalog update")
 
 		const reservation = { catalogKey: this.secretKey, revision }
+		this.replaceSnapshot()
 		await this.reserve(expectedRevision, initializing ? { ...reservation, initializing: true } : reservation)
 		await this.secrets.store(this.secretKey, raw)
 		if (initializing) await this.reserve(revision, reservation)
 		if ((await this.reservation()).revision !== revision) throw new ProviderCatalogConflict()
+		this.replaceSnapshot(result)
 		return result
 	}
 
