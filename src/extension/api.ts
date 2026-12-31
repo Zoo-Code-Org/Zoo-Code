@@ -48,11 +48,8 @@ import { getCommands } from "../services/command/commands"
 const providerRoutingFields: ReadonlySet<string> = new Set([
 	"apiProvider",
 	"anthropicBaseUrl",
-	"anthropicUseAuthToken",
 	"awsBedrockEndpoint",
 	"awsBedrockEndpointEnabled",
-	"awsRegion",
-	"awsUseCrossRegionInference",
 	"deepSeekBaseUrl",
 	"googleGeminiBaseUrl",
 	"litellmBaseUrl",
@@ -64,13 +61,9 @@ const providerRoutingFields: ReadonlySet<string> = new Set([
 	"ollamaBaseUrl",
 	"openAiBaseUrl",
 	"openAiNativeBaseUrl",
-	"openAiNativeDeploymentName",
-	"openAiUseAzure",
 	"openRouterBaseUrl",
 	"poeBaseUrl",
 	"requestyBaseUrl",
-	"vertexProjectId",
-	"vertexRegion",
 	"zaiApiLine",
 ] satisfies (keyof ProviderSettings)[])
 
@@ -755,13 +748,12 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 				),
 				...providerEntries,
 			])
-			await providerSettingsManager.saveAndActivateConfig(
+			await this.sidebarProvider.saveCatalogProviderProfile(
 				name,
 				settings,
 				values.mode ?? contextProxy.getValue("mode") ?? defaultModeSlug,
 				catalog.revision,
-				// Refresh the window's mode lookup after an API selection, even without mode overrides.
-				modeApiConfigs ?? {},
+				modeApiConfigs,
 			)
 		} else if (modeApiConfigs && catalog?.revision) {
 			await providerSettingsManager.setCatalogModeConfigs(modeApiConfigs, catalog.revision)

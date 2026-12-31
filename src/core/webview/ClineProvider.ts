@@ -2361,6 +2361,24 @@ export class ClineProvider
 		}
 	}
 
+	async saveCatalogProviderProfile(
+		name: string,
+		settings: ProviderSettings,
+		mode: Mode,
+		catalogRevision?: string,
+		modeProfileIds?: Record<string, string>,
+	) {
+		const saved = await this.providerSettingsManager.saveAndActivateConfig(
+			name,
+			settings,
+			mode,
+			catalogRevision,
+			modeProfileIds,
+		)
+		this.localModeConfigIds.set(mode, modeProfileIds?.[mode] ?? saved.id)
+		return saved
+	}
+
 	private async persistProviderProfile(
 		name: string,
 		providerSettings: ProviderSettings,
@@ -2372,16 +2390,10 @@ export class ClineProvider
 		let id: string
 		if (catalog && activate) {
 			const mode = this.contextProxy.getValue("mode") ?? defaultModeSlug
-			const saved = await this.providerSettingsManager.saveAndActivateConfig(
-				name,
-				providerSettings,
-				mode,
-				catalogRevision,
-			)
+			const saved = await this.saveCatalogProviderProfile(name, providerSettings, mode, catalogRevision)
 			id = saved.id
 			name = saved.name
 			providerSettings = saved.settings
-			this.localModeConfigIds.set(mode, id)
 		} else {
 			id =
 				catalogRevision === undefined

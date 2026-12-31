@@ -4,14 +4,16 @@
    Cost: one save and one acknowledgement outcome. Storage is an oracle. *)
 (* Result: base passed in 6 states. SplitCommit, StaleName, EmptyName, and ReuseKey
    failed their invariants in 3, 4, 5, and 6 states before the review extensions.
-   The extended base passed in 10 states. DropReviewGuards violated all four review invariants
+   The extended base passed in 11 states. DropReviewGuards violated all five review invariants
    with TLC continuation enabled. No new failure in the base model. *)
 (* PR #3092 Claude review 0e9dfa38: Save uses the confirmed name after rename,
    and setup with no selection uses an unused name. API endpoint changes must not reuse a saved key.
    Expected: removing any guard admits the invalid save. Each source runs one save. *)
 (* PR #3092 Claude review 4fad27b2: tuning preserves the saved key, rename preserves
    the form edits, a display-only save preserves an empty selection, and mode restore
-   sees the new mapping. Expected: removing the four review guards admits each failure. *)
+   sees the new mapping. PR #3092 review 31b8b2c0 extends tuning to changes within
+   one service and checks that the selection preserves the window's other mode choices.
+   Expected: removing the review guards admits each failure. *)
 CONSTANTS SplitCommit, StaleName, EmptyName, ReuseKey, DropReviewGuards
 VARIABLES record, selected, mode, phase
 vars == <<record, selected, mode, phase>>
@@ -41,7 +43,10 @@ DisplaySave == /\ phase = "pending" /\ phase' = "display"
 RestoreMode == /\ phase = "pending" /\ phase' = "restored"
                /\ record' = "new" /\ mode' = "new"
                /\ selected' = IF DropReviewGuards THEN "old" ELSE mode'
-Next == Commit \/ RenameSave \/ SetupSave \/ EndpointSave \/ TuningSave \/ RenameDraft \/ DisplaySave \/ RestoreMode
+OtherMode == /\ phase = "pending" /\ phase' = "other-mode"
+             /\ record' = "new-shared-choice" /\ mode' = "startup-choice"
+             /\ selected' = IF DropReviewGuards THEN record' ELSE mode'
+Next == Commit \/ RenameSave \/ SetupSave \/ EndpointSave \/ TuningSave \/ RenameDraft \/ DisplaySave \/ RestoreMode \/ OtherMode
 Spec == Init /\ [][Next]_vars
 ConsistentSelection == phase \in {"pending", "done"} => record = selected /\ record = mode
 ConfirmedName == phase = "rename" => record = "renamed"
@@ -51,4 +56,5 @@ TuningPreservesKey == phase = "tuning" => record = "old-key"
 RenamePreservesDraft == phase = "draft" => record = "edited-display"
 DisplayPreservesSelection == phase = "display" => selected = "none"
 RestoredModeUsesMapping == phase = "restored" => selected = mode
+OtherModeKeepsLocalChoice == phase = "other-mode" => selected = mode
 ====

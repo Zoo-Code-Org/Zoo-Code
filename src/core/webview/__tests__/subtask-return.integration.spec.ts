@@ -279,8 +279,15 @@ describe("subtask return production contract (#2677)", () => {
 			expect(proxy.getProviderSettings().openAiApiKey).toBe("legacy-key")
 
 			await view.setModeConfig("code", "before")
+			await view.setModeConfig("ask", "before")
+			const { catalog: beforeOtherWindow } = await catalog.read()
+			await catalog.update(beforeOtherWindow.revision, (current) => ({
+				...current,
+				modeProfileIds: { ...current.modeProfileIds, ask: "keyless" },
+			}))
 			await api.setConfiguration({ currentApiConfigName: "Keyless" })
 			await view.handleModeSwitch("ask", null)
+			expect((await view.getState()).currentApiConfigName).toBe("Before")
 			await view.handleModeSwitch("code", null)
 			expect((await view.getState()).currentApiConfigName).toBe("Keyless")
 			await view.setModeConfig("code", "before")
@@ -350,6 +357,32 @@ describe("subtask return production contract (#2677)", () => {
 			})
 			expect(write).not.toHaveBeenCalled()
 			expect((await catalog.read()).catalog.profiles).toEqual({})
+
+			await api.setConfiguration({
+				currentApiConfigName: "Bedrock",
+				apiProvider: providerIdentifiers.bedrock,
+				awsAccessKey: "access-key",
+				awsSecretKey: "secret-key",
+			})
+			await api.setConfiguration({ awsUseCrossRegionInference: true, awsRegion: "us-east-2" })
+			expect((await catalog.read()).active?.settings).toMatchObject({
+				awsAccessKey: "access-key",
+				awsSecretKey: "secret-key",
+				awsUseCrossRegionInference: true,
+				awsRegion: "us-east-2",
+			})
+
+			await api.setConfiguration({
+				currentApiConfigName: "Azure",
+				apiProvider: providerIdentifiers.openaiNative,
+				openAiNativeBaseUrl: "https://azure.invalid/openai",
+				openAiNativeApiKey: "azure-key",
+			})
+			await api.setConfiguration({ openAiNativeDeploymentName: "another-deployment" })
+			expect((await catalog.read()).active?.settings).toMatchObject({
+				openAiNativeApiKey: "azure-key",
+				openAiNativeDeploymentName: "another-deployment",
+			})
 
 			saved = undefined
 			expect((await view.getState()).apiConfiguration).toEqual({})
