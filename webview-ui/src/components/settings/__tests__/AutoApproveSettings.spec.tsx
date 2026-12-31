@@ -334,6 +334,15 @@ describe("AutoApproveSettings - Save/Discard contract", () => {
 		expect(screen.getByTestId("always-allow-cross-mode-subtasks-checkbox")).not.toBeChecked()
 	})
 
+	it("ignores a cross-mode subtask change from the checkbox label", () => {
+		const { setCachedStateField } = renderSettings({ alwaysAllowSubtasks: true })
+
+		fireEvent.change(screen.getByText("settings:autoApprove.subtasks.crossMode.label"))
+
+		expect(setCachedStateField).not.toHaveBeenCalled()
+		expectNoImmediateUpdateSettings()
+	})
+
 	it("renders the cross-mode subtask override checked from cached settings", () => {
 		renderSettings({ alwaysAllowSubtasks: true, alwaysAllowCrossModeSubtasks: true })
 
