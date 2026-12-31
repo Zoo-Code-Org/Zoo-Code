@@ -98,6 +98,20 @@ describe("ProviderSettingsManager", () => {
 		providerSettingsManager = new ProviderSettingsManager(mockContext)
 	})
 
+	it("starts with the unconfigured default without using legacy credentials", async () => {
+		mockSecrets.get.mockResolvedValue(
+			JSON.stringify({
+				currentApiConfigName: "default",
+				apiConfigs: { default: { id: "default", rateLimitSeconds: 0 } },
+			}),
+		)
+		await expect(providerSettingsManager.getTaskProfile("default", "default")).resolves.toEqual({
+			profileName: "default",
+			profileId: "default",
+			settings: { apiProvider: providerIdentifiers.anthropic, rateLimitSeconds: 0 },
+		})
+	})
+
 	it.each([false, true])("keeps a profile token only for legacy sessions (managed: %s)", async (managed) => {
 		vi.mocked(hasManagedZooCodeSession).mockResolvedValueOnce(managed)
 		await providerSettingsManager.saveConfig("Pass", {

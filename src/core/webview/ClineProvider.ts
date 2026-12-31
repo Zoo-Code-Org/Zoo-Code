@@ -2370,8 +2370,9 @@ export class ClineProvider
 
 			if (signal.aborted) return id
 
-			// A saved profile edit must not rebind a task that uses inline settings.
-			if (!this.getCurrentTask()?.usesInlineProvider) {
+			// A saved profile edit must not overwrite settings supplied for this task.
+			const task = this.getCurrentTask()
+			if (!task?.usesInlineProvider && !task?.providerTuning) {
 				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
 				await this.persistStickyProviderProfileToCurrentTask(name, id)
 			}
@@ -3301,9 +3302,10 @@ export class ClineProvider
 		return {
 			version: this.context.extension?.packageJSON?.version ?? "",
 			apiConfiguration: currentTaskApiConfiguration ?? apiConfiguration,
-			settingsProviderProfile: currentTask?.usesInlineProvider
-				? { name: currentApiConfigName, settings: apiConfiguration }
-				: null,
+			settingsProviderProfile:
+				currentTask?.usesInlineProvider || currentTask?.providerTuning
+					? { name: currentApiConfigName, settings: apiConfiguration }
+					: null,
 			customInstructions,
 			alwaysAllowReadOnly: alwaysAllowReadOnly ?? false,
 			alwaysAllowReadOnlyOutsideWorkspace: alwaysAllowReadOnlyOutsideWorkspace ?? false,

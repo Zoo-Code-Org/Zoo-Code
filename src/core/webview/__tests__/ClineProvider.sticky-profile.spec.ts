@@ -699,6 +699,28 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration).toEqual({ ...settings, rateLimitSeconds: 0 })
 	})
 
+	it("keeps task tuning separate when posting and saving a saved profile", async () => {
+		const saved = { apiProvider: providerIdentifiers.anthropic, apiModelId: "saved-model" }
+		await provider.contextProxy.setProviderSettings(saved)
+		await provider.contextProxy.setValue("currentApiConfigName", "work")
+		const task = await provider.createTask("Test", undefined, undefined, { startTask: false })
+		task.providerTuning = { apiModelId: "task-model" }
+		task.apiConfiguration = { ...saved, ...task.providerTuning }
+
+		const state = await provider.getStateToPostToWebview()
+		expect(state.apiConfiguration.apiModelId).toBe("task-model")
+		expect(state.settingsProviderProfile).toMatchObject({ name: "work", settings: saved })
+		await webviewMessageHandler(provider, {
+			type: "upsertApiConfiguration",
+			text: "work",
+			apiConfiguration: state.settingsProviderProfile?.settings,
+		})
+
+		expect(await provider.providerSettingsManager.getProfile({ name: "work" })).toMatchObject(saved)
+		expect(task.apiConfiguration.apiModelId).toBe("task-model")
+		expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+	})
+
 	it.each([false, true])("opens a task with a missing provider only after profile selection (%s)", async (select) => {
 		const historyItem: HistoryItem = {
 			id: "task-needs-provider",
@@ -810,8 +832,15 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration).toEqual(settings)
 		})
 
-		it("refuses a saved default profile with no provider", async () => {
+		it("refuses a legacy default with a key but no provider", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
+			await mockContext.secrets.store(
+				"roo_cline_config_api_config",
+				JSON.stringify({
+					currentApiConfigName: "default",
+					apiConfigs: { default: { id: "default", apiKey: "unbound" } },
+				}),
+			)
 
 			const historyItem: HistoryItem = {
 				id: "test-task-id",
