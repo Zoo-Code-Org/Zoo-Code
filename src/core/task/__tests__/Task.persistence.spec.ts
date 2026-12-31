@@ -1749,20 +1749,25 @@ describe("Task persistence", () => {
 			const newer = { ...older, ts: 2, text: "latest" }
 			mockSaveTaskMessages.mockResolvedValueOnce([older]).mockResolvedValueOnce([older, newer])
 			const metadata = await mockTaskMetadata()
-			mockTaskMetadata.mockImplementationOnce(async () => {
-				entered()
-				await gate
-				return metadata
-			})
+			mockTaskMetadata
+				.mockImplementationOnce(async () => {
+					entered()
+					await gate
+					return { ...metadata, historyItem: { ...metadata.historyItem, ts: older.ts } }
+				})
+				.mockResolvedValueOnce({ ...metadata, historyItem: { ...metadata.historyItem, ts: newer.ts } })
 			task.clineMessages = [older]
 			const first = task["saveClineMessages"]()
 			await started
-			task.clineMessages.push(newer)
-			await task["saveClineMessages"]()
-			expect(updateTaskHistory).toHaveBeenCalledOnce()
-			resume()
-			await first
-			expect(updateTaskHistory).toHaveBeenCalledOnce()
+			try {
+				task.clineMessages.push(newer)
+				expect(await task["saveClineMessages"]()).toBe(true)
+				expect(updateTaskHistory).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ts: newer.ts }))
+			} finally {
+				resume()
+				await first
+			}
+			expect(updateTaskHistory).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ts: newer.ts }))
 		})
 		it("uses authoritative replacement for explicit UI history overwrites", async () => {
 			const task = new Task({
