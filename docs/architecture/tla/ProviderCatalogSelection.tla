@@ -3,7 +3,7 @@ EXTENDS Naturals
 (* Source: selected profile ID. Sink: resolveProviderProfile.
    Expect missing, invalid and duplicate IDs to resolve to no credentials. *)
 (* Cost: one resolution with bounded counts. Profile schema is an oracle.
-   Replacement must keep the selected endpoint and key together. *)
+   Source tests check the selected endpoint and key together. *)
 (* Result: base passed with 12 states. Fallback violated BoundSelection in 7 states. *)
 CONSTANT Fallback
 VARIABLES matches, valid, result

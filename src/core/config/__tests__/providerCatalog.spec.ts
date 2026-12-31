@@ -26,7 +26,12 @@ describe("readProviderCatalog", () => {
 
 	it("distinguishes absent data from a damaged or unsupported record", () => {
 		expect(readProviderCatalog(undefined)).toEqual({ kind: "absent" })
-		for (const raw of ["", "{", JSON.stringify({ ...catalog, version: 2 })]) {
+		for (const raw of [
+			"",
+			"{",
+			JSON.stringify({ ...catalog, version: 2 }),
+			JSON.stringify(catalog).replace('"Recovery":', '"__proto__":'),
+		]) {
 			expect(readProviderCatalog(raw)).toEqual({ kind: "unavailable" })
 		}
 	})

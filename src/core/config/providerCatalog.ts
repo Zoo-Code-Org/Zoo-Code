@@ -26,7 +26,11 @@ export function readProviderCatalog(raw: string | undefined): ProviderCatalogRea
 
 	let decoded: unknown
 	try {
-		decoded = JSON.parse(raw)
+		decoded = JSON.parse(raw, (key, value: unknown) => {
+			// Reject a key that schema parsing can silently omit on write-back.
+			if (key === "__proto__") throw new Error("Invalid catalog key")
+			return value
+		})
 	} catch {
 		return { kind: "unavailable" }
 	}
