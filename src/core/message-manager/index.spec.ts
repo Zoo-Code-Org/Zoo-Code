@@ -1,4 +1,10 @@
 import { MessageManager } from "./index"
+import { Task } from "../task/Task"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { readTaskMessages, saveTaskMessages } from "../task-persistence/taskMessages"
+import { readApiMessages, saveApiMessages } from "../task-persistence/apiMessages"
 import * as condenseModule from "../condense"
 
 describe("MessageManager", () => {
@@ -74,6 +80,58 @@ describe("MessageManager", () => {
 			await manager.rewindToIndex(1, { apiCutoffMessageId: id, skipCleanup: true })
 			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([previous, answer])
 		})
+		it.each([false, true])(
+			"repairs an abandoned chat save without replacing later rows (successor=%s)",
+			async (successor) => {
+				const dir = await mkdtemp(join(tmpdir(), "rewind-cas-"))
+				try {
+					const owner = { taskId: "rewind", globalStoragePath: dir }
+					const original = [
+						{ ts: 100, type: "say", say: "text", text: "prior", messageId: "prior" },
+						{ ts: 300, type: "say", say: "user_feedback", messageId: "selected", text: "remove" },
+					] as const
+					const api = [{ ts: 300, role: "user", messageId: "selected", content: "remove" }] as const
+					Object.assign(mockTask, owner, {
+						clineMessages: [...original],
+						apiConversationHistory: [...api],
+						restoreAbandonedRewind: Task.prototype.restoreAbandonedRewind,
+					})
+					await saveTaskMessages({ ...owner, messages: [...original] })
+					await saveApiMessages({ ...owner, messages: [...api] })
+					let release!: () => void
+					const gate = new Promise<void>((resolve) => {
+						release = resolve
+					})
+					let notify!: () => void
+					const started = new Promise<void>((resolve) => {
+						notify = resolve
+					})
+					mockTask.overwriteClineMessages.mockImplementationOnce(
+						async (rows: typeof mockTask.clineMessages) => {
+							mockTask.clineMessages = rows
+							notify()
+							await gate
+							await saveTaskMessages({ ...owner, messages: rows })
+							if (successor)
+								await saveTaskMessages({ ...owner, messages: [{ ...original[0], text: "new owner" }] })
+							return true
+						},
+					)
+					const rewind = manager.rewindToIndex(1, { apiCutoffMessageId: "selected", skipCleanup: true })
+					await started
+					mockTask.abandoned = true
+					release()
+					await expect(rewind).rejects.toThrow("Conversation changed")
+					expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+					expect(await readTaskMessages(owner)).toEqual(
+						successor ? [{ ...original[0], text: "new owner" }] : original,
+					)
+					expect(await readApiMessages(owner)).toEqual(api)
+				} finally {
+					await rm(dir, { recursive: true, force: true })
+				}
+			},
+		)
 		it.each(["chat", "api", "rollback", "replaced"] as const)(
 			"protects history and artifacts on %s failure",
 			async (failure) => {

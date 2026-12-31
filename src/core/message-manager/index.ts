@@ -1,6 +1,7 @@
 import * as path from "path"
 import type { ApiMessage } from "../task-persistence"
 import { Task } from "../task/Task"
+import { snapshotHistory } from "../task-persistence/historySnapshot"
 import { cleanupAfterTruncation } from "../condense"
 import { OutputInterceptor } from "../../integrations/terminal/OutputInterceptor"
 import { getTaskDirectoryPath } from "../../utils/storage"
@@ -97,6 +98,8 @@ export class MessageManager {
 		const sourceLength = sourceHistory.length
 		const savingRows = this.task.overwriteClineMessages(retained)
 		const pendingRows = this.task.clineMessages
+		// overwriteClineMessages stamps missing row IDs synchronously before its first await.
+		const writtenRows = snapshotHistory(pendingRows)
 		const pendingCount = pendingRows.length
 		if ((await savingRows) === false) {
 			if (ownsRows()) await this.task.overwriteClineMessages(originalRows, false)
@@ -113,8 +116,18 @@ export class MessageManager {
 				throw new Error("Conversation changed while saving the rewind")
 			await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
 		} catch (error) {
-			// Never replace a successor's rows or messages appended while the API write was pending.
-			if (ownsRows()) {
+			// A new instance may already have saved the same task. Compare on disk under
+			// the storage lock rather than publishing from the abandoned task.
+			if (this.task.abandoned) {
+				try {
+					await this.task.restoreAbandonedRewind(writtenRows, originalRows)
+				} catch (restoreError) {
+					throw new AggregateError(
+						[error, restoreError],
+						"Rewind failed and chat history could not be restored",
+					)
+				}
+			} else if (ownsRows()) {
 				if ((await this.task.overwriteClineMessages(originalRows)) === false)
 					throw new AggregateError([error], "Rewind failed and chat history could not be restored")
 			}

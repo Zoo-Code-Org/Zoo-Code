@@ -320,26 +320,36 @@ describe("checkpointRestoreHandler", () => {
 		expect(Task).not.toHaveBeenCalled()
 	})
 
-	it("rejects before the restart notification closes and ignores a later response for another owner", async () => {
-		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
-		let answer!: (value: string) => void
-		const warning = new Promise<string>((resolve) => {
-			answer = resolve
-		})
-		showWarningMessage.mockReturnValueOnce(warning)
-		const failure = handleCheckpointRestoreOperation(fixture.config)
-		try {
-			await expect(failure).rejects.toThrow("Missing commit")
-			expect(showWarningMessage).toHaveBeenCalledOnce()
+	it.each(["switch", "retry"])(
+		"invalidates an open warning after %s before a late restart response",
+		async (reason) => {
+			fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
+			let answer!: (value: string) => void
+			const warning = new Promise<string>((resolve) => {
+				answer = resolve
+			})
+			showWarningMessage.mockReturnValueOnce(warning)
+			const failure = handleCheckpointRestoreOperation(fixture.config)
+			try {
+				await expect(failure).rejects.toThrow("Missing commit")
+				expect(showWarningMessage).toHaveBeenCalledOnce()
+				expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
+				if (reason === "switch") fixture.providerDouble.getCurrentTask.mockReturnValue(undefined)
+				else {
+					fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Next failure"))
+					showWarningMessage.mockResolvedValueOnce(undefined)
+					await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toThrow("Next failure")
+					expect(showWarningMessage).toHaveBeenCalledTimes(2)
+				}
+			} finally {
+				answer("common:checkpoints.restart")
+				await warning
+			}
 			expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
-			fixture.providerDouble.getCurrentTask.mockReturnValue(undefined)
-		} finally {
-			answer("common:checkpoints.restart")
-			await warning
-		}
-		expect(fixture.providerDouble.getTaskWithId).not.toHaveBeenCalled()
-		expect(Task).not.toHaveBeenCalled()
-	})
+			expect(fixture.providerDouble.getTaskWithId).not.toHaveBeenCalled()
+			expect(Task).not.toHaveBeenCalled()
+		},
+	)
 	it("restarts the failed task when it is still current and the user accepts", async () => {
 		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
 		showWarningMessage.mockResolvedValueOnce("common:checkpoints.restart")

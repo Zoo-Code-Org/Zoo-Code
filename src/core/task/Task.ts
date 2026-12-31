@@ -1860,6 +1860,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return persist ? this.saveClineMessages(false) : undefined
 	}
 
+	/** A retired owner may compensate its own unfinished delete, but must not post metadata or edit its successor. */
+	public async restoreAbandonedRewind(expectedRows: ClineMessage[], original: ClineMessage[]) {
+		await saveTaskMessages({
+			messages: snapshotHistory(original),
+			expectedRows,
+			taskId: this.taskId,
+			globalStoragePath: this.globalStoragePath,
+		})
+	}
+
 	private hydrateClineMessages(messages: ClineMessage[]) {
 		this.clineMessages = ensureMessageIdentifiers(messages)
 		restoreTodoListForTask(this)

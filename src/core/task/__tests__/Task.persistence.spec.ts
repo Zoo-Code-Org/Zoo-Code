@@ -1669,6 +1669,52 @@ describe("Task persistence", () => {
 	// ── saveClineMessages ────────────────────────────────────────────────
 
 	describe("saveClineMessages", () => {
+		it("repairs a partial delete when abortTask(true) retires a task mid-write", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test task",
+				startTask: false,
+			})
+			const rows = [
+				{ ts: 1, type: "say", say: "text", text: "preserve", messageId: "old" },
+				{ ts: 2, type: "say", say: "user_feedback", messageId: "remove", text: "remove" },
+			] as const
+			await task.overwriteClineMessages([...rows], false)
+			await task.overwriteApiConversationHistory(
+				[{ role: "user", ts: 2, messageId: "remove", content: "remove" }],
+				false,
+			)
+			let release!: () => void
+			const writing = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			let start!: () => void
+			const entered = new Promise<void>((resolve) => {
+				start = resolve
+			})
+			mockSaveTaskMessages.mockImplementationOnce(async () => {
+				start()
+				await writing
+			})
+			const result = task.messageManager.rewindToIndex(1, { apiCutoffMessageId: "remove", skipCleanup: true })
+			try {
+				await entered
+				const stopping = task.abortTask(true)
+				expect(task.abandoned).toBe(true)
+				release()
+				await expect(result).rejects.toThrow("Conversation changed")
+				await stopping
+				expect(mockSaveTaskMessages).toHaveBeenCalledWith(
+					expect.objectContaining({ taskId: task.taskId, expectedRows: [rows[0]], messages: rows }),
+				)
+				expect(task.apiConversationHistory).toMatchObject([{ messageId: "remove" }])
+			} finally {
+				release()
+				await task.abortTask(true)
+			}
+		})
+
 		it("returns true on success", async () => {
 			mockSaveTaskMessages.mockResolvedValueOnce([])
 

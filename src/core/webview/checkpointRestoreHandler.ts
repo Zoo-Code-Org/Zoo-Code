@@ -6,6 +6,8 @@ import pWaitFor from "p-wait-for"
 
 import { t } from "../../i18n"
 
+const restartOffers = new WeakMap<Task, object>()
+
 export interface CheckpointRestoreConfig {
 	provider: ClineProvider
 	currentCline: Task
@@ -28,6 +30,9 @@ export interface CheckpointRestoreConfig {
 export async function handleCheckpointRestoreOperation(config: CheckpointRestoreConfig): Promise<void> {
 	const { provider, currentCline, messageTs, messageId, checkpoint, operation, editData } = config
 
+	// A second attempt can fail on the very same Task while its earlier warning is open.
+	const attempt = {}
+	restartOffers.set(currentCline, attempt)
 	let checkpointRestored = false
 	let pendingEditOwner: object | undefined
 
@@ -104,7 +109,11 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 					t("common:checkpoints.restart_after_restore_failure"),
 					restart,
 				)
-				if (response === restart) {
+				if (
+					response === restart &&
+					restartOffers.get(currentCline) === attempt &&
+					provider.getCurrentTask() === currentCline
+				) {
 					await provider.restartTaskIfCurrent(currentCline)
 				}
 			}

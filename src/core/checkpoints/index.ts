@@ -278,7 +278,9 @@ export async function checkpointRestore(
 				rows[index].ts !== ts ||
 				provider?.getCurrentTask() !== task
 			) {
-				throw new Error("The task changed during workspace restore. Check the workspace before retrying.")
+				throw new Error(
+					"The task changed during workspace restore. Files were restored but conversation rewind was cancelled. Check the workspace before retrying.",
+				)
 			}
 		}
 		await service.restoreCheckpoint(commitHash)

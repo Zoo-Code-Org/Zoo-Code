@@ -297,7 +297,9 @@ describe("Checkpoint functionality", () => {
 				if (scenario === "switched task") mockProvider.getCurrentTask = () => ({ ...mockTask })
 				finishRestore()
 				if (scenario !== "unchanged") {
-					await expect(restoration).rejects.toThrow("The task changed during workspace restore")
+					await expect(restoration).rejects.toThrow(
+						"Files were restored but conversation rewind was cancelled",
+					)
 					expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
 					expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
 					expect(mockProvider.cancelTask).not.toHaveBeenCalled()
