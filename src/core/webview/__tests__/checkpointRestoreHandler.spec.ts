@@ -111,8 +111,8 @@ function createFixture() {
 	providerDouble.clearPendingEditOperation.mockImplementation((operationId, owner) =>
 		ClineProvider.prototype.clearPendingEditOperation.call(provider, operationId, owner),
 	)
-	providerDouble.restartTaskIfCurrent.mockImplementation((restartTask) =>
-		ClineProvider.prototype.restartTaskIfCurrent.call(provider, restartTask),
+	providerDouble.restartTaskIfCurrent.mockImplementation((restartTask, stillRequested) =>
+		ClineProvider.prototype.restartTaskIfCurrent.call(provider, restartTask, stillRequested),
 	)
 	const config: CheckpointRestoreConfig = {
 		provider,
@@ -350,6 +350,36 @@ describe("checkpointRestoreHandler", () => {
 			expect(Task).not.toHaveBeenCalled()
 		},
 	)
+	it("checks the accepted restart again after loading history for the same instance", async () => {
+		let resolve!: () => void
+		const gated = new Promise<void>((done) => {
+			resolve = done
+		})
+		let entered!: () => void
+		const reading = new Promise<void>((done) => {
+			entered = done
+		})
+		const read = fixture.providerDouble.getTaskWithId.getMockImplementation()!
+		fixture.providerDouble.getTaskWithId.mockImplementationOnce(async (id) => {
+			entered()
+			await gated
+			return read(id)
+		})
+		fixture.taskDouble.checkpointRestore
+			.mockRejectedValueOnce(new Error("first"))
+			.mockRejectedValueOnce(new Error("retry"))
+		showWarningMessage.mockResolvedValueOnce("common:checkpoints.restart").mockResolvedValueOnce(undefined)
+		await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toThrow("first")
+		try {
+			await reading
+			await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toThrow("retry")
+		} finally {
+			resolve()
+			await fixture.providerDouble.restartTaskIfCurrent.mock.results[0].value
+		}
+		expect(fixture.providerDouble.getTaskWithId).toHaveBeenCalledOnce()
+		expect(Task).not.toHaveBeenCalled()
+	})
 	it("restarts the failed task when it is still current and the user accepts", async () => {
 		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
 		showWarningMessage.mockResolvedValueOnce("common:checkpoints.restart")

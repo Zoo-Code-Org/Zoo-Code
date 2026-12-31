@@ -1656,9 +1656,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// so rewind/edit behavior can still reference original message boundaries.
 
 	/** Replaces the entire API conversation history and persists the new state. */
-	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true): Promise<boolean | undefined> {
+	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true) {
 		this.hydrateApiConversationHistory(newHistory)
-		return persist ? this.saveApiConversationHistory(false) : undefined
+		if (persist) {
+			await this.saveApiConversationHistory(false)
+		}
 	}
 
 	/**
@@ -1857,17 +1859,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	public async overwriteClineMessages(newMessages: ClineMessage[], persist = true) {
 		this.hydrateClineMessages(newMessages)
-		return persist ? this.saveClineMessages(false) : undefined
-	}
-
-	/** A retired owner may compensate its own unfinished delete, but must not post metadata or edit its successor. */
-	public async restoreAbandonedRewind(expectedRows: ClineMessage[], original: ClineMessage[]) {
-		await saveTaskMessages({
-			messages: snapshotHistory(original),
-			expectedRows,
-			taskId: this.taskId,
-			globalStoragePath: this.globalStoragePath,
-		})
+		if (persist) {
+			await this.saveClineMessages(false)
+		}
 	}
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
@@ -3042,7 +3036,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		contextCondense?: ContextCondense,
 		contextTruncation?: ContextTruncation,
 	): Promise<undefined> {
-		if (this.abort && type !== "api_req_deleted") {
+		// Checkpoint deletion stops the active stream before recording its usage.
+		if (this.abort && (type !== "api_req_deleted" || this.abandoned)) {
 			throw new Error(`[RooCode#say] task ${this.taskId}.${this.instanceId} aborted`)
 		}
 

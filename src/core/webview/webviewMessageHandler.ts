@@ -152,38 +152,12 @@ const handlerFor = (apiConfiguration: ProviderSettings, provider: RouterName): A
 			}),
 	})
 
-// The webview dispatches confirmations independently. Keep the task history
-// exclusively owned through both saves and restart, including same-ID reloads.
-const editingHistory = new WeakMap<ClineProvider, Set<string>>()
-
 async function broadcastTelemetryState(origin?: ClineProvider): Promise<void> {
 	const { ClineProvider } = await import("./ClineProvider")
 	await ClineProvider.broadcastTelemetryState(origin)
 }
 
 export const webviewMessageHandler = async (
-	provider: ClineProvider,
-	message: WebviewMessage,
-	marketplaceManager?: MarketplaceManager,
-) => {
-	if (message.type !== "deleteMessageConfirm") return dispatchWebviewMessage(provider, message, marketplaceManager)
-	const task = provider.getCurrentTask()
-	if (!task) return
-	const active = editingHistory.get(provider) ?? new Set<string>()
-	if (active.has(task.taskId)) {
-		await vscode.window.showErrorMessage(t("common:errors.checkpoint_failed"))
-		return
-	}
-	active.add(task.taskId)
-	editingHistory.set(provider, active)
-	try {
-		await dispatchWebviewMessage(provider, message, marketplaceManager)
-	} finally {
-		active.delete(task.taskId)
-	}
-}
-
-const dispatchWebviewMessage = async (
 	provider: ClineProvider,
 	message: WebviewMessage,
 	marketplaceManager?: MarketplaceManager,

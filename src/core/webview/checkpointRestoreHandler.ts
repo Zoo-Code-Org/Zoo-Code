@@ -109,12 +109,9 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 					t("common:checkpoints.restart_after_restore_failure"),
 					restart,
 				)
-				if (
-					response === restart &&
-					restartOffers.get(currentCline) === attempt &&
-					provider.getCurrentTask() === currentCline
-				) {
-					await provider.restartTaskIfCurrent(currentCline)
+				const stillRequested = () => restartOffers.get(currentCline) === attempt
+				if (response === restart && stillRequested() && provider.getCurrentTask() === currentCline) {
+					await provider.restartTaskIfCurrent(currentCline, stillRequested)
 				}
 			}
 			void offerRestart().catch((error: unknown) =>

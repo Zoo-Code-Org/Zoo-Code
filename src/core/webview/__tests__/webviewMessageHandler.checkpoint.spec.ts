@@ -196,7 +196,7 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 		answerPrompt(accept ? "common:checkpoints.restart" : undefined)
 		await operation
 		if (accept) {
-			expect(providerDouble.restartTaskIfCurrent).toHaveBeenCalledExactlyOnceWith(task)
+			expect(providerDouble.restartTaskIfCurrent).toHaveBeenCalledExactlyOnceWith(task, expect.any(Function))
 		} else {
 			expect(providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
 		}
@@ -230,7 +230,7 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 				"common:checkpoints.restart",
 			)
 			expect(providerDouble.restartTaskIfCurrent).toHaveBeenCalledTimes(failure === "save" ? 1 : 2)
-			expect(providerDouble.restartTaskIfCurrent).toHaveBeenLastCalledWith(task)
+			expect(providerDouble.restartTaskIfCurrent).toHaveBeenLastCalledWith(task, expect.any(Function))
 			expect(providerDouble.createTaskWithHistoryItem).not.toHaveBeenCalled()
 		},
 	)
@@ -329,11 +329,9 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 			const keptApi = task.apiConversationHistory.slice(0, 2)
 			taskDouble.overwriteClineMessages.mockImplementationOnce(async (messages) => {
 				task.clineMessages = messages
-				return true
 			})
 			taskDouble.overwriteApiConversationHistory.mockImplementationOnce(async (messages) => {
 				task.apiConversationHistory = messages
-				return true
 			})
 			const restoreFiles = vi.fn().mockResolvedValue(undefined)
 			if (!TelemetryService.hasInstance()) TelemetryService.createInstance([])

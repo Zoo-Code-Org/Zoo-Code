@@ -3576,6 +3576,11 @@ describe("Cline", () => {
 			await expect(task.say("text", "must not resume")).rejects.toThrow(
 				`[RooCode#say] task ${task.taskId}.${task.instanceId} aborted`,
 			)
+			task.requestAbort(true)
+			await expect(task.say("api_req_deleted", "stale")).rejects.toThrow(
+				`[RooCode#say] task ${task.taskId}.${task.instanceId} aborted`,
+			)
+			expect(task.clineMessages.at(-1)?.text).toBe("{}")
 		})
 
 		it("condenses with an undefined state snapshot when the provider is gone", async () => {
