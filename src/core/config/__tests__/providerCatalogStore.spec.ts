@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -49,3 +50,51 @@ it.each(["acknowledged", "failed", "lost acknowledgement"] as const)(
 		}
 	},
 )
+
+it("does not import again after interrupted provisioning or missing metadata", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "provider-provision-"))
+	try {
+		let persisted: string | undefined
+		const store = vi.fn(async (_key: string, raw: string) => {
+			persisted = raw
+		})
+		const open = () => new ProviderCatalogStore(directory, { get: async () => persisted, store }, "catalog")
+		store.mockRejectedValueOnce(new Error("Interrupted migration"))
+		await expect(open().provision({ ...catalog, version: 1 })).rejects.toThrow("Interrupted migration")
+		await expect(open().provision({ ...catalog, version: 1 })).rejects.toBeInstanceOf(ProviderCatalogConflict)
+		expect(store).toHaveBeenCalledOnce()
+		await open().reset()
+		expect((await open().read()).catalog.profiles).toEqual({})
+		await rm(join(directory, "revision.json"))
+		await expect(open().provision({ ...catalog, version: 1 })).rejects.toBeInstanceOf(ProviderCatalogConflict)
+		expect(store).toHaveBeenCalledTimes(2)
+	} finally {
+		await rm(directory, { recursive: true, force: true })
+	}
+})
+
+it("recovers an interrupted metadata replacement and rejects a changed reservation at commit", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "provider-reservation-"))
+	try {
+		const store = vi.fn(async (_key: string, _raw: string) => {})
+		const reader = new ProviderCatalogStore(
+			directory,
+			{ get: async () => JSON.stringify(catalog), store },
+			"catalog",
+		)
+		await writeFile(join(directory, ".revision.json.bak_interrupted.tmp"), JSON.stringify({ revision }))
+		expect((await reader.read()).catalog.revision).toBe(revision)
+		await expect(
+			reader.update(revision, (current) => {
+				writeFileSync(
+					join(directory, "revision.json"),
+					JSON.stringify({ revision: "00000000-0000-4000-8000-000000000002" }),
+				)
+				return current
+			}),
+		).rejects.toBeInstanceOf(ProviderCatalogConflict)
+		expect(store).not.toHaveBeenCalled()
+	} finally {
+		await rm(directory, { recursive: true, force: true })
+	}
+})

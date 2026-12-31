@@ -5,6 +5,8 @@ import type { SecretStorage } from "vscode"
 import { z } from "zod"
 
 import { withFileLock } from "../../utils/fileLock"
+import { getErrorCode } from "../../utils/errorCode"
+import { recoverMissingJsonFile } from "../../utils/jsonFileRecovery"
 import { safeWriteJson } from "../../utils/safeWriteJson"
 import { readProviderCatalog, type ProviderCatalog } from "./providerCatalog"
 
@@ -32,7 +34,12 @@ export class ProviderCatalogStore {
 	}
 
 	private async revision(): Promise<string> {
-		const raw: unknown = JSON.parse(await readFile(this.reservationPath, "utf8"))
+		const content = await readFile(this.reservationPath, "utf8").catch(async (error: unknown) => {
+			if (getErrorCode(error) !== "ENOENT") throw error
+			await recoverMissingJsonFile(this.reservationPath, { waitForStaleLock: false })
+			return readFile(this.reservationPath, "utf8")
+		})
+		const raw: unknown = JSON.parse(content)
 		return revisionSchema.parse(raw).revision
 	}
 
@@ -51,7 +58,7 @@ export class ProviderCatalogStore {
 		return result
 	}
 
-	private async commit(expectedRevision: string, next: Omit<ProviderCatalog, "revision">) {
+	private async commit(expectedRevision: string | null, next: Omit<ProviderCatalog, "revision">) {
 		const revision = randomUUID()
 		const raw = JSON.stringify({ ...next, revision })
 		const result = readProviderCatalog(raw)
@@ -64,7 +71,8 @@ export class ProviderCatalogStore {
 			{ revision },
 			{
 				merge: (existing) => {
-					if (revisionSchema.safeParse(existing).data?.revision !== expectedRevision) {
+					const previous = existing === null ? null : revisionSchema.safeParse(existing).data?.revision
+					if (previous !== expectedRevision) {
 						throw new ProviderCatalogConflict()
 					}
 					return { revision }
@@ -74,6 +82,23 @@ export class ProviderCatalogStore {
 		await this.secrets.store(this.secretKey, raw)
 		if ((await this.revision()) !== revision) throw new ProviderCatalogConflict()
 		return result
+	}
+
+	/** Provision a new domain only after explicit migration or setup.
+	 * A prior reservation or existing secret requires recovery instead. */
+	provision(initial: ProviderCatalog) {
+		return withFileLock(this.lockPath, async () => {
+			try {
+				await this.revision()
+				throw new ProviderCatalogConflict()
+			} catch (error) {
+				if (getErrorCode(error) !== "ENOENT") throw error
+			}
+			if ((await this.secrets.get(this.secretKey)) !== undefined) {
+				throw new ProviderCatalogConflict()
+			}
+			return this.commit(null, initial)
+		})
 	}
 
 	async update(expectedRevision: string, change: (catalog: ProviderCatalog) => ProviderCatalog) {

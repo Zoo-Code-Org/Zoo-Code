@@ -13,10 +13,15 @@ const legacySchema = z.object({
 /** Stage a migration without editing the legacy secret. Only a selected,
  * provider-bound profile with an unambiguous ID can be activated. */
 export function prepareProviderCatalogMigration(raw: string): ProviderCatalog {
-	const decoded: unknown = JSON.parse(raw, (key, value: unknown) => {
-		if (key === "__proto__") throw new Error("Invalid legacy catalog key")
-		return value
-	})
+	let decoded: unknown
+	try {
+		decoded = JSON.parse(raw, (key, value: unknown) => {
+			if (key === "__proto__") throw new Error("Invalid legacy catalog key")
+			return value
+		})
+	} catch {
+		throw new Error("Invalid legacy profile catalog")
+	}
 	const legacy = legacySchema.parse(decoded)
 	const entry = Object.hasOwn(legacy.apiConfigs, legacy.currentApiConfigName)
 		? legacy.apiConfigs[legacy.currentApiConfigName]
