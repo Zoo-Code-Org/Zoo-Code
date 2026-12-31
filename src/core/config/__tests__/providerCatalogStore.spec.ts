@@ -28,7 +28,7 @@ it.each(["acknowledged", "failed", "lost acknowledgement"] as const)(
 			})
 			const resetter = new ProviderCatalogStore(directory, { get: async () => persisted, store }, "catalog")
 			const peer = new ProviderCatalogStore(directory, { get: async () => stale, store }, "catalog")
-			await writeFile(join(directory, "revision.json"), JSON.stringify({ revision }))
+			await writeFile(join(directory, "revision.json"), JSON.stringify({ catalogKey: "catalog", revision }))
 			expect((await peer.read()).active?.settings.apiKey).toBe("dummy")
 			if (outcome === "acknowledged") await resetter.reset()
 			else await expect(resetter.reset()).rejects.toThrow(outcome)
@@ -82,17 +82,36 @@ it("recovers an interrupted metadata replacement and rejects a changed reservati
 			{ get: async () => JSON.stringify(catalog), store },
 			"catalog",
 		)
-		await writeFile(join(directory, ".revision.json.bak_interrupted.tmp"), JSON.stringify({ revision }))
+		await writeFile(
+			join(directory, ".revision.json.bak_interrupted.tmp"),
+			JSON.stringify({ catalogKey: "catalog", revision }),
+		)
 		expect((await reader.read()).catalog.revision).toBe(revision)
 		await expect(
 			reader.update(revision, (current) => {
 				writeFileSync(
 					join(directory, "revision.json"),
-					JSON.stringify({ revision: "00000000-0000-4000-8000-000000000002" }),
+					JSON.stringify({ catalogKey: "catalog", revision: "00000000-0000-4000-8000-000000000002" }),
 				)
 				return current
 			}),
 		).rejects.toBeInstanceOf(ProviderCatalogConflict)
+		expect(store).not.toHaveBeenCalled()
+	} finally {
+		await rm(directory, { recursive: true, force: true })
+	}
+})
+
+it("does not use a host reservation for a different secret even when revisions match", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "provider-binding-"))
+	try {
+		await writeFile(join(directory, "revision.json"), JSON.stringify({ catalogKey: "other", revision }))
+		const get = vi.fn(async () => JSON.stringify(catalog))
+		const store = vi.fn(async () => {})
+		const catalogStore = new ProviderCatalogStore(directory, { get, store }, "catalog")
+		await expect(catalogStore.read()).rejects.toBeInstanceOf(ProviderCatalogConflict)
+		await expect(catalogStore.reset()).rejects.toBeInstanceOf(ProviderCatalogConflict)
+		expect(get).not.toHaveBeenCalled()
 		expect(store).not.toHaveBeenCalled()
 	} finally {
 		await rm(directory, { recursive: true, force: true })

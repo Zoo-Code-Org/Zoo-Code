@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { lstatSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { SecretStorage } from "vscode"
@@ -10,7 +11,7 @@ import { recoverMissingJsonFile } from "../../utils/jsonFileRecovery"
 import { safeWriteJson } from "../../utils/safeWriteJson"
 import { readProviderCatalog, type ProviderCatalog } from "./providerCatalog"
 
-const revisionSchema = z.object({ revision: z.string().uuid() }).strict()
+const revisionSchema = z.object({ catalogKey: z.string().min(1), revision: z.string().uuid() }).strict()
 
 export class ProviderCatalogConflict extends Error {
 	constructor() {
@@ -40,7 +41,9 @@ export class ProviderCatalogStore {
 			return readFile(this.reservationPath, "utf8")
 		})
 		const raw: unknown = JSON.parse(content)
-		return revisionSchema.parse(raw).revision
+		const reservation = revisionSchema.parse(raw)
+		if (reservation.catalogKey !== this.secretKey) throw new ProviderCatalogConflict()
+		return reservation.revision
 	}
 
 	private async readAt(revision: string) {
@@ -66,19 +69,30 @@ export class ProviderCatalogStore {
 
 		// Compare and reserve under the metadata writer's own lock. A
 		// compromised outer lock must not overwrite a newer reservation.
-		await safeWriteJson(
-			this.reservationPath,
-			{ revision },
-			{
-				merge: (existing) => {
-					const previous = existing === null ? null : revisionSchema.safeParse(existing).data?.revision
-					if (previous !== expectedRevision) {
+		const reservation = { catalogKey: this.secretKey, revision }
+		await safeWriteJson(this.reservationPath, reservation, {
+			merge: (existing) => {
+				// safeWriteJson presents malformed JSON as null too. Only a
+				// missing file can authorize the initial reservation.
+				if (existing === null) {
+					try {
+						lstatSync(this.reservationPath)
 						throw new ProviderCatalogConflict()
+					} catch (error) {
+						if (getErrorCode(error) !== "ENOENT") throw error
 					}
-					return { revision }
-				},
+				}
+				const parsed = revisionSchema.safeParse(existing)
+				const previous = existing === null ? null : parsed.data?.revision
+				if (parsed.success && parsed.data.catalogKey !== this.secretKey) {
+					throw new ProviderCatalogConflict()
+				}
+				if (previous !== expectedRevision) {
+					throw new ProviderCatalogConflict()
+				}
+				return reservation
 			},
-		)
+		})
 		await this.secrets.store(this.secretKey, raw)
 		if ((await this.revision()) !== revision) throw new ProviderCatalogConflict()
 		return result
