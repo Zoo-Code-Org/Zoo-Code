@@ -904,6 +904,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// For history items, use the stored values; for new tasks, we'll set them
 		// after getting state.
 		this.usesInlineProvider = handoffExecutionContext?.usesInlineProvider ?? historyItem?.usesInlineProvider
+		this.providerTuning = handoffExecutionContext?.providerTuning ?? historyItem?.providerTuning
 		if (handoffExecutionContext) {
 			this._taskMode = handoffExecutionContext.mode
 			this._taskApiConfigName = handoffExecutionContext.apiConfigName
@@ -1232,10 +1233,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	public usesInlineProvider?: boolean
+	public providerTuning?: HistoryItem["providerTuning"]
 
 	public setTaskApiConfigName(apiConfigName: string | undefined, apiConfigId?: string): void {
 		this._taskApiConfigId = apiConfigId
 		this.usesInlineProvider = undefined
+		this.providerTuning = undefined
 		this._taskApiConfigName = apiConfigName
 	}
 
@@ -2003,6 +2006,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				mode: this._taskMode || defaultModeSlug, // Use the task's own mode, not the current provider mode.
 				apiConfigId: this._taskApiConfigId,
 				usesInlineProvider: this.usesInlineProvider,
+				providerTuning: this.providerTuning,
 				apiConfigName: this._taskApiConfigName, // Use the task's own provider profile, not the current provider profile.
 				initialStatus: this.initialStatus,
 				attachedMcpToolNames: this.mcpToolSelection.initialized ? [...this.attachedMcpToolNames] : undefined,

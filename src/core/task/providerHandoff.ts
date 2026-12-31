@@ -1,10 +1,11 @@
-import type { ProviderSettings } from "@roo-code/types"
+import type { ProviderSettings, TaskProviderTuning } from "@roo-code/types"
 
 export type TaskExecutionContext = {
 	mode: string
 	apiConfigName: string | undefined
 	apiConfigId?: string
 	usesInlineProvider?: boolean
+	providerTuning?: TaskProviderTuning
 	apiConfiguration: ProviderSettings
 }
 
@@ -40,6 +41,7 @@ export function selectHandoffExecutionContext(
 		apiConfigName: parent.apiConfigName,
 		apiConfigId: parent.apiConfigId,
 		usesInlineProvider: parent.usesInlineProvider,
+		providerTuning: parent.providerTuning,
 		apiConfiguration: structuredClone(parent.apiConfiguration),
 	}
 }

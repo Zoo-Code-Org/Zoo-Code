@@ -1566,9 +1566,19 @@ export class ClineProvider
 								historyItem.apiConfigId,
 							)
 						: undefined)
+		const providerTuning = restoredProfile
+			? isRehydratingCurrentTask
+				? currentTask.providerTuning
+				: historyItem.providerTuning
+			: undefined
 		if (restoredProfile) {
 			const { organizationAllowList } = await this.getState()
-			if (!ProfileValidator.isProfileAllowed(restoredProfile.settings, organizationAllowList)) {
+			if (
+				!ProfileValidator.isProfileAllowed(
+					{ ...restoredProfile.settings, ...providerTuning },
+					organizationAllowList,
+				)
+			) {
 				throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
 			}
 		}
@@ -1649,7 +1659,7 @@ export class ClineProvider
 
 		const state = await this.getState()
 		const { enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } = state
-		const apiConfiguration = restoredProfile?.settings ?? state.apiConfiguration
+		const apiConfiguration = { ...(restoredProfile?.settings ?? state.apiConfiguration), ...providerTuning }
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -1663,6 +1673,7 @@ export class ClineProvider
 						apiConfigName: restoredProfile.profileName,
 						apiConfigId: restoredProfile.profileId,
 						usesInlineProvider: inlineSettings ? true : undefined,
+						providerTuning,
 					}
 				: historyItem,
 			experiments,
@@ -2421,6 +2432,7 @@ export class ClineProvider
 					apiConfigName,
 					apiConfigId,
 					usesInlineProvider: undefined,
+					providerTuning: undefined,
 				})
 			}
 		} catch (error) {
@@ -4389,19 +4401,10 @@ export class ClineProvider
 			throw new Error("Invalid task ID")
 		}
 
-		const { globals, profileName, override: requestedOverride } = splitTaskConfiguration(configuration)
+		const { globals, profileName, override, tuning } = splitTaskConfiguration(configuration)
 		const namedProfile = profileName ? await this.providerSettingsManager.getTaskProfile(profileName) : undefined
-		if ((namedProfile || requestedOverride) && options.handoffExecutionContext) {
+		if ((namedProfile || override || tuning) && options.handoffExecutionContext) {
 			throw new Error("Delegated tasks already have a provider snapshot")
-		}
-
-		let override = requestedOverride
-		if (override && !override.apiProvider) {
-			const { currentApiConfigName, listApiConfigMeta } = await this.getState({ includeTaskHistory: false })
-			const selectedId = listApiConfigMeta?.find(({ name }) => name === currentApiConfigName)?.id
-			if (!selectedId) throw new Error("Select a provider profile before starting a task")
-			const { settings } = await this.providerSettingsManager.getTaskProfile(currentApiConfigName, selectedId)
-			override = { ...settings, ...override }
 		}
 
 		if (configuration) {
@@ -4459,7 +4462,8 @@ export class ClineProvider
 			(!override && !options.handoffExecutionContext && selectedId
 				? await this.providerSettingsManager.getTaskProfile(currentApiConfigName, selectedId)
 				: undefined)
-		const taskSettings = taskProfile?.settings ?? override
+		if (tuning && !taskProfile) throw new Error("Select a provider profile before starting a task")
+		const taskSettings = taskProfile ? { ...taskProfile.settings, ...tuning } : override
 		const handoffExecutionContext =
 			options.handoffExecutionContext ??
 			(taskSettings
@@ -4468,6 +4472,7 @@ export class ClineProvider
 						apiConfigName: taskProfile?.profileName,
 						apiConfigId: taskProfile?.profileId,
 						usesInlineProvider: override ? true : undefined,
+						providerTuning: tuning,
 						apiConfiguration: taskSettings,
 					}
 				: undefined)
@@ -4916,6 +4921,7 @@ export class ClineProvider
 			apiConfigName: await parent.getTaskApiConfigName(),
 			apiConfigId: parent.taskApiConfigId,
 			usesInlineProvider: parent.usesInlineProvider,
+			providerTuning: parent.providerTuning,
 			apiConfiguration: structuredClone(parent.apiConfiguration),
 		}
 		const parentMode = await parent.getTaskMode()

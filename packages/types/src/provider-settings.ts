@@ -293,6 +293,15 @@ export const discriminatedProviderSettingsWithIdSchema = providerSettingsSchemaD
 
 export type ProviderSettingsWithId = z.infer<typeof providerSettingsWithIdSchema>
 
+/** Task settings that cannot select an endpoint or supply credentials. */
+export const taskProviderTuningSchema = providerSettingsSchema.pick({
+	apiModelId: true,
+	rateLimitSeconds: true,
+	consecutiveMistakeLimit: true,
+	toolRepetitionSoftLimit: true,
+})
+export type TaskProviderTuning = z.infer<typeof taskProviderTuningSchema>
+
 export const PROVIDER_SETTINGS_KEYS = providerSettingsSchema.keyof().options
 
 /**

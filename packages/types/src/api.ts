@@ -19,10 +19,9 @@ export interface TaskApiConversationHistorySequence {
 export interface RooCodeAPI extends EventEmitter<RooCodeAPIEvents> {
 	/**
 	 * Starts a new task with an optional initial message and images.
-	 * A named provider profile supplies all provider settings. Without a name,
-	 * settings with an explicit provider apply only to the new task and do not
-	 * inherit saved credentials. Model and rate or repetition limit overrides
-	 * can use the selected saved profile without editing it.
+	 * A named profile supplies the provider and credentials. Model and limit
+	 * overrides apply to the task and stay with it when resumed. Without a
+	 * profile name, an explicit provider uses only the supplied credentials.
 	 * @param task Optional initial task message.
 	 * @param images Optional array of image data URIs (e.g., "data:image/webp;base64,...").
 	 * @returns The ID of the new task.

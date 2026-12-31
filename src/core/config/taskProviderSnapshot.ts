@@ -3,6 +3,7 @@ import {
 	isRetiredProvider,
 	PROVIDER_SETTINGS_KEYS,
 	providerSettingsSchema,
+	taskProviderTuningSchema,
 	type ProviderSettings,
 	type RooCodeSettings,
 } from "@roo-code/types"
@@ -21,28 +22,30 @@ type Selection =
 const indexKeys = new Set<string>(codebaseIndexProviderSchema.keyof().options)
 const taskProviderKeys = new Set<string>(PROVIDER_SETTINGS_KEYS.filter((key) => !indexKeys.has(key)))
 
-// These fields tune a task without changing its endpoint or credential source.
-const taskTuningKeys = new Set(["apiModelId", "rateLimitSeconds", "consecutiveMistakeLimit", "toolRepetitionSoftLimit"])
+const taskTuningKeys = new Set<string>(taskProviderTuningSchema.keyof().options)
 
 export function splitTaskConfiguration(configuration: RooCodeSettings) {
 	const { currentApiConfigName: profileName, ...values } = configuration
 	const entries = Object.entries(values)
 	const providerEntries = entries.filter(([key, value]) => taskProviderKeys.has(key) && value !== undefined)
-	// A named profile has precedence, including when the caller sends getConfiguration().
-	const override = !profileName && providerEntries.length ? Object.fromEntries(providerEntries) : undefined
-	const settings = override ? providerSettingsSchema.safeParse(override) : undefined
-	if (
-		settings &&
-		(!settings.success ||
-			(settings.data.apiProvider
-				? isRetiredProvider(settings.data.apiProvider)
-				: providerEntries.some(([key]) => !taskTuningKeys.has(key))))
-	) {
+	const tuningEntries = providerEntries.filter(([key]) => taskTuningKeys.has(key))
+	const tuningOnly = !profileName && !configuration.apiProvider
+	if (tuningOnly && providerEntries.length !== tuningEntries.length) {
 		throw new Error("Task provider is unavailable")
 	}
+	// A named profile supplies the routing and credentials, even when the caller sends getConfiguration().
+	const override =
+		!profileName && configuration.apiProvider
+			? parseTaskProviderOverride(Object.fromEntries(providerEntries))
+			: undefined
+	const tuning =
+		!override && tuningEntries.length
+			? taskProviderTuningSchema.parse(Object.fromEntries(tuningEntries))
+			: undefined
 	return {
 		profileName,
-		override: settings?.data,
+		override,
+		tuning,
 		globals: Object.fromEntries(entries.filter(([key]) => !taskProviderKeys.has(key))) as RooCodeSettings,
 	}
 }

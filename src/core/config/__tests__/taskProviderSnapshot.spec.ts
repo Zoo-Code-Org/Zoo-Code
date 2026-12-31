@@ -45,6 +45,7 @@ it("separates task credentials from settings saved by task creation", () => {
 	expect(splitTaskConfiguration({ ...override, enableCheckpoints: false })).toEqual({
 		profileName: undefined,
 		override,
+		tuning: undefined,
 		globals: { enableCheckpoints: false },
 	})
 })
@@ -52,7 +53,7 @@ it("separates task credentials from settings saved by task creation", () => {
 it("requires routing and credential overrides to name a provider", () => {
 	expect(() => splitTaskConfiguration({ openAiApiKey: "task-only" })).toThrow("unavailable")
 	expect(() => splitTaskConfiguration({ openAiBaseUrl: "https://custom.invalid" })).toThrow("unavailable")
-	expect(splitTaskConfiguration({ apiModelId: "model", rateLimitSeconds: 0 }).override).toEqual({
+	expect(splitTaskConfiguration({ apiModelId: "model", rateLimitSeconds: 0 }).tuning).toEqual({
 		apiModelId: "model",
 		rateLimitSeconds: 0,
 	})
@@ -64,6 +65,7 @@ it("uses the named profile for the getConfiguration round trip", () => {
 			currentApiConfigName: "A",
 			apiProvider: providerIdentifiers.openai,
 			openAiApiKey: "ignored-key",
+			rateLimitSeconds: 0,
 		}),
-	).toEqual({ profileName: "A", override: undefined, globals: {} })
+	).toEqual({ profileName: "A", override: undefined, tuning: { rateLimitSeconds: 0 }, globals: {} })
 })
