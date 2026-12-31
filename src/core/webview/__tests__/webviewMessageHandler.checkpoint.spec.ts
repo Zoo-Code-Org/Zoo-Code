@@ -305,6 +305,10 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 			const { task, taskDouble, provider, providerDouble } = fixture
 			const earlier = { ...task.clineMessages[1], ts: 3, messageId: "earlier" }
 			task.clineMessages[1] = earlier
+			if (!restoreCheckpoint) {
+				Object.assign(task.clineMessages[0], { ts: 3, checkpoint: "first" })
+				Object.assign(earlier, { checkpoint: "second" })
+			}
 			task.clineMessages[2].messageId = "selected"
 			task.apiConversationHistory[1] = {
 				...task.apiConversationHistory[1],
@@ -352,6 +356,7 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 				restoreCheckpoint,
 			})
 
+			if (!restoreCheckpoint) expect(task.clineMessages.map((row) => row.checkpoint)).toEqual(["first", "second"])
 			expect(taskDouble.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith(keptApi)
 			expect(saveTaskMessages).toHaveBeenCalledExactlyOnceWith({
 				messages: restoreCheckpoint ? [...keptUi, expect.objectContaining({ say: "api_req_deleted" })] : keptUi,

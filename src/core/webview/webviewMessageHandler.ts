@@ -425,17 +425,7 @@ const dispatchWebviewMessage = async (
 					vscode.window.showWarningMessage("No checkpoint found before this message")
 				}
 			} else {
-				// For non-checkpoint deletes, preserve checkpoint associations for remaining messages
-				// Store checkpoints from messages that will be preserved
-				const preservedCheckpoints = new Map<number, any>()
-				for (let i = 0; i < messageIndex; i++) {
-					const msg = currentCline.clineMessages[i]
-					if (msg?.checkpoint && msg.ts) {
-						preservedCheckpoints.set(msg.ts, msg.checkpoint)
-					}
-				}
-
-				// Delete this message and all subsequent messages using MessageManager
+				// The retained slice already owns its checkpoints. Timestamps can collide.
 				if (targetMessage.messageId) {
 					await currentCline.messageManager.rewindToIndex(messageIndex, {
 						apiCutoffTs: targetMessage.ts,
@@ -447,15 +437,6 @@ const dispatchWebviewMessage = async (
 					})
 				}
 
-				// Restore checkpoint associations for preserved messages
-				for (const [ts, checkpoint] of preservedCheckpoints) {
-					const msgIndex = currentCline.clineMessages.findIndex((msg) => msg.ts === ts)
-					if (msgIndex !== -1) {
-						currentCline.clineMessages[msgIndex].checkpoint = checkpoint
-					}
-				}
-
-				// Save the updated messages with restored checkpoints
 				await saveTaskMessages({
 					messages: currentCline.clineMessages,
 					taskId: currentCline.taskId,
