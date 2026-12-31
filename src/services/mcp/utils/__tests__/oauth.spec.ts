@@ -392,6 +392,24 @@ describe("fetchOAuthAuthServerMetadata", () => {
 		])
 	})
 
+	it("accepts a path-inserted OpenID configuration that does not list PKCE methods", async () => {
+		const issuer = "https://login.example.com/tenant/v2.0"
+		vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValueOnce({
+			resource: "https://example.com/mcp",
+			authorization_servers: [issuer],
+		})
+		const meta = { issuer, token_endpoint: "https://login.example.com/tenant/oauth2/v2.0/token" }
+		mockFetch.mockResolvedValueOnce(new Response(null, { status: 404 })).mockResolvedValueOnce(Response.json(meta))
+
+		const result = await fetchOAuthAuthServerMetadata("https://example.com/mcp")
+
+		expect(result).toEqual({ authServerMeta: meta, resourceIndicator: "https://example.com/mcp" })
+		expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+			"https://login.example.com/.well-known/oauth-authorization-server/tenant/v2.0",
+			"https://login.example.com/.well-known/openid-configuration/tenant/v2.0",
+		])
+	})
+
 	it("rejects an OpenID configuration for another issuer", async () => {
 		vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValueOnce({
 			resource: "https://example.com/mcp",
@@ -420,16 +438,20 @@ describe("fetchOAuthAuthServerMetadata", () => {
 		])
 	})
 
-	it("returns null when fetch throws", async () => {
-		;(discoverOAuthProtectedResourceMetadata as any).mockResolvedValue({
+	it.each([
+		["a network error", new TypeError("fetch failed")],
+		["a timeout", new DOMException("The operation timed out", "TimeoutError")],
+	])("stops at the first URL and returns null on %s", async (_name, error) => {
+		vi.mocked(discoverOAuthProtectedResourceMetadata).mockResolvedValueOnce({
 			resource: "https://example.com/",
 			authorization_servers: ["https://auth.example.com"],
 		})
-
-		mockFetch.mockRejectedValueOnce(new Error("connection refused"))
+		mockFetch.mockRejectedValueOnce(error)
 
 		const result = await fetchOAuthAuthServerMetadata("https://example.com/mcp")
+
 		expect(result).toBeNull()
+		expect(mockFetch).toHaveBeenCalledTimes(1)
 	})
 
 	it("returns the parsed metadata and resource indicator on success", async () => {

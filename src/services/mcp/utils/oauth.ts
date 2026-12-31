@@ -56,6 +56,13 @@ export function isSafeOAuthUrl(url: URL): boolean {
  *     URLs. Keycloak, for example, serves only the path-appended form:
  *     https://example.com/realms/demo/.well-known/openid-configuration
  *
+ *     Metadata without `code_challenge_methods_supported` is accepted, although
+ *     the MCP specification tells clients to refuse it. OpenID Connect Discovery
+ *     does not define the field, and providers that support PKCE, such as
+ *     Microsoft Entra ID, leave it out. The SDK makes the same choice and always
+ *     sends an S256 challenge:
+ *     https://github.com/modelcontextprotocol/typescript-sdk/issues/832
+ *
  * Returns an {@link OAuthDiscoveryResult} on success, or `null` if any step fails.
  */
 const DISCOVERY_TIMEOUT_MS = 5_000
@@ -116,7 +123,10 @@ function authServerMetadataUrls(issuer: URL): string[] {
 	return urls
 }
 
-/** Fetches the URLs in order and returns the first response with an OK status. */
+/**
+ * Fetches the URLs in order and returns the first response with an OK status. A
+ * network error or timeout rejects without trying the remaining URLs.
+ */
 async function fetchFirstOk(urls: string[]): Promise<Response | undefined> {
 	for (const url of urls) {
 		const response = await fetch(url, {
@@ -124,6 +134,7 @@ async function fetchFirstOk(urls: string[]): Promise<Response | undefined> {
 			signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
 		})
 		if (response.ok) return response
+		await response.body?.cancel().catch(() => {})
 	}
 	return undefined
 }
