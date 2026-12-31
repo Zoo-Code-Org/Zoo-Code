@@ -43,7 +43,6 @@ import {
 	isRetiredProvider,
 	getProviderDefaultModelId,
 	providerIdentifiers,
-	resolveZooPassModelId,
 	githubCopilotLanguageModel,
 	vscodeLlmBaselineModelInfo,
 } from "@roo-code/types"
@@ -86,6 +85,10 @@ function getStaticCatalogModel(
 		return { id: configuredId, info: { ...openAiModelInfoSaneDefaults } }
 	}
 	return { id: configuredId, info: models[configuredId] }
+}
+
+function getListedModelInfo(models: ModelRecord | undefined, modelId: string) {
+	return models && Object.hasOwn(models, modelId) ? models[modelId] : undefined
 }
 
 /**
@@ -131,19 +134,22 @@ export const useSelectedModel = (apiConfiguration: ProviderSettings) => {
 
 	// LiteLLM may legitimately have no entry in the router payload (partial
 	// listing, failed fetch, renamed deployment) even though the configured ID
-	// is a valid selection, so it only needs the fetch to settle. Other
-	// dynamic providers require a populated provider entry before the
+	// is a valid selection, so it only needs the fetch to settle. Zoo Gateway
+	// and Zoo Pass send the configured ID whatever the catalog holds, so they do not wait.
+	// Other dynamic providers require a populated provider entry before the
 	// selection is resolved.
 	const hasValidRouterData =
 		needRouterModels && dynamicProvider
 			? dynamicProvider === providerIdentifiers.friendli
 				? true // static friendliModels cover the window before /v1/models data arrives
-				: dynamicProvider === providerIdentifiers.litellm
-					? !routerModels.isLoading
-					: routerModels.data &&
-						routerModels.data[dynamicProvider] !== undefined &&
-						typeof routerModels.data[dynamicProvider] === "object" &&
-						!routerModels.isLoading
+				: dynamicProvider === providerIdentifiers.zooGateway || dynamicProvider === providerIdentifiers.zooPass
+					? true
+					: dynamicProvider === providerIdentifiers.litellm
+						? !routerModels.isLoading
+						: routerModels.data &&
+							routerModels.data[dynamicProvider] !== undefined &&
+							typeof routerModels.data[dynamicProvider] === "object" &&
+							!routerModels.isLoading
 			: true
 
 	const isReady =
@@ -449,7 +455,7 @@ function getSelectedModel({
 		}
 		case providerIdentifiers.lmstudio: {
 			const id = apiConfiguration.lmStudioModelId ?? ""
-			const modelInfo = lmStudioModels && lmStudioModels[apiConfiguration.lmStudioModelId!]
+			const modelInfo = lmStudioModels && Object.hasOwn(lmStudioModels, id) ? lmStudioModels[id] : undefined
 			return {
 				id,
 				info: modelInfo ? { ...lMStudioDefaultModelInfo, ...modelInfo } : undefined,
@@ -589,18 +595,16 @@ function getSelectedModel({
 			return { id, info }
 		}
 		case providerIdentifiers.zooGateway: {
-			const id = getValidatedModelId(
-				apiConfiguration.zooGatewayModelId,
-				routerModels[providerIdentifiers.zooGateway],
-				defaultModelId,
-			)
-			const info = routerModels[providerIdentifiers.zooGateway]?.[id]
+			// Requests use the configured ID even when the catalog no longer lists it.
+			// Show that ID, so the user can see which model to change.
+			const id = apiConfiguration.zooGatewayModelId || defaultModelId
+			const info = getListedModelInfo(routerModels[providerIdentifiers.zooGateway], id)
 			return { id, info }
 		}
 		case providerIdentifiers.zooPass: {
-			const models = routerModels[providerIdentifiers.zooPass]
-			const id = resolveZooPassModelId(Object.keys(models ?? {}), apiConfiguration.zooPassModelId)
-			return { id, info: models?.[id] }
+			const id = apiConfiguration.zooPassModelId || defaultModelId
+			const info = getListedModelInfo(routerModels[providerIdentifiers.zooPass], id)
+			return { id, info }
 		}
 		case providerIdentifiers.anthropic:
 		case providerIdentifiers.fakeAi: {

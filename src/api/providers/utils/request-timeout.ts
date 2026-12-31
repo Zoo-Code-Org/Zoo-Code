@@ -20,10 +20,18 @@ export function getRequestTimeoutMs(timeoutMs?: number): number | undefined {
  * Fresh error for a per-request deadline elapsing in a given phase.
  *
  * Distinct from the abort contract error on purpose: a timeout is not a user
- * cancellation, and callers treat the two differently.
+ * cancellation, and callers treat the two differently. This function is the only
+ * place that builds a timeout error, so all callers produce the same error shape.
+ *
+ * `cause` is optional and holds the error seen at the catch.
  */
-export function createTimeoutError(providerName: string, phase: "model discovery" | "completion request"): Error {
-	const timeoutError = new Error(`The ${providerName} ${phase} timed out`)
+export function createTimeoutError(
+	providerName: string,
+	phase: "model discovery" | "completion request",
+	cause?: unknown,
+): Error {
+	const message = `The ${providerName} ${phase} timed out`
+	const timeoutError = cause === undefined ? new Error(message) : new Error(message, { cause })
 	timeoutError.name = "TimeoutError"
 	return timeoutError
 }

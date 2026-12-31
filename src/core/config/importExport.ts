@@ -10,12 +10,14 @@ import {
 	globalSettingsSchema,
 	providerSettingsWithIdSchema,
 	isProviderName,
+	isTelemetryOptedIn,
 	retiredProviderIdentifiers,
 	type GlobalSettings,
 	type ProviderSettingsWithId,
 } from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 
+import { queueTelemetryConsentUpdate } from "./telemetryConsentQueue"
 import { ProviderSettingsManager, providerProfilesSchema } from "./ProviderSettingsManager"
 import { ContextProxy } from "./ContextProxy"
 import { CustomModesManager } from "./CustomModesManager"
@@ -33,6 +35,7 @@ export type ImportOptions = {
 	providerSettingsManager: ProviderSettingsManager
 	contextProxy: ContextProxy
 	customModesManager: CustomModesManager
+	onTelemetryChanged?: () => Promise<void>
 }
 
 type ExportOptions = {
@@ -160,7 +163,7 @@ export function importSettingsFromPath(filePath: string, options: ImportOptions)
 /** The import body. It runs inside {@link withCommandListLock}. */
 async function applySettingsImport(
 	filePath: string,
-	{ providerSettingsManager, contextProxy, customModesManager }: ImportOptions,
+	{ providerSettingsManager, contextProxy, customModesManager, onTelemetryChanged }: ImportOptions,
 ) {
 	// Use a lenient schema that accepts any apiConfigs, then validate each individually
 	const lenientProviderProfilesSchema = providerProfilesSchema.extend({
@@ -292,7 +295,23 @@ async function applySettingsImport(
 		// `["echo"]` in the settings file and in the state copy, instead of the two
 		// stores holding lists that differ only by the normalization.
 		const globalSettingsToPersist: GlobalSettings = { ...sanitizedGlobalSettings, ...normalizedCommandLists }
-		await contextProxy.setValues(globalSettingsToPersist)
+		if (globalSettingsToPersist.telemetrySetting === undefined) {
+			await contextProxy.setValues(globalSettingsToPersist)
+		} else {
+			await queueTelemetryConsentUpdate(async () => {
+				try {
+					await contextProxy.setValues(globalSettingsToPersist)
+				} finally {
+					if (TelemetryService.hasInstance()) {
+						TelemetryService.instance.updateTelemetryState(
+							isTelemetryOptedIn(contextProxy.getValue("telemetrySetting")) &&
+								vscode.env.isTelemetryEnabled,
+						)
+					}
+					await onTelemetryChanged?.()
+				}
+			})
+		}
 
 		// Set the current provider.
 		const currentProviderName = providerProfiles.currentApiConfigName
@@ -357,9 +376,9 @@ async function applySettingsImport(
  * @param options - Import options containing managers and proxy
  * @returns Promise resolving to import result
  */
-export const importSettings = async ({ providerSettingsManager, contextProxy, customModesManager }: ImportOptions) => {
+export const importSettings = async (options: ImportOptions) => {
 	// Use the last export path as a sensible default, falling back to Downloads
-	const defaultUri = resolveDefaultSaveUri(contextProxy, "lastSettingsExportPath", "zoo-code-settings.json", {
+	const defaultUri = resolveDefaultSaveUri(options.contextProxy, "lastSettingsExportPath", "zoo-code-settings.json", {
 		useWorkspace: false,
 		fallbackDir: path.join(os.homedir(), "Downloads"),
 	})
@@ -374,11 +393,7 @@ export const importSettings = async ({ providerSettingsManager, contextProxy, cu
 		return { success: false, error: "User cancelled file selection" }
 	}
 
-	return importSettingsFromPath(uris[0].fsPath, {
-		providerSettingsManager,
-		contextProxy,
-		customModesManager,
-	})
+	return importSettingsFromPath(uris[0].fsPath, options)
 }
 
 /**
@@ -389,16 +404,8 @@ export const importSettings = async ({ providerSettingsManager, contextProxy, cu
  * @param fileUri - URI of the file to import from
  * @returns Promise resolving to import result
  */
-export const importSettingsFromFile = async (
-	{ providerSettingsManager, contextProxy, customModesManager }: ImportOptions,
-	fileUri: vscode.Uri,
-) => {
-	return importSettingsFromPath(fileUri.fsPath, {
-		providerSettingsManager,
-		contextProxy,
-		customModesManager,
-	})
-}
+export const importSettingsFromFile = (options: ImportOptions, fileUri: vscode.Uri) =>
+	importSettingsFromPath(fileUri.fsPath, options)
 
 export const exportSettings = async ({ providerSettingsManager, contextProxy }: ExportOptions) => {
 	const defaultUri = await resolveDefaultSaveUri(contextProxy, "lastSettingsExportPath", "zoo-code-settings.json", {
@@ -613,10 +620,16 @@ async function rollBackImportedCommandLists(written: ImportedCommandListWrite[],
  * @returns Promise that resolves when import is complete
  */
 export const importSettingsWithFeedback = async (
-	{ providerSettingsManager, contextProxy, customModesManager, provider }: ImportWithProviderOptions,
+	{
+		providerSettingsManager,
+		contextProxy,
+		customModesManager,
+		onTelemetryChanged,
+		provider,
+	}: ImportWithProviderOptions,
 	filePath?: string,
 ) => {
-	const options = { providerSettingsManager, contextProxy, customModesManager }
+	const options = { providerSettingsManager, contextProxy, customModesManager, onTelemetryChanged }
 	let result
 
 	if (filePath) {

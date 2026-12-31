@@ -17,6 +17,8 @@ export type ToolResponse = string | Array<Anthropic.TextBlockParam | Anthropic.I
 export type ApprovalFileTarget = {
 	/** Absolute path in the platform's native spelling, exactly as the tool accesses it. */
 	absolutePath: string
+	/** Requested absolute path when an alias can change which write rule applies. */
+	requestedAbsolutePath?: string
 	isOutsideWorkspace: boolean
 }
 
@@ -27,6 +29,8 @@ export type ApprovalFileTarget = {
  * keep the existing behavior.
  */
 export type AutoApprovalContext = {
+	/** Completion prompt that led to this finish-subtask approval retry. */
+	handoffCompletionAskTs?: number
 	/**
 	 * Verdict of a Destructive Command Guard run the tool already performed
 	 * for this exact command (`execute_command` only). Infra failures never

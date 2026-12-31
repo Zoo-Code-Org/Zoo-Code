@@ -994,7 +994,7 @@
 		"showLess": "收起"
 	},
 	"modelPicker": {
-		"automaticFetch": "自动获取 <serviceLink>{{serviceName}}</serviceLink> 上可用的最新模型列表。如果您不确定选择哪个模型，Zoo Code 与 <defaultModelLink>{{defaultModelId}}</defaultModelLink> 配合最佳。您还可以搜索\"free\"以查找当前可用的免费选项。",
+		"automaticFetch": "自动获取 <serviceLink>{{serviceName}}</serviceLink> 上可用的最新模型列表。",
 		"label": "模型",
 		"searchPlaceholder": "搜索",
 		"noMatchFound": "未找到匹配项",
@@ -1004,7 +1004,7 @@
 	"footer": {
 		"telemetry": {
 			"label": "允许发送错误和使用情况报告",
-			"description": "通过发送与安装标识符（而非您的姓名或帐户）关联的使用数据和错误报告来帮助改进 Zoo Code。此遥测不会收集您的代码或提示词。详细信息请参阅我们的<privacyLink>隐私政策</privacyLink>。您可以随时关闭此功能。"
+			"description": "通过发送与安装标识符（而非您的姓名或帐户）关联的使用数据和错误报告来帮助改进 Zoo Code。此遥测不会收集您的代码或提示词。在您允许之前，遥测将保持关闭状态。详细信息请参阅我们的<privacyLink>隐私政策</privacyLink>。"
 		},
 		"settings": {
 			"import": "导入",

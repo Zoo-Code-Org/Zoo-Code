@@ -2,6 +2,7 @@ import { WebviewFocusTracker } from "../WebviewFocusTracker"
 // pnpm --filter roo-cline test core/webview/__tests__/ClineProvider.taskHistory.spec.ts
 
 import * as vscode from "vscode"
+import { rm } from "fs/promises"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers, RooCodeEventName } from "@roo-code/types"
@@ -20,16 +21,19 @@ vi.mock("p-wait-for", () => ({
 	default: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock("fs/promises", () => ({
-	mkdir: vi.fn().mockResolvedValue(undefined),
-	writeFile: vi.fn().mockResolvedValue(undefined),
-	readFile: vi.fn().mockResolvedValue(""),
-	readdir: vi.fn().mockResolvedValue([]),
-	unlink: vi.fn().mockResolvedValue(undefined),
-	rmdir: vi.fn().mockResolvedValue(undefined),
-	access: vi.fn().mockResolvedValue(undefined),
-	rm: vi.fn().mockResolvedValue(undefined),
-}))
+vi.mock("fs/promises", () => {
+	const fs = {
+		mkdir: vi.fn().mockResolvedValue(undefined),
+		writeFile: vi.fn().mockResolvedValue(undefined),
+		readFile: vi.fn().mockResolvedValue(""),
+		readdir: vi.fn().mockResolvedValue([]),
+		unlink: vi.fn().mockResolvedValue(undefined),
+		rmdir: vi.fn().mockResolvedValue(undefined),
+		access: vi.fn().mockResolvedValue(undefined),
+		rm: vi.fn().mockResolvedValue(undefined),
+	}
+	return { ...fs, default: fs }
+})
 
 vi.mock("axios", () => ({
 	default: {
@@ -1280,6 +1284,34 @@ describe("ClineProvider Task History Synchronization", () => {
 
 			expect(forget).toHaveBeenCalledExactlyOnceWith("title-evicted")
 			expect(provider["taskTitleService"]["candidates"].has("title-evicted")).toBe(false)
+		})
+
+		it("rejects invalid task creation before applying task configuration", async () => {
+			const setValues = vi.spyOn(provider, "setValues")
+
+			await expect(provider.createTask("Task", [], undefined, { taskId: "." })).rejects.toThrow("Invalid task ID")
+			expect(setValues).not.toHaveBeenCalled()
+		})
+
+		it("rejects an invalid deletion ID before looking up the task", async () => {
+			const getTask = vi.spyOn(provider, "getTaskWithId")
+
+			await expect(provider.deleteTaskWithId(".")).rejects.toThrow("Invalid task ID")
+			expect(getTask).not.toHaveBeenCalled()
+		})
+
+		it("skips unsafe child IDs when deleting a valid task", async () => {
+			await provider.updateTaskHistory(createHistoryItem({ id: "parent", task: "Parent", childIds: ["."] }), {
+				broadcast: false,
+			})
+			const deleteCheckpoint = vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
+			const deleteHistory = vi.spyOn(provider.taskHistoryStore, "deleteMany")
+
+			await provider.deleteTaskWithId("parent")
+
+			expect(deleteHistory).toHaveBeenCalledExactlyOnceWith(["parent"])
+			expect(deleteCheckpoint).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ taskId: "parent" }))
+			expect(rm).toHaveBeenCalledExactlyOnceWith("/test/task/path", { recursive: true, force: true })
 		})
 
 		it.each([

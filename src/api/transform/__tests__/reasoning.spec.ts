@@ -594,6 +594,26 @@ describe("reasoning.ts", () => {
 				}),
 			).toEqual({ type: "adaptive", display: "summarized" })
 		})
+
+		// Claude Sonnet 5.6 always thinks and rejects both manual budget_tokens and
+		// the between_tools / disabled toggles, so every selection maps to adaptive
+		// thinking and the reasoning toggle only controls thinking text display.
+		it.each(
+			["claude-sonnet-5-6", "anthropic/claude-sonnet-5-6"].flatMap((modelId) =>
+				[true, false, undefined].flatMap((enabled) =>
+					[undefined, 1024, 32768].map((budget) => ({ modelId, enabled, budget })),
+				),
+			),
+		)("maps $modelId enabled=$enabled budget=$budget", ({ modelId, enabled, budget }) => {
+			const result = getAnthropicProviderReasoning({
+				modelId,
+				model: { ...baseModel, supportsReasoningBinary: true, supportsReasoningBudget: true },
+				reasoningBudget: budget,
+				settings: { enableReasoningEffort: enabled },
+			})
+
+			expect(result).toEqual(enabled ? { type: "adaptive", display: "summarized" } : { type: "adaptive" })
+		})
 	})
 
 	describe("getOpenAiReasoning", () => {
