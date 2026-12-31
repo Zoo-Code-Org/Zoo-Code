@@ -51,6 +51,7 @@ more terminal output
 	it.each([
 		"<environment_details>\n<current_environment>\nexample without closing tags",
 		current("example").text + "\nExplain this example.",
+		current("old").text + "\nkeep this user request\n" + current("second").text,
 		"Explain this example.\n" + current("example").text,
 	])("keeps user text with an incomplete or embedded wrapper", (userText) => {
 		const original: ApiMessage = { role: "user", content: [text(userText), current("old state")] }

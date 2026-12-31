@@ -18,6 +18,8 @@ export function getEnvironmentSnapshotKind(text: unknown): EnvironmentSnapshotKi
 	return snapshotKinds.find(
 		(kind) =>
 			text.startsWith(`<environment_details>\n<${kind}>\n`) &&
-			text.endsWith(`\n</${kind}>\n</environment_details>`),
+			text.endsWith(`\n</${kind}>\n</environment_details>`) &&
+			// Coalesced wrappers may surround user prose or earlier tool output.
+			text.indexOf("</environment_details>") === text.length - "</environment_details>".length,
 	)
 }
