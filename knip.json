@@ -25,9 +25,6 @@
 				"!test-utils/**!",
 				"!utils/versionToken.ts!",
 				"!core/config/providerCatalogMigration.ts!",
-				"!core/config/providerCatalogStore.ts!",
-				"!core/config/providerProfileSelection.ts!",
-				"!core/config/providerCatalog.ts!",
 				"!services/tools/Bm25Ranker.ts!",
 				"!services/tools/types.ts!",
 				"!core/tools/helpers/toolResultFormatting.ts!"
