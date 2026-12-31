@@ -317,8 +317,8 @@
 			"label": "Subtugas",
 			"description": "Izinkan pembuatan dan penyelesaian subtugas tanpa memerlukan persetujuan",
 			"crossMode": {
-				"label": "Sertakan subtask di mode lain",
-				"description": "Izinkan Zoo membuat subtask di mode lain tanpa persetujuan. Pergantian mode langsung masih mengikuti pengaturan Mode."
+				"label": "Sertakan subtugas di mode lain",
+				"description": "Izinkan Zoo membuat subtugas di mode lain tanpa persetujuan. Pergantian mode langsung masih mengikuti pengaturan Mode."
 			}
 		},
 		"followupQuestions": {

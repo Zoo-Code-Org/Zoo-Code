@@ -14,4 +14,14 @@ The2919RuleDecision(sub, ovr, sw, cur, tgt) ==
         THEN IF sub /\ sw THEN "approve" ELSE "ask"
         ELSE IF sub THEN "approve" ELSE "ask"
 
+\* Same-mode delegations must still work with the override off.
+OverBlockingDecision(sub, ovr, sw, cur, tgt) ==
+    IF sub /\ ovr THEN "approve" ELSE "ask"
+
+\* Save falls back to the default even when the user enables the option.
+DroppedSave(value) == "off"
+
+\* The tool starts a child after any decision, including a pending ask.
+EarlyLaunch(result) == TRUE
+
 ====

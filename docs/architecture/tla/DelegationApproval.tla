@@ -4,8 +4,11 @@
 \* plus alwaysAllowModeSwitch, which the #2919 rule read but the #3196 rule no
 \* longer consults here (it governs switch_mode alone). Readers:
 \* checkAutoApproval, via the state snapshot from ClineProvider.getState.
-\* Sink: the ["newTask", "finishTask"] branch of checkAutoApproval. It approves
-\* on alwaysAllowSubtasks alone and never consults the other two settings.
+\* Decision sink: the newTask branch of checkAutoApproval.
+\* Save source: the cross-mode checkbox in AutoApproveSettings.
+\* Save sink: the updateSettings payload in SettingsView.handleSubmit.
+\* Launch sink: NewTaskTool.execute calls delegateParentAndOpenChild
+\* after Task.ask returns approval. This model stops before user input.
 \* Failure 1 (invariant CrossModeApprovalGated): a delegation into a mode other
 \* than the task's current mode, or with an unknown target mode, is
 \* auto-approved without the cross-mode override.
@@ -14,6 +17,8 @@
 \* Failure 3 (invariant OverrideOnApprovesCrossMode): the #2919 coupling must
 \* not come back - with subtasks and the override on, a cross-mode delegation
 \* is approved again, and the mode-switch setting stays out of the rule.
+\* Failure 4: Save drops the cached override or resets it to its default.
+\* Failure 5: a cross-mode child starts while its ask needs user approval.
 \* The decision models the #3196 rule: approve a new_task ask when subtasks
 \* are allowed, plus the cross-mode override when the target mode differs from
 \* the current mode.
@@ -22,36 +27,34 @@
 \* Inputs: three settings, the current mode slug, and the target mode slug
 \* carried by the message (modeSlug; absent or empty for a streaming partial).
 \* Two built-in slugs stand for the restricted-to-privileged hop of the issue.
-\* Oracle: Decision is the one operator the sabotage cfgs override, and
-\* FixedDecision is the fixed code. Each cfg runs on DelegationApprovalMC.tla;
-\* the MC module holds the sabotage operators.
-\* Expected finding: the NoOverrideGate variant drops the override conjunct
-\* and reproduces the #2906 escalation. The The2919Rule variant restores the
-\* old coupling and must fail OverrideOnApprovesCrossMode only, because the
-\* coupling asked for a cross-mode delegation that #3196 approves.
-\* Result (TLC 2.19 via tla2tools 1.8.0, Java 21): the base config passes with
-\* 96 distinct states. NoOverrideGate violates CrossModeApprovalGated on the
-\* trace subtasks=TRUE, override=FALSE, currentMode="ask", targetSlug="code",
-\* decision="approve" - the issue's delegation. The2919Rule violates
-\* OverrideOnApprovesCrossMode only, on subtasks=TRUE, override=TRUE,
-\* modeSwitch=FALSE, currentMode="ask", targetSlug="code", decision="ask".
-\* No new defect beyond issue 3196 was found.
-\* The replay and delegation.spec.ts carry the claim about the code; this
-\* model carries the claim about the rule.
-\* Cost: TLC runs the three configs in about 6 seconds. Agent time is not
-\* measured.
-\* Ratchet (issue 3196): 0 covered, 2 added (OverrideOnApprovesCrossMode; the
-\* NoOverrideGate sabotage replaced the NoModeSwitchGate one), 1 gap carried.
-\* Gap: the modeled domain holds the current mode always, so it cannot express
-\* a caller that omits the mode. The code treats an unknown current mode as
-\* cross-mode (fail-closed), and delegation.spec.ts pins that polarity.
+\* Each sabotage config replaces one of Decision, SaveOverride, or CanLaunch.
+\* DelegationApprovalMC.tla defines the sabotage operators.
+\* Expected: the restored OverBlock variant rejects a same-mode ask.
+\* DroppedSave loses the enabled value. EarlyLaunch starts before consent.
+\* The #2919 rule can both approve without the override and block with it.
+\* TLC result: 160 distinct states in the base run. All six variants fail.
+\* DroppedSave fails SaveKeepsOverride. EarlyLaunch fails
+\* CrossModeLaunchNeedsApproval. OverBlock fails SameModeApprovalFollowsSubtasks.
+\* NoOverrideGate and The2919RuleAllows fail CrossModeApprovalGated.
+\* The2919Rule fails OverrideOnApprovesCrossMode.
+\* No new defect was found. SettingsView.spec.tsx checks the Save payload.
+\* ask-current-mode.spec.ts checks the pending ask and the child launch.
+\* Each variant also failed its matching test when replayed on the code.
+\* The #2919 replay failed both cross-mode approval tests.
+\* Cost: seven TLC runs took about four seconds. Agent time was not measured.
+\* Review ratchet (PR #3231, review items 1-12): 3 covered, 2 added, 7 gaps.
+\* Added: SaveKeepsOverride (#1) and CrossModeLaunchNeedsApproval (#2).
+\* Covered: same-mode over-blocking (#4) and both #2919 failures (#5).
+\* Covered: the old rule allows cross-mode approval for some upgrades (#3).
+\* Gaps: the model cannot check source and sink wording (#6-7), setting IDs,
+\* translations, visual baselines, or GitHub issue tracking (#8-12).
+\* Prior gap: the model assumes Auto-approve is on and the current mode is known.
+\* delegation.spec.ts checks the unknown-mode case.
 
-EXTENDS Naturals
+CONSTANTS Decision(_, _, _, _, _), SaveOverride(_), CanLaunch(_)
 
-CONSTANT Decision(_, _, _, _, _)
-
-VARIABLES subtasksOn, overrideOn, modeSwitchOn, currentMode, targetSlug, decision
-vars == <<subtasksOn, overrideOn, modeSwitchOn, currentMode, targetSlug, decision>>
+VARIABLES subtasksOn, overrideOn, modeSwitchOn, currentMode, targetSlug, decision, savedOverride, childStarted
+vars == <<subtasksOn, overrideOn, modeSwitchOn, currentMode, targetSlug, decision, savedOverride, childStarted>>
 
 \* Built-in slugs of the issue: `ask` delegates into `code`.
 Modes == {"ask", "code"}
@@ -72,7 +75,12 @@ FixedDecision(sub, ovr, sw, cur, tgt) ==
         THEN IF sub /\ ovr THEN "approve" ELSE "ask"
         ELSE IF sub THEN "approve" ELSE "ask"
 
-\* One decision per input state; the inputs never change after Init.
+\* overrideOn represents the effective reader value or the buffered Save input.
+\* Save is a separate trace from delegation. It does not change a pending ask.
+FixedSave(value) == IF value THEN "on" ELSE "off"
+FixedCanLaunch(result) == result = "approve"
+
+\* Each trace checks one entry point. Inputs stay fixed after Init.
 Init ==
         /\ subtasksOn \in BOOLEAN
         /\ overrideOn \in BOOLEAN
@@ -80,13 +88,28 @@ Init ==
         /\ currentMode \in Modes
         /\ targetSlug \in Modes \cup {NoSlug}
         /\ decision = "none"
+        /\ savedOverride = "none"
+        /\ childStarted = FALSE
 
 Decide ==
+          /\ decision = "none"
+          /\ savedOverride = "none"
           /\ decision' = Decision(subtasksOn, overrideOn, modeSwitchOn, currentMode, targetSlug)
-          /\ UNCHANGED <<subtasksOn, overrideOn, modeSwitchOn, currentMode, targetSlug>>
+          /\ UNCHANGED <<subtasksOn, overrideOn, modeSwitchOn, currentMode, targetSlug, savedOverride, childStarted>>
 
-Next ==
-          \/ Decide
+Save ==
+        /\ decision = "none"
+        /\ savedOverride = "none"
+        /\ savedOverride' = SaveOverride(overrideOn)
+        /\ UNCHANGED <<subtasksOn, overrideOn, modeSwitchOn, currentMode, targetSlug, decision, childStarted>>
+
+Launch ==
+          /\ decision # "none"
+          /\ CanLaunch(decision)
+          /\ childStarted' = TRUE
+          /\ UNCHANGED <<subtasksOn, overrideOn, modeSwitchOn, currentMode, targetSlug, decision, savedOverride>>
+
+Next == Decide \/ Save \/ Launch
 
 Spec == Init /\ [][Next]_vars
 
@@ -97,6 +120,8 @@ TypeOK ==
           /\ currentMode \in Modes
           /\ targetSlug \in Modes \cup {NoSlug}
           /\ decision \in {"approve", "ask", "none"}
+          /\ savedOverride \in {"off", "on", "none"}
+          /\ childStarted \in BOOLEAN
 
 \* Failure 1: no approval of a cross-mode delegation without the override.
 CrossModeApprovalGated ==
@@ -111,5 +136,11 @@ SameModeApprovalFollowsSubtasks ==
 \* approved; the mode-switch setting cannot block it.
 OverrideOnApprovesCrossMode ==
     (decision # "none" /\ subtasksOn /\ overrideOn /\ CrossMode) => decision = "approve"
+
+SaveKeepsOverride ==
+    savedOverride # "none" => (savedOverride = "on") = overrideOn
+
+CrossModeLaunchNeedsApproval ==
+    (childStarted /\ CrossMode) => decision = "approve" /\ subtasksOn /\ overrideOn
 
 ====

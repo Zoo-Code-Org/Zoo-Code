@@ -33,7 +33,7 @@ export function AutoApproveSettingsStory() {
 		alwaysAllowWrite: false,
 		alwaysAllowMcp: false,
 		alwaysAllowModeSwitch: false,
-		alwaysAllowSubtasks: false,
+		alwaysAllowSubtasks: true,
 		alwaysAllowCrossModeSubtasks: false,
 		alwaysAllowExecute: true,
 		alwaysAllowFollowupQuestions: false,

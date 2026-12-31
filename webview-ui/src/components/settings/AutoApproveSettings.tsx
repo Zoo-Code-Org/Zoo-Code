@@ -270,7 +270,7 @@ export const AutoApproveSettings = ({
 							<div>{t("settings:autoApprove.subtasks.label")}</div>
 						</div>
 						<SearchableSetting
-							settingId="settings-auto-approve-subtasks-cross-mode"
+							settingId="auto-approve-subtasks-cross-mode"
 							section="autoApprove"
 							label={t("settings:autoApprove.subtasks.crossMode.label")}>
 							<VSCodeCheckbox

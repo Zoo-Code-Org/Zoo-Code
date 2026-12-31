@@ -1410,6 +1410,43 @@ describe("SettingsView - Blanket Auto-Deny", () => {
 	})
 })
 
+describe("SettingsView - cross-mode subtask override save round trip", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it.each([
+		{ initial: undefined, toggle: false, saved: false },
+		{ initial: undefined, toggle: true, saved: true },
+		{ initial: true, toggle: true, saved: false },
+	])("saves $saved with initial value $initial and toggle $toggle", ({ initial, toggle, saved }) => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				alwaysAllowSubtasks: true,
+				alwaysAllowCrossModeSubtasks: initial,
+			},
+		})
+
+		const override = within(screen.getByTestId("settings-content")).getByTestId(
+			"always-allow-cross-mode-subtasks-checkbox",
+		)
+		expect(override).toHaveProperty("checked", initial ?? false)
+		if (toggle) {
+			fireEvent.click(override)
+		}
+		expect(override).toHaveProperty("checked", saved)
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "updateSettings" }))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				updatedSettings: expect.objectContaining({ alwaysAllowCrossModeSubtasks: saved }),
+			}),
+		)
+	})
+})
+
 describe("SettingsView - openAiStrictToolSchemas save round trip", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
