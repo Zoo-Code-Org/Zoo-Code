@@ -21,7 +21,12 @@ export function selectHandoffExecutionContext(
 	lockApiConfigAcrossModes: boolean,
 	savedModeProfile?: SavedModeProfile,
 ): TaskExecutionContext {
-	if (requestedMode !== parentMode && !lockApiConfigAcrossModes && savedModeProfile?.apiConfiguration.apiProvider) {
+	if (
+		!parent.usesInlineProvider &&
+		requestedMode !== parentMode &&
+		!lockApiConfigAcrossModes &&
+		savedModeProfile?.apiConfiguration.apiProvider
+	) {
 		return {
 			mode: requestedMode,
 			apiConfigName: savedModeProfile.name,

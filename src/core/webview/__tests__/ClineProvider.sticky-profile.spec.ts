@@ -635,6 +635,23 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		expect(task.setTaskApiConfigName).not.toHaveBeenCalled()
 	})
 
+	it("switches an inline task only when the user explicitly selects a saved profile", async () => {
+		const inlineSettings = { apiProvider: providerIdentifiers.openai, openAiApiKey: "inline-key" }
+		const task = await provider.createTask("Test", undefined, undefined, { startTask: false }, inlineSettings)
+		task.usesInlineProvider = true
+		task.apiConfiguration = inlineSettings
+		const settings = { apiProvider: providerIdentifiers.anthropic, apiKey: "saved-key" }
+		await provider.providerSettingsManager.saveConfig("saved-profile", settings)
+
+		await provider.activateProviderProfile({ name: "saved-profile" }, { persistModeConfig: false })
+		expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+		expect(task.setTaskApiConfigName).not.toHaveBeenCalled()
+
+		await webviewMessageHandler(provider, { type: "loadApiConfiguration", text: "saved-profile" })
+		expect(task.updateApiConfiguration).toHaveBeenCalledExactlyOnceWith(settings)
+		expect(task.setTaskApiConfigName).toHaveBeenCalledOnce()
+	})
+
 	describe("createTaskWithHistoryItem", () => {
 		it("should restore provider profile from history item when reopening task", async () => {
 			await provider.resolveWebviewView(mockWebviewView)

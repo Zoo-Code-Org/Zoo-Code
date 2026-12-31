@@ -2421,6 +2421,7 @@ export class ClineProvider
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
+			allowInlineRebind?: boolean
 			/** Rebuild and sticky-write only when this task is still current. */
 			expectedCurrentTaskId?: string
 		},
@@ -2436,6 +2437,7 @@ export class ClineProvider
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
+			allowInlineRebind?: boolean
 			expectedCurrentTaskId?: string
 		},
 		signal?: AbortSignal,
@@ -2463,17 +2465,17 @@ export class ClineProvider
 			await this.setModeConfig(mode, id)
 		}
 
-		// Change the provider for the current task.
 		const expectedCurrentTaskId = options?.expectedCurrentTaskId
+		const preserveInlineTask = this.getCurrentTask()?.usesInlineProvider && !options?.allowInlineRebind
 		this.updateTaskApiHandlerIfNeeded(providerSettings, {
 			forceRebuild: true,
-			skipCurrentTaskRebuild,
+			skipCurrentTaskRebuild: skipCurrentTaskRebuild || preserveInlineTask,
 			expectedCurrentTaskId,
 		})
 
 		// Update the current task's sticky provider profile, unless this activation is
 		// being used purely as a non-persisting restoration (e.g., reopening a task from history).
-		if (persistTaskHistory) {
+		if (persistTaskHistory && !preserveInlineTask) {
 			await this.persistStickyProviderProfileToCurrentTask(name, id, {
 				skipCurrentTaskRebuild,
 				expectedCurrentTaskId,
