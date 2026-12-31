@@ -439,7 +439,10 @@ describe("OpenRouterHandler", () => {
 					temperature: 0,
 					top_p: undefined,
 				}),
-				{ headers: { "x-anthropic-beta": "fine-grained-tool-streaming-2025-05-14" } },
+				{
+					headers: { "x-anthropic-beta": "fine-grained-tool-streaming-2025-05-14" },
+					signal: expect.any(AbortSignal),
+				},
 			)
 		})
 
@@ -482,7 +485,10 @@ describe("OpenRouterHandler", () => {
 						}),
 					]),
 				}),
-				{ headers: { "x-anthropic-beta": "fine-grained-tool-streaming-2025-05-14" } },
+				{
+					headers: { "x-anthropic-beta": "fine-grained-tool-streaming-2025-05-14" },
+					signal: expect.any(AbortSignal),
+				},
 			)
 		})
 
@@ -1124,6 +1130,427 @@ describe("OpenRouterHandler", () => {
 				{ type: "tool_call_start", id: "call_openrouter_b", name: "read_file" },
 				{ type: "tool_call_delta", id: "call_openrouter_b", name: "read_file", delta: '{"path":"b' },
 			])
+		})
+
+		it("yields and accumulates reasoning_details text fragments", async () => {
+			const handler = new OpenRouterHandler(mockOptions)
+			const mockStream = asyncStreamFrom([
+				{
+					id: "reasoning-1",
+					choices: [
+						{
+							delta: { reasoning_details: [{ type: "reasoning.text", text: "Alpha ", index: 0 }] },
+							index: 0,
+						},
+					],
+				},
+				{
+					id: "reasoning-1",
+					choices: [
+						{
+							delta: { reasoning_details: [{ type: "reasoning.text", text: "beta", index: 0 }] },
+							index: 0,
+						},
+					],
+				},
+			])
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			try {
+				const chunks = await collectStream(handler.createMessage("test system prompt", []))
+
+				// Every string fragment is displayed as it arrives, in arrival order.
+				expect(chunks).toEqual([
+					{ type: "reasoning", text: "Alpha " },
+					{ type: "reasoning", text: "beta" },
+				])
+				// The stored detail is one consolidated block that joins both fragments. Only the
+				// accumulation this change guards is matched; the fields consolidation owns are not.
+				expect(handler.getReasoningDetails()).toEqual([
+					expect.objectContaining({ type: "reasoning.text", text: "Alpha beta", index: 0 }),
+				])
+			} finally {
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("keeps a non-string reasoning_details fragment out of the text and the stored detail", async () => {
+			const handler = new OpenRouterHandler(mockOptions)
+			const mockStream = asyncStreamFrom([
+				{
+					id: "malformed-1",
+					choices: [
+						{
+							delta: { reasoning_details: [{ type: "reasoning.text", text: "Alpha", index: 0 }] },
+							index: 0,
+						},
+					],
+				},
+				// A malformed upstream fragment: the `text` field is an object instead of a string.
+				// Only strings accumulate, so the stored value stays "Alpha" instead of
+				// "Alpha[object Object]", which a later request would send back to the model.
+				{
+					id: "malformed-1",
+					choices: [
+						{
+							delta: {
+								reasoning_details: [{ type: "reasoning.text", text: { fragment: "object" }, index: 0 }],
+							},
+							index: 0,
+						},
+					],
+				},
+			])
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			try {
+				const chunks = await collectStream(handler.createMessage("test system prompt", []))
+
+				// The malformed fragment is not displayable, so only the string fragment is yielded.
+				expect(chunks).toEqual([{ type: "reasoning", text: "Alpha" }])
+				expect(handler.getReasoningDetails()).toEqual([
+					expect.objectContaining({ type: "reasoning.text", text: "Alpha", index: 0 }),
+				])
+			} finally {
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		// Reasoning-detail accumulation guards two sites: the fragment that creates the
+		// stored entry and the fragments that append to it. Each case below mixes one malformed
+		// fragment with one valid one, and asserts the emitted chunks and the stored detail in
+		// full. A non-string value that reaches the stored detail is coerced on append and is
+		// then replayed to the model by consolidation.
+		const nonStringFragment = { fragment: "object" }
+		type ReasoningGuardCase = {
+			field: "text" | "summary" | "data"
+			detailType: "reasoning.text" | "reasoning.summary" | "reasoning.encrypted"
+			order: "first" | "later"
+			expectedChunks: { type: "reasoning"; text: string }[]
+		}
+		// The malformed-later text case is pinned by the test above. This table covers the
+		// creating fragment for all three fields and the appending fragment for the other two.
+		// reasoning.encrypted displays nothing, so its emitted array stays empty.
+		const reasoningGuardCases: ReasoningGuardCase[] = [
+			{
+				field: "text",
+				detailType: "reasoning.text",
+				order: "first",
+				expectedChunks: [{ type: "reasoning", text: "Good" }],
+			},
+			{
+				field: "summary",
+				detailType: "reasoning.summary",
+				order: "first",
+				expectedChunks: [{ type: "reasoning", text: "Good" }],
+			},
+			{ field: "data", detailType: "reasoning.encrypted", order: "first", expectedChunks: [] },
+			{
+				field: "summary",
+				detailType: "reasoning.summary",
+				order: "later",
+				expectedChunks: [{ type: "reasoning", text: "Good" }],
+			},
+			{ field: "data", detailType: "reasoning.encrypted", order: "later", expectedChunks: [] },
+		]
+
+		it.each(reasoningGuardCases)(
+			"keeps a non-string reasoning_details $field fragment that arrives $order out of the emitted chunks and the stored detail",
+			async ({ field, detailType, order, expectedChunks }) => {
+				const handler = new OpenRouterHandler(mockOptions)
+				const validFragment = { type: detailType, [field]: "Good", index: 0 }
+				const malformedFragment = { type: detailType, [field]: nonStringFragment, index: 0 }
+				const fragments =
+					order === "first" ? [malformedFragment, validFragment] : [validFragment, malformedFragment]
+				const mockStream = asyncStreamFrom(
+					fragments.map((delta) => ({
+						id: "reasoning-guard-1",
+						choices: [{ delta: { reasoning_details: [delta] }, index: 0 }],
+					})),
+				)
+				const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+				const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+				Object.defineProperty(OpenAI.prototype, "chat", {
+					configurable: true,
+					writable: true,
+					value: { completions: { create: mockCreate } },
+				})
+
+				try {
+					const chunks = await collectStream(handler.createMessage("test system prompt", []))
+
+					expect(chunks).toEqual(expectedChunks)
+					// The stored detail holds the string value only; the malformed fragment left no trace.
+					// This array is the handler's consolidated reasoning details, built by
+					// consolidateReasoningDetails at openrouter.ts:687, and a later request replays them.
+					expect(handler.getReasoningDetails()).toEqual([
+						expect.objectContaining({ type: detailType, index: 0, [field]: "Good" }),
+					])
+				} finally {
+					if (originalChat) {
+						Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+					}
+				}
+			},
+		)
+
+		it("yields the top-level reasoning delta when reasoning_details displayed nothing", async () => {
+			const handler = new OpenRouterHandler(mockOptions)
+			const mockStream = asyncStreamFrom([
+				{ id: "reasoning-2", choices: [{ delta: { reasoning: "Thinking..." }, index: 0 }] },
+				{ id: "reasoning-2", choices: [{ delta: { content: "answer" }, index: 0 }] },
+			])
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			try {
+				const chunks = await collectStream(handler.createMessage("test system prompt", []))
+
+				expect(chunks).toEqual([
+					{ type: "reasoning", text: "Thinking..." },
+					{ type: "text", text: "answer" },
+				])
+				// The top-level `reasoning` field is display-only: nothing reaches the stored details.
+				expect(handler.getReasoningDetails()).toBeUndefined()
+			} finally {
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("stops yielding and rejects with AbortError when the caller aborts between chunks", async () => {
+			const controller = new AbortController()
+			let iteratorClosed = false
+			const mockStream = (async function* () {
+				try {
+					yield { id: "abort-1", choices: [{ delta: { content: "first" }, index: 0 }] }
+					yield { id: "abort-1", choices: [{ delta: { content: "second" }, index: 0 }] }
+				} finally {
+					iteratorClosed = true
+				}
+			})()
+			const mockCreate = vitest.fn().mockResolvedValue(mockStream)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			try {
+				const handler = new OpenRouterHandler(mockOptions)
+				const generator = handler.createMessage("test system prompt", [], {
+					taskId: "abort-task",
+					abortSignal: controller.signal,
+				})
+
+				const first = await generator.next()
+				expect(first.value).toEqual({ type: "text", text: "first" })
+
+				controller.abort()
+
+				let rejection: unknown
+				try {
+					await generator.next()
+				} catch (error) {
+					rejection = error
+				}
+				// The Task.ts abort contract: name "AbortError", message ending in "aborted".
+				expect(rejection).toBeInstanceOf(Error)
+				expect((rejection as Error).name).toBe("AbortError")
+				expect((rejection as Error).message).toBe(`The ${providerIdentifiers.openrouter} request was aborted`)
+				// A cancellation is not a provider failure: no ApiProviderError wrapper.
+				expect(rejection).not.toBeInstanceOf(ApiProviderError)
+
+				// The signal the SDK received is per-request, and the caller's stop aborts it.
+				const forwarded = (mockCreate.mock.calls[0][1] as { signal: AbortSignal }).signal
+				expect(forwarded).not.toBe(controller.signal)
+				expect(forwarded.aborted).toBe(true)
+
+				// Abrupt exit closes the SDK iterator, so the abandoned stream stops being read, and the
+				// generator is finished: the second chunk never reached the consumer.
+				expect(iteratorClosed).toBe(true)
+				const settled = await generator.next()
+				expect(settled.done).toBe(true)
+			} finally {
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+		// The between-chunks test above aborts after a chunk exists. These three cover the
+		// two paths before the first chunk: the lookup race and the pre-abort guard.
+
+		it("fails fast without calling the API when the caller signal is already aborted", async () => {
+			// The guard runs before model discovery, so neither the lookup nor the SDK request
+			// may happen: an abort that arrived before createMessage started is settled here.
+			const controller = new AbortController()
+			controller.abort()
+			const mockCreate = vitest.fn().mockResolvedValue(asyncStreamFrom([]))
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			try {
+				const handler = new OpenRouterHandler(mockOptions)
+				const generator = handler.createMessage("test system prompt", [], {
+					taskId: "pre-abort-task",
+					abortSignal: controller.signal,
+				})
+
+				let rejection: unknown
+				try {
+					await generator.next()
+				} catch (error) {
+					rejection = error
+				}
+				expect(rejection).toBeInstanceOf(Error)
+				expect((rejection as Error).name).toBe("AbortError")
+				expect((rejection as Error).message).toBe(`The ${providerIdentifiers.openrouter} request was aborted`)
+				expect(rejection).not.toBeInstanceOf(ApiProviderError)
+				expect(mockGetModelEndpoints).not.toHaveBeenCalled()
+				expect(mockCreate).not.toHaveBeenCalled()
+			} finally {
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("rejects with AbortError while the model lookup is still pending", async () => {
+			// Model discovery is not signal-aware, so createMessage races it against the
+			// per-request signal. The lookup is deferred here and settles only after the
+			// abort, which is the order a slow endpoint fetch has in the real client.
+			let resolveEndpoints: (value: unknown) => void = () => {}
+			const endpointsDeferred = new Promise<unknown>((resolve) => {
+				resolveEndpoints = resolve
+			})
+			mockGetModelEndpoints.mockReturnValue(endpointsDeferred)
+
+			const controller = new AbortController()
+			const mockCreate = vitest.fn().mockResolvedValue(asyncStreamFrom([]))
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			try {
+				const handler = new OpenRouterHandler(mockOptions)
+				const generator = handler.createMessage("test system prompt", [], {
+					taskId: "lookup-abort-task",
+					abortSignal: controller.signal,
+				})
+				// Starting the generator runs the body up to the lookup await, so the lookup is
+				// the thing in flight when the caller aborts.
+				const firstNext = generator.next()
+
+				controller.abort()
+
+				let rejection: unknown
+				try {
+					await firstNext
+				} catch (error) {
+					rejection = error
+				}
+				expect(rejection).toBeInstanceOf(Error)
+				expect((rejection as Error).name).toBe("AbortError")
+				expect((rejection as Error).message).toBe(`The ${providerIdentifiers.openrouter} request was aborted`)
+				// A cancellation during discovery is still not a provider failure.
+				expect(rejection).not.toBeInstanceOf(ApiProviderError)
+
+				// The cancellation won the race, so no request was created. The lookup settles
+				// only now: a late model result must not resurrect a cancelled request, and
+				// the generator must be finished.
+				expect(mockCreate).not.toHaveBeenCalled()
+				resolveEndpoints({})
+				const settled = await generator.next()
+				expect(settled.done).toBe(true)
+				expect(mockGetModelEndpoints).toHaveBeenCalledTimes(1)
+				expect(mockCreate).not.toHaveBeenCalled()
+			} finally {
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
+		})
+
+		it("creates the request when a deferred model lookup settles before any cancellation", async () => {
+			// The accept path through the same entry point and the same deferred lookup: a
+			// slow fetch that finishes on its own must still build the request. A bridge
+			// or merge that cancelled on its own would fail here, not only in the abort tests.
+			let resolveEndpoints: (value: unknown) => void = () => {}
+			const endpointsDeferred = new Promise<unknown>((resolve) => {
+				resolveEndpoints = resolve
+			})
+			mockGetModelEndpoints.mockReturnValue(endpointsDeferred)
+
+			const controller = new AbortController()
+			const mockCreate = vitest.fn().mockResolvedValue(
+				asyncStreamFrom([
+					{
+						id: mockOptions.openRouterModelId,
+						choices: [{ delta: { content: "after a slow lookup" } }],
+					},
+				]),
+			)
+			const originalChat = Object.getOwnPropertyDescriptor(OpenAI.prototype, "chat")
+			Object.defineProperty(OpenAI.prototype, "chat", {
+				configurable: true,
+				writable: true,
+				value: { completions: { create: mockCreate } },
+			})
+
+			try {
+				const handler = new OpenRouterHandler(mockOptions)
+				const generator = handler.createMessage("test system prompt", [], {
+					taskId: "lookup-accept-task",
+					abortSignal: controller.signal,
+				})
+				const firstNext = generator.next()
+
+				resolveEndpoints({})
+
+				const first = await firstNext
+				expect(first.value).toEqual({ type: "text", text: "after a slow lookup" })
+				expect(mockGetModelEndpoints).toHaveBeenCalledTimes(1)
+				expect(mockCreate).toHaveBeenCalledTimes(1)
+				// The SDK still receives a per-request signal, and a caller that never aborted
+				// leaves it live for the life of the request.
+				const forwarded = (mockCreate.mock.calls[0][1] as { signal: AbortSignal }).signal
+				expect(forwarded).not.toBe(controller.signal)
+				expect(forwarded.aborted).toBe(false)
+			} finally {
+				if (originalChat) {
+					Object.defineProperty(OpenAI.prototype, "chat", originalChat)
+				}
+			}
 		})
 	})
 
