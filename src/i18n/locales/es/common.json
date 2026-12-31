@@ -11,6 +11,9 @@
 		"requesty_deep_link_detail": "Esto reemplazará el proveedor activo. Las solicitudes posteriores pueden enviar el contenido de tu conversación y espacio de trabajo a:\n{{url}}\n\nContinúa solo si solicitaste estas credenciales y confías en este destino."
 	},
 	"errors": {
+		"task_provider_recovery_title": "El proveedor de esta tarea no está disponible",
+		"task_provider_recovery_prompt": "Elige un perfil para reanudar la tarea y enviar la conversación a ese proveedor",
+		"task_provider_recovery_no_profiles": "Crea un perfil de proveedor en Configuración antes de reanudar la tarea.",
 		"invalid_data_uri": "Formato de URI de datos no válido",
 		"error_copying_image": "Error copiando la imagen: {{errorMessage}}",
 		"error_saving_image": "Error guardando la imagen: {{errorMessage}}",

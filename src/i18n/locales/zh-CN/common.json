@@ -11,6 +11,9 @@
 		"requesty_deep_link_detail": "这将替换当前启用的提供商。后续请求可能会将您的对话和工作区内容发送到：\n{{url}}\n\n仅当您主动请求了这些凭据并且信任此目标时才继续。"
 	},
 	"errors": {
+		"task_provider_recovery_title": "此任务的提供商不可用",
+		"task_provider_recovery_prompt": "选择一个配置以继续任务，并将对话发送给该提供商",
+		"task_provider_recovery_no_profiles": "继续任务前，请先在设置中创建提供商配置。",
 		"invalid_mcp_config": "项目MCP配置格式无效",
 		"invalid_mcp_settings_format": "MCP设置JSON格式无效。请确保您的设置遵循正确的JSON格式。",
 		"invalid_mcp_settings_syntax": "MCP设置JSON格式无效。请检查您的设置文件是否有语法错误。",

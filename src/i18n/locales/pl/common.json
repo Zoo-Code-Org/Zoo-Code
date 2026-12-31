@@ -11,6 +11,9 @@
 		"requesty_deep_link_detail": "Spowoduje to zastąpienie aktywnego dostawcy. Kolejne żądania mogą wysyłać zawartość rozmowy i obszaru roboczego do:\n{{url}}\n\nKontynuuj tylko wtedy, gdy o te poświadczenia poprosiłeś i ufasz temu celowi."
 	},
 	"errors": {
+		"task_provider_recovery_title": "Dostawca tego zadania jest niedostępny",
+		"task_provider_recovery_prompt": "Wybierz profil, aby wznowić zadanie i wysłać rozmowę do tego dostawcy",
+		"task_provider_recovery_no_profiles": "Utwórz profil dostawcy w ustawieniach przed wznowieniem zadania.",
 		"invalid_data_uri": "Nieprawidłowy format URI danych",
 		"error_copying_image": "Błąd kopiowania obrazu: {{errorMessage}}",
 		"error_saving_image": "Błąd zapisywania obrazu: {{errorMessage}}",

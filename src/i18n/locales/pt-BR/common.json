@@ -15,6 +15,9 @@
 		"requesty_deep_link_detail": "Isso substituirá o provedor ativo. Solicitações subsequentes podem enviar o conteúdo da sua conversa e do workspace para:\n{{url}}\n\nContinue apenas se você solicitou essas credenciais e confia neste destino."
 	},
 	"errors": {
+		"task_provider_recovery_title": "O provedor desta tarefa não está disponível",
+		"task_provider_recovery_prompt": "Escolha um perfil para retomar a tarefa e enviar a conversa para esse provedor",
+		"task_provider_recovery_no_profiles": "Crie um perfil de provedor nas configurações antes de retomar a tarefa.",
 		"invalid_data_uri": "Formato de URI de dados inválido",
 		"error_copying_image": "Erro ao copiar imagem: {{errorMessage}}",
 		"error_saving_image": "Erro ao salvar imagem: {{errorMessage}}",
