@@ -22,6 +22,7 @@ export type TaskMetadataOptions = {
 	mode?: string
 	/** Provider profile name for the task (sticky profile feature) */
 	apiConfigId?: string
+	usesInlineProvider?: boolean
 	apiConfigName?: string
 	attachedMcpToolNames?: string[]
 	mcpToolSelectionEpoch?: number
@@ -41,6 +42,7 @@ export async function taskMetadata({
 	workspace,
 	mode,
 	apiConfigId,
+	usesInlineProvider,
 	apiConfigName,
 	initialStatus,
 	attachedMcpToolNames,
@@ -130,6 +132,7 @@ export async function taskMetadata({
 		workspace,
 		mode,
 		apiConfigId,
+		usesInlineProvider,
 		...(typeof apiConfigName === "string" && apiConfigName.length > 0 ? { apiConfigName } : {}),
 		...(initialStatus && { status: initialStatus }),
 		...(attachedMcpToolNames !== undefined && { attachedMcpToolNames }),

@@ -769,7 +769,10 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			expect(vi.mocked(Task).mock.calls.at(-1)?.[0].apiConfiguration.apiProvider).toBe(providerIdentifiers.openai)
 		})
 
-		it("refuses a missing provider profile before evicting the current task", async () => {
+		it.each([
+			{ selection: { apiConfigName: "deleted-profile" }, message: "saved task provider" },
+			{ selection: { usesInlineProvider: true }, message: "original inline provider settings" },
+		])("refuses an unavailable provider before evicting the current task", async ({ selection, message }) => {
 			await provider.resolveWebviewView(mockWebviewView)
 
 			// Create a history item with a provider profile that no longer exists
@@ -783,11 +786,11 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				cacheWrites: 0,
 				cacheReads: 0,
 				totalCost: 0.001,
-				apiConfigName: "deleted-profile", // Profile that doesn't exist
+				...selection,
 			}
 
 			const evict = vi.spyOn(provider, "evictCurrentTask")
-			await expect(provider.createTaskWithHistoryItem(historyItem)).rejects.toThrow("saved task provider")
+			await expect(provider.createTaskWithHistoryItem(historyItem)).rejects.toThrow(message)
 			expect(evict).not.toHaveBeenCalled()
 		})
 	})

@@ -1529,19 +1529,20 @@ export class ClineProvider
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
 		// Rehydration after cancellation keeps the task's own provider. A
 		// changed or missing saved profile must not rebind a running task.
-		const restoredProfile =
-			isRehydratingCurrentTask && currentTask.apiConfiguration
-				? {
-						profileId: currentTask.taskApiConfigId,
-						profileName: currentTask.taskApiConfigName,
-						settings: structuredClone(currentTask.apiConfiguration),
-					}
-				: historyItem.apiConfigId || historyItem.apiConfigName
-					? await this.providerSettingsManager.getTaskProfile(
-							historyItem.apiConfigName,
-							historyItem.apiConfigId,
-						)
-					: undefined
+		const liveTask = isRehydratingCurrentTask ? currentTask : currentTask?.parentTask
+		const liveProfile = liveTask?.taskId === historyItem.id && liveTask.apiConfiguration ? liveTask : undefined
+		if (historyItem.usesInlineProvider && !liveProfile?.usesInlineProvider) {
+			throw new Error("This task needs its original inline provider settings to resume")
+		}
+		const restoredProfile = liveProfile
+			? {
+					profileId: liveProfile.taskApiConfigId,
+					profileName: liveProfile.taskApiConfigName,
+					settings: structuredClone(liveProfile.apiConfiguration),
+				}
+			: historyItem.apiConfigId || historyItem.apiConfigName
+				? await this.providerSettingsManager.getTaskProfile(historyItem.apiConfigName, historyItem.apiConfigId)
+				: undefined
 		if (restoredProfile) {
 			const { organizationAllowList } = await this.getState()
 			if (!ProfileValidator.isProfileAllowed(restoredProfile.settings, organizationAllowList)) {
@@ -2378,7 +2379,12 @@ export class ClineProvider
 			const taskHistoryItem = this.getTaskHistoryItem(task.taskId)
 
 			if (taskHistoryItem) {
-				await this.updateTaskHistory({ ...taskHistoryItem, apiConfigName, apiConfigId })
+				await this.updateTaskHistory({
+					...taskHistoryItem,
+					apiConfigName,
+					apiConfigId,
+					usesInlineProvider: undefined,
+				})
 			}
 		} catch (error) {
 			// If persistence fails, log the error but don't fail the profile switch.
@@ -4382,6 +4388,7 @@ export class ClineProvider
 						mode: mode ?? defaultModeSlug,
 						apiConfigName: namedProfile?.profileName,
 						apiConfigId: namedProfile?.profileId,
+						usesInlineProvider: override ? true : undefined,
 						apiConfiguration: taskSettings,
 					}
 				: undefined)
@@ -4823,6 +4830,7 @@ export class ClineProvider
 			mode,
 			apiConfigName: await parent.getTaskApiConfigName(),
 			apiConfigId: parent.taskApiConfigId,
+			usesInlineProvider: parent.usesInlineProvider,
 			apiConfiguration: structuredClone(parent.apiConfiguration),
 		}
 		const parentMode = await parent.getTaskMode()
@@ -5095,6 +5103,15 @@ export class ClineProvider
 			// 1) Load parent from history and current persisted messages
 			const { historyItem } = await this.getTaskWithId(parentTaskId)
 			const childHistory = this.taskHistoryStore.get(childTaskId)
+			const child = this.getCurrentTask()
+			if (
+				historyItem.usesInlineProvider &&
+				(child?.taskId !== childTaskId ||
+					child.parentTask?.taskId !== parentTaskId ||
+					!child.parentTask.usesInlineProvider)
+			) {
+				throw new Error("This task needs its original inline provider settings to resume")
+			}
 			if (pendingActionId && childHistory?.pendingAction?.actionId !== pendingActionId) {
 				this.log(
 					`[reopenParentFromDelegation] Aborting: child ${childTaskId} pending action does not match ${pendingActionId}`,

@@ -4,6 +4,7 @@ export type TaskExecutionContext = {
 	mode: string
 	apiConfigName: string | undefined
 	apiConfigId?: string
+	usesInlineProvider?: boolean
 	apiConfiguration: ProviderSettings
 }
 
@@ -33,6 +34,7 @@ export function selectHandoffExecutionContext(
 		mode: requestedMode,
 		apiConfigName: parent.apiConfigName,
 		apiConfigId: parent.apiConfigId,
+		usesInlineProvider: parent.usesInlineProvider,
 		apiConfiguration: structuredClone(parent.apiConfiguration),
 	}
 }
