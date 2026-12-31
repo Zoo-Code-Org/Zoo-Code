@@ -29,15 +29,21 @@ it.each(["acknowledged", "failed", "lost acknowledgement"] as const)(
 			const peer = new ProviderCatalogStore(directory, { get: async () => stale, store }, "catalog")
 			await writeFile(join(directory, "revision.json"), JSON.stringify({ revision }))
 			expect((await peer.read()).active?.settings.apiKey).toBe("dummy")
-			if (outcome === "acknowledged") await resetter.reset(revision)
-			else await expect(resetter.reset(revision)).rejects.toThrow(outcome)
+			if (outcome === "acknowledged") await resetter.reset()
+			else await expect(resetter.reset()).rejects.toThrow(outcome)
 			const mutate = vi.fn((current: ProviderCatalog) => current)
 			await expect(peer.update(revision, mutate)).rejects.toBeInstanceOf(ProviderCatalogConflict)
 			await expect(peer.read()).rejects.toBeInstanceOf(ProviderCatalogConflict)
 			expect(mutate).not.toHaveBeenCalled()
 			expect(store).toHaveBeenCalledOnce()
-			if (outcome === "failed") await expect(resetter.read()).rejects.toBeInstanceOf(ProviderCatalogConflict)
-			else expect((await resetter.read()).catalog.profiles).toEqual({})
+			if (outcome === "failed") {
+				await expect(resetter.read()).rejects.toBeInstanceOf(ProviderCatalogConflict)
+				store.mockImplementationOnce(async (_key, raw) => {
+					persisted = raw
+				})
+				await resetter.reset()
+			}
+			expect((await resetter.read()).catalog.profiles).toEqual({})
 		} finally {
 			await rm(directory, { recursive: true, force: true })
 		}

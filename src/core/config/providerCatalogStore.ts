@@ -51,31 +51,45 @@ export class ProviderCatalogStore {
 		return result
 	}
 
+	private async commit(expectedRevision: string, next: Omit<ProviderCatalog, "revision">) {
+		const revision = randomUUID()
+		const raw = JSON.stringify({ ...next, revision })
+		const result = readProviderCatalog(raw)
+		if (result.kind !== "loaded") throw new Error("Invalid provider catalog update")
+
+		// Compare and reserve under the metadata writer's own lock. A
+		// compromised outer lock must not overwrite a newer reservation.
+		await safeWriteJson(
+			this.reservationPath,
+			{ revision },
+			{
+				merge: (existing) => {
+					if (revisionSchema.safeParse(existing).data?.revision !== expectedRevision) {
+						throw new ProviderCatalogConflict()
+					}
+					return { revision }
+				},
+			},
+		)
+		await this.secrets.store(this.secretKey, raw)
+		if ((await this.revision()) !== revision) throw new ProviderCatalogConflict()
+		return result
+	}
+
 	async update(expectedRevision: string, change: (catalog: ProviderCatalog) => ProviderCatalog) {
 		return withFileLock(this.lockPath, async () => {
 			const revision = await this.revision()
 			if (revision !== expectedRevision) throw new ProviderCatalogConflict()
-			const current = await this.readAt(revision)
-			const catalog = { ...change(current.catalog), revision: randomUUID() }
-			const raw = JSON.stringify(catalog)
-			const result = readProviderCatalog(raw)
-			if (result.kind !== "loaded") throw new Error("Invalid provider catalog update")
-
-			// Reserve first. A failed or ambiguous secret write cannot make an
-			// older record eligible for a later mutation.
-			await safeWriteJson(this.reservationPath, { revision: catalog.revision })
-			await this.secrets.store(this.secretKey, raw)
-			return result
+			const { catalog } = await this.readAt(revision)
+			return this.commit(revision, change(catalog))
 		})
 	}
 
-	reset(expectedRevision: string) {
-		return this.update(expectedRevision, (catalog) => {
-			catalog.selectedId = null
-			catalog.profiles = {}
-			delete catalog.modeProfileIds
-			delete catalog.cloudProfileIds
-			return catalog
-		})
+	/** Call only after explicit confirmation to clear this catalog. This also
+	 * handles a provisioned catalog whose previous secret write failed. */
+	reset() {
+		return withFileLock(this.lockPath, async () =>
+			this.commit(await this.revision(), { version: 1, selectedId: null, profiles: {} }),
+		)
 	}
 }
