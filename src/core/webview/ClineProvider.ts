@@ -2586,33 +2586,33 @@ export class ClineProvider
 
 	async clearZooProfileTokens(): Promise<void> {
 		await this.enqueueProviderProfileMutation(
-			async () => {
-				const isZooProvider = (provider: ProviderSettings["apiProvider"]) =>
-					provider === providerIdentifiers.zooGateway || provider === providerIdentifiers.zooPass
-				const profiles = await this.providerSettingsManager.listConfig()
-
-				for (const entry of profiles) {
-					if (!isZooProvider(entry.apiProvider)) continue
-
-					try {
-						await this.providerSettingsManager.clearZooProfileToken(entry.id)
-					} catch (error) {
-						this.log(`[zooCodeSignOut] Failed to clear profile token for "${entry.name}": ${error}`)
-					}
-				}
-
-				const { zooSessionToken, ...settings } = this.contextProxy.getProviderSettings()
-				if (isZooProvider(settings.apiProvider)) {
-					if (zooSessionToken) await this.contextProxy.setValue("zooSessionToken", undefined)
-				}
-				const task = this.getCurrentTask()
-				if (task && isZooProvider(task.apiConfiguration.apiProvider)) {
-					const { zooSessionToken: _token, ...taskSettings } = task.apiConfiguration
-					task.updateApiConfiguration(taskSettings)
-				}
-			},
+			async () => this.clearZooProfileTokensUnlocked(await this.providerSettingsManager.listConfig()),
 			{ runToCompletion: true },
 		)
+	}
+
+	private async clearZooProfileTokensUnlocked(profiles: ProviderSettingsEntry[]): Promise<void> {
+		const isZooProvider = (provider: ProviderSettingsEntry["apiProvider"]) =>
+			provider === providerIdentifiers.zooGateway || provider === providerIdentifiers.zooPass
+		for (const entry of profiles) {
+			if (!isZooProvider(entry.apiProvider)) continue
+
+			try {
+				await this.providerSettingsManager.clearZooProfileToken(entry.id)
+			} catch (error) {
+				this.log(`[clearZooProfileTokens] Failed to clear profile token for "${entry.name}": ${error}`)
+			}
+		}
+
+		const { zooSessionToken, apiProvider } = this.contextProxy.getProviderSettings()
+		if (zooSessionToken && isZooProvider(apiProvider)) {
+			await this.contextProxy.setValue("zooSessionToken", undefined)
+		}
+		const task = this.getCurrentTask()
+		if (task && isZooProvider(task.apiConfiguration.apiProvider)) {
+			const { zooSessionToken: _token, ...taskSettings } = task.apiConfiguration
+			await task.updateApiConfiguration(taskSettings)
+		}
 	}
 
 	async handleZooCodeCallback() {
@@ -2620,35 +2620,35 @@ export class ClineProvider
 		if (!getCachedZooCodeToken()) return
 
 		try {
-			const gatewayName = "Zoo Gateway"
-			const profiles = await this.providerSettingsManager.listConfig()
-			const gatewayProfiles = profiles.filter((profile) => profile.apiProvider === providerIdentifiers.zooGateway)
+			await this.enqueueProviderProfileMutation(
+				async () => {
+					const gatewayName = "Zoo Gateway"
+					const profiles = await this.providerSettingsManager.listConfig()
+					await this.clearZooProfileTokensUnlocked(profiles)
 
-			if (!gatewayProfiles.length && !profiles.some((profile) => profile.name === gatewayName)) {
-				const { apiConfiguration } = await this.getState()
-				await this.providerSettingsManager.saveConfig(
-					gatewayName,
-					{
-						apiProvider: providerIdentifiers.zooGateway,
-						zooGatewayModelId: apiConfiguration.zooGatewayModelId,
-					},
-					{ ifAbsent: true },
-				)
-				await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
-			}
-
-			for (const entry of gatewayProfiles) {
-				const { zooSessionToken, ...settings } = await this.providerSettingsManager.getProfile({
-					name: entry.name,
-				})
-				if (!zooSessionToken) continue
-
-				const active =
-					this.contextProxy.getProviderSettings().apiProvider === providerIdentifiers.zooGateway &&
-					this.contextProxy.getValues().currentApiConfigName === entry.name
-				if (active) await this.upsertProviderProfile(entry.name, settings, true)
-				else await this.providerSettingsManager.saveConfig(entry.name, settings)
-			}
+					if (
+						!profiles.some(
+							({ name, apiProvider }) =>
+								name === gatewayName || apiProvider === providerIdentifiers.zooGateway,
+						)
+					) {
+						const { apiConfiguration } = await this.getState()
+						await this.providerSettingsManager.saveConfig(
+							gatewayName,
+							{
+								apiProvider: providerIdentifiers.zooGateway,
+								zooGatewayModelId: apiConfiguration.zooGatewayModelId,
+							},
+							{ ifAbsent: true },
+						)
+						await this.updateGlobalState(
+							"listApiConfigMeta",
+							await this.providerSettingsManager.listConfig(),
+						)
+					}
+				},
+				{ runToCompletion: true },
+			)
 		} catch (error) {
 			this.log(
 				`[handleZooCodeCallback] Failed to save zoo-gateway profile: ${error instanceof Error ? error.message : String(error)}`,
