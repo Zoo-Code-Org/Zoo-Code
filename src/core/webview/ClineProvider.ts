@@ -4344,6 +4344,7 @@ export class ClineProvider
 		options: CreateTaskOptions & {
 			handoffExecutionContext?: DelegatedChildContext
 			segments?: MentionSegment[]
+			showChat?: boolean
 		} = {},
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
@@ -4434,6 +4435,12 @@ export class ClineProvider
 			await this.evictCurrentTask().catch(() => {
 				// Non-fatal
 			})
+		}
+
+		if (options.showChat) {
+			await this.postStateToWebview()
+			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
+			await this.postMessageToWebview({ type: "invoke", invoke: "newChat", text, images })
 		}
 
 		const task = new Task({

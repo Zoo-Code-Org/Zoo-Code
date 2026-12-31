@@ -603,6 +603,17 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		})
 	})
 
+	it("leaves the current task and chat intact when API provider validation fails", async () => {
+		const evict = vi.spyOn(provider, "evictCurrentTask")
+		const post = vi.spyOn(provider, "postMessageToWebview")
+		await expect(
+			provider.createTask("Test", undefined, undefined, { showChat: true }, { openAiApiKey: "inline-key" }),
+		).rejects.toThrow("Task provider is unavailable")
+
+		expect(evict).not.toHaveBeenCalled()
+		expect(post).not.toHaveBeenCalled()
+	})
+
 	describe("createTaskWithHistoryItem", () => {
 		it("should restore provider profile from history item when reopening task", async () => {
 			await provider.resolveWebviewView(mockWebviewView)

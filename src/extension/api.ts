@@ -243,16 +243,12 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			provider = this.sidebarProvider
 		}
 
-		await provider.evictCurrentTask()
-		await provider.postStateToWebview()
-		await provider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
-		await provider.postMessageToWebview({ type: "invoke", invoke: "newChat", text, images })
-
 		// API-driven tasks never stop to ask the user, so the hard stop is
 		// effectively unlimited. The soft repetition tier is disabled too:
 		// without a reachable hard stop it would reject every identical call
 		// with no escalation.
-		const options: CreateTaskOptions & { segments?: MentionSegment[] } = {
+		const options: CreateTaskOptions & { segments?: MentionSegment[]; showChat?: boolean } = {
+			showChat: true,
 			consecutiveMistakeLimit: Number.MAX_SAFE_INTEGER,
 			toolRepetitionSoftLimit: 0,
 			// The API caller authored the task text.
