@@ -184,6 +184,11 @@ import { PendingEditOperationStore, type PendingEditOperationInput } from "./Pen
  */
 
 type DelegatedChildContext = TaskExecutionContext
+type HistoryRestoreOptions = {
+	startTask?: boolean
+	skipPreparation?: boolean
+	inlineProvider?: { taskId: string; settings: ProviderSettings }
+}
 
 function runDelegationTransition<T>(
 	locks: Map<string, Promise<void>>,
@@ -1475,7 +1480,7 @@ export class ClineProvider
 
 	public createTaskWithHistoryItem(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean; skipPreparation?: boolean },
+		options?: HistoryRestoreOptions,
 	): Promise<Task> {
 		// History navigation can arrive concurrently (for example, two rapid
 		// showTaskWithId messages). Serialize the full eviction/installation
@@ -1523,26 +1528,36 @@ export class ClineProvider
 
 	private async createTaskWithHistoryItemUnlocked(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean; skipPreparation?: boolean },
+		options?: HistoryRestoreOptions,
 	): Promise<Task> {
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
 		// Rehydration after cancellation keeps the task's own provider. A
 		// changed or missing saved profile must not rebind a running task.
-		const liveTask = isRehydratingCurrentTask ? currentTask : currentTask?.parentTask
-		const liveProfile = liveTask?.taskId === historyItem.id && liveTask.apiConfiguration ? liveTask : undefined
-		if (historyItem.usesInlineProvider && !liveProfile?.usesInlineProvider) {
+		const retained = options?.inlineProvider
+		const inlineSettings =
+			retained?.taskId === historyItem.id
+				? retained.settings
+				: isRehydratingCurrentTask && currentTask.usesInlineProvider
+					? currentTask.apiConfiguration
+					: undefined
+		if (historyItem.usesInlineProvider && !inlineSettings) {
 			throw new Error("This task needs its original inline provider settings to resume")
 		}
-		const restoredProfile = liveProfile
-			? {
-					profileId: liveProfile.taskApiConfigId,
-					profileName: liveProfile.taskApiConfigName,
-					settings: structuredClone(liveProfile.apiConfiguration),
-				}
-			: historyItem.apiConfigId || historyItem.apiConfigName
-				? await this.providerSettingsManager.getTaskProfile(historyItem.apiConfigName, historyItem.apiConfigId)
-				: undefined
+		const restoredProfile = inlineSettings
+			? { profileId: undefined, profileName: undefined, settings: structuredClone(inlineSettings) }
+			: isRehydratingCurrentTask && currentTask.apiConfiguration
+				? {
+						profileId: currentTask.taskApiConfigId,
+						profileName: currentTask.taskApiConfigName,
+						settings: structuredClone(currentTask.apiConfiguration),
+					}
+				: historyItem.apiConfigId || historyItem.apiConfigName
+					? await this.providerSettingsManager.getTaskProfile(
+							historyItem.apiConfigName,
+							historyItem.apiConfigId,
+						)
+					: undefined
 		if (restoredProfile) {
 			const { organizationAllowList } = await this.getState()
 			if (!ProfileValidator.isProfileAllowed(restoredProfile.settings, organizationAllowList)) {
@@ -1625,7 +1640,12 @@ export class ClineProvider
 			consecutiveMistakeLimit: apiConfiguration.consecutiveMistakeLimit,
 			toolRepetitionSoftLimit: apiConfiguration.toolRepetitionSoftLimit,
 			historyItem: restoredProfile
-				? { ...historyItem, apiConfigName: restoredProfile.profileName, apiConfigId: restoredProfile.profileId }
+				? {
+						...historyItem,
+						apiConfigName: restoredProfile.profileName,
+						apiConfigId: restoredProfile.profileId,
+						usesInlineProvider: inlineSettings ? true : undefined,
+					}
 				: historyItem,
 			experiments,
 			rootTask: historyItem.rootTask,
@@ -5036,7 +5056,17 @@ export class ClineProvider
 				// settles interrupted create-subtask actions before allowing replay.
 				if (!settlementFailed) {
 					const { historyItem: parentHistory } = await this.getTaskWithId(parentTaskId)
-					await this.createTaskWithHistoryItem(parentHistory)
+					await this.createTaskWithHistoryItem(
+						parentHistory,
+						parentExecutionContext.usesInlineProvider
+							? {
+									inlineProvider: {
+										taskId: parentTaskId,
+										settings: parentExecutionContext.apiConfiguration,
+									},
+								}
+							: undefined,
+					)
 				}
 			} catch (rollbackError) {
 				this.log(
@@ -5115,15 +5145,7 @@ export class ClineProvider
 			// 1) Load parent from history and current persisted messages
 			const { historyItem } = await this.getTaskWithId(parentTaskId)
 			const childHistory = this.taskHistoryStore.get(childTaskId)
-			const child = this.getCurrentTask()
-			if (
-				historyItem.usesInlineProvider &&
-				(child?.taskId !== childTaskId ||
-					child.parentTask?.taskId !== parentTaskId ||
-					!child.parentTask.usesInlineProvider)
-			) {
-				throw new Error("This task needs its original inline provider settings to resume")
-			}
+
 			if (pendingActionId && childHistory?.pendingAction?.actionId !== pendingActionId) {
 				this.log(
 					`[reopenParentFromDelegation] Aborting: child ${childTaskId} pending action does not match ${pendingActionId}`,
@@ -5150,6 +5172,22 @@ export class ClineProvider
 			// Validate with the shared reducer before writing parent messages. Approval
 			// can outlive a child delegation. The atomic update validates again at commit.
 			completeDelegatedChild(historyItem, childHistory, completionResultSummary)
+
+			const child = this.getCurrentTask()
+			const parent = child?.taskId === childTaskId ? child.parentTask : undefined
+			const inlineProvider =
+				parent?.taskId === parentTaskId && parent.usesInlineProvider
+					? { taskId: parentTaskId, settings: structuredClone(parent.apiConfiguration) }
+					: undefined
+			if (historyItem.usesInlineProvider && !inlineProvider) {
+				throw new Error("This task needs its original inline provider settings to resume")
+			}
+			if (inlineProvider) {
+				const { organizationAllowList } = await this.getState()
+				if (!ProfileValidator.isProfileAllowed(inlineProvider.settings, organizationAllowList)) {
+					throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+				}
+			}
 
 			let parentClineMessages: ClineMessage[] = []
 			try {
@@ -5363,7 +5401,10 @@ export class ClineProvider
 
 			// 7) Reopen the parent from history as the sole active task (restores saved mode)
 			//    IMPORTANT: startTask=false to suppress resume-from-history ask scheduling
-			const parentInstance = await this.createTaskWithHistoryItem(updatedHistory, { startTask: false })
+			const parentInstance = await this.createTaskWithHistoryItem(
+				updatedHistory,
+				inlineProvider ? { startTask: false, inlineProvider } : { startTask: false },
+			)
 
 			// 8) Inject restored histories into the in-memory instance before resuming
 			if (parentInstance) {

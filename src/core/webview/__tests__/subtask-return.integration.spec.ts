@@ -180,6 +180,42 @@ describe("subtask return production contract (#2677)", () => {
 		await fs.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
 	})
 
+	it("resumes an inline parent after the child leaves the task registry", async () => {
+		const { parent: storedParent, child: storedChild } = savedCompletion(storage)
+		const inlineParent = { ...storedParent, usesInlineProvider: true }
+		await provider["taskHistoryStore"].upsert(inlineParent)
+		const settings = { apiProvider: providerIdentifiers.anthropic, apiKey: "inline-test-key" }
+		const liveParent = new Task({
+			provider,
+			apiConfiguration: settings,
+			historyItem: inlineParent,
+			startTask: false,
+			enableCheckpoints: false,
+			workspacePath: storage,
+		})
+		try {
+			child = await provider.createTaskWithHistoryItem(
+				{ ...storedChild, parentTask: liveParent },
+				{ startTask: false },
+			)
+			await expect(
+				provider.reopenParentFromDelegation({
+					parentTaskId: "parent",
+					childTaskId: "child",
+					completionResultSummary: "inline result",
+				}),
+			).resolves.toBe(true)
+			expect(provider.getCurrentTask()).toMatchObject({
+				taskId: "parent",
+				apiConfiguration: settings,
+				usesInlineProvider: true,
+			})
+			expect(savedCompletion(storage).parent).toMatchObject({ status: "active", usesInlineProvider: true })
+		} finally {
+			await liveParent.dispose()
+		}
+	})
+
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {
 		const completed = vi.fn()
 		provider.on(RooCodeEventName.TaskCompleted, completed)
