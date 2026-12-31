@@ -639,11 +639,9 @@ export const webviewMessageHandler = async (
 			try {
 				const customModes = await provider.customModesManager.getCustomModes()
 				await updateGlobalState("customModes", customModes)
-			} catch (error) {
-				provider.log(`Webview launch could not cache custom modes: ${error}`)
+			} finally {
+				await provider.hydrateWebviewTranscript(rendererEpoch)
 			}
-
-			await provider.hydrateWebviewTranscript(rendererEpoch)
 			void provider.workspaceTracker
 				?.initializeFilePaths()
 				.catch((err) => provider.log(`Workspace initialization error: ${err}`)) // Don't await.

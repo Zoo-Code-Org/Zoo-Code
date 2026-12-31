@@ -511,10 +511,9 @@ export const ExtensionStateContextProvider: React.FC<{
 						}
 					})
 					if (message.type === "clineMessagesSync") break
-					if (newState.apiConfiguration !== undefined || !rejectedDelta) {
-						setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
-					}
+					// A failed delta is not a launch snapshot. Hydrate only from an accepted state.
 					if (!rejectedDelta) {
+						setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
 						setDidHydrateState(true)
 						recordDiagnosticsHydration(true)
 					}

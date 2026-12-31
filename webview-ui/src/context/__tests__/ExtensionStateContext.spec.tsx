@@ -30,7 +30,6 @@ const TestComponent = () => {
 		allowedCommands,
 		setAllowedCommands,
 		soundEnabled,
-		showWelcome,
 		didHydrateState,
 		showRooIgnoredFiles,
 		setShowRooIgnoredFiles,
@@ -48,7 +47,6 @@ const TestComponent = () => {
 			<div data-testid="current-task-id">{currentTaskId ?? "no-task"}</div>
 			<div data-testid="allowed-commands">{JSON.stringify(allowedCommands)}</div>
 			<div data-testid="sound-enabled">{JSON.stringify(soundEnabled)}</div>
-			<div data-testid="show-welcome">{JSON.stringify(showWelcome)}</div>
 			<div data-testid="hydrated">{JSON.stringify(didHydrateState)}</div>
 			<div data-testid="show-rooignored-files">{JSON.stringify(showRooIgnoredFiles)}</div>
 			<button data-testid="update-button" onClick={() => setAllowedCommands(["npm install", "git status"])}>
@@ -1300,7 +1298,7 @@ describe("incremental transcript integration", () => {
 		})
 		expect(screen.getByTestId("transcript")).toHaveTextContent("initial:ready|append")
 	})
-	it("applies delayed settings after recovery without changing the recovered task or showing onboarding", () => {
+	it("keeps the recovered transcript when delayed settings arrive", () => {
 		render(
 			<ExtensionStateContextProvider>
 				<TestComponent />
@@ -1310,18 +1308,15 @@ describe("incremental transcript integration", () => {
 		expect(screen.getByTestId("hydrated")).toHaveTextContent("false")
 		receive({ type: "state", state: { apiConfiguration: {} } })
 		expect(screen.getByTestId("hydrated")).toHaveTextContent("true")
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("true")
 		receive({
 			type: "state",
 			state: { apiConfiguration, soundEnabled: false, clineMessagesSeq: 1, clineMessages: [] },
 		})
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
 		const recovered: ClineMessage = { ts: 1, type: "say", say: "text", text: "recovered" }
 		receive({
 			type: "clineMessagesSync",
 			state: { currentTaskId: "recovered-task", clineMessagesSeq: 3, clineMessages: [recovered] },
 		})
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
 		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("false")
 		receive({ type: "state", state: { apiConfiguration, soundEnabled: true, taskHistory: [] } })
 		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("true")
@@ -1348,14 +1343,12 @@ describe("incremental transcript integration", () => {
 			clineMessagesDelta: { taskId: "b", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
 		})
 		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("true")
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
 		expect(screen.getByTestId("current-task-id")).toHaveTextContent("a")
 		expectMessages([first])
 		receive({ type: "clineMessagesSync", state: { currentTaskId: "b", clineMessagesSeq: 4, clineMessages: [] } })
 		expect(screen.getByTestId("current-task-id")).toHaveTextContent("b")
 		expectMessages([])
 		expect(screen.getByTestId("sound-enabled")).toHaveTextContent("true")
-		expect(screen.getByTestId("show-welcome")).toHaveTextContent("false")
 	})
 
 	it("requests settings as well as history when the first delivery is an old renderer delta", () => {

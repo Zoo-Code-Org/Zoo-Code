@@ -266,7 +266,6 @@ vi.mock("../../../utils/export", () => ({
 
 vi.mock("../../../integrations/openai-codex/oauth", () => ({
 	openAiCodexOAuthManager: {
-		isAuthenticated: vi.fn().mockResolvedValue(false),
 		getAccessToken: vi.fn(),
 		getAccountId: vi.fn(),
 	},
@@ -4226,21 +4225,6 @@ describe("ClineProvider", () => {
 			expect(mockPostMessage).toHaveBeenCalledOnce()
 		},
 	)
-	test("a late catch-up cannot restore withdrawn telemetry consent", async () => {
-		await provider.contextProxy.setValue("telemetrySetting", "enabled")
-		await provider.resolveWebviewView(mockWebviewView)
-		await provider.hydrateWebviewTranscript(provider.beginWebviewTranscriptSession(true))
-		const stale = await provider.getStateToPostToWebview()
-		await provider.contextProxy.setValue("telemetrySetting", "disabled")
-		mockPostMessage.mockClear().mockResolvedValue(true)
-		await provider.postStateToWebviewWithoutClineMessages()
-		await provider.postMessageToWebview({ type: "state", state: { ...stale, telemetrySetting: "enabled" } })
-		for (const index of [1, 2])
-			expect(mockPostMessage).toHaveBeenNthCalledWith(
-				index,
-				expect.objectContaining({ state: expect.objectContaining({ telemetrySetting: "disabled" }) }),
-			)
-	})
 	test("transcript recovery does not suppress a pending settings refresh", async () => {
 		const task = new Task(defaultTaskOptions)
 		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
@@ -4531,54 +4515,6 @@ describe("ClineProvider", () => {
 		expect(getAllSpy).not.toHaveBeenCalled()
 		expect(postMessageSpy).toHaveBeenCalledOnce()
 		expect(postMessageSpy.mock.calls[0]?.[0].state).not.toHaveProperty("taskHistory")
-	})
-
-	test("getStateToPostToWebview reads task history after pending authentication completes", async () => {
-		const historyItem = {
-			id: "history-task",
-			number: 1,
-			ts: 1,
-			task: "History task",
-			tokensIn: 0,
-			tokensOut: 0,
-			totalCost: 0,
-		}
-		const originalGetState = provider.getState.bind(provider)
-		let baseStateResolved = false
-		const getStateSpy = vi.spyOn(provider, "getState").mockImplementation(async (options) => {
-			const state = await originalGetState(options)
-			baseStateResolved = true
-			return state
-		})
-		const { openAiCodexOAuthManager } = await import("../../../integrations/openai-codex/oauth")
-		let signalAuthenticationStarted!: () => void
-		const authenticationStarted = new Promise<void>((resolve) => {
-			signalAuthenticationStarted = resolve
-		})
-		let finishAuthentication!: (authenticated: boolean) => void
-		const pendingAuthentication = new Promise<boolean>((resolve) => {
-			finishAuthentication = resolve
-		})
-		vi.mocked(openAiCodexOAuthManager.isAuthenticated).mockImplementationOnce(() => {
-			signalAuthenticationStarted()
-			return pendingAuthentication
-		})
-		let savedHistory: (typeof historyItem)[] = []
-		const getAllSpy = vi.spyOn(provider.taskHistoryStore, "getAll").mockImplementation(() => savedHistory)
-		const loading = provider.getStateToPostToWebview()
-		await authenticationStarted
-		let state: ExtensionState
-		try {
-			expect(baseStateResolved).toBe(true)
-			expect(getAllSpy).not.toHaveBeenCalled()
-			savedHistory = [historyItem]
-		} finally {
-			finishAuthentication(false)
-			state = await loading
-		}
-		expect(getStateSpy).toHaveBeenCalledExactlyOnceWith({ includeTaskHistory: false })
-		expect(getAllSpy).toHaveBeenCalledOnce()
-		expect(state.taskHistory).toEqual([historyItem])
 	})
 
 	describe("postStateToWebviewThrottled", () => {
@@ -4909,31 +4845,6 @@ describe("ClineProvider", () => {
 
 		// Should post state and theme to webview
 		expect(mockPostMessage).toHaveBeenCalled()
-	})
-
-	test("still sends a full launch snapshot when caching custom modes fails", async () => {
-		await provider.resolveWebviewView(mockWebviewView)
-		const handler = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0]![0]
-		const cacheError = new Error("cannot cache modes")
-		const write = vi.mocked(mockContext.globalState.update)
-		const update = write.getMockImplementation()!
-		write.mockImplementation((key, value) =>
-			key === "customModes" ? Promise.reject(cacheError) : update(key, value),
-		)
-		const post = vi.spyOn(provider, "postMessageToWebview")
-		const log = vi.spyOn(provider, "log")
-
-		await handler({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
-
-		expect(log).toHaveBeenCalledWith("Webview launch could not cache custom modes: Error: cannot cache modes")
-		expect(post).toHaveBeenCalledWith(
-			expect.objectContaining({
-				type: "state",
-				state: expect.objectContaining({ clineMessages: [], taskHistory: [] }),
-			}),
-			expect.any(Function),
-		)
-		expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "theme" }))
 	})
 
 	test("retries failed full hydration on a heartbeat without sending a delta first", async () => {

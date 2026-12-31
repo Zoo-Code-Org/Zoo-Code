@@ -1890,16 +1890,6 @@ export class ClineProvider
 		}
 
 		try {
-			// An asynchronous hydration read can finish after another view withdrew consent.
-			if (message.type === "state" && message.state?.telemetrySetting !== undefined) {
-				message = {
-					...message,
-					state: {
-						...message.state,
-						telemetrySetting: this.contextProxy.getValue("telemetrySetting") ?? "unset",
-					},
-				}
-			}
 			const delivered = await this.view?.webview.postMessage(omitOriginalContentFromExtensionMessage(message))
 			// A successful full post or delta can supersede a delayed catch-up read.
 			if (
@@ -3593,6 +3583,10 @@ export class ClineProvider
 			autoCondenseContext: autoCondenseContext ?? true,
 			autoCondenseContextPercent: autoCondenseContextPercent ?? 100,
 			uriScheme: vscode.env.uriScheme,
+			taskHistory: includeTaskHistory
+				? this.taskHistoryStore.getAll().filter((item: HistoryItem) => item.ts && item.task)
+				: [],
+			telemetrySetting,
 			soundEnabled: soundEnabled ?? false,
 			ttsEnabled: ttsEnabled ?? false,
 			ttsSpeed: ttsSpeed ?? 1.0,
@@ -3645,7 +3639,6 @@ export class ClineProvider
 			maxWorkspaceFiles: maxWorkspaceFiles ?? 200,
 			cwd,
 			disabledTools,
-			telemetrySetting,
 			telemetryKey,
 			machineId,
 			vscodeTelemetryEnabled: vscode.env.isTelemetryEnabled,
@@ -3736,15 +3729,13 @@ export class ClineProvider
 					return undefined
 				}
 			})(),
-			// Read task data after the auth awaits so a late snapshot cannot replay earlier history.
+			// Read the focused transcript after asynchronous state collection.
 			currentTaskId: currentTask?.taskId,
 			currentTaskItem: currentTask?.taskId ? this.taskHistoryStore.get(currentTask.taskId) : undefined,
 			clineMessages: currentTask?.clineMessages || [],
 			currentTaskTodos: currentTask?.todoList || [],
 			messageQueue: currentTask?.messageQueueService?.messages,
-			taskHistory: includeTaskHistory
-				? this.taskHistoryStore.getAll().filter((item: HistoryItem) => item.ts && item.task)
-				: [],
+
 			...zooCodeState,
 			platform: process.platform,
 			arch: process.arch,
