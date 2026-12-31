@@ -23,6 +23,8 @@ import { buildApiHandler } from "../../api"
 import { hasManagedZooCodeSession } from "../../services/zoo-code-auth"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
+import type { ProviderCatalog } from "./providerCatalog"
+import { ProviderCatalogStore } from "./providerCatalogStore"
 import { taskProviderSnapshot } from "./taskProviderSnapshot"
 
 // Type-safe model migrations mapping
@@ -82,10 +84,18 @@ export class ProviderSettingsManager {
 	}
 
 	private readonly context: ExtensionContext
+	private readonly catalogReads = new WeakMap<
+		ProviderProfiles,
+		{
+			catalog: ProviderCatalog
+			readableProfiles: ProviderProfiles["apiConfigs"]
+		}
+	>()
 
 	constructor(
 		context: ExtensionContext,
 		private readonly onImport?: (modeConfigIds: Record<string, string>) => void,
+		private readonly catalogStore?: ProviderCatalogStore,
 	) {
 		this.context = context
 
@@ -109,6 +119,7 @@ export class ProviderSettingsManager {
 	 * Initialize config if it doesn't exist and run migrations.
 	 */
 	public async initialize() {
+		if (this.catalogStore) return
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
@@ -490,6 +501,10 @@ export class ProviderSettingsManager {
 	/** Read task settings without activating a profile or changing mode defaults. */
 	public async getTaskProfile(name?: string, profileId?: string) {
 		return this.lock(async () => {
+			if (this.catalogStore) {
+				const { catalog } = await this.catalogStore.read()
+				return taskProviderSnapshot(catalog, { kind: "saved", name, profileId })
+			}
 			const { apiConfigs } = await this.load()
 			return taskProviderSnapshot({ profiles: apiConfigs, selectedId: null }, { kind: "saved", name, profileId })
 		})
@@ -535,6 +550,13 @@ export class ProviderSettingsManager {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
 				const profile = this.findProfile(providerProfiles, params)
+				const loaded = this.catalogReads.get(providerProfiles)
+				if (loaded) {
+					const selected = taskProviderSnapshot(loaded.catalog, { kind: "saved", name: profile.name })
+					providerProfiles.currentApiConfigName = profile.name
+					await this.store(providerProfiles)
+					return { ...selected.settings, name: profile.name, id: selected.profileId }
+				}
 				providerProfiles.currentApiConfigName = profile.name
 				await this.store(providerProfiles)
 				return profile
@@ -696,7 +718,12 @@ export class ProviderSettingsManager {
 	public async import(providerProfiles: ProviderProfiles) {
 		try {
 			await this.lock(async () => {
-				await this.store(providerProfiles)
+				if (this.catalogStore) {
+					const current = await this.loadCatalog(this.catalogStore)
+					await this.store(Object.assign(current, providerProfiles))
+				} else {
+					await this.store(providerProfiles)
+				}
 				this.onImport?.({ ...providerProfiles.modeApiConfigs })
 			})
 		} catch (error) {
@@ -709,7 +736,11 @@ export class ProviderSettingsManager {
 	 */
 	public async resetAllConfigs() {
 		return await this.lock(async () => {
-			await this.context.secrets.delete(this.secretsKey)
+			if (this.catalogStore) {
+				await this.catalogStore.reset()
+			} else {
+				await this.context.secrets.delete(this.secretsKey)
+			}
 		})
 	}
 
@@ -717,7 +748,40 @@ export class ProviderSettingsManager {
 		return `${ProviderSettingsManager.SCOPE_PREFIX}api_config`
 	}
 
+	private async loadCatalog(store: ProviderCatalogStore): Promise<ProviderProfiles> {
+		const { catalog, active } = await store.read()
+		const apiConfigs = Object.fromEntries(
+			Object.entries(catalog.profiles).flatMap(([name, raw]) => {
+				const parsed = providerSettingsWithIdSchema.safeParse(raw)
+				return parsed.success ? [[name, parsed.data] as const] : []
+			}),
+		)
+		const currentApiConfigName = active?.name ?? ""
+		const profiles = {
+			apiConfigs,
+			currentApiConfigName,
+			modeApiConfigs: catalog.modeProfileIds,
+			cloudProfileIds: catalog.cloudProfileIds,
+		}
+		this.catalogReads.set(profiles, { catalog, readableProfiles: structuredClone(apiConfigs) })
+		return profiles
+	}
+
+	private toCatalog(catalog: ProviderCatalog, profiles: ProviderProfiles): ProviderCatalog {
+		const selected = Object.hasOwn(profiles.apiConfigs, profiles.currentApiConfigName)
+			? profiles.apiConfigs[profiles.currentApiConfigName]
+			: undefined
+		return {
+			...catalog,
+			profiles: profiles.apiConfigs,
+			selectedId: selected?.id || null,
+			modeProfileIds: profiles.modeApiConfigs,
+			cloudProfileIds: profiles.cloudProfileIds,
+		}
+	}
+
 	private async load(): Promise<ProviderProfiles> {
+		if (this.catalogStore) return this.loadCatalog(this.catalogStore)
 		try {
 			const content = await this.context.secrets.get(this.secretsKey)
 
@@ -807,6 +871,23 @@ export class ProviderSettingsManager {
 	}
 
 	private async store(providerProfiles: ProviderProfiles) {
+		if (this.catalogStore) {
+			const loaded = this.catalogReads.get(providerProfiles)
+			if (!loaded) throw new Error("Provider profiles must be read before updating the catalog")
+			const { catalog, readableProfiles } = loaded
+			const next = this.toCatalog(catalog, providerProfiles)
+			const profiles = Object.fromEntries(
+				Object.entries(catalog.profiles).filter(([name]) => !Object.hasOwn(readableProfiles, name)),
+			)
+			for (const [name, profile] of Object.entries(providerProfiles.apiConfigs)) {
+				if (!Object.hasOwn(readableProfiles, name) && Object.hasOwn(profiles, name)) {
+					throw new Error("An unreadable profile already uses this name")
+				}
+				profiles[name] = deepEqual(profile, readableProfiles[name]) ? catalog.profiles[name] : profile
+			}
+			await this.catalogStore.update(catalog.revision, () => ({ ...next, profiles }))
+			return
+		}
 		try {
 			await this.context.secrets.store(this.secretsKey, JSON.stringify(providerProfiles, null, 2))
 		} catch (error) {

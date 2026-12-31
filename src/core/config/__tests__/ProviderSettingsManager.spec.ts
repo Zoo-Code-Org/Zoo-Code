@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 // npx vitest src/core/config/__tests__/ProviderSettingsManager.spec.ts
 
 import {
@@ -14,6 +17,7 @@ import { makeExtensionContext } from "../../../test-utils/vscode"
 
 import { hasManagedZooCodeSession } from "../../../services/zoo-code-auth"
 import { ProviderSettingsManager, ProviderProfiles } from "../ProviderSettingsManager"
+import { ProviderCatalogStore } from "../providerCatalogStore"
 
 // `export()` builds an API handler per profile to read model capabilities. Mock
 // buildApiHandler with the real @roo-code/types model definitions so the token-field
@@ -2012,4 +2016,48 @@ describe("ProviderSettingsManager", () => {
 			expect(result.activeProfileId).toBe("local-id")
 		})
 	})
+})
+
+it("updates the catalog selection and saved profiles without dropping recovery data", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "provider-manager-catalog-"))
+	try {
+		let secret: string | undefined
+		const store = new ProviderCatalogStore(
+			directory,
+			{
+				get: async () => secret,
+				store: async (_key, raw) => {
+					secret = raw
+				},
+			},
+			"catalog",
+		)
+		const recovery = { id: "future", apiProvider: "future-provider", opaque: "recovery-data" }
+		await store.provision(() => ({
+			version: 1,
+			revision: "00000000-0000-4000-8000-000000000001",
+			selectedId: "a",
+			profiles: {
+				A: { id: "a", apiProvider: providerIdentifiers.anthropic, apiKey: "saved-key" },
+				B: { id: "b", apiProvider: providerIdentifiers.openai },
+				Recovery: recovery,
+			},
+		}))
+		const manager = new ProviderSettingsManager(mockContext, undefined, store)
+
+		await expect(manager.activateProfile({ id: "b" })).resolves.toMatchObject({
+			apiProvider: providerIdentifiers.openai,
+			name: "B",
+		})
+		expect((await store.read()).active?.settings).toEqual({ apiProvider: providerIdentifiers.openai })
+		await manager.saveConfig("A", { apiProvider: providerIdentifiers.anthropic, apiKey: "updated-key" })
+		expect((await store.read()).catalog.profiles.Recovery).toEqual(recovery)
+		await expect(manager.saveConfig("Recovery", { apiProvider: providerIdentifiers.anthropic })).rejects.toThrow(
+			"An unreadable profile already uses this name",
+		)
+		await manager.resetAllConfigs()
+		expect((await store.read()).catalog.profiles).toEqual({})
+	} finally {
+		await rm(directory, { recursive: true, force: true })
+	}
 })
