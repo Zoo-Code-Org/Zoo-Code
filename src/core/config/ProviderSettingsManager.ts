@@ -489,14 +489,20 @@ export class ProviderSettingsManager {
 		config: ProviderSettingsWithId,
 		mode: Mode,
 		expectedRevision?: string,
+		modeProfileIds?: Record<string, string>,
 	) {
-		return this.saveProfile(name, config, { mode, expectedRevision })
+		return this.saveProfile(name, config, { mode, expectedRevision, modeProfileIds })
 	}
 
 	private async saveProfile(
 		name: string,
 		config: ProviderSettingsWithId,
-		options: { ifAbsent?: boolean; mode?: Mode; expectedRevision?: string },
+		options: {
+			ifAbsent?: boolean
+			mode?: Mode
+			expectedRevision?: string
+			modeProfileIds?: Record<string, string>
+		},
 	) {
 		try {
 			return await this.lock(async () => {
@@ -505,11 +511,20 @@ export class ProviderSettingsManager {
 				if (options.expectedRevision !== undefined && loaded?.catalog.revision !== options.expectedRevision) {
 					throw new ProviderCatalogConflict()
 				}
+				if (!name.trim()) {
+					if (name !== "" || !loaded || options.mode === undefined || loaded.catalog.selectedId) {
+						throw new Error("Invalid provider profile name")
+					}
+					name = "default"
+					for (let suffix = 2; Object.hasOwn(loaded.catalog.profiles, name); suffix++) {
+						name = `default ${suffix}`
+					}
+				}
 				// Preserve the existing ID if this is an update to an existing config.
 				const existing = Object.hasOwn(providerProfiles.apiConfigs, name)
 					? providerProfiles.apiConfigs[name]
 					: undefined
-				if (options.ifAbsent && existing) return { id: existing.id || "", settings: existing }
+				if (options.ifAbsent && existing) return { id: existing.id || "", name, settings: existing }
 
 				const existingId = existing?.id
 				const id = config.id || existingId || this.generateId()
@@ -542,12 +557,17 @@ export class ProviderSettingsManager {
 						{ kind: "current" },
 					)
 					providerProfiles.currentApiConfigName = name
-					;(providerProfiles.modeApiConfigs ??= {})[options.mode] = id
+					providerProfiles.modeApiConfigs = {
+						...providerProfiles.modeApiConfigs,
+						[options.mode]: id,
+						...options.modeProfileIds,
+					}
 					await this.store(providerProfiles)
-					return { id, settings }
+					if (options.modeProfileIds) this.onImport?.({ ...providerProfiles.modeApiConfigs })
+					return { id, name, settings }
 				}
 				await this.store(providerProfiles)
-				return { id, settings: filteredConfig }
+				return { id, name, settings: filteredConfig }
 			})
 		} catch (error) {
 			throw new Error(`Failed to save config: ${error}`)
@@ -752,6 +772,18 @@ export class ProviderSettingsManager {
 		} catch (error) {
 			throw new Error(`Failed to set mode config: ${error}`)
 		}
+	}
+
+	public async setCatalogModeConfigs(modeProfileIds: Record<string, string>, expectedRevision: string) {
+		const store = this.catalogStore
+		if (!store) throw new Error("An authoritative catalog is required to set mode profiles")
+		await this.lock(async () => {
+			const { catalog } = await store.update(expectedRevision, (current) => ({
+				...current,
+				modeProfileIds: { ...current.modeProfileIds, ...modeProfileIds },
+			}))
+			this.onImport?.({ ...catalog.modeProfileIds })
+		})
 	}
 
 	/**

@@ -2379,6 +2379,7 @@ export class ClineProvider
 				catalogRevision,
 			)
 			id = saved.id
+			name = saved.name
 			providerSettings = saved.settings
 			this.localModeConfigIds.set(mode, id)
 		} else {
@@ -2606,7 +2607,7 @@ export class ClineProvider
 	// OpenRouter
 
 	async handleOpenRouterCallback(code: string) {
-		const { apiConfiguration, currentApiConfigName = "default" } = await this.getState()
+		const { apiConfiguration, currentApiConfigName = "default", providerCatalogRevision } = await this.getState()
 
 		let apiKey: string
 
@@ -2636,7 +2637,12 @@ export class ClineProvider
 			openRouterModelId: apiConfiguration?.openRouterModelId || openRouterDefaultModelId,
 		}
 
-		await this.upsertProviderProfile(currentApiConfigName, newConfiguration)
+		await this.upsertProviderProfile(
+			currentApiConfigName,
+			newConfiguration,
+			true,
+			providerCatalogRevision ?? undefined,
+		)
 	}
 
 	// Zoo Code Auth

@@ -252,6 +252,19 @@ describe("subtask return production contract (#2677)", () => {
 			})
 			expect(mirror).not.toHaveBeenCalled()
 
+			write.mockClear()
+			await api.setConfiguration({ timeFormat: "24h" })
+			expect(write).not.toHaveBeenCalled()
+			expect(proxy.getValue("timeFormat")).toBe("24h")
+			await api.setConfiguration({ openAiApiKey: "updated-through-api" })
+			expect((await catalog.read()).active?.settings.openAiApiKey).toBe("updated-through-api")
+			await api.setConfiguration({ openAiBaseUrl: "https://different.invalid/v1" })
+			expect((await catalog.read()).active?.settings).toEqual({
+				apiProvider: providerIdentifiers.openai,
+				openAiBaseUrl: "https://different.invalid/v1",
+			})
+			expect(proxy.getProviderSettings().openAiApiKey).toBe("legacy-key")
+
 			const previous = await catalog.read()
 			await catalog.update(previous.catalog.revision, (current) => ({ ...current, selectedId: "keyless" }))
 
@@ -292,6 +305,22 @@ describe("subtask return production contract (#2677)", () => {
 			})
 			expect(write).not.toHaveBeenCalled()
 			expect((await catalog.read()).catalog.profiles).not.toHaveProperty("Renamed")
+
+			await view.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openai,
+				openAiApiKey: "existing-key",
+			})
+			const emptySelection = await view.getStateToPostToWebview()
+			expect(emptySelection.currentApiConfigName).toBe("")
+			await webviewMessageHandler(view, {
+				type: "upsertApiConfiguration",
+				text: "",
+				apiConfiguration: { apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" },
+				catalogRevision: emptySelection.providerCatalogRevision ?? undefined,
+			})
+			const afterSetup = await catalog.read()
+			expect(afterSetup.active?.name).toBe("default 2")
+			expect(afterSetup.catalog.profiles.default).toMatchObject({ openAiApiKey: "existing-key" })
 
 			const beforeReset = await view.getStateToPostToWebview()
 			await view.providerSettingsManager.resetAllConfigs()

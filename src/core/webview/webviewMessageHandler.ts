@@ -2834,7 +2834,10 @@ export const webviewMessageHandler = async (
 			}
 			break
 		case "upsertApiConfiguration":
-			if (message.text && message.apiConfiguration) {
+			if (
+				(message.text || (message.text === "" && provider.contextProxy.providerCatalogStore)) &&
+				message.apiConfiguration
+			) {
 				if (provider.contextProxy.providerCatalogStore) {
 					if (typeof message.catalogRevision !== "string") {
 						void vscode.window.showWarningMessage(t("common:errors.save_api_config"))

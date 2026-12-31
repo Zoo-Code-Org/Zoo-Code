@@ -3,11 +3,16 @@ import { providerIdentifiers } from "@roo-code/types"
 
 import { act, fireEvent, renderWithExtensionState, screen, waitFor } from "@/utils/test-utils"
 import SettingsView from "../SettingsView"
+import { vscode } from "@src/utils/vscode"
 
 vi.mock("../../mcp/McpView", () => ({ default: () => null }))
 vi.mock("@src/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
 vi.mock("@/utils/TelemetryClient", () => ({ telemetryClient: { capture: vi.fn() } }))
-vi.mock("../ApiConfigManager", () => ({ default: () => null }))
+vi.mock("../ApiConfigManager", () => ({
+	default: ({ onRenameConfig }: { onRenameConfig: (oldName: string, newName: string) => void }) => (
+		<button onClick={() => onRenameConfig("A", "B")}>Rename profile</button>
+	),
+}))
 // Keep the real optional-field hook under the SettingsView-owned ApiOptions key.
 vi.mock("../ApiOptions", async () => {
 	const { OpenAI } = await import("../providers/OpenAI")
@@ -96,4 +101,35 @@ describe.each([
 			field === "openAiNativeBaseUrl" ? screen.getByPlaceholderText(inputId) : screen.getByTestId(inputId)
 		expect(input).toHaveValue("")
 	})
+})
+
+it("saves the confirmed name after a profile rename", async () => {
+	const state = {
+		currentApiConfigName: "A",
+		providerCatalogRevision: "before-rename",
+		apiConfiguration: { apiProvider: providerIdentifiers.openaiNative, openAiNativeApiKey: "test" },
+	}
+	renderWithExtensionState(<SettingsView onDone={vi.fn()} />, { state })
+	fireEvent.click(await screen.findByRole("button", { name: "Rename profile" }))
+	act(() => {
+		window.dispatchEvent(
+			new MessageEvent("message", {
+				data: {
+					type: "state",
+					state: { ...state, currentApiConfigName: "B", providerCatalogRevision: "after-rename" },
+				},
+			}),
+		)
+	})
+	const apiKey = document.querySelector('input[type="password"]')
+	if (!apiKey) throw new Error("API key input is missing")
+	fireEvent.input(apiKey, { target: { value: "edited-key" } })
+	fireEvent.click(await screen.findByTestId("save-button"))
+	expect(vscode.postMessage).toHaveBeenCalledWith(
+		expect.objectContaining({
+			type: "upsertApiConfiguration",
+			text: "B",
+			catalogRevision: "after-rename",
+		}),
+	)
 })

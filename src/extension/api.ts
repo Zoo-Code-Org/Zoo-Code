@@ -1,4 +1,5 @@
 import { EventEmitter } from "events"
+import { isDeepStrictEqual } from "node:util"
 import fs from "fs/promises"
 import * as path from "path"
 import * as os from "os"
@@ -20,6 +21,8 @@ import {
 	RooCodeEventName,
 	TaskCommandName,
 	isSecretStateKey,
+	taskProviderTuningSchema,
+	modelIdKeys,
 	IpcOrigin,
 	IpcMessageType,
 	TASK_START_FAILURE_ERROR_CODE,
@@ -31,9 +34,10 @@ import { IpcServer } from "@roo-code/ipc"
 import { userSegments } from "../shared/mentionSegments"
 
 import { Package } from "../shared/package"
-import type { Mode } from "../shared/modes"
+import { defaultModeSlug, type Mode } from "../shared/modes"
 import type { ClineProvider } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
+import { isCatalogProviderKey } from "../core/config/providerCatalog"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
 import { getErrorCode } from "../core/task-persistence/readFileWithMissingRetry"
@@ -664,6 +668,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		const values = withoutInvalidDisplaySettings(allValues, (key) =>
 			this.sidebarProvider.log(`[setConfiguration] Ignored an invalid value for ${key}`),
 		)
+		if (this.sidebarProvider.contextProxy.providerCatalogStore) {
+			await this.setCatalogConfiguration(values)
+			return
+		}
+
 		await this.sidebarProvider.contextProxy.setValues(values)
 		await this.sidebarProvider.providerSettingsManager.saveConfig(values.currentApiConfigName || "default", values)
 		if (values.modeApiConfigs) {
@@ -672,6 +681,50 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 					this.sidebarProvider.setModeConfig(mode as Mode, configId),
 				),
 			)
+		}
+		await this.sidebarProvider.postStateToWebview()
+	}
+
+	private async setCatalogConfiguration(values: RooCodeSettings) {
+		const { contextProxy, providerSettingsManager } = this.sidebarProvider
+		const { currentApiConfigName, listApiConfigMeta: _legacyMetadata, modeApiConfigs, ...rest } = values
+		const entries = Object.entries(rest)
+		const providerEntries = entries.filter(([key]) => isCatalogProviderKey(key))
+		const globals = Object.fromEntries(entries.filter(([key]) => !isCatalogProviderKey(key)))
+		const catalog = await providerSettingsManager.getCatalogState()
+		if (!catalog?.revision) throw new Error("Provider profiles are unavailable")
+		await contextProxy.setValues(globals)
+
+		if (providerEntries.length || currentApiConfigName) {
+			const name = currentApiConfigName || catalog.active?.name || ""
+			const profile = catalog.entries.find((entry) => entry.name === name)
+			const saved =
+				catalog.active?.name === name
+					? catalog.active.settings
+					: profile
+						? (await providerSettingsManager.getTaskProfile(name, profile.id)).settings
+						: undefined
+			const portable = new Set<string>([...taskProviderTuningSchema.keyof().options, ...modelIdKeys])
+			const routingChanged = providerEntries.some(
+				([key, value]) =>
+					!portable.has(key) &&
+					!isSecretStateKey(key) &&
+					!isDeepStrictEqual(saved?.[key as keyof ProviderSettings], value),
+			)
+			// A different endpoint or provider must use credentials supplied by the caller.
+			const settings = {
+				...(routingChanged ? { apiProvider: saved?.apiProvider } : saved),
+				...Object.fromEntries(providerEntries),
+			}
+			await providerSettingsManager.saveAndActivateConfig(
+				name,
+				settings,
+				contextProxy.getValue("mode") ?? defaultModeSlug,
+				catalog.revision,
+				modeApiConfigs,
+			)
+		} else if (modeApiConfigs) {
+			await providerSettingsManager.setCatalogModeConfigs(modeApiConfigs, catalog.revision)
 		}
 		await this.sidebarProvider.postStateToWebview()
 	}
