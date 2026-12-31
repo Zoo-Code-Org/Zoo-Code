@@ -1260,6 +1260,46 @@ describe("incremental transcript integration", () => {
 		vi.restoreAllMocks()
 	})
 
+	it("receives the baseline immediately when the child announces launch", () => {
+		function Launch() {
+			React.useEffect(() => {
+				vscode.postMessage({ type: "webviewDidLaunch", supportsClineMessagesDelta: true })
+			}, [])
+			return <Transcript />
+		}
+		vi.spyOn(vscode, "postMessage").mockImplementation((message) => {
+			if (message.type === "webviewDidLaunch") {
+				const row: ClineMessage = { ts: 1, type: "say", say: "text", text: "ready" }
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "state",
+							state: { currentTaskId: "initial", clineMessagesSeq: 1, clineMessages: [row] },
+						},
+					}),
+				)
+			}
+		})
+		render(
+			<ExtensionStateContextProvider>
+				<Launch />
+			</ExtensionStateContextProvider>,
+		)
+		expect(screen.getByTestId("transcript")).toHaveTextContent("initial:ready")
+		const next: ClineMessage = { ts: 2, type: "say", say: "text", text: "append" }
+		receive({
+			type: "state",
+			state: { currentTaskId: "initial", clineMessagesSeq: 2 },
+			clineMessagesDelta: {
+				taskId: "initial",
+				baseSeq: 1,
+				baseLength: 1,
+				length: 2,
+				updates: [{ index: 1, message: next }],
+			},
+		})
+		expect(screen.getByTestId("transcript")).toHaveTextContent("initial:ready|append")
+	})
 	it("applies delayed settings after recovery without changing the recovered task or showing onboarding", () => {
 		render(
 			<ExtensionStateContextProvider>
