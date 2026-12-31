@@ -49,9 +49,21 @@ it("separates task credentials from settings saved by task creation", () => {
 	})
 })
 
-it("requires the override to name a provider and rejects ambiguous selection", () => {
+it("requires routing and credential overrides to name a provider", () => {
 	expect(() => splitTaskConfiguration({ openAiApiKey: "task-only" })).toThrow("unavailable")
-	expect(() =>
-		splitTaskConfiguration({ currentApiConfigName: "A", apiProvider: providerIdentifiers.openai }),
-	).toThrow("Choose a saved profile")
+	expect(() => splitTaskConfiguration({ openAiBaseUrl: "https://custom.invalid" })).toThrow("unavailable")
+	expect(splitTaskConfiguration({ apiModelId: "model", rateLimitSeconds: 0 }).override).toEqual({
+		apiModelId: "model",
+		rateLimitSeconds: 0,
+	})
+})
+
+it("uses the named profile for the getConfiguration round trip", () => {
+	expect(
+		splitTaskConfiguration({
+			currentApiConfigName: "A",
+			apiProvider: providerIdentifiers.openai,
+			openAiApiKey: "ignored-key",
+		}),
+	).toEqual({ profileName: "A", override: undefined, globals: {} })
 })

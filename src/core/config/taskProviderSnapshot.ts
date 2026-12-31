@@ -19,15 +19,28 @@ type Selection =
 const indexKeys = new Set<string>(codebaseIndexProviderSchema.keyof().options)
 const taskProviderKeys = new Set<string>(PROVIDER_SETTINGS_KEYS.filter((key) => !indexKeys.has(key)))
 
+// These fields tune a task without changing its endpoint or credential source.
+const taskTuningKeys = new Set(["apiModelId", "rateLimitSeconds", "consecutiveMistakeLimit", "toolRepetitionSoftLimit"])
+
 export function splitTaskConfiguration(configuration: RooCodeSettings) {
 	const { currentApiConfigName: profileName, ...values } = configuration
 	const entries = Object.entries(values)
 	const providerEntries = entries.filter(([key, value]) => taskProviderKeys.has(key) && value !== undefined)
-	if (profileName && providerEntries.length)
-		throw new Error("Choose a saved profile or supply task provider settings")
+	// A named profile has precedence, including when the caller sends getConfiguration().
+	const override = !profileName && providerEntries.length ? Object.fromEntries(providerEntries) : undefined
+	const settings = override ? providerSettingsSchema.safeParse(override) : undefined
+	if (
+		settings &&
+		(!settings.success ||
+			(settings.data.apiProvider
+				? isRetiredProvider(settings.data.apiProvider)
+				: providerEntries.some(([key]) => !taskTuningKeys.has(key))))
+	) {
+		throw new Error("Task provider is unavailable")
+	}
 	return {
 		profileName,
-		override: providerEntries.length ? parseTaskProviderOverride(Object.fromEntries(providerEntries)) : undefined,
+		override: settings?.data,
 		globals: Object.fromEntries(entries.filter(([key]) => !taskProviderKeys.has(key))) as RooCodeSettings,
 	}
 }

@@ -652,6 +652,29 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		expect(task.setTaskApiConfigName).toHaveBeenCalledOnce()
 	})
 
+	it("applies task tuning to the selected saved settings without saving it to the profile", async () => {
+		await provider.contextProxy.setValue("currentApiConfigName", "work")
+		await provider.contextProxy.setValue("listApiConfigMeta", [
+			{ name: "work", id: "work-id", apiProvider: providerIdentifiers.anthropic },
+		])
+		const settings = { apiProvider: providerIdentifiers.anthropic, apiKey: "saved-key" }
+		const resolveProfile = vi.spyOn(provider.providerSettingsManager, "getTaskProfile").mockResolvedValue({
+			profileId: "work-id",
+			profileName: "work",
+			settings,
+		})
+		const saveProfile = vi.spyOn(provider.providerSettingsManager, "saveConfig")
+
+		await provider.createTask("Test", undefined, undefined, { startTask: false }, { rateLimitSeconds: 0 })
+
+		expect(resolveProfile).toHaveBeenCalledExactlyOnceWith("work", "work-id")
+		expect(vi.mocked(Task).mock.calls.at(-1)?.[0].handoffExecutionContext).toMatchObject({
+			usesInlineProvider: true,
+			apiConfiguration: { ...settings, rateLimitSeconds: 0 },
+		})
+		expect(saveProfile).not.toHaveBeenCalled()
+	})
+
 	describe("createTaskWithHistoryItem", () => {
 		it("should restore provider profile from history item when reopening task", async () => {
 			await provider.resolveWebviewView(mockWebviewView)

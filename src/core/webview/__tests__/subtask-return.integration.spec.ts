@@ -220,31 +220,55 @@ describe("subtask return production contract (#2677)", () => {
 		}
 	})
 
-	it("restores an inline parent if the replacement child cannot be created", async () => {
+	it("restores a nested inline parent and keeps its upstream return path after failed delegation", async () => {
+		const { parent: storedParent, child: storedChild } = savedCompletion(storage)
+		const inlineParent = { ...storedParent, usesInlineProvider: true }
+		await provider["taskHistoryStore"].upsert(inlineParent)
 		const settings = { apiProvider: providerIdentifiers.anthropic, apiKey: "inline-test-key" }
-		child.usesInlineProvider = true
-		child.apiConfiguration = settings
-		await provider["taskHistoryStore"].atomicReadAndUpdate("child", (item) => ({
-			...item,
-			usesInlineProvider: true,
-		}))
-		const failure = new Error("Child startup failed")
-		vi.spyOn(provider, "createTask").mockRejectedValueOnce(failure)
-
-		await expect(
-			provider.delegateParentAndOpenChild({
-				parentTaskId: "child",
-				message: "new child",
-				initialTodos: [],
-				mode: "code",
-			}),
-		).rejects.toBe(failure)
-
-		expect(provider.getCurrentTask()).toMatchObject({
-			taskId: "child",
+		const liveParent = new Task({
+			provider,
 			apiConfiguration: settings,
-			usesInlineProvider: true,
+			historyItem: inlineParent,
+			startTask: false,
+			enableCheckpoints: false,
+			workspacePath: storage,
 		})
+		try {
+			child = await provider.createTaskWithHistoryItem(
+				{ ...storedChild, usesInlineProvider: true, parentTask: liveParent, rootTask: liveParent },
+				{ startTask: false, inlineProvider: { taskId: storedChild.id, settings } },
+			)
+			await provider["taskHistoryStore"].atomicReadAndUpdate("child", (item) => ({
+				...item,
+				usesInlineProvider: true,
+			}))
+			const failure = new Error("Child startup failed")
+			vi.spyOn(provider, "createTask").mockRejectedValueOnce(failure)
+
+			await expect(
+				provider.delegateParentAndOpenChild({
+					parentTaskId: "child",
+					message: "new child",
+					initialTodos: [],
+					mode: "code",
+				}),
+			).rejects.toBe(failure)
+
+			const restored = provider.getCurrentTask()
+			expect(restored).toMatchObject({ taskId: "child", apiConfiguration: settings, usesInlineProvider: true })
+			expect(restored?.parentTask).toBe(liveParent)
+			expect(restored?.rootTaskId).toBe(liveParent.taskId)
+			await expect(
+				provider.reopenParentFromDelegation({
+					parentTaskId: "parent",
+					childTaskId: "child",
+					completionResultSummary: "nested result",
+				}),
+			).resolves.toBe(true)
+			expect(provider.getCurrentTask()).toMatchObject({ taskId: "parent", apiConfiguration: settings })
+		} finally {
+			await liveParent.dispose()
+		}
 	})
 
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {

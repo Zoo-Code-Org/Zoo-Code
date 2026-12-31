@@ -4353,10 +4353,19 @@ export class ClineProvider
 			throw new Error("Invalid task ID")
 		}
 
-		const { globals, profileName, override } = splitTaskConfiguration(configuration)
+		const { globals, profileName, override: requestedOverride } = splitTaskConfiguration(configuration)
 		const namedProfile = profileName ? await this.providerSettingsManager.getTaskProfile(profileName) : undefined
-		if ((namedProfile || override) && options.handoffExecutionContext) {
+		if ((namedProfile || requestedOverride) && options.handoffExecutionContext) {
 			throw new Error("Delegated tasks already have a provider snapshot")
+		}
+
+		let override = requestedOverride
+		if (override && !override.apiProvider) {
+			const { currentApiConfigName, listApiConfigMeta } = await this.getState({ includeTaskHistory: false })
+			const selectedId = listApiConfigMeta?.find(({ name }) => name === currentApiConfigName)?.id
+			if (!selectedId) throw new Error("Select a provider profile before starting a task")
+			const { settings } = await this.providerSettingsManager.getTaskProfile(currentApiConfigName, selectedId)
+			override = { ...settings, ...override }
 		}
 
 		if (configuration) {
@@ -5069,7 +5078,7 @@ export class ClineProvider
 				if (!settlementFailed && !this.getCurrentTask()) {
 					const { historyItem: parentHistory } = await this.getTaskWithId(parentTaskId)
 					await this.createTaskWithHistoryItem(
-						parentHistory,
+						{ ...parentHistory, parentTask: parent.parentTask, rootTask: parent.rootTask },
 						parentExecutionContext.usesInlineProvider
 							? {
 									inlineProvider: {
