@@ -10,7 +10,8 @@ CONSTANTS Fallback, KeepInlineSnapshot, RebindOnSave
 VARIABLES exists, active, result, source, settingsSource, detached, taskProvider
 vars == <<exists, active, result, source, settingsSource, detached, taskProvider>>
 Init == /\ source \in {"saved", "inline"} /\ exists \in BOOLEAN /\ active = "current" /\ result = "pending" /\ settingsSource = "pending" /\ detached = FALSE /\ taskProvider = source
-DetachChild == /\ source = "inline" /\ ~detached /\ result = "pending"
+(* A child returns, or parent restoration follows failed child startup. *)
+DetachTask == /\ source = "inline" /\ ~detached /\ result = "pending"
                /\ detached' = TRUE /\ UNCHANGED <<exists, active, result, source, settingsSource, taskProvider>>
 Restore == /\ result = "pending"
            /\ result' = IF exists /\ (~detached \/ KeepInlineSnapshot) THEN source ELSE IF Fallback THEN active ELSE "unavailable"
@@ -22,7 +23,7 @@ SaveSettings == /\ settingsSource = "pending"
 (* Mode, rename and delete can select a new saved profile without a request to rebind the task. *)
 ActivateAutomatically == /\ taskProvider' = IF RebindOnSave THEN active ELSE taskProvider
                          /\ UNCHANGED <<exists, active, result, source, settingsSource, detached>>
-Spec == Init /\ [][DetachChild \/ Restore \/ SaveSettings \/ ActivateAutomatically]_vars
+Spec == Init /\ [][DetachTask \/ Restore \/ SaveSettings \/ ActivateAutomatically]_vars
 SettingsUseSelectedProfile == settingsSource \in {"pending", active}
 ImplicitActionsKeepInlineTask == source = "inline" => taskProvider = source
 TaskUsesSavedProfile == /\ active = "current"

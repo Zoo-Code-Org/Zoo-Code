@@ -220,6 +220,33 @@ describe("subtask return production contract (#2677)", () => {
 		}
 	})
 
+	it("restores an inline parent if the replacement child cannot be created", async () => {
+		const settings = { apiProvider: providerIdentifiers.anthropic, apiKey: "inline-test-key" }
+		child.usesInlineProvider = true
+		child.apiConfiguration = settings
+		await provider["taskHistoryStore"].atomicReadAndUpdate("child", (item) => ({
+			...item,
+			usesInlineProvider: true,
+		}))
+		const failure = new Error("Child startup failed")
+		vi.spyOn(provider, "createTask").mockRejectedValueOnce(failure)
+
+		await expect(
+			provider.delegateParentAndOpenChild({
+				parentTaskId: "child",
+				message: "new child",
+				initialTodos: [],
+				mode: "code",
+			}),
+		).rejects.toBe(failure)
+
+		expect(provider.getCurrentTask()).toMatchObject({
+			taskId: "child",
+			apiConfiguration: settings,
+			usesInlineProvider: true,
+		})
+	})
+
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {
 		const completed = vi.fn()
 		provider.on(RooCodeEventName.TaskCompleted, completed)

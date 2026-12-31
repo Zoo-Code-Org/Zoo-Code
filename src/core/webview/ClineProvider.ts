@@ -4960,12 +4960,7 @@ export class ClineProvider
 		// Without this, the child's fire-and-forget startTask() races with step 5,
 		// and the last writer to globalState overwrites the other's changes—
 		// causing the parent's delegation fields to be lost.
-		const child = await this.createTask(message, undefined, parent as any, {
-			initialTodos,
-			initialStatus: "active",
-			startTask: false,
-			handoffExecutionContext,
-		})
+		let child: Task | undefined
 
 		// 5) Persist parent delegation metadata BEFORE the child starts writing.
 		//    atomicReadAndUpdate reads from the in-memory cache and writes back within a
@@ -4981,6 +4976,13 @@ export class ClineProvider
 		//    slip between the status snapshot and the write. An active child must never be
 		//    silently detached.
 		try {
+			const createdChild = await this.createTask(message, undefined, parent, {
+				initialTodos,
+				initialStatus: "active",
+				startTask: false,
+				handoffExecutionContext,
+			})
+			child = createdChild
 			await this.taskHistoryStore.atomicReadAndUpdate(parentTaskId, (historyItem) => {
 				if (pendingActionId && historyItem.pendingAction?.actionId !== pendingActionId) {
 					throw new Error(
@@ -4990,7 +4992,7 @@ export class ClineProvider
 				const awaitedChildStatus = historyItem.awaitingChildId
 					? this.taskHistoryStore.get(historyItem.awaitingChildId)?.status
 					: undefined
-				const delegated = delegateTaskToChild(historyItem, child.taskId, awaitedChildStatus)
+				const delegated = delegateTaskToChild(historyItem, createdChild.taskId, awaitedChildStatus)
 				return {
 					...delegated,
 					pendingAction:
@@ -5006,7 +5008,7 @@ export class ClineProvider
 			}
 		} catch (err) {
 			this.log(
-				`[delegateParentAndOpenChild] Failed to persist parent metadata for ${parentTaskId} -> ${child.taskId}: ${
+				`[delegateParentAndOpenChild] Failed to delegate task ${parentTaskId}: ${
 					(err as Error)?.message ?? String(err)
 				}`,
 			)
@@ -5016,7 +5018,7 @@ export class ClineProvider
 			// a rejected action and a replacement action from another host is
 			// never cleared, then propagate the original error.
 			let settlementFailed = false
-			if (pendingActionId && err instanceof LifecycleTransitionError) {
+			if (pendingActionId && (!child || err instanceof LifecycleTransitionError)) {
 				try {
 					const authoritative = await this.taskHistoryStore.clearPendingActionIfMatching(
 						parentTaskId,
@@ -5035,34 +5037,36 @@ export class ClineProvider
 					)
 				}
 			}
-			try {
-				// Only pop the stack if the child we just created is still on top.
-				// A concurrent delegation could have pushed another child since we created ours.
-				if (this.getCurrentTask()?.taskId === child.taskId) {
-					await this.removeClineFromStack()
+			if (child) {
+				try {
+					// Only pop the stack if the child we just created is still on top.
+					// A concurrent delegation could have pushed another child since we created ours.
+					if (this.getCurrentTask()?.taskId === child.taskId) {
+						await this.removeClineFromStack()
+					}
+				} catch (cleanupError) {
+					this.log(
+						`[delegateParentAndOpenChild] Failed to close paused child ${child.taskId} during rollback: ${
+							(cleanupError as Error)?.message ?? String(cleanupError)
+						}`,
+					)
 				}
-			} catch (cleanupError) {
-				this.log(
-					`[delegateParentAndOpenChild] Failed to close paused child ${child.taskId} during rollback: ${
-						(cleanupError as Error)?.message ?? String(cleanupError)
-					}`,
-				)
-			}
-			try {
-				await this.deleteTaskWithId(child.taskId, false)
-			} catch (cleanupError) {
-				this.log(
-					`[delegateParentAndOpenChild] Failed to delete paused child ${child.taskId} during rollback: ${
-						(cleanupError as Error)?.message ?? String(cleanupError)
-					}`,
-				)
+				try {
+					await this.deleteTaskWithId(child.taskId, false)
+				} catch (cleanupError) {
+					this.log(
+						`[delegateParentAndOpenChild] Failed to delete paused child ${child.taskId} during rollback: ${
+							(cleanupError as Error)?.message ?? String(cleanupError)
+						}`,
+					)
+				}
 			}
 			try {
 				// A failed settlement write leaves the rejected pending action in
 				// durable storage. Restoring the stored parent would replay it in
 				// this process, so leave the parent unrestored. Restart recovery also
 				// settles interrupted create-subtask actions before allowing replay.
-				if (!settlementFailed) {
+				if (!settlementFailed && !this.getCurrentTask()) {
 					const { historyItem: parentHistory } = await this.getTaskWithId(parentTaskId)
 					await this.createTaskWithHistoryItem(
 						parentHistory,
