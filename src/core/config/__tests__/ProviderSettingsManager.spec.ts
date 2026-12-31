@@ -2055,6 +2055,17 @@ it("updates the catalog selection and saved profiles without dropping recovery d
 		await expect(manager.saveConfig("Recovery", { apiProvider: providerIdentifiers.anthropic })).rejects.toThrow(
 			"An unreadable profile already uses this name",
 		)
+		const { catalog } = await store.read()
+		await store.update(catalog.revision, (current) => ({
+			...current,
+			selectedId: "empty",
+			profiles: { ...current.profiles, Empty: { id: "empty" } },
+		}))
+		await manager.saveConfig("A", { apiProvider: providerIdentifiers.anthropic })
+		expect((await store.read()).catalog.selectedId).toBe("empty")
+		await manager.saveConfig("Empty", { apiProvider: providerIdentifiers.openai })
+		expect((await store.read()).active?.name).toBe("Empty")
+
 		await manager.resetAllConfigs()
 		expect((await store.read()).catalog.profiles).toEqual({})
 	} finally {

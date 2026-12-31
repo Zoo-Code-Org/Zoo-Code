@@ -720,7 +720,7 @@ export class ProviderSettingsManager {
 			await this.lock(async () => {
 				if (this.catalogStore) {
 					const current = await this.loadCatalog(this.catalogStore)
-					await this.store(Object.assign(current, providerProfiles))
+					await this.store(Object.assign(current, providerProfiles), { replaceSelection: true })
 				} else {
 					await this.store(providerProfiles)
 				}
@@ -870,7 +870,7 @@ export class ProviderSettingsManager {
 		return apiConfig
 	}
 
-	private async store(providerProfiles: ProviderProfiles) {
+	private async store(providerProfiles: ProviderProfiles, options: { replaceSelection?: boolean } = {}) {
 		if (this.catalogStore) {
 			const loaded = this.catalogReads.get(providerProfiles)
 			if (!loaded) throw new Error("Provider profiles must be read before updating the catalog")
@@ -885,7 +885,24 @@ export class ProviderSettingsManager {
 				}
 				profiles[name] = deepEqual(profile, readableProfiles[name]) ? catalog.profiles[name] : profile
 			}
-			await this.catalogStore.update(catalog.revision, () => ({ ...next, profiles }))
+			// An unavailable selected profile can still be repaired. Keep its ID
+			// on unrelated writes while its entry remains in the catalog.
+			const selectedId =
+				next.selectedId ??
+				(!options.replaceSelection &&
+				!providerProfiles.currentApiConfigName &&
+				catalog.selectedId &&
+				Object.values(profiles).some(
+					(entry) =>
+						typeof entry === "object" &&
+						entry !== null &&
+						Object.hasOwn(entry, "id") &&
+						"id" in entry &&
+						entry.id === catalog.selectedId,
+				)
+					? catalog.selectedId
+					: null)
+			await this.catalogStore.update(catalog.revision, () => ({ ...next, profiles, selectedId }))
 			return
 		}
 		try {
