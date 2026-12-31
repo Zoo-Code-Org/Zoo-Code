@@ -1,7 +1,7 @@
 import { providerIdentifiers } from "@roo-code/types"
 
 import type { ProviderCatalog } from "../providerCatalog"
-import { taskProviderSnapshot } from "../taskProviderSnapshot"
+import { splitTaskConfiguration, taskProviderSnapshot } from "../taskProviderSnapshot"
 
 const catalog: ProviderCatalog = {
 	version: 1,
@@ -38,4 +38,20 @@ it("uses a saved ID after rename and refuses reuse of an old name", () => {
 	expect(() => taskProviderSnapshot(catalog, { kind: "saved", name: "A", profileId: "deleted" })).toThrow(
 		"saved task",
 	)
+})
+
+it("separates task credentials from settings saved by task creation", () => {
+	const override = { apiProvider: providerIdentifiers.openai, openAiApiKey: "task-only" }
+	expect(splitTaskConfiguration({ ...override, enableCheckpoints: false })).toEqual({
+		profileName: undefined,
+		override,
+		globals: { enableCheckpoints: false },
+	})
+})
+
+it("requires the override to name a provider and rejects ambiguous selection", () => {
+	expect(() => splitTaskConfiguration({ openAiApiKey: "task-only" })).toThrow("unavailable")
+	expect(() =>
+		splitTaskConfiguration({ currentApiConfigName: "A", apiProvider: providerIdentifiers.openai }),
+	).toThrow("Choose a saved profile")
 })

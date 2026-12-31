@@ -102,6 +102,7 @@ import { experimentDefault } from "../../shared/experiments"
 import { formatLanguage } from "../../shared/language"
 import { WebviewMessage } from "../../shared/WebviewMessage"
 import { EMBEDDING_MODEL_PROFILES } from "../../shared/embeddingModels"
+import { splitTaskConfiguration } from "../config/taskProviderSnapshot"
 import { ProfileValidator } from "../../shared/ProfileValidator"
 
 import { Terminal } from "../../integrations/terminal/Terminal"
@@ -4320,8 +4321,14 @@ export class ClineProvider
 			throw new Error("Invalid task ID")
 		}
 
+		const { globals, profileName, override } = splitTaskConfiguration(configuration)
+		const namedProfile = profileName ? await this.providerSettingsManager.getTaskProfile(profileName) : undefined
+		if ((namedProfile || override) && options.handoffExecutionContext) {
+			throw new Error("Delegated tasks already have a provider snapshot")
+		}
+
 		if (configuration) {
-			await this.setValues(configuration)
+			await this.setValues(globals)
 
 			// Global target on purpose: these writes set the global layer only. A workspace layer still
 			// affects the task while the workspace-command-lists gate is on; the settings dialog splits the scopes.
@@ -4347,10 +4354,6 @@ export class ClineProvider
 					)
 			}
 
-			if (configuration.currentApiConfigName) {
-				await this.setProviderProfile(configuration.currentApiConfigName)
-			}
-
 			// Register custom modes so the CustomModesManager knows about them.
 			// setValues writes to global state, but the manager overwrites that
 			// when it merges .roomodes + global settings on refresh.  Persisting
@@ -4364,26 +4367,34 @@ export class ClineProvider
 
 		const {
 			apiConfiguration,
+			mode,
 			enableCheckpoints,
 			checkpointTimeout,
 			experiments,
 			organizationAllowList,
 			diffFuzzyThreshold,
 		} = await this.getState()
-		const effectiveApiConfiguration = getEffectiveTaskApiConfiguration(
-			apiConfiguration,
-			options.handoffExecutionContext,
-		)
+		const taskSettings = namedProfile?.settings ?? override
+		const handoffExecutionContext =
+			options.handoffExecutionContext ??
+			(taskSettings
+				? {
+						mode: mode ?? defaultModeSlug,
+						apiConfigName: namedProfile?.profileName,
+						apiConfigId: namedProfile?.profileId,
+						apiConfiguration: taskSettings,
+					}
+				: undefined)
+		const effectiveApiConfiguration = getEffectiveTaskApiConfiguration(apiConfiguration, handoffExecutionContext)
 
-		// Single-open-task invariant: always enforce for user-initiated top-level tasks.
+		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
+			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+		}
+
 		if (!parentTask) {
 			await this.evictCurrentTask().catch(() => {
 				// Non-fatal
 			})
-		}
-
-		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
-			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
 		}
 
 		const task = new Task({
@@ -4406,6 +4417,7 @@ export class ClineProvider
 			startTask: false,
 			diffFuzzyThreshold,
 			...options,
+			handoffExecutionContext,
 			rateLimitClock: this.rateLimitClock,
 		})
 
