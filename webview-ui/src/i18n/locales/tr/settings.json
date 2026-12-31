@@ -319,7 +319,7 @@
 			"description": "Geçerli modda alt görev oluşturmayı ve alt görevleri tamamlamayı otomatik onayla",
 			"crossMode": {
 				"label": "Diğer modlardaki alt görevleri otomatik onayla",
-				"description": "Zoo'nun diğer modlarda onay olmadan alt görev oluşturmasına izin verir. Doğrudan mod değişiklikleri Mod ayarını izler.",
+				"description": "Zoo'nun diğer modlarda onay olmadan alt görev oluşturmasına izin verir. Doğrudan mod değişikliklerinde onay istemek için Mod ayarını kapatın. Bu alt görevler otomatik onaylanmaya devam eder.",
 				"requiresSubtasks": "Bu seçeneği kullanmak için Alt Görevler ayarını açın."
 			}
 		},

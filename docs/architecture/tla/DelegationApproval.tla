@@ -27,7 +27,7 @@
 \* Inputs: three settings, the current mode slug, and the target mode slug
 \* carried by the message (modeSlug; absent or empty for a streaming partial).
 \* Two built-in slugs stand for the restricted-to-privileged hop of the issue.
-\* Each sabotage config replaces one of Decision, SaveOverride, or CanLaunch.
+\* Each sabotage config replaces one of Decision, SaveOverride, CanLaunch, or Present.
 \* DelegationApprovalMC.tla defines the sabotage operators.
 \* Expected: the restored OverBlock variant rejects a same-mode ask.
 \* DroppedSave loses the enabled value. EarlyLaunch starts before consent.

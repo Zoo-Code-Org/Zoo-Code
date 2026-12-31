@@ -328,7 +328,7 @@ describe("App", () => {
 		expect(chatView.getAttribute("data-hidden")).toBe("true")
 	})
 
-	it("passes the requested setting to the Settings view", async () => {
+	it("clears the requested setting on ordinary tab navigation", async () => {
 		render(<AppWithProviders />)
 
 		act(() => {
@@ -347,6 +347,16 @@ describe("App", () => {
 			"data-target-setting-id",
 			"auto-approve-subtasks-cross-mode",
 		)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "action", action: "switchTab", tab: "settings" },
+				}),
+			)
+		})
+
+		expect(screen.getByTestId("settings-view")).not.toHaveAttribute("data-target-setting-id")
 	})
 
 	it.each([

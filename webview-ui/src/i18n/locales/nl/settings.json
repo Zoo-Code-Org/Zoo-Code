@@ -319,7 +319,7 @@
 			"description": "Keur het maken van subtaken in de huidige modus en het voltooien van subtaken automatisch goed",
 			"crossMode": {
 				"label": "Subtaken in andere modi automatisch goedkeuren",
-				"description": "Sta Zoo toe om subtaken in andere modi zonder goedkeuring te maken. Directe moduswisselingen volgen nog steeds de Modus-instelling.",
+				"description": "Sta Zoo toe om subtaken in andere modi zonder goedkeuring te maken. Schakel Modus uit om goedkeuring te vragen bij directe moduswisselingen. Deze subtaken blijven automatisch goedgekeurd.",
 				"requiresSubtasks": "Schakel Subtaken in om deze optie te gebruiken."
 			}
 		},

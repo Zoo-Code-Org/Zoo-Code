@@ -82,6 +82,7 @@ describe("AutoApproveDropdown", () => {
 			render(<AutoApproveDropdown />)
 			fireEvent.click(screen.getByTestId("auto-approve-dropdown-trigger"))
 			fireEvent.click(screen.getByRole("button", { name: "chat:autoApprove.crossModeSettings" }))
+			expect(screen.queryByRole("status")).not.toBeInTheDocument()
 
 			expect(postMessage).toHaveBeenCalledWith(
 				expect.objectContaining({

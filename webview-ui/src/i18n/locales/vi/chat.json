@@ -281,8 +281,8 @@
 		"proxyProvider": "Có vẻ bạn đang sử dụng nhà cung cấp dựa trên proxy. Hãy chắc chắn kiểm tra các nhật ký của nó và đảm bảo nó không viết lại các yêu cầu của Zoo."
 	},
 	"autoApprove": {
-		"crossModeAsk": "Tác vụ con ở chế độ khác cần được phê duyệt",
-		"crossModeApproved": "Tác vụ con ở chế độ khác được tự động phê duyệt",
+		"crossModeAsk": "Công việc phụ ở chế độ khác cần được phê duyệt",
+		"crossModeApproved": "Công việc phụ ở chế độ khác được tự động phê duyệt",
 		"crossModeSettings": "Quản lý phê duyệt ở chế độ khác",
 		"tooltipManage": "Quản lý cài đặt tự động phê duyệt",
 		"tooltipStatus": "Tự động phê duyệt được bật cho: {{toggles}}",

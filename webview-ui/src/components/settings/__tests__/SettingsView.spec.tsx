@@ -1427,10 +1427,15 @@ describe("SettingsView - cross-mode subtask override save round trip", () => {
 		fireEvent.focus(search)
 		fireEvent.change(search, { target: { value: "crossMode.label" } })
 
-		expect(await screen.findByRole("option", { name: /settings:autoApprove.subtasks/ })).toBeVisible()
+		fireEvent.click(await screen.findByRole("option", { name: /settings:autoApprove.subtasks/ }))
+
+		const row = screen.getByRole("group", { name: "settings:autoApprove.subtasks.crossMode.label" })
+		await waitFor(() => expect(row).toHaveClass("settings-highlight"))
+		expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" })
+		await waitFor(() => expect(row).not.toHaveClass("settings-highlight"), { timeout: 2500 })
 	})
 
-	it("navigates to the linked setting when Subtasks is off", async () => {
+	it("focuses the linked setting once when Subtasks is off", async () => {
 		renderWithExtensionState(
 			<SettingsView
 				onDone={vi.fn()}
@@ -1441,11 +1446,26 @@ describe("SettingsView - cross-mode subtask override save round trip", () => {
 		)
 
 		const override = screen.getByTestId("always-allow-cross-mode-subtasks-checkbox")
+		const row = screen.getByRole("group", { name: "settings:autoApprove.subtasks.crossMode.label" })
+		const focus = vi.fn()
+		row.focus = focus
 		expect(override).toBeDisabled()
-		await waitFor(() =>
-			expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(
-				override.closest("[data-setting-id]"),
-			),
+		expect(row).toContainElement(override)
+		expect(row).toHaveAttribute("tabindex", "-1")
+		await waitFor(() => expect(focus).toHaveBeenCalledWith({ preventScroll: true }))
+		const scroll = vi.mocked(Element.prototype.scrollIntoView)
+		expect(scroll.mock.contexts).toContain(row)
+		scroll.mockClear()
+
+		fireEvent.click(screen.getByRole("button", { name: "settings:sections.notifications" }))
+		expect(screen.getByTestId("sound-enabled-checkbox")).toBeVisible()
+		fireEvent.click(screen.getByRole("button", { name: "settings:sections.autoApprove" }))
+		await act(async () => {
+			await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+		})
+		expect(screen.getByTestId("always-allow-cross-mode-subtasks-checkbox")).toBeVisible()
+		expect(scroll.mock.contexts).not.toContain(
+			screen.getByRole("group", { name: "settings:autoApprove.subtasks.crossMode.label" }),
 		)
 	})
 

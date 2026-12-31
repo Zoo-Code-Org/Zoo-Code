@@ -321,7 +321,7 @@
 			"description": "Automatycznie zatwierdzaj tworzenie podzadań w bieżącym trybie i kończenie podzadań",
 			"crossMode": {
 				"label": "Automatycznie zatwierdzaj podzadania w innych trybach",
-				"description": "Zezwól Zoo na tworzenie podzadań w innych trybach bez zatwierdzania. Bezpośrednie zmiany trybu nadal podlegają ustawieniu Tryb.",
+				"description": "Zezwól Zoo na tworzenie podzadań w innych trybach bez zatwierdzania. Wyłącz Tryb, aby bezpośrednie zmiany trybu wymagały zatwierdzenia. Te podzadania nadal będą zatwierdzane automatycznie.",
 				"requiresSubtasks": "Włącz Podzadania, aby użyć tej opcji."
 			}
 		},

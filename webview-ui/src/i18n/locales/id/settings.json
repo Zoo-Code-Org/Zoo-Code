@@ -318,7 +318,7 @@
 			"description": "Setujui otomatis pembuatan subtugas dalam mode saat ini dan penyelesaian subtugas",
 			"crossMode": {
 				"label": "Setujui otomatis subtugas di mode lain",
-				"description": "Izinkan Zoo membuat subtugas di mode lain tanpa persetujuan. Pergantian mode langsung masih mengikuti pengaturan Mode.",
+				"description": "Izinkan Zoo membuat subtugas di mode lain tanpa persetujuan. Matikan Mode agar pergantian mode langsung memerlukan persetujuan. Subtugas ini tetap disetujui otomatis.",
 				"requiresSubtasks": "Aktifkan Subtugas untuk menggunakan opsi ini."
 			}
 		},

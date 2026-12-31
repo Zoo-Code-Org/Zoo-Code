@@ -18,7 +18,7 @@ for (const theme of visualThemes) {
 		const override = story.getByRole("checkbox", { name: "Auto-approve subtasks in other modes" })
 		await expect(override).toBeVisible()
 		await expect(override).not.toBeChecked()
-		await expect(override).toHaveAccessibleDescription(/Allow Zoo to create subtasks in other modes/)
+		await expect(override).toHaveAccessibleDescription(/Turn off Mode to require approval for direct mode switches/)
 		await expect(story).toHaveScreenshot(`auto-approve-settings-${theme.name}.png`)
 		await story.getByRole("button", { name: "Subtasks", exact: true }).click()
 		await expect(override).toBeDisabled()

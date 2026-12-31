@@ -1166,43 +1166,50 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 	// Determine which tab content to render (for indexing or active display)
 	const renderTab = isIndexing ? sectionNames[indexingTabIndex] : activeTab
 
+	const revealSetting = useCallback((settingId: string, behavior?: ScrollBehavior) => {
+		const settings = contentRef.current?.querySelectorAll<HTMLElement>("[data-setting-id]")
+		const setting = Array.from(settings ?? []).find(({ dataset }) => dataset.settingId === settingId)
+		setting?.scrollIntoView({ block: "center", behavior })
+		return setting
+	}, [])
+
+	const handledTargetSettingId = useRef<string | undefined>(undefined)
 	// The destination is ready after the initial search indexing visits each tab.
 	useEffect(() => {
-		if (isIndexing || activeTab !== targetSection || !targetSettingId) {
+		if (!targetSettingId) {
+			handledTargetSettingId.current = undefined
+			return
+		}
+		if (isIndexing || activeTab !== targetSection || handledTargetSettingId.current === targetSettingId) {
 			return
 		}
 		const frame = requestAnimationFrame(() => {
-			const settings = contentRef.current?.querySelectorAll<HTMLElement>("[data-setting-id]")
-			const setting = Array.from(settings ?? []).find(({ dataset }) => dataset.settingId === targetSettingId)
-			setting?.focus({ preventScroll: true })
-			setting?.scrollIntoView({ block: "center" })
+			const setting = revealSetting(targetSettingId)
+			if (setting) {
+				handledTargetSettingId.current = targetSettingId
+				setting.focus({ preventScroll: true })
+			}
 		})
 		return () => cancelAnimationFrame(frame)
-	}, [isIndexing, activeTab, targetSection, targetSettingId])
+	}, [isIndexing, activeTab, targetSection, targetSettingId, revealSetting])
 
-	// Handle search navigation - switch to the correct tab and scroll to the element
+	// Handle search navigation - switch to the correct tab and scroll to the element.
 	const handleSearchNavigate = useCallback(
 		(section: SectionName, settingId: string) => {
-			// Switch to the correct tab
 			handleTabChange(section)
 
-			// Wait for the tab to render, then find element by settingId and scroll to it
+			// Wait for the tab to render before revealing and highlighting the result.
 			requestAnimationFrame(() => {
 				setTimeout(() => {
-					const element = document.querySelector(`[data-setting-id="${settingId}"]`)
-					if (element) {
-						element.scrollIntoView({ behavior: "smooth", block: "center" })
-
-						// Add highlight animation
-						element.classList.add("settings-highlight")
-						setTimeout(() => {
-							element.classList.remove("settings-highlight")
-						}, 1500)
+					const setting = revealSetting(settingId, "smooth")
+					if (setting) {
+						setting.classList.add("settings-highlight")
+						setTimeout(() => setting.classList.remove("settings-highlight"), 1500)
 					}
-				}, 100) // Small delay to ensure tab content is rendered
+				}, 100)
 			})
 		},
-		[handleTabChange],
+		[handleTabChange, revealSetting],
 	)
 
 	return (

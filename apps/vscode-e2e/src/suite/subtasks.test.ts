@@ -27,6 +27,7 @@ import {
 	SUBTASK_INTERRUPT_PARENT_PROMPT,
 	SUBTASK_INTERRUPT_PARENT_RESULT,
 	SUBTASK_PARENT_PROMPT,
+	SUBTASK_RETRY_PARENT_PROMPT,
 	SUBTASK_XPROFILE_DIFFERENT_CHILD_RESULT,
 	SUBTASK_XPROFILE_PARENT_PROMPT,
 	SUBTASK_XPROFILE_PARENT_RESULT,
@@ -119,6 +120,62 @@ const waitForDelayedSubtaskStreamDrain = async (delayedRequestStartedAt: number 
 
 suite("Roo Code Subtasks", function () {
 	setDefaultSuiteTimeout(this)
+
+	test("Orchestrator retries a Code handoff after enabling cross-mode approval with Mode off", async () => {
+		const api = globalThis.api
+		const handoffAsks = new Map<string, ClineMessage>()
+		const messageHandler = ({ taskId, message }: { taskId: string; message: ClineMessage }) => {
+			if (isCompletedAsk(message) && message.ask === "tool" && message.text?.includes('"tool":"newTask"')) {
+				handoffAsks.set(taskId, message)
+			}
+		}
+
+		api.on(RooCodeEventName.Message, messageHandler)
+
+		try {
+			const parentId = await api.startNewTask({
+				configuration: {
+					mode: "orchestrator",
+					alwaysAllowModeSwitch: false,
+					alwaysAllowSubtasks: true,
+					alwaysAllowCrossModeSubtasks: false,
+					autoApprovalEnabled: true,
+					enableCheckpoints: false,
+				},
+				text: SUBTASK_RETRY_PARENT_PROMPT,
+			})
+			await waitFor(() => handoffAsks.has(parentId))
+			const firstAsk = handoffAsks.get(parentId)
+			assert.ok(firstAsk?.text?.includes('"modeSlug":"code"'), "Expected a handoff into Code")
+			assert.ok(firstAsk && !firstAsk.isAnswered, "Expected the first handoff to ask")
+
+			await api.setConfiguration({ alwaysAllowCrossModeSubtasks: true })
+			await api.sendMessage("again")
+
+			let childId: string | undefined
+			await waitFor(async () => {
+				const retry = handoffAsks.get(parentId)
+				if (retry && retry.ts !== firstAsk.ts) {
+					assert.strictEqual(
+						retry.autoApprovalDecision,
+						"approve",
+						"Expected the retry to skip manual approval",
+					)
+					assert.strictEqual(retry.isAnswered, true)
+				}
+				childId = (await api.getTaskHistoryItem(parentId))?.childIds?.[0]
+				return childId !== undefined
+			})
+
+			assert.ok(childId, "Expected a child task without approving the retry")
+			assert.strictEqual((await api.getTaskHistoryItem(childId))?.mode, "code")
+		} finally {
+			api.off(RooCodeEventName.Message, messageHandler)
+			while (api.getCurrentTaskStack().length > 0) {
+				await api.clearCurrentTask()
+			}
+		}
+	})
 
 	test("child completing on its first response returns to parent", async () => {
 		const api = globalThis.api
