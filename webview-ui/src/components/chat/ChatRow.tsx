@@ -1044,6 +1044,12 @@ export const ChatRowContent = ({
 								<ToolUseBlock>
 									<div className="p-2">
 										<div className="mb-2 break-words">{tool.content}</div>
+										{tool.inputImage && (
+											<div className="mb-2 break-all text-xs">
+												{t("chat:fileOperations.uploadImageToOpenRouter")}{" "}
+												<bdi>{tool.inputImage}</bdi>
+											</div>
+										)}
 										<div className="flex items-center gap-1 text-xs text-vscode-descriptionForeground">
 											{tool.path}
 										</div>

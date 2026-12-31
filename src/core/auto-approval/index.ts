@@ -81,7 +81,11 @@ function namedFiles(tool: ClineSayTool): { paths: string[]; hasUnnamedFiles: boo
 	const batched = [...(tool.batchFiles ?? []), ...(tool.batchDiffs ?? []), ...(tool.batchDirs ?? [])]
 
 	return {
-		paths: [...(tool.path === undefined ? [] : [tool.path]), ...batched.map((file) => file.path)],
+		paths: [
+			...(tool.path === undefined ? [] : [tool.path]),
+			...(tool.tool === "generateImage" && tool.inputImage !== undefined ? [tool.inputImage] : []),
+			...batched.map((file) => file.path),
+		],
 		hasUnnamedFiles: !!tool.additionalFileCount,
 	}
 }
@@ -597,26 +601,28 @@ export async function checkAutoApproval({
 			return { decision: "ask" }
 		}
 
-		const isOutsideWorkspace = targets
-			? targets.some((target) => target.isOutsideWorkspace)
-			: !!tool.isOutsideWorkspace
-
 		if (isReadOnlyToolAction(tool)) {
-			// A file listed in `allowedReadFiles` may be read without the blanket
-			// `alwaysAllowReadOnly` permission. Such a pattern names its
-			// location, including outside the workspace, so it also stands in for
-			// `alwaysAllowReadOnlyOutsideWorkspace`.
+			const isOutsideWorkspace = targets
+				? targets.some((target) => target.isOutsideWorkspace)
+				: !!tool.isOutsideWorkspace
 			const isAllowedReadFile = await isReadAllowedByPatterns(tool, targets, cwd, state)
-
 			const isReadAllowed =
 				isAllowedReadFile ||
 				(state.alwaysAllowReadOnly === true &&
 					(!isOutsideWorkspace || state.alwaysAllowReadOnlyOutsideWorkspace === true))
-
 			return isReadAllowed ? { decision: "approve" } : { decision: "ask" }
 		}
 
 		if (isWriteToolAction(tool)) {
+			if (tool.tool === "generateImage" && tool.inputImage !== undefined) {
+				// An upload needs direct consent. A write rule alone cannot authorize
+				// the input read or bind a linked output to its destination.
+				return { decision: "ask" }
+			}
+
+			const isOutsideWorkspace = targets
+				? targets.some((target) => target.isOutsideWorkspace)
+				: !!tool.isOutsideWorkspace
 			// A file listed in `allowedWriteFiles` may be written without the
 			// blanket `alwaysAllowWrite` permission. Such a pattern names its
 			// location, including outside the workspace, so it also stands in for

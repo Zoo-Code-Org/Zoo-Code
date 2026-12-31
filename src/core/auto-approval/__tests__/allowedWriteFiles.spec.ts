@@ -1,6 +1,9 @@
 // npx vitest run core/auto-approval/__tests__/allowedWriteFiles.spec.ts
 
+import path from "path"
+
 import { checkAutoApproval } from ".."
+import type { ApprovalFileTarget } from "../../../shared/tools"
 import { CWD, baseState, type State } from "./fixtures"
 
 const askToWrite = async ({
@@ -139,6 +142,54 @@ describe("allowedWriteFiles auto-approval", () => {
 		// The same relative path, in another workspace, is another file.
 		expect(await askToWrite({ path: "notes.md", cwd: "/path/to/other-repo", state })).toEqual({
 			decision: "ask",
+		})
+	})
+
+	describe("image generation with an input", () => {
+		const cwd = process.cwd()
+		const input = path.resolve(cwd, "../fixtures/input.png")
+		const output = path.resolve(cwd, "output.png")
+		const targets = [
+			{ absolutePath: output, isOutsideWorkspace: false },
+			{ absolutePath: input, isOutsideWorkspace: true },
+		]
+		const approveImage = (state: Partial<State>, fileTargets: readonly ApprovalFileTarget[] = targets) =>
+			checkAutoApproval({
+				state: { ...baseState, ...state },
+				cwd,
+				ask: "tool",
+				text: JSON.stringify({ tool: "generateImage", path: "output.png", inputImage: input }),
+				fileTargets,
+			})
+
+		it.each<Partial<State>>([
+			{ allowedWriteFiles: [output] },
+			{ alwaysAllowWrite: true, alwaysAllowReadOnly: true },
+			{ allowedReadFiles: [input] },
+			{ allowedReadFiles: [input], allowedWriteFiles: [output] },
+			{ allowedWriteFiles: [input, output] },
+			{ alwaysAllowWrite: true, alwaysAllowReadOnly: true, alwaysAllowReadOnlyOutsideWorkspace: true },
+		])("asks for direct upload consent with permissions %s", async (state) => {
+			expect(await approveImage(state)).toEqual({ decision: "ask" })
+		})
+
+		it("asks when the output names a linked destination", async () => {
+			expect(
+				await approveImage({ allowedReadFiles: [input], allowedWriteFiles: [output] }, [
+					{
+						absolutePath: output,
+						requestedAbsolutePath: path.join(cwd, "linked-output.png"),
+						isOutsideWorkspace: false,
+					},
+					targets[1],
+				]),
+			).toEqual({ decision: "ask" })
+		})
+
+		it("asks if the input target is missing", async () => {
+			expect(
+				await approveImage({ allowedReadFiles: [input], allowedWriteFiles: [output] }, [targets[0]]),
+			).toEqual({ decision: "ask" })
 		})
 	})
 

@@ -207,6 +207,7 @@
 		"wantsToGenerateImage": "Zoo एक छवि बनाना चाहता है",
 		"wantsToGenerateImageOutsideWorkspace": "Zoo कार्यक्षेत्र के बाहर एक छवि बनाना चाहता है",
 		"wantsToGenerateImageProtected": "Zoo एक संरक्षित स्थान पर छवि बनाना चाहता है",
+		"uploadImageToOpenRouter": "यह इनपुट इमेज OpenRouter (openrouter.ai) को भेजें:",
 		"didGenerateImage": "Zoo ने एक छवि बनाई"
 	},
 	"directoryOperations": {
@@ -504,6 +505,11 @@
 		"userEdits": "उपयोगकर्ता के संपादन",
 		"consoleLogs": "कंसोल लॉग",
 		"openFileAriaLabel": "फ़ाइल खोलें: {{path}}"
+	},
+	"staleAskDraft": {
+		"title": "Your reply was not sent",
+		"message": "The request changed. Your message is saved here.",
+		"restore": "Restore message"
 	},
 	"diffView": {
 		"hiddenLines_one": "{{count}} छिपी हुई पंक्ति",

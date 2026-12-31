@@ -533,6 +533,7 @@ describe("ChatView scroll behavior regression coverage", () => {
 					type: "ask",
 					ask: "tool",
 					ts: baseTs + 4,
+					askToken: "complete-subtask-ask",
 					text: JSON.stringify({ tool: "finishTask" }),
 				},
 			])
@@ -548,7 +549,13 @@ describe("ChatView scroll behavior regression coverage", () => {
 		)
 
 		fireEvent.click(completeButton)
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse: "yesButtonClicked" })
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "askResponse",
+				askResponse: "yesButtonClicked",
+				askToken: "complete-subtask-ask",
+			}),
+		)
 	})
 
 	it("keeps two-button approvals actionable while browsing history", async () => {
@@ -565,6 +572,7 @@ describe("ChatView scroll behavior regression coverage", () => {
 					type: "ask",
 					ask: "tool",
 					ts: baseTs + 3,
+					askToken: "edit-batch-ask",
 					text: JSON.stringify({ tool: "editedExistingFile", batchDiffs: [] }),
 				},
 			])
@@ -582,7 +590,13 @@ describe("ChatView scroll behavior regression coverage", () => {
 		expect(denyButton.closest("[data-tooltip]")?.getAttribute("data-tooltip")).toBe("chat:edit-batch.deny.title")
 
 		fireEvent.click(denyButton)
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse: "noButtonClicked" })
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "askResponse",
+				askResponse: "noButtonClicked",
+				askToken: "edit-batch-ask",
+			}),
+		)
 	})
 
 	it("hydration completion cannot override user escape hatch", async () => {

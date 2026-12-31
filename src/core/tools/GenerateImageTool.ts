@@ -1,7 +1,9 @@
 import path from "path"
+import { constants, type BigIntStats } from "fs"
 import fs from "fs/promises"
 import * as vscode from "vscode"
 import {
+	type ClineSayTool,
 	GenerateImageParams,
 	IMAGE_GENERATION_MODEL_IDS,
 	IMAGE_GENERATION_MODELS,
@@ -12,12 +14,25 @@ import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { fileExistsAtPath } from "../../utils/fs"
 import { getReadablePath } from "../../utils/path"
-import { isPathOutsideWorkspace } from "../../utils/pathUtils"
+import { isPathOutsideWorkspace, isRealPathOutsideWorkspace } from "../../utils/pathUtils"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
 import { OpenRouterHandler } from "../../api/providers/openrouter"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
-import type { ToolUse } from "../../shared/tools"
+import type { ApprovalFileTarget, ToolUse } from "../../shared/tools"
 import { t } from "../../i18n"
+
+export function isSameImageVersion(expected: BigIntStats, actual: BigIntStats, platform = process.platform): boolean {
+	return (
+		expected.isFile() &&
+		actual.isFile() &&
+		expected.ino !== 0n &&
+		expected.ino === actual.ino &&
+		(platform === "win32" || expected.dev === actual.dev) &&
+		expected.size === actual.size &&
+		expected.mtimeNs === actual.mtimeNs &&
+		expected.ctimeNs === actual.ctimeNs
+	)
+}
 
 export class GenerateImageTool extends BaseTool<"generate_image"> {
 	readonly name = "generate_image" as const
@@ -63,7 +78,9 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 			return
 		}
 
-		let inputImageData: string | undefined
+		let inputTarget: ApprovalFileTarget | undefined
+		let inputVersion: BigIntStats | undefined
+		let inputMimeType: string | undefined
 		if (inputImagePath) {
 			const inputImageFullPath = path.resolve(task.cwd, inputImagePath)
 
@@ -84,38 +101,32 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 				return
 			}
 
-			try {
-				const imageBuffer = await fs.readFile(inputImageFullPath)
-				const imageExtension = path.extname(inputImageFullPath).toLowerCase().replace(".", "")
+			const imageExtension = path.extname(inputImageFullPath).toLowerCase().slice(1)
+			const supportedFormats = ["png", "jpg", "jpeg", "gif", "webp"]
+			if (!supportedFormats.includes(imageExtension)) {
+				const message = `Unsupported image format: ${imageExtension}. Supported formats: ${supportedFormats.join(", ")}`
+				await task.say("error", message)
+				task.didToolFailInCurrentTurn = true
+				pushToolResult(formatResponse.toolError(message))
+				return
+			}
 
-				const supportedFormats = ["png", "jpg", "jpeg", "gif", "webp"]
-				if (!supportedFormats.includes(imageExtension)) {
-					await task.say(
-						"error",
-						`Unsupported image format: ${imageExtension}. Supported formats: ${supportedFormats.join(", ")}`,
-					)
-					task.didToolFailInCurrentTurn = true
-					pushToolResult(
-						formatResponse.toolError(
-							`Unsupported image format: ${imageExtension}. Supported formats: ${supportedFormats.join(", ")}`,
-						),
-					)
+			try {
+				const absolutePath = await fs.realpath(inputImageFullPath)
+				if (!task.rooIgnoreController?.validateAccess(absolutePath)) {
+					await task.say("rooignore_error", absolutePath)
+					pushToolResult(formatResponse.rooIgnoreError(absolutePath))
 					return
 				}
-
-				const mimeType = imageExtension === "jpg" ? "jpeg" : imageExtension
-				inputImageData = `data:image/${mimeType};base64,${imageBuffer.toString("base64")}`
+				inputTarget = { absolutePath, isOutsideWorkspace: await isRealPathOutsideWorkspace(absolutePath) }
+				inputVersion = await fs.stat(absolutePath, { bigint: true })
+				if (!inputVersion.isFile()) {
+					throw new Error("The input image must be a regular file.")
+				}
+				inputMimeType = imageExtension === "jpg" ? "jpeg" : imageExtension
 			} catch (error) {
-				await task.say(
-					"error",
-					`Failed to read input image: ${error instanceof Error ? error.message : "Unknown error"}`,
-				)
 				task.didToolFailInCurrentTurn = true
-				pushToolResult(
-					formatResponse.toolError(
-						`Failed to read input image: ${error instanceof Error ? error.message : "Unknown error"}`,
-					),
-				)
+				await handleError("resolving input image", error as Error)
 				return
 			}
 		}
@@ -162,30 +173,68 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 		const fullPath = path.resolve(task.cwd, relPath)
 		const isOutsideWorkspace = isPathOutsideWorkspace(fullPath)
 
-		const sharedMessageProps = {
-			tool: "generateImage" as const,
+		const approvalMessage: ClineSayTool = {
+			tool: "generateImage",
 			path: getReadablePath(task.cwd, relPath),
 			content: prompt,
 			isOutsideWorkspace,
 			isProtected: isWriteProtected,
+			inputImage: inputTarget?.absolutePath,
 		}
 
 		try {
 			task.consecutiveMistakeCount = 0
 
-			const approvalMessage = JSON.stringify({
-				...sharedMessageProps,
-				content: prompt,
-				...(inputImagePath && { inputImage: getReadablePath(task.cwd, inputImagePath) }),
-			})
-
-			const didApprove = await askApproval("tool", approvalMessage, undefined, isWriteProtected)
+			const didApprove = await askApproval(
+				"tool",
+				JSON.stringify(approvalMessage),
+				undefined,
+				isWriteProtected,
+				inputTarget
+					? {
+							fileTargets: [{ absolutePath: fullPath, isOutsideWorkspace }, inputTarget],
+							disallowQueuedApproval: true,
+						}
+					: undefined,
+			)
 
 			if (!didApprove) {
 				return
 			}
 
-			const openRouterHandler = new OpenRouterHandler({} as any)
+			const cancellationGeneration = task.cancellationGeneration
+			let inputImageData: string | undefined
+			if (inputTarget && inputVersion) {
+				// Refuse a target that changed while approval was pending.
+				if ((await fs.realpath(inputTarget.absolutePath)) !== inputTarget.absolutePath) {
+					throw new Error("The input image path changed before it could be read.")
+				}
+				const handle = await fs.open(
+					inputTarget.absolutePath,
+					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+				)
+				let imageBuffer: Buffer
+				try {
+					if (!isSameImageVersion(inputVersion, await handle.stat({ bigint: true }))) {
+						throw new Error("The input image changed before it could be sent.")
+					}
+					imageBuffer = await handle.readFile()
+					if (
+						!isSameImageVersion(inputVersion, await handle.stat({ bigint: true })) ||
+						!isSameImageVersion(inputVersion, await fs.stat(inputTarget.absolutePath, { bigint: true }))
+					) {
+						throw new Error("The input image changed before it could be sent.")
+					}
+				} finally {
+					await handle.close()
+				}
+				inputImageData = `data:image/${inputMimeType};base64,${imageBuffer.toString("base64")}`
+			}
+			if (task.abort || task.abandoned || task.cancellationGeneration !== cancellationGeneration) {
+				return
+			}
+
+			const openRouterHandler = new OpenRouterHandler({})
 			const result = await openRouterHandler.generateImage(
 				prompt,
 				selectedModel,
@@ -249,6 +298,7 @@ export class GenerateImageTool extends BaseTool<"generate_image"> {
 			await task.say("image", JSON.stringify({ imageUri, imagePath: fullImagePath }))
 			pushToolResult(formatResponse.toolResult(getReadablePath(task.cwd, finalPath)))
 		} catch (error) {
+			task.didToolFailInCurrentTurn = true
 			await handleError("generating image", error as Error)
 		}
 	}
