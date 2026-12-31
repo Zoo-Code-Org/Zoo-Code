@@ -264,12 +264,18 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		return task.taskId
 	}
 
-	public async resumeTask(taskId: string): Promise<void> {
+	public async resumeTask(taskId: string, options?: { replacementProfileId?: string }): Promise<void> {
 		await vscode.commands.executeCommand(`${Package.name}.SidebarProvider.focus`)
 		await this.waitForWebviewLaunch(5_000)
 
 		const { historyItem } = await this.sidebarProvider.getTaskWithId(taskId)
-		await this.sidebarProvider.createTaskWithHistoryItem(historyItem)
+		if (options?.replacementProfileId !== undefined) {
+			await this.sidebarProvider.createTaskWithHistoryItem(historyItem, {
+				replacementProfileId: options.replacementProfileId,
+			})
+		} else {
+			await this.sidebarProvider.createTaskWithHistoryItem(historyItem)
+		}
 
 		if (this.sidebarProvider.viewLaunched) {
 			await this.sidebarProvider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })

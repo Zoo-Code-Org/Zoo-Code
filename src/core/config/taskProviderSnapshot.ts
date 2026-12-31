@@ -11,6 +11,8 @@ import { z } from "zod"
 import { resolveProviderProfile } from "./providerProfileSelection"
 import type { ProviderCatalog } from "./providerCatalog"
 
+export class TaskProviderUnavailableError extends Error {}
+
 type Selection =
 	| { kind: "current" }
 	| { kind: "saved"; name?: string; profileId?: string }
@@ -70,13 +72,14 @@ export function taskProviderSnapshot(
 
 	if (selection.profileId !== undefined) {
 		const profile = resolveProviderProfile(catalog.profiles, selection.profileId)
-		if (!profile) throw new Error("The saved task provider profile is unavailable")
+		if (!profile) throw new TaskProviderUnavailableError("The saved task provider profile is unavailable")
 		return { profileId: profile.profileId, profileName: profile.name, settings: profile.settings }
 	}
 	const name = selection.name
 	const raw = name && Object.hasOwn(catalog.profiles, name) ? catalog.profiles[name] : undefined
 	const identity = z.object({ id: z.string().min(1) }).safeParse(raw)
 	const profile = identity.success ? resolveProviderProfile(catalog.profiles, identity.data.id) : undefined
-	if (!profile || profile.name !== selection.name) throw new Error("The saved task provider profile is unavailable")
+	if (!profile || profile.name !== selection.name)
+		throw new TaskProviderUnavailableError("The saved task provider profile is unavailable")
 	return { profileId: profile.profileId, profileName: profile.name, settings: profile.settings }
 }

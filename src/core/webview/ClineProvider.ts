@@ -102,7 +102,7 @@ import { experimentDefault } from "../../shared/experiments"
 import { formatLanguage } from "../../shared/language"
 import { WebviewMessage } from "../../shared/WebviewMessage"
 import { EMBEDDING_MODEL_PROFILES } from "../../shared/embeddingModels"
-import { splitTaskConfiguration } from "../config/taskProviderSnapshot"
+import { splitTaskConfiguration, TaskProviderUnavailableError } from "../config/taskProviderSnapshot"
 import { ProfileValidator } from "../../shared/ProfileValidator"
 
 import { Terminal } from "../../integrations/terminal/Terminal"
@@ -188,6 +188,7 @@ type HistoryRestoreOptions = {
 	startTask?: boolean
 	skipPreparation?: boolean
 	inlineProvider?: { taskId: string; settings: ProviderSettings }
+	replacementProfileId?: string
 }
 
 function runDelegationTransition<T>(
@@ -1534,35 +1535,52 @@ export class ClineProvider
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
 		// Rehydration after cancellation keeps the task's own provider. A
 		// changed or missing saved profile must not rebind a running task.
+		const replacementProfile =
+			options?.replacementProfileId !== undefined
+				? await this.providerSettingsManager.getTaskProfile(undefined, options.replacementProfileId)
+				: undefined
 		const retained = options?.inlineProvider
-		const inlineSettings =
-			retained?.taskId === historyItem.id
+		const inlineSettings = replacementProfile
+			? undefined
+			: retained?.taskId === historyItem.id
 				? retained.settings
 				: isRehydratingCurrentTask && currentTask.usesInlineProvider
 					? currentTask.apiConfiguration
 					: undefined
-		if (historyItem.usesInlineProvider && !inlineSettings) {
-			throw new Error("This task needs its original inline provider settings to resume")
+		if (historyItem.usesInlineProvider && !inlineSettings && !replacementProfile) {
+			throw new TaskProviderUnavailableError("This task needs its original inline provider settings to resume")
 		}
-		const restoredProfile = inlineSettings
-			? { profileId: undefined, profileName: undefined, settings: structuredClone(inlineSettings) }
-			: isRehydratingCurrentTask && currentTask.apiConfiguration
-				? {
-						profileId: currentTask.taskApiConfigId,
-						profileName: currentTask.taskApiConfigName,
-						settings: structuredClone(currentTask.apiConfiguration),
-					}
-				: historyItem.apiConfigId || historyItem.apiConfigName
-					? await this.providerSettingsManager.getTaskProfile(
-							historyItem.apiConfigName,
-							historyItem.apiConfigId,
-						)
-					: undefined
+		const restoredProfile =
+			replacementProfile ??
+			(inlineSettings
+				? { profileId: undefined, profileName: undefined, settings: structuredClone(inlineSettings) }
+				: isRehydratingCurrentTask && currentTask.apiConfiguration
+					? {
+							profileId: currentTask.taskApiConfigId,
+							profileName: currentTask.taskApiConfigName,
+							settings: structuredClone(currentTask.apiConfiguration),
+						}
+					: historyItem.apiConfigId || historyItem.apiConfigName
+						? await this.providerSettingsManager.getTaskProfile(
+								historyItem.apiConfigName,
+								historyItem.apiConfigId,
+							)
+						: undefined)
 		if (restoredProfile) {
 			const { organizationAllowList } = await this.getState()
 			if (!ProfileValidator.isProfileAllowed(restoredProfile.settings, organizationAllowList)) {
 				throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
 			}
+		}
+
+		if (replacementProfile) {
+			await this.taskHistoryStore.atomicReadAndUpdate(historyItem.id, (current) => ({
+				...current,
+				apiConfigName: replacementProfile.profileName,
+				apiConfigId: replacementProfile.profileId,
+				usesInlineProvider: undefined,
+			}))
+			this.recentTasksCache = undefined
 		}
 
 		if (!isRehydratingCurrentTask) {
@@ -2749,7 +2767,25 @@ export class ClineProvider
 			if (id !== this.getCurrentTask()?.taskId) {
 				// Non-current task.
 				const { historyItem } = await this.getTaskWithId(id)
-				await this.createTaskWithHistoryItem(historyItem) // Clears existing task.
+				try {
+					await this.createTaskWithHistoryItem(historyItem)
+				} catch (error) {
+					if (!(error instanceof TaskProviderUnavailableError)) throw error
+					const entries = await this.providerSettingsManager.listConfig()
+					const choices = entries
+						.filter((entry) => entry.id && entry.apiProvider && !isRetiredProvider(entry.apiProvider))
+						.map((entry) => ({ label: entry.name, id: entry.id }))
+					if (!choices.length) {
+						void vscode.window.showWarningMessage(t("common:errors.task_provider_recovery_no_profiles"))
+						return
+					}
+					const choice = await vscode.window.showQuickPick(choices, {
+						title: t("common:errors.task_provider_recovery_title"),
+						placeHolder: t("common:errors.task_provider_recovery_prompt"),
+					})
+					if (!choice) return
+					await this.createTaskWithHistoryItem(historyItem, { replacementProfileId: choice.id })
+				}
 			}
 
 			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })

@@ -41,9 +41,10 @@ export interface RooCodeAPI extends EventEmitter<RooCodeAPIEvents> {
 	/**
 	 * Resumes a task with the given ID.
 	 * @param taskId The ID of the task to resume.
+	 * @param options Optional saved profile ID to use instead of the original provider.
 	 * @throws Error if the task is not found in the task history.
 	 */
-	resumeTask(taskId: string): Promise<void>
+	resumeTask(taskId: string, options?: { replacementProfileId?: string }): Promise<void>
 	/**
 	 * Checks if a task with the given ID is in the task history.
 	 * @param taskId The ID of the task to check.

@@ -31,6 +31,7 @@ vi.mock("vscode", () => ({
 	window: {
 		showInformationMessage: vi.fn(),
 		showWarningMessage: vi.fn(),
+		showQuickPick: vi.fn(),
 		showErrorMessage: vi.fn(),
 		onDidChangeActiveTextEditor: vi.fn(() => ({ dispose: vi.fn() })),
 	},
@@ -673,6 +674,50 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			apiConfiguration: { ...settings, rateLimitSeconds: 0 },
 		})
 		expect(saveProfile).not.toHaveBeenCalled()
+	})
+
+	it.each([false, true])("opens a task with a missing provider only after profile selection (%s)", async (select) => {
+		const historyItem: HistoryItem = {
+			id: "task-needs-provider",
+			number: 1,
+			ts: 1,
+			task: "Test task",
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+			usesInlineProvider: true,
+		}
+		await provider.taskHistoryStore.upsert(historyItem)
+		vi.spyOn(provider, "getTaskWithId").mockResolvedValue({
+			historyItem,
+			taskDirPath: "",
+			apiConversationHistoryFilePath: "",
+			uiMessagesFilePath: "",
+			apiConversationHistory: [],
+		})
+		const settings = { apiProvider: providerIdentifiers.anthropic, apiKey: "replacement-key" }
+		const id = await provider.providerSettingsManager.saveConfig("replacement", settings)
+		const choice = { label: "replacement", id }
+		const pick = vi.mocked<(items: (typeof choice)[]) => Thenable<typeof choice | undefined>>(
+			vscode.window.showQuickPick,
+		)
+		pick.mockResolvedValueOnce(select ? choice : undefined)
+		const evict = vi.spyOn(provider, "evictCurrentTask")
+		await provider.showTaskWithId(historyItem.id)
+
+		expect(vscode.window.showQuickPick).toHaveBeenCalledWith([choice], expect.any(Object))
+		if (select) {
+			expect(evict).toHaveBeenCalledOnce()
+			expect(vi.mocked(Task).mock.calls.at(-1)?.[0]).toMatchObject({
+				apiConfiguration: settings,
+				historyItem: { apiConfigId: id, apiConfigName: "replacement" },
+			})
+			expect(provider.taskHistoryStore.get(historyItem.id)?.apiConfigId).toBe(id)
+			expect(provider.taskHistoryStore.get(historyItem.id)?.usesInlineProvider).toBeUndefined()
+		} else {
+			expect(evict).not.toHaveBeenCalled()
+			expect(provider.taskHistoryStore.get(historyItem.id)?.usesInlineProvider).toBe(true)
+		}
 	})
 
 	describe("createTaskWithHistoryItem", () => {

@@ -11,6 +11,9 @@
 		"requesty_deep_link_detail": "This will replace the active provider. Subsequent requests can send your conversation and workspace content to:\n{{url}}\n\nContinue only if you requested these credentials and trust this destination."
 	},
 	"errors": {
+		"task_provider_recovery_title": "This task's provider is unavailable",
+		"task_provider_recovery_prompt": "Choose a profile to resume and send this conversation to that provider",
+		"task_provider_recovery_no_profiles": "Create a provider profile in Settings before you resume this task.",
 		"invalid_requesty_url": "Invalid Requesty base URL setting",
 		"invalid_data_uri": "Invalid data URI format",
 		"error_copying_image": "Error copying image: {{errorMessage}}",
