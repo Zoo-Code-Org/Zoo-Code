@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { ExtensionContext } from "vscode"
 import { z, ZodError } from "zod"
 import deepEqual from "fast-deep-equal"
@@ -24,6 +25,7 @@ import { hasManagedZooCodeSession } from "../../services/zoo-code-auth"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
 import type { ProviderCatalog } from "./providerCatalog"
+import { prepareProviderCatalogMigration } from "./providerCatalogMigration"
 import { ProviderCatalogStore } from "./providerCatalogStore"
 import { taskProviderSnapshot } from "./taskProviderSnapshot"
 
@@ -119,7 +121,18 @@ export class ProviderSettingsManager {
 	 * Initialize config if it doesn't exist and run migrations.
 	 */
 	public async initialize() {
-		if (this.catalogStore) return
+		const catalogStore = this.catalogStore
+		if (catalogStore) {
+			await this.lock(() =>
+				catalogStore.open(async () => {
+					const raw = await this.context.secrets.get(this.secretsKey)
+					return raw === undefined
+						? { version: 1, revision: randomUUID(), selectedId: null, profiles: {} }
+						: prepareProviderCatalogMigration(raw)
+				}),
+			)
+			return
+		}
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()

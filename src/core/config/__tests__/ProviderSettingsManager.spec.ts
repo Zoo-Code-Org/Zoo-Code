@@ -2018,6 +2018,43 @@ describe("ProviderSettingsManager", () => {
 	})
 })
 
+it("migrates raw legacy profiles once when the catalog manager opens", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "provider-manager-open-"))
+	try {
+		let persisted: string | undefined
+		const legacy = vi.fn(async () =>
+			JSON.stringify({
+				currentApiConfigName: "A",
+				apiConfigs: { A: { id: "a", apiProvider: providerIdentifiers.anthropic, apiKey: "legacy-key" } },
+			}),
+		)
+		const context = makeExtensionContext({ secrets: { ...baseContext.secrets, get: legacy } })
+		const store = new ProviderCatalogStore(
+			directory,
+			{
+				get: async () => persisted,
+				store: async (_key, raw) => {
+					persisted = raw
+				},
+			},
+			"catalog",
+		)
+		const open = () => new ProviderSettingsManager(context, undefined, store)
+		const first = open()
+		const second = open()
+		await Promise.all([first.initialize(), second.initialize()])
+		expect(legacy).toHaveBeenCalledOnce()
+		expect((await store.read()).active?.settings.apiKey).toBe("legacy-key")
+
+		await first.resetAllConfigs()
+		await open().initialize()
+		expect(legacy).toHaveBeenCalledOnce()
+		expect((await store.read()).active).toBeUndefined()
+	} finally {
+		await rm(directory, { recursive: true, force: true })
+	}
+})
+
 it("updates the catalog selection and saved profiles without dropping recovery data", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "provider-manager-catalog-"))
 	try {

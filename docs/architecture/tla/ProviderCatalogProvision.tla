@@ -1,5 +1,5 @@
 ---- MODULE ProviderCatalogProvision ----
-(* Source: ProviderCatalogStore.provision. Sink: a second legacy import.
+(* Source: ProviderCatalogStore.open and provision. Sink: a second legacy import.
    Expect the first reservation or a surviving secret to block reimport.
    Cost: one attempt and one retry. Storage reads and locks are oracles. *)
 (* Result: base passed in 6 states. IgnoreReservation violated NoReimport in 5 states. *)

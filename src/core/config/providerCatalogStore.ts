@@ -98,6 +98,18 @@ export class ProviderCatalogStore {
 		return result
 	}
 
+	/** Open an existing catalog, or prepare its first record under the writer lock. */
+	open(prepare: () => ProviderCatalog | Promise<ProviderCatalog>) {
+		return withFileLock(this.lockPath, async () => {
+			try {
+				return await this.read()
+			} catch (error) {
+				if (getErrorCode(error) !== "ENOENT") throw error
+			}
+			return this.provisionNew(prepare)
+		})
+	}
+
 	/** Provision a new domain only after explicit migration or setup.
 	 * A prior reservation or existing secret requires recovery instead. */
 	provision(prepare: () => ProviderCatalog | Promise<ProviderCatalog>) {
@@ -108,11 +120,15 @@ export class ProviderCatalogStore {
 			} catch (error) {
 				if (getErrorCode(error) !== "ENOENT") throw error
 			}
-			if ((await this.secrets.get(this.secretKey)) !== undefined) {
-				throw new ProviderCatalogConflict()
-			}
-			return this.commit(null, await prepare())
+			return this.provisionNew(prepare)
 		})
+	}
+
+	private async provisionNew(prepare: () => ProviderCatalog | Promise<ProviderCatalog>) {
+		if ((await this.secrets.get(this.secretKey)) !== undefined) {
+			throw new ProviderCatalogConflict()
+		}
+		return this.commit(null, await prepare())
 	}
 
 	async update(expectedRevision: string, change: (catalog: ProviderCatalog) => ProviderCatalog) {
