@@ -2315,7 +2315,7 @@ export class ClineProvider
 			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
 
 			// Keep the current task's sticky provider profile in sync with the newly-activated profile.
-			await this.persistStickyProviderProfileToCurrentTask(name)
+			await this.persistStickyProviderProfileToCurrentTask(name, id)
 		} else {
 			await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
 		}
@@ -2351,6 +2351,7 @@ export class ClineProvider
 
 	private async persistStickyProviderProfileToCurrentTask(
 		apiConfigName: string,
+		apiConfigId: string | undefined,
 		options: { skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
 	): Promise<void> {
 		if (options.skipCurrentTaskRebuild) return
@@ -2362,12 +2363,12 @@ export class ClineProvider
 		try {
 			// Update in-memory state immediately so sticky behavior works even before the task has
 			// been persisted into taskHistory (it will be captured on the next save).
-			task.setTaskApiConfigName(apiConfigName)
+			task.setTaskApiConfigName(apiConfigName, apiConfigId)
 
 			const taskHistoryItem = this.getTaskHistoryItem(task.taskId)
 
 			if (taskHistoryItem) {
-				await this.updateTaskHistory({ ...taskHistoryItem, apiConfigName })
+				await this.updateTaskHistory({ ...taskHistoryItem, apiConfigName, apiConfigId })
 			}
 		} catch (error) {
 			// If persistence fails, log the error but don't fail the profile switch.
@@ -2438,7 +2439,7 @@ export class ClineProvider
 		// Update the current task's sticky provider profile, unless this activation is
 		// being used purely as a non-persisting restoration (e.g., reopening a task from history).
 		if (persistTaskHistory) {
-			await this.persistStickyProviderProfileToCurrentTask(name, {
+			await this.persistStickyProviderProfileToCurrentTask(name, id, {
 				skipCurrentTaskRebuild,
 				expectedCurrentTaskId,
 			})
@@ -4800,24 +4801,21 @@ export class ClineProvider
 		const parentExecutionContext: DelegatedChildContext = {
 			mode,
 			apiConfigName: await parent.getTaskApiConfigName(),
+			apiConfigId: parent.taskApiConfigId,
 			apiConfiguration: structuredClone(parent.apiConfiguration),
 		}
 		const parentMode = await parent.getTaskMode()
 		const lockApiConfigAcrossModes =
 			mode !== parentMode && this.context.workspaceState.get("lockApiConfigAcrossModes", false)
-		let savedModeProfile: { name?: string; apiConfiguration: ProviderSettings } | undefined
+		let savedModeProfile: { name?: string; id?: string; apiConfiguration: ProviderSettings } | undefined
 		if (mode !== parentMode && !lockApiConfigAcrossModes) {
 			const savedConfigId = await this.getModeConfigId(mode as Mode)
 			if (savedConfigId) {
 				try {
-					const {
-						name,
-						id: _id,
-						...savedConfiguration
-					} = await this.providerSettingsManager.getProfile({
+					const { name, id, ...savedConfiguration } = await this.providerSettingsManager.getProfile({
 						id: savedConfigId,
 					})
-					savedModeProfile = { name, apiConfiguration: savedConfiguration }
+					savedModeProfile = { name, id, apiConfiguration: savedConfiguration }
 				} catch (error) {
 					this.log(
 						`[delegateParentAndOpenChild] Saved profile ${savedConfigId} for mode '${mode}' could not be loaded for parent ${parentTaskId}: ${error instanceof Error ? error.message : String(error)}. Using the parent task configuration.`,

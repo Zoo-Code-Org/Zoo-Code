@@ -129,7 +129,7 @@ export async function taskMetadata({
 		size: taskDirSize,
 		workspace,
 		mode,
-		...(apiConfigId ? { apiConfigId } : {}),
+		apiConfigId,
 		...(typeof apiConfigName === "string" && apiConfigName.length > 0 ? { apiConfigName } : {}),
 		...(initialStatus && { status: initialStatus }),
 		...(attachedMcpToolNames !== undefined && { attachedMcpToolNames }),

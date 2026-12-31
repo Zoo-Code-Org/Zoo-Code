@@ -906,6 +906,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		if (handoffExecutionContext) {
 			this._taskMode = handoffExecutionContext.mode
 			this._taskApiConfigName = handoffExecutionContext.apiConfigName
+			this._taskApiConfigId = handoffExecutionContext.apiConfigId
 			this.taskModeReady = Promise.resolve()
 			this.taskApiConfigReady = Promise.resolve()
 			TelemetryService.instance.captureTaskCreated(this.taskId)
@@ -1225,8 +1226,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * @param apiConfigName - The new API config name to set
 	 * @internal
 	 */
-	public setTaskApiConfigName(apiConfigName: string | undefined): void {
-		if (apiConfigName !== this._taskApiConfigName) this._taskApiConfigId = undefined
+	public get taskApiConfigId(): string | undefined {
+		return this._taskApiConfigId
+	}
+
+	public setTaskApiConfigName(apiConfigName: string | undefined, apiConfigId?: string): void {
+		this._taskApiConfigId = apiConfigId
 		this._taskApiConfigName = apiConfigName
 	}
 
@@ -2832,7 +2837,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// Update this task's API configuration to match the new profile
 					// This ensures the parser state is synchronized with the selected model
 					const newState = await provider.getState()
-					this.setTaskApiConfigName(newState?.currentApiConfigName ?? providerProfile)
+					const name = newState?.currentApiConfigName ?? providerProfile
+					if (name !== this._taskApiConfigName) this.setTaskApiConfigName(name)
 					if (newState?.apiConfiguration) {
 						this.updateApiConfiguration(newState.apiConfiguration)
 					}

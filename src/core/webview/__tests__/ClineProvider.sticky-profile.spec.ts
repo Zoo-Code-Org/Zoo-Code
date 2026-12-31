@@ -405,11 +405,12 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 				expect.objectContaining({
 					id: mockTask.taskId,
 					apiConfigName: "new-profile",
+					apiConfigId: "new-profile-id",
 				}),
 			)
 
 			// Verify task's setTaskApiConfigName was called
-			expect(mockTask.setTaskApiConfigName).toHaveBeenCalledWith("new-profile")
+			expect(mockTask.setTaskApiConfigName).toHaveBeenCalledWith("new-profile", "new-profile-id")
 		})
 
 		it.each([
@@ -620,7 +621,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			})
 		})
 
-		it("should not restore an empty task apiConfigName profile from history", async () => {
+		it("refuses a saved default profile with no provider", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 
 			const historyItem: HistoryItem = {

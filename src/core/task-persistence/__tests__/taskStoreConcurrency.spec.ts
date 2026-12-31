@@ -1,6 +1,6 @@
 import type { HistoryItem } from "@roo-code/types"
 
-import { DeltaRejectedError, mergeHistoryDelta } from "../taskStoreConcurrency"
+import { computeHistoryDelta, DeltaRejectedError, mergeHistoryDelta } from "../taskStoreConcurrency"
 
 function item(status: HistoryItem["status"]): HistoryItem {
 	return {
@@ -48,4 +48,20 @@ describe("MCP attachment delta normalization", () => {
 			)
 		},
 	)
+})
+
+it.each(["b", undefined])("keeps the task profile name and ID together on switch (%s)", (apiConfigId) => {
+	const cached = { ...item("active"), apiConfigName: "A", apiConfigId: "a" }
+	const incoming = { ...cached, apiConfigName: "B", apiConfigId }
+	const merged = mergeHistoryDelta(cached, incoming, computeHistoryDelta(cached, incoming))
+	expect(merged.apiConfigName).toBe("B")
+	expect(merged.apiConfigId).toBe(apiConfigId)
+})
+
+it("carries the ID through a name-only delta when the local ID matches", () => {
+	const cached = { ...item("active"), apiConfigName: "Old B", apiConfigId: "b" }
+	const disk = { ...cached, apiConfigName: "C", apiConfigId: "c" }
+	const incoming = { ...cached, apiConfigName: "B" }
+	const merged = mergeHistoryDelta(disk, incoming, computeHistoryDelta(cached, incoming))
+	expect(merged).toMatchObject({ apiConfigName: "B", apiConfigId: "b" })
 })

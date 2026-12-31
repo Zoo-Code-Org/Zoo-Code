@@ -3,11 +3,13 @@ import type { ProviderSettings } from "@roo-code/types"
 export type TaskExecutionContext = {
 	mode: string
 	apiConfigName: string | undefined
+	apiConfigId?: string
 	apiConfiguration: ProviderSettings
 }
 
 export type SavedModeProfile = {
 	name?: string
+	id?: string
 	apiConfiguration: ProviderSettings
 }
 
@@ -22,6 +24,7 @@ export function selectHandoffExecutionContext(
 		return {
 			mode: requestedMode,
 			apiConfigName: savedModeProfile.name,
+			apiConfigId: savedModeProfile.id,
 			apiConfiguration: structuredClone(savedModeProfile.apiConfiguration),
 		}
 	}
@@ -29,6 +32,7 @@ export function selectHandoffExecutionContext(
 	return {
 		mode: requestedMode,
 		apiConfigName: parent.apiConfigName,
+		apiConfigId: parent.apiConfigId,
 		apiConfiguration: structuredClone(parent.apiConfiguration),
 	}
 }
