@@ -394,6 +394,45 @@ describe("FileChangesPanel", () => {
 			expect(screen.getByTestId("accordian-code")).toHaveTextContent("-old line")
 		})
 
+		it("retries a lost preview at its original deadline after switching tasks and back", () => {
+			vi.useFakeTimers()
+			try {
+				const rows = [createEditWithOriginal({ originalContent: "old line\n" })]
+				const { rerender } = renderPanel(rows, "task-A")
+				expandRow()
+				const original = requestsOfType("readFileContent")[0].requestId
+				act(() => vi.advanceTimersByTime(3000))
+				for (const taskId of ["task-B", "task-A"])
+					rerender(
+						<TranslationProvider>
+							<FileChangesPanel clineMessages={rows} taskId={taskId} />
+						</TranslationProvider>,
+					)
+				fireEvent.click(screen.getByTestId("accordian-toggle"))
+				act(() => vi.advanceTimersByTime(1999))
+				expect(requestsOfType("readFileContent")).toHaveLength(1)
+				act(() => vi.advanceTimersByTime(1))
+				const reads = requestsOfType("readFileContent")
+				expect(reads).toHaveLength(2)
+				expect(reads[1].requestId).not.toBe(original)
+				respond({
+					type: "fileContent",
+					requestId: reads[1].requestId,
+					fileContent: { path: "src/foo.ts", content: "fresh line\n" },
+				})
+				respond({
+					type: "fileContent",
+					requestId: original,
+					fileContent: { path: "src/foo.ts", content: "stale line\n" },
+				})
+				expect(screen.getByTestId("accordian-code")).toHaveTextContent("fresh line")
+				expect(screen.getByTestId("accordian-code")).not.toHaveTextContent("stale line")
+				act(() => vi.advanceTimersByTime(10000))
+				expect(requestsOfType("readFileContent")).toHaveLength(2)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
 		it("requests again after a response that arrived for a task that is no longer current", () => {
 			const messages = [createEditWithOriginal({ originalContentLength: 5000 })]
 			const panel = (taskId: string) => (
