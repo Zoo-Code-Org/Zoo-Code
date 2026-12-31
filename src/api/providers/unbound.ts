@@ -27,7 +27,7 @@ import type {
 	CompletePromptOptions,
 	ModelCacheScope,
 } from "../index"
-import { handleOpenAIError } from "./utils/error-handler"
+import { describeOpenAIStreamErrors, handleOpenAIError } from "./utils/error-handler"
 import { applyRouterToolPreferences } from "./utils/router-tool-preferences"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
 
@@ -193,7 +193,7 @@ export class UnboundHandler extends BaseProvider implements SingleCompletionHand
 		}
 		let lastUsage: any = undefined
 
-		for await (const chunk of stream) {
+		for await (const chunk of describeOpenAIStreamErrors(stream, this.providerName)) {
 			const delta = chunk.choices[0]?.delta
 
 			const reasoningText = extractReasoningFromDelta(delta)

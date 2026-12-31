@@ -43,7 +43,7 @@ import type {
 	SingleCompletionHandler,
 } from "../index"
 import { createAbortError, isRequestAborted } from "./utils/abort-signal"
-import { handleOpenAIError } from "./utils/error-handler"
+import { describeOpenAIStreamErrors, handleOpenAIError } from "./utils/error-handler"
 import { matchChatCompletionsStreamStop, type StreamStopError } from "./utils/stream-stop-error"
 import { generateImageWithProvider, ImageGenerationResult } from "./utils/image-generation"
 import { applyRouterToolPreferences } from "./utils/router-tool-preferences"
@@ -494,7 +494,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		let streamStop: StreamStopError | undefined
 
 		try {
-			for await (const chunk of stream) {
+			for await (const chunk of describeOpenAIStreamErrors(stream, providerIdentifiers.openrouter)) {
 				// OpenRouter returns an error object instead of the OpenAI SDK throwing an error.
 				if ("error" in chunk) {
 					this.handleStreamingError(chunk.error as OpenRouterError, modelId, "createMessage")
