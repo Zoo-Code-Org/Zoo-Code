@@ -464,6 +464,20 @@ export class ProviderSettingsManager {
 		config: ProviderSettingsWithId,
 		options: { ifAbsent?: boolean } = {},
 	): Promise<string> {
+		const { id } = await this.saveProfile(name, config, options)
+		return id
+	}
+
+	/** Save and select a profile with its mode reference in a single catalog write. */
+	public async saveAndActivateConfig(name: string, config: ProviderSettingsWithId, mode: Mode) {
+		return this.saveProfile(name, config, { mode })
+	}
+
+	private async saveProfile(
+		name: string,
+		config: ProviderSettingsWithId,
+		options: { ifAbsent?: boolean; mode?: Mode },
+	) {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
@@ -471,7 +485,7 @@ export class ProviderSettingsManager {
 				const existing = Object.hasOwn(providerProfiles.apiConfigs, name)
 					? providerProfiles.apiConfigs[name]
 					: undefined
-				if (options.ifAbsent && existing) return existing.id || ""
+				if (options.ifAbsent && existing) return { id: existing.id || "", settings: existing }
 
 				const existingId = existing?.id
 				const id = config.id || existingId || this.generateId()
@@ -494,9 +508,23 @@ export class ProviderSettingsManager {
 				) {
 					delete filteredConfig.zooSessionToken
 				}
-				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
+				if (name === "__proto__") throw new Error("Invalid provider profile name")
+				const entry = { ...filteredConfig, id }
+				providerProfiles.apiConfigs[name] = entry
+				if (options.mode !== undefined) {
+					const loaded = this.catalogReads.get(providerProfiles)
+					if (!loaded) throw new Error("An authoritative catalog is required to save and select a profile")
+					const { settings } = taskProviderSnapshot(
+						{ profiles: { ...loaded.catalog.profiles, [name]: entry }, selectedId: id },
+						{ kind: "current" },
+					)
+					providerProfiles.currentApiConfigName = name
+					;(providerProfiles.modeApiConfigs ??= {})[options.mode] = id
+					await this.store(providerProfiles)
+					return { id, settings }
+				}
 				await this.store(providerProfiles)
-				return id
+				return { id, settings: filteredConfig }
 			})
 		} catch (error) {
 			throw new Error(`Failed to save config: ${error}`)
@@ -570,6 +598,7 @@ export class ProviderSettingsManager {
 	 */
 	public async activateProfile(
 		params: { name: string } | { id: string },
+		mode?: Mode,
 	): Promise<ProviderSettingsWithId & { name: string }> {
 		try {
 			return await this.lock(async () => {
@@ -579,6 +608,9 @@ export class ProviderSettingsManager {
 				if (loaded) {
 					const selected = taskProviderSnapshot(loaded.catalog, { kind: "saved", name: profile.name })
 					providerProfiles.currentApiConfigName = profile.name
+					if (mode !== undefined && selected.profileId) {
+						;(providerProfiles.modeApiConfigs ??= {})[mode] = selected.profileId
+					}
 					await this.store(providerProfiles)
 					return { ...selected.settings, name: profile.name, id: selected.profileId }
 				}

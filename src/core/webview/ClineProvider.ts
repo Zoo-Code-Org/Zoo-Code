@@ -2311,6 +2311,7 @@ export class ClineProvider
 					try {
 						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal)
 					} catch (persistError) {
+						if (this.contextProxy.providerCatalogStore) throw persistError
 						// Saving and activating are separate writes. Put the previous profile back so
 						// storage, context settings, and the task do not disagree about the model.
 						try {
@@ -2346,43 +2347,34 @@ export class ClineProvider
 		activate: boolean,
 		signal: AbortSignal,
 	): Promise<string | undefined> {
-		// TODO: Do we need to be calling `activateProfile`? It's not
-		// clear to me what the source of truth should be; in some cases
-		// we rely on the `ContextProxy`'s data store and in other cases
-		// we rely on the `ProviderSettingsManager`'s data store. It might
-		// be simpler to unify these two.
-		const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
+		const catalog = this.contextProxy.providerCatalogStore
+		let id: string
+		if (catalog && activate) {
+			const mode = this.contextProxy.getValue("mode") ?? defaultModeSlug
+			const saved = await this.providerSettingsManager.saveAndActivateConfig(name, providerSettings, mode)
+			id = saved.id
+			providerSettings = saved.settings
+			this.localModeConfigIds.set(mode, id)
+		} else {
+			id = await this.providerSettingsManager.saveConfig(name, providerSettings)
+		}
 
 		if (signal.aborted) return id
 
 		if (activate) {
-			const { mode } = await this.getState()
+			if (!catalog) {
+				const { mode } = await this.getState()
+				if (signal.aborted) return id
 
-			if (signal.aborted) return id
-
-			// These promises do the following:
-			// 1. Adds or updates the list of provider profiles.
-			// 2. Sets the current provider profile.
-			// 3. Sets the current mode's provider profile.
-			// 4. Copies the provider settings to the context.
-			//
-			// Note: 1, 2, and 4 can be done in one `ContextProxy` call:
-			// this.contextProxy.setValues({ ...providerSettings, listApiConfigMeta: ..., currentApiConfigName: ... })
-			// We should probably switch to that and verify that it works.
-			// I left the original implementation in just to be safe.
-			// `allSettled` so a caller that rolls back after a failure never races a write still in flight.
-			const activationResults = await Promise.allSettled([
-				this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-				this.updateGlobalState("currentApiConfigName", name),
-				this.setModeConfig(mode, id),
-				this.contextProxy.setProviderSettings(providerSettings),
-			])
-			const failedActivation = activationResults.find(
-				(result): result is PromiseRejectedResult => result.status === "rejected",
-			)
-
-			if (failedActivation) throw failedActivation.reason
-
+				const results = await Promise.allSettled([
+					this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
+					this.updateGlobalState("currentApiConfigName", name),
+					this.setModeConfig(mode, id),
+					this.contextProxy.setProviderSettings(providerSettings),
+				])
+				const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected")
+				if (failed) throw failed.reason
+			}
 			if (signal.aborted) return id
 
 			const task = this.getCurrentTask()
@@ -2392,7 +2384,7 @@ export class ClineProvider
 				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
 				await this.persistStickyProviderProfileToCurrentTask(name, id)
 			}
-		} else {
+		} else if (!catalog) {
 			await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
 		}
 
@@ -2489,27 +2481,32 @@ export class ClineProvider
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
-		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
-
-		if (signal?.aborted) return
-
+		const catalog = this.contextProxy.providerCatalogStore
 		const persistModeConfig = options?.persistModeConfig ?? true
 		const persistTaskHistory = options?.persistTaskHistory ?? true
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
+		const catalogMode =
+			catalog && persistModeConfig ? (this.contextProxy.getValue("mode") ?? defaultModeSlug) : undefined
+		const { name, id, ...providerSettings } =
+			catalogMode === undefined
+				? await this.providerSettingsManager.activateProfile(args)
+				: await this.providerSettingsManager.activateProfile(args, catalogMode)
 
-		if (!skipCurrentTaskRebuild) {
-			// See `upsertProviderProfile` for a description of what this is doing.
-			await Promise.all([
-				this.contextProxy.setValue("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-				this.contextProxy.setValue("currentApiConfigName", name),
-				this.contextProxy.setProviderSettings(providerSettings),
-			])
-		}
+		if (signal?.aborted) return
 
-		const { mode } = await this.getState()
+		if (catalog) {
+			if (id && catalogMode !== undefined) this.localModeConfigIds.set(catalogMode, id)
+		} else {
+			if (!skipCurrentTaskRebuild) {
+				await Promise.all([
+					this.contextProxy.setValue("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
+					this.contextProxy.setValue("currentApiConfigName", name),
+					this.contextProxy.setProviderSettings(providerSettings),
+				])
+			}
 
-		if (id && persistModeConfig) {
-			await this.setModeConfig(mode, id)
+			const { mode } = await this.getState()
+			if (id && persistModeConfig) await this.setModeConfig(mode, id)
 		}
 
 		const expectedCurrentTaskId = options?.expectedCurrentTaskId
@@ -3877,6 +3874,9 @@ export class ClineProvider
 			return
 		}
 
+		const catalog = this.contextProxy.providerCatalogStore
+		if (catalog) await this.providerSettingsManager.resetAllConfigs()
+
 		// Log out from cloud if authenticated
 		if (CloudService.hasInstance()) {
 			try {
@@ -3896,7 +3896,7 @@ export class ClineProvider
 			await this.contextProxy.resetAllState()
 			await ClineProvider.broadcastTelemetryState()
 		})
-		await this.providerSettingsManager.resetAllConfigs()
+		if (!catalog) await this.providerSettingsManager.resetAllConfigs()
 		// Cached choices point at profiles that no longer exist; re-read the reset mapping.
 		this.localModeConfigIds.clear()
 		this.captureInitialModeConfigIds()

@@ -184,13 +184,14 @@ describe("subtask return production contract (#2677)", () => {
 	it("reads a supplied catalog and starts tasks without falling back to legacy credentials", async () => {
 		const context = provider.context
 		let saved: string | undefined
+		const write = vi.fn(async (_key: string, raw: string) => {
+			saved = raw
+		})
 		const catalog = new ProviderCatalogStore(
 			await fs.mkdtemp(path.join(storage, "catalog-")),
 			{
 				get: async () => saved,
-				store: async (_key, raw) => {
-					saved = raw
-				},
+				store: write,
 			},
 			"catalog",
 		)
@@ -213,8 +214,33 @@ describe("subtask return production contract (#2677)", () => {
 			proxy,
 			new WebviewFocusTracker(),
 		)
+		const mirror = vi.spyOn(proxy, "setProviderSettings")
+		await proxy.setValue("mode", "code")
+
 		try {
 			expect((await view.getState()).apiConfiguration.openAiApiKey).toBe("prior-key")
+			write.mockClear()
+			await view.activateProviderProfile({ name: "Keyless" })
+			expect(write).toHaveBeenCalledOnce()
+			expect((await catalog.read()).catalog).toMatchObject({
+				selectedId: "keyless",
+				modeProfileIds: { code: "keyless" },
+			})
+
+			write.mockClear()
+			const id = await view.upsertProviderProfile("Before", {
+				apiProvider: providerIdentifiers.openai,
+				openAiApiKey: "rotated-key",
+			})
+			expect(id).toBe("before")
+			expect(write).toHaveBeenCalledOnce()
+			expect((await catalog.read()).catalog).toMatchObject({
+				selectedId: "before",
+				modeProfileIds: { code: "before" },
+				profiles: { Before: { openAiApiKey: "rotated-key" } },
+			})
+			expect(mirror).not.toHaveBeenCalled()
+
 			const previous = await catalog.read()
 			await catalog.update(previous.catalog.revision, (current) => ({ ...current, selectedId: "keyless" }))
 

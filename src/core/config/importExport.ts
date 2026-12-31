@@ -295,6 +295,12 @@ async function applySettingsImport(
 		// `["echo"]` in the settings file and in the state copy, instead of the two
 		// stores holding lists that differ only by the normalization.
 		const globalSettingsToPersist: GlobalSettings = { ...sanitizedGlobalSettings, ...normalizedCommandLists }
+		if (contextProxy.providerCatalogStore) {
+			delete globalSettingsToPersist.currentApiConfigName
+			delete globalSettingsToPersist.listApiConfigMeta
+			delete globalSettingsToPersist.modeApiConfigs
+		}
+
 		if (globalSettingsToPersist.telemetrySetting === undefined) {
 			await contextProxy.setValues(globalSettingsToPersist)
 		} else {
@@ -313,19 +319,13 @@ async function applySettingsImport(
 			})
 		}
 
-		// Set the current provider.
-		const currentProviderName = providerProfiles.currentApiConfigName
-		const currentProvider = providerProfiles.apiConfigs[currentProviderName]
-		await contextProxy.setValue("currentApiConfigName", currentProviderName)
-
-		// TODO: It seems like we don't need to have the provider settings in
-		// the proxy; we can just use providerSettingsManager as the source of
-		// truth.
-		if (currentProvider) {
-			await contextProxy.setProviderSettings(currentProvider)
+		if (!contextProxy.providerCatalogStore) {
+			const currentProviderName = providerProfiles.currentApiConfigName
+			const currentProvider = providerProfiles.apiConfigs[currentProviderName]
+			await contextProxy.setValue("currentApiConfigName", currentProviderName)
+			if (currentProvider) await contextProxy.setProviderSettings(currentProvider)
+			await contextProxy.setValue("listApiConfigMeta", await providerSettingsManager.listConfig())
 		}
-
-		await contextProxy.setValue("listApiConfigMeta", await providerSettingsManager.listConfig())
 
 		return {
 			providerProfiles,
