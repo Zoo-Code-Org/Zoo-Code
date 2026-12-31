@@ -397,6 +397,7 @@ export type ExtensionState = Pick<
 	currentTaskItem?: HistoryItem
 	currentTaskTodos?: TodoItem[] // Initial todos for the current task
 	apiConfiguration: ProviderSettings
+	settingsProviderProfile?: { name?: string; settings: ProviderSettings } | null
 	uriScheme?: string
 	shouldShowAnnouncement: boolean
 

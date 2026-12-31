@@ -247,7 +247,13 @@ type SettingsViewProps = {
 const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, targetSection }, ref) => {
 	const { t } = useAppTranslation()
 
-	const extensionState = useExtensionState()
+	const liveState = useExtensionState()
+	const extensionState = useMemo(() => {
+		const profile = liveState.settingsProviderProfile
+		return profile
+			? { ...liveState, currentApiConfigName: profile.name, apiConfiguration: profile.settings }
+			: liveState
+	}, [liveState])
 	const { currentApiConfigName, listApiConfigMeta, uriScheme, settingsImportedAt, mode } = extensionState
 
 	const [isDiscardDialogShow, setDiscardDialogShow] = useState(false)
