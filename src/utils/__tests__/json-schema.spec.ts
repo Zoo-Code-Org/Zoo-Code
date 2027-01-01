@@ -178,6 +178,33 @@ describe("normalizeToolSchema", () => {
 		})
 	})
 
+	it("should add string items to an array without items", () => {
+		const input = {
+			type: "object",
+			properties: {
+				follow_up: { type: "array", description: "Suggestions" },
+			},
+		}
+
+		const result = normalizeToolSchema(input)
+		const props = result.properties as Record<string, Record<string, unknown>>
+
+		// Strict providers such as Gemini and Vertex require items. See #1570.
+		expect(props.follow_up).toEqual({ type: "array", description: "Suggestions", items: { type: "string" } })
+	})
+
+	it("should add string items to a nullable array variant without items", () => {
+		const input = {
+			type: "object",
+			properties: { tags: { type: ["array", "null"] } },
+		}
+
+		const result = normalizeToolSchema(input)
+		const props = result.properties as Record<string, Record<string, unknown>>
+
+		expect(props.tags.anyOf).toEqual([{ type: "array", items: { type: "string" } }, { type: "null" }])
+	})
+
 	it("should handle null or non-object input", () => {
 		expect(normalizeToolSchema(null)).toBeNull()
 		expect(normalizeToolSchema("string")).toBe("string")

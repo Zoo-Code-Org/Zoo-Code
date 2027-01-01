@@ -180,7 +180,13 @@ const NormalizedToolSchemaInternal: z.ZodType<Record<string, unknown>, Record<st
 			if (Array.isArray(type)) {
 				result.anyOf = type.map((t) => {
 					if (t === "array") {
-						return applyArrayProperties({ type: t }, arrayProps)
+						const variant = applyArrayProperties({ type: t }, arrayProps)
+						// Strict providers such as Gemini and Vertex require items on
+						// every array schema. Add a permissive string fallback.
+						if (variant.items === undefined) {
+							variant.items = { type: "string" }
+						}
+						return variant
 					}
 					return { type: t }
 				})
@@ -189,6 +195,11 @@ const NormalizedToolSchemaInternal: z.ZodType<Record<string, unknown>, Record<st
 				// For single "array" type, preserve array-specific properties at root
 				if (type === "array") {
 					applyArrayProperties(result, arrayProps)
+					// Strict providers such as Gemini and Vertex require items on
+					// every array schema. Add a permissive string fallback.
+					if (result.items === undefined) {
+						result.items = { type: "string" }
+					}
 				}
 			}
 

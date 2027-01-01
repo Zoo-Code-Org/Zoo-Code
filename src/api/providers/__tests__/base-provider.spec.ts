@@ -248,7 +248,7 @@ describe("BaseProvider", () => {
 		expect(result.properties.weird.items.additionalProperties).toBeUndefined()
 	})
 
-	it("leaves an array property without items unchanged", () => {
+	it("adds string items to an array property without items", () => {
 		const schema = {
 			type: "object",
 			properties: {
@@ -258,7 +258,51 @@ describe("BaseProvider", () => {
 
 		const result = provider.testConvertToolSchemaForOpenAI(schema)
 
-		expect(Object.keys(result.properties.tags)).toEqual(["type"])
+		// Strict providers such as Gemini and Vertex require items. See #1570.
+		expect(result.properties.tags).toEqual({ type: "array", items: { type: "string" } })
+	})
+
+	it("adds string items to a follow_up-shaped array without items", () => {
+		const tools = [
+			{
+				type: "function",
+				function: {
+					name: "ask_followup_question",
+					description: "Ask a question",
+					parameters: {
+						type: "object",
+						properties: {
+							follow_up: { type: "array", description: "Suggestions" },
+						},
+					},
+				},
+			},
+		]
+
+		const result = provider.testConvertToolsForOpenAI(tools)
+		const followUp = result?.[0].function.parameters.properties.follow_up
+
+		expect(followUp.items).toEqual({ type: "string" })
+	})
+
+	it("adds string items on the non-strict path too", () => {
+		const tools = [
+			{
+				type: "function",
+				function: {
+					name: "list_tool",
+					parameters: {
+						type: "object",
+						properties: { tags: { type: "array" } },
+					},
+				},
+			},
+		]
+
+		const result = provider.testConvertToolsForOpenAI(tools, false)
+
+		expect(result?.[0].function.strict).toBe(false)
+		expect(result?.[0].function.parameters.properties.tags).toEqual({ type: "array", items: { type: "string" } })
 	})
 
 	it("leaves a property whose type is only null unchanged", () => {

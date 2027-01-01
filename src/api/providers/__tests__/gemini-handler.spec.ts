@@ -429,6 +429,41 @@ describe("GeminiHandler backend support", () => {
 			})
 		})
 
+		it("adds STRING items to array schemas without items", async () => {
+			const options = makeApiHandlerOptions()
+			const handler = new GeminiHandler(options)
+			const stub = vi.fn().mockReturnValue((async function* () {})())
+			// @ts-ignore access private client
+			handler["client"].models.generateContentStream = stub
+
+			await handler
+				.createMessage("test", [], {
+					taskId: "test-task",
+					tools: [
+						{
+							type: "function",
+							function: {
+								name: "follow_up_tool",
+								description: "Follow up tool",
+								parameters: {
+									type: "object",
+									properties: {
+										follow_up: { type: "array", description: "Suggestions" },
+										labels: { type: "array", items: { type: "string" } },
+									},
+								},
+							},
+						},
+					],
+				})
+				.next()
+
+			// Gemini and Vertex require items on every array schema. See #1570.
+			const schema = stub.mock.calls[0][0].config.tools[0].functionDeclarations[0].parametersJsonSchema
+			expect(schema.properties.follow_up.items).toEqual({ type: "STRING" })
+			expect(schema.properties.labels.items).toEqual({ type: "string" })
+		})
+
 		it("should collapse composition and type arrays in function declaration schemas", async () => {
 			const options = makeApiHandlerOptions()
 			const handler = new GeminiHandler(options)

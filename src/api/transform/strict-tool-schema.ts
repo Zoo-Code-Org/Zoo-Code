@@ -63,6 +63,42 @@ function isUnsupportedKeyword(key: string, value: unknown): boolean {
 	return false
 }
 
+const ARRAY_ITEMS_FALLBACK: Record<string, unknown> = { type: "string" }
+
+/**
+ * Adds a fallback items schema to every array schema that lacks one.
+ * Strict providers such as Gemini and Vertex require items on array schemas.
+ * A declared items schema stays unchanged. The function recurses through
+ * properties, items, and composition lists.
+ */
+export function ensureArrayItems(schema: unknown): unknown {
+	if (!isRecord(schema)) {
+		return schema
+	}
+
+	const result: Record<string, unknown> = {}
+	for (const [key, value] of Object.entries(schema)) {
+		if (SCHEMA_MAP_KEYWORDS.has(key) && isRecord(value)) {
+			result[key] = Object.fromEntries(
+				Object.entries(value).map(([name, subSchema]) => [name, ensureArrayItems(subSchema)]),
+			)
+		} else if (SCHEMA_LIST_KEYWORDS.has(key) && Array.isArray(value)) {
+			result[key] = value.map(ensureArrayItems)
+		} else if (SCHEMA_VALUE_KEYWORDS.has(key)) {
+			result[key] = Array.isArray(value) ? value.map(ensureArrayItems) : ensureArrayItems(value)
+		} else {
+			result[key] = value
+		}
+	}
+
+	const isArraySchema =
+		result.type === "array" || (Array.isArray(result.type) && (result.type as unknown[]).includes("array"))
+	if (isArraySchema && result.items === undefined) {
+		result.items = { ...ARRAY_ITEMS_FALLBACK }
+	}
+	return result
+}
+
 /**
  * Removes constraints that Anthropic and Bedrock reject for strict tool use.
  * Removed constraints are retained in descriptions so models can still follow them.
