@@ -488,9 +488,10 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		supportsReasoningEffort: ["disable", "low", "medium", "high", "xhigh"],
 		preserveReasoning: true,
 		reasoningEffort: "high",
-		inputPrice: 0.435,
-		outputPrice: 0.87,
-		cacheReadsPrice: 0.003625,
+		// Go has weekday peak/off-peak pricing; use peak rates until ModelInfo can express schedules.
+		inputPrice: 1.32,
+		outputPrice: 3.96,
+		cacheReadsPrice: 0.044,
 		description:
 			"DeepSeek-V4-Pro-0813 is DeepSeek's strongest V4 model for reasoning, coding, long-context, and agentic workloads. Available via the Opencode Go plan.",
 	},
@@ -750,6 +751,23 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"Muse Spark 1.2 Contributor is Meta's multimodal coding model with a 1M context window. Available via the Opencode Go plan.",
 	},
+	// Muse Ember 1.1 (released 2026-12-16): Meta's efficient reasoning model
+	// for high-volume agent work, served Responses-only by the gateway.
+	"muse-ember-1.1": {
+		maxTokens: 270_000,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsTemperature: true,
+		supportsReasoningEffort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+		reasoningEffort: "medium",
+		inputPrice: 0.07,
+		outputPrice: 0.35,
+		cacheReadsPrice: 0.002,
+		description:
+			"Muse Ember 1.1 is Meta's efficient multimodal reasoning model for high-volume agent work, with a 1M context window. Available via the Opencode Go plan.",
+	},
 }
 
 /**
@@ -807,6 +825,7 @@ export const OPENCODE_GO_RESPONSES_FORMAT_MODELS = new Set<string>([
 	// --- Meta ---
 	"muse-spark-1.3-contributor",
 	"muse-spark-1.2-contributor",
+	"muse-ember-1.1",
 ])
 
 /**

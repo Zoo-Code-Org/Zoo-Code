@@ -10,7 +10,7 @@ describe("DeepSeek V4 Pro 0813 provider catalogs", () => {
 		expect(model?.contextWindow).toBeGreaterThanOrEqual(1_000_000)
 	})
 
-	it("uses current peak first-party pricing and unchanged OpenCode Go pricing", () => {
+	it("uses current peak first-party pricing and current peak OpenCode Go pricing", () => {
 		expect(deepSeekModels["deepseek-flash"]).toMatchObject({
 			supportsImages: true,
 			outputPrice: 1.2,
@@ -30,9 +30,9 @@ describe("DeepSeek V4 Pro 0813 provider catalogs", () => {
 			cacheReadsPrice: 0.044,
 		})
 		expect(opencodeGoModels["deepseek-v4-pro"]).toMatchObject({
-			inputPrice: 0.435,
-			outputPrice: 0.87,
-			cacheReadsPrice: 0.003625,
+			inputPrice: 1.32,
+			outputPrice: 3.96,
+			cacheReadsPrice: 0.044,
 		})
 		expect(opencodeGoModels["deepseek-v4-flash"]).toMatchObject({
 			inputPrice: 0.14,
