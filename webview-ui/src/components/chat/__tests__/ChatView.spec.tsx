@@ -1798,6 +1798,8 @@ describe("ChatView - Follow-up Suggestions", () => {
 				],
 			})
 			const choice = await waitFor(() => view.getByRole("button", { name: "First choice" }))
+			// The rows can show before the effect that registers the open question has run.
+			await act(async () => {})
 			const input = view.getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
 			vscodePostMessageMock.cleanup()
 			return { ...view, choice, input, now }
