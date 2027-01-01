@@ -40,8 +40,8 @@
 \* No new runtime defect or model false alarm was found in prior runs.
 \* One return effect is shared. listenerObserved records history needed to check
 \* listener outcomes; PromptAgain and the recovery phases retain event order.
-\* Read failures are skip oracles. File commit phases, cancellation,
-\* content, and scheduler admission are outside this model.
+\* Read failures are skip oracles. File commit phases, content, and
+\* scheduler admission are outside this model. Cleanup cancellation is modeled.
 \* Model checks do not prove that production code implements the model.
 
 \* PR 2856 round 4: added child eligibility before parent message writes.
@@ -67,12 +67,36 @@
 \* Cleanup result: all seven configs retain their outcomes and state counts.
 \* No new defect was found. Cost: seven TLC runs and 116 focused tests.
 \* The predicate matrix and provider tests check the implementation; TLC does not.
+\* PR 3238, review round 2: staged finish_subtask intent, local cleanup,
+\* and cancellation during that cleanup. Sources: AttemptCompletionTool.execute
+\* staging and gate refresh, the accept cleanup, and the public completion
+\* event. Sinks: task history and the parent return. Expected before the run:
+\* Guarded keeps NoDurableUnreplayable and CancelledStaysIncomplete;
+\* RetainOnAccept fails the first with childStatus = "completed" and
+\* pendingAction = "staged"; IgnoreCancellation fails the second with
+\* phase = "cancelled" and childStatus = "completed". Model limits: one
+\* staged action per child; the yes answer settles the action when the
+\* handoff re-runs; the pre-gate write and the pair-write clear collapse
+\* into one ReturnToParent step; cancellation covers only the cleanup
+\* window; no liveness, so healing an unreadable parent is not promised.
+\* Prior knowledge: the fix at b35b61ef0 and both CodeRabbit threads were
+\* read before this extension. Ratchet PR 3238: 0 covered, 2 added, 2 gap
+\* (the action-ID exactly-once guard and the completed-to-completed wall
+\* live in the TypeScript model checks, not in this spec).
+\* Result after the run: Guarded passes with 386 generated and 207 distinct
+\* states. RetainOnAccept fails NoDurableUnreplayable with childStatus =
+\* "completed" and pendingAction = "staged". IgnoreCancellation fails
+\* CancelledStaysIncomplete with phase = "cancelled" and childStatus =
+\* "completed". The other five variants keep their original invariant
+\* failures. Cost: nine TLC runs, about 12 seconds, Java 21, TLC 2026.12.31.
+\* Finding: the run exposed one spec error (ListenerObserve missed the new
+\* variable in UNCHANGED); no new model or runtime defect beyond review.
 EXTENDS Naturals
 
 CONSTANTS Mode
 
-VARIABLES parentAwaiting, parentStatus, childStatus, phase, listenerObserved
-vars == <<parentAwaiting, parentStatus, childStatus, phase, listenerObserved>>
+VARIABLES parentAwaiting, parentStatus, childStatus, phase, listenerObserved, pendingAction
+vars == <<parentAwaiting, parentStatus, childStatus, phase, listenerObserved, pendingAction>>
 
 ParentStatuses == {"active", "delegated", "interrupted", "completed", "unset"}
 ParentStillAwaitsChild == parentAwaiting = "child"
@@ -86,37 +110,56 @@ Init == /\ parentAwaiting \in {"child", "none"}
         /\ (childStatus = "delegated" => ParentStillAwaitsChild)
         /\ phase = "running"
         /\ listenerObserved = FALSE
+        /\ pendingAction = "none"
 
 \* The handoff oracle applies the shared completion effect in one step.
+\* The pair write clears the staged finish_subtask action with the completion.
 ReturnToParent == /\ childStatus \in {"active", "interrupted"}
                   /\ phase' = IF phase = "retrying" THEN "returnedAfterRetry"
                               ELSE "handedOff"
                   /\ parentAwaiting' = "none"
                   /\ parentStatus' = "active"
                   /\ childStatus' = "completed"
+                  /\ pendingAction' = "none"
                   /\ UNCHANGED listenerObserved
+
+\* The tool writes the finish_subtask action before it reads the parent gate.
+StageReturn ==
+    /\ phase \in {"running", "retrying"}
+    /\ pendingAction = "none"
+    /\ pendingAction' = "staged"
+    /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, phase, listenerObserved>>
 
 \* The child streams its final response. The handoff either completes (the
 \* reopen succeeds: the pair update frees the parent and completes the child)
 \* or skips that attempt (gate miss or reopen failure) and the tool
-\* falls through to the plain completion ask.
+\* falls through to the plain completion ask. The refresh oracle runs after
+\* the staged write: a confirmed detachment clears it; an unreadable parent
+\* keeps it for a later attempt.
 AttemptReturn ==
     /\ phase \in {"running", "retrying"}
+    /\ pendingAction = "staged"
     /\ \/ /\ ParentStillAwaitsChild
           /\ ReturnToParent
-       \/ /\ phase' = "askUser"
-          /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
+       \/ /\ \E r \in {"detached", "unknown"} :
+                /\ phase' = "askUser"
+                /\ pendingAction' = IF r = "detached" THEN "none" ELSE "staged"
+                /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
 
 \* The provider onTaskCompleted listener fires for the finished child. The
 \* guarded form writes "completed" only when the parent record is free; a
 \* still-awaited child defers the write to completeDelegatedChild. The
 \* unguarded form (Poison, PoisonListener) writes "completed" regardless.
 \* An already completed child makes the write a no-op.
+\* The public completion event fires only after the staged action settles,
+\* so the listener never runs while a durable action is still on record.
 ListenerObserve ==
     /\ phase \in {"running", "retrying", "askUser", "completionPending"}
+    /\ pendingAction = "none"
     /\ listenerObserved' = TRUE
-    /\ UNCHANGED <<parentAwaiting, parentStatus>>
-    /\ IF (Mode \in {"Guarded", "IgnoreDenial", "SkipChildValidation"} /\ ParentStillAwaitsChild)
+    /\ UNCHANGED <<parentAwaiting, parentStatus, pendingAction>>
+    /\ IF (Mode \in {"Guarded", "IgnoreDenial", "SkipChildValidation",
+                      "IgnoreCancellation", "RetainOnAccept"} /\ ParentStillAwaitsChild)
            \/ (Mode = "IgnoreParentStatus" /\ parentAwaiting = "child")
            THEN /\ UNCHANGED childStatus
                 /\ phase' = IF phase = "completionPending" THEN "retryable" ELSE phase
@@ -134,21 +177,27 @@ AcceptCompletion ==
     /\ IF childStatus = "delegated"
           THEN /\ phase' = IF Mode = "SkipChildValidation" THEN "invalidChildWrite"
                             ELSE "rejectedChild"
-               /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
+               /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved, pendingAction>>
           ELSE IF Mode # "Poison" /\ ParentStillAwaitsChild
           THEN \/ ReturnToParent
                \/ /\ phase' = "completionPending"
+                  \* The yes answer settles the staged action as the handoff re-runs.
+                  /\ pendingAction' = "none"
                   /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
                \/ /\ phase' = "denied"
                   /\ IF Mode = "IgnoreDenial"
                          THEN /\ parentAwaiting' = "none"
                               /\ parentStatus' = "active"
                               /\ childStatus' = "completed"
+                              /\ pendingAction' = "none"
                               /\ UNCHANGED listenerObserved
-                         ELSE UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
-          ELSE /\ childStatus' = "completed"
-               /\ phase' = "closed"
-               /\ UNCHANGED <<parentAwaiting, parentStatus, listenerObserved>>
+                         ELSE UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved, pendingAction>>
+          ELSE /\ phase' = "clearing"
+               \* Explicit local acceptance clears the staged action, except
+               \* in the RetainOnAccept sabotage, which must keep it.
+               /\ IF Mode = "RetainOnAccept" THEN UNCHANGED pendingAction
+                  ELSE pendingAction' = "none"
+               /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
 
 \* PR 2856 round 3: only the completed listener permits a later model attempt.
 PromptAgain ==
@@ -156,7 +205,7 @@ PromptAgain ==
     /\ ParentStillAwaitsChild
     /\ childStatus \in {"active", "interrupted"}
     /\ phase' = "retrying"
-    /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
+    /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved, pendingAction>>
 
 \* A finish approval can outlive a new delegation by the same child.
 DelegateDuringApproval ==
@@ -164,11 +213,35 @@ DelegateDuringApproval ==
     /\ childStatus = "active"
     /\ ParentStillAwaitsChild
     /\ childStatus' = "delegated"
-    /\ UNCHANGED <<parentAwaiting, parentStatus, phase, listenerObserved>>
+    /\ UNCHANGED <<parentAwaiting, parentStatus, phase, listenerObserved, pendingAction>>
+
+\* A feedback answer keeps the staged action for a later attempt.
+AnswerFeedback ==
+    /\ phase = "askUser"
+    /\ phase' = "running"
+    /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, pendingAction, listenerObserved>>
+
+\* The acceptance cleanup waits for persistence and clears the staged action.
+\* Cancellation here returns without acceptance or the public completion.
+CancelCleanup ==
+    /\ phase = "clearing"
+    /\ phase' = "cancelled"
+    /\ pendingAction' = "none"
+    /\ IF Mode = "IgnoreCancellation" THEN childStatus' = "completed"
+       ELSE UNCHANGED childStatus
+    /\ UNCHANGED <<parentAwaiting, parentStatus, listenerObserved>>
+
+\* Cleanup finished: record acceptance, emit the public completion.
+CompleteCleanup ==
+    /\ phase = "clearing"
+    /\ phase' = "closed"
+    /\ childStatus' = "completed"
+    /\ UNCHANGED <<parentAwaiting, parentStatus, pendingAction, listenerObserved>>
 
 NoInvalidChildWrite == phase # "invalidChildWrite"
 
-Next == DelegateDuringApproval \/ AttemptReturn \/ AcceptCompletion \/ ListenerObserve \/ PromptAgain
+Next == StageReturn \/ DelegateDuringApproval \/ AttemptReturn \/ AcceptCompletion \/
+        ListenerObserve \/ PromptAgain \/ AnswerFeedback \/ CancelCleanup \/ CompleteCleanup
 
 \* Closed-task re-prompts remain stuttering steps; live retries now change phase.
 Spec == Init /\ [][Next]_vars
@@ -177,8 +250,10 @@ TypeOK == /\ parentAwaiting \in {"child", "none"}
           /\ parentStatus \in ParentStatuses
           /\ childStatus \in {"active", "interrupted", "completed", "delegated"}
           /\ phase \in {"running", "retrying", "askUser", "handedOff", "closed", "denied",
-                        "completionPending", "retryable", "returnedAfterRetry", "rejectedChild", "invalidChildWrite"}
+                        "completionPending", "retryable", "returnedAfterRetry", "rejectedChild",
+                        "invalidChildWrite", "clearing", "cancelled"}
           /\ listenerObserved \in BOOLEAN
+          /\ pendingAction \in {"none", "staged"}
 
 NoPoisonedCompletion == ~(childStatus = "completed" /\ ParentStillAwaitsChild)
 
@@ -194,5 +269,13 @@ RetryFollowsListener == phase \in {"retrying", "returnedAfterRetry"} => listener
 
 \* The witness config deliberately rejects recovery to prove this path is live.
 NoRecoveredReturn == phase # "returnedAfterRetry"
+
+\* Failure: a finalized completed child keeps a durable finish_subtask
+\* action that replay cannot execute.
+NoDurableUnreplayable == childStatus = "completed" => pendingAction = "none"
+
+\* Failure: cancellation during the acceptance cleanup still emits the
+\* public completion.
+CancelledStaysIncomplete == phase = "cancelled" => childStatus # "completed"
 
 ====

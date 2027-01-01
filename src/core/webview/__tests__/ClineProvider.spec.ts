@@ -9408,7 +9408,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			},
 		)
 
-		it("invalidates the cache before it reads a valid task record", async () => {
+		it("waits for the invalidation before it reads a valid task record", async () => {
 			const item = {
 				id: "refresh-valid-task",
 				task: "test",
@@ -9418,11 +9418,29 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				tokensOut: 0,
 				totalCost: 0,
 			}
-			const invalidate = vi.spyOn(provider.taskHistoryStore, "invalidate").mockResolvedValue(undefined)
-			const get = vi.spyOn(provider.taskHistoryStore, "get").mockReturnValue(item)
+			const updated = { ...item, number: 2 }
+			// Deferred invalidation: the refresh must stay pending until the
+			// store invalidation finishes, and the cache read must wait for it.
+			let releaseInvalidation: () => void = () => {}
+			const invalidation = new Promise<void>((resolve) => {
+				releaseInvalidation = resolve
+			})
+			const invalidate = vi.spyOn(provider.taskHistoryStore, "invalidate").mockImplementation(() => invalidation)
+			const get = vi.spyOn(provider.taskHistoryStore, "get").mockReturnValue(updated)
 
-			await expect(provider.refreshTaskHistoryItem(item.id)).resolves.toBe(item)
+			const refresh = provider.refreshTaskHistoryItem(item.id)
+			let settled = false
+			void refresh.then(() => {
+				settled = true
+			})
+			await Promise.resolve()
 
+			expect(settled).toBe(false)
+			expect(get).not.toHaveBeenCalled()
+
+			releaseInvalidation()
+
+			await expect(refresh).resolves.toBe(updated)
 			expect(invalidate).toHaveBeenCalledExactlyOnceWith(item.id)
 			expect(get).toHaveBeenCalledExactlyOnceWith(item.id)
 			expect(invalidate.mock.invocationCallOrder[0]).toBeLessThan(get.mock.invocationCallOrder[0])
