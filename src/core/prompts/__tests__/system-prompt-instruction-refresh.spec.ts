@@ -8,6 +8,7 @@ import type { InstructionFailureCollector } from "../sections/custom-instruction
 vi.mock("fs/promises", () => {
 	const promises = {
 		stat: vi.fn(),
+		realpath: async (filename: string) => filename,
 		lstat: vi.fn(),
 		readFile: vi.fn(),
 		readdir: vi.fn(),
@@ -118,3 +119,10 @@ describe("SYSTEM_PROMPT instruction refresh integration", () => {
 		expect(cleared).not.toContain("new saved")
 	})
 })
+
+// These tests exercise prompt assembly and error handling; filesystem authorization has its own tests.
+vi.mock("../sections/project-rule-files", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../sections/project-rule-files")>()),
+	resolveProjectRulePath: async (_root: string, filename: string) => filename,
+	readProjectRuleFile: (_root: string, filename: string) => fs.readFile(filename, "utf-8"),
+}))

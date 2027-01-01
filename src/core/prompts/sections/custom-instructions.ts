@@ -9,9 +9,12 @@ import type { SystemPromptSettings } from "../types"
 import { LANGUAGES } from "../../../shared/language"
 import {
 	getRooDirectoriesForCwd,
+	getGlobalRooDirectory,
 	getAllRooDirectoriesForCwd,
 	getAgentsDirectoriesForCwd,
 } from "../../../services/roo-config"
+
+import { isWithin, readProjectRuleFile, resolveProjectRulePath } from "./project-rule-files"
 
 export interface InstructionReadFailure {
 	sourcePath: string
@@ -35,16 +38,31 @@ function collectInstructionFailure(
 	}
 }
 
-async function safeReadFile(filePath: string, failures?: InstructionFailureCollector): Promise<string> {
+function warnRejectedProjectRule(filePath: string, error: unknown): void {
+	if (error && typeof error === "object" && "code" in error && error.code === "ERR_RULE_PATH") {
+		console.warn(`Skipped project rule outside the workspace or changed during lookup: ${filePath}`)
+	}
+}
+
+async function safeReadFile(
+	filePath: string,
+	failures?: InstructionFailureCollector,
+	projectRoot?: string,
+): Promise<string> {
 	try {
-		const content = await fs.readFile(filePath, "utf-8")
+		const content = projectRoot
+			? await readProjectRuleFile(projectRoot, filePath)
+			: await fs.readFile(filePath, "utf-8")
 		return content.trim()
 	} catch (err) {
+		warnRejectedProjectRule(filePath, err)
 		if (failures) {
 			collectInstructionFailure(failures, filePath, err)
 			return ""
 		}
 		const errorCode = (err as NodeJS.ErrnoException).code
+		if (projectRoot && (errorCode === "ERR_RULE_PATH" || errorCode === "ELOOP" || errorCode === "ENOTDIR"))
+			return ""
 		if (!errorCode || !["ENOENT", "EISDIR"].includes(errorCode)) {
 			throw err
 		}
@@ -60,6 +78,7 @@ async function directoryExists(dirPath: string, failures?: InstructionFailureCol
 		const stats = await fs.stat(dirPath)
 		return stats.isDirectory()
 	} catch (err) {
+		warnRejectedProjectRule(dirPath, err)
 		collectInstructionFailure(failures, dirPath, err)
 		return false
 	}
@@ -76,6 +95,7 @@ async function resolveDirectoryEntry(
 	fileInfo: Array<{ originalPath: string; resolvedPath: string }>,
 	depth: number,
 	failures?: InstructionFailureCollector,
+	projectRoot?: string,
 ): Promise<void> {
 	// Avoid cyclic symlinks
 	if (depth > MAX_DEPTH) {
@@ -88,7 +108,7 @@ async function resolveDirectoryEntry(
 		fileInfo.push({ originalPath: fullPath, resolvedPath: fullPath })
 	} else if (entry.isSymbolicLink()) {
 		// Await the resolution of the symbolic link
-		await resolveSymLink(fullPath, fileInfo, depth + 1, failures)
+		await resolveSymLink(fullPath, fileInfo, depth + 1, failures, projectRoot)
 	}
 }
 
@@ -100,6 +120,7 @@ async function resolveSymLink(
 	fileInfo: Array<{ originalPath: string; resolvedPath: string }>,
 	depth: number,
 	failures?: InstructionFailureCollector,
+	projectRoot?: string,
 ): Promise<void> {
 	// Avoid cyclic symlinks
 	if (depth > MAX_DEPTH) {
@@ -125,7 +146,10 @@ async function resolveSymLink(
 
 		// Check if the target is a file
 		sourcePath = resolvedTarget
-		const stats = await fs.stat(resolvedTarget)
+		const authorizedTarget = projectRoot
+			? await resolveProjectRulePath(projectRoot, resolvedTarget)
+			: resolvedTarget
+		const stats = await fs.stat(authorizedTarget)
 		if (stats.isFile()) {
 			// For symlinks to files, store the symlink path as original and target as resolved
 			fileInfo.push({
@@ -133,7 +157,7 @@ async function resolveSymLink(
 				resolvedPath: resolvedTarget,
 			})
 		} else if (stats.isDirectory()) {
-			const anotherEntries = await fs.readdir(resolvedTarget, {
+			const anotherEntries = await fs.readdir(authorizedTarget, {
 				withFileTypes: true,
 				recursive: true,
 			})
@@ -141,16 +165,17 @@ async function resolveSymLink(
 			const directoryPromises: Promise<void>[] = []
 			for (const anotherEntry of anotherEntries) {
 				directoryPromises.push(
-					resolveDirectoryEntry(anotherEntry, resolvedTarget, fileInfo, depth + 1, failures),
+					resolveDirectoryEntry(anotherEntry, authorizedTarget, fileInfo, depth + 1, failures, projectRoot),
 				)
 			}
 			// Wait for all entries in the resolved directory to be processed
 			await Promise.all(directoryPromises)
 		} else if (stats.isSymbolicLink()) {
 			// Handle nested symlinks by awaiting the recursive call
-			await resolveSymLink(resolvedTarget, fileInfo, depth + 1, failures)
+			await resolveSymLink(resolvedTarget, fileInfo, depth + 1, failures, projectRoot)
 		}
 	} catch (err) {
+		warnRejectedProjectRule(symlinkPath, err)
 		collectInstructionFailure(failures, sourcePath, err)
 	}
 }
@@ -161,6 +186,7 @@ async function resolveSymLink(
 async function readTextFilesFromDirectory(
 	dirPath: string,
 	failures?: InstructionFailureCollector,
+	projectRoot?: string,
 ): Promise<Array<{ filename: string; content: string }>> {
 	try {
 		const entries = await fs.readdir(dirPath, {
@@ -175,7 +201,7 @@ async function readTextFilesFromDirectory(
 		const initialPromises: Promise<void>[] = []
 
 		for (const entry of entries) {
-			initialPromises.push(resolveDirectoryEntry(entry, dirPath, fileInfo, 0, failures))
+			initialPromises.push(resolveDirectoryEntry(entry, dirPath, fileInfo, 0, failures, projectRoot))
 		}
 
 		// Wait for all asynchronous operations (including recursive ones) to complete
@@ -192,12 +218,15 @@ async function readTextFilesFromDirectory(
 							return null
 						}
 						// No collector: a read error must throw so the catch below records it and drops the entry.
-						const content = await safeReadFile(resolvedPath)
+						const content = projectRoot
+							? (await readProjectRuleFile(projectRoot, resolvedPath)).trim()
+							: await safeReadFile(resolvedPath)
 						// Use resolvedPath for display to maintain existing behavior
 						return { filename: resolvedPath, content, sortKey: originalPath }
 					}
 					return null
 				} catch (err) {
+					warnRejectedProjectRule(resolvedPath, err)
 					collectInstructionFailure(failures, resolvedPath, err)
 					return null
 				}
@@ -219,6 +248,7 @@ async function readTextFilesFromDirectory(
 			})
 			.map(({ filename, content }) => ({ filename, content }))
 	} catch (err) {
+		warnRejectedProjectRule(dirPath, err)
 		collectInstructionFailure(failures, dirPath, err)
 		return []
 	}
@@ -241,6 +271,31 @@ function formatDirectoryContent(files: Array<{ filename: string; content: string
 		.join("\n\n")
 }
 
+async function readRulesDirectory(
+	rooDir: string,
+	name: string,
+	cwd: string,
+	projectRoot: string,
+	failures?: InstructionFailureCollector,
+): Promise<Array<{ filename: string; content: string }>> {
+	const rulesDir = path.join(rooDir, name)
+	try {
+		const global =
+			rooDir === getGlobalRooDirectory() &&
+			!isWithin(path.resolve(cwd), path.resolve(rooDir)) &&
+			!isWithin(projectRoot, await fs.realpath(rooDir))
+		const boundary = global ? undefined : projectRoot
+		if (boundary) await resolveProjectRulePath(boundary, rulesDir)
+		return (await directoryExists(rulesDir, failures))
+			? await readTextFilesFromDirectory(rulesDir, failures, boundary)
+			: []
+	} catch (err) {
+		warnRejectedProjectRule(rulesDir, err)
+		collectInstructionFailure(failures, rulesDir, err)
+		return []
+	}
+}
+
 /**
  * Load rule files from global, project-local, and optionally subfolder directories
  * Rules are loaded in order: global first, then project-local, then subfolders (alphabetically)
@@ -254,19 +309,14 @@ export async function loadRuleFiles(
 	failures?: InstructionFailureCollector,
 ): Promise<string> {
 	const rules: string[] = []
+	const projectRoot = await fs.realpath(cwd).catch(() => path.resolve(cwd))
 	// Use recursive discovery only if enableSubfolderRules is true
 	const rooDirectories = enableSubfolderRules ? await getAllRooDirectoriesForCwd(cwd) : getRooDirectoriesForCwd(cwd)
 
 	// Check for .roo/rules/ directories in order (global, project-local, and optionally subfolders)
 	for (const rooDir of rooDirectories) {
-		const rulesDir = path.join(rooDir, "rules")
-		if (await directoryExists(rulesDir, failures)) {
-			const files = await readTextFilesFromDirectory(rulesDir, failures)
-			if (files.length > 0) {
-				const content = formatDirectoryContent(files, cwd)
-				rules.push(content)
-			}
-		}
+		const files = await readRulesDirectory(rooDir, "rules", cwd, projectRoot, failures)
+		if (files.length > 0) rules.push(formatDirectoryContent(files, cwd))
 	}
 
 	// If we found rules in .roo/rules/ directories, return them
@@ -278,7 +328,7 @@ export async function loadRuleFiles(
 	const ruleFiles = [".roorules", ".clinerules"]
 
 	for (const file of ruleFiles) {
-		const content = await safeReadFile(path.join(cwd, file), failures)
+		const content = await safeReadFile(path.join(cwd, file), failures, projectRoot)
 		if (content) {
 			return `\n# Rules from ${file}:\n${content}\n`
 		}
@@ -294,7 +344,11 @@ export async function loadRuleFiles(
  * @param filePath - Full path to the agent rules file
  * @returns File content or empty string if file doesn't exist
  */
-async function readAgentRulesFile(filePath: string, failures?: InstructionFailureCollector): Promise<string> {
+async function readAgentRulesFile(
+	filePath: string,
+	projectRoot: string,
+	failures?: InstructionFailureCollector,
+): Promise<string> {
 	let resolvedPath = filePath
 
 	// Check if file exists and handle symlinks
@@ -308,20 +362,19 @@ async function readAgentRulesFile(filePath: string, failures?: InstructionFailur
 			}> = []
 
 			// Use the existing resolveSymLink function to handle symlink resolution
-			await resolveSymLink(filePath, fileInfo, 0, failures)
+			await resolveSymLink(filePath, fileInfo, 0, failures, projectRoot)
 
-			// Extract the resolved path from fileInfo
-			if (fileInfo.length > 0) {
-				resolvedPath = fileInfo[0].resolvedPath
-			}
+			if (fileInfo.length === 0) return ""
+			resolvedPath = fileInfo[0].resolvedPath
 		}
 	} catch (err) {
+		warnRejectedProjectRule(filePath, err)
 		collectInstructionFailure(failures, filePath, err)
 		return ""
 	}
 
 	// Read the content from the resolved path
-	return safeReadFile(resolvedPath, failures)
+	return safeReadFile(resolvedPath, failures, projectRoot)
 }
 
 /**
@@ -336,6 +389,7 @@ async function readAgentRulesFile(filePath: string, failures?: InstructionFailur
  */
 async function loadAgentRulesFileFromDirectory(
 	directory: string,
+	projectRoot: string,
 	showPath: boolean = false,
 	cwd?: string,
 	failures?: InstructionFailureCollector,
@@ -348,7 +402,7 @@ async function loadAgentRulesFileFromDirectory(
 	for (const filename of filenames) {
 		try {
 			const agentPath = path.join(directory, filename)
-			const content = await readAgentRulesFile(agentPath, failures)
+			const content = await readAgentRulesFile(agentPath, projectRoot, failures)
 
 			if (content) {
 				// Compute relative path for display if cwd is provided
@@ -369,7 +423,7 @@ async function loadAgentRulesFileFromDirectory(
 	try {
 		const localFilename = "AGENTS.local.md"
 		const localPath = path.join(directory, localFilename)
-		const localContent = await readAgentRulesFile(localPath, failures)
+		const localContent = await readAgentRulesFile(localPath, projectRoot, failures)
 
 		if (localContent) {
 			const localHeader = showPath
@@ -398,10 +452,11 @@ async function loadAllAgentRulesFiles(
 	failures?: InstructionFailureCollector,
 ): Promise<string> {
 	const agentRules: string[] = []
+	const projectRoot = await fs.realpath(cwd).catch(() => path.resolve(cwd))
 
 	// When subfolder rules are disabled, only load from root
 	if (!enableSubfolderRules) {
-		const content = await loadAgentRulesFileFromDirectory(cwd, false, cwd, failures)
+		const content = await loadAgentRulesFileFromDirectory(cwd, projectRoot, false, cwd, failures)
 		if (content && content.trim()) {
 			agentRules.push(content.trim())
 		}
@@ -414,7 +469,7 @@ async function loadAllAgentRulesFiles(
 	for (const directory of directories) {
 		// Show path for all directories except the root
 		const showPath = directory !== cwd
-		const content = await loadAgentRulesFileFromDirectory(directory, showPath, cwd, failures)
+		const content = await loadAgentRulesFileFromDirectory(directory, projectRoot, showPath, cwd, failures)
 		if (content && content.trim()) {
 			agentRules.push(content.trim())
 		}
@@ -447,6 +502,7 @@ export async function addCustomInstructions(
 
 	if (mode) {
 		const modeRules: string[] = []
+		const projectRoot = await fs.realpath(cwd).catch(() => path.resolve(cwd))
 		// Use recursive discovery only if enableSubfolderRules is true
 		const rooDirectories = enableSubfolderRules
 			? await getAllRooDirectoriesForCwd(cwd)
@@ -454,14 +510,8 @@ export async function addCustomInstructions(
 
 		// Check for .roo/rules-${mode}/ directories in order (global, project-local, and optionally subfolders)
 		for (const rooDir of rooDirectories) {
-			const modeRulesDir = path.join(rooDir, `rules-${mode}`)
-			if (await directoryExists(modeRulesDir, failures)) {
-				const files = await readTextFilesFromDirectory(modeRulesDir, failures)
-				if (files.length > 0) {
-					const content = formatDirectoryContent(files, cwd)
-					modeRules.push(content)
-				}
-			}
+			const files = await readRulesDirectory(rooDir, `rules-${mode}`, cwd, projectRoot, failures)
+			if (files.length > 0) modeRules.push(formatDirectoryContent(files, cwd))
 		}
 
 		// If we found mode-specific rules in .roo/rules-${mode}/ directories, use them
@@ -471,12 +521,12 @@ export async function addCustomInstructions(
 		} else {
 			// Fall back to existing behavior for legacy files
 			const rooModeRuleFile = `.roorules-${mode}`
-			modeRuleContent = await safeReadFile(path.join(cwd, rooModeRuleFile), failures)
+			modeRuleContent = await safeReadFile(path.join(cwd, rooModeRuleFile), failures, projectRoot)
 			if (modeRuleContent) {
 				usedRuleFile = rooModeRuleFile
 			} else {
 				const clineModeRuleFile = `.clinerules-${mode}`
-				modeRuleContent = await safeReadFile(path.join(cwd, clineModeRuleFile), failures)
+				modeRuleContent = await safeReadFile(path.join(cwd, clineModeRuleFile), failures, projectRoot)
 				if (modeRuleContent) {
 					usedRuleFile = clineModeRuleFile
 				}

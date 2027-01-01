@@ -3,9 +3,17 @@ import path from "path"
 import { addCustomInstructions, loadRuleFiles, type InstructionFailureCollector } from "../custom-instructions"
 
 vi.mock("fs/promises", () => ({
-	default: { stat: vi.fn(), lstat: vi.fn(), readFile: vi.fn(), readdir: vi.fn(), readlink: vi.fn() },
+	default: {
+		realpath: async (filename: string) => filename,
+		stat: vi.fn(),
+		lstat: vi.fn(),
+		readFile: vi.fn(),
+		readdir: vi.fn(),
+		readlink: vi.fn(),
+	},
 }))
 vi.mock("../../../../services/roo-config", () => ({
+	getGlobalRooDirectory: () => path.resolve("global-roo"),
 	getRooDirectoriesForCwd: (cwd: string) => [path.join(cwd, ".roo")],
 	getAllRooDirectoriesForCwd: async (cwd: string) => [path.join(cwd, ".roo"), path.join(cwd, "child", ".roo")],
 	getAgentsDirectoriesForCwd: async (cwd: string) => [cwd, path.join(cwd, "child")],
@@ -199,3 +207,10 @@ describe("instruction refresh failure collection", () => {
 		expect(failures).toEqual([])
 	})
 })
+
+// These tests exercise prompt assembly and error handling; filesystem authorization has its own tests.
+vi.mock("../project-rule-files", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../project-rule-files")>()),
+	resolveProjectRulePath: async (_root: string, filename: string) => filename,
+	readProjectRuleFile: (_root: string, filename: string) => fs.readFile(filename, "utf-8"),
+}))

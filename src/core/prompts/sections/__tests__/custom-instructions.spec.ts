@@ -1601,9 +1601,9 @@ describe("Rules directory reading", () => {
 		"should resolve relative symlinks using realpath of parent directory",
 		async () => {
 			// This tests the scenario where:
-			// /project/.roo/rules -> /external/rules (symlinked directory)
-			// /external/rules/1-project.txt -> ../1-project.txt (relative symlink)
-			// The relative symlink should resolve to /external/1-project.txt, NOT /project/.roo/1-project.txt
+			// /project/.roo/rules -> /project/shared/rules (symlinked directory)
+			// /project/shared/rules/1-project.txt -> ../1-project.txt (relative symlink)
+			// The relative symlink should resolve to /project/shared/1-project.txt, NOT /project/.roo/1-project.txt
 
 			// Simulate .roo/rules directory exists
 			statMock.mockResolvedValueOnce({
@@ -1627,7 +1627,7 @@ describe("Rules directory reading", () => {
 			realpathMock.mockImplementation((dirPath: string) => {
 				const normalizedPath = dirPath.toString().replace(/\\/g, "/")
 				if (normalizedPath === "/project/.roo/rules") {
-					return Promise.resolve("/external/rules")
+					return Promise.resolve("/project/shared/rules")
 				}
 				return Promise.resolve(dirPath)
 			})
@@ -1636,8 +1636,8 @@ describe("Rules directory reading", () => {
 			statMock.mockImplementation((filePath: string) => {
 				const normalizedPath = filePath.toString().replace(/\\/g, "/")
 				if (
-					normalizedPath === "/external/rules/../1-project.txt" ||
-					normalizedPath === "/external/1-project.txt"
+					normalizedPath === "/project/shared/rules/../1-project.txt" ||
+					normalizedPath === "/project/shared/1-project.txt"
 				) {
 					return Promise.resolve({
 						isFile: vi.fn().mockReturnValue(true),
@@ -1653,10 +1653,10 @@ describe("Rules directory reading", () => {
 			readFileMock.mockImplementation((filePath: string) => {
 				const normalizedPath = filePath.toString().replace(/\\/g, "/")
 				if (
-					normalizedPath === "/external/rules/../1-project.txt" ||
-					normalizedPath === "/external/1-project.txt"
+					normalizedPath === "/project/shared/rules/../1-project.txt" ||
+					normalizedPath === "/project/shared/1-project.txt"
 				) {
-					return Promise.resolve("content from external file")
+					return Promise.resolve("content from shared file")
 				}
 				return Promise.reject({ code: "ENOENT" })
 			})
@@ -1667,14 +1667,18 @@ describe("Rules directory reading", () => {
 			expect(realpathMock).toHaveBeenCalledWith("/project/.roo/rules")
 
 			// Verify the content was read from the correctly resolved path
-			// (resolved relative to /external/rules, not /project/.roo/rules)
-			expect(result).toContain("content from external file")
+			// (resolved relative to /project/shared/rules, not /project/.roo/rules)
+			expect(result).toContain("content from shared file")
 
 			// Verify readlink was called
 			expect(readlinkMock).toHaveBeenCalledWith("/project/.roo/rules/1-project.txt")
 
 			const statCalls = statMock.mock.calls.map((call: any[]) => call[0].toString().replace(/\\/g, "/"))
-			expect(statCalls).toEqual(["/project/.roo/rules", "/external/1-project.txt", "/external/1-project.txt"])
+			expect(statCalls).toEqual([
+				"/project/.roo/rules",
+				"/project/shared/1-project.txt",
+				"/project/shared/1-project.txt",
+			])
 		},
 	)
 
@@ -1897,3 +1901,10 @@ describe("Rules directory reading", () => {
 		expect(result).not.toContain("AGENTS.local.md")
 	})
 })
+
+// These tests exercise prompt assembly and error handling; filesystem authorization has its own tests.
+vi.mock("../project-rule-files", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../project-rule-files")>()),
+	resolveProjectRulePath: async (_root: string, filename: string) => filename,
+	readProjectRuleFile: (_root: string, filename: string) => fs.readFile(filename, "utf-8"),
+}))
