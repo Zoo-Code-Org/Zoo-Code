@@ -189,6 +189,23 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"Kimi K3 is Moonshot AI's flagship model with 2.8 trillion parameters, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
 	},
+	"kimi-k3.1-pro": {
+		maxTokens: 131_072, // Default output cap. Go supports up to 1,048,576.
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheWritesPrice: 2.0,
+		cacheReadsPrice: 0.2,
+		description:
+			"Kimi K3.1 Pro is Moonshot AI's multimodal model with a 1M context window and adjustable reasoning effort. Available via the OpenCode Go plan.",
+	},
 	"kimi-k3.1-pro-fast": {
 		maxTokens: 131_072, // Default max_completion_tokens (configurable up to 1,048,576)
 		contextWindow: 1_048_576,
@@ -795,6 +812,13 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		outputPrice: 0.5,
 		cacheWritesPrice: 0.125,
 		cacheReadsPrice: 0.01,
+		longContextPricing: {
+			thresholdTokens: 100_000,
+			inputPriceMultiplier: 5,
+			outputPriceMultiplier: 5,
+			cacheWritesPriceMultiplier: 5,
+			cacheReadsPriceMultiplier: 5,
+		},
 		// Haiku 5.5 uses the same adaptive-thinking / binary-toggle convention as
 		// the direct Anthropic provider path; sampling parameters must be omitted.
 		supportsReasoningBudget: true,

@@ -718,6 +718,41 @@ describe("OpencodeGoHandler", () => {
 			},
 		)
 
+		it.each([
+			[99_997, 1, 1, 1],
+			[99_998, 1, 1, 1],
+			[99_999, 1, 1, 5],
+			[100_000, 1, 0, 5],
+			[100_000, 0, 1, 5],
+			[100_001, 0, 0, 5],
+		])(
+			"prices Haiku usage with %i input, %i cache writes and %i cache reads at %ix",
+			async (input, write, read, multiplier) => {
+				mockAnthropicCreate.mockResolvedValueOnce(
+					asyncStreamFrom([
+						{
+							type: "message_start",
+							message: {
+								usage: {
+									input_tokens: input,
+									cache_creation_input_tokens: write,
+									cache_read_input_tokens: read,
+								},
+							},
+						},
+						{ type: "message_delta", usage: { output_tokens: 5 } },
+					]),
+				)
+				const handler = new OpencodeGoHandler({ ...anthropicOptions, opencodeGoModelId: "claude-haiku-5-5" })
+				const chunks = await collectStream(handler.createMessage("system", [{ role: "user", content: "Hi" }]))
+				const usage = chunks.find((chunk) => chunk.type === "usage" && chunk.totalCost !== undefined)
+				expect(usage?.type === "usage" && usage.totalCost).toBeCloseTo(
+					((input * 0.1 + write * 0.125 + read * 0.01 + 5 * 0.5) * multiplier) / 1_000_000,
+					10,
+				)
+			},
+		)
+
 		it("omits Haiku sampling and summaries on text-only completion", async () => {
 			mockAnthropicCreate.mockResolvedValue({ content: [{ type: "text", text: "ok" }] })
 			const handler = new OpencodeGoHandler({
