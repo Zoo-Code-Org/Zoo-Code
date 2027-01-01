@@ -55,6 +55,18 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				},
 			})`${command}`
 
+			// Execa returns the subprocess before an async spawn failure settles, so
+			// wait for the spawn event: the handoff may only report a shell that got
+			// the command text (CR 2905 thread PRRT_kwDOSK-bwM7BKkKi).
+			await this.waitForSpawn()
+
+			// The shell started: the command text reaches it here. Hand off before
+			// any stream observation, so the signal cannot lag the submission point.
+			// Abort may land while the spawn waits; a late spawn still reached a
+			// shell, so the handoff stays truthful, and the stream loop stops on
+			// the aborted flag.
+			this.emit("command_handed_off")
+
 			this.pid = this.subprocess.pid
 
 			// When using shell: true, the PID is for the shell, not the actual command
@@ -138,7 +150,9 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		} catch (error) {
 			if (error instanceof ExecaError) {
 				console.error(`[ExecaTerminalProcess#run] shell execution error: ${error.message}`)
-				this.emit("shell_execution_complete", { exitCode: error.exitCode ?? 0, signalName: error.signal })
+				// An ExecaError with no exit code means no shell ran the command
+				// (for example an E2BIG spawn failure). Report a failure, not 0.
+				this.emit("shell_execution_complete", { exitCode: error.exitCode ?? 1, signalName: error.signal })
 			} else {
 				console.error(
 					`[ExecaTerminalProcess#run] shell execution error: ${error instanceof Error ? error.message : String(error)}`,
@@ -161,6 +175,44 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		this.isListening = false
 		this.removeAllListeners("line")
 		this.emit("continue")
+	}
+
+	/**
+	 * Resolve when the child process actually spawned; reject with its error
+	 * when the spawn failed. The listeners attach synchronously right after the
+	 * execa call, so the async `spawn`/`error` events cannot be missed. A
+	 * synchronous spawn failure emits neither event (execa 9 early error), so
+	 * the rejected subprocess promise settles the wait too.
+	 */
+	private waitForSpawn(): Promise<void> {
+		const subprocess = this.subprocess
+
+		if (!subprocess) {
+			return Promise.resolve()
+		}
+
+		return new Promise<void>((resolve, reject) => {
+			const onSpawn = () => {
+				subprocess.off("error", onError)
+				resolve()
+			}
+
+			const onError = (error: Error) => {
+				subprocess.off("spawn", onSpawn)
+				reject(error)
+			}
+
+			subprocess.once("spawn", onSpawn)
+			subprocess.once("error", onError)
+			// A synchronous spawn failure emits neither event. Its promise rejects
+			// instead (CR 2905 thread PRRT_kwDOSK-bwM7BtMyB). After a settle the
+			// late reject is a no-op, so a normal exit never reaches this.
+			void subprocess.then(undefined, (error: Error) => {
+				subprocess.off("spawn", onSpawn)
+				subprocess.off("error", onError)
+				reject(error)
+			})
+		})
 	}
 
 	public override abort() {

@@ -94,6 +94,7 @@ export class Terminal extends BaseTerminal {
 		process.once("completed", (output) => callbacks.onCompleted(output, process))
 		process.once("shell_execution_started", (pid) => callbacks.onShellExecutionStarted(pid, process))
 		process.once("shell_execution_complete", (details) => callbacks.onShellExecutionComplete(details, process))
+		process.once("command_handed_off", () => callbacks.onCommandHandedOff?.(process))
 		process.once("no_shell_integration", (details) => callbacks.onNoShellIntegration?.(details, process))
 
 		const promise = new Promise<void>((resolve, reject) => {

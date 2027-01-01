@@ -1050,4 +1050,109 @@ describe("TerminalProcess", () => {
 			await expect(merged).resolves.toBeUndefined()
 		})
 	})
+
+	describe("command handoff signal", () => {
+		it("emits command_handed_off once after executeCommand returns and before the stream starts", async () => {
+			const order: string[] = []
+			let handoffCount = 0
+			terminalProcess.on("command_handed_off", () => {
+				handoffCount++
+				order.push("handoff")
+			})
+			terminalProcess.on("stream_available", () => order.push("stream"))
+
+			mockTerminal.shellIntegration!.executeCommand.mockReturnValue({
+				read: vi.fn().mockReturnValue((async function* () {})()),
+			} as unknown as vscode.TerminalShellExecution)
+
+			const runPromise = terminalProcess.run("test command")
+			// run() hands the command off synchronously after executeCommand returns;
+			// the stream arrival is the downstream observation that must follow it.
+			terminalProcess.emit("stream_available", (async function* () {})())
+			setTimeout(() => terminalProcess.emit("shell_execution_complete", { exitCode: 0 }), 0)
+			await runPromise
+
+			expect(handoffCount).toBe(1)
+			expect(order).toEqual(["handoff", "stream"])
+		})
+
+		it("emits command_handed_off once after sendText when shell integration is unavailable", async () => {
+			const consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(function () {})
+			const order: string[] = []
+			let handoffCount = 0
+
+			const noShellTerminal = {
+				sendText: vi.fn(() => order.push("sendText")),
+				shellIntegration: undefined,
+				name: "No Shell Terminal",
+				processId: Promise.resolve(456),
+				creationOptions: {},
+				exitStatus: undefined,
+				state: { isInteractedWith: true },
+				dispose: vi.fn(),
+				hide: vi.fn(),
+				show: vi.fn(),
+			} as unknown as vscode.Terminal
+
+			const noShellTerminalInfo = new Terminal(2, noShellTerminal, "./")
+			const noShellProcess = new TerminalProcess(noShellTerminalInfo)
+			noShellProcess.on("command_handed_off", () => {
+				handoffCount++
+				order.push("handoff")
+			})
+
+			await noShellProcess.run("test command")
+
+			expect(handoffCount).toBe(1)
+			expect(order).toEqual(["sendText", "handoff"])
+			consoleWarnSpy.mockRestore()
+		})
+
+		it("does not hand off while runCommand waits for shell integration, then hands off once at submission", async () => {
+			let shellIntegrationHandler: ((e: vscode.TerminalShellIntegrationChangeEvent) => void) | undefined
+			vi.spyOn(vscode.window, "onDidChangeTerminalShellIntegration").mockImplementation((handler) => {
+				shellIntegrationHandler = handler
+				return { dispose: vi.fn() }
+			})
+
+			mockTerminal.shellIntegration = undefined
+			let handoffCount = 0
+			const callbacks = {
+				onLine: vi.fn(),
+				onCompleted: vi.fn(),
+				onShellExecutionStarted: vi.fn(),
+				onShellExecutionComplete: vi.fn(),
+				onCommandHandedOff: () => {
+					handoffCount++
+				},
+			}
+
+			const runPromise = mockTerminalInfo.runCommand("test command", callbacks)
+
+			// Deferral window: the command text has not reached a shell, so no
+			// handoff signal may fire while integration is pending.
+			await Promise.resolve()
+			await Promise.resolve()
+			expect(handoffCount).toBe(0)
+
+			mockTerminal.shellIntegration = {
+				executeCommand: vi.fn().mockReturnValue({ read: vi.fn().mockReturnValue((async function* () {})()) }),
+			} as TestShellIntegration
+			shellIntegrationHandler!({ terminal: mockTerminal } as vscode.TerminalShellIntegrationChangeEvent)
+			await Promise.resolve()
+			await Promise.resolve()
+			await Promise.resolve()
+
+			// Exactly one signal, at the submission point.
+			expect(handoffCount).toBe(1)
+
+			// Settle the run on the process runCommand created: stream available,
+			// then the completion event, like the integration-activation test.
+			const activeProcess = mockTerminalInfo.process
+			expect(activeProcess).toBeDefined()
+			activeProcess!.emit("stream_available", (async function* () {})())
+			setTimeout(() => activeProcess!.emit("shell_execution_complete", { exitCode: 0 }), 0)
+			await runPromise
+		})
+	})
 })
