@@ -557,6 +557,11 @@
 		"awsRegion": "AWSリージョン",
 		"awsCrossRegion": "地理的クロスリージョン推論を使用",
 		"awsGlobalInference": "グローバル推論を使用（世界規模のルーティング）",
+		"awsInferenceRoutingHint": {
+			"govcloudArn": "カスタム ARN オプションで、確認済みの GovCloud 推論プロファイルを選択してください。",
+			"enableInference": "このモデルには推論プロファイルが必要です。「{{geographicOption}}」または「{{globalOption}}」を有効にしてください。",
+			"enableGlobal": "データレジデンシーのポリシーで許可されている場合は、「{{globalOption}}」を有効にしてください。"
+		},
 		"awsCrossRegionDescription": "AWS は 1 つの地理的範囲内のリージョンでリクエストを処理します（例: eu-west-3 ではヨーロッパ）。どちらのルーティングオプションも有効でない場合、Zoo Code はプレフィックスを追加しません。プレフィックスのないモデル ID は、選択したリージョンでのみ処理されます。Claude Sonnet 4.5 など一部のモデルでは、地理的推論またはグローバル推論が必要です。",
 		"awsGlobalInferenceDescription": "AWS は世界中の任意の商用 AWS リージョンでリクエストを処理できます。このオプションは地理的推論より優先されます。",
 		"awsRequestModelId": "AWS に送信:",

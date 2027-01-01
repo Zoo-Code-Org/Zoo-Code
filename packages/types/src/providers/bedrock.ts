@@ -186,7 +186,6 @@ export const bedrockModels = {
 		contextWindow: 1_000_000,
 		supportsImages: true,
 		supportsPromptCache: true,
-		promptCacheTtlSupport: ["5m", "1h"],
 		supportsReasoningBudget: true,
 		supportsReasoningBinary: true,
 		supportsTemperature: false,
@@ -443,7 +442,6 @@ export const bedrockModels = {
 		contextWindow: 1_000_000, // 1M context window native (no beta header required)
 		supportsImages: true,
 		supportsPromptCache: true,
-		promptCacheTtlSupport: ["5m", "1h"],
 		supportsReasoningBudget: true,
 		supportsReasoningBinary: true,
 		supportsTemperature: false,
@@ -452,8 +450,6 @@ export const bedrockModels = {
 		cacheWritesPrice: 5.0, // $5 per million tokens
 		cacheWritesPrice1h: 8, // $8.00 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.2, // $0.20 per million tokens (5% of base input price)
-		// Bedrock prompt-cache checkpoints use the same 512-token minimum as the
-		// other Claude 5.x models.
 		minTokensPerCachePoint: 512,
 		maxCachePoints: 4,
 		cachableFields: ["system", "messages", "tools"],
@@ -936,8 +932,8 @@ export const BEDROCK_1M_CONTEXT_MODEL_IDS = [
 
 // Amazon Bedrock models whose adaptive thinking is on by default and must be
 // turned off with an explicit `thinking: { type: "disabled" }`. Adaptive-only
-// models (Fable 5/5.1, Opus 5.5) reject that field with a 400, so they are
-// intentionally absent.
+// models reject that field with a 400. This includes Fable 5 through 5.2,
+// Mythos 5.2, Opus 5.5 and 5.6, and Sonnet 5.6.
 // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5.html
 // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5.html
 // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html
@@ -1024,10 +1020,17 @@ export const BEDROCK_SERVICE_TIER_PRICING = {
 /** Removes a geographic or global inference-profile prefix, for example `eu.` or `global.`. */
 export function stripBedrockInferencePrefix(modelId: string): string {
 	// Zoo Code used "ug." for GovCloud before AWS's "us-gov.", so a model ID with "ug." still works.
+	if (modelId === "in.anthropic.claude-sonnet-5-6") return modelId.slice(3)
 	const prefix = ["global.", "ug.", ...AWS_INFERENCE_PROFILE_MAPPING.map(([, prefix]) => prefix)].find((prefix) =>
 		modelId.startsWith(prefix),
 	)
 	return prefix ? modelId.slice(prefix.length) : modelId
+}
+
+// The AWS model cards name US and Global profiles for both models, and India for Sonnet.
+// They show GovCloud geographic availability without naming a GovCloud profile ID.
+function isBedrockClaude56(modelId: string): boolean {
+	return modelId === "anthropic.claude-opus-5-6" || modelId === "anthropic.claude-sonnet-5-6"
 }
 
 /** Resolve the bundled model selection without silently opting into a routing geography. */
@@ -1036,18 +1039,31 @@ export function getBedrockInferenceModelId(
 	region?: string,
 	crossRegion?: boolean,
 	global?: boolean,
-): string {
+): string | undefined {
 	modelId = stripBedrockInferencePrefix(modelId)
+	const requiresProfile = isBedrockClaude56(modelId)
+	if (requiresProfile && region?.startsWith("us-gov-")) return undefined
 	if (global && BEDROCK_GLOBAL_INFERENCE_MODEL_IDS.some((id) => id === modelId)) {
 		return `global.${modelId}`
 	}
 	const prefix = crossRegion ? getBedrockInferenceRegionPrefix(region) : undefined
+	if (requiresProfile) {
+		if (prefix === "us." || prefix === "ca.") return `us.${modelId}`
+		if (
+			crossRegion &&
+			modelId === "anthropic.claude-sonnet-5-6" &&
+			(region === "ap-south-1" || region === "ap-south-2")
+		) {
+			return `in.${modelId}`
+		}
+		return undefined
+	}
 	return prefix ? `${prefix}${modelId}` : modelId
 }
 
 /**
  * The model ID or ARN that the handler sends to Bedrock. The settings preview uses the same function.
- * Returns undefined while the custom ARN is empty or when the Amazon Ergo route is not valid.
+ * Returns undefined while the custom ARN is empty or when a bundled inference route is invalid.
  */
 export function resolveBedrockRequestModelId(
 	options: Parameters<typeof resolveBedrockErgoRoute>[0],
@@ -1066,6 +1082,24 @@ export function resolveBedrockRequestModelId(
 		options.awsUseCrossRegionInference,
 		options.awsUseGlobalInference,
 	)
+}
+
+/** Identifies why a bundled Claude 5.6 route is invalid. */
+export function getBedrockInferenceRoutingHint(
+	options: Parameters<typeof resolveBedrockRequestModelId>[0],
+): "govcloudArn" | "enableInference" | "enableGlobal" | undefined {
+	const modelId = options.apiModelId ?? ""
+	if (options.awsCustomArn?.trim() || !isBedrockClaude56(stripBedrockInferencePrefix(modelId))) {
+		return undefined
+	}
+	if (resolveBedrockRequestModelId(options)) return undefined
+	if (options.awsRegion?.startsWith("us-gov-")) {
+		return "govcloudArn"
+	}
+	if (getBedrockInferenceModelId(modelId, options.awsRegion, true)) {
+		return "enableInference"
+	}
+	return "enableGlobal"
 }
 
 const isBedrockModelId = (id: string): id is BedrockModelId => Object.prototype.hasOwnProperty.call(bedrockModels, id)

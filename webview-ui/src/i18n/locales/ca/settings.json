@@ -559,6 +559,11 @@
 		"awsRegion": "Regió d'AWS",
 		"awsCrossRegion": "Utilitzar inferència geogràfica entre regions",
 		"awsGlobalInference": "Utilitzar inferència global (encaminament mundial)",
+		"awsInferenceRoutingHint": {
+			"govcloudArn": "Selecciona un perfil d’inferència de GovCloud verificat amb l’opció d’ARN personalitzat.",
+			"enableInference": "Aquest model requereix un perfil d’inferència. Activa «{{geographicOption}}» o «{{globalOption}}».",
+			"enableGlobal": "Activa «{{globalOption}}» si la política de residència de dades ho permet."
+		},
 		"awsCrossRegionDescription": "AWS processa les sol·licituds a les regions d'una mateixa zona geogràfica, per exemple Europa per a eu-west-3. Si no hi ha cap opció d'encaminament activada, Zoo Code no afegeix cap prefix: un ID de model sense prefix es processa només a la regió seleccionada. Alguns models, com Claude Sonnet 4.5, necessiten la inferència geogràfica o global.",
 		"awsGlobalInferenceDescription": "AWS pot processar les sol·licituds a qualsevol regió comercial d'AWS del món. Aquesta opció té prioritat sobre la inferència geogràfica.",
 		"awsRequestModelId": "Enviat a AWS:",

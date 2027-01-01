@@ -530,6 +530,7 @@ export const vertexModels = {
 	},
 	"claude-sonnet-5-6": {
 		maxTokens: 128_000,
+		supportsMaxTokens: true,
 		contextWindow: 1_000_000,
 		supportsImages: true,
 		supportsPromptCache: true,
@@ -653,6 +654,7 @@ export const vertexModels = {
 	},
 	"claude-opus-5-6": {
 		maxTokens: 128_000,
+		supportsMaxTokens: true,
 		contextWindow: 1_000_000, // 1M context window native (no beta header required)
 		supportsImages: true,
 		supportsPromptCache: true,
