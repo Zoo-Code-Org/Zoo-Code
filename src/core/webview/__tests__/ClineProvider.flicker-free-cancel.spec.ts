@@ -1124,11 +1124,13 @@ describe("ClineProvider flicker-free cancel", () => {
 		it("saves the interrupted child and keeps the empty chat when the task is cleared during the save", async () => {
 			Object.assign(mockTask1, { cancelCurrentRequest: vi.fn(), parentTaskId: "parent-1" })
 			seedRegistry(provider, mockTask1)
-			provider.getTaskWithId = vi
-				.fn()
-				.mockImplementation((id) =>
-					Promise.resolve({ historyItem: id === "parent-1" ? parentHistory : childHistory }),
-				) as unknown as ClineProvider["getTaskWithId"]
+			provider.getTaskWithId = vi.fn<ClineProvider["getTaskWithId"]>().mockImplementation(async (id) => ({
+				historyItem: id === "parent-1" ? parentHistory : childHistory,
+				taskDirPath: "/test/task/path",
+				apiConversationHistoryFilePath: "/test/task/path/api_conversation_history.json",
+				uiMessagesFilePath: "/test/task/path/ui_messages.json",
+				apiConversationHistory: [],
+			}))
 			const save = vi.spyOn(provider, "updateTaskHistory").mockImplementation(async () => {
 				await provider.evictCurrentTask()
 				return []
