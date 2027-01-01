@@ -92,6 +92,11 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 				task.consecutiveMistakeCountForApplyDiff.set(relPath, currentCount)
 				let formattedError = ""
 				TelemetryService.instance.captureDiffApplicationError(task.taskId, currentCount)
+				const fileChanged = task.fileContextTracker.hasFileChangedExternally(relPath)
+				const changedLine = fileChanged ? "\n- file changed since last read: true" : ""
+				const failNotices = (diffResult.warnings ?? [])
+					.map((warning) => `\n<notice>${warning}</notice>`)
+					.join("")
 
 				if (diffResult.failParts && diffResult.failParts.length > 0) {
 					const failedParts = diffResult.failParts.filter((part) => !part.success)
@@ -100,10 +105,10 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 							? `${failedParts.length} diff blocks failed to apply. Fix the failures below before retrying.\n\n`
 							: ""
 
-					formattedError = `Unable to apply diff to file: ${absolutePath}\n\n<error_details>\n${summary}${this.formatFailedParts(failedParts)}\n</error_details>`
+					formattedError = `Unable to apply diff to file: ${absolutePath}\n\n<error_details>${changedLine}${failNotices}\n${summary}${this.formatFailedParts(failedParts)}\n</error_details>`
 				} else {
 					// `details` may carry search/best-match file text, so it is never forwarded.
-					formattedError = `Unable to apply diff to file: ${absolutePath}\n\n<error_details>\n${this.truncate(
+					formattedError = `Unable to apply diff to file: ${absolutePath}\n\n<error_details>${changedLine}${failNotices}\n${this.truncate(
 						diffResult.error ?? "Unknown apply_diff failure",
 						MAX_DETAILED_FAILURE_CHARACTERS,
 					)}\n</error_details>`
@@ -254,6 +259,11 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 
 			// Get the formatted response message
 			const message = await task.diffViewProvider.pushToolWriteResult(task, task.cwd, !fileExists)
+			// Clear the stale flag on the success path too. The model reads it on failure only.
+			task.fileContextTracker.hasFileChangedExternally(relPath)
+			const strategyNotice = (diffResult.warnings ?? [])
+				.map((warning) => `\n<notice>${warning}</notice>`)
+				.join("")
 
 			// Check for single SEARCH/REPLACE block warning
 			const singleBlockNotice =
@@ -262,9 +272,9 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 					: ""
 
 			if (partFailHint) {
-				pushToolResult(partFailHint + message + singleBlockNotice)
+				pushToolResult(partFailHint + message + strategyNotice + singleBlockNotice)
 			} else {
-				pushToolResult(message + singleBlockNotice)
+				pushToolResult(message + strategyNotice + singleBlockNotice)
 			}
 
 			await task.diffViewProvider.reset()
