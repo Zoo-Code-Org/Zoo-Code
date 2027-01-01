@@ -28,6 +28,7 @@ export interface AttemptCompletionCallbacks extends ToolCallbacks {
 interface DelegationProvider {
 	log(message: string): void
 	getTaskWithId(id: string): Promise<{ historyItem: HistoryItem }>
+	refreshTaskHistoryItem(id: string): Promise<HistoryItem | undefined>
 	setPendingTaskAction(taskId: string, pendingAction: PendingTaskAction): Promise<void>
 	clearPendingTaskAction(taskId: string, actionId: string): Promise<boolean>
 	emitDelegatedTaskCompleted(
@@ -122,23 +123,33 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 							// without injecting another tool_result to the parent
 							isStaleHistoryReplay = true
 						} else if (status === "active" || status === "interrupted") {
+							const pendingActionId = toolCallId ? sanitizeToolUseId(toolCallId) : undefined
+							if (pendingActionId) {
+								const pendingAction: PendingTaskAction = {
+									kind: "finish_subtask",
+									actionId: pendingActionId,
+									...(assistantMessageId && { assistantMessageId }),
+									approvalText: JSON.stringify({ tool: "finishTask" }),
+									parentTaskId: task.parentTaskId,
+									result,
+								}
+								// Save the return intent before the parent gate so a gate miss or a
+								// failed parent read still leaves a durable action to replay.
+								await provider.setPendingTaskAction(task.taskId, pendingAction)
+								task.setPendingTaskAction(pendingAction)
+							}
+
 							historyLookupTaskId = task.parentTaskId
-							const { historyItem: parentHistory } = await provider.getTaskWithId(task.parentTaskId)
+							let parentHistory: HistoryItem | undefined = (
+								await provider.getTaskWithId(task.parentTaskId)
+							).historyItem
+							if (!parentAwaitsChild(parentHistory, task.taskId)) {
+								// A cached parent read can be stale. One authoritative disk reread
+								// separates that from a genuinely detached parent.
+								parentHistory = await provider.refreshTaskHistoryItem(task.parentTaskId)
+							}
 
 							if (parentAwaitsChild(parentHistory, task.taskId)) {
-								const pendingActionId = toolCallId ? sanitizeToolUseId(toolCallId) : undefined
-								if (pendingActionId) {
-									const pendingAction: PendingTaskAction = {
-										kind: "finish_subtask",
-										actionId: pendingActionId,
-										...(assistantMessageId && { assistantMessageId }),
-										approvalText: JSON.stringify({ tool: "finishTask" }),
-										parentTaskId: task.parentTaskId,
-										result,
-									}
-									await provider.setPendingTaskAction(task.taskId, pendingAction)
-									task.setPendingTaskAction(pendingAction)
-								}
 								// Known not to be a stale history replay (status was "active", not
 								// "completed"), so flush telemetry before the delegation call, which
 								// may return early below. hasFlushedTelemetry prevents the shared

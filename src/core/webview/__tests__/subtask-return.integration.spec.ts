@@ -189,6 +189,67 @@ describe("subtask return production contract (#2677)", () => {
 		expect(savedCompletion(storage).parent).toMatchObject({ status: "delegated", awaitingChildId: "child" })
 	})
 
+	it("recovers a stale parent cache with one disk reread and returns the result once", async () => {
+		const completed = vi.fn()
+		const delegated = vi.fn()
+		provider.on(RooCodeEventName.TaskCompleted, completed)
+		provider.on(RooCodeEventName.TaskDelegationCompleted, delegated)
+		// This host holds a detached parent in its cache while the persisted record
+		// from another host still awaits the child.
+		await provider["taskHistoryStore"].atomicReadAndUpdate("parent", (item) => ({
+			...item,
+			status: "active",
+			awaitingChildId: undefined,
+			delegatedToId: undefined,
+		}))
+		await fs.writeFile(
+			path.join(storage, "tasks", "parent", GlobalFileNames.historyItem),
+			JSON.stringify(
+				history("parent", {
+					workspace: storage,
+					status: "delegated",
+					awaitingChildId: "child",
+					delegatedToId: "child",
+					childIds: ["child"],
+				}),
+				null,
+				"\t",
+			),
+			"utf8",
+		)
+
+		const presenting = presentAssistantMessage(child, {}).then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+		await waitForAsk(child, 1, "tool")
+		child.approveAsk()
+		expect(await presenting).toBeUndefined()
+		await vi.waitFor(() => expect(completed).toHaveBeenCalledTimes(1))
+
+		expect(delegated).toHaveBeenCalledTimes(1)
+		const saved = savedCompletion(storage)
+		expect(saved.child.status).toBe("completed")
+		expect(saved.child.pendingAction).toBeUndefined()
+		expect(saved.parent).toMatchObject({ status: "active", completedByChildId: "child" })
+		expect(saved.parent.awaitingChildId).toBeUndefined()
+		expect(await readTaskMessages({ taskId: "parent", globalStoragePath: storage })).toEqual([
+			expect.objectContaining({ say: "subtask_result", text: "9", childTaskId: "child" }),
+		])
+		const parentApiMessages = await readApiMessages({ taskId: "parent", globalStoragePath: storage })
+		const resultMessages = parentApiMessages.filter(
+			(message) =>
+				message.role === "user" &&
+				Array.isArray(message.content) &&
+				message.content.some(
+					(block) =>
+						block.type === "tool_result" && block.content === "Subtask child completed.\n\nResult:\n9",
+				),
+		)
+		expect(resultMessages).toHaveLength(1)
+		await vi.waitFor(() => expect(parent?.resumeAfterDelegation).toHaveBeenCalledTimes(1))
+	})
+
 	it.each([
 		{ failure: "parent messages", approved: true },
 		{ failure: "parent messages", approved: false },
