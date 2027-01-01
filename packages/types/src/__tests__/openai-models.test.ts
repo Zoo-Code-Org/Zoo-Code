@@ -2,6 +2,21 @@ import { openAiCodexDefaultModelId, openAiCodexModels } from "../providers/opena
 import { openAiNativeDefaultModelId, openAiNativeModels } from "../providers/openai.js"
 
 describe("OpenAI native models", () => {
+	it("publishes Chat Latest limits, prices, and Zoo Code tools", () => {
+		expect(openAiNativeModels["chat-latest"]).toMatchObject({
+			maxTokens: 128_000,
+			contextWindow: 400_000,
+			includedTools: ["apply_patch"],
+			excludedTools: ["apply_diff", "write_to_file"],
+			supportsImages: true,
+			supportsPromptCache: true,
+			supportsTemperature: false,
+			inputPrice: 5,
+			outputPrice: 30,
+			cacheReadsPrice: 0.5,
+		})
+	})
+
 	it.each([
 		{ modelId: "gpt-6.3-astra", inputPrice: 8, outputPrice: 40, cacheReadsPrice: 0.4, cacheWritesPrice: 10 },
 		{ modelId: "gpt-6.2-sol", inputPrice: 2, outputPrice: 10, cacheReadsPrice: 0.1, cacheWritesPrice: 2.5 },

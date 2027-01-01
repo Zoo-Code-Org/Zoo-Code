@@ -1453,6 +1453,20 @@ describe("useSelectedModel", () => {
 		})
 	})
 
+	it.each([
+		["mimo-v2.5-pro", "mimo-v2.6-pro", 0.435],
+		["mimo-v2.5", "mimo-v2.6-flash", 0.14],
+		["mimo-v2.6-pro-ultraspeed", "mimo-v2.6-pro-ultraspeed", 4.35],
+		["custom-model", "custom-model", 0.435],
+		[undefined, "mimo-v2.6-pro", 0.435],
+	])("selects the effective MiMo model and metadata for %s", (apiModelId, id, inputPrice) => {
+		mockUseRouterModels.mockReturnValue(createRouterModelsResult({}))
+		const { result } = renderHook(() => useSelectedModel({ apiProvider: providerIdentifiers.mimo, apiModelId }), {
+			wrapper: createWrapper(),
+		})
+		expect(result.current).toMatchObject({ id, info: { inputPrice, supportsImages: true } })
+	})
+
 	describe("minimax provider", () => {
 		beforeEach(() => {
 			mockUseRouterModels.mockReturnValue(createRouterModelsResult({ openrouter: {}, requesty: {}, litellm: {} }))
