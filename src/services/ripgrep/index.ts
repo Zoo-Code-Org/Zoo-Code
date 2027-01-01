@@ -180,7 +180,8 @@ export async function regexSearchFiles(
 		throw new Error("Could not find ripgrep binary")
 	}
 
-	const args = ["--json", "-e", regex]
+	// The search tool checks the requested root. Do not follow links encountered below it.
+	const args = ["--no-follow", "--json", "-e", regex]
 
 	// Only add --glob if a specific file pattern is provided
 	// Using --glob "*" overrides .gitignore behavior, so we omit it when no pattern is specified

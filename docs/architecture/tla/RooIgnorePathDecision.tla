@@ -5,6 +5,10 @@
 \* Invariants: ignored names deny; harmless lookup failures do not deny.
 \* Expect: old candidate fails both; corrected candidate passes.
 \* Review ratchet: #2996 Claude findings, 0 covered, 3 added, 0 gaps.
+\* PR 3014 ratchet: 1 covered, 0 added, 1 gap.
+\* Requested-name denial is covered. Result spelling is outside this model
+\* because its state starts after the search names a result.
+\* The public search-to-filter test checks that the requested name reaches this rule.
 \* Cost: one bounded decision model and focused real-controller tests.
 \* Result: base 96 states pass; NoNativeResolve 52,
 \* NoNonPathAllowance 50 and NoPhysicalName 61 fail.
