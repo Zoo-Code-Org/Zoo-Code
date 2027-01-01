@@ -1,4 +1,5 @@
 import * as fs from "fs/promises"
+import * as fsSync from "fs"
 import * as path from "path"
 import * as vscode from "vscode"
 import matter from "gray-matter"
@@ -26,6 +27,8 @@ const SKILLS_WATCH_PATTERN = "{*,*/SKILL.md}"
 interface DiscoveryPass {
 	/** Skills found in this pass. Published to the manager only when the pass ends. */
 	skills: Map<string, SkillMetadata>
+	/** Skill key -> configured root that discovery used. */
+	skillRoots: Map<string, string>
 	/** SKILL.md paths of the skills found in this pass that come from a symlinked container. */
 	containerSkillPaths: Set<string>
 	/** Symlinked containers found in this pass: real path -> the root entry that links to it. */
@@ -51,6 +54,154 @@ function isUnderAny(filePath: string, dirs: Iterable<string>): boolean {
 }
 
 /**
+ * Flags for pinning a directory without following a symlink.
+ * Both sinks refuse non-Linux hosts before they call this function.
+ */
+function pinFlags(): number {
+	return fsSync.constants.O_RDONLY | (fsSync.constants.O_DIRECTORY ?? 0) | (fsSync.constants.O_NOFOLLOW ?? 0)
+}
+
+/**
+ * Publish staged content as SKILL.md inside the pinned skill directory (#2203).
+ *
+ * The helper opens the skills root directly with the pin flags.
+ * A symlinked root refuses at the open.
+ * The root path comes from the pinned handle on Linux.
+ * The parent path must stay inside that root.
+ * A path that climbs out of the root refuses.
+ * Staging and rename go through the pinned parent handle.
+ * A path swap after pinning cannot redirect the write.
+ * The staged file keeps the mode of an existing target from creation.
+ * The helper removes the staged sidecar on every failure path.
+ * Non-Linux hosts refuse before the helper opens a path.
+ * Publication needs descriptor-relative operations.
+ * Node core has no such operations on other hosts.
+ */
+async function publishSkillFile(
+	parentDir: string,
+	fileName: string,
+	content: string,
+	expectedRoot: string,
+	testBarrier?: () => Promise<void>,
+): Promise<void> {
+	// Refuse non-Linux hosts before the helper touches a path.
+	// Callers check the platform first. This guard keeps the sink safe.
+	if (process.platform !== "linux") {
+		throw new Error(t("skills:errors.publish_unsupported_platform", { path: parentDir }))
+	}
+	const stagedName = `.${fileName}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+	let dirHandle: Awaited<ReturnType<typeof fs.open>> | undefined
+	let rootHandle: Awaited<ReturnType<typeof fs.open>> | undefined
+	let committed = false
+	try {
+		// Pin the root by opening the configured path directly.
+		// The pin flags refuse a symlinked root. No resolve step runs first.
+		rootHandle = await fs.open(expectedRoot, pinFlags())
+		const rootStat = await rootHandle.stat()
+		if (!rootStat.isDirectory()) {
+			throw new Error(`Skills root is not a directory: ${expectedRoot}`)
+		}
+		// The pinned handle names the real root. Containment uses that name.
+		const realRoot = await fs.readlink(`/proc/self/fd/${rootHandle.fd}`)
+		const parentReal = await fs.realpath(parentDir)
+		const relativeParent = path.relative(realRoot, parentReal)
+		if (relativeParent === ".." || relativeParent.startsWith(`..${path.sep}`) || path.isAbsolute(relativeParent)) {
+			throw new Error(`Skill directory is outside the skills root: ${parentDir}`)
+		}
+		// Open the parent relative to the pinned root handle.
+		// A root-entry swap after containment cannot redirect the open.
+		const parentRelPath = path.join(`/proc/self/fd/${rootHandle.fd}`, relativeParent)
+		dirHandle = await fs.open(parentRelPath, pinFlags())
+		const parentStat = await dirHandle.stat()
+		if (!parentStat.isDirectory()) {
+			throw new Error(`Skill parent is not a directory: ${parentDir}`)
+		}
+		const parentStatBeforeBarrier = await dirHandle.stat()
+		const parentIdBeforeBarrier = `${parentStatBeforeBarrier.dev}:${parentStatBeforeBarrier.ino}`
+		const dirPrefix = (fd: number) => `/proc/self/fd/${fd}`
+		const stagedPath = path.join(dirPrefix(dirHandle.fd), stagedName)
+		const targetPath = path.join(dirPrefix(dirHandle.fd), fileName)
+		// Keep the mode of an existing target from creation. The staged
+		// file never holds content at a wider mode. A new file uses 0600.
+		const targetStat = await fs.stat(targetPath).catch((error: unknown) => {
+			if (isNotFoundError(error)) return undefined
+			throw error
+		})
+		const stagedMode = targetStat ? targetStat.mode & 0o777 : 0o600
+		const writeHandle = await fs.open(stagedPath, "wx", stagedMode)
+		try {
+			await writeHandle.writeFile(content, "utf-8")
+			await writeHandle.sync()
+		} finally {
+			await writeHandle.close()
+		}
+		// Test barrier (PR #2955 round 2). Production never passes a hook.
+		// The hook runs after staging. A swap here must not commit.
+		if (testBarrier) {
+			await testBarrier()
+		}
+		// The pinned parent must still be the directory at the parent path.
+		// A path swap moves the path. The handle keeps the old directory.
+		// Compare the handle identity to the path identity. Refuse on mismatch.
+		// The pinned directory keeps its staged file until cleanup removes it.
+		const currentParentStat = await fs.stat(parentDir)
+		if (`${currentParentStat.dev}:${currentParentStat.ino}` !== parentIdBeforeBarrier) {
+			throw new Error(`Skill directory changed during publication: ${parentDir}`)
+		}
+		await fs.rename(stagedPath, targetPath)
+		committed = true
+		// Sync the parent directory entry after the rename.
+		// The rename is already committed. A sync failure adds no error.
+		try {
+			await dirHandle.sync()
+		} catch (syncError) {
+			console.error(`Failed to sync skill directory after publication: ${parentDir}:`, syncError)
+		}
+	} catch (error) {
+		if (!committed) {
+			// Remove the staged sidecar through the pinned handle.
+			// A swapped path cannot redirect the unlink.
+			try {
+				if (dirHandle) {
+					await fs.unlink(path.join(`/proc/self/fd/${dirHandle.fd}`, stagedName))
+				}
+			} catch {
+				// Best effort: the staged file may never have been created.
+			}
+		}
+		throw error
+	} finally {
+		await dirHandle?.close().catch(() => {})
+		await rootHandle?.close().catch(() => {})
+	}
+}
+
+/**
+ * Create entryName inside ancestor through a pinned handle (#2203).
+ * The creation goes through /proc/self/fd/<dirfd>. A symlink swap of the
+ * ancestor after pinning cannot redirect the mkdir.
+ * Callers refuse non-Linux hosts before they call this helper.
+ * Callers publish inside the new directory with publishSkillFile.
+ * That helper re-pins the new directory before any write.
+ * Returns the lexical path of the new directory.
+ */
+async function ensurePinnedChildDir(ancestor: string, entryName: string): Promise<string> {
+	// Refuse non-Linux hosts before the helper touches a path.
+	if (process.platform !== "linux") {
+		throw new Error(t("skills:errors.publish_unsupported_platform", { path: path.join(ancestor, entryName) }))
+	}
+	let dirHandle: Awaited<ReturnType<typeof fs.open>> | undefined
+	try {
+		dirHandle = await fs.open(ancestor, pinFlags())
+		const mkdirPath = path.join(`/proc/self/fd/${dirHandle.fd}`, entryName)
+		await fs.mkdir(mkdirPath, { recursive: true })
+		return path.join(ancestor, entryName)
+	} finally {
+		await dirHandle?.close().catch(() => {})
+	}
+}
+
+/**
  * Dot-prefixed entries are never valid skill names. They are also used for the
  * hidden staging and trash dirs of a cross-filesystem move.
  */
@@ -67,6 +218,11 @@ export class SkillsManager {
 	// Skills root -> the real path it last resolved to, so a root that later fails to
 	// resolve still covers the skills found under its target
 	private rootRealPaths: Map<string, string> = new Map()
+	// Skill key -> configured root that discovery used (last matching root wins).
+	private skillRoots: Map<string, string> = new Map()
+	// Test-only barrier inside publishSkillFile (#2203 round 2). Undefined in production.
+	// Cast through bracket access in tests (typed-test rule).
+	private testPublishBarrier?: () => Promise<void>
 	private providerRef: WeakRef<ClineProvider>
 	private disposables: vscode.Disposable[] = []
 	// Keyed by container real path. VS Code watchers don't follow symlinks.
@@ -106,6 +262,7 @@ export class SkillsManager {
 		// during the scan, and a pass that throws leaves them untouched.
 		const pass: DiscoveryPass = {
 			skills: new Map(),
+			skillRoots: new Map(),
 			containerSkillPaths: new Set(),
 			containers: new Map(),
 			failedPaths: [],
@@ -141,12 +298,17 @@ export class SkillsManager {
 			if (pass.skills.has(key)) continue
 			if (!isUnderAny(skill.path, pass.failedPaths) && !isUnderAny(skill.path, keptContainers)) continue
 			pass.skills.set(key, skill)
+			const keptRoot = this.skillRoots.get(key)
+			if (keptRoot) {
+				pass.skillRoots.set(key, keptRoot)
+			}
 			if (this.containerSkillPaths.has(skill.path)) {
 				pass.containerSkillPaths.add(skill.path)
 			}
 		}
 
 		this.skills = pass.skills
+		this.skillRoots = pass.skillRoots
 		this.containerSkillPaths = pass.containerSkillPaths
 		this.containers = pass.containers
 	}
@@ -222,7 +384,7 @@ export class SkillsManager {
 
 		for (const entryName of directSkills) {
 			// The skill name comes from the entry name (symlink name if symlinked)
-			await this.loadSkillMetadata(pass, path.join(realDirPath, entryName), source, mode, entryName)
+			await this.loadSkillMetadata(pass, path.join(realDirPath, entryName), source, mode, entryName, dirPath)
 		}
 	}
 
@@ -298,6 +460,7 @@ export class SkillsManager {
 		source: "global" | "project",
 		mode?: string,
 		skillName?: string,
+		configuredRoot?: string,
 	): Promise<string | undefined> {
 		const skillMdPath = path.join(skillDir, "SKILL.md")
 
@@ -385,6 +548,9 @@ export class SkillsManager {
 				mode: primaryMode, // Deprecated: kept for backward compatibility
 				modeSlugs, // New: array of mode slugs, undefined = any mode
 			})
+			if (configuredRoot) {
+				pass.skillRoots.set(skillKey, configuredRoot)
+			}
 			return skillMdPath
 		} catch (error) {
 			console.error(`Failed to load skill at ${skillDir}:`, error)
@@ -602,8 +768,20 @@ export class SkillsManager {
 			throw new Error(t("skills:errors.already_exists", { name, path: skillMdPath }))
 		}
 
-		// Create the skill directory
-		await fs.mkdir(skillDir, { recursive: true })
+		// Refuse non-Linux hosts before the helper creates a directory.
+		// Publication needs descriptor-relative operations.
+		if (process.platform !== "linux") {
+			throw new Error(t("skills:errors.publish_unsupported_platform", { path: skillDir }))
+		}
+
+		// Refuse a symlinked skills root before any write (#2203).
+		// Discovery may read through it. Publication writes only a real root.
+		await fs.mkdir(skillsDir, { recursive: true })
+		const rootLink = await fs.lstat(skillsDir)
+		if (rootLink.isSymbolicLink()) {
+			throw new Error(t("skills:errors.symlinked_root_read_only", { path: skillsDir }))
+		}
+		await ensurePinnedChildDir(skillsDir, name)
 
 		// Generate SKILL.md content with frontmatter
 		const titleName = name
@@ -631,8 +809,8 @@ ${frontmatterLines.join("\n")}
 Add your skill instructions here.
 `
 
-		// Write the SKILL.md file
-		await fs.writeFile(skillMdPath, skillContent, "utf-8")
+		// Publish the SKILL.md file through the pinned parent (#2203).
+		await publishSkillFile(skillDir, "SKILL.md", skillContent, skillsDir, this.testPublishBarrier)
 
 		// Refresh skills list
 		await this.discoverSkills()
@@ -944,6 +1122,25 @@ Add your skill instructions here.
 
 		this.assertNotContainerSkill(skill)
 
+		// Refuse a symlinked skills root used by discovery (#2203).
+		// Fail closed when discovery did not retain a root for this skill.
+		const retainedRoot = this.skillRoots.get(this.getSkillKey(skill.name, skill.source, skill.mode))
+		if (!retainedRoot) {
+			throw new Error(
+				t("skills:errors.symlinked_root_read_only", { path: path.dirname(path.dirname(skill.path)) }),
+			)
+		}
+		const rootLink = await fs.lstat(retainedRoot)
+		if (rootLink.isSymbolicLink()) {
+			throw new Error(t("skills:errors.symlinked_root_read_only", { path: retainedRoot }))
+		}
+
+		// Refuse non-Linux hosts before the helper stages a file.
+		// Publication needs descriptor-relative operations.
+		if (process.platform !== "linux") {
+			throw new Error(t("skills:errors.publish_unsupported_platform", { path: path.dirname(skill.path) }))
+		}
+
 		// Read the current SKILL.md file
 		const fileContent = await fs.readFile(skill.path, "utf-8")
 		const { data: frontmatter, content: body } = parseFrontmatter(fileContent)
@@ -959,9 +1156,15 @@ Add your skill instructions here.
 			delete frontmatter.mode
 		}
 
-		// Serialize back to SKILL.md format
+		// Serialize back to SKILL.md format and publish pinned (#2203).
 		const newContent = matter.stringify({ content: body }, frontmatter)
-		await fs.writeFile(skill.path, newContent, "utf-8")
+		await publishSkillFile(
+			path.dirname(skill.path),
+			"SKILL.md",
+			newContent,
+			path.dirname(path.dirname(skill.path)),
+			this.testPublishBarrier,
+		)
 
 		// Refresh skills list
 		await this.discoverSkills()
@@ -1150,5 +1353,6 @@ Add your skill instructions here.
 		this.containerSkillPaths.clear()
 		this.containers.clear()
 		this.rootRealPaths.clear()
+		this.skillRoots.clear()
 	}
 }

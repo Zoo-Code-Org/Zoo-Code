@@ -14,6 +14,8 @@
 		"skill_not_found": "Không tìm thấy kỹ năng \"{{name}}\"",
 		"container_skill_read_only": "Kỹ năng \"{{name}}\" đến từ một thư mục kỹ năng được liên kết tượng trưng ({{path}}) nên không thể di chuyển hoặc xóa ở đây. Hãy thay đổi nó trong thư mục nguồn.",
 		"symlink_escapes_skill": "Không thể di chuyển kỹ năng: liên kết tượng trưng {{link}} trỏ ra ngoài thư mục kỹ năng và sẽ bị hỏng ở vị trí mới.",
-		"move_restore_failed": "Không thể di chuyển skill ({{error}}) và không thể khôi phục thư mục gốc về {{path}}. Skill của bạn vẫn an toàn trong {{backupPath}}; hãy di chuyển lại thủ công."
+		"move_restore_failed": "Không thể di chuyển skill ({{error}}) và không thể khôi phục thư mục gốc về {{path}}. Skill của bạn vẫn an toàn trong {{backupPath}}; hãy di chuyển lại thủ công.",
+		"symlinked_root_read_only": "Thư mục kỹ năng {{path}} là một liên kết tượng trưng và không thể ghi tại đây. Hãy dùng thư mục thật hoặc sửa kỹ năng trong thư mục nguồn.",
+		"publish_unsupported_platform": "Xuất bản kỹ năng không khả dụng trên nền tảng này: {{path}}. Việc tạo kỹ năng và sửa chế độ cần Linux."
 	}
 }
