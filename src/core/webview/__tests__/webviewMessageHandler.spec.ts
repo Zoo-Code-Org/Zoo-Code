@@ -778,6 +778,8 @@ describe("webviewMessageHandler - transcript recovery", () => {
 		}
 		const provider = Object.assign({}, mockClineProvider, { getCurrentTask: () => task })
 		const abort = { type: "terminalOperation", terminalOperation: "abort", messageTs: 7, taskId: "a" } as const
+		await webviewMessageHandler(provider, { ...abort, terminalOperation: "continue" })
+		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
 		await webviewMessageHandler(provider, { ...abort, taskId: "other" })
 		await webviewMessageHandler(provider, { ...abort, messageTs: 8 })
 		task.clineMessages[0].isAnswered = true
@@ -819,23 +821,29 @@ describe("webviewMessageHandler - transcript recovery", () => {
 	})
 
 	it.each([
-		["old", 7, 0],
-		["current", 6, 0],
-		["current", 7, 1],
-	] as const)("limits timer cleanup to task %s and prompt %i", async (taskId, messageTs, count) => {
-		const cancelAutoApprovalTimeout = vi.fn()
-		const task = {
-			taskId: "current",
-			clineMessages: [
-				{ ts: 7, type: "ask" as const, ask: "followup" as const },
-				{ ts: 8, type: "say" as const, say: "text" as const },
-			],
-			cancelAutoApprovalTimeout,
-		}
-		vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValueOnce(task)
-		await webviewMessageHandler(mockClineProvider, { type: "cancelAutoApproval", taskId, messageTs })
-		expect(cancelAutoApprovalTimeout).toHaveBeenCalledTimes(count)
-	})
+		["old", 7, 0, {}],
+		["current", 6, 0, {}],
+		["current", 7, 0, { partial: true }],
+		["current", 7, 0, { isAnswered: true }],
+		["current", 7, 0, { ask: "command" }],
+		["current", 7, 1, {}],
+	] as const)(
+		"limits timer cleanup to task %s and prompt %i (expected %i, overrides %j)",
+		async (taskId, messageTs, count, overrides) => {
+			const cancelAutoApprovalTimeout = vi.fn()
+			const task = {
+				taskId: "current",
+				clineMessages: [
+					{ ts: 7, type: "ask" as const, ask: "followup" as const, ...overrides },
+					{ ts: 8, type: "say" as const, say: "text" as const },
+				],
+				cancelAutoApprovalTimeout,
+			}
+			vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValueOnce(task)
+			await webviewMessageHandler(mockClineProvider, { type: "cancelAutoApproval", taskId, messageTs })
+			expect(cancelAutoApprovalTimeout).toHaveBeenCalledTimes(count)
+		},
+	)
 
 	it("requests a full snapshot when the webview cannot apply an update", async () => {
 		const post = vi.mocked(mockClineProvider.postClineMessagesSync)
