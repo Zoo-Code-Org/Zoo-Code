@@ -1,6 +1,6 @@
 // npx vitest utils/__tests__/cost.spec.ts
 
-import { OpenAiServiceTier, type ModelInfo } from "@roo-code/types"
+import { OpenAiServiceTier, opencodeGoModels, type ModelInfo } from "@roo-code/types"
 
 import { calculateApiCostAnthropic, calculateApiCostOpenAI } from "../../shared/cost"
 
@@ -25,6 +25,12 @@ describe("Cost Utility", () => {
 			expect(result.totalCost).toBe(0.0105)
 			expect(result.totalInputTokens).toBe(1000)
 			expect(result.totalOutputTokens).toBe(500)
+		})
+
+		it("applies the Qwen 3.7 Plus tier when cached input crosses 256,000 tokens", () => {
+			const result = calculateApiCostAnthropic(opencodeGoModels["qwen3.7-plus"], 255_999, 10, 1, 1)
+			expect(result.totalInputTokens).toBe(256_001)
+			expect(result.totalCost).toBeCloseTo((255_999 * 1.2 + 10 * 4.8 + 1.5 + 0.12) / 1_000_000, 10)
 		})
 
 		it("should handle cache writes cost", () => {
