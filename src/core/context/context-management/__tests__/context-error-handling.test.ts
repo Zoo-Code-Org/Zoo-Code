@@ -1,5 +1,6 @@
 import { APIError } from "openai"
 
+import { handleOpenAIError } from "../../../../api/providers/utils/error-handler"
 import { checkContextWindowExceededError } from "../context-error-handling"
 
 describe("checkContextWindowExceededError", () => {
@@ -111,6 +112,36 @@ describe("checkContextWindowExceededError", () => {
 				status: 500,
 				message: "context length exceeded",
 			}
+
+			expect(checkContextWindowExceededError(error)).toBe(false)
+		})
+	})
+
+	describe("llama.cpp errors", () => {
+		// The provider wraps the SDK error in a plain Error, so only its status and message are left.
+		const wrapLlamaCppError = (type: string, message: string) =>
+			handleOpenAIError(
+				APIError.generate(400, { error: { code: 400, type, message } }, undefined, new Headers()),
+				"OpenAI",
+			)
+
+		it("should detect a full context", () => {
+			const error = wrapLlamaCppError(
+				"exceed_context_size_error",
+				"request (33109 tokens) exceeds the available context size (32768 tokens), try increasing it",
+			)
+
+			expect(checkContextWindowExceededError(error)).toBe(true)
+		})
+
+		it("should not detect an invalid context size", () => {
+			const error = wrapLlamaCppError("invalid_request_error", "Invalid context size")
+
+			expect(checkContextWindowExceededError(error)).toBe(false)
+		})
+
+		it("should not detect other 400 errors", () => {
+			const error = wrapLlamaCppError("invalid_request_error", "'messages' is required")
 
 			expect(checkContextWindowExceededError(error)).toBe(false)
 		})
