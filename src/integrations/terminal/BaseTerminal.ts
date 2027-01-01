@@ -134,8 +134,10 @@ export abstract class BaseTerminal implements RooTerminal {
 	public getUnretrievedOutput(onCommit?: Array<() => void>): string {
 		let output = ""
 
-		// First check completed processes to maintain chronological order
-		for (const process of this.completedProcesses) {
+		// Producers prepend completed commands for getLastCommand(). Read oldest first
+		// without changing the queue: a deferred read can be retried before commit.
+		for (let i = this.completedProcesses.length - 1; i >= 0; i--) {
+			const process = this.completedProcesses[i]
 			const processOutput = process.getUnretrievedOutput(onCommit)
 
 			if (processOutput) {

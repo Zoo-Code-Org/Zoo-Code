@@ -13,10 +13,10 @@ import { TerminalRegistry } from "../TerminalRegistry"
 const PAGER = process.platform === "win32" ? "" : "cat"
 
 vi.mock("execa", () => ({
-	execa: vi.fn(() => () => ({
+	execa: vi.fn(() => (_strings: TemplateStringsArray, command: string) => ({
 		pid: undefined,
 		iterable: async function* () {
-			yield "output\n"
+			yield command === "test" ? "output\n" : command + "\n"
 		},
 	})),
 	ExecaError: class extends Error {},
@@ -274,10 +274,10 @@ describe("TerminalRegistry", () => {
 			expect(mockCreateTerminal).toHaveBeenCalledTimes(2)
 		})
 
-		it("reads both completed commands exactly once when the same task reuses Execa", async () => {
+		it("reads completed commands in order exactly once when the same task reuses Execa", async () => {
 			const terminal = await TerminalRegistry.getOrCreateTerminal("/test/path", "owner", "execa")
 			if (!(terminal instanceof ExecaTerminal)) throw new Error("Expected an Execa terminal")
-			for (const name of ["first", "second"]) {
+			for (const name of ["first", "second", "third"]) {
 				const done = vi.fn()
 				const command = terminal.runCommand(name, {
 					onLine: vi.fn(),
@@ -287,10 +287,15 @@ describe("TerminalRegistry", () => {
 				})
 				command.continue()
 				await command
-				await vi.waitFor(() => expect(done).toHaveBeenCalledExactlyOnceWith("output\n", command))
+				await vi.waitFor(() => expect(done).toHaveBeenCalledExactlyOnceWith(name + "\n", command))
 				expect(await TerminalRegistry.getOrCreateTerminal("/test/path", "owner", "execa")).toBe(terminal)
 			}
-			expect(terminal.getUnretrievedOutput()).toBe("output\noutput\n")
+			const commits: Array<() => void> = []
+			const observed = terminal.getUnretrievedOutput(commits)
+			expect(observed).toBe("first\nsecond\nthird\n")
+			expect(terminal.getUnretrievedOutput([])).toBe(observed)
+			expect(terminal.getLastCommand()).toBe("third")
+			for (const commit of commits) commit()
 			expect(terminal.getUnretrievedOutput()).toBe("")
 		})
 
