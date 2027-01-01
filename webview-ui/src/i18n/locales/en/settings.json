@@ -286,6 +286,7 @@
 		"qdrantUrlLabel": "Qdrant URL",
 		"qdrantApiKeyLabel": "Qdrant API Key",
 		"qdrantApiKeyPlaceholder": "Enter your Qdrant API key (optional)",
+		"qdrantKeyNeedsReentry": "The saved Qdrant key does not belong to this URL. Enter a new key, or delete the hidden key to use a server without a key.",
 		"setupConfigLabel": "Setup",
 		"advancedConfigLabel": "Advanced Configuration",
 		"searchMinScoreLabel": "Search Score Threshold",

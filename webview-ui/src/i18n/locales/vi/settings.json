@@ -219,6 +219,7 @@
 		"ollamaBaseUrlLabel": "URL cơ sở Ollama",
 		"qdrantApiKeyLabel": "Khóa API Qdrant",
 		"qdrantApiKeyPlaceholder": "Nhập khóa API Qdrant của bạn (tùy chọn)",
+		"qdrantKeyNeedsReentry": "Khóa Qdrant đã lưu không khớp với URL này. Nhập khóa mới hoặc xóa nội dung trường để dùng máy chủ không cần khóa.",
 		"setupConfigLabel": "Cài đặt",
 		"ollamaUrlPlaceholder": "http://localhost:11434",
 		"openAiCompatibleBaseUrlPlaceholder": "https://api.example.com",

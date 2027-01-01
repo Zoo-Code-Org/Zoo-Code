@@ -212,6 +212,7 @@
 		"qdrantUrlLabel": "Qdrant-URL",
 		"qdrantApiKeyLabel": "Qdrant API-Schlüssel",
 		"qdrantApiKeyPlaceholder": "Gib deinen Qdrant API-Schlüssel ein (optional)",
+		"qdrantKeyNeedsReentry": "Der gespeicherte Qdrant-Schlüssel gehört nicht zu dieser URL. Gib einen neuen Schlüssel ein oder leere das Feld, um einen Server ohne Schlüssel zu verwenden.",
 		"setupConfigLabel": "Einrichtung",
 		"startIndexingButton": "Start",
 		"clearIndexDataButton": "Index löschen",

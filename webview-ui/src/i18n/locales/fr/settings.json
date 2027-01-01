@@ -213,6 +213,7 @@
 		"qdrantUrlLabel": "URL Qdrant",
 		"qdrantApiKeyLabel": "Clé API Qdrant",
 		"qdrantApiKeyPlaceholder": "Entrez votre clé API Qdrant (optionnel)",
+		"qdrantKeyNeedsReentry": "La clé Qdrant enregistrée ne correspond pas à cette URL. Saisissez une nouvelle clé ou effacez le champ pour utiliser un serveur sans clé.",
 		"setupConfigLabel": "Configuration",
 		"startIndexingButton": "Démarrer",
 		"clearIndexDataButton": "Effacer l'index",

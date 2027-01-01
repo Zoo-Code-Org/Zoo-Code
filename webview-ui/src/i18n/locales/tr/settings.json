@@ -220,6 +220,7 @@
 		"ollamaBaseUrlLabel": "Ollama Temel URL",
 		"qdrantApiKeyLabel": "Qdrant API Anahtarı",
 		"qdrantApiKeyPlaceholder": "Qdrant API anahtarınızı girin (isteğe bağlı)",
+		"qdrantKeyNeedsReentry": "Kayıtlı Qdrant anahtarı bu URL ile eşleşmiyor. Yeni bir anahtar girin veya anahtarsız sunucu kullanmak için alanı temizleyin.",
 		"setupConfigLabel": "Kurulum",
 		"ollamaUrlPlaceholder": "http://localhost:11434",
 		"openAiCompatibleBaseUrlPlaceholder": "https://api.example.com",
