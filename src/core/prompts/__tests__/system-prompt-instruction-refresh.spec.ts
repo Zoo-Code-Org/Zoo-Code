@@ -34,6 +34,7 @@ vi.mock("../../../services/roo-config", () => ({
 	getAllRooDirectoriesForCwd: async (cwd: string) => [path.join(cwd, ".roo")],
 	getAgentsDirectoriesForCwd: async (cwd: string) => [cwd],
 	getGlobalRooDirectory: () => path.resolve("global-roo"),
+	getGlobalHomeDirectory: () => path.resolve("global-home"),
 }))
 
 const workspace = path.resolve("workspace")

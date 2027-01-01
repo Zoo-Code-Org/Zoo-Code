@@ -9,6 +9,7 @@ vi.mock("../../../../services/roo-config", () => ({
 	getRooDirectoriesForCwd: (cwd: string) => [path.join(cwd, ".roo")],
 	getAllRooDirectoriesForCwd: async (cwd: string) => [path.join(cwd, ".roo"), path.join(cwd, "child", ".roo")],
 	getAgentsDirectoriesForCwd: async (cwd: string) => [cwd, path.join(cwd, "child")],
+	getGlobalHomeDirectory: () => "/mock/home",
 }))
 
 const workspace = path.resolve("workspace")
@@ -122,7 +123,10 @@ describe("instruction refresh failure collection", () => {
 		})
 		const failures: InstructionFailureCollector = []
 		expect(await build(failures)).toContain("agent fallback")
+		// The home directory loads first. Its failures come before the project failures.
 		expect(failures).toEqual([
+			{ sourcePath: path.join("/mock/home", "AGENTS.md"), code: "EACCES" },
+			{ sourcePath: path.join("/mock/home", "AGENTS.local.md"), code: "EPERM" },
 			{ sourcePath: path.join(workspace, "AGENTS.md"), code: "EACCES" },
 			{ sourcePath: path.join(workspace, "AGENTS.local.md"), code: "EPERM" },
 		])
