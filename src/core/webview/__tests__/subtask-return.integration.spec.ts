@@ -250,6 +250,151 @@ describe("subtask return production contract (#2677)", () => {
 		await vi.waitFor(() => expect(parent?.resumeAfterDelegation).toHaveBeenCalledTimes(1))
 	})
 
+	it("settles the staged pending action when the refreshed parent record confirms detachment", async () => {
+		const completed = vi.fn()
+		const delegated = vi.fn()
+		provider.on(RooCodeEventName.TaskCompleted, completed)
+		provider.on(RooCodeEventName.TaskDelegationCompleted, delegated)
+		await provider["taskHistoryStore"].atomicReadAndUpdate("parent", (item) => ({
+			...item,
+			status: "active",
+			awaitingChildId: undefined,
+			delegatedToId: undefined,
+		}))
+
+		const presenting = presentAssistantMessage(child, {}).then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+		await waitForAsk(child, 1, "completion_result")
+		expect(savedCompletion(storage).child.pendingAction).toBeUndefined()
+		child.approveAsk()
+		expect(await presenting).toBeUndefined()
+		await vi.waitFor(() => expect(completed).toHaveBeenCalledTimes(1))
+
+		expect(delegated).not.toHaveBeenCalled()
+		expect(parent).toBeUndefined()
+		const saved = savedCompletion(storage)
+		expect(saved.child.status).toBe("completed")
+		expect(saved.child.pendingAction).toBeUndefined()
+		expect(saved.parent).toMatchObject({ status: "active" })
+		expect(saved.parent.completedByChildId).toBeUndefined()
+		expect(await readTaskMessages({ taskId: "parent", globalStoragePath: storage })).toEqual([])
+		const parentApiMessages = await readApiMessages({ taskId: "parent", globalStoragePath: storage })
+		expect(
+			parentApiMessages.some(
+				(message) =>
+					Array.isArray(message.content) &&
+					message.content.some(
+						(block) =>
+							block.type === "tool_result" ||
+							(block.type === "text" && block.text?.includes("Subtask child completed.")),
+					),
+			),
+		).toBe(false)
+	})
+
+	it("settles the staged pending action when parent history is unreadable and the user accepts locally", async () => {
+		const completed = vi.fn()
+		const delegated = vi.fn()
+		provider.on(RooCodeEventName.TaskCompleted, completed)
+		provider.on(RooCodeEventName.TaskDelegationCompleted, delegated)
+		await provider["taskHistoryStore"].delete("parent")
+		const readChild = () =>
+			historyItemSchema.parse(
+				JSON.parse(readFileSync(path.join(storage, "tasks", "child", GlobalFileNames.historyItem), "utf8")),
+			)
+
+		const presenting = presentAssistantMessage(child, {}).then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+		await waitForAsk(child, 1, "completion_result")
+		expect(readChild().pendingAction?.actionId).toBe("finish-child")
+		child.approveAsk()
+		expect(await presenting).toBeUndefined()
+		await vi.waitFor(() => expect(completed).toHaveBeenCalledTimes(1))
+
+		expect(delegated).not.toHaveBeenCalled()
+		expect(parent).toBeUndefined()
+		expect(provider["taskHistoryStore"].get("parent")).toBeUndefined()
+		expect(readChild().status).toBe("completed")
+		expect(readChild().pendingAction).toBeUndefined()
+		expect(await readTaskMessages({ taskId: "parent", globalStoragePath: storage })).toEqual([])
+		const parentApiMessages = await readApiMessages({ taskId: "parent", globalStoragePath: storage })
+		expect(
+			parentApiMessages.some(
+				(message) =>
+					Array.isArray(message.content) &&
+					message.content.some(
+						(block) =>
+							block.type === "tool_result" ||
+							(block.type === "text" && block.text?.includes("Subtask child completed.")),
+					),
+			),
+		).toBe(false)
+	})
+
+	it("recovers a transient parent read failure at acceptance retry and returns the result once", async () => {
+		const completed = vi.fn()
+		const delegated = vi.fn()
+		provider.on(RooCodeEventName.TaskCompleted, completed)
+		provider.on(RooCodeEventName.TaskDelegationCompleted, delegated)
+		const originalGetTaskWithId = provider.getTaskWithId.bind(provider)
+		let parentReads = 0
+		vi.spyOn(provider, "getTaskWithId").mockImplementation((id: string) => {
+			if (id === "parent" && ++parentReads <= 2) {
+				return Promise.reject(new Error("transient parent history read failure"))
+			}
+			return originalGetTaskWithId(id)
+		})
+		const reopen = vi.spyOn(provider, "reopenParentFromDelegation")
+		const refresh = vi.spyOn(provider, "refreshTaskHistoryItem")
+
+		const presenting = presentAssistantMessage(child, {}).then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+		await waitForAsk(child, 1, "completion_result")
+		expect(parentReads).toBe(1)
+		expect(savedCompletion(storage).child.pendingAction?.actionId).toBe("finish-child")
+		expect(refresh).not.toHaveBeenCalled()
+		child.approveAsk()
+		await waitForAsk(child, 2, "tool")
+		child.approveAsk()
+		expect(await presenting).toBeUndefined()
+		await vi.waitFor(() => expect(completed).toHaveBeenCalledTimes(1))
+
+		expect(refresh).toHaveBeenCalledExactlyOnceWith("parent")
+		expect(reopen).toHaveBeenCalledExactlyOnceWith({
+			parentTaskId: "parent",
+			childTaskId: "child",
+			completionResultSummary: "9",
+			pendingActionId: "finish-child",
+		})
+		expect(delegated).toHaveBeenCalledTimes(1)
+		const saved = savedCompletion(storage)
+		expect(saved.child.status).toBe("completed")
+		expect(saved.child.pendingAction).toBeUndefined()
+		expect(saved.parent).toMatchObject({ status: "active", completedByChildId: "child" })
+		expect(saved.parent.awaitingChildId).toBeUndefined()
+		expect(await readTaskMessages({ taskId: "parent", globalStoragePath: storage })).toEqual([
+			expect.objectContaining({ say: "subtask_result", text: "9", childTaskId: "child" }),
+		])
+		const parentApiMessages = await readApiMessages({ taskId: "parent", globalStoragePath: storage })
+		const resultMessages = parentApiMessages.filter(
+			(message) =>
+				message.role === "user" &&
+				Array.isArray(message.content) &&
+				message.content.some(
+					(block) =>
+						block.type === "tool_result" && block.content === "Subtask child completed.\n\nResult:\n9",
+				),
+		)
+		expect(resultMessages).toHaveLength(1)
+		await vi.waitFor(() => expect(parent?.resumeAfterDelegation).toHaveBeenCalledTimes(1))
+	})
+
 	it.each([
 		{ failure: "parent messages", approved: true },
 		{ failure: "parent messages", approved: false },
