@@ -30,7 +30,7 @@ import type { MockInstance } from "vitest"
 import type { Anthropic } from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 
-import { zooGatewayDefaultModelId, ZOO_GATEWAY_DEFAULT_TEMPERATURE } from "@roo-code/types"
+import { zooGatewayDefaultModelId, zooGatewayDefaultModelInfo, ZOO_GATEWAY_DEFAULT_TEMPERATURE } from "@roo-code/types"
 
 import { ZooGatewayHandler, classifyGatewayApiError, toGatewayStreamError } from "../zoo-gateway"
 import { ApiHandlerOptions } from "../../../shared/api"
@@ -516,15 +516,18 @@ describe("ZooGatewayHandler", () => {
 
 		describe("models that need earlier reasoning", () => {
 			const beam = "reflection/beam-contributor"
+			// Task keeps this block in its history. The Anthropic types have no such block,
+			// so the history needs the assertion below.
+			const reasoningBlock = { type: "reasoning", text: "I must read the file." } satisfies {
+				type: "reasoning"
+				text: string
+			}
 			const history: Anthropic.Messages.MessageParam[] = [
 				{ role: "user", content: "Read a.txt" },
 				{
 					role: "assistant",
 					content: [
-						{
-							type: "reasoning",
-							text: "I must read the file.",
-						} as unknown as Anthropic.Messages.TextBlockParam,
+						reasoningBlock as unknown as Anthropic.Messages.TextBlockParam,
 						{ type: "tool_use", id: "call_1", name: "read_file", input: { path: "a.txt" } },
 					],
 				},
@@ -534,9 +537,8 @@ describe("ZooGatewayHandler", () => {
 			const info = { maxTokens: 8192, contextWindow: 262144, supportsPromptCache: false }
 
 			async function run(modelId: string, catalog: Record<string, typeof info>) {
-				const { getModels, refreshModels } = await import("../fetchers/modelCache")
+				const { getModels } = await import("../fetchers/modelCache")
 				vitest.mocked(getModels).mockResolvedValueOnce(catalog)
-				if (vitest.isMockFunction(refreshModels)) vitest.mocked(refreshModels).mockResolvedValueOnce(catalog)
 				mockCreate.mockImplementation(async () =>
 					asyncStreamFrom([
 						{ choices: [{ delta: { reasoning: "Thinking", reasoning_content: "Thinking" } }] },
@@ -548,14 +550,24 @@ describe("ZooGatewayHandler", () => {
 				return { chunks, messages: mockCreate.mock.calls[0][0].messages, model: handler.getModel() }
 			}
 
-			it.each<{ name: string; catalog: Record<string, typeof info> }>([
-				{ name: "the catalog lists the model", catalog: { [beam]: info } },
-				{ name: "the catalog fetch fails", catalog: {} },
-			])("sends earlier reasoning back and yields new reasoning when $name", async ({ catalog }) => {
-				const { chunks, messages, model } = await run(beam, catalog)
+			it.each<{ name: string; modelId: string; catalog: Record<string, typeof info>; contextWindow: number }>([
+				{
+					name: "the catalog lists the model",
+					modelId: beam,
+					catalog: { [beam]: info },
+					contextWindow: info.contextWindow,
+				},
+				{
+					name: "the catalog fetch fails",
+					modelId: "reflection/beam",
+					catalog: {},
+					contextWindow: zooGatewayDefaultModelInfo.contextWindow,
+				},
+			])("sends earlier reasoning back and yields new reasoning when $name", async (testCase) => {
+				const { chunks, messages, model } = await run(testCase.modelId, testCase.catalog)
 
 				// Task reads this flag to decide if it sends the stored reasoning.
-				expect(model.info.preserveReasoning).toBe(true)
+				expect(model.info).toMatchObject({ contextWindow: testCase.contextWindow, preserveReasoning: true })
 				expect(chunks).toEqual([
 					{ type: "reasoning", text: "Thinking" },
 					{ type: "text", text: "Done" },
