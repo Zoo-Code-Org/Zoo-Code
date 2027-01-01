@@ -1,0 +1,13 @@
+{
+	"name": "provider-headers-restart-driver",
+	"publisher": "ZooCodeOrganization",
+	"version": "0.0.0",
+	"private": true,
+	"engines": {
+		"vscode": "^1.100.0"
+	},
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"main": "./extension.cjs"
+}

@@ -59,6 +59,14 @@ function isRestartPersistenceTargetedRun(testFile?: string, testGrep?: string): 
 	return testGrep?.toLowerCase().includes("restart persistence") ?? false
 }
 
+function isProviderHeadersRestartTargetedRun(testFile?: string, testGrep?: string): boolean {
+	if (testFile?.toLowerCase().includes("provider-headers-restart")) {
+		return true
+	}
+
+	return testGrep?.toLowerCase().includes("provider headers restart") ?? false
+}
+
 async function main() {
 	const isRecord = process.env.AIMOCK_RECORD === "true"
 	const testGrep = getCliFlagValue("--grep") || process.env.TEST_GREP
@@ -67,6 +75,8 @@ async function main() {
 	const isGeminiTest = testFile?.toLowerCase().includes("gemini.test") ?? false
 	const isBedrockTest = isBedrockTargetedRun(testFile, testGrep)
 	const isRestartPersistenceTest = isRestartPersistenceTargetedRun(testFile, testGrep)
+	const isProviderHeadersRestartTest = isProviderHeadersRestartTargetedRun(testFile, testGrep)
+	const isRestartScenarioTest = isRestartPersistenceTest || isProviderHeadersRestartTest
 
 	if (isRecord && isDeepSeekTest && !process.env.DEEPSEEK_API_KEY) {
 		throw new Error("AIMOCK_RECORD=true requires DEEPSEEK_API_KEY to record DeepSeek fixtures")
@@ -107,11 +117,11 @@ async function main() {
 	try {
 		// Create a temporary workspace folder for regular tests. Restart scenarios own
 		// all of their paths under the dedicated scenario root below.
-		if (!isRestartPersistenceTest) {
+		if (!isRestartScenarioTest) {
 			testWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "roo-test-workspace-"))
 		}
 
-		if (useMock) {
+		if (useMock && !isProviderHeadersRestartTest) {
 			const fixturesDir = path.resolve(__dirname, "../fixtures")
 
 			mock = new LLMock({
@@ -198,12 +208,19 @@ async function main() {
 			...(mock && { E2E_MOCK_MODEL_LIST_FALLBACK: "true" }),
 		}
 
+		if (isProviderHeadersRestartTest) {
+			delete extensionTestsEnv.TEST_FILE
+		} else if (isRestartPersistenceTest && !testFile) {
+			// A grep-only restart run still needs the Mocha file filter.
+			extensionTestsEnv.TEST_FILE = "restart-persistence.test"
+		}
+
 		// Download VS Code, unzip it and run the integration test
 		// Read VS Code version from package.json to keep in sync with @types/vscode
 		const pkg = JSON.parse(readFileSync(path.resolve(__dirname, "../package.json"), "utf-8"))
 		const vscodeVersion = process.env.VSCODE_VERSION || pkg.devDependencies["@types/vscode"]
 
-		if (isRestartPersistenceTest) {
+		if (isRestartScenarioTest) {
 			scenarioWorkspace = await createScenarioWorkspace()
 			const vscodeExecutablePath = await downloadAndUnzipVSCode({
 				version: vscodeVersion,
@@ -212,8 +229,11 @@ async function main() {
 			await runRestartScenario({
 				vscodeExecutablePath,
 				extensionDevelopmentPath,
-				extensionTestsPath,
-				scenario: "restart-persistence",
+				// VS Code uses in-memory application storage with --extensionTestsPath.
+				launch: isProviderHeadersRestartTest
+					? { driverExtensionPath: path.resolve(__dirname, "../restart-driver") }
+					: { extensionTestsPath },
+				scenario: isProviderHeadersRestartTest ? "provider-headers-restart" : "restart-persistence",
 				workspace: scenarioWorkspace,
 				environment: extensionTestsEnv,
 				expectedExitPolicies: [
@@ -246,7 +266,9 @@ async function main() {
 			// A failed restart scenario must stay inspectable: the phase
 			// results, VS Code logs, and task files are copied to a stable
 			// directory for CI artifact upload before the temp root goes away.
-			if (runFailed) {
+			// Keep restart-persistence artifacts only for mock runs without recording.
+			// A live or recording run can include real provider data in the artifacts.
+			if (runFailed && ((useMock && !isRecord) || isProviderHeadersRestartTest)) {
 				try {
 					const preservedAt = await preserveScenarioWorkspace(scenarioWorkspace)
 					console.error(`Restart scenario workspace preserved for failure inspection: ${preservedAt}`)

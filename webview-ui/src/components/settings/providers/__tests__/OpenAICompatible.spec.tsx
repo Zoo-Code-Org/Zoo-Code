@@ -112,6 +112,22 @@ describe("OpenAICompatible Component - includeMaxTokens checkbox", () => {
 		vi.clearAllMocks()
 	})
 
+	it("loads updated headers into the same mounted editor", () => {
+		const editor = (value: string) => (
+			<OpenAICompatible
+				apiConfiguration={{ openAiHeaders: { "X-Test": value } }}
+				setApiConfigurationField={mockSetApiConfigurationField}
+				organizationAllowList={mockOrganizationAllowList}
+			/>
+		)
+		const { rerender } = render(editor("alpha"))
+		const input = screen.getByPlaceholderText("settings:providers.headerValue")
+		expect(input).toHaveValue("alpha")
+		rerender(editor("beta"))
+		expect(input).toHaveValue("beta")
+		expect(mockSetApiConfigurationField.mock.calls.map(([field]) => field)).not.toContain("openAiHeaders")
+	})
+
 	describe("Checkbox Rendering", () => {
 		it("should render the includeMaxTokens checkbox", () => {
 			const apiConfiguration: Partial<ProviderSettings> = {

@@ -110,6 +110,7 @@ import { buildDocLink } from "@src/utils/docLinks"
 import { BookOpenText } from "lucide-react"
 
 export interface ApiOptionsProps {
+	headerEditorKey?: string
 	uriScheme: string | undefined
 	apiConfiguration: ProviderSettings
 	setApiConfigurationField: <K extends keyof ProviderSettings>(
@@ -123,6 +124,7 @@ export interface ApiOptionsProps {
 }
 
 const ApiOptions = ({
+	headerEditorKey,
 	uriScheme,
 	apiConfiguration,
 	setApiConfigurationField,
@@ -133,37 +135,6 @@ const ApiOptions = ({
 	const { t } = useAppTranslation()
 	const { organizationAllowList, openAiCodexIsAuthenticated, kimiCodeIsAuthenticated, kimiCodeOAuthState } =
 		useExtensionState()
-
-	const [customHeaders, setCustomHeaders] = useState<[string, string][]>(() => {
-		const headers = apiConfiguration.openAiHeaders || {}
-		return Object.entries(headers)
-	})
-
-	useEffect(() => {
-		const propHeaders = apiConfiguration.openAiHeaders || {}
-
-		if (JSON.stringify(customHeaders) !== JSON.stringify(Object.entries(propHeaders))) {
-			setCustomHeaders(Object.entries(propHeaders))
-		}
-	}, [apiConfiguration.openAiHeaders, customHeaders])
-
-	// Helper to convert array of tuples to object (filtering out empty keys).
-
-	// Debounced effect to update the main configuration when local
-	// customHeaders state stabilizes.
-	useDebounce(
-		() => {
-			const currentConfigHeaders = apiConfiguration.openAiHeaders || {}
-			const newHeadersObject = convertHeadersToObject(customHeaders)
-
-			// Only update if the processed object is different from the current config.
-			if (JSON.stringify(currentConfigHeaders) !== JSON.stringify(newHeadersObject)) {
-				setApiConfigurationField("openAiHeaders", newHeadersObject, false)
-			}
-		},
-		300,
-		[customHeaders, apiConfiguration.openAiHeaders, setApiConfigurationField],
-	)
 
 	const [isAdvancedSettingsOpen, setIsAdvancedSettingsOpen] = useState(false)
 
@@ -227,16 +198,13 @@ const ApiOptions = ({
 	useDebounce(
 		() => {
 			if (selectedProvider === providerIdentifiers.openai) {
-				// Use our custom headers state to build the headers object.
-				const headerObject = convertHeadersToObject(customHeaders)
-
 				vscode.postMessage({
 					type: OpenAiModelsMessageType.requestOpenAiModels,
 					values: {
 						baseUrl: apiConfiguration.openAiBaseUrl,
 						apiKey: apiConfiguration.openAiApiKey,
 						customHeaders: {}, // Reserved for any additional headers.
-						openAiHeaders: headerObject,
+						openAiHeaders: convertHeadersToObject(Object.entries(apiConfiguration.openAiHeaders ?? {})),
 					},
 				})
 			} else if (selectedProvider === providerIdentifiers.ollama) {
@@ -289,7 +257,8 @@ const ApiOptions = ({
 			apiConfiguration.litellmApiKey,
 			apiConfiguration.poeApiKey,
 			apiConfiguration.poeBaseUrl,
-			customHeaders,
+			apiConfiguration.openAiHeaders,
+			selectedProvider === providerIdentifiers.openai ? headerEditorKey : undefined,
 		],
 	)
 
@@ -578,6 +547,7 @@ const ApiOptions = ({
 
 					{selectedProvider === providerIdentifiers.openai && (
 						<OpenAICompatible
+							key={headerEditorKey}
 							apiConfiguration={apiConfiguration}
 							setApiConfigurationField={setApiConfigurationField}
 							organizationAllowList={organizationAllowList}

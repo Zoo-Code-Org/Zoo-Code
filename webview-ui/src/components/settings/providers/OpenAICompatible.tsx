@@ -70,51 +70,34 @@ export const OpenAICompatible = ({
 	const extraBodyResult = parseOpenAiExtraBody(apiConfiguration.openAiExtraBody)
 	const extraBodyError = formatOpenAiExtraBodyValidationError(extraBodyResult, t)
 
-	const handleAddCustomHeader = useCallback(() => {
-		// Only update the local state to show the new row in the UI.
-		setCustomHeaders((prev) => [...prev, ["", ""]])
-		// Do not update the main configuration yet, wait for user input.
-	}, [])
+	// The cache returns the same object for a local write. Keep raw input on that render.
+	const [seenHeaders, setSeenHeaders] = useState(apiConfiguration.openAiHeaders)
 
-	const handleUpdateHeaderKey = useCallback((index: number, newKey: string) => {
-		setCustomHeaders((prev) => {
-			const updated = [...prev]
+	if (apiConfiguration.openAiHeaders !== seenHeaders) {
+		setSeenHeaders(apiConfiguration.openAiHeaders)
+		setCustomHeaders(Object.entries(apiConfiguration.openAiHeaders ?? {}))
+	}
 
-			if (updated[index]) {
-				updated[index] = [newKey, updated[index][1]]
-			}
+	const updateCustomHeaders = (rows: [string, string][]) => {
+		setCustomHeaders(rows)
+		const headers = convertHeadersToObject(rows)
+		if (JSON.stringify(headers) !== JSON.stringify(apiConfiguration.openAiHeaders ?? {})) {
+			setSeenHeaders(headers)
+			setApiConfigurationField("openAiHeaders", headers)
+		}
+	}
 
-			return updated
-		})
-	}, [])
+	const handleAddCustomHeader = () => setCustomHeaders([...customHeaders, ["", ""]])
 
-	const handleUpdateHeaderValue = useCallback((index: number, newValue: string) => {
-		setCustomHeaders((prev) => {
-			const updated = [...prev]
+	const handleUpdateHeaderKey = (index: number, key: string) =>
+		updateCustomHeaders(customHeaders.map(([name, value], i) => [i === index ? key : name, value]))
 
-			if (updated[index]) {
-				updated[index] = [updated[index][0], newValue]
-			}
+	const handleUpdateHeaderValue = (index: number, value: string) =>
+		updateCustomHeaders(
+			customHeaders.map(([name, previousValue], i) => [name, i === index ? value : previousValue]),
+		)
 
-			return updated
-		})
-	}, [])
-
-	const handleRemoveCustomHeader = useCallback((index: number) => {
-		setCustomHeaders((prev) => prev.filter((_, i) => i !== index))
-	}, [])
-
-	// Helper to convert array of tuples to object
-
-	// Add effect to update the parent component's state when local headers change
-	useEffect(() => {
-		const timer = setTimeout(() => {
-			const headerObject = convertHeadersToObject(customHeaders)
-			setApiConfigurationField("openAiHeaders", headerObject, false)
-		}, 300)
-
-		return () => clearTimeout(timer)
-	}, [customHeaders, setApiConfigurationField])
+	const handleRemoveCustomHeader = (index: number) => updateCustomHeaders(customHeaders.filter((_, i) => i !== index))
 
 	const handleInputChange = useCallback(
 		<K extends keyof ProviderSettings, E>(

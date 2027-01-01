@@ -7,7 +7,7 @@ import type { ScenarioWorkspace } from "./scenarioWorkspace"
 export type RestartCoordinatorOptions = {
 	vscodeExecutablePath: string
 	extensionDevelopmentPath: string
-	extensionTestsPath: string
+	launch: { extensionTestsPath: string } | { driverExtensionPath: string }
 	scenario: string
 	workspace: ScenarioWorkspace
 	environment: NodeJS.ProcessEnv
@@ -35,13 +35,17 @@ function phaseArguments(options: RestartCoordinatorOptions): string[] {
 		options.workspace.workspace,
 		`--user-data-dir=${options.workspace.userData}`,
 		`--extensions-dir=${options.workspace.extensions}`,
+		// Use the basic store for the fake profile on headless Linux.
+		...(process.platform === "linux" && "driverExtensionPath" in options.launch ? ["--password-store=basic"] : []),
 		"--no-sandbox",
 		"--disable-gpu-sandbox",
 		"--disable-updates",
 		"--skip-welcome",
 		"--skip-release-notes",
 		"--disable-workspace-trust",
-		`--extensionTestsPath=${options.extensionTestsPath}`,
+		...("driverExtensionPath" in options.launch
+			? [`--extensionDevelopmentPath=${options.launch.driverExtensionPath}`]
+			: [`--extensionTestsPath=${options.launch.extensionTestsPath}`]),
 		`--extensionDevelopmentPath=${options.extensionDevelopmentPath}`,
 	]
 }
@@ -65,6 +69,7 @@ async function runPhase(options: RestartCoordinatorOptions, phase: RestartPhase)
 	})
 
 	const result = await readPhaseResult(options.workspace.results, phase)
+
 	if (result.status !== "passed") {
 		throw new Error(`[restart:${phase}] phase result was not passed: ${result.error?.message ?? "unknown failure"}`)
 	}

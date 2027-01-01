@@ -1,5 +1,4 @@
 import * as assert from "assert"
-import * as vscode from "vscode"
 
 import { RooCodeEventName, type RooCodeAPI } from "@roo-code/types"
 
@@ -10,20 +9,11 @@ import {
 	type PhaseResult,
 	writePhaseResult,
 } from "../restart/phaseProtocol"
+import { getResultsDir, quitGracefully } from "../restart/extensionHost"
 import { waitFor, waitUntilCompleted } from "./utils"
 
 const SCENARIO = "restart-persistence"
 const MARKER = "RESTART_PERSISTENCE_MARKER"
-
-function getResultsDir(): string {
-	const resultsDir = process.env.E2E_RESULTS_DIR
-	if (!resultsDir) throw new Error("E2E_RESULTS_DIR is required")
-	return resultsDir
-}
-
-async function quitGracefully(): Promise<void> {
-	await vscode.commands.executeCommand("workbench.action.quit")
-}
 
 async function waitForMarkedCompletion(api: RooCodeAPI, taskId: string): Promise<void> {
 	await waitFor(() =>
