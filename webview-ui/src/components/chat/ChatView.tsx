@@ -1497,7 +1497,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	)
 
 	const handleSuggestionClickInRow = useCallback(
-		(suggestion: SuggestionItem, event?: React.MouseEvent) => {
+		(suggestion: SuggestionItem, event?: React.MouseEvent, askTs?: number) => {
 			// The model may emit suggestions with missing or blank answers (issue #1226).
 			// Ignore them instead of pushing an undefined value into the input, which
 			// would crash the text area (inputValue.trim on undefined).
@@ -1506,19 +1506,24 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				return
 			}
 
+			// The dashboard can have answered this question, and a choice for it must not answer the prompt that came next.
+			const openAskTs = clineAskRef.current && findLast(messagesRef.current, ({ type }) => type === "ask")?.ts
+			const isForEarlierAsk = askTs !== undefined && openAskTs !== undefined && askTs !== openAskTs
+			const toDraft = event?.shiftKey || isForEarlierAsk
+
 			// Mark that user has responded if this is a manual click (not auto-approval)
 			if (event) {
 				userRespondedRef.current = true
 			}
 
 			// Mark the current follow-up question as answered when a suggestion is clicked
-			if (clineAsk === "followup" && !event?.shiftKey) {
+			if (clineAsk === "followup" && !toDraft) {
 				markFollowUpAsAnswered()
 			}
 
 			// Check if we need to switch modes
 			const suggestionMode = getSuggestionMode(suggestion.mode)
-			if (suggestionMode) {
+			if (suggestionMode && !isForEarlierAsk) {
 				// Only switch modes if it's a manual click (event exists) or auto-approval is allowed
 				const isManualClick = !!event
 				if (isManualClick || alwaysAllowModeSwitch) {
@@ -1527,7 +1532,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				}
 			}
 
-			if (event?.shiftKey) {
+			if (toDraft) {
 				// Always append to existing text, don't overwrite.
 				// The suggestion is model text, so it stays generated.
 				const currentValue = inputValueRef.current

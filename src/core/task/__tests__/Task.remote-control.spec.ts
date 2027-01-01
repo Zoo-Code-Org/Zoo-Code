@@ -73,6 +73,27 @@ async function runRemote(task: Task, command: ZooRemoteCommand) {
 	return ackCommand.mock.calls.map(([ack]) => ack)
 }
 
+describe("images sent with an answer", () => {
+	const [png, bmp] = ["data:image/png;base64,iVBORw0KGgo=", "data:image/bmp;base64,Qk0="]
+
+	it.each([
+		{ ask: "tool", response: "yesButtonClicked", images: [bmp, png], expected: [png] },
+		{ ask: "tool", response: "noButtonClicked", images: [bmp], expected: [] },
+		{ ask: "followup", response: "messageResponse", images: [png, bmp], expected: [png] },
+		{ ask: "use_mcp_server", response: "yesButtonClicked", images: undefined, expected: undefined },
+	] as const)(
+		"reach the $ask as $expected after $response with $images",
+		async ({ ask, response, images, expected }) => {
+			const task = buildTask()
+			await attachQueue(task)
+			const answer = task.ask(ask, "{}", false)
+			await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+			task.handleWebviewAskResponse(response, undefined, images && [...images])
+			await expect(answer).resolves.toMatchObject({ response, images: expected })
+		},
+	)
+})
+
 describe("Task.hasPendingAsk", () => {
 	it.each([
 		["no ask has been shown", [], undefined, undefined, false, false],

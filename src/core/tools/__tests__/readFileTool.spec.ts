@@ -369,24 +369,20 @@ describe("ReadFileTool", () => {
 		it.each([
 			{ format: "current", params: { path: "a.ts" } },
 			{ format: "legacy", params: { _legacyFormat: true as const, files: [{ path: "a.ts" }] } },
-		])(
-			"still gives a result when an image sent with a denial fits no model ($format format)",
-			async ({ params }) => {
-				const mockTask = createMockTask({ supportsImages: true })
-				const callbacks = createMockCallbacks()
-				const images = ["data:image/bmp;base64,Qk0=", "data:image/png;base64,AAAA"]
-				mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "use b.ts", images })
+		])("keeps the text and the image sent with a denial ($format format)", async ({ params }) => {
+			const mockTask = createMockTask({ supportsImages: true })
+			const callbacks = createMockCallbacks()
+			const images = ["data:image/png;base64,AAAA"]
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "use b.ts", images })
 
-				await readFileTool.execute(params, asTask(mockTask), callbacks)
+			await readFileTool.execute(params, asTask(mockTask), callbacks)
 
-				expect(callbacks.pushToolResult).toHaveBeenCalledTimes(1)
-				const result = JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])
-				expect(result).toContain("use b.ts")
-				expect(result).toContain("Denied by user")
-				expect(result).toContain("AAAA")
-				expect(result).not.toContain("Qk0=")
-			},
-		)
+			expect(callbacks.pushToolResult).toHaveBeenCalledTimes(1)
+			const result = JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])
+			expect(result).toContain("use b.ts")
+			expect(result).toContain("Denied by user")
+			expect(result).toContain("AAAA")
+		})
 
 		it("should skip image when model does not support images", async () => {
 			const mockTask = createMockTask({ supportsImages: false })

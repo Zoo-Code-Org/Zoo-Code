@@ -655,26 +655,6 @@ describe("editFileTool", () => {
 			},
 		)
 
-		it("keeps a failed edit's own result, and what can be sent, when an image has a type no model takes", async () => {
-			const png = "data:image/png;base64,AAAA"
-			mockTask.userMessageContent = []
-			mockTask.userInputContent = vi.fn(async (text: string) => [{ type: "text", text }])
-			await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
-			await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
-			const images = ["data:image/bmp;base64,AAAA", png]
-			mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: "like this", images })
-
-			const result = await executeEditFileTool({ old_string: "NonExistent" })
-
-			expect(result).toContain("No match found")
-			expect(mockTask.consecutiveMistakeCountForEditFile.get(testFilePath)).toBe(1)
-			expect(mockHandleError).not.toHaveBeenCalled()
-			expect(mockTask.userMessageContent).toEqual([
-				{ type: "text", text: "like this" },
-				{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
-			])
-		})
-
 		it("keeps a failed edit's own result when what the user wrote with its prompt cannot be prepared", async () => {
 			const unprepared = new Error("the mode is not allowed")
 			const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})

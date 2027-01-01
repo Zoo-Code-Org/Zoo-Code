@@ -63,7 +63,7 @@ vi.mock("../ChatRow", () => ({
 		onJumpToPreviousCheckpoint,
 	}: {
 		message: ClineMessage
-		onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent) => void
+		onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent, askTs?: number) => void
 		isFollowUpAnswered?: boolean
 		onJumpToPreviousCheckpoint: () => void
 	}) {
@@ -79,7 +79,7 @@ vi.mock("../ChatRow", () => ({
 								key={suggestion.answer}
 								type="button"
 								data-testid="followup-suggestion"
-								onClick={(event) => onSuggestionClick?.(suggestion, event)}>
+								onClick={(event) => onSuggestionClick?.(suggestion, event, message.ts)}>
 								{suggestion.answer}
 							</button>
 						))}
@@ -1773,6 +1773,61 @@ describe("ChatView - Follow-up Suggestions", () => {
 					],
 				}),
 			)
+		})
+	})
+
+	describe("a choice for a question that the dashboard has answered", () => {
+		const question = (ts: number, answer: string) => ({
+			type: "ask" as const,
+			ask: "followup" as const,
+			ts,
+			text: JSON.stringify({ question: "Next?", suggest: [{ answer, mode: "code" }] }),
+			partial: false,
+		})
+		const openTwoQuestions = async () => {
+			const view = renderChatView()
+			const now = Date.now()
+			mockPostMessage({
+				mode: "ask",
+				customModes: [],
+				clineMessages: [
+					{ type: "say", say: "task", ts: now - 3000, text: "Initial task" },
+					question(now - 2000, "First choice"),
+					{ type: "say", say: "user_feedback", ts: now - 1000, text: "from the dashboard" },
+					question(now, "Second choice"),
+				],
+			})
+			const choice = await waitFor(() => view.getByRole("button", { name: "First choice" }))
+			const input = view.getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+			vscodePostMessageMock.cleanup()
+			return { ...view, choice, input, now }
+		}
+
+		it.each([{ shiftKey: false }, { shiftKey: true }])(
+			"goes to the draft and answers nothing (shift: $shiftKey)",
+			async ({ shiftKey }) => {
+				const { choice, input, getAllByTestId } = await openTwoQuestions()
+				const answered = () => getAllByTestId("chat-row").map((row) => row.getAttribute("data-answered"))
+				const before = answered()
+				await act(async () => {
+					fireEvent.click(choice, { shiftKey })
+				})
+				expect(input.value).toBe("First choice")
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
+				expect(answered()).toEqual(before)
+			},
+		)
+
+		it("does not stop a choice for the open question", async () => {
+			const { getByRole, now } = await openTwoQuestions()
+			await act(async () => {
+				fireEvent.click(getByRole("button", { name: "Second choice" }))
+			})
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "askResponse", askTs: now, text: "Second choice" }),
+			)
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "mode", text: "code" })
 		})
 	})
 

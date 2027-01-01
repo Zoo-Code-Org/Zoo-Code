@@ -103,6 +103,7 @@ import { calculateApiCostAnthropic, calculateApiCostOpenAI } from "../../shared/
 import { getWorkspacePath } from "../../utils/path"
 import { sanitizeToolUseId } from "../../utils/tool-id"
 import { getTaskDirectoryPath } from "../../utils/storage"
+import { canSendImage } from "../../utils/imageMime"
 
 // prompts
 import { formatResponse } from "../prompts/responses"
@@ -2646,7 +2647,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			const result = {
 				response: this.askResponse!,
 				text: this.askResponseText,
-				images: this.askResponseImages,
+				// An image no model takes would make every tool result that holds it throw.
+				images: (this.askResponseImages as string[] | undefined)?.filter(canSendImage),
 				segments: this.askResponseSegments,
 				queuedMessageId,
 				...(type === "completion_result" && { askTs: askId }),

@@ -493,64 +493,6 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		expect(JSON.stringify(mockTask.userMessageContent)).toContain("iVBORw0KGgo=")
 	})
 
-	describe.each(["MCP tool", "built-in tool"])("an answer to a %s with images that cannot be sent", (kind) => {
-		const [png, bmp] = ["data:image/png;base64,iVBORw0KGgo=", "data:image/bmp;base64,Qk0="]
-
-		beforeEach(() => {
-			if (kind === "built-in tool") {
-				mockTask.assistantMessageContent = [listFilesBlock]
-				return
-			}
-			mockTask.providerRef = {
-				deref: () => ({
-					getState: vi.fn().mockResolvedValue({ mode: "code", customModes: [] }),
-					getMcpHub: () => ({ findServerNameBySanitizedName: () => undefined }),
-				}),
-			}
-			mockTask.assistantMessageContent = [
-				{
-					type: "mcp_tool_use",
-					id: "call_mcp",
-					name: "mcp_my_server_do_thing",
-					serverName: "my_server",
-					toolName: "do_thing",
-					arguments: {},
-					partial: false,
-				},
-			]
-			useMcpToolHandle.mockImplementation(
-				async (
-					_task: unknown,
-					_block: unknown,
-					{
-						askApproval,
-						pushToolResult,
-					}: { askApproval: (t: string) => Promise<boolean>; pushToolResult: (r: string) => void },
-				) => {
-					if (await askApproval("use_mcp_server")) pushToolResult("done")
-				},
-			)
-		})
-
-		it.each([
-			{ response: "yesButtonClicked", images: [bmp], sent: [] },
-			{ response: "noButtonClicked", images: [bmp], sent: [] },
-			{ response: "yesButtonClicked", images: [bmp, png], sent: [png] },
-			{ response: "noButtonClicked", images: [bmp, png], sent: [png] },
-		])("gives the model one result for $response, with $sent.length images", async ({ response, images, sent }) => {
-			mockTask.ask.mockResolvedValueOnce({ response, images })
-
-			await presentAssistantMessage(asTask(mockTask), baseSnapshot)
-
-			expect(mockTask.pushToolResultToUserContent).toHaveBeenCalledTimes(1)
-			expect(mockTask.say.mock.calls).toEqual(sent.length ? [["user_feedback", "", sent]] : [])
-			expect(mockTask.didRejectTool).toBe(response === "noButtonClicked")
-			const content = JSON.stringify(mockTask.userMessageContent)
-			expect(content.includes("iVBORw0KGgo=")).toBe(sent.length > 0)
-			expect(content).not.toContain("Qk0=")
-		})
-	})
-
 	it("keeps the legacy user-rejection behavior when the rejection carries no autoDenyDetail", async () => {
 		mockTask.assistantMessageContent = [executeCommandBlock, listFilesBlock]
 

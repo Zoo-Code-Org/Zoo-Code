@@ -5,7 +5,6 @@ import { type ClineSayTool, DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
 
 import { getReadablePath } from "../../utils/path"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
-import { canSendImage } from "../../utils/imageMime"
 import { Task } from "../task/Task"
 import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
@@ -177,7 +176,7 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 			const asWritten = { type: "text" as const, text: `<user_message>\n${answer.text}\n</user_message>` }
 			const expand = (text: string) => task.userInputContent(text, answer.segments).catch((e) => console.error(e))
 			const content = answer.text ? ((await expand(answer.text)) ?? [asWritten]) : []
-			task.userMessageContent.push(...content, ...formatResponse.imageBlocks(answer.images?.filter(canSendImage)))
+			task.userMessageContent.push(...content, ...formatResponse.imageBlocks(answer.images))
 		}
 
 		const recordFailureForPathAndMaybeEscalate = async (relPath: string, formattedError: string): Promise<void> => {

@@ -12,7 +12,6 @@ import { t } from "../../i18n"
 
 import { defaultModeSlug, getModeBySlug } from "../../shared/modes"
 import type { AutoApprovalContext, ToolResponse, ToolUse, McpToolUse } from "../../shared/tools"
-import { canSendImage } from "../../utils/imageMime"
 
 import { buildAutoDenyReason } from "../auto-approval"
 
@@ -249,7 +248,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				isProtected?: boolean,
 				autoApprovalContext?: AutoApprovalContext,
 			) => {
-				const { response, text, autoDenyDetail, ...answer } = await cline.ask(
+				const { response, text, images, autoDenyDetail } = await cline.ask(
 					type,
 					partialMessage,
 					false,
@@ -257,8 +256,6 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					isProtected || false,
 					autoApprovalContext,
 				)
-				// An image of another type would make every result throw, and the tool call needs one.
-				const images = answer.images?.filter(canSendImage)
 
 				if (response !== "yesButtonClicked") {
 					// Automatic (policy) denial: scoped to this tool call, so no
@@ -671,7 +668,7 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				isProtected?: boolean,
 				autoApprovalContext?: AutoApprovalContext,
 			) => {
-				const { response, text, queuedMessageId, autoDenyDetail, ...answer } = await cline.ask(
+				const { response, text, images, queuedMessageId, autoDenyDetail } = await cline.ask(
 					type,
 					partialMessage,
 					false,
@@ -679,7 +676,6 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 					isProtected || false,
 					autoApprovalContext,
 				)
-				const images = answer.images?.filter(canSendImage)
 
 				if (response !== "yesButtonClicked") {
 					// Automatic (policy) denial: scoped to this tool call, so no

@@ -21,7 +21,6 @@ import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { getReadablePath } from "../../utils/path"
-import { canSendImage } from "../../utils/imageMime"
 import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 import { extractTextFromFile, addLineNumbers, getSupportedBinaryFormats } from "../../integrations/misc/extract-text"
 import { readWithIndentation, readWithSlice } from "../../integrations/misc/indentation-reader"
@@ -256,7 +255,6 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				nativeContent: `File: ${relPath}\nError: ${errorMsg}`,
 				...(fileResults[0].status === "denied" && fileResults[0]),
 				imageDataUrl: undefined,
-				feedbackImages: fileResults[0].feedbackImages?.filter(canSendImage),
 			})
 
 			await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
@@ -724,7 +722,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				await task.say("user_feedback", text, images)
 				results.push(formatResponse[approved ? "toolApprovedWithFeedback" : "toolDeniedWithFeedback"](text))
 			}
-			feedbackImages.push(...(images ?? []).filter(canSendImage))
+			feedbackImages.push(...(images ?? []))
 
 			if (!approved) {
 				markToolRejected(task, toolCallId)
