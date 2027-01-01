@@ -1,8 +1,13 @@
 # Zoo Code Roadmap
 
-This is a platform roadmap. It does not list features. It describes the lanes where contributions fit and the platform work that helps contributors submit changes and get feedback fast.
+This guide describes the contribution buckets and the platform work that helps contributors get feedback. The [Zoo Code Roadmap project](https://github.com/orgs/Zoo-Code-Org/projects/2) shows accepted features and initiatives. Each item has a contribution bucket and a status.
 
-Feature ideas stay welcome. A feature idea joins a lane. It does not become a roadmap line.
+## Where to start
+
+- Report a reproducible bug with the bug report form.
+- Share an early idea or ask for feedback in [Discussions](https://github.com/Zoo-Code-Org/Zoo-Code/discussions).
+- Use a feature request issue for a specific change that contributors can scope and track. When maintainers accept the work, add the issue to the Roadmap project and record the next step.
+- If an issue still needs open-ended feedback, move the conversation to Discussions. If another issue already tracks the same change, close the duplicate and link to the main issue.
 
 ## How to read this roadmap
 
@@ -46,6 +51,7 @@ This workstream improves the feedback loop for every bucket.
 - Tag checks by bucket. Run only the checks a pull request can affect.
 - Check the docs pairing rule automatically.
 - Run issue triage automation for faster first responses.
+- Review a batch of existing feature requests. Record the outcome of each request in the roadmap tracking issue.
 
 ### Phase 3: measurable feedback and ownership
 
