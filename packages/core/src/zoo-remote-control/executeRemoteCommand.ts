@@ -206,12 +206,13 @@ function hasText(payload: CommandPayload | undefined): payload is CommandPayload
 /**
  * At-most-once record, kept across sessions because the server can deliver a command again in the
  * next one. An entry resolves to the ack once the host action landed, or to undefined when it did
- * not, so the server may deliver the command again. A Stop that failed before it stopped anything
- * resolves to the copy of the task it was for: the user may have reopened the task since.
+ * not, so the server may deliver the command again. A stop or a switch that failed before it changed
+ * anything resolves to the copy of the task it was for: the user may have opened another one since.
  */
-export type ZooRemoteHandledCommands = Map<string, Promise<ZooRemoteCommandAck | UnfinishedStop | undefined>>
+export type ZooRemoteHandledCommands = Map<string, Promise<ZooRemoteCommandAck | UnfinishedTry | undefined>>
 
-type UnfinishedStop = { stopInstanceId: string }
+/** `instanceId` is undefined when no task was open. */
+type UnfinishedTry = { instanceId: string | undefined }
 
 /**
  * The task that was open when a batch of commands arrived. A command can wait behind a slow one, and a task the
@@ -248,8 +249,8 @@ export async function executeRemoteCommand(
 		return
 	}
 
-	let unfinishedStop: UnfinishedStop | undefined
-	while (!unfinishedStop) {
+	let unfinishedTry: UnfinishedTry | undefined
+	while (!unfinishedTry) {
 		const earlier = handledCommands.get(command.commandId)
 		if (!earlier) break
 		// A duplicate waits for the first delivery and repeats its result, without applying it again.
@@ -260,7 +261,7 @@ export async function executeRemoteCommand(
 			return
 		}
 		// Of several duplicates that waited, only the first tries again. The others wait for that one.
-		if (handledCommands.get(command.commandId) === earlier) unfinishedStop = result
+		if (handledCommands.get(command.commandId) === earlier) unfinishedTry = result
 	}
 
 	let lastAck: ZooRemoteCommandAck | undefined
@@ -270,7 +271,7 @@ export async function executeRemoteCommand(
 			return options.client.ackCommand(ack)
 		},
 	}
-	let settle!: (result: ZooRemoteCommandAck | UnfinishedStop | undefined) => void
+	let settle!: (result: ZooRemoteCommandAck | UnfinishedTry | undefined) => void
 	handledCommands.set(
 		command.commandId,
 		new Promise((resolve) => {
@@ -278,7 +279,10 @@ export async function executeRemoteCommand(
 		}),
 	)
 	let applied = false
-	/** Set once the host begins to change or close the open task: a second try could reach another one. */
+	/**
+	 * Set once the host begins to change or close the open task, or once the command was refused because it was meant
+	 * for another one: a second try could reach the wrong task.
+	 */
 	let claimed = false
 	/** What a redelivery repeats when the action landed but no ack was sent, because the session had ended. */
 	let unsentAck: ZooRemoteCommandAck = { commandId: command.commandId, status: "acked" }
@@ -287,6 +291,13 @@ export async function executeRemoteCommand(
 		if (!host.isLifecycleCurrent(epoch) || !host.isEligible()) {
 			throw new CommandRefusedError("not_eligible", "The remote session ended")
 		}
+	}
+	/** Ties every try of this command to the task that the first one was for. */
+	const keepToTask = (task: ZooRemoteCommandHostTask | undefined) => {
+		if (unfinishedTry && unfinishedTry.instanceId !== task?.instanceId) {
+			throw new CommandRefusedError("task_mismatch", "Another task was opened")
+		}
+		unfinishedTry = { instanceId: task?.instanceId }
 	}
 	const claim = () => {
 		claimed = true
@@ -312,6 +323,7 @@ export async function executeRemoteCommand(
 		// Only the task that was open when the command arrived may be closed for it.
 		const open = host.getCurrentTask()?.taskId
 		if (!claimed && open && open !== openTaskId) {
+			claim()
 			throw new CommandRefusedError("task_mismatch", "Another task was opened")
 		}
 		if (command.type === "resume_task" && command.taskId && !host.isTaskConsented(command.taskId)) {
@@ -477,7 +489,10 @@ export async function executeRemoteCommand(
 						await failCommand(client, host, epoch, command.commandId, "missing_model")
 						return
 					}
+					const open = host.getCurrentTask()
+					keepToTask(open)
 					const taskError = openTaskError(host, command, options.arrival)
+					if (taskError === "task_mismatch") claim()
 					if (taskError) {
 						await failCommand(client, host, epoch, command.commandId, taskError)
 						return
@@ -485,7 +500,6 @@ export async function executeRemoteCommand(
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					const open = host.getCurrentTask()
 					await host.switchModel(modelId, open?.taskId, beforeApplyTo(open?.taskId, open?.instanceId))
 					applied = true
 					unsentAck = { commandId: command.commandId, status: "acked" }
@@ -500,11 +514,7 @@ export async function executeRemoteCommand(
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					if (unfinishedStop && unfinishedStop.stopInstanceId !== bound.task.instanceId) {
-						await failCommand(client, host, epoch, command.commandId, "task_mismatch")
-						return
-					}
-					unfinishedStop = { stopInstanceId: bound.task.instanceId }
+					keepToTask(bound.task)
 					await host.cancelCurrentTask(beforeApplyTo(bound.task.taskId, bound.task.instanceId))
 					applied = true
 					unsentAck = { commandId: command.commandId, status: "acked" }
@@ -549,7 +559,10 @@ export async function executeRemoteCommand(
 						await failCommand(client, host, epoch, command.commandId, "missing_mode")
 						return
 					}
+					const open = host.getCurrentTask()
+					keepToTask(open)
 					const taskError = openTaskError(host, command, options.arrival)
+					if (taskError === "task_mismatch") claim()
 					if (taskError) {
 						await failCommand(client, host, epoch, command.commandId, taskError)
 						return
@@ -557,7 +570,6 @@ export async function executeRemoteCommand(
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					const open = host.getCurrentTask()
 					await host.handleModeSwitch(mode, open?.taskId, beforeApplyTo(open?.taskId, open?.instanceId))
 					applied = true
 					unsentAck = { commandId: command.commandId, status: "acked" }
@@ -599,10 +611,10 @@ export async function executeRemoteCommand(
 		}
 	} finally {
 		const keep = applied || claimed
-		if (!keep && !unfinishedStop) {
+		if (!keep && !unfinishedTry) {
 			handledCommands.delete(command.commandId)
 		}
 		// A session that ended meanwhile sent no ack, but the action landed: a redelivery must not repeat it.
-		settle(keep ? (lastAck ?? unsentAck) : unfinishedStop)
+		settle(keep ? (lastAck ?? unsentAck) : unfinishedTry)
 	}
 }
