@@ -138,16 +138,11 @@ function approvalAskError(task: ZooRemoteCommandHostTask, command: ZooRemoteComm
 }
 
 /**
- * The asks that a denial refuses. Every other one lets the agent go on whichever button it gets, such as the prompt to
- * resume a task, so a denial of it would do the opposite of what the user wants.
+ * The asks that a denial refuses. Every other one lets the agent go on whichever button it gets, so a denial of it
+ * would do the opposite of what the user wants. That includes a failed request and the request limit: the task takes
+ * their denial for a failed stream or an empty turn, and tries again.
  */
-const DENIABLE_ASKS: ReadonlySet<ClineAsk | undefined> = new Set<ClineAsk>([
-	"command",
-	"tool",
-	"use_mcp_server",
-	"api_req_failed",
-	"auto_approval_max_req_reached",
-])
+const DENIABLE_ASKS: ReadonlySet<ClineAsk | undefined> = new Set<ClineAsk>(["command", "tool", "use_mcp_server"])
 
 type CommandPayload = NonNullable<ZooRemoteCommand["payload"]>
 
@@ -386,8 +381,8 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					const openTaskId = host.getCurrentTask()?.taskId
-					await host.switchModel(modelId, openTaskId, beforeApplyTo(openTaskId))
+					const open = host.getCurrentTask()
+					await host.switchModel(modelId, open?.taskId, beforeApplyTo(open?.taskId, open?.instanceId))
 					applied = true
 					unsentAck = { commandId: command.commandId, status: "acked" }
 					break
@@ -462,8 +457,8 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					const openTaskId = host.getCurrentTask()?.taskId
-					await host.handleModeSwitch(mode, openTaskId, beforeApplyTo(openTaskId))
+					const open = host.getCurrentTask()
+					await host.handleModeSwitch(mode, open?.taskId, beforeApplyTo(open?.taskId, open?.instanceId))
 					applied = true
 					unsentAck = { commandId: command.commandId, status: "acked" }
 					break

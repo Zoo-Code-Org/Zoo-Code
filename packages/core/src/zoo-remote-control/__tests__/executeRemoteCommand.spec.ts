@@ -792,6 +792,8 @@ describe("executeRemoteCommand", () => {
 			"resume_task",
 			"resume_completed_task",
 			"mistake_limit_reached",
+			"api_req_failed",
+			"auto_approval_max_req_reached",
 		].includes(ask)
 
 		await run("deny_ask")
@@ -818,6 +820,34 @@ describe("executeRemoteCommand", () => {
 		})
 		const change = command.type === "switch_mode" ? host.handleModeSwitch : host.switchModel
 		expect(change).toHaveBeenCalledExactlyOnceWith(value, "t1", expect.any(Function))
+	})
+
+	it.each([
+		{ type: "switch_mode" as const, payload: { mode: "code" } },
+		{ type: "switch_model" as const, payload: { modelId: "m1" } },
+	])("does not apply $type to a task that was reopened while the host prepared it", async (command) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const applied = vi.fn()
+		let instanceId = "i1"
+		const change = async (_value: string, _openTaskId: string | undefined, beforeApply: () => void) => {
+			instanceId = "reopened"
+			beforeApply()
+			applied()
+		}
+		await executeRemoteCommand({
+			command: { commandId: "c", ...command },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({
+				getCurrentTask: () => liveTask({ instanceId }),
+				handleModeSwitch: change,
+				switchModel: change,
+			}),
+		})
+		expect(applied).not.toHaveBeenCalled()
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ commandId: "c", status: "failed", errorCode: "task_mismatch" }),
+		)
 	})
 
 	it.each([
