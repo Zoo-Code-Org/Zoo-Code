@@ -222,12 +222,13 @@ describe("opencode-go registry", () => {
 				inputPrice: 0.1,
 				outputPrice: 0.5,
 				cacheWritesPrice: 0.125,
-				cacheWritesPrice1h: 0.2,
 				cacheReadsPrice: 0.01,
 				supportsReasoningBudget: true,
 				supportsReasoningBinary: true,
 				supportsTemperature: false,
 			})
+			expect(info?.promptCacheTtlSupport).toBeUndefined()
+			expect(info?.cacheWritesPrice1h).toBeUndefined()
 			expect(isOpencodeGoAnthropicFormatModel("claude-haiku-5-5")).toBe(true)
 		})
 
@@ -238,6 +239,7 @@ describe("opencode-go registry", () => {
 				contextWindow: 500_000,
 				supportsImages: true,
 				supportsPromptCache: true,
+				supportsTemperature: false,
 				supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
 				reasoningEffort: "high",
 				inputPrice: 2.0,
@@ -661,6 +663,7 @@ describe("opencode-go registry", () => {
 			...(["muse-spark-1.3-contributor", "muse-spark-1.2-contributor"] as const).map((id) => ({
 				id,
 				expected: {
+					reasoningEffort: "medium",
 					maxTokens: 131_072,
 					contextWindow: 1_048_576,
 					supportsImages: true,
@@ -675,6 +678,8 @@ describe("opencode-go registry", () => {
 			{
 				id: "glm-5.3-fast",
 				expected: {
+					reasoningEffort: "max",
+					preserveReasoning: true,
 					maxTokens: 131_072,
 					contextWindow: 1_000_000,
 					supportsImages: false,
@@ -688,6 +693,8 @@ describe("opencode-go registry", () => {
 			{
 				id: "kimi-k3.1-pro-fast",
 				expected: {
+					reasoningEffort: "max",
+					preserveReasoning: true,
 					maxTokens: 131_072,
 					contextWindow: 1_048_576,
 					supportsImages: true,
@@ -714,10 +721,10 @@ describe("opencode-go registry", () => {
 			{
 				id: "longcat-2.5",
 				expected: {
+					preserveReasoning: true,
 					maxTokens: 262_144,
 					contextWindow: 1_000_000,
 					supportsImages: true,
-					supportsReasoningBinary: true,
 					inputPrice: 0.3,
 					outputPrice: 1.2,
 					cacheReadsPrice: 0.006,
@@ -726,6 +733,8 @@ describe("opencode-go registry", () => {
 			{
 				id: "hy4",
 				expected: {
+					reasoningEffort: "high",
+					preserveReasoning: true,
 					maxTokens: 65_536,
 					contextWindow: 1_048_576,
 					supportsImages: true,
@@ -738,6 +747,8 @@ describe("opencode-go registry", () => {
 			{
 				id: "hy4-flash",
 				expected: {
+					reasoningEffort: "high",
+					preserveReasoning: true,
 					maxTokens: 65_536,
 					contextWindow: 1_048_576,
 					supportsImages: true,
@@ -750,6 +761,8 @@ describe("opencode-go registry", () => {
 			{
 				id: "step-5",
 				expected: {
+					reasoningEffort: "high",
+					preserveReasoning: true,
 					maxTokens: 65_536,
 					contextWindow: 1_000_000,
 					supportsImages: true,
@@ -762,6 +775,7 @@ describe("opencode-go registry", () => {
 			{
 				id: "muse-ember-1.1",
 				expected: {
+					reasoningEffort: "medium",
 					maxTokens: 270_000,
 					contextWindow: 1_048_576,
 					supportsImages: true,
@@ -775,6 +789,8 @@ describe("opencode-go registry", () => {
 			...(["subq-savant-1.4", "subq-savant-1.5"] as const).map((id) => ({
 				id,
 				expected: {
+					reasoningEffort: "high",
+					preserveReasoning: true,
 					maxTokens: 4_194_304,
 					contextWindow: 4_194_304,
 					supportsImages: true,
@@ -788,6 +804,7 @@ describe("opencode-go registry", () => {
 			{
 				id: "beam-contributor",
 				expected: {
+					preserveReasoning: true,
 					maxTokens: 131_072,
 					contextWindow: 1_048_576,
 					supportsImages: false,
@@ -804,14 +821,17 @@ describe("opencode-go registry", () => {
 					contextWindow: 1_048_576,
 					supportsImages: false,
 					supportsPromptCache: false,
-					supportsReasoningBinary: true,
 					isFree: true,
 					inputPrice: 0,
 					outputPrice: 0,
 				},
 			},
 		])("keeps independently asserted metadata for $id", ({ id, expected }) => {
-			expect(getOpencodeGoModelInfo(id)).toMatchObject(expected)
+			const info = getOpencodeGoModelInfo(id)
+			expect(info).toMatchObject(expected)
+			if (id === "longcat-2.5" || id === "iceman-contributor-free") {
+				expect(info?.supportsReasoningBinary).toBeUndefined()
+			}
 		})
 
 		it("every entry has a positive maxTokens and contextWindow", () => {

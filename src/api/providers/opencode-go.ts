@@ -23,6 +23,7 @@ import { convertToOpenAiMessages } from "../transform/openai-format"
 import { convertToR1Format } from "../transform/r1-format"
 import { filterNonAnthropicBlocks } from "../transform/anthropic-filter"
 import { getModelParams } from "../transform/model-params"
+import { getAnthropicProviderReasoning } from "../transform/reasoning"
 import { convertToResponsesApiInput } from "../transform/responses-api-input"
 import { processResponsesApiStream } from "../transform/responses-api-stream"
 
@@ -72,23 +73,20 @@ type OpencodeGoFormat = "anthropic" | "openai" | "responses"
  *
  * ## Wire-format routing
  *
- * The Go gateway exposes three wire formats and maps every model to exactly
- * one of them (see https://opencode.ai/docs/go):
+ * This handler selects one of three wire formats for each model:
  *
  *   - OpenAI-compatible chat completions (`/v1/chat/completions`, "oa-compat")
  *     — used by GLM, Kimi, DeepSeek, MiMo, Hunyuan, LongCat, and Step models.
  *   - Anthropic Messages (`/v1/messages`) — used by Claude (claude-haiku-5-5),
- *     Qwen (qwen4-max, qwen3.8-max, qwen3.7-max, qwen3.7-plus, qwen3.6-plus)
+ *     Qwen (qwen4-max, qwen3.8-max, qwen3.8-flash, qwen3.7-max, qwen3.7-plus, qwen3.6-plus)
  *     and MiniMax (minimax-m3, minimax-m2.7, minimax-m2.5) models.
  *   - OpenAI Responses (`/v1/responses`) — used by the models in
  *     `OPENCODE_GO_RESPONSES_FORMAT_MODELS` (GPT Luna, Grok, Muse, and SubQ
  *     Savant), whose chat-completions adapters are not supported by the Go
  *     gateway.
  *
- * Sending an Anthropic-format model to the chat completions endpoint is
- * rejected with `401 Model <id> is not supported for format oa-compat`, so this
- * handler inspects {@link isOpencodeGoAnthropicFormatModel} and routes those
- * models through a dedicated Anthropic SDK client against `/v1/messages`.
+ * The handler uses {@link isOpencodeGoAnthropicFormatModel} to select the
+ * dedicated Anthropic SDK client.
  * Responses-format models are identified via
  * {@link isOpencodeGoResponsesFormatModel} and routed through the shared OpenAI
  * client's `responses` endpoint; there is deliberately no chat-completions
@@ -213,7 +211,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 	 * Streams a chat completion response, yielding typed chunks for text,
 	 * reasoning, partial tool calls, and token usage.
 	 *
-	 * Anthropic-format models (Qwen/MiniMax) are streamed via
+	 * Anthropic Messages models are streamed via
 	 * {@link streamAnthropicMessage} against `/v1/messages`; Responses-format
 	 * models ({@link isOpencodeGoResponsesFormatModel}) are streamed via
 	 * {@link streamResponsesMessage} against `/v1/responses`; all other models
@@ -493,8 +491,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 	}
 
 	/**
-	 * Streams an Anthropic Messages-format completion for Go models that only
-	 * accept the `/v1/messages` endpoint (Qwen/MiniMax).
+	 * Streams a completion through the Anthropic Messages endpoint.
 	 *
 	 * Mirrors the Anthropic streaming protocol handled by the dedicated
 	 * MiniMax handler: `message_start`/`message_delta` carry usage, content
@@ -532,13 +529,28 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 		// tool-use-only mode and is wasteful for plain text turns.
 		const tools = metadata?.tools && metadata.tools.length > 0 ? metadata.tools : undefined
 
+		const thinking =
+			modelId === "claude-haiku-5-5"
+				? getAnthropicProviderReasoning({
+						modelId,
+						model: info,
+						reasoningBudget: undefined,
+						settings: this.options,
+					})
+				: undefined
+
 		const requestParams: Anthropic.Messages.MessageCreateParams = {
 			model: modelId,
 			max_tokens:
 				this.options.includeMaxTokens === true
 					? this.options.modelMaxTokens || maxTokens || 16_384
 					: (maxTokens ?? 16_384),
-			temperature: this.supportsTemperature(modelId) ? (temperature ?? 1.0) : undefined,
+			...(info.supportsTemperature !== false && this.supportsTemperature(modelId)
+				? { temperature: temperature ?? 1.0 }
+				: {}),
+			...(thinking?.type === "adaptive" && thinking.display === "summarized"
+				? { thinking: { type: "adaptive", display: thinking.display } }
+				: {}),
 			system: systemBlocks,
 			messages: supportsPromptCache
 				? this.addAnthropicCacheControl(sanitizedMessages, cacheControl)
@@ -745,7 +757,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 	 * @throws Error with an Opencode Go-specific prefix if the request fails.
 	 */
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
-		const { id: modelId, format, temperature, reasoningEffort, maxTokens } = await this.resolveModel()
+		const { id: modelId, info, format, temperature, reasoningEffort, maxTokens } = await this.resolveModel()
 
 		if (format === "anthropic") {
 			const requestedMaxTokens =
@@ -757,7 +769,9 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 					model: modelId,
 					// Keep single completions within the Anthropic SDK's non-streaming limit.
 					max_tokens: Math.min(requestedMaxTokens, 16_384),
-					temperature: this.supportsTemperature(modelId) ? (temperature ?? 1.0) : undefined,
+					...(info.supportsTemperature !== false && this.supportsTemperature(modelId)
+						? { temperature: temperature ?? 1.0 }
+						: {}),
 					messages: [{ role: "user", content: prompt }],
 					stream: false,
 				})

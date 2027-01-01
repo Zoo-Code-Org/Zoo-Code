@@ -46,7 +46,7 @@ export const OPENCODE_GO_DEFAULT_TEMPERATURE = 0
  *
  * `supportsPromptCache` has two distinct meanings depending on the wire format:
  *
- *   - Anthropic-format models (Qwen/MiniMax): `true` enables client-side
+ *   - Models that use Anthropic Messages: `true` enables client-side
  *     `cache_control` breakpoint injection in the handler's `/v1/messages`
  *     path. The gateway then reports `cache_creation_input_tokens` /
  *     `cache_read_input_tokens`, which are priced via `cacheWritesPrice` /
@@ -287,13 +287,12 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		supportsImages: true,
 		supportsPromptCache: true,
 		supportsMaxTokens: true,
-		supportsReasoningBinary: true,
 		preserveReasoning: true,
 		inputPrice: 0.3,
 		outputPrice: 1.2,
 		cacheReadsPrice: 0.006,
 		description:
-			"LongCat 2.5 is Meituan's long-context reasoning and coding model with a 1M context window and multimodal input. Hosted in China; requires the Global region in workspace privacy settings. Available via the Opencode Go plan.",
+			"LongCat 2.5 is Meituan's long-context reasoning and coding model with a 1M context window and multimodal input. This model is hosted in China and requires the Global region in workspace privacy settings. Available via the Opencode Go plan.",
 	},
 
 	// --- Xiaomi MiMo ---
@@ -792,11 +791,9 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		contextWindow: 1_000_000,
 		supportsImages: true,
 		supportsPromptCache: true,
-		promptCacheTtlSupport: ["5m", "1h"],
 		inputPrice: 0.1,
 		outputPrice: 0.5,
 		cacheWritesPrice: 0.125,
-		cacheWritesPrice1h: 0.2,
 		cacheReadsPrice: 0.01,
 		// Haiku 5.5 uses the same adaptive-thinking / binary-toggle convention as
 		// the direct Anthropic provider path; sampling parameters must be omitted.
@@ -952,7 +949,7 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 			cacheReadsPriceMultiplier: 2,
 		},
 		description:
-			"Grok 4.7 is xAI's multimodal reasoning and agent model with a 500k context window and configurable reasoning effort (low/medium/high/xhigh). Requests at or above 200k prompt tokens bill at 2x rates. Available via the Opencode Go plan.",
+			"Grok 4.7 is xAI's multimodal reasoning and agent model with a 500k context window and configurable reasoning effort (low/medium/high/xhigh). Requests with more than 200,000 prompt tokens bill at 2x rates. Available via the Opencode Go plan.",
 	},
 	"muse-ember-1.1": {
 		maxTokens: 270_000,
@@ -1022,7 +1019,7 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		outputPrice: 0,
 		cacheReadsPrice: 0,
 		description:
-			"Beam Contributor is Reflection AI's free contributor tier: free access in exchange for permission to use prompts and completions to train models. Requests train on your data. Available via the Opencode Go plan.",
+			"Beam Contributor provides free access in exchange for permission to use your prompts and completions to train Reflection AI models. Available via the Opencode Go plan.",
 	},
 	"iceman-contributor-free": {
 		maxTokens: 131_072,
@@ -1030,7 +1027,6 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		supportsImages: false,
 		supportsPromptCache: false,
 		supportsMaxTokens: true,
-		supportsReasoningBinary: true,
 		isFree: true,
 		inputPrice: 0,
 		outputPrice: 0,
@@ -1041,20 +1037,8 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 }
 
 /**
- * OpenCode Go models that are only reachable via the Anthropic Messages wire
- * format (`/v1/messages`), not the OpenAI-compatible chat completions format
- * (`/v1/chat/completions` — referred to by the gateway as "oa-compat").
- *
- * The Go gateway maps every model to exactly one wire format (see the model
- * table at https://opencode.ai/docs/go). Models listed here use
- * `@ai-sdk/anthropic`; every other curated model uses
- * `@ai-sdk/openai-compatible`. Sending an Anthropic-format model to the
- * OpenAI chat completions endpoint is rejected with:
- *
- *   401 Model <id> is not supported for format oa-compat
- *
- * This is the set that drives format routing in the handler — keep it in sync
- * with the Go model table.
+ * Zoo Code sends these Go models to Anthropic Messages (`/v1/messages`).
+ * See https://opencode.ai/docs/console/go/#endpoints for gateway formats.
  */
 export const OPENCODE_GO_ANTHROPIC_FORMAT_MODELS = new Set<string>([
 	// --- Anthropic ---

@@ -214,6 +214,23 @@ describe("OpenAiNativeHandler", () => {
 			)
 		})
 
+		it.each([undefined, 0.5])(
+			"uses the full Chat Latest output budget with vendor sampling (%j)",
+			async (modelTemperature) => {
+				handler = new OpenAiNativeHandler({ ...mockOptions, apiModelId: "chat-latest", modelTemperature })
+				mockResponsesCreate.mockResolvedValue(asyncStreamFrom([]))
+				await collectStream(handler.createMessage(systemPrompt, messages))
+				mockResponsesCreate.mockResolvedValue({ output: [] })
+				await handler.completePrompt("Say hi")
+
+				expect(mockResponsesCreate).toHaveBeenCalledTimes(2)
+				for (const [request] of mockResponsesCreate.mock.calls) {
+					expect(request).toMatchObject({ model: "chat-latest", max_output_tokens: 128_000 })
+					expect(request).not.toHaveProperty("temperature")
+				}
+			},
+		)
+
 		it.each([
 			[undefined, "gpt-5.6-sol"],
 			["", "gpt-5.6-sol"],

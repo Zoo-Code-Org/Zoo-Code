@@ -635,10 +635,12 @@ export const openAiNativeModels = {
 		excludedTools: ["apply_diff", "write_to_file"],
 		supportsImages: true,
 		supportsPromptCache: true,
+		supportsTemperature: false,
 		inputPrice: 5.0,
 		outputPrice: 30.0,
 		cacheReadsPrice: 0.5,
-		description: "Chat Latest: The latest Instant model used in ChatGPT; the underlying snapshot updates regularly",
+		description:
+			"Chat Latest is the latest Instant model used in ChatGPT. The underlying snapshot updates regularly.",
 	},
 	"gpt-5.2-chat-latest": {
 		maxTokens: 16_384,
