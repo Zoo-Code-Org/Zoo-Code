@@ -71,6 +71,7 @@ import {
 	OpencodeGoHandler,
 	OpenRouterHandler,
 	PoeHandler,
+	CloudWiseHandler,
 	QwenCodeHandler,
 	RequestyHandler,
 	SambaNovaHandler,
@@ -124,6 +125,7 @@ const expectedHandlers = {
 	[providerIdentifiers.minimax]: MiniMaxHandler,
 	[providerIdentifiers.baseten]: BasetenHandler,
 	[providerIdentifiers.poe]: PoeHandler,
+	[providerIdentifiers.cloudwise]: CloudWiseHandler,
 } satisfies Record<Exclude<ProviderName, typeof providerIdentifiers.vertex>, HandlerConstructor>
 
 const expectedHandlerEntries = Object.entries(expectedHandlers) as Array<

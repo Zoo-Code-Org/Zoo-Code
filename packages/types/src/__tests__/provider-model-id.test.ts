@@ -23,6 +23,7 @@ const expectedModelIdKeys = [
 	"nanoGptModelId",
 	"zooPassModelId",
 	"zooGatewayModelId",
+	"cloudWiseModelId",
 ] as const
 
 describe("modelIdKeys", () => {
