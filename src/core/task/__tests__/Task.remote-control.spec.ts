@@ -259,6 +259,26 @@ describe("remote commands on a real task", () => {
 		expect(task.messageQueueService.hasUnclaimed()).toBe(true)
 	})
 
+	it("reports an answer that the task did not take, and the question still waits for one", async () => {
+		const task = buildTask()
+		await attachQueue(task)
+		const asked = task.ask("followup", "Which one?", false)
+		await vi.waitFor(() => expect(task.hasPendingAsk()).toBe(true))
+		const { providerRef } = fields(task)
+		const payload = { askTs: task.lastMessageTs, text: "the first" }
+		const answer = { type: "answer_followup" as const, taskId: "task-1", payload }
+
+		vi.spyOn(console, "error").mockImplementationOnce(() => {})
+		fields(task).providerRef = { deref: () => undefined }
+		expect(await runRemote(task, { commandId: "f1", ...answer })).toEqual([
+			expect.objectContaining({ commandId: "f1", status: "failed", errorCode: "execution_failed" }),
+		])
+
+		fields(task).providerRef = providerRef
+		expect(await runRemote(task, { commandId: "f2", ...answer })).toEqual([{ commandId: "f2", status: "acked" }])
+		await expect(asked).resolves.toMatchObject({ response: "messageResponse", text: "the first" })
+	})
+
 	it("refuses an approval aimed at an earlier ask and leaves the current one waiting", async () => {
 		const task = buildTask()
 		await attachQueue(task)

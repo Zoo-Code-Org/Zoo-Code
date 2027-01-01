@@ -29,7 +29,9 @@ function setup({
 		terminalProcesses: new Map(running ? [["command", {}]] : []),
 		handleWebviewAskResponse: vi.fn(),
 		handleTerminalOperation: vi.fn().mockResolvedValue(undefined),
-		submitUserMessage: vi.fn().mockResolvedValue(undefined),
+		submitUserMessage: vi.fn(async () => {
+			pendingAsk = false
+		}),
 		messageQueueService: { addMessage: vi.fn() },
 	} satisfies RemoteControllableTask
 	return { task, host: createRemoteHostTask(task, () => {}) }
@@ -85,6 +87,20 @@ describe("createRemoteHostTask", () => {
 			{ remote: true },
 		)
 		expect(busy.task.submitUserMessage).not.toHaveBeenCalled()
+	})
+
+	it("rejects a message that the task did not take", async () => {
+		const { task, host } = setup({ pendingAsk: true })
+		task.submitUserMessage.mockResolvedValue(undefined)
+		await expect(host.submitMessage("hi")).rejects.toThrow("The task did not take the message")
+	})
+
+	it("counts a message as taken when the next ask already waits", async () => {
+		const { task, host } = setup({ pendingAsk: true })
+		task.submitUserMessage.mockImplementation(async () => {
+			task.lastMessageTs = 43
+		})
+		await expect(host.submitMessage("hi")).resolves.toBeUndefined()
 	})
 
 	it.each(["api_req_failed", "auto_approval_max_req_reached"] as const)(

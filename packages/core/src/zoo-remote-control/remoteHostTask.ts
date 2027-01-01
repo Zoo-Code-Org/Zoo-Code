@@ -57,8 +57,11 @@ function askTakingText(task: RemoteControllableTask) {
 async function submitMessage(task: RemoteControllableTask, text: string) {
 	// Stop keeps the task open until its restored copy replaces it, and the queue goes with it.
 	if (task.abort || task.abandoned) throw new Error("The task is stopping")
-	if (askTakingText(task)) return task.submitUserMessage(text, undefined, undefined, undefined, remoteSegments(text))
-	queueMessage(task, text)
+	if (!askTakingText(task)) return queueMessage(task, text)
+	const askTs = task.lastMessageTs
+	await task.submitUserMessage(text, undefined, undefined, undefined, remoteSegments(text))
+	// The task only logs why it did not take a message, and then the same ask still waits.
+	if (task.hasPendingAsk() && task.lastMessageTs === askTs) throw new Error("The task did not take the message")
 }
 
 /**

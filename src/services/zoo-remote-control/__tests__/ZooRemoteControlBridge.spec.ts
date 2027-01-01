@@ -1508,8 +1508,15 @@ describe("ZooRemoteControlBridge", () => {
 	})
 
 	it("answers follow-ups and can switch mode from the payload", async () => {
-		useLiveTask({ pendingAskTs: 42 })
-		provider.handleModeSwitch = vi.fn().mockResolvedValue(undefined)
+		const task = useLiveTask({ pendingAskTs: 42 })
+		const order: string[] = []
+		api.sendMessage.mockImplementationOnce(async () => {
+			order.push("answer")
+			task.hasPendingAsk = () => false
+		})
+		provider.handleModeSwitch = vi.fn(async () => {
+			order.push("mode")
+		})
 		client.getCommands.mockResolvedValueOnce({
 			ok: true,
 			status: 200,
@@ -1536,6 +1543,7 @@ describe("ZooRemoteControlBridge", () => {
 			beforeApply: expect.any(Function),
 			onlyProvider: providerIdentifiers.zooGateway,
 		})
+		expect(order).toEqual(["mode", "answer"])
 		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "f1", status: "acked" })
 		bridge.dispose()
 	})
