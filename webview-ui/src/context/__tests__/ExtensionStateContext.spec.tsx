@@ -177,6 +177,38 @@ describe("ExtensionStateContext", () => {
 		expect(screen.getByText("Welcome")).toBeInTheDocument()
 	})
 
+	it("applies saved credentials even when the transcript needs repair", () => {
+		function View() {
+			const { showWelcome, clineMessagesSyncNeeded } = useExtensionState()
+			return <div>{showWelcome ? "Welcome" : clineMessagesSyncNeeded ? "Repairing chat" : "Chat"}</div>
+		}
+
+		render(
+			<ExtensionStateContextProvider>
+				<View />
+			</ExtensionStateContextProvider>,
+		)
+		const post = (data: ExtensionMessage) =>
+			act(() => {
+				window.dispatchEvent(new MessageEvent("message", { data }))
+			})
+		post({
+			type: "state",
+			state: { apiConfiguration: {}, currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [] },
+		})
+		expect(screen.getByText("Welcome")).toBeInTheDocument()
+		post({
+			type: "state",
+			state: {
+				apiConfiguration: { apiProvider: providerIdentifiers.anthropic, apiKey: "saved" },
+				currentTaskId: "a",
+				clineMessagesSeq: 4,
+			},
+			clineMessagesDelta: { taskId: "a", baseSeq: 3, baseLength: 1, length: 1, updates: [] },
+		})
+		expect(screen.getByText("Repairing chat")).toBeInTheDocument()
+	})
+
 	it.each([
 		["the item matches the pinned task id and no item is loaded yet", "task-a", undefined, "task-a", true],
 		["the item belongs to another task", "task-a", undefined, "task-b", false],
