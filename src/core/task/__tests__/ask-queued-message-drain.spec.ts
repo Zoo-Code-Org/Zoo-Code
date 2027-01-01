@@ -1,4 +1,9 @@
+import * as vscode from "vscode"
+
 import { Task } from "../Task"
+import type { ClineProvider } from "../../webview/ClineProvider"
+import { API } from "../../../extension/api"
+import { makeClineProviderFactory } from "../../../test-utils/provider"
 import { setAbortLatch } from "../../../test-utils/run-state"
 
 type QueueTaskTestAccess = {
@@ -12,6 +17,7 @@ type QueueTaskTestAccess = {
 // `Object.create(Task.prototype)` double, so the heavy dependency subtrees
 // that only the full constructor path touches are stubbed out to cut their
 // import cost. Factories keep the real modules from executing.
+vi.mock("../../../activate/registerCommands", () => ({ openClineInNewTab: vi.fn() }))
 vi.mock("../../../api", () => ({
 	buildApiHandler: vi.fn(() => ({
 		getModel: () => ({ info: {}, id: "test-model" }),
@@ -184,17 +190,49 @@ describe("Task.ask queued message drain", () => {
 		expect(task.runState.ask).toEqual({ tag: "none" })
 	})
 
-	it("consumes queued message while blocked on followup ask", async () => {
+	function createApi(task: Task) {
+		vi.spyOn(task, "isInitialized", "get").mockReturnValue(true)
+		const postMessageToWebview = vi.fn()
+		// The API only needs listener registration, the current task, image settings and webview routing.
+		const provider = {
+			on: vi.fn(),
+			getCurrentTask: () => task,
+			getState: async () => ({}),
+			viewLaunched: true,
+			webviewTask: undefined,
+			postMessageToWebview,
+		} as unknown as ClineProvider
+		const api = new API(vscode.window.createOutputChannel("test"), provider, makeClineProviderFactory())
+		return { api, postMessageToWebview }
+	}
+
+	it("answers a pending follow-up through the API before ChatView confirms the initialized run", async () => {
 		const task = await createTask()
-
+		const { api, postMessageToWebview } = createApi(task)
 		const askPromise = task.ask("followup", "Q?", false)
+		await vi.waitFor(() => expect(getQueueTaskTestAccess(task).addToClineMessages).toHaveBeenCalled())
 
-		// Simulate webview queuing the user's selection text while the ask is pending.
-		;(task as any).messageQueueService.addMessage("picked answer")
+		await api.sendMessage("picked answer")
+		await expect(askPromise).resolves.toMatchObject({ response: "messageResponse", text: "picked answer" })
+		expect(task.messageQueueService.isEmpty()).toBe(true)
+		expect(postMessageToWebview).not.toHaveBeenCalled()
+	})
 
-		const result = await askPromise
-		expect(result.response).toBe("messageResponse")
-		expect(result.text).toBe("picked answer")
+	it.each([
+		{ timing: "before", text: "please stop", images: [] },
+		{ timing: "during", text: "", images: ["image"] },
+	])("keeps API feedback sent $timing a command prompt separate from approval", async ({ timing, text, images }) => {
+		const task = await createTask()
+		const { api } = createApi(task)
+		if (timing === "before") await api.sendMessage(text, images)
+		const ask = task.ask("command", "npm test", false)
+		if (timing === "during") {
+			await vi.waitFor(() => expect(getQueueTaskTestAccess(task).addToClineMessages).toHaveBeenCalled())
+			await api.sendMessage(text, images)
+		}
+
+		await expect(ask).resolves.toMatchObject({ response: "messageResponse", text, images })
+		expect(task.messageQueueService.isEmpty()).toBe(true)
 	})
 
 	it("forwards the queued message segments to the ask response", async () => {
@@ -212,7 +250,7 @@ describe("Task.ask queued message drain", () => {
 		const task = await createTask()
 
 		const askPromise = task.ask("command_output", "command is still running...", false)
-		;(task as any).messageQueueService.addMessage("1+1=?")
+		task.messageQueueService.addMessage("1+1=?")
 
 		setTimeout(() => {
 			task.approveAsk()
@@ -222,8 +260,8 @@ describe("Task.ask queued message drain", () => {
 
 		expect(result.response).toBe("yesButtonClicked")
 		expect(result.text).toBeUndefined()
-		expect((task as any).messageQueueService.isEmpty()).toBe(false)
-		expect((task as any).messageQueueService.messages[0]?.text).toBe("1+1=?")
+		expect(task.messageQueueService.isEmpty()).toBe(false)
+		expect(task.messageQueueService.messages[0]?.text).toBe("1+1=?")
 	})
 
 	it("does not consume a message already queued before a command_output ask", async () => {

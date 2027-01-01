@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
+import * as vscode from "vscode"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 import type { MentionSegment } from "@roo-code/types"
@@ -58,6 +59,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	}
 	let providerAsClineProvider: ClineProvider
 	let currentTask: {
+		taskId: string
+		instanceId: string
 		handleWebviewAskResponse: ReturnType<typeof vi.fn>
 		messageQueueService: {
 			addMessage: ReturnType<typeof vi.fn>
@@ -69,6 +72,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		currentTask = {
+			taskId: "task-1",
+			instanceId: "run-1",
 			handleWebviewAskResponse: vi.fn(),
 			messageQueueService: {
 				addMessage: vi.fn(),
@@ -117,6 +122,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		const send = (extra: Record<string, unknown>) =>
 			webviewMessageHandler(providerAsClineProvider, {
 				type,
+				...(type !== "newTask" && { taskId: currentTask.taskId, taskInstanceId: currentTask.instanceId }),
 				askResponse: "messageResponse",
 				...extra,
 			} as WebviewMessage)
@@ -140,12 +146,206 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		})
 	})
 
-	it("keeps the original text and images when it forwards", async () => {
-		const message: WebviewMessage = { type: "newTask", text, segments }
+	const target = { taskId: "task-1", taskInstanceId: "run-1" }
+	const approval = {
+		type: "askResponse",
+		askResponse: "yesButtonClicked",
+		requestId: "approval",
+		text,
+		segments,
+	} as const
+
+	const expectApprovalResult = (success: boolean) =>
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "askResponseResult",
+			requestId: approval.requestId,
+			success,
+		})
+
+	it("confirms delivery of approval feedback to the displayed run", async () => {
+		await webviewMessageHandler(providerAsClineProvider, { ...approval, ...target })
+		expect(currentTask.handleWebviewAskResponse).toHaveBeenCalledWith("yesButtonClicked", text, [], segments)
+		expectApprovalResult(true)
+	})
+
+	it("delivers an approval without feedback as empty text and images", async () => {
+		await webviewMessageHandler(providerAsClineProvider, {
+			type: "askResponse",
+			askResponse: "yesButtonClicked",
+			...target,
+		})
+		expect(currentTask.handleWebviewAskResponse).toHaveBeenCalledWith("yesButtonClicked", "", [], [])
+		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+	})
+
+	it("declines an incomplete approval without queuing it", async () => {
+		await webviewMessageHandler(providerAsClineProvider, { ...approval, ...target, askResponse: undefined })
+		expectApprovalResult(false)
+		expect(resolveImageMentions).not.toHaveBeenCalled()
+		expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+	})
+
+	it("tracks the run displayed by ChatView until it unmounts", async () => {
+		await webviewMessageHandler(providerAsClineProvider, { type: "chatViewTask", ...target })
+		expect(providerAsClineProvider.webviewTask).toEqual(target)
+		await webviewMessageHandler(providerAsClineProvider, { type: "chatViewTask" })
+		expect(providerAsClineProvider.webviewTask).toBeUndefined()
+	})
+
+	it.each([{}, { ...target, taskId: "other" }, { ...target, taskInstanceId: "previous" }])(
+		"ignores readiness and approval from an unknown run: %o",
+		async (stale) => {
+			await webviewMessageHandler(providerAsClineProvider, { type: "chatViewTask", ...stale })
+			expect(providerAsClineProvider.webviewTask).toBeUndefined()
+			await webviewMessageHandler(providerAsClineProvider, { ...approval, ...stale })
+			expectApprovalResult(false)
+			expect(resolveImageMentions).not.toHaveBeenCalled()
+			expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+		},
+	)
+
+	it("does not deliver an approval to a replacement run during image resolution", async () => {
+		const replacement = { ...currentTask, instanceId: "run-2", handleWebviewAskResponse: vi.fn() }
+		provider.getState.mockImplementationOnce(async () => {
+			provider.getCurrentTask.mockReturnValue(replacement)
+			return {}
+		})
+		await webviewMessageHandler(providerAsClineProvider, { ...approval, ...target })
+		expectApprovalResult(false)
+		expect(resolveImageMentions).toHaveBeenCalled()
+		expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+		expect(replacement.handleWebviewAskResponse).not.toHaveBeenCalled()
+	})
+
+	const queueDraft = () =>
+		webviewMessageHandler(providerAsClineProvider, {
+			type: "queueMessage",
+			requestId: "draft-1",
+			taskId: currentTask.taskId,
+			taskInstanceId: currentTask.instanceId,
+			text,
+			images: ["attached"],
+			segments,
+		})
+
+	const expectQueueResult = (success: boolean) =>
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "queueMessageResult",
+			requestId: "draft-1",
+			success,
+		})
+
+	it.each([true, false])("reports whether the queue accepted the draft: %s", async (accepted) => {
+		currentTask.messageQueueService.addMessage.mockReturnValue(accepted ? { id: "queued" } : undefined)
+		await queueDraft()
+		expect(currentTask.messageQueueService.addMessage).toHaveBeenCalledWith(text, ["attached"], segments)
+		expectQueueResult(accepted)
+	})
+
+	it.each([undefined, { taskId: "task-2" }, { instanceId: "run-2" }])(
+		"declines the draft before scanning mentions when the target is stale: %o",
+		async (change) => {
+			provider.getCurrentTask.mockReturnValue(change && { ...currentTask, ...change })
+			await queueDraft()
+			expect(resolveImageMentions).not.toHaveBeenCalled()
+			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expectQueueResult(false)
+		},
+	)
+
+	it("declines the draft when the image scan fails", async () => {
+		resolveImageMentions.mockRejectedValueOnce(new Error("scan failed"))
+		await queueDraft()
+		expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+		expectQueueResult(false)
+	})
+
+	it.each(["queueMessage", "askResponse"] as const)(
+		"rejects a stalled %s scan and ignores its late result",
+		async (type) => {
+			vi.useFakeTimers()
+			try {
+				let finishScan!: () => void
+				resolveImageMentions.mockImplementationOnce(
+					() =>
+						new Promise((resolve) => {
+							finishScan = () => resolve({ text, images: ["late"] })
+						}),
+				)
+				const pending =
+					type === "queueMessage"
+						? queueDraft()
+						: webviewMessageHandler(providerAsClineProvider, { ...approval, ...target })
+				await vi.advanceTimersByTimeAsync(30_000)
+				if (type === "queueMessage") expectQueueResult(false)
+				else expectApprovalResult(false)
+				await pending
+				finishScan()
+				await vi.advanceTimersByTimeAsync(0)
+				expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+				expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+				expect(provider.postMessageToWebview).toHaveBeenCalledTimes(1)
+			} finally {
+				vi.useRealTimers()
+			}
+		},
+	)
+
+	it.each(["abort", "abandoned"])("rejects a draft if %s becomes true during the scan", async (flag) => {
+		resolveImageMentions.mockImplementationOnce(async () => {
+			Object.assign(currentTask, { [flag]: true })
+			return { text, images: [] }
+		})
+		await queueDraft()
+		expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+		expectQueueResult(false)
+	})
+
+	it.each([{ taskId: "task-2" }, { instanceId: "run-2" }])(
+		"rejects a queue request when the run changes during image resolution: %o",
+		async (change) => {
+			const addMessage = vi.fn()
+			resolveImageMentions.mockImplementationOnce(async () => {
+				provider.getCurrentTask.mockReturnValue({
+					...currentTask,
+					...change,
+					messageQueueService: { addMessage },
+				})
+				return { text, images: ["image"] }
+			})
+			await queueDraft()
+			expectQueueResult(false)
+			expect(resolveImageMentions).toHaveBeenCalled()
+			expect(addMessage).not.toHaveBeenCalled()
+			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+		},
+	)
+
+	it("confirms task creation after forwarding the text and images", async () => {
+		const message: WebviewMessage = { type: "newTask", text, segments, images: ["attached"] }
 		await webviewMessageHandler(providerAsClineProvider, message)
 
-		expect(provider.createTask).toHaveBeenCalledWith(text, [], undefined, expect.anything(), undefined)
+		expect(provider.createTask).toHaveBeenCalledWith(text, ["attached"], undefined, expect.anything(), undefined)
+		expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+			type: "invoke",
+			invoke: "newChat",
+			success: true,
+		})
 	})
+
+	it.each([new Error("No workspace"), "No workspace"])(
+		"releases the pending submission when creation fails with %s",
+		async (error) => {
+			provider.createTask.mockRejectedValueOnce(error)
+			await webviewMessageHandler(providerAsClineProvider, { type: "newTask", text, segments })
+			expect(provider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+				type: "invoke",
+				invoke: "newChat",
+				success: false,
+			})
+			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("Failed to create task: No workspace")
+		},
+	)
 
 	it("authorizes nothing in an edited message", async () => {
 		const submitUserMessage = vi.fn()

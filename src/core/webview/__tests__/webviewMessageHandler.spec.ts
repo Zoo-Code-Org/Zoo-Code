@@ -162,12 +162,83 @@ const mockClineProvider = {
 	postStateToWebviewWithoutClineMessages: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
 	getCurrentTask: vi.fn(),
+	cancelTask: vi.fn(),
 	getTaskWithId: vi.fn(),
 	createTaskWithHistoryItem: vi.fn(),
 	renameTaskWithId: vi.fn(),
 	getSkillsManager: vi.fn(),
 	cwd: "/mock/workspace",
 } as unknown as ClineProvider
+
+describe("webviewMessageHandler - updatePrompt", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	it("preserves other modes and posts sequenced state after saving a prompt", async () => {
+		const ask = { customInstructions: "Explain the result." }
+		const code = { roleDefinition: "Review the changes." }
+		vi.mocked(mockClineProvider.contextProxy.getValue).mockReturnValueOnce({ ask })
+		await webviewMessageHandler(mockClineProvider, { type: "updatePrompt", promptMode: "code", customPrompt: code })
+
+		const save = mockClineProvider.contextProxy.setValue
+		expect(save).toHaveBeenCalledExactlyOnceWith("customModePrompts", { ask, code })
+		expect(save).toHaveBeenCalledBefore(vi.mocked(mockClineProvider.postStateToWebview))
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.postMessageToWebview).not.toHaveBeenCalled()
+	})
+
+	it.each([{ promptMode: "code" }, { customPrompt: {} }])("ignores incomplete prompt updates %o", async (fields) => {
+		await webviewMessageHandler(mockClineProvider, { type: "updatePrompt", ...fields })
+		expect(mockClineProvider.contextProxy.setValue).not.toHaveBeenCalled()
+		expect(mockClineProvider.postStateToWebview).not.toHaveBeenCalled()
+	})
+})
+
+describe("webviewMessageHandler - cancelTask", () => {
+	beforeEach(() => vi.clearAllMocks())
+
+	it.each([
+		["a", "current", 1],
+		["b", "current", 0],
+		["a", "previous", 0],
+		[undefined, undefined, 0],
+	] as const)("checks the displayed task %s and instance %s", async (taskId, taskInstanceId, calls) => {
+		vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValueOnce({
+			taskId: "a",
+			instanceId: "current",
+		})
+		await webviewMessageHandler(mockClineProvider, { type: "cancelTask", taskId, taskInstanceId })
+		expect(mockClineProvider.cancelTask).toHaveBeenCalledTimes(calls)
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenLastCalledWith({
+			type: "cancelTaskResult",
+			taskId,
+			taskInstanceId,
+			success: calls === 1,
+		})
+		if (calls) expect(vscode.window.showWarningMessage).not.toHaveBeenCalled()
+		else expect(vscode.window.showWarningMessage).toHaveBeenCalledWith("common:errors.stale_cancel")
+	})
+
+	it.each([
+		{ stage: "before abort", aborted: false },
+		{ stage: "while saving history after abort", aborted: true },
+	])("reports one failure to the original run if cancellation fails $stage", async ({ aborted }) => {
+		const task = { taskId: "a", instanceId: "current", abort: false }
+		vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValueOnce(task)
+		vi.mocked(mockClineProvider.cancelTask).mockImplementationOnce(async () => {
+			task.abort = aborted
+			throw new Error("History unavailable")
+		})
+		const target = { taskId: task.taskId, taskInstanceId: task.instanceId }
+		await webviewMessageHandler(mockClineProvider, { type: "cancelTask", ...target })
+		expect(mockClineProvider.postMessageToWebview).toHaveBeenCalledExactlyOnceWith({
+			type: "cancelTaskResult",
+			...target,
+			success: false,
+		})
+		expect(vscode.window.showWarningMessage).toHaveBeenCalledExactlyOnceWith("common:errors.cancel_failed")
+		expect(mockClineProvider.log).toHaveBeenCalledWith(expect.stringContaining("History unavailable"))
+	})
+})
 
 describe("webviewMessageHandler - Copilot authentication", () => {
 	beforeEach(() => {
@@ -1016,14 +1087,18 @@ describe("webviewMessageHandler - image mentions", () => {
 
 	it("should resolve image mentions for askResponse payloads", async () => {
 		const mockHandleWebviewAskResponse = vi.fn()
-		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+		vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValue({
+			taskId: "a",
+			instanceId: "current",
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
 			handleWebviewAskResponse: mockHandleWebviewAskResponse,
-		} as any)
+		})
 
 		await webviewMessageHandler(mockClineProvider, {
 			type: "askResponse",
+			taskId: "a",
+			taskInstanceId: "current",
 			askResponse: "messageResponse",
 			text: "See @/img.png",
 			images: [],

@@ -89,6 +89,38 @@ async function attachQueue(task: Task) {
 	;(task as any).messageQueueService = new MessageQueueService()
 }
 
+describe.each(["command", "tool"] as const)("Manual %s approval", (ask) => {
+	it.each(["Run", "approveAsk"])("updates and saves the ask immediately after %s", (source) => {
+		const task = buildTask(undefined)
+		task.clineMessages.push({ type: "ask", ask, ts: 1, text: "sleep 30" })
+
+		if (source === "Run") {
+			task.handleWebviewAskResponse("yesButtonClicked")
+		} else {
+			task.approveAsk()
+		}
+
+		expect(task.clineMessages[0].isAnswered).toBe(true)
+		expect(task["updateClineMessage"]).toHaveBeenCalledWith(task.clineMessages[0])
+		expect(task["saveClineMessages"]).toHaveBeenCalledOnce()
+	})
+})
+
+describe("Manual command approval", () => {
+	it("does not approve an earlier command when the user approves a retry", () => {
+		const task = buildTask(undefined)
+		task.clineMessages.push(
+			{ type: "ask", ask: "command", ts: 1, text: "sleep 30" },
+			{ type: "ask", ask: "api_req_failed", ts: 2 },
+		)
+
+		task.approveAsk()
+
+		expect(task.clineMessages[0].isAnswered).toBeUndefined()
+		expect(task["updateClineMessage"]).not.toHaveBeenCalled()
+	})
+})
+
 describe("Task.ask auto-approval stamping", () => {
 	it("stamps isAnswered:true on the message when a command ask is auto-approved", async () => {
 		const postMessageToWebview = vi.fn().mockResolvedValue(undefined)

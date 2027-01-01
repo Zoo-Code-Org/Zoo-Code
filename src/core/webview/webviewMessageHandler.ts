@@ -110,8 +110,13 @@ import {
 	openGitHubAccountManagement,
 } from "../../api/providers/github-copilot"
 import { openMention } from "../mentions"
-import { generatedSegments, normalizeSegments, userText } from "../../shared/mentionSegments"
-import { resolveImageMentions } from "../mentions/resolveImageMentions"
+import { generatedSegments, normalizeSegments } from "../../shared/mentionSegments"
+import {
+	deliverIncomingMessage,
+	getIncomingTask,
+	resolveApiMessageRoute,
+	resolveIncomingImages,
+} from "./incomingMessage"
 import { RooIgnoreController } from "../ignore/RooIgnoreController"
 import { getWorkspacePath } from "../../utils/path"
 import { isPathOutsideWorkspace, decodeUntrustedPathToStable, isRealPathOutsideWorkspace } from "../../utils/pathUtils"
@@ -253,26 +258,6 @@ export const webviewMessageHandler = async (
 		return commandList
 	}
 
-	/**
-	 * Resolves image file mentions in incoming messages.
-	 * Matches read_file behavior: respects size limits and model capabilities.
-	 */
-	const resolveIncomingImages = async (payload: { text?: string; images?: string[]; segments: MentionSegment[] }) => {
-		const text = payload.text ?? ""
-		const images = payload.images
-		const currentTask = provider.getCurrentTask()
-		const state = await provider.getState()
-		// Scan only user segments, so generated mentions attach no images.
-		const resolved = await resolveImageMentions({
-			text: userText(payload.segments),
-			images,
-			cwd: getCurrentCwd(),
-			rooIgnoreController: currentTask?.rooIgnoreController,
-			maxImageFileSize: state.maxImageFileSize,
-			maxTotalImageSize: state.maxTotalImageSize,
-		})
-		return { text, images: resolved.images }
-	}
 	// Fails closed: segments that are missing or do not match the text are all generated.
 	const segmentsOf = (message: { text?: string; segments?: unknown }) =>
 		normalizeSegments(message.text ?? "", message.segments)
@@ -629,6 +614,14 @@ export const webviewMessageHandler = async (
 				provider.resolveWebviewThemeFixtureProbe(message.requestId, message.themeFixture)
 			}
 			break
+		case "apiMessageRoute":
+			resolveApiMessageRoute(provider, message)
+			break
+		case "chatViewTask": {
+			const task = getIncomingTask(provider, message)
+			provider.webviewTask = task ? { taskId: task.taskId, taskInstanceId: task.instanceId } : undefined
+			break
+		}
 		case "webviewDidLaunch":
 			// Load custom modes first
 			const customModes = await provider.customModesManager.getCustomModes()
@@ -730,7 +723,7 @@ export const webviewMessageHandler = async (
 			// agentically running promises in old instance don't affect our new
 			// task. This essentially creates a fresh slate for the new task.
 			try {
-				const resolved = await resolveIncomingImages({
+				const resolved = await resolveIncomingImages(provider, {
 					text: message.text,
 					images: message.images,
 					segments: segmentsOf(message),
@@ -746,10 +739,10 @@ export const webviewMessageHandler = async (
 					message.taskConfiguration,
 				)
 				// Task created successfully - notify the UI to reset
-				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat", success: true })
 			} catch (error) {
 				// For all errors, reset the UI and show error
-				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
+				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat", success: false })
 				// Show error to user
 				vscode.window.showErrorMessage(
 					`Failed to create task: ${error instanceof Error ? error.message : String(error)}`,
@@ -761,18 +754,26 @@ export const webviewMessageHandler = async (
 			break
 
 		case "askResponse":
-			{
-				const segments = segmentsOf(message)
-				const resolved = await resolveIncomingImages({
-					text: message.text,
-					images: message.images,
-					segments,
+		case "queueMessage": {
+			let success = false
+			try {
+				success = await deliverIncomingMessage(provider, {
+					...message,
+					type: message.type,
+					segments: segmentsOf(message),
 				})
-				provider
-					.getCurrentTask()
-					?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
+			} catch (error) {
+				provider.log(`[${message.type}] Failed to deliver message: ${error}`)
+			}
+			if (message.requestId) {
+				await provider.postMessageToWebview({
+					type: message.type === "askResponse" ? "askResponseResult" : "queueMessageResult",
+					requestId: message.requestId,
+					success,
+				})
 			}
 			break
+		}
 
 		case "updateSettings": {
 			// The settings are written one at a time, in the order sent, and not as a transaction. If a write fails, the
@@ -2294,9 +2295,27 @@ export const webviewMessageHandler = async (
 
 			break
 		}
-		case "cancelTask":
-			await provider.cancelTask()
+		case "cancelTask": {
+			const task = provider.getCurrentTask()
+			const { taskId, taskInstanceId } = message
+			let success = false
+			if (task && taskId === task.taskId && taskInstanceId === task.instanceId) {
+				try {
+					await provider.cancelTask()
+					success = true
+				} catch (error) {
+					// History persistence can fail after the task has already stopped.
+					provider.log(
+						`[cancelTask] Failed to complete cancellation for ${taskId}.${taskInstanceId}: ${error}`,
+					)
+					void vscode.window.showWarningMessage(t("common:errors.cancel_failed"))
+				}
+			} else {
+				void vscode.window.showWarningMessage(t("common:errors.stale_cancel"))
+			}
+			await provider.postMessageToWebview({ type: "cancelTaskResult", taskId, taskInstanceId, success })
 			break
+		}
 		case "cancelAutoApproval":
 			// Cancel any pending auto-approval timeout for the current task
 			provider.getCurrentTask()?.cancelAutoApprovalTimeout()
@@ -2557,13 +2576,8 @@ export const webviewMessageHandler = async (
 				const existingPrompts = getGlobalState("customModePrompts") ?? {}
 				const updatedPrompts = { ...existingPrompts, [message.promptMode]: message.customPrompt }
 				await updateGlobalState("customModePrompts", updatedPrompts)
-				const currentState = await provider.getStateToPostToWebview()
-				const stateWithPrompts = {
-					...currentState,
-					customModePrompts: updatedPrompts,
-					hasOpenedModeSelector: currentState.hasOpenedModeSelector ?? false,
-				}
-				await provider.postMessageToWebview({ type: "state", state: stateWithPrompts })
+				// Include clineMessagesSeq so a delayed prompt refresh cannot restore stale task activity.
+				await provider.postStateToWebview()
 
 				if (TelemetryService.hasInstance()) {
 					// Determine which setting was changed by comparing objects
@@ -2953,7 +2967,7 @@ export const webviewMessageHandler = async (
 			if (message.messageTs && message.text) {
 				// Stored messages carry no segments, so fail closed: nothing is expanded.
 				const editSegments = generatedSegments(message.text)
-				const resolved = await resolveIncomingImages({
+				const resolved = await resolveIncomingImages(provider, {
 					text: message.text,
 					images: message.images,
 					segments: editSegments,
@@ -4313,12 +4327,6 @@ export const webviewMessageHandler = async (
 		 * Chat Message Queue
 		 */
 
-		case "queueMessage": {
-			const segments = segmentsOf(message)
-			const resolved = await resolveIncomingImages({ text: message.text, images: message.images, segments })
-			provider.getCurrentTask()?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
-			break
-		}
 		case "removeQueuedMessage": {
 			provider.getCurrentTask()?.messageQueueService.removeMessage(message.text ?? "")
 			break
@@ -4333,7 +4341,9 @@ export const webviewMessageHandler = async (
 				if (queue && token !== undefined) {
 					let images = edit.data.images
 					try {
-						images = (await resolveIncomingImages({ text, images, segments: segmentsOf(edit.data) })).images
+						images = (
+							await resolveIncomingImages(provider, { text, images, segments: segmentsOf(edit.data) })
+						).images
 					} catch (error) {
 						provider.log(`[editQueuedMessage] Image scan failed: ${error}`)
 					}

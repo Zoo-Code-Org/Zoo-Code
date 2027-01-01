@@ -11,6 +11,8 @@
 		"requesty_deep_link_detail": "Questo sostituirà il provider attivo. Le richieste successive possono inviare il contenuto della conversazione e dell'area di lavoro a:\n{{url}}\n\nContinua solo se hai richiesto queste credenziali e consideri affidabile questa destinazione."
 	},
 	"errors": {
+		"cancel_failed": "Non è stato possibile completare l’arresto. Controlla l’attività corrente prima di riprovare.",
+		"stale_cancel": "L’attività è cambiata prima che fosse possibile interromperla. Controlla l’attività corrente prima di selezionare di nuovo «Ferma».",
 		"invalid_data_uri": "Formato URI dati non valido",
 		"error_copying_image": "Errore durante la copia dell'immagine: {{errorMessage}}",
 		"error_saving_image": "Errore durante il salvataggio dell'immagine: {{errorMessage}}",

@@ -5,7 +5,7 @@ import { defaultModeSlug, type Mode } from "@roo/modes"
 import { AppProviders } from "../../../../playwright/AppProviders"
 import { ChatTextArea } from "../ChatTextArea"
 
-export function ChatTextAreaStory({ zooPass }: { zooPass?: boolean }) {
+export function ChatTextAreaStory({ children, zooPass }: React.PropsWithChildren<{ zooPass?: boolean }>) {
 	const [inputValue, setInputValue] = useState("Audit contrast across the Zoo Code webview")
 	const [selectedImages, setSelectedImages] = useState<string[]>([])
 	const [mode, setMode] = useState<Mode>(defaultModeSlug)
@@ -23,6 +23,7 @@ export function ChatTextAreaStory({ zooPass }: { zooPass?: boolean }) {
 			<div
 				data-testid="chat-text-area-story"
 				className="w-[488px] max-w-full rounded-lg border border-vscode-panel-border bg-vscode-editor-background p-3">
+				{children}
 				<ChatTextArea
 					inputValue={inputValue}
 					setInputValue={setInputValue}

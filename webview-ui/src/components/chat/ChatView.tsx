@@ -29,6 +29,7 @@ import type {
 	SuggestionItem,
 	MentionSegment,
 	ClineAskResponse,
+	WebviewMessage,
 } from "@roo-code/types"
 import { getCompletionCheckpoint, getSuggestionMode, hasUsableAnswer, isRetiredProvider } from "@roo-code/types"
 
@@ -106,6 +107,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const {
 		clineMessages: messages,
+		currentTaskInstanceId,
+		taskLoopActive,
 		currentTaskId,
 		currentTaskItem,
 		currentTaskTodos,
@@ -136,6 +139,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const currentTaskIdRef = useRef(currentTaskId)
 
 	useLayoutEffect(() => {
+		if (currentTaskIdRef.current && !currentTaskId) setSubmissionPending(false)
 		currentTaskIdRef.current = currentTaskId
 	}, [currentTaskId])
 
@@ -192,6 +196,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const inputValueRef = useRef(inputValue)
 	const textAreaRef = useRef<HTMLTextAreaElement>(null)
 	const [baseSendingDisabled, setSendingDisabled] = useState(false)
+	const [submissionPending, setSubmissionPending] = useState(false)
 	// The manual-condense wait is kept apart so ending it never lifts another operation's restriction.
 	const {
 		waitingTaskId: manualCondenseTaskId,
@@ -212,7 +217,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const [secondaryButtonKey, setSecondaryButtonKey] = useState<string | undefined>(undefined)
 	const primaryButtonText = primaryButtonKey ? t(primaryButtonKey) : undefined
 	const secondaryButtonText = secondaryButtonKey ? t(secondaryButtonKey) : undefined
-	const [_didClickCancel, setDidClickCancel] = useState(false)
 	const virtuosoRef = useRef<VirtuosoHandle>(null)
 	const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({})
 	const prevExpandedRowsRef = useRef<Record<number, boolean>>()
@@ -230,8 +234,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			ttl: 1000 * 60 * 5,
 		}),
 	)
-	const autoApproveTimeoutRef = useRef<NodeJS.Timeout | null>(null)
-	const userRespondedRef = useRef<boolean>(false)
 	// Origin of each part of the chat box value. Null means all of it is user text.
 	const segmentsRef = useRef<MentionSegment[] | null>(null)
 	// Trimmed chat box segments for the text. A value that does not match the text is all generated.
@@ -328,22 +330,45 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		vscode.postMessage({ type: "playTts", text })
 	}
 
-	useDeepCompareEffect(() => {
+	const clearApprovalButtons = useCallback((disableSending = true) => {
+		setSendingDisabled(disableSending)
+		setClineAsk(undefined)
+		setEnableButtons(false)
+		setPrimaryButtonKey(undefined)
+		setSecondaryButtonKey(undefined)
+	}, [])
+
+	const [answeredLimitTs, setAnsweredLimitTs] = useState<number>()
+	// A new task can start with a status message that preserves prompts within a task.
+	useEffect(() => {
+		setAnsweredLimitTs(undefined)
+		clearApprovalButtons(false)
+	}, [currentTaskId, currentTaskInstanceId, clearApprovalButtons])
+
+	// A failed submission may restore the controls only while the same prompt is displayed.
+	const pendingAskId = useRef<string>()
+	const pendingApiFeedbackId = useRef<string>()
+	const syncChatControls = useEventCallback(() => {
+		pendingApiFeedbackId.current = undefined
+		pendingAskId.current = undefined
 		// if last message is an ask, show user ask UI
 		// if user finished a task, then start a new task with a new conversation history since in this moment that the extension is waiting for user response, the user could close the extension and the conversation history would be lost.
 		// basically as long as a task is active, the conversation history will be persisted
 		if (lastMessage) {
 			switch (lastMessage.type) {
 				case "ask":
-					// Skip button setup when the ask was already resolved by the backend
-					// before the state snapshot reached the webview. isAnswered:true is
-					// stamped on the message atomically with addToClineMessages, so the
-					// webview never needs to show -- and then clear -- approval buttons.
-					if (lastMessage.isAnswered) {
+					// A partial preview can be finalized in place with an automatic decision.
+					// Neither state accepts an approval, including through keyboard shortcuts.
+					if (
+						lastMessage.isAnswered ||
+						(lastMessage.partial &&
+							(lastMessage.ask === "tool" ||
+								lastMessage.ask === "command" ||
+								lastMessage.ask === "use_mcp_server"))
+					) {
+						clearApprovalButtons()
 						break
 					}
-					// Reset user response flag when a new ask arrives to allow auto-approval
-					userRespondedRef.current = false
 					const isPartial = lastMessage.partial === true
 					switch (lastMessage.ask) {
 						case "api_req_failed":
@@ -374,9 +399,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							setSecondaryButtonKey(undefined)
 							break
 						case "tool":
-							setSendingDisabled(isPartial)
+							setSendingDisabled(false)
 							setClineAsk("tool")
-							setEnableButtons(!isPartial)
+							setEnableButtons(true)
 							const tool = JSON.parse(lastMessage.text || "{}") as ClineSayTool
 							switch (tool.tool) {
 								case "editedExistingFile":
@@ -424,9 +449,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							}
 							break
 						case "command":
-							setSendingDisabled(isPartial)
+							setSendingDisabled(false)
 							setClineAsk("command")
-							setEnableButtons(!isPartial)
+							setEnableButtons(true)
 							setPrimaryButtonKey("chat:runCommand.title")
 							setSecondaryButtonKey("chat:reject.title")
 							break
@@ -438,9 +463,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							setSecondaryButtonKey("chat:killCommand.title")
 							break
 						case "use_mcp_server":
-							setSendingDisabled(isPartial)
+							setSendingDisabled(false)
 							setClineAsk("use_mcp_server")
-							setEnableButtons(!isPartial)
+							setEnableButtons(true)
 							setPrimaryButtonKey("chat:approve.title")
 							setSecondaryButtonKey("chat:reject.title")
 							break
@@ -477,7 +502,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								setPrimaryButtonKey("chat:resumeTask.title")
 								setSecondaryButtonKey("chat:terminate.title")
 							}
-							setDidClickCancel(false) // special case where we reset the cancel button state
 							break
 						case "resume_completed_task":
 							setSendingDisabled(false)
@@ -485,7 +509,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							setEnableButtons(true)
 							setPrimaryButtonKey("chat:startNewTask.title")
 							setSecondaryButtonKey(undefined)
-							setDidClickCancel(false)
 							break
 					}
 					break
@@ -500,16 +523,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						case "api_req_started":
 							// Clear button state when a new API request starts
 							// This fixes buttons persisting when the task continues
-							setSendingDisabled(true)
 							// Note: Do NOT clear selectedImages here. This handler fires
 							// every time the backend starts an API call, which would wipe
 							// images the user has pasted while the chat is in progress.
 							// Images are already cleared in the appropriate user-action
 							// handlers (handleSendMessage, handlePrimaryButtonClick, etc.).
-							setClineAsk(undefined)
-							setEnableButtons(false)
-							setPrimaryButtonKey(undefined)
-							setSecondaryButtonKey(undefined)
+							clearApprovalButtons()
 							break
 						case "api_req_finished":
 						case "error":
@@ -528,13 +547,19 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							break
 						case "mcp_server_request_started":
 						case "mcp_server_response":
+							// The extension API can approve the request without a local button click.
+							if (clineAskRef.current === "use_mcp_server") {
+								clearApprovalButtons()
+							}
+							break
 						case "completion_result":
 							break
 					}
 					break
 			}
 		}
-	}, [lastMessage, secondLastMessage])
+	})
+	useDeepCompareEffect(syncChatControls, [currentTaskId, currentTaskInstanceId, lastMessage, secondLastMessage])
 
 	// Update button text when messages change (e.g., completion_result is added) for subtasks in resume_task state
 	useEffect(() => {
@@ -551,13 +576,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	useEffect(() => {
 		if (messages.length === 0) {
-			setSendingDisabled(false)
-			setClineAsk(undefined)
-			setEnableButtons(false)
-			setPrimaryButtonKey(undefined)
-			setSecondaryButtonKey(undefined)
+			clearApprovalButtons(false)
 		}
-	}, [messages.length])
+	}, [messages.length, clearApprovalButtons])
 
 	// Reset UI states when task changes. Scroll lifecycle is handled by
 	// useScrollLifecycle which has its own effect keyed on taskTs.
@@ -567,12 +588,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setCurrentFollowUpTs(null)
 		setIsCondensing(false)
 		setAggregatedCostsMap(new Map())
-
-		if (autoApproveTimeoutRef.current) {
-			clearTimeout(autoApproveTimeoutRef.current)
-			autoApproveTimeoutRef.current = null
-		}
-		userRespondedRef.current = false
 	}, [currentTaskId])
 
 	const taskTs = task?.ts
@@ -599,6 +614,22 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			cache.clear()
 		}
 	}, [])
+
+	const hasApprovalButtons = enableButtons && Boolean(primaryButtonText || secondaryButtonText)
+	const latestActivity = messages.findLast(
+		(message) =>
+			message.say !== "checkpoint_saved" &&
+			message.say !== "api_req_finished" &&
+			message.say !== "command_output",
+	)
+	const pendingLimitTs =
+		latestActivity?.ask === "auto_approval_max_req_reached" &&
+		!latestActivity.isAnswered &&
+		latestActivity.ts !== answeredLimitTs
+			? latestActivity.ts
+			: undefined
+	const waitingForInput =
+		hasApprovalButtons || pendingLimitTs !== undefined || (clineAsk === "followup" && !sendingDisabled)
 
 	const isStreaming = useMemo(() => {
 		// Checking clineAsk isn't enough since messages effect may be called
@@ -644,6 +675,21 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		return false
 	}, [modifiedMessages, clineAsk, enableButtons, primaryButtonText])
 
+	// A child can still be saving its turn or returning to its parent after it displays a result.
+	// Only the feedback prompt ends the turn while the loop is active.
+	const turnCompleted =
+		latestActivity?.partial !== true &&
+		(latestActivity?.ask === "completion_result" || latestActivity?.ask === "resume_completed_task")
+
+	// Older hosts only report stream activity. A live loop also includes tool work and retry waits.
+	const turnActive = (taskLoopActive ?? isStreaming) && !turnCompleted
+	const showStop = (submissionPending || turnActive) && !waitingForInput
+	const legacyStream = taskLoopActive === undefined && currentTaskInstanceId === undefined && isStreaming
+	const canCancelTask = showStop && Boolean(currentTaskId && (currentTaskInstanceId || legacyStream))
+	useEffect(() => {
+		if (turnActive || waitingForInput || turnCompleted) setSubmissionPending(false)
+	}, [turnActive, waitingForInput, turnCompleted])
+
 	const markFollowUpAsAnswered = useCallback(() => {
 		const lastFollowUpMessage = messagesRef.current.findLast((msg: ClineMessage) => msg.ask === "followup")
 		if (lastFollowUpMessage) {
@@ -651,138 +697,156 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		}
 	}, [])
 
-	const handleChatReset = useCallback(() => {
-		// Clear any pending auto-approval timeout
-		if (autoApproveTimeoutRef.current) {
-			clearTimeout(autoApproveTimeoutRef.current)
-			autoApproveTimeoutRef.current = null
-		}
-		// Reset user response flag for new message
-		userRespondedRef.current = false
+	// Only the latest submission of the unchanged composer may clear it.
+	const pendingDraft = useRef<string>()
+	useLayoutEffect(() => {
+		pendingDraft.current = undefined
+	}, [inputValue, selectedImages])
 
-		// Only reset message-specific state, preserving mode.
-		setInputValue("")
-		setSendingDisabled(true)
-		setSelectedImages([])
-		setClineAsk(undefined)
-		setEnableButtons(false)
+	const clearDraft = useCallback(() => {
+		pendingDraft.current = undefined
 		segmentsRef.current = null
-		// Do not reset mode here as it should persist.
-		// setPrimaryButtonKey(undefined)
-		// setSecondaryButtonKey(undefined)
+		inputValueRef.current = ""
+		setInputValue("")
+		setSelectedImages([])
 	}, [])
 
-	/**
-	 * Sends the chat box as one message and clears it. The only place that reads the segments for a send,
-	 * so a send site cannot pass its own source. A caller passes `segments` only for text it generated.
-	 */
-	const postDraft = useCallback(
-		(
-			message: { type: "queueMessage" } | { type: "askResponse"; askResponse: ClineAskResponse },
-			text: string,
-			images: string[] | undefined,
-			segments: MentionSegment[] = segmentsFor(text),
-		) => {
-			vscode.postMessage({ ...message, text, images: images ?? [], segments })
-			segmentsRef.current = null
-			setInputValue("")
-			setSelectedImages([])
+	const handleDraftResult = useCallback(
+		(message: ExtensionMessage) => {
+			if (message.requestId && message.requestId === pendingAskId.current) {
+				pendingAskId.current = undefined
+				if (!message.success) syncChatControls()
+			}
+			if (!message.requestId || message.requestId !== pendingDraft.current) return
+			pendingDraft.current = undefined
+			if (message.success) clearDraft()
 		},
-		[segmentsFor],
+		[clearDraft, syncChatControls],
 	)
 
-	/**
-	 * Handles sending messages to the extension
-	 * @param text - The message text to send
-	 * @param images - Array of image data URLs to send with the message
-	 */
+	const handleChatReset = useCallback(
+		(disableSending = true, preserveDraft = false) => {
+			if (!preserveDraft && !pendingDraft.current) clearDraft()
+			setSendingDisabled(disableSending)
+			setClineAsk(undefined)
+			setEnableButtons(false)
+		},
+		[clearDraft],
+	)
+
+	const taskTarget = useMemo(
+		() =>
+			currentTaskId && currentTaskInstanceId
+				? { taskId: currentTaskId, taskInstanceId: currentTaskInstanceId }
+				: undefined,
+		[currentTaskId, currentTaskInstanceId],
+	)
+
+	const postDraft = useCallback((message: WebviewMessage) => {
+		if (pendingDraft.current) return
+		const requestId = crypto.randomUUID()
+		vscode.postMessage({ ...message, requestId })
+		pendingDraft.current = requestId
+		if (message.type === "askResponse") pendingAskId.current = requestId
+	}, [])
+
+	const postAskResponse = useCallback(
+		(
+			askResponse: ClineAskResponse,
+			feedback?: { text: string; images?: string[]; segments?: MentionSegment[] },
+			ownsDraft = false,
+		) => {
+			const message: WebviewMessage = { type: "askResponse", ...taskTarget, askResponse, ...feedback }
+			if (ownsDraft) {
+				postDraft(message)
+				return
+			}
+			// A bare decision has no composer payload to own, but it still needs
+			// a disposition so a refused delivery can restore the approval actions.
+			const requestId = crypto.randomUUID()
+			vscode.postMessage({ ...message, requestId })
+			pendingAskId.current = requestId
+		},
+		[taskTarget, postDraft],
+	)
+
+	const queueDraft = useCallback(
+		(text: string, images: string[], segmentsOverride?: MentionSegment[]) => {
+			if (!taskTarget) return
+			const draft = {
+				type: "queueMessage" as const,
+				...taskTarget,
+				text,
+				images,
+				segments: segmentsOverride ?? segmentsFor(text),
+			}
+			// A suggestion or an API message does not own the composer's contents.
+			if (segmentsOverride) {
+				vscode.postMessage(draft)
+				return
+			}
+
+			postDraft(draft)
+		},
+		[taskTarget, segmentsFor, postDraft],
+	)
+
+	// Use the same committed controls for the composer and extension API.
+	const getMessageRoute = useEventCallback(() => {
+		if (apiConfiguration.apiProvider && isRetiredProvider(apiConfiguration.apiProvider)) {
+			setShowRetiredProviderWarning(true)
+			return "refuse"
+		}
+
+		// Preserve queue order and keep chat messages out of a running terminal.
+		if (sendingDisabled || showStop || messageQueue.length > 0 || clineAskRef.current === "command_output") {
+			return "queue"
+		}
+		if (!messages.length) return "newTask"
+
+		switch (clineAskRef.current) {
+			case undefined:
+			case "followup":
+			case "tool":
+			case "command":
+			case "use_mcp_server":
+			case "completion_result":
+			case "resume_task":
+			case "resume_completed_task":
+			case "mistake_limit_reached":
+				return "feedback"
+			default:
+				return "refuse"
+		}
+	})
+
 	const handleSendMessage = useEventCallback(
 		(text: string, images: string[], segmentsOverride?: MentionSegment[]) => {
+			if (pendingDraft.current && !segmentsOverride) return
 			text = text.trim()
-			const segments = segmentsOverride ? trimSegments(segmentsOverride) : segmentsFor(text)
+			if (!text && !images.length) return
 
-			if (text || images.length > 0) {
-				// Intercept when the active provider is retired — show a
-				// WarningRow instead of sending anything to the backend.
-				if (apiConfiguration.apiProvider && isRetiredProvider(apiConfiguration.apiProvider)) {
-					setShowRetiredProviderWarning(true)
-					return
+			const route = getMessageRoute()
+			if (route === "refuse") return
+			const override = segmentsOverride && trimSegments(segmentsOverride)
+			if (route === "queue") {
+				try {
+					queueDraft(text, images, override)
+				} catch (error) {
+					console.error(`Failed to queue message: ${error instanceof Error ? error.message : String(error)}`)
 				}
-
-				// Queue message if:
-				// - Task is busy (sendingDisabled)
-				// - API request in progress (isStreaming)
-				// - Queue has items (preserve message order during drain)
-				// - Command is running (command_output) - user's message should be queued for AI, not sent to terminal
-				if (
-					sendingDisabled ||
-					isStreaming ||
-					messageQueue.length > 0 ||
-					clineAskRef.current === "command_output"
-				) {
-					try {
-						console.log("queueMessage", text, images)
-						postDraft({ type: "queueMessage" }, text, images, segments)
-					} catch (error) {
-						console.error(
-							`Failed to queue message: ${error instanceof Error ? error.message : String(error)}`,
-						)
-					}
-
-					return
-				}
-
-				// Mark that user has responded - this prevents any pending auto-approvals.
-				userRespondedRef.current = true
-
-				if (messagesRef.current.length === 0) {
-					vscode.postMessage({
-						type: "newTask",
-						text,
-						images,
-						segments,
-					})
-					segmentsRef.current = null
-				} else if (clineAskRef.current) {
-					if (clineAskRef.current === "followup") {
-						markFollowUpAsAnswered()
-					}
-
-					// Use clineAskRef.current
-					switch (
-						clineAskRef.current // Use clineAskRef.current
-					) {
-						case "followup":
-						case "tool":
-						case "command": // User can provide feedback to a tool or command use.
-						case "use_mcp_server":
-						case "completion_result": // If this happens then the user has feedback for the completion result.
-						case "resume_task":
-						case "resume_completed_task":
-						case "mistake_limit_reached":
-							vscode.postMessage({
-								type: "askResponse",
-								askResponse: "messageResponse",
-								text,
-								images,
-								segments,
-							})
-							break
-						// There is no other case that a textfield should be enabled.
-					}
-				} else {
-					// This is a new message in an ongoing task.
-					vscode.postMessage({
-						type: "askResponse",
-						askResponse: "messageResponse",
-						text,
-						images,
-						segments,
-					})
-				}
-
-				handleChatReset()
+				return
 			}
+
+			const segments = override ?? segmentsFor(text)
+			if (route === "newTask") {
+				setSubmissionPending(true)
+				vscode.postMessage({ type: "newTask", text, images, segments })
+			} else {
+				if (clineAskRef.current === "followup") markFollowUpAsAnswered()
+				postAskResponse("messageResponse", { text, images, segments }, !override)
+			}
+			handleChatReset(true, Boolean(override))
 		},
 	)
 	const sendCurrentInput = useEventCallback(() => handleSendMessage(inputValue, selectedImages))
@@ -840,51 +904,38 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	// Handle stop button click from textarea
 	const handleStopTask = useCallback(() => {
-		vscode.postMessage({ type: "cancelTask" })
-		setDidClickCancel(true)
-	}, [setDidClickCancel])
+		vscode.postMessage({ type: "cancelTask", taskId: currentTaskId, taskInstanceId: currentTaskInstanceId })
+	}, [currentTaskId, currentTaskInstanceId])
 
 	// Handle enqueue button click from textarea
 	const handleEnqueueCurrentMessage = useCallback(() => {
 		const text = inputValue.trim()
 		if (text || selectedImages.length > 0) {
-			postDraft({ type: "queueMessage" }, text, selectedImages)
+			queueDraft(text, selectedImages)
 		}
-	}, [inputValue, selectedImages, postDraft])
+	}, [inputValue, selectedImages, queueDraft])
 
-	// Resets the approval button UI to its hidden/disabled state. Shared by the
-	// manual click handlers and by the backend-driven clearApprovalButtons
-	// message so auto-approved/denied asks hide the buttons through the same
-	// pathway a manual click uses.
-	const clearApprovalButtons = useCallback(() => {
-		setSendingDisabled(true)
-		setClineAsk(undefined)
-		setEnableButtons(false)
-		setPrimaryButtonKey(undefined)
-		setSecondaryButtonKey(undefined)
-	}, [])
+	const respondToApproval = (response: "yesButtonClicked" | "noButtonClicked", text?: string, images?: string[]) => {
+		const trimmed = text?.trim() ?? ""
+		// Do not send an outstanding draft a second time with an approval.
+		if (pendingDraft.current || (!trimmed && !images?.length)) {
+			postAskResponse(response)
+			return
+		}
+		postAskResponse(response, { text: trimmed, images: images ?? [], segments: segmentsFor(trimmed) }, true)
+	}
 
 	// This logic depends on the useEffect[messages] above to set clineAsk,
 	// after which buttons are shown and we then send an askResponse to the
 	// extension.
 	const handlePrimaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
-		// Mark that user has responded
-		userRespondedRef.current = true
-
-		const trimmedInput = text?.trim()
-
 		switch (clineAsk) {
 			case "api_req_failed":
 			case "command":
 			case "tool":
 			case "use_mcp_server":
 			case "mistake_limit_reached":
-				// Only send text/images if they exist
-				if (trimmedInput || (images && images.length > 0)) {
-					postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
-				} else {
-					vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
-				}
+				respondToApproval("yesButtonClicked", text, images)
 				break
 			case "resume_task":
 				// For completed subtasks (tasks with a parentTaskId and a completion_result),
@@ -897,12 +948,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				if (isCompletedSubtaskForClick) {
 					startNewTask()
 				} else {
-					// Only send text/images if they exist
-					if (trimmedInput || (images && images.length > 0)) {
-						postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
-					} else {
-						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
-					}
+					respondToApproval("yesButtonClicked", text, images)
 				}
 				break
 			case "completion_result":
@@ -921,14 +967,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	})
 
 	const handleSecondaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
-		// Mark that user has responded
-		userRespondedRef.current = true
-
-		const trimmedInput = text?.trim()
-
-		if (isStreaming) {
-			vscode.postMessage({ type: "cancelTask" })
-			setDidClickCancel(true)
+		if (!enableButtons || !secondaryButtonText) {
+			// Preserve the extension's streaming shortcut.
+			if (isStreaming && canCancelTask) handleStopTask()
 			return
 		}
 
@@ -941,13 +982,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			case "command":
 			case "tool":
 			case "use_mcp_server":
-				// Only send text/images if they exist
-				if (trimmedInput || (images && images.length > 0)) {
-					postDraft({ type: "askResponse", askResponse: "noButtonClicked" }, trimmedInput ?? "", images)
-				} else {
-					// Responds to the API with a "This operation failed" and lets it try again
-					vscode.postMessage({ type: "askResponse", askResponse: "noButtonClicked" })
-				}
+				respondToApproval("noButtonClicked", text, images)
 				break
 			case "command_output":
 				vscode.postMessage({ type: "terminalOperation", terminalOperation: "abort" })
@@ -961,6 +996,35 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const selectImages = useCallback(() => vscode.postMessage({ type: "selectImages" }), [])
 
 	const shouldDisableImages = !model?.supportsImages || selectedImages.length >= MAX_IMAGES_PER_MESSAGE
+
+	// Only the host holds the API payload. A stale view cannot redirect it to a new run.
+	const handleApiMessageRoute = useEventCallback(({ requestId, taskId, taskInstanceId }: ExtensionMessage) => {
+		if (!requestId) return
+		let apiMessageRoute: WebviewMessage["apiMessageRoute"] = "refuse"
+		if (taskTarget && taskId === currentTaskId && taskInstanceId === currentTaskInstanceId && messages.length) {
+			// Route protected commands through the ordinary feedback path too: an
+			// API message is a decline-with-feedback (messageResponse), never an
+			// approval, so it must mirror the composer instead of being deferred
+			// into a queue that protected asks do not consume.
+			const route = getMessageRoute()
+			if (route !== "newTask") apiMessageRoute = route
+		}
+		vscode.postMessage({ type: "apiMessageRoute", requestId, taskId, taskInstanceId, apiMessageRoute })
+		// A refused or expired request must leave the current prompt usable.
+		if (apiMessageRoute === "feedback") pendingApiFeedbackId.current = requestId
+	})
+
+	const handleApiSend = useEventCallback((message: ExtensionMessage) => {
+		if (message.taskId !== undefined || message.taskInstanceId !== undefined) return
+		const text = message.text ?? ""
+		const images = message.images ?? []
+		if (submissionPending && !taskTarget) {
+			// A send before registration has no safe queue target yet.
+			handleSetChatBoxMessage(text, images, message.segments)
+		} else if (!currentTaskId && !messages.length) {
+			handleSendMessage(text, images, normalizeSegments(text, message.segments))
+		}
+	})
 
 	const handleMessage = useCallback(
 		(e: MessageEvent) => {
@@ -988,26 +1052,53 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						)
 					}
 					break
+				case "cancelTaskResult":
+					if (
+						message.success &&
+						message.taskId === currentTaskId &&
+						message.taskInstanceId === currentTaskInstanceId
+					) {
+						setSubmissionPending(false)
+					}
+					break
+				case "askResponseResult":
+				case "queueMessageResult":
+					if (message.requestId && message.requestId === pendingApiFeedbackId.current) {
+						pendingApiFeedbackId.current = undefined
+						if (
+							message.success &&
+							message.taskId === currentTaskId &&
+							message.taskInstanceId === currentTaskInstanceId
+						) {
+							if (clineAskRef.current === "followup") markFollowUpAsAnswered()
+							handleChatReset(true, true)
+						}
+						break
+					}
+					handleDraftResult(message)
+					break
+				case "apiMessageRouteRequest":
+					handleApiMessageRoute(message)
+					break
 				case "invoke":
 					switch (message.invoke!) {
 						case "newChat":
-							handleChatReset()
+							// Creation can succeed before the first active loop snapshot arrives.
+							if (!message.success) setSubmissionPending(false)
+							// A creation result arrives after the original send cleared the composer.
+							handleChatReset(messagesRef.current.length > 0, message.success !== undefined)
 							break
 						case "sendMessage":
-							handleSendMessage(
-								message.text ?? "",
-								message.images ?? [],
-								normalizeSegments(message.text ?? "", message.segments),
-							)
+							handleApiSend(message)
 							break
 						case "setChatBoxMessage":
 							handleSetChatBoxMessage(message.text ?? "", message.images ?? [], message.segments)
 							break
 						case "primaryButtonClick":
-							handlePrimaryButtonClick(message.text ?? "", message.images ?? [])
+							handlePrimaryButtonClick(message.text, message.images)
 							break
 						case "secondaryButtonClick":
-							handleSecondaryButtonClick(message.text ?? "", message.images ?? [])
+							handleSecondaryButtonClick(message.text, message.images)
 							break
 					}
 					break
@@ -1041,11 +1132,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		},
 		[
 			finishManualCondenseWait,
+			currentTaskId,
+			currentTaskInstanceId,
 			isHidden,
 			sendingDisabled,
 			enableButtons,
 			handleChatReset,
-			handleSendMessage,
+			handleDraftResult,
+			markFollowUpAsAnswered,
+			handleApiMessageRoute,
+			handleApiSend,
 			handleSetChatBoxMessage,
 			handlePrimaryButtonClick,
 			handleSecondaryButtonClick,
@@ -1055,6 +1151,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	)
 
 	useEvent("message", handleMessage)
+
+	// With no messages, handleSendMessage would start a new task instead of replying.
+	const hasMessages = messages.length > 0
+	useEffect(() => {
+		if (!taskTarget || !hasMessages) return
+		vscode.postMessage({ type: "chatViewTask", ...taskTarget })
+		return () => vscode.postMessage({ type: "chatViewTask" })
+	}, [taskTarget, hasMessages])
 
 	const visibleMessages = useMemo(() => {
 		// Pre-compute checkpoint hashes that have associated user messages for O(1) lookup
@@ -1073,6 +1177,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// Remove the 500-message limit to prevent array index shifting
 		// Virtuoso is designed to efficiently handle large lists through virtualization
 		const newVisibleMessages = modifiedMessages.filter((message) => {
+			if (message.ask === "auto_approval_max_req_reached") {
+				return message.ts === pendingLimitTs
+			}
 			// Old task histories can contain this warning. Zoo Code does not show it now.
 			if (message.say === "too_many_tools_warning") {
 				return false
@@ -1154,7 +1261,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			.forEach((msg: ClineMessage) => everVisibleMessagesTsRef.current.set(msg.ts, true))
 
 		return newVisibleMessages
-	}, [modifiedMessages])
+	}, [modifiedMessages, pendingLimitTs])
 
 	useEffect(() => {
 		const cleanupInterval = setInterval(() => {
@@ -1496,11 +1603,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				return
 			}
 
-			// Mark that user has responded if this is a manual click (not auto-approval)
-			if (event) {
-				userRespondedRef.current = true
-			}
-
 			// Mark the current follow-up question as answered when a suggestion is clicked
 			if (clineAsk === "followup" && !event?.shiftKey) {
 				markFollowUpAsAnswered()
@@ -1543,10 +1645,20 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[handleSendMessage, setInputValue, switchToMode, alwaysAllowModeSwitch, clineAsk, markFollowUpAsAnswered],
 	)
 
-	const handleBatchFileResponse = useCallback((response: { [key: string]: boolean }) => {
-		// Handle batch file response, e.g., for file uploads
-		vscode.postMessage({ type: "askResponse", askResponse: "objectResponse", text: JSON.stringify(response) })
-	}, [])
+	const handleBatchFileResponse = useCallback(
+		(response: { [key: string]: boolean }) => {
+			postAskResponse("objectResponse", { text: JSON.stringify(response) })
+		},
+		[postAskResponse],
+	)
+
+	const handleLimitApproved = useCallback(
+		(ts: number) => {
+			setAnsweredLimitTs(ts)
+			postAskResponse("yesButtonClicked")
+		},
+		[postAskResponse],
+	)
 
 	// Cancel backend auto-approval timeout when FollowUpSuggest's countdown effect cleans up.
 	// This is called when auto-approve is toggled off, a suggestion is clicked, or the component unmounts.
@@ -1594,6 +1706,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					isStreaming={isStreaming}
 					onSuggestionClick={handleSuggestionClickInRow} // This was already stabilized
 					onBatchFileResponse={handleBatchFileResponse}
+					onLimitApproved={handleLimitApproved}
 					onFollowUpUnmount={handleFollowUpUnmount}
 					isFollowUpAnswered={messageOrGroup.isAnswered === true || messageOrGroup.ts === currentFollowUpTs}
 					isFollowUpAutoApprovalPaused={isFollowUpAutoApprovalPaused}
@@ -1629,6 +1742,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			isStreaming,
 			handleSuggestionClickInRow,
 			handleBatchFileResponse,
+			handleLimitApproved,
 			handleFollowUpUnmount,
 			currentFollowUpTs,
 			isFollowUpAutoApprovalPaused,
@@ -1693,7 +1807,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			// triggering the primary button action (which would lose the message)
 			if (clineAskRef.current === "command_output" && hasInput) {
 				const text = inputValue.trim()
-				postDraft({ type: "queueMessage" }, text, selectedImages)
+				queueDraft(text, selectedImages)
 				return
 			}
 
@@ -1714,7 +1828,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		vscode.postMessage({ type: "condenseTaskContextRequest", text: taskId })
 	}
 
-	const hasApprovalButtons = Boolean(primaryButtonText || secondaryButtonText)
 	const areButtonsVisible = showScrollToBottom || hasApprovalButtons
 	const currentTaskAggregatedCosts = currentTaskId ? aggregatedCostsMap.get(currentTaskId) : undefined
 
@@ -1965,9 +2078,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				mode={mode}
 				setMode={setMode}
 				modeShortcutText={modeShortcutText}
-				isStreaming={isStreaming}
-				onStop={handleStopTask}
-				onEnqueueMessage={handleEnqueueCurrentMessage}
+				canCancelTask={showStop}
+				onStop={canCancelTask ? handleStopTask : undefined}
+				onEnqueueMessage={currentTaskId && currentTaskInstanceId ? handleEnqueueCurrentMessage : undefined}
 			/>
 
 			{isProfileDisabled && (

@@ -11,6 +11,8 @@
 		"requesty_deep_link_detail": "Spowoduje to zastąpienie aktywnego dostawcy. Kolejne żądania mogą wysyłać zawartość rozmowy i obszaru roboczego do:\n{{url}}\n\nKontynuuj tylko wtedy, gdy o te poświadczenia poprosiłeś i ufasz temu celowi."
 	},
 	"errors": {
+		"cancel_failed": "Nie udało się dokończyć zatrzymywania. Sprawdź bieżące zadanie przed ponowną próbą.",
+		"stale_cancel": "Zadanie zmieniło się przed zatrzymaniem. Sprawdź bieżące zadanie, zanim ponownie wybierzesz „Zatrzymaj”.",
 		"invalid_data_uri": "Nieprawidłowy format URI danych",
 		"error_copying_image": "Błąd kopiowania obrazu: {{errorMessage}}",
 		"error_saving_image": "Błąd zapisywania obrazu: {{errorMessage}}",

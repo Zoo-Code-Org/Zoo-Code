@@ -81,6 +81,10 @@ export interface ExtensionMessage {
 		| typeof VsCodeLmModelsMessageType.githubCopilotModels
 		| typeof VsCodeLmModelsMessageType.githubCopilotSignInResult
 		| "settingsSaveResult"
+		| "queueMessageResult"
+		| "askResponseResult"
+		| "apiMessageRouteRequest"
+		| "cancelTaskResult"
 		| "vsCodeLmApiAvailable"
 		| "updatePrompt"
 		| "systemPrompt"
@@ -163,6 +167,9 @@ export interface ExtensionMessage {
 		| "switchTab"
 		| "toggleAutoApprove"
 	invoke?: "newChat" | "sendMessage" | "primaryButtonClick" | "secondaryButtonClick" | "setChatBoxMessage"
+	/** The run that received the request. A send without a run can only start a new task. */
+	taskId?: string
+	taskInstanceId?: string
 	/** With `invoke: "setChatBoxMessage"`: origin of each part of `text`. Absent means all generated. */
 	segments?: MentionSegment[]
 	/**
@@ -395,6 +402,8 @@ export type ExtensionState = Pick<
 	version: string
 	clineMessages: ClineMessage[]
 	currentTaskId?: string
+	currentTaskInstanceId?: string
+	taskLoopActive?: boolean
 	currentTaskItem?: HistoryItem
 	currentTaskTodos?: TodoItem[] // Initial todos for the current task
 	apiConfiguration: ProviderSettings
@@ -594,6 +603,8 @@ export interface WebviewMessage {
 		| "getListApiConfiguration"
 		| "customInstructions"
 		| "webviewDidLaunch"
+		| "chatViewTask"
+		| "apiMessageRoute"
 		| "webviewHeartbeat"
 		| "webviewDidFocus"
 		| "newTask"
@@ -777,12 +788,14 @@ export interface WebviewMessage {
 		| "diagnosticsResponse"
 	text?: string
 	taskId?: string
+	taskInstanceId?: string
 	editedMessageContent?: string
 	tab?: "settings" | "history" | "mcp" | "modes" | "chat" | "marketplace" | "cloud"
 	disabled?: boolean
 	context?: string
 	dataUri?: string
 	askResponse?: ClineAskResponse
+	apiMessageRoute?: "queue" | "feedback" | "refuse"
 	apiConfiguration?: ProviderSettings
 	images?: string[]
 	bool?: boolean

@@ -147,7 +147,7 @@ import {
 import { joinSegments, normalizeSegments, trimSegments } from "../../shared/mentionSegments"
 import { expandUserMentions, wrapUserMessage } from "../mentions/processUserContentMentions"
 import { getMessagesSinceLastSummary, summarizeConversation, getEffectiveApiHistory } from "../condense"
-import { MessageQueueService } from "../message-queue/MessageQueueService"
+import { MessageQueueService, type QueueEntry } from "../message-queue/MessageQueueService"
 import { type AutoDenyDetail, AutoApprovalHandler, checkAutoApproval } from "../auto-approval"
 import { MessageManager } from "../message-manager"
 import { validateAndFixToolResultIds } from "./validateToolResultIds"
@@ -1378,8 +1378,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		)
 	}
 
-	private handleQueuedAskResponse(message: QueuedMessage, resolution: QueuedAskResolution): string | undefined {
-		this.handleWebviewAskResponse(resolution.response, message.text, message.images, message.segments)
+	private handleQueuedAskResponse(message: QueueEntry, resolution: QueuedAskResolution): string | undefined {
+		const response = message.intent === "feedback" ? "messageResponse" : resolution.response
+		this.handleWebviewAskResponse(response, message.text, message.images, message.segments)
 		if (resolution.requiresDurableAck) {
 			return message.id
 		}
@@ -1478,7 +1479,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 */
 	private applyQueuedCommandPolicyAction(
 		action: QueuedCommandPolicyAction,
-		message: QueuedMessage,
+		message: QueueEntry,
 		resolution: QueuedAskResolution,
 	): string | undefined {
 		if (action.action !== "consume") {
@@ -2486,7 +2487,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// pWaitFor predicate is synchronous, so its await runs out here.
 		let queuedCommandPolicyCheck: Promise<void> | undefined
 		const verifyDrainedCommandMessage = async (
-			message: QueuedMessage,
+			message: QueueEntry,
 			resolution: QueuedAskResolution,
 		): Promise<void> => {
 			// The fresh policy read ends in `provider.getState()`, which awaits
@@ -2687,19 +2688,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 		}
 
-		// Mark the last tool-approval ask as answered when user approves (or auto-approval)
+		// A silent command can leave the approval prompt as the last message until it finishes.
 		if (askResponse === "yesButtonClicked") {
-			const lastToolAskIndex = findLastIndex(
-				this.clineMessages,
-				(msg) => msg.type === "ask" && msg.ask === "tool" && !msg.isAnswered,
-			)
-			if (lastToolAskIndex !== -1) {
-				this.clineMessages[lastToolAskIndex].isAnswered = true
-				void this.updateClineMessage(this.clineMessages[lastToolAskIndex]).catch((error) => {
+			const lastAsk = findLast(this.clineMessages, (msg) => msg.type === "ask")
+			if (lastAsk && !lastAsk.isAnswered && (lastAsk.ask === "tool" || lastAsk.ask === "command")) {
+				lastAsk.isAnswered = true
+				void this.updateClineMessage(lastAsk).catch((error) => {
 					console.error("[Task#handleWebviewAskResponse] updateClineMessage failed:", error)
 				})
 				this.saveClineMessages().catch((error) => {
-					console.error("Failed to save answered tool-ask state:", error)
+					console.error("Failed to save approval state:", error)
 				})
 			}
 		}
@@ -4189,7 +4187,35 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return content
 	}
 
+	// The webview needs to distinguish an active loop from a finished API stream.
+	private activeTaskLoops = 0
+
+	get isTaskLoopActive(): boolean {
+		return this.activeTaskLoops > 0 && !this.abort && !this.abandoned
+	}
+
+	private async postTaskActivity(): Promise<void> {
+		try {
+			await this.providerRef.deref()?.postStateToWebviewThrottled()
+		} catch (error) {
+			console.error("[Task#postTaskActivity] Failed to post task activity:", error)
+		}
+	}
+
 	private async initiateTaskLoop(
+		userContent: Anthropic.Messages.ContentBlockParam[] | Promise<Anthropic.Messages.ContentBlockParam[]>,
+	): Promise<void> {
+		this.activeTaskLoops++
+		void this.postTaskActivity()
+		try {
+			await this.runTaskLoop(userContent)
+		} finally {
+			this.activeTaskLoops--
+			void this.postTaskActivity()
+		}
+	}
+
+	private async runTaskLoop(
 		userContent: Anthropic.Messages.ContentBlockParam[] | Promise<Anthropic.Messages.ContentBlockParam[]>,
 	): Promise<void> {
 		// Kicks off the checkpoints initialization process in the background.

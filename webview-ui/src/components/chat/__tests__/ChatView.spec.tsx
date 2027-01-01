@@ -1291,6 +1291,8 @@ describe("ChatView - Message Queueing Tests", () => {
 
 		// Add api_req_started without cost (spinner state - API request in progress)
 		mockPostMessage({
+			currentTaskId: "a",
+			currentTaskInstanceId: "instance-a",
 			clineMessages: [
 				{
 					type: "say",
@@ -1332,6 +1334,9 @@ describe("ChatView - Message Queueing Tests", () => {
 		await waitFor(() => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "queueMessage",
+				requestId: expect.any(String),
+				taskId: "a",
+				taskInstanceId: "instance-a",
 				text: "follow-up question during spinner",
 				images: [],
 				segments: [{ text: "follow-up question during spinner", source: "user" }],
@@ -1352,6 +1357,8 @@ describe("ChatView - Message Queueing Tests", () => {
 
 		// Hydrate state with completed API request (cost present)
 		mockPostMessage({
+			currentTaskId: "a",
+			currentTaskInstanceId: "instance-a",
 			clineMessages: [
 				{
 					type: "say",
@@ -1404,6 +1411,9 @@ describe("ChatView - Message Queueing Tests", () => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "askResponse",
 				askResponse: "messageResponse",
+				requestId: expect.any(String),
+				taskId: "a",
+				taskInstanceId: "instance-a",
 				text: "follow-up after completion",
 				images: [],
 				segments: [{ text: "follow-up after completion", source: "user" }],
@@ -1423,6 +1433,8 @@ describe("ChatView - Message Queueing Tests", () => {
 
 		// Hydrate state with API request in progress and existing queue
 		mockPostMessage({
+			currentTaskId: "a",
+			currentTaskInstanceId: "instance-a",
 			clineMessages: [
 				{
 					type: "say",
@@ -1464,6 +1476,9 @@ describe("ChatView - Message Queueing Tests", () => {
 		await waitFor(() => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "queueMessage",
+				requestId: expect.any(String),
+				taskId: "a",
+				taskInstanceId: "instance-a",
 				text: "message during queue drain",
 				images: [],
 				segments: [{ text: "message during queue drain", source: "user" }],
@@ -1484,6 +1499,8 @@ describe("ChatView - Message Queueing Tests", () => {
 
 		// Hydrate state with command_output ask (Proceed While Running state)
 		mockPostMessage({
+			currentTaskId: "a",
+			currentTaskInstanceId: "instance-a",
 			clineMessages: [
 				{
 					type: "say",
@@ -1528,6 +1545,9 @@ describe("ChatView - Message Queueing Tests", () => {
 		await waitFor(() => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "queueMessage",
+				requestId: expect.any(String),
+				taskId: "a",
+				taskInstanceId: "instance-a",
 				text: "message during command execution",
 				images: [],
 				segments: [{ text: "message during command execution", source: "user" }],
@@ -1652,6 +1672,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 			text: "Use code mode",
 			images: [],
 			segments: [{ text: "Use code mode", source: "generated" }],
+			requestId: expect.any(String),
 		})
 	})
 
@@ -1738,6 +1759,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				text: "Use invalid mode",
 				images: [],
 				segments: [{ text: "Use invalid mode", source: "generated" }],
+				requestId: expect.any(String),
 			})
 		})
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
@@ -1799,6 +1821,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 				text: "Valid answer",
 				images: [],
 				segments: [{ text: "Valid answer", source: "generated" }],
+				requestId: expect.any(String),
 			})
 		})
 	})
