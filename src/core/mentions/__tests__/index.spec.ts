@@ -136,6 +136,7 @@ describe("parseMentions - files outside the workspace", () => {
 			{ fsPath: path.join(cwd, file) },
 			[{ severity: 0, message: `problem in ${path.basename(file)}`, range: { start: { line: 0 } } }],
 		]
+		// Only the fields that the list of problems reads, because vscode is a mock here and has no such classes.
 		vi.mocked(languages.getDiagnostics).mockReturnValue([
 			problemIn("../outside.txt"),
 			problemIn("inside.txt"),

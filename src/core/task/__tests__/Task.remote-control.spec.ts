@@ -621,6 +621,7 @@ describe("remote commands on a real task", () => {
 			const task = buildTask()
 			await attachQueue(task)
 			await sendWhileBusy(task)
+			// Only what the message handler reads for a reply. The constructor would need a whole extension host.
 			const provider = {
 				getCurrentTask: () => task,
 				getState: async () => ({ maxImageFileSize: 5, maxTotalImageSize: 20 }),

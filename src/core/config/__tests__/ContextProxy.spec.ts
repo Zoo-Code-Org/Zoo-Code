@@ -1097,6 +1097,7 @@ describe("ContextProxy", () => {
 
 		it("reads the given values instead of the stored ones, and sanitizes them too", async () => {
 			await proxy.setValues({ apiProvider: providerIdentifiers.anthropic, apiModelId: "stored" })
+			// The types rule out a provider that no longer exists, but stored settings can still name one.
 			const given = { apiProvider: "invalid-removed-provider", apiModelId: "given" } as unknown as RooCodeSettings
 			const settings = proxy.getProviderSettings(given)
 			expect(settings.apiProvider).toBeUndefined()

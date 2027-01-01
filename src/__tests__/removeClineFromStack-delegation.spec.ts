@@ -245,7 +245,7 @@ describe("ClineProvider failed history restoration cleanup", () => {
 		}
 		const [failed, retried, reopened] = [makeTask(got === 0), makeTask(), makeTask()]
 		const taskRegistry = new TaskRegistry()
-		const provider = { taskRegistry, taskEventListeners: new Map(), log: vi.fn() } as unknown as ClineProvider
+		const provider = makeProviderStub({ taskRegistry, taskEventListeners: new Map() })
 		taskRegistry.push(failed)
 		failed.messageQueueService.addMessage("from the IDE")
 		failed.messageQueueService.addMessage("from the dashboard", undefined, undefined, { remote: true })

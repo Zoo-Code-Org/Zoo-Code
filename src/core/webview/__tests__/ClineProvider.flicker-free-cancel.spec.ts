@@ -293,6 +293,9 @@ vi.mock("../../task-persistence", async (importOriginal) => {
 	}
 })
 
+/** For a double of Task, which is mocked in this file, so that no real one can be built. */
+const asTask = (double: object) => double as unknown as Task
+
 describe("ClineProvider flicker-free cancel", () => {
 	let provider: ClineProvider
 	let mockContext: vscode.ExtensionContext
@@ -494,8 +497,7 @@ describe("ClineProvider flicker-free cancel", () => {
 		})
 		Object.assign(mockTask2, { messageQueueService: restoredQueue })
 		seedRegistry(provider, mockTask1)
-		if (failedBefore)
-			await provider["cleanupFailedHistoryTask"](mockTask1 as unknown as Task, new Error("unreadable"))
+		if (failedBefore) await provider["cleanupFailedHistoryTask"](asTask(mockTask1), new Error("unreadable"))
 
 		await provider.createTaskWithHistoryItem({
 			id: mockTask1.taskId,
@@ -1109,7 +1111,7 @@ describe("ClineProvider flicker-free cancel", () => {
 		const keptAtRestore: string[][] = []
 		vi.spyOn(provider, "createTaskWithHistoryItem").mockImplementation(async () => {
 			keptAtRestore.push([...registry.undelivered.keys()])
-			return mockTask1 as unknown as Task
+			return asTask(mockTask1)
 		})
 
 		await provider.cancelTask()

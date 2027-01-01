@@ -343,6 +343,7 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 	it("checkpointRestore leaves a task alone that the user opened while the old one was being stopped", async () => {
 		const opened = { ...fixture.taskDouble, taskId: "opened-by-user", checkpointRestore: vi.fn() }
 		fixture.providerDouble.cancelTask.mockImplementationOnce(async () => {
+			// Has what the fixture's own task double has, which is all that a checkpoint restore reads.
 			fixture.providerDouble.getCurrentTask.mockReturnValue(opened as unknown as Task)
 		})
 		await webviewMessageHandler(fixture.provider, {

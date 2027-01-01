@@ -668,9 +668,9 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			const historyItem = { number: 1, ts: 1, task: "Test", tokensIn: 0, tokensOut: 0, totalCost: 0 }
 			const updateApiConfiguration = vi.fn()
 			const setTaskApiConfigName = vi.fn()
-			// Supplies only the members that profile activation touches on the current task.
+			// Supply only the members that profile activation touches on the current task.
 			const open = { taskId: "h", updateApiConfiguration, setTaskApiConfigName, emit: vi.fn() } as unknown as Task
-			const newer = { taskId: "newer", updateApiConfiguration, setTaskApiConfigName, emit: vi.fn() }
+			const newer = { ...open, taskId: "newer" } as Task
 			const saved = { id: "saved-id", name: "saved", apiProvider: providerIdentifiers.anthropic }
 			const kept = { id: "kept-id", name: "kept", apiProvider: providerIdentifiers.openrouter }
 			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([saved, kept])
@@ -680,9 +680,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			)
 			const profileInUse = () => provider.contextProxy.getValue("currentApiConfigName")
 			await provider.contextProxy.setValue("currentApiConfigName", "kept")
-			vi.spyOn(provider, "getCurrentTask").mockImplementation(() =>
-				profileInUse() === "saved" ? (newer as unknown as Task) : open,
-			)
+			vi.spyOn(provider, "getCurrentTask").mockImplementation(() => (profileInUse() === "saved" ? newer : open))
 
 			await expect(
 				provider.createTaskWithHistoryItem(

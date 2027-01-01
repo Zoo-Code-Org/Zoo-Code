@@ -767,6 +767,8 @@ describe("History resume delegation - parent metadata transitions", () => {
 					currentTask = undefined
 				}),
 				createTaskWithHistoryItem: vi.fn(async () => {
+					// The restore reads only taskId, abort, messageQueueService and the members above. A real Task
+					// starts work when it is built, so no typed one can stand in.
 					const opened = parent as unknown as Task
 					provider["taskRegistry"].push(opened)
 					provider["taskRegistry"].deliverRemoteMessages("parent-1", opened)

@@ -35,6 +35,9 @@ type PrivateClineProviderMethods = {
 
 const privateClineProvider = ClineProvider.prototype as unknown as PrivateClineProviderMethods
 
+/** An open task as far as the registry goes, which reads only its IDs. A real Task starts work when it is built. */
+const asOpenTask = (taskId: string) => ({ taskId, instanceId: `${taskId}-1` }) as unknown as Task
+
 vi.mock("../core/task/Task", () => {
 	class TaskStub {
 		public taskId: string
@@ -175,6 +178,7 @@ describe("Single-open-task invariant", () => {
 
 		/** Settings are saved and read by the real code. Only storage and the task's side effects are doubles. */
 		async function makeProvider(current: ProviderSettings, organizationAllowList = allowList) {
+			// Only what the settings and the policy check read. A real CloudService needs an account.
 			vi.spyOn(CloudService, "instance", "get").mockReturnValue({
 				getAllowList: async () => organizationAllowList,
 				getUserInfo: () => null,
@@ -203,6 +207,7 @@ describe("Single-open-task invariant", () => {
 			})
 			const start = (configuration?: RooCodeSettings) =>
 				ClineProvider.prototype.createTask.call(
+					// Has the members that createTask reaches. The constructor would need a whole extension host.
 					provider as unknown as ClineProvider,
 					"New task",
 					undefined,
@@ -392,9 +397,10 @@ describe("Single-open-task invariant", () => {
 		["a resume in the chat", false],
 	])("a task opened while %s is being restored (guarded: %s)", async (_name, guarded) => {
 		const registry = new TaskRegistry()
-		const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
+		const newer = asOpenTask("newer")
 		const schedule = vi.fn().mockResolvedValue(undefined)
 		const addClineToStack = vi.fn(async (task: Task) => void registry.push(task))
+		// Has the members that opening a task from history reaches. The constructor would need a whole extension host.
 		const provider = {
 			getCurrentTask: vi.fn(() => registry.current),
 			taskEventListeners: new WeakMap(),
@@ -447,10 +453,11 @@ describe("Single-open-task invariant", () => {
 
 		function makeProvider() {
 			const registry = new TaskRegistry()
-			registry.push({ taskId: "open", instanceId: "open-1" } as unknown as Task)
-			const newer = { taskId: "newer", instanceId: "newer-1" } as unknown as Task
+			registry.push(asOpenTask("open"))
+			const newer = asOpenTask("newer")
 			const updateGlobalState = vi.fn().mockResolvedValue(undefined)
 			const schedule = vi.fn().mockResolvedValue(undefined)
+			// Real methods on the members that they reach. The constructor would need a whole extension host.
 			const provider = Object.assign(Object.create(ClineProvider.prototype) as object, {
 				taskRegistry: registry,
 				taskEventListeners: new WeakMap(),
@@ -720,6 +727,7 @@ describe("Single-open-task invariant", () => {
 				getState: provider,
 			}
 			const owner = owners[step]
+			// The three owners share no type that can be indexed by the step.
 			const original = (owner as unknown as Record<string, () => Promise<unknown>>)[step]
 			Object.assign(owner, { [step]: async () => ((sessionOn = false), original()) })
 			const restore = privateClineProvider.createTaskWithHistoryItem.call(
