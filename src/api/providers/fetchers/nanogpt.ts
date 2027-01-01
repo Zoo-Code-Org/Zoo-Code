@@ -78,6 +78,12 @@ export const parseNanoGptModel = (model: NanoGptModel): ModelInfo => ({
 
 /** Fetches NanoGPT's public detailed catalog, optionally scoped by a Bearer key. */
 export async function getNanoGptModels(apiKey?: string, opts?: { signal?: AbortSignal }): Promise<ModelRecord> {
+	// Mocked e2e sets this flag so no fetch reaches the real endpoint; the
+	// static defaults its callers already apply are the fallback (issue #2044).
+	if (process.env.E2E_MOCK_MODEL_LIST_FALLBACK === "true") {
+		return {}
+	}
+
 	try {
 		const response = await axios.get(`${NANOGPT_BASE_URL}/models?detailed=true`, {
 			headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
