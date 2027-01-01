@@ -238,13 +238,12 @@ describe("InferHandler", () => {
 			await expect(collectStream(handler.createMessage("sys", messages))).rejects.toMatchObject({
 				message: "Infer streaming error: upstream rejected [REDACTED]",
 			})
-			// The error handler logs message + stack before the transformer runs,
-			// so the key must already be gone from both.
+			// The error handler logs the transformed message and no stack when a
+			// transformer is set, so the key must be gone from what it logs.
 			expect(consoleErrorSpy).toHaveBeenCalledWith(
 				"[Infer] API error:",
 				expect.objectContaining({
-					message: "upstream rejected [REDACTED]",
-					stack: expect.stringContaining("[REDACTED]"),
+					message: "Infer streaming error: upstream rejected [REDACTED]",
 				}),
 			)
 			expect(loggedText(consoleErrorSpy)).not.toContain("secret-key")
