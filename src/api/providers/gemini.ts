@@ -21,10 +21,12 @@ import type { ApiHandlerOptions } from "../../shared/api"
 import { convertAnthropicMessageToGemini } from "../transform/gemini-format"
 import { t } from "i18next"
 import type { ApiStream, GroundingSource } from "../transform/stream"
+
 import { getModelParams } from "../transform/model-params"
 
 import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata, CompletePromptOptions } from "../index"
 import { BaseProvider } from "./base-provider"
+import { assertModelResolved } from "./utils/model-resolution"
 import { NOT_PROVIDED } from "./constants"
 import { logVertexCredentialFallback, parseVertexJsonCredentials } from "./utils/vertex-credentials"
 import {
@@ -39,6 +41,10 @@ import { createTimeoutError } from "./utils/request-timeout"
 
 type GeminiHandlerOptions = ApiHandlerOptions & {
 	isVertex?: boolean
+}
+
+function isCustomGeminiModelId(modelId: string): boolean {
+	return modelId.toLowerCase().startsWith("gemini-")
 }
 
 // Gemini documents function declaration schemas as a selected OpenAPI-style
@@ -282,6 +288,7 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 		messages: Anthropic.Messages.MessageParam[],
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
+		this.validateModelResolution()
 		const { id: model, info, reasoning: thinkingConfig, maxTokens } = this.getModel()
 		// Reset per-request metadata that we persist into apiConversationHistory.
 		this.lastThoughtSignature = undefined
@@ -602,6 +609,14 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 		}
 	}
 
+	protected validateModelResolution(): void {
+		const id = this.options.apiModelId
+		if (id && isCustomGeminiModelId(id)) {
+			return
+		}
+		assertModelResolved("Gemini", id, geminiModels)
+	}
+
 	override getModel() {
 		const modelId = this.options.apiModelId
 		let id: string
@@ -610,7 +625,7 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 		if (modelId && Object.hasOwn(geminiModels, modelId)) {
 			id = modelId
 			info = geminiModels[modelId as GeminiModelId]
-		} else if (modelId && modelId.toLowerCase().startsWith("gemini-")) {
+		} else if (modelId && isCustomGeminiModelId(modelId)) {
 			// Honor a custom/unlisted Gemini model id (e.g. a newly released model
 			// not yet in `geminiModels`) instead of silently falling back to the
 			// default. This mirrors the settings UI's "use custom model" option and
@@ -694,6 +709,7 @@ export class GeminiHandler extends BaseProvider implements SingleCompletionHandl
 		// Fast-fail if the request was already aborted before building.
 		throwIfAborted(options?.abortSignal)
 
+		this.validateModelResolution()
 		const { id: model, info } = this.getModel()
 
 		// Per the abort-signal series contract, timeoutMs <= 0/non-finite means 'no

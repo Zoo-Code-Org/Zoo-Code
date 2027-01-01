@@ -60,6 +60,19 @@ describe("VertexHandler", () => {
 		} as any
 	})
 
+	it.each(["createMessage", "completePrompt"] as const)("rejects an unknown model in %s", async (entry) => {
+		const invalid = new VertexHandler({ apiModelId: "toString", vertexProjectId: "test-project" })
+		invalid["client"] = handler["client"]
+		const result =
+			entry === "createMessage"
+				? collectStream(invalid.createMessage("System prompt", []))
+				: invalid.completePrompt("Test prompt")
+
+		await expect(result).rejects.toThrow('Vertex: the selected model "toString" is not in the model list')
+		expect(handler["client"].models.generateContentStream).not.toHaveBeenCalled()
+		expect(handler["client"].models.generateContent).not.toHaveBeenCalled()
+	})
+
 	describe("createMessage", () => {
 		const mockMessages: Anthropic.Messages.MessageParam[] = [
 			{ role: "user", content: "Hello" },

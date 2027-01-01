@@ -61,6 +61,18 @@ describe("XAIHandler", () => {
 		handler = new XAIHandler({})
 	})
 
+	it.each(["createMessage", "completePrompt"] as const)("rejects an unknown model in %s", async (entry) => {
+		const invalid = new XAIHandler({ apiModelId: "toString", xaiApiKey: "test-key" })
+
+		const result =
+			entry === "createMessage"
+				? collectStream(invalid.createMessage("System prompt", []))
+				: invalid.completePrompt("Test prompt")
+
+		await expect(result).rejects.toThrow('xAI: the selected model "toString" is not in the model list')
+		expect(mockResponsesCreate).not.toHaveBeenCalled()
+	})
+
 	it("should use the correct X.AI base URL", () => {
 		expect(OpenAI).toHaveBeenCalledWith(
 			expect.objectContaining({

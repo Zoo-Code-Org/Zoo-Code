@@ -10,10 +10,12 @@ import type { ApiHandlerOptions } from "../../shared/api"
 import { ApiStream } from "../transform/stream"
 import { convertToResponsesApiInput } from "../transform/responses-api-input"
 import { processResponsesApiStream, createUsageNormalizer } from "../transform/responses-api-stream"
+
 import { getModelParams } from "../transform/model-params"
 
 import { DEFAULT_HEADERS, NOT_PROVIDED } from "./constants"
 import { BaseProvider } from "./base-provider"
+import { assertModelResolved } from "./utils/model-resolution"
 import {
 	bridgeExternalAbortSignal,
 	createAbortError,
@@ -84,9 +86,13 @@ export class XAIHandler extends BaseProvider implements SingleCompletionHandler 
 		return key.length > XAI_MAX_PROMPT_CACHE_KEY_LENGTH ? key.slice(0, XAI_MAX_PROMPT_CACHE_KEY_LENGTH) : key
 	}
 
+	private validateModelResolution(): void {
+		assertModelResolved("xAI", this.options.apiModelId, xaiModels)
+	}
+
 	override getModel() {
 		const id =
-			this.options.apiModelId && this.options.apiModelId in xaiModels
+			this.options.apiModelId && Object.hasOwn(xaiModels, this.options.apiModelId)
 				? (this.options.apiModelId as XAIModelId)
 				: xaiDefaultModelId
 
@@ -190,6 +196,7 @@ export class XAIHandler extends BaseProvider implements SingleCompletionHandler 
 		messages: Anthropic.Messages.MessageParam[],
 		metadata?: ApiHandlerCreateMessageMetadata,
 	): ApiStream {
+		this.validateModelResolution()
 		const model = this.getModel()
 
 		// Convert directly from Anthropic format to Responses API input format
@@ -284,6 +291,7 @@ export class XAIHandler extends BaseProvider implements SingleCompletionHandler 
 	}
 
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
+		this.validateModelResolution()
 		const model = this.getModel()
 
 		try {

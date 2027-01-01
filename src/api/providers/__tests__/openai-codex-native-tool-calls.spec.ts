@@ -18,7 +18,7 @@ describe("OpenAiCodexHandler native tool calls", () => {
 		vi.restoreAllMocks()
 
 		mockOptions = {
-			apiModelId: "gpt-5.2-2025-12-11",
+			apiModelId: "gpt-5.6-sol",
 			// minimal settings; OAuth is mocked below
 		}
 		handler = new OpenAiCodexHandler(mockOptions)
