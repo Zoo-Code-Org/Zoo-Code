@@ -146,6 +146,29 @@ const DENIABLE_ASKS: ReadonlySet<ClineAsk | undefined> = new Set<ClineAsk>(["com
 
 type CommandPayload = NonNullable<ZooRemoteCommand["payload"]>
 
+/**
+ * What each command reads of its payload. One with any other field is refused, because it would be carried out without
+ * something the sender asked for. A stop and the end of the session are not listed: they must always work.
+ */
+const PAYLOAD_FIELDS: Partial<Record<ZooRemoteCommand["type"], ReadonlyArray<string>>> = {
+	message: ["text", "askTs", "mode"],
+	answer_followup: ["text", "askTs", "mode"],
+	approve_ask: ["text", "askTs"],
+	deny_ask: ["text", "askTs"],
+	terminal_operation: ["terminalOperation", "askTs"],
+	switch_mode: ["mode"],
+	switch_model: ["modelId"],
+	start_task: ["text"],
+	resume_task: [],
+}
+
+function hasUnusedField({ type, payload = {} }: ZooRemoteCommand): boolean {
+	const used = PAYLOAD_FIELDS[type]
+	return (
+		used !== undefined && Object.entries(payload).some(([key, value]) => value !== undefined && !used.includes(key))
+	)
+}
+
 function hasText(payload: CommandPayload | undefined): payload is CommandPayload & { text: string } {
 	return Boolean(payload?.text?.trim())
 }
@@ -245,6 +268,10 @@ export async function executeRemoteCommand(options: {
 	try {
 		if (!host.isEligible()) {
 			await failCommand(client, host, epoch, command.commandId, "not_eligible")
+			return
+		}
+		if (hasUnusedField(command)) {
+			await failCommand(client, host, epoch, command.commandId, "unsupported_field")
 			return
 		}
 
