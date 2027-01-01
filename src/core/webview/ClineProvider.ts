@@ -4413,9 +4413,6 @@ export class ClineProvider
 			task: text,
 			images,
 			experiments,
-			rootTask: this.taskRegistry.getAll()[0],
-			parentTask,
-			taskNumber: this.taskRegistry.length + 1,
 			onCreated: this.taskCreationCallback,
 			initialTodos: options.initialTodos,
 			// Ensure this task is present in the registry before startTask() emits
@@ -4423,6 +4420,11 @@ export class ClineProvider
 			startTask: false,
 			diffFuzzyThreshold,
 			...options,
+			// Derive lineage after the spread so options cannot overwrite it.
+			// Delegation closes the parent first, so the registry is empty here.
+			rootTask: parentTask?.rootTask ?? parentTask ?? this.taskRegistry.getAll()[0],
+			parentTask,
+			taskNumber: parentTask ? parentTask.taskNumber + 1 : this.taskRegistry.length + 1,
 			rateLimitClock: this.rateLimitClock,
 		})
 
