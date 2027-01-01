@@ -382,6 +382,13 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 			}>
 			tool_choice?: any
 			parallel_tool_calls?: boolean
+			/**
+			 * Daybreak access programs. GPT-6.2 Cyber requires a Daybreak Red
+			 * organization approval and rejects requests that omit the
+			 * cyber program declaration.
+			 * https://developers.openai.com/api/docs/models/gpt-6.2-cyber
+			 */
+			access_programs?: { cyber: "daybreak_red" }
 		}
 
 		// Validate requested tier against model support; if not supported, omit.
@@ -428,6 +435,9 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 			...(promptCacheRetention ? { prompt_cache_retention: promptCacheRetention } : {}),
 			// Cache routing affinity key (body field, not the inert `session_id` header).
 			...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {}),
+			// GPT-6.2 Cyber is served only through the Daybreak Red access
+			// program; the API rejects its requests without this declaration.
+			...(model.id === "gpt-6.2-cyber" && { access_programs: { cyber: "daybreak_red" as const } }),
 			tools: (metadata?.tools ?? [])
 				.filter((tool) => tool.type === "function")
 				.map((tool) => {

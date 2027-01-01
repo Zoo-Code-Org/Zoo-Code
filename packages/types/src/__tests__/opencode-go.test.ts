@@ -15,6 +15,7 @@ import { reasoningEffortsExtended } from "../model.js"
 
 describe("opencode-go registry", () => {
 	const anthropicFormatModels = [
+		"claude-haiku-5-5",
 		"qwen4-max",
 		"qwen3.8-max",
 		"qwen3.8-flash",
@@ -30,9 +31,16 @@ describe("opencode-go registry", () => {
 		"glm-5.1",
 		"glm-5.2",
 		"glm-5.3",
+		"glm-5.3-fast",
+		"glm-5.4",
 		"kimi-k3",
+		"kimi-k3.1-pro",
+		"kimi-k3.1-pro-fast",
+		"kimi-k3.2-flash",
 		"kimi-k2.5",
 		"kimi-k2.6",
+		"minimax-m3.1-flash",
+		"minimax-m4",
 		"mimo-v2.5",
 		"mimo-v2.5-pro",
 		"mimo-v2.6-flash",
@@ -99,6 +107,29 @@ describe("opencode-go registry", () => {
 			expect(info?.inputPrice).toBe(3.0)
 			expect(info?.outputPrice).toBe(15.0)
 			expect(info?.cacheReadsPrice).toBe(0.3)
+		})
+
+		it("routes Claude Haiku 5.5 through the Anthropic Messages format with cache-write billing", () => {
+			const info = getOpencodeGoModelInfo("claude-haiku-5-5")
+			expect(info).toBeDefined()
+			expect(isOpencodeGoAnthropicFormatModel("claude-haiku-5-5")).toBe(true)
+			expect(info?.cacheWritesPrice).toBe(0.125)
+			expect(info?.cacheWritesPrice1h).toBe(0.2)
+			expect(info?.promptCacheTtlSupport).toEqual(["5m", "1h"])
+			expect(info?.supportsReasoningBinary).toBe(true)
+			expect(info?.supportsTemperature).toBe(false)
+		})
+
+		it("prices the Fast endpoints above their standard checkpoints", () => {
+			// The December fast endpoints (Kimi K3.1 Pro Fast, GLM-5.3 Fast)
+			// serve the same checkpoints as their standard models on priority
+			// capacity at roughly twice the published rates.
+			expect(getOpencodeGoModelInfo("kimi-k3.1-pro-fast")?.inputPrice).toBeGreaterThan(
+				getOpencodeGoModelInfo("kimi-k3.1-pro")?.inputPrice ?? 0,
+			)
+			expect(getOpencodeGoModelInfo("glm-5.3-fast")?.inputPrice).toBeGreaterThan(
+				getOpencodeGoModelInfo("glm-5.3")?.inputPrice ?? 0,
+			)
 		})
 
 		it("exposes current Qwen3.8 Max capabilities and Go pricing", () => {
@@ -303,6 +334,134 @@ describe("opencode-go registry", () => {
 
 	describe("opencodeGoModels registry invariants", () => {
 		it.each([
+			{
+				id: "glm-5.3-fast",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_000_000,
+					supportsImages: false,
+					supportsPromptCache: true,
+					supportsMaxTokens: true,
+					supportsReasoningEffort: ["low", "high", "max"],
+					inputPrice: 2.8,
+					outputPrice: 8.8,
+					cacheReadsPrice: 0.52,
+				},
+			},
+			{
+				id: "glm-5.4",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsMaxTokens: true,
+					supportsReasoningEffort: ["low", "high", "max"],
+					inputPrice: 1.4,
+					outputPrice: 4.4,
+					cacheReadsPrice: 0.26,
+				},
+			},
+			{
+				id: "kimi-k3.1-pro",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_048_576,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsMaxTokens: true,
+					supportsReasoningEffort: ["low", "high", "max"],
+					preserveReasoning: true,
+					reasoningEffort: "max",
+					inputPrice: 2.0,
+					outputPrice: 10.0,
+					cacheReadsPrice: 0.2,
+				},
+			},
+			{
+				id: "kimi-k3.1-pro-fast",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_048_576,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsMaxTokens: true,
+					supportsReasoningEffort: ["low", "high", "max"],
+					preserveReasoning: true,
+					reasoningEffort: "max",
+					inputPrice: 4.0,
+					outputPrice: 20.0,
+					cacheReadsPrice: 0.4,
+				},
+			},
+			{
+				id: "kimi-k3.2-flash",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_048_576,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsMaxTokens: true,
+					supportsReasoningEffort: ["low", "high", "max"],
+					preserveReasoning: true,
+					reasoningEffort: "max",
+					inputPrice: 0.3,
+					outputPrice: 1.2,
+					cacheReadsPrice: 0.006,
+				},
+			},
+			{
+				id: "minimax-m3.1-flash",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+					reasoningEffort: "max",
+					inputPrice: 0.15,
+					outputPrice: 0.6,
+					cacheReadsPrice: 0.015,
+				},
+			},
+			{
+				id: "minimax-m4",
+				expected: {
+					maxTokens: 131_072,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsPromptCache: true,
+					supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+					reasoningEffort: "max",
+					supportsTemperature: false,
+					inputPrice: 0.8,
+					outputPrice: 3.1,
+					cacheReadsPrice: 0.05,
+				},
+			},
+			{
+				id: "claude-haiku-5-5",
+				expected: {
+					maxTokens: 128_000,
+					contextWindow: 1_000_000,
+					supportsImages: true,
+					supportsPromptCache: true,
+					promptCacheTtlSupport: ["5m", "1h"],
+					supportsReasoningBinary: true,
+					supportsTemperature: false,
+					inputPrice: 0.1,
+					outputPrice: 0.5,
+					cacheWritesPrice: 0.125,
+					cacheReadsPrice: 0.01,
+					longContextPricing: {
+						thresholdTokens: 100_000,
+						inputPriceMultiplier: 5,
+						outputPriceMultiplier: 5,
+						cacheWritesPriceMultiplier: 5,
+						cacheReadsPriceMultiplier: 5,
+					},
+				},
+			},
 			{
 				id: "glm-5.3-flash",
 				expected: {

@@ -121,6 +121,42 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"GLM-5.3 Flash is Zhipu's fast multimodal coding and agent model with a 1M context window and configurable reasoning effort. Available via the Opencode Go plan.",
 	},
+	"glm-5.3-fast": {
+		// GLM-5.3 Fast serves the GLM-5.3 checkpoint on a priority endpoint at
+		// 2x the standard rates (https://opencode.ai/inference/go/v1/models,
+		// released 2026-12-20). Text-only input on the Go route.
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: false,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		inputPrice: 2.8,
+		outputPrice: 8.8,
+		cacheReadsPrice: 0.52,
+		description:
+			"GLM-5.3 Fast serves Zhipu's flagship GLM-5.3 model on a priority endpoint with the same 1M context window and configurable effort (Low/High/Max) at approximately twice the standard rates. Available via the Opencode Go plan.",
+	},
+	"glm-5.4": {
+		// GLM-5.4 (released 2026-12-03) restores image input on the flagship
+		// line and keeps the GLM-5.3 capability set (1M context, 128k output,
+		// always-on reasoning with Low/High/Max effort).
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		inputPrice: 1.4,
+		outputPrice: 4.4,
+		cacheReadsPrice: 0.26,
+		description:
+			"GLM-5.4 is Zhipu's flagship Loop Transformer coding and agent model with a 1M context window, 128k max output, image input, and always-on reasoning with configurable effort (Low/High/Max). Available via the Opencode Go plan.",
+	},
 	"glm-5.2": {
 		maxTokens: 131_072,
 		contextWindow: 1_000_000,
@@ -155,6 +191,68 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.3,
 		description:
 			"Kimi K3 is Moonshot AI's flagship model with 2.8 trillion parameters, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
+	},
+	"kimi-k3.1-pro": {
+		// Kimi K3.1 Pro (released 2026-10-23). Go pricing matches Moonshot
+		// direct ($2 in / $2 5m cache write / $0.20 cache read / $10 out per
+		// 1M tokens).
+		maxTokens: 131_072,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheReadsPrice: 0.2,
+		description:
+			"Kimi K3.1 Pro is the first model of the K3.1 series and Kimi's most capable flagship to date, with native visual understanding, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
+	},
+	"kimi-k3.1-pro-fast": {
+		// Kimi K3.1 Pro Fast (released 2026-12-20) serves the K3.1 Pro
+		// checkpoint on a priority endpoint at 2x the standard rates
+		// (https://opencode.ai/inference/go/v1/models). The Go route reports a
+		// $0.40 cache-read price (2x the standard $0.20).
+		maxTokens: 131_072,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		inputPrice: 4.0,
+		outputPrice: 20.0,
+		cacheReadsPrice: 0.4,
+		description:
+			"Kimi K3.1 Pro Fast serves Kimi's K3.1 Pro flagship on a priority endpoint with the same 1M context window, native visual understanding, and configurable effort (low/high/max) at approximately twice the standard rates. Available via the Opencode Go plan.",
+	},
+	"kimi-k3.2-flash": {
+		// Kimi K3.2 Flash (released 2026-12-22) is Kimi's first Flash model:
+		// always-on thinking, image and video input, and flat rates across the
+		// 1M context window ($0.30 in / $0.30 5m cache write / $0.006 cache
+		// read / $1.20 out per 1M tokens). Temperature is fixed at 1.0 and
+		// reasoning effort is configurable (vendor default max; the Go route
+		// exposes low/high/max).
+		// https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart
+		maxTokens: 131_072,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		inputPrice: 0.3,
+		outputPrice: 1.2,
+		cacheReadsPrice: 0.006,
+		description:
+			"Kimi K3.2 Flash is Kimi's fast, cost-efficient multimodal model for high-volume, latency-sensitive coding and agentic work, with a 1M context window, image and video input, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
 	},
 	"kimi-k2.5": {
 		maxTokens: 16_384,
@@ -355,6 +453,49 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.06,
 		description:
 			"MiniMax M3, a frontier multimodal coding model with a 1M context window, agentic reasoning, and tool use. Available via the Opencode Go plan.",
+	},
+
+	"minimax-m3.1-flash": {
+		// MiniMax M3.1 Flash (released 2026-10-19) is the cost-efficient
+		// frontier multimodal coding model on the Go chat-completions route.
+		// The route reports configurable effort levels and a 512k output
+		// ceiling (https://opencode.ai/inference/go/v1/models).
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		preserveReasoning: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		reasoningEffort: "max",
+		inputPrice: 0.15,
+		outputPrice: 0.6,
+		cacheReadsPrice: 0.015,
+		description:
+			"MiniMax M3.1 Flash, MiniMax's cost-efficient frontier multimodal coding model with a 1M context window, image and video input, and tunable thinking. Available via the Opencode Go plan.",
+	},
+	"minimax-m4": {
+		// MiniMax M4 (released 2026-12-03) is the open-weight multimodal
+		// flagship. On Go it uses the OpenAI chat-completions route (the
+		// gateway's recommended API for this model), which reports
+		// configurable effort levels and rejects temperature
+		// (https://opencode.ai/inference/go/v1/models).
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		preserveReasoning: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		reasoningEffort: "max",
+		supportsTemperature: false,
+		inputPrice: 0.8,
+		outputPrice: 3.1,
+		cacheReadsPrice: 0.05,
+		description:
+			"MiniMax M4, MiniMax's flagship coding model with native multimodal (image and video) input, a 1M context window, and always-on interleaved thinking, built for long-horizon agent and coding tasks. Available via the Opencode Go plan.",
 	},
 
 	// --- Alibaba Qwen ---
@@ -750,6 +891,43 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"Muse Spark 1.2 Contributor is Meta's multimodal coding model with a 1M context window. Available via the Opencode Go plan.",
 	},
+	// --- Anthropic Claude ---
+	"claude-haiku-5-5": {
+		// Claude Haiku 5.5 (released 2026-10-07) is Anthropic's
+		// latency-sensitive model. It routes through the Go Anthropic Messages
+		// endpoint (see OPENCODE_GO_ANTHROPIC_FORMAT_MODELS), so client-side
+		// cache_control injection applies and cache writes are billed.
+		// Prompts over 100,000 tokens bill at 5x the standard rates on Go;
+		// static estimates use the standard rates plus the tier multipliers.
+		// https://opencode.ai/inference/go/v1/models
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		promptCacheTtlSupport: ["5m", "1h"],
+		supportsMaxTokens: true,
+		inputPrice: 0.1,
+		outputPrice: 0.5,
+		cacheWritesPrice: 0.125,
+		cacheWritesPrice1h: 0.2,
+		cacheReadsPrice: 0.01,
+		longContextPricing: {
+			thresholdTokens: 100_000,
+			inputPriceMultiplier: 5,
+			outputPriceMultiplier: 5,
+			cacheWritesPriceMultiplier: 5,
+			cacheReadsPriceMultiplier: 5,
+		},
+		// Haiku 5.5 uses the same adaptive-thinking / binary-toggle convention
+		// as on the direct Anthropic provider path: manual extended thinking
+		// (budget_tokens) is not accepted, and sampling parameters must be
+		// omitted.
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Haiku 5.5 is the fastest, most efficient Claude 5.5 model, built for high-volume, latency-sensitive coding and agent work. Available via the Opencode Go plan.",
+	},
 }
 
 /**
@@ -769,6 +947,8 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
  * with the Go model table.
  */
 export const OPENCODE_GO_ANTHROPIC_FORMAT_MODELS = new Set<string>([
+	// --- Anthropic Claude ---
+	"claude-haiku-5-5",
 	// --- Alibaba Qwen ---
 	"qwen4-max",
 	"qwen3.8-max",
