@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+    - name: Share an early feature idea
+      url: https://github.com/Zoo-Code-Org/Zoo-Code/discussions
+      about: Ask for feedback before you file a feature request.
+    - name: View the Zoo Code Roadmap
+      url: https://github.com/orgs/Zoo-Code-Org/projects/2
+      about: See the status of accepted features and platform work.
     - name: Leave a Review
       url: https://marketplace.visualstudio.com/items?itemName=ZooCodeOrganization.zoo-code&ssr=false#review-details
       about: Enjoying Zoo Code? Leave a review here!

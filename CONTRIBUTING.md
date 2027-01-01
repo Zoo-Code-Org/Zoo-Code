@@ -36,6 +36,8 @@ All contributors must follow our [Code of Conduct](./CODE_OF_CONDUCT.md).
 
 Our roadmap shows the direction of the project. Align your contributions with these goals:
 
+The detailed roadmap lives in [ROADMAP.md](ROADMAP.md). It explains where to report bugs, share ideas, and track accepted work. It also defines a scope and a feedback path for each contribution bucket.
+
 ### Reliability First
 
 - Make diff editing and command execution reliable every time.
