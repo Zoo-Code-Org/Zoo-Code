@@ -1331,6 +1331,46 @@ describe("executeRemoteCommand", () => {
 				expect(results()).toEqual([failed, failed])
 			})
 
+			it("checks the ask right before it sends, so that of two answers only the first gets through", async () => {
+				const { state, log, host } = setup()
+				const receiver = host.getCurrentTask
+				host.getCurrentTask = () => ({
+					...receiver()!,
+					submitMessage: async (text) => {
+						log.push(text)
+						state.askTs = 43
+					},
+				})
+				const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+				const handledCommands: ZooRemoteHandledCommands = new Map()
+
+				await Promise.all(
+					["first", "second"].map((text) =>
+						executeRemoteCommand({
+							command: {
+								commandId: text,
+								type,
+								taskId: "t1",
+								payload: { text, mode: "code", askTs: 42 },
+							},
+							epoch: 1,
+							client: { ackCommand },
+							host,
+							handledCommands,
+						}),
+					),
+				)
+
+				expect(log).toEqual(["i1 in code", "i1 in code", "first"])
+				expect(ackCommand.mock.calls.map(([ack]) => ack)).toEqual(
+					expect.arrayContaining([
+						{ commandId: "first", status: "acked" },
+						expect.objectContaining({ commandId: "second", status: "failed", errorCode: "ask_mismatch" }),
+					]),
+				)
+				expect(ackCommand).toHaveBeenCalledTimes(2)
+			})
+
 			it("keeps the text back when the session ended during the switch, also in the next one", async () => {
 				const { state, log, switchMode, deliver, results } = setup()
 				switchMode.mockImplementation(async (_mode, _open, beforeApply) => {
