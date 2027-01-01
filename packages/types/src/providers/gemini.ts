@@ -28,11 +28,10 @@ export const geminiModels = {
 		supportsReasoningBudget: false,
 		supportsTemperature: false,
 		// Track price updates: https://github.com/Zoo-Code-Org/Zoo-Code/issues/2642
-		// TODO (2027-01-01): Set input to $1.50, output to $7.50, and cache reads to $0.15 per million tokens.
 		// Google lists cache storage per hour, not a separate cache write price.
-		inputPrice: 0.75,
-		outputPrice: 3.75,
-		cacheReadsPrice: 0.075,
+		inputPrice: 1.5,
+		outputPrice: 7.5,
+		cacheReadsPrice: 0.15,
 	},
 	// https://aistudio.google.com/docs/models/gemini-4-carbon
 	"gemini-4-carbon": {
@@ -46,10 +45,11 @@ export const geminiModels = {
 		supportsReasoningBudget: false,
 		supportsTemperature: false,
 		// Track price updates: https://github.com/Zoo-Code-Org/Zoo-Code/issues/2642
-		// TODO (2026-12-01): Set input to $4, output to $20, and cache reads to $0.20 per million tokens.
-		inputPrice: 2,
-		outputPrice: 10,
-		cacheReadsPrice: 0.1,
+		// Intro pricing ended Dec 1, 2026: input $4, output $20, and cache
+		// reads $0.20 per million tokens on the paid tier.
+		inputPrice: 4,
+		outputPrice: 20,
+		cacheReadsPrice: 0.2,
 	},
 	// https://aistudio.google.com/docs/models/gemini-4-hydrogen
 	"gemini-4-hydrogen": {
@@ -98,7 +98,11 @@ export const geminiModels = {
 	},
 	// https://cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-4-argon
 	"gemini-4-argon": {
-		maxTokens: 65_536, // Single-request streaming cap; long decodes up to 1M via continuation tokens.
+		// Deprecated Dec 15, 2026: requests from existing projects route to
+		// gemini-4-carbon at Carbon rates; new projects cannot select it.
+		// https://aistudio.google.com/docs/models#all-gemini-4-models
+		deprecated: true,
+		maxTokens: 65_536,
 		contextWindow: 1_048_576, // Shared across input, thinking, and output tokens.
 		supportsImages: true,
 		// Implicit caching only (automatic for prompt prefixes >= 6,144 tokens);
@@ -110,11 +114,12 @@ export const geminiModels = {
 		supportsReasoningBudget: false,
 		// The backend ignores temperature/top_p/top_k.
 		supportsTemperature: false,
-		// Promo pricing through Nov 30, 2026; from Dec 1, 2026: input $4.00,
-		// output $20.00, cached input $0.20 per 1M tokens.
-		inputPrice: 2.0,
-		outputPrice: 10.0, // Includes thinking tokens.
-		cacheReadsPrice: 0.1,
+		// Intro pricing ended Dec 1, 2026: input $4, output $20, and cached
+		// input $0.20 per 1M tokens, matching the Carbon rates that routed
+		// requests are billed at.
+		inputPrice: 4,
+		outputPrice: 20, // Includes thinking tokens.
+		cacheReadsPrice: 0.2,
 	},
 	"gemini-3.7-flash": {
 		maxTokens: 65_536,

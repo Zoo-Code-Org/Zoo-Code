@@ -219,10 +219,12 @@ describe("AwsBedrockHandler", () => {
 				["anthropic.claude-sonnet-4-5-20250929-v1:0", 64_000],
 				["anthropic.claude-sonnet-4-6", 64_000],
 				["anthropic.claude-sonnet-5", 128_000],
+				["anthropic.claude-sonnet-5-6", 128_000],
 				["anthropic.claude-opus-4-7", 128_000],
 				["anthropic.claude-opus-4-8", 128_000],
 				["anthropic.claude-opus-5", 128_000],
 				["anthropic.claude-opus-5-5", 128_000],
+				["anthropic.claude-opus-5-6", 128_000],
 				["anthropic.claude-haiku-5-5", 128_000],
 			] as const
 		).flatMap(([apiModelId, ceiling]) =>
@@ -238,7 +240,13 @@ describe("AwsBedrockHandler", () => {
 	)(
 		"exposes $apiModelId output ceiling without raising request defaults (reasoning effort: $enableReasoningEffort, modelMaxTokens: $modelMaxTokens)",
 		async ({ apiModelId, ceiling, enableReasoningEffort, modelMaxTokens }) => {
-			const provider = new AwsBedrockHandler({ apiModelId, enableReasoningEffort, modelMaxTokens })
+			const provider = new AwsBedrockHandler({
+				apiModelId,
+				enableReasoningEffort,
+				modelMaxTokens,
+				awsRegion: "us-east-1",
+				awsUseCrossRegionInference: true,
+			})
 			const modelInfo = provider.getModel().info
 			expect(modelInfo.maxTokens).toBe(ceiling)
 			provider["client"].send = vi.fn().mockResolvedValue({ stream: asyncStreamFrom([]) })
@@ -1282,6 +1290,34 @@ describe("AwsBedrockHandler", () => {
 
 			expect(handler.getModel().id).toBe("global.anthropic.claude-sonnet-5-5")
 		})
+
+		it.each([
+			["anthropic.claude-sonnet-5-6", 2, 10, 2.5, 4, 0.1],
+			["anthropic.claude-opus-5-6", 4, 20, 5, 8, 0.2],
+		])(
+			"returns cache and pricing metadata for %s",
+			(apiModelId, inputPrice, outputPrice, cacheWritesPrice, cacheWritesPrice1h, cacheReadsPrice) => {
+				const handler = new AwsBedrockHandler({
+					apiModelId,
+					awsRegion: "us-east-1",
+					awsUseGlobalInference: true,
+				})
+				expect(handler.getModel()).toMatchObject({
+					id: `global.${apiModelId}`,
+					info: {
+						inputPrice,
+						outputPrice,
+						cacheWritesPrice,
+						cacheWritesPrice1h,
+						cacheReadsPrice,
+						minTokensPerCachePoint: 512,
+						maxCachePoints: 4,
+						cachableFields: ["system", "messages", "tools"],
+					},
+				})
+				expect(handler.getModel().info.promptCacheTtlSupport).toBeUndefined()
+			},
+		)
 
 		it("should return Claude Opus 5 model info", () => {
 			const handler = new AwsBedrockHandler({
@@ -2339,6 +2375,37 @@ describe("AwsBedrockHandler", () => {
 			expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
 		})
 
+		it.each(
+			["anthropic.claude-opus-5-6", "anthropic.claude-sonnet-5-6"].flatMap((apiModelId) => [
+				{
+					apiModelId,
+					awsRegion: "us-east-1",
+					awsUseCrossRegionInference: false,
+					hint: "Use geographic cross-region inference",
+				},
+				{
+					apiModelId,
+					awsRegion: "eu-west-1",
+					awsUseCrossRegionInference: true,
+					hint: "Use global inference (worldwide routing)",
+				},
+				{ apiModelId, awsRegion: "us-gov-west-1", awsUseCrossRegionInference: true, hint: "custom ARN" },
+			]),
+		)(
+			"rejects an invalid route for $apiModelId in $awsRegion before sending",
+			async ({ apiModelId, awsRegion, awsUseCrossRegionInference, hint }) => {
+				const provider = new AwsBedrockHandler({
+					apiModelId,
+					awsRegion,
+					awsUseCrossRegionInference,
+				})
+				await expect(provider.createMessage("System prompt", messages).next()).rejects.toThrow(hint)
+				await expect(provider.completePrompt("Hello")).rejects.toThrow(hint)
+				expect(mockConverseStreamCommand).not.toHaveBeenCalled()
+				expect(ConverseCommand).not.toHaveBeenCalled()
+			},
+		)
+
 		it.each([
 			"anthropic.claude-fable-5",
 			"anthropic.claude-fable-5-1",
@@ -2346,10 +2413,14 @@ describe("AwsBedrockHandler", () => {
 			"anthropic.claude-mythos-5-2",
 			"anthropic.claude-opus-5-5",
 			"global.anthropic.claude-opus-5-5",
+			"anthropic.claude-sonnet-5-6",
+			"anthropic.claude-opus-5-6",
 		])("omits thinking for adaptive-only %s when reasoning is disabled", async (apiModelId) => {
 			// These models reject thinking.type "disabled" with a 400.
 			const provider = new AwsBedrockHandler({
 				apiModelId,
+				awsRegion: "us-east-1",
+				awsUseGlobalInference: apiModelId.endsWith("-5-6"),
 				enableReasoningEffort: false,
 				modelMaxTokens: 32_000,
 			})
@@ -2360,32 +2431,39 @@ describe("AwsBedrockHandler", () => {
 			expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
 		})
 
-		it.each(["anthropic.claude-fable-5-2", "anthropic.claude-mythos-5-2"])(
-			"sends adaptive thinking for %s when reasoning is enabled",
-			async (apiModelId) => {
-				const provider = new AwsBedrockHandler({ apiModelId, enableReasoningEffort: true })
-				expect(provider.getModel().info).toMatchObject({
-					maxTokens: 128_000,
-					contextWindow: 1_000_000,
-					supportsImages: true,
-					supportsPromptCache: true,
-					supportsReasoningBudget: true,
-					supportsReasoningBinary: true,
-					supportsTemperature: false,
-				})
+		it.each([
+			"anthropic.claude-fable-5-2",
+			"anthropic.claude-mythos-5-2",
+			"anthropic.claude-sonnet-5-6",
+			"anthropic.claude-opus-5-6",
+		])("sends adaptive thinking for %s when reasoning is enabled", async (apiModelId) => {
+			const provider = new AwsBedrockHandler({
+				apiModelId,
+				enableReasoningEffort: true,
+				awsRegion: "us-east-1",
+				awsUseGlobalInference: apiModelId.endsWith("-5-6"),
+			})
+			expect(provider.getModel().info).toMatchObject({
+				maxTokens: 128_000,
+				contextWindow: 1_000_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsReasoningBudget: true,
+				supportsReasoningBinary: true,
+				supportsTemperature: false,
+			})
 
-				await collectStream(provider.createMessage("System prompt", messages))
+			await collectStream(provider.createMessage("System prompt", messages))
 
-				const commandArg = mockConverseStreamCommand.mock.calls[0][0]
-				expect(commandArg.additionalModelRequestFields).toEqual(
-					expect.objectContaining({
-						thinking: { type: "adaptive", display: "summarized" },
-						output_config: { effort: "xhigh" },
-					}),
-				)
-				expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
-			},
-		)
+			const commandArg = mockConverseStreamCommand.mock.calls[0][0]
+			expect(commandArg.additionalModelRequestFields).toEqual(
+				expect.objectContaining({
+					thinking: { type: "adaptive", display: "summarized" },
+					output_config: { effort: "xhigh" },
+				}),
+			)
+			expect(commandArg.inferenceConfig?.temperature).toBeUndefined()
+		})
 
 		it("should still send temperature and budget_tokens thinking for older Claude Opus 4.6", async () => {
 			// Regression guard: the adaptive-thinking branch must NOT activate for 4.6 or earlier.
