@@ -118,6 +118,7 @@ import {
 	isOnProvider,
 	isZooRemoteControlSessionActive,
 	isZooRemoteControlTaskConsented,
+	OpenedTaskFailedError,
 	wasDeletedFrom,
 } from "@roo-code/core"
 import { MarketplaceManager } from "../../services/marketplace"
@@ -784,11 +785,15 @@ export class ClineProvider
 		// Perform special setup provider specific tasks.
 		if (!skipPreparation) await this.performPreparationTasks(task)
 
-		// Ensure getState() resolves correctly.
-		const state = await this.getState()
+		// Ensure getState() resolves correctly. The task stays open if it does not.
+		try {
+			const state = await this.getState()
 
-		if (!state || typeof state.mode !== "string") {
-			throw new Error(t("common:errors.retrieve_current_mode"))
+			if (!state || typeof state.mode !== "string") {
+				throw new Error(t("common:errors.retrieve_current_mode"))
+			}
+		} catch (error) {
+			throw new OpenedTaskFailedError(task.taskId, error)
 		}
 		this.taskRegistry.deliverRemoteMessages(task.taskId, task)
 	}

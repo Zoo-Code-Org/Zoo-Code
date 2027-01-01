@@ -6,13 +6,13 @@ import { providerIdentifiers, RooCodeEventName, TaskStatus, zooGatewayDefaultMod
 import {
 	getZooRemoteControlAvailable,
 	isZooRemoteControlTaskConsented,
-	OpenedTaskStoppedError,
+	OpenedTaskFailedError,
+	remoteSegments,
 	type ZooRemoteControlClient,
 	ZooRemoteServerWait,
 } from "@roo-code/core"
 
 import { ZooRemoteControlBridge } from "../ZooRemoteControlBridge"
-import { remoteSegments } from "../../../shared/mentionSegments"
 
 vi.mock("vscode", () => ({
 	workspace: {
@@ -2145,7 +2145,7 @@ describe("ZooRemoteControlBridge", () => {
 
 	it("reports a resume as failed when the user stopped the task before it was ready", async () => {
 		useLiveTask()
-		api.resumeTask.mockRejectedValueOnce(new OpenedTaskStoppedError("task-1"))
+		api.resumeTask.mockRejectedValueOnce(new OpenedTaskFailedError("task-1"))
 		const bridge = await activateEligibleBridge()
 		client.getCommands.mockResolvedValueOnce({
 			ok: true,

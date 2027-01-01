@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { clineAsks } from "@roo-code/types"
 
-import { executeRemoteCommand as executeWithHandledCommands, OpenedTaskStoppedError } from "../executeRemoteCommand.js"
+import { executeRemoteCommand as executeWithHandledCommands, OpenedTaskFailedError } from "../executeRemoteCommand.js"
 import { RemoteCommandQueue } from "../remoteCommandQueue.js"
 import type {
 	ZooRemoteCommandHost,
@@ -1115,7 +1115,7 @@ describe("executeRemoteCommand", () => {
 		const fail = async (beforeReplace: () => void): Promise<never> => {
 			beforeReplace()
 			open = liveTask({ taskId: "t2", instanceId: "i2" })
-			throw openedTaskId ? new OpenedTaskStoppedError(openedTaskId) : new Error("the history cannot be read")
+			throw openedTaskId ? new OpenedTaskFailedError(openedTaskId) : new Error("the history cannot be read")
 		}
 		const started = vi.fn()
 		const startNewTask = vi.fn(async (_text: string, beforeReplace: () => void) => {

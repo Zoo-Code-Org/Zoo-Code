@@ -13,8 +13,6 @@ export const userText = (segments: MentionSegment[]): string =>
 
 export const userSegments = (text: string): MentionSegment[] => (text ? [{ text, source: "user" }] : [])
 
-export const remoteSegments = (text: string): MentionSegment[] => (text ? [{ text, source: "remote" }] : [])
-
 export const generatedSegments = (text: string): MentionSegment[] => (text ? [{ text, source: "generated" }] : [])
 
 /** Drops empty parts and joins neighbors that have the same source. */

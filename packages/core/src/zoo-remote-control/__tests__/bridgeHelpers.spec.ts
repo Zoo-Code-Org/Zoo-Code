@@ -1,16 +1,14 @@
 import { describe, expect, it } from "vitest"
 
-import { providerIdentifiers, TaskStatus, type ClineAsk, type ClineMessage } from "@roo-code/types"
+import { providerIdentifiers, TaskStatus, type ClineMessage } from "@roo-code/types"
 
 import type { ZooRemoteEvent } from "../types.js"
 import {
-	askTakingText,
 	assertOnProvider,
 	currentStatusEventType,
 	isOnProvider,
 	isOutdatedCompletion,
 	isStaleAskResponse,
-	waitingAsk,
 	wasDeletedFrom,
 	withoutDeletedMessages,
 	withoutEventsInSnapshot,
@@ -453,29 +451,6 @@ describe("isStaleAskResponse", () => {
 		{ askResponse: "yesButtonClicked", askTs: undefined, open: undefined, stale: false },
 	])("is $stale for $askResponse to prompt $askTs when prompt $open is open", ({ open, stale, ...answer }) => {
 		expect(isStaleAskResponse(answer, open)).toBe(stale)
-	})
-})
-
-describe("waitingAsk and askTakingText", () => {
-	const task = (ask: ClineAsk, pending = true) => ({
-		hasPendingAsk: () => pending,
-		lastMessageTs: 2,
-		clineMessages: [
-			{ ts: 1, ask: "tool" as const },
-			{ ts: 2, ask: "followup" as const },
-			{ ts: 2, ask },
-			{ ts: 2 },
-		],
-	})
-
-	it("finds the last prompt at the current timestamp, and only while one waits", () => {
-		expect(waitingAsk(task("command"))).toBe("command")
-		expect(waitingAsk(task("command", false))).toBeUndefined()
-	})
-
-	it("leaves out a prompt that reads only the button", () => {
-		expect(askTakingText(task("command"))).toBe("command")
-		expect(askTakingText(task("api_req_failed"))).toBeUndefined()
 	})
 })
 

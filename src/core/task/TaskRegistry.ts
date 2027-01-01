@@ -1,5 +1,7 @@
 import type { QueuedMessage } from "@roo-code/types"
 
+import { MessageQueueService } from "../message-queue/MessageQueueService"
+
 import { type Task } from "./Task"
 
 /**
@@ -48,7 +50,9 @@ export class TaskRegistry {
 	 * nothing, because nobody would read it there.
 	 */
 	deliverRemoteMessages(taskId: string, next: Task): void {
-		const remote = this.undelivered.get(taskId)?.flatMap((queued) => queued.filter((m) => m.remote))
+		// The old text of one that is being edited must not be sent. Its editor gets the new text back as a draft.
+		const isReady = (m: QueuedMessage) => m.remote && !MessageQueueService.beingEdited.has(m)
+		const remote = this.undelivered.get(taskId)?.flatMap((queued) => queued.filter(isReady))
 		if (!remote || next.abort || this.tasks.get(next.taskId) !== next) return
 		this.undelivered.delete(taskId)
 		if (remote.length > 0) next.messageQueueService.putFirst(remote)

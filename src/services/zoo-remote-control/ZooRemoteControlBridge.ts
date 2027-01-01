@@ -5,9 +5,10 @@ import {
 	currentStatusEventType,
 	executeRemoteCommand,
 	gatewayModelPatch,
-	OpenedTaskStoppedError,
+	OpenedTaskFailedError,
 	refuseInvalidCommands,
 	RemoteCommandQueue,
+	remoteSegments,
 	type ZooRemoteHandledCommands,
 	isOutdatedCompletion,
 	wasDeletedFrom,
@@ -40,7 +41,6 @@ import { providerIdentifiers, RooCodeEventName, type ClineMessage, type RooCodeA
 import type { Task } from "../../core/task/Task"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
 import type { API } from "../../extension/api"
-import { remoteSegments } from "../../shared/mentionSegments"
 import { getAllModes } from "../../shared/modes"
 import { Package } from "../../shared/package"
 import { getCachedZooCodeToken, getZooCodeBaseUrl, onZooCodeTokenChanged } from "../zoo-code-auth"
@@ -780,7 +780,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		const options = { segments: remoteSegments(text), beforeReplace, beforeRun: (t: Task) => this.resetChat(t) }
 		const task = await this.refreshChatOnFailure(this.provider.createTask(text, undefined, undefined, options))
 		// The user no longer wants it, so it is not shared, and the dashboard learns that it never ran.
-		if (task.abort || task.abandoned) throw new OpenedTaskStoppedError(task.taskId)
+		if (task.abort || task.abandoned) throw new OpenedTaskFailedError(task.taskId)
 		// The session may have ended while the task started; a late start must not share it again.
 		if (this.isLifecycleCurrent(epoch) && this.evaluateEligible()) this.consentTask(task.taskId)
 		void this.flushEvents()

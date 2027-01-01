@@ -279,9 +279,13 @@ export const webviewMessageHandler = async (
 	async function resolveForOpenTask(segments: MentionSegment[]) {
 		const { text, images } = message
 		const resolved = await resolveIncomingImages({ text, images, segments })
-		if (!resolved.task && (text || images?.length))
-			await provider.postMessageToWebview({ type: "invoke", invoke: "setChatBoxMessage", text, images, segments })
+		if (!resolved.task && (text || images?.length)) await returnDraft(message)
 		return resolved
+	}
+	/** Puts text that could not be sent or saved back in the chat box. */
+	function returnDraft({ text, images, segments }: { text?: string; images?: string[]; segments?: unknown }) {
+		const draft = { text, images, segments: segmentsOf({ text, segments }) }
+		return provider.postMessageToWebview({ type: "invoke", invoke: "setChatBoxMessage", ...draft })
 	}
 	// Fails closed: segments that are missing or do not match the text are all generated.
 	const segmentsOf = (message: { text?: string; segments?: unknown }) =>
@@ -4378,7 +4382,9 @@ export const webviewMessageHandler = async (
 					} catch (error) {
 						provider.log(`[editQueuedMessage] Image scan failed: ${error}`)
 					}
-					queue.commitEdit(id, token, text, images, given)
+					const saved = queue.commitEdit(id, token, text, images, given)
+					// The task closed meanwhile, and its queue with it.
+					if (!saved && provider.getCurrentTask()?.messageQueueService !== queue) await returnDraft(edit.data)
 				} else {
 					provider.log("[editQueuedMessage] Edit dropped: the message already left the queue.")
 				}

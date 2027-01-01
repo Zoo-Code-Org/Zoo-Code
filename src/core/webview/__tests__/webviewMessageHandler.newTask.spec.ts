@@ -422,6 +422,21 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			)
 		})
 
+		it.each([
+			{ when: "its task closed during the image scan", closes: true, returned: true },
+			{ when: "the message left the queue of the open task", closes: false, returned: false },
+		])("returns an edit that could not be saved as a draft only when $when", async ({ closes, returned }) => {
+			currentTask.messageQueueService.commitEdit.mockReturnValueOnce(false)
+			resolveImageMentions.mockImplementationOnce(async () => {
+				if (closes) provider.getCurrentTask.mockReturnValue(undefined)
+				return { text: "", images: ["data:resolved"] }
+			})
+			provider.postMessageToWebview.mockClear()
+			await edit({ id: "q1", text, images: ["data:old"], segments })
+			const draft = { type: "invoke", invoke: "setChatBoxMessage", text, images: ["data:old"], segments }
+			expect(provider.postMessageToWebview.mock.calls).toEqual(returned ? [[draft]] : [])
+		})
+
 		it("scans nothing and logs when the message has left the queue", async () => {
 			currentTask.messageQueueService.beginEdit.mockReturnValueOnce(undefined)
 			resolveImageMentions.mockClear()

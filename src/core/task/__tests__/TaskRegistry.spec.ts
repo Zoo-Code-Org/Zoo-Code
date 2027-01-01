@@ -66,6 +66,21 @@ describe("TaskRegistry", () => {
 			expect([stopping, restored].map(texts)).toEqual([[], ["first"]])
 		})
 
+		it("leave out one whose edit was not saved before its queue closed, and take a saved edit", () => {
+			const r = new TaskRegistry()
+			const queue = new MessageQueueService()
+			const [saved, unsaved] = ["old a", "old b"].map(
+				(text) => queue.addMessage(text, undefined, undefined, { remote: true })!.id,
+			)
+			queue.commitEdit(saved!, queue.beginEdit(saved!)!, "new a")
+			queue.beginEdit(unsaved!)
+			r.keepRemoteMessages("a", queue.messages)
+			queue.dispose()
+			const reopened = makeOpenTask("a")
+			open(r, reopened)
+			expect(texts(reopened)).toEqual(["new a"])
+		})
+
 		it("can go to the task that takes over, and then not to the one they were for", () => {
 			const r = new TaskRegistry()
 			keep(r, "parent", "first")

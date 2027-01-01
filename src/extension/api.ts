@@ -27,7 +27,7 @@ import {
 	type MentionSegment,
 } from "@roo-code/types"
 
-import { OpenedTaskStoppedError } from "@roo-code/core"
+import { OpenedTaskFailedError } from "@roo-code/core"
 import { IpcServer } from "@roo-code/ipc"
 import { userSegments } from "../shared/mentionSegments"
 
@@ -280,7 +280,7 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		const { historyItem } = await this.sidebarProvider.getTaskWithId(taskId)
 		const task = await this.sidebarProvider.createTaskWithHistoryItem(historyItem, options)
 		// Only a remote session passes options. It must not report a task that was stopped or closed before it ran.
-		if (options && (task.abort || task.abandoned)) throw new OpenedTaskStoppedError(taskId)
+		if (options && (task.abort || task.abandoned)) throw new OpenedTaskFailedError(taskId)
 
 		if (this.sidebarProvider.viewLaunched) {
 			await this.sidebarProvider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })

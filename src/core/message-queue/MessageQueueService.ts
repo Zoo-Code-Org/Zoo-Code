@@ -16,6 +16,8 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 	private _messages: QueuedMessage[]
 	private claimedMessageIds = new Set<string>()
 	private editTokens = new Map<string, number>()
+	/** Messages whose edit has not been saved. Saving replaces the message, so none has to be taken out. */
+	static readonly beingEdited = new WeakSet<QueuedMessage>()
 	private editSeq = 0
 	// Each blocked drain keeps the ids that edits held. See docs/architecture/tla/QueueDrainRetry.tla.
 	private blockedDrains: string[][] = []
@@ -92,6 +94,7 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		this.claimedMessageIds.add(id)
 		const token = ++this.editSeq
 		this.editTokens.set(id, token)
+		MessageQueueService.beingEdited.add(message)
 		return token
 	}
 

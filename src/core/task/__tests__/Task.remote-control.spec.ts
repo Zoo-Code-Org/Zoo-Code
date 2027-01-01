@@ -1,4 +1,4 @@
-import { executeRemoteCommand, type ZooRemoteCommand } from "@roo-code/core"
+import { executeRemoteCommand, remoteSegments, type ZooRemoteCommand } from "@roo-code/core"
 
 import { providerIdentifiers, RooCodeEventName, type ClineMessage } from "@roo-code/types"
 
@@ -6,7 +6,7 @@ import { Task } from "../Task"
 import type { ClineProvider } from "../../webview/ClineProvider"
 import { webviewMessageHandler } from "../../webview/webviewMessageHandler"
 import { setAbortLatch } from "../../../test-utils/run-state"
-import { joinSegments, remoteSegments, userSegments } from "../../../shared/mentionSegments"
+import { joinSegments, userSegments } from "../../../shared/mentionSegments"
 import { toRemoteHostTask } from "../../../services/zoo-remote-control/remoteHostTask"
 
 /** Private fields the tests set on a task built without its constructor. */

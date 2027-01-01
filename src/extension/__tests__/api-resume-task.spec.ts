@@ -1,6 +1,6 @@
 import type * as vscode from "vscode"
 
-import { OpenedTaskStoppedError } from "@roo-code/core"
+import { OpenedTaskFailedError } from "@roo-code/core"
 
 import { API } from "../api"
 import { ClineProvider } from "../../core/webview/ClineProvider"
@@ -62,7 +62,7 @@ describe("API - resumeTask of a task that never runs", () => {
 		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
 		const api = new API(outputChannel, sidebar as unknown as ClineProvider, makeClineProviderFactory())
 		const error = await api.resumeTask("task-1", { beforeReplace: vi.fn() }).catch((e: unknown) => e)
-		expect(error).toBeInstanceOf(OpenedTaskStoppedError)
+		expect(error).toBeInstanceOf(OpenedTaskFailedError)
 		expect(error).toMatchObject({ openedTaskId: "task-1", message: "The task was stopped before it ran" })
 		await expect(api.resumeTask("task-1")).resolves.toBeUndefined()
 	})

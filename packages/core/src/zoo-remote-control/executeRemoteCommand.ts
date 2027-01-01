@@ -114,10 +114,16 @@ function currentTaskIsPrivate(host: ZooRemoteCommandHost): boolean {
 	return task !== undefined && !host.isTaskConsented(task.taskId)
 }
 
-/** A start or resume rejects with this when the user stopped or closed the task it had opened, before that ran. */
-export class OpenedTaskStoppedError extends Error {
-	constructor(readonly openedTaskId: string) {
-		super("The task was stopped before it ran")
+/**
+ * A start or resume rejects with this when it had opened its task and then failed. Without a cause, the user stopped or
+ * closed that task before it ran.
+ */
+export class OpenedTaskFailedError extends Error {
+	constructor(
+		readonly openedTaskId: string,
+		cause?: Error,
+	) {
+		super(cause?.message ?? "The task was stopped before it ran", { cause })
 	}
 }
 
@@ -306,7 +312,7 @@ export async function executeRemoteCommand(
 			replacedBy ??= options.arrival?.replacing()
 		}).catch((error) => {
 			// It did replace the open task, so a later command must not look for that one.
-			if (error instanceof OpenedTaskStoppedError) replacedBy?.(error.openedTaskId)
+			if (error instanceof OpenedTaskFailedError) replacedBy?.(error.openedTaskId)
 			throw error
 		})
 		replacedBy?.(openedTaskId)

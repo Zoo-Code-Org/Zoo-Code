@@ -195,7 +195,7 @@ export function chunkRemoteEvents<T>(events: T[], maxChars: number, maxCount = 2
 	return chunks
 }
 
-import { TaskStatus, isButtonOnlyAsk, type ClineAsk, type ClineMessage, type ProviderSettings } from "@roo-code/types"
+import { TaskStatus, type ClineMessage, type ProviderSettings } from "@roo-code/types"
 
 import {
 	zooRemoteCommandIdSchema,
@@ -295,24 +295,6 @@ export function readTaskMode(task: { readonly taskMode: string } | undefined): s
 	} catch {
 		return undefined
 	}
-}
-
-type AskingTask = {
-	hasPendingAsk: () => boolean
-	lastMessageTs?: number
-	clineMessages: ReadonlyArray<{ ts: number; ask?: ClineAsk }>
-}
-
-/** The ask that waits for an answer, or undefined when none does. An earlier one can share its timestamp. */
-export function waitingAsk(task: AskingTask): ClineAsk | undefined {
-	if (!task.hasPendingAsk()) return undefined
-	return task.clineMessages.filter(({ ts, ask }) => ask && ts === task.lastMessageTs).at(-1)?.ask
-}
-
-/** The waiting ask, unless it reads only the button. */
-export function askTakingText(task: AskingTask) {
-	const ask = waitingAsk(task)
-	return ask && !isButtonOnlyAsk(ask) ? ask : undefined
 }
 
 /** The profile change for picking a Zoo Gateway model. What was set for the old model may not fit the new one. */
