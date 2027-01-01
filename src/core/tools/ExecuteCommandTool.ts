@@ -122,22 +122,13 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 
 			const canonicalCommand = unescapeHtmlEntities(command)
 
-			const ignoredFileAttemptedToAccess = task.rooIgnoreController?.validateCommand(canonicalCommand)
-
-			if (ignoredFileAttemptedToAccess) {
-				await task.say("rooignore_error", ignoredFileAttemptedToAccess)
-				pushToolResult(formatResponse.rooIgnoreError(ignoredFileAttemptedToAccess))
-				return
-			}
-
-			task.consecutiveMistakeCount = 0
-
 			// Detect shell syntax errors (unterminated quotes, unclosed heredocs) before
 			// presenting the command for approval. Surfacing this as a tool error gives
 			// the agent a precise, actionable message so it can retry with a corrected
 			// command, rather than receiving a generic denial from the approval dialog.
 			const { parseError } = parseCommand(canonicalCommand)
 			if (parseError !== null) {
+				task.consecutiveMistakeCount = 0
 				const executionId = task.lastMessageTs?.toString() ?? Date.now().toString()
 				const provider = await task.providerRef.deref()
 				const errorStatus: CommandExecutionStatus = {
@@ -150,10 +141,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				pushToolResult(formatResponse.toolError(parseError.message))
 				return
 			}
-			const provider = await task.providerRef.deref()
-			// Resolve one working directory before any approval decision. Policy, DCG, and
-			// spawn then see the same directory, so a custom `cwd` cannot be approved
-			// against one folder and run in another.
+			// Use the same resolved directory for ignore checks, command approval, DCG, and execution.
 			const lexicalWorkingDirectory = customCwd
 				? path.isAbsolute(customCwd)
 					? customCwd
@@ -170,6 +158,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			try {
 				workingDirectory = await fs.realpath(lexicalWorkingDirectory)
 			} catch (error) {
+				task.consecutiveMistakeCount = 0
 				const resolutionError =
 					(await commandWorkingDirectoryError(lexicalWorkingDirectory)) ??
 					`Unable to resolve working directory '${lexicalWorkingDirectory}': ${error instanceof Error ? error.message : String(error)}`
@@ -177,6 +166,20 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				pushToolResult(formatResponse.toolError(resolutionError))
 				return
 			}
+			const ignoredFileAttemptedToAccess = task.rooIgnoreController?.validateCommand(
+				canonicalCommand,
+				workingDirectory,
+			)
+
+			if (ignoredFileAttemptedToAccess) {
+				await task.say("rooignore_error", ignoredFileAttemptedToAccess)
+				pushToolResult(formatResponse.rooIgnoreError(ignoredFileAttemptedToAccess))
+				return
+			}
+
+			task.consecutiveMistakeCount = 0
+
+			const provider = await task.providerRef.deref()
 			let dcgDecision: DcgDecision | undefined
 			if (provider?.contextProxy.getValue("destructiveCommandGuardEnabled") === true) {
 				const workingDirectoryError = await commandWorkingDirectoryError(workingDirectory)
