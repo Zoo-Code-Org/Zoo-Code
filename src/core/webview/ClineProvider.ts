@@ -1492,17 +1492,17 @@ export class ClineProvider
 	 * Rehydrates `task` from history only if it is still current when the queued
 	 * step runs, so a navigation queued earlier is never evicted.
 	 */
-	public restartTaskIfCurrent(task: Task): Promise<boolean> {
+	public restartTaskIfCurrent(task: Task, stillRequested?: () => boolean): Promise<boolean> {
 		return ClineProvider.prototype.enqueueHistoryTaskTransition.call<
 			ClineProvider,
 			[() => Promise<boolean>],
 			Promise<boolean>
 		>(this, async () => {
-			if (this.getCurrentTask() !== task) {
+			if (this.getCurrentTask() !== task || stillRequested?.() === false) {
 				return false
 			}
 			const { historyItem } = await this.getTaskWithId(task.taskId)
-			if (this.getCurrentTask() !== task) {
+			if (this.getCurrentTask() !== task || stillRequested?.() === false) {
 				return false
 			}
 			await ClineProvider.prototype.createTaskWithHistoryItemUnlocked.call(this, historyItem)

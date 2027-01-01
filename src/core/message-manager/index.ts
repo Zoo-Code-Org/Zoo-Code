@@ -1,4 +1,5 @@
 import * as path from "path"
+import type { ApiMessage } from "../task-persistence"
 import { Task } from "../task/Task"
 import { cleanupAfterTruncation } from "../condense"
 import { OutputInterceptor } from "../../integrations/terminal/OutputInterceptor"
@@ -9,6 +10,12 @@ export interface RewindOptions {
 	includeTargetMessage?: boolean
 	/** Skip cleanup for special cases (default: false) */
 	skipCleanup?: boolean
+	/** API history boundary when the UI target is resolved by ID/index. */
+	apiCutoffTs?: number
+	/** Stable identity of the UI turn at the API cutoff, if available. */
+	apiCutoffMessageId?: string
+	/** Run the workspace restore under the same lock, after validating the history boundary. */
+	restoreWorkspace?: () => Promise<void>
 }
 
 interface ContextEventIds {
@@ -33,6 +40,9 @@ interface ContextEventIds {
  * @see Task.messageManager - The getter that provides lazy-initialized access to this manager
  */
 export class MessageManager {
+	// Task owns a single manager. Both timestamp and ID rewinds use the same writer.
+	private rewinding = false
+
 	constructor(private task: Task) {}
 
 	/**
@@ -44,7 +54,7 @@ export class MessageManager {
 	 * @throws Error if timestamp not found in clineMessages
 	 */
 	async rewindToTimestamp(ts: number, options: RewindOptions = {}): Promise<void> {
-		const { includeTargetMessage = false, skipCleanup = false } = options
+		const { includeTargetMessage = false, skipCleanup = false, restoreWorkspace } = options
 
 		// Find the index in clineMessages
 		const clineIndex = this.task.clineMessages.findIndex((m) => m.ts === ts)
@@ -55,7 +65,7 @@ export class MessageManager {
 		// Calculate the actual cutoff index
 		const cutoffIndex = includeTargetMessage ? clineIndex + 1 : clineIndex
 
-		await this.performRewind(cutoffIndex, ts, { skipCleanup })
+		await this.performRewind(cutoffIndex, ts, { skipCleanup, restoreWorkspace })
 	}
 
 	/**
@@ -66,7 +76,7 @@ export class MessageManager {
 	 * @param options - Rewind options
 	 */
 	async rewindToIndex(toIndex: number, options: RewindOptions = {}): Promise<void> {
-		const cutoffTs = this.task.clineMessages[toIndex]?.ts ?? Date.now()
+		const cutoffTs = options.apiCutoffTs ?? this.task.clineMessages[toIndex]?.ts ?? Date.now()
 		await this.performRewind(toIndex, cutoffTs, options)
 	}
 
@@ -74,18 +84,200 @@ export class MessageManager {
 	 * Internal method that performs the actual rewind operation.
 	 */
 	private async performRewind(toIndex: number, cutoffTs: number, options: RewindOptions): Promise<void> {
-		const { skipCleanup = false } = options
+		if (this.rewinding) {
+			throw new Error("Another rewind is already in progress for this task.")
+		}
+		this.rewinding = true
+		try {
+			const { skipCleanup = false, apiCutoffMessageId, restoreWorkspace } = options
+			const apiCutoffIndex =
+				apiCutoffMessageId === undefined ? undefined : this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
+			if (restoreWorkspace) await restoreWorkspace()
 
-		// Step 1: Collect context event IDs from messages being removed
-		const removedIds = this.collectRemovedContextEventIds(toIndex)
-
-		// Step 2: Truncate clineMessages
-		await this.truncateClineMessages(toIndex)
-
-		// Step 3: Truncate and clean API history (combined with cleanup for efficiency)
-		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup)
+			if (this.task.abandoned) throw new Error("Task replaced before saving conversation history.")
+			const removedIds = this.collectRemovedContextEventIds(toIndex)
+			const originalHistory = this.task.apiConversationHistory
+			const originalRows = this.task.clineMessages
+			const changed = await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
+			if (this.task.abandoned) throw new Error("Task replaced during conversation rewind.")
+			const saved = await this.task.overwriteClineMessages(originalRows.slice(0, toIndex))
+			if (saved === false) {
+				// A pending question can still receive an answer while the replacement is saving.
+				const current = this.task.clineMessages
+				const restoredRows =
+					current === originalRows ? originalRows : originalRows.concat(current.slice(toIndex))
+				await this.task.overwriteClineMessages(restoredRows, false)
+				if (changed && !this.task.abandoned) {
+					const restored = await this.task.overwriteApiConversationHistory(originalHistory)
+					if (restored === false) {
+						throw new Error(
+							"Chat save and API history recovery both failed. Check both histories before resuming.",
+						)
+					}
+				}
+				throw new Error("Could not save the shortened chat history. Conversation deletion stopped.")
+			}
+			if (!skipCleanup) {
+				const validIds = new Set<string>()
+				for (const message of this.task.clineMessages) {
+					if (message.ts) validIds.add(String(message.ts))
+				}
+				for (const message of this.task.apiConversationHistory) {
+					if (message.ts) validIds.add(String(message.ts))
+				}
+				void this.cleanupOrphanedArtifacts(validIds).catch((error) => {
+					console.error("[MessageManager] Error cleaning up orphaned command output artifacts:", error)
+				})
+			}
+		} finally {
+			this.rewinding = false
+		}
 	}
 
+	/** Resolve before applying the workspace checkpoint or deleting either history. */
+	resolveApiCutoffIndex(messageId: string, cutoffTs: number): number | undefined {
+		const history = this.task.apiConversationHistory
+		// Each history independently assigns timestamp ordinals to legacy rows.
+		// Only a shared, non-generated identity is an authoritative cross-store link.
+		const exact = messageId.startsWith("legacy:")
+			? -1
+			: history.findIndex(
+					(message) => message.messageId === messageId && !message.isSummary && !message.isTruncationMarker,
+				)
+		if (exact !== -1) return exact
+
+		const ui = this.task.clineMessages
+		const targetIndex = ui.findIndex((message) => message.messageId === messageId)
+		const target = ui[targetIndex]
+		if (target?.type !== "say" || (target.say !== "user_feedback" && !(targetIndex === 0 && target.say === "text")))
+			return undefined
+
+		// UI and API turns are written separately, so the API timestamp may be later.
+		// Legacy history also has user-role tool results that have no matching UI prompt.
+		const repeatedAtCutoff = ui.some(
+			(message, index) =>
+				index > targetIndex &&
+				message.say === "user_feedback" &&
+				message.ts === cutoffTs &&
+				message.text?.trim() === target.text?.trim(),
+		)
+		const nextPrompt = ui.find(
+			(message, index) => index > targetIndex && message.say === "user_feedback" && message.ts > cutoffTs,
+		)
+		let precedingIndex = targetIndex - 1
+		while (precedingIndex > 0 && ui[precedingIndex].say !== "user_feedback") precedingIndex--
+		const preceding = ui[precedingIndex]
+		const precedingPrompt =
+			preceding?.say === "user_feedback" || (precedingIndex === 0 && preceding?.say === "text")
+				? preceding
+				: undefined
+		const text = target.text?.trim()
+		const precedingText = precedingPrompt?.text?.trim()
+		const precedingSavedSeparately =
+			text !== undefined &&
+			text === precedingText &&
+			precedingPrompt !== undefined &&
+			history.some(
+				(message) =>
+					message.role === "user" &&
+					!message.isSummary &&
+					!message.isTruncationMarker &&
+					message.ts !== undefined &&
+					message.ts >= precedingPrompt.ts &&
+					message.ts < cutoffTs &&
+					this.countUserPrompts(message, text) === 1,
+			)
+		let candidatesAtCutoff = 0
+		let hasCandidates = false
+		let overlapsPrecedingPrompt = false
+		let targetSharesApiTurn = false
+		const matchingText: number[] = []
+		for (const [index, message] of history.entries()) {
+			if (
+				message.role !== "user" ||
+				message.isSummary ||
+				message.isTruncationMarker ||
+				message.ts === undefined ||
+				message.ts < cutoffTs ||
+				(nextPrompt && message.ts > nextPrompt.ts)
+			)
+				continue
+			hasCandidates = true
+			if (message.ts === cutoffTs) candidatesAtCutoff++
+			const targetCount = text ? this.countUserPrompts(message, text) : 0
+			const containsPrecedingPrompt =
+				precedingText === text
+					? targetCount > (precedingSavedSeparately ? 1 : 0)
+					: !!precedingText && this.countUserPrompts(message, precedingText) > 0
+			if (containsPrecedingPrompt) overlapsPrecedingPrompt = true
+			if (targetCount > 0) {
+				matchingText.push(index)
+				if (containsPrecedingPrompt) targetSharesApiTurn = true
+			}
+		}
+		if (matchingText.length === 1 && !targetSharesApiTurn && !repeatedAtCutoff) return matchingText[0]
+
+		// Ambiguous legacy data cannot safely decide which turn the user selected.
+		// Abort before restoring files or changing the two persisted histories.
+
+		if (
+			matchingText.length > 1 ||
+			(repeatedAtCutoff && hasCandidates) ||
+			(hasCandidates && precedingPrompt?.ts === cutoffTs) ||
+			candidatesAtCutoff > 1 ||
+			overlapsPrecedingPrompt
+		) {
+			throw new Error(
+				"Cannot identify the selected prompt in the saved API history. No files or messages were changed.",
+			)
+		}
+		return undefined
+	}
+
+	private countUserPrompts(message: ApiMessage, text: string): number {
+		const wrapped = `<user_message>\n${text}\n</user_message>`
+		const matches = (value: string) => value.trim() === text || value.trim() === wrapped
+		if (typeof message.content === "string") return Number(matches(message.content))
+		let wrappedResults = 0
+		let topLevel = 0
+		const total = message.content.reduce((count, block) => {
+			if (block.type === "text") {
+				if (matches(block.text)) topLevel++
+				return count
+			}
+			if (block.type !== "tool_result") return count
+			const matchesFeedback = (value: string) => {
+				const trimmed = value.trim()
+				if (trimmed === wrapped) wrappedResults++
+				if (trimmed === wrapped || trimmed.endsWith(`\n${wrapped}`)) return true
+				if (!trimmed.startsWith("{")) return false
+				try {
+					// Producers serialize an envelope on one line, optionally followed by tool output.
+					const [envelope] = trimmed.split(/\r?\n/, 1)
+					const result: unknown = JSON.parse(envelope)
+					return (
+						typeof result === "object" &&
+						result !== null &&
+						"status" in result &&
+						(result.status === "approved" || result.status === "denied") &&
+						"feedback" in result &&
+						typeof result.feedback === "string" &&
+						matches(result.feedback)
+					)
+				} catch {
+					return false
+				}
+			}
+			return (
+				count +
+				(typeof block.content === "string"
+					? Number(matchesFeedback(block.content))
+					: (block.content?.filter((item) => item.type === "text" && matchesFeedback(item.text)).length ?? 0))
+			)
+		}, 0)
+		// A follow-up is saved as user text and as a bare tool result. Preserve other matches.
+		return total + topLevel - Math.min(topLevel, wrappedResults)
+	}
 	/**
 	 * Collect condenseIds and truncationIds from context-management events
 	 * that will be removed during the rewind.
@@ -120,13 +312,6 @@ export class MessageManager {
 	}
 
 	/**
-	 * Truncate clineMessages to the specified index.
-	 */
-	private async truncateClineMessages(toIndex: number): Promise<void> {
-		await this.task.overwriteClineMessages(this.task.clineMessages.slice(0, toIndex))
-	}
-
-	/**
 	 * Truncate API history by timestamp, remove orphaned summaries/markers,
 	 * and clean up orphaned tags - all in a single write operation.
 	 *
@@ -147,9 +332,10 @@ export class MessageManager {
 		cutoffTs: number,
 		removedIds: ContextEventIds,
 		skipCleanup: boolean,
-	): Promise<void> {
+		apiCutoffIndex?: number,
+	): Promise<boolean> {
 		const originalHistory = this.task.apiConversationHistory
-		let apiHistory = [...originalHistory]
+		let apiHistory = apiCutoffIndex === undefined ? [...originalHistory] : originalHistory.slice(0, apiCutoffIndex)
 
 		// Step 1: Determine the actual cutoff timestamp
 		// Check if there's an API message with an exact timestamp match
@@ -177,7 +363,9 @@ export class MessageManager {
 		}
 
 		// Step 2: Filter by the actual cutoff timestamp
-		apiHistory = apiHistory.filter((m) => !m.ts || m.ts < actualCutoff)
+		if (apiCutoffIndex === undefined) {
+			apiHistory = apiHistory.filter((m) => !m.ts || m.ts < actualCutoff)
+		}
 
 		// Step 3: Remove Summaries whose condense_context was removed
 		if (removedIds.condenseIds.size > 0) {
@@ -208,39 +396,19 @@ export class MessageManager {
 			apiHistory = cleanupAfterTruncation(apiHistory)
 		}
 
-		// Step 6: Cleanup orphaned command output artifacts
-		// Collect timestamps from remaining messages to identify valid artifact IDs
-		// Artifacts whose IDs don't match any remaining message timestamp will be removed
-		if (!skipCleanup) {
-			const validIds = new Set<string>()
-
-			// Collect timestamps from remaining clineMessages
-			for (const msg of this.task.clineMessages) {
-				if (msg.ts) {
-					validIds.add(String(msg.ts))
-				}
-			}
-
-			// Collect timestamps from remaining apiHistory
-			for (const msg of apiHistory) {
-				if (msg.ts) {
-					validIds.add(String(msg.ts))
-				}
-			}
-
-			// Cleanup artifacts asynchronously (fire-and-forget with error handling)
-			this.cleanupOrphanedArtifacts(validIds).catch((error) => {
-				console.error("[MessageManager] Error cleaning up orphaned command output artifacts:", error)
-			})
-		}
-
 		// Only write if the history actually changed
 		const historyChanged =
 			apiHistory.length !== originalHistory.length || apiHistory.some((msg, i) => msg !== originalHistory[i])
 
 		if (historyChanged) {
-			await this.task.overwriteApiConversationHistory(apiHistory)
+			const saved = await this.task.overwriteApiConversationHistory(apiHistory)
+			if (saved === false) {
+				// Restore only in memory. A second disk write could overwrite another task's work.
+				await this.task.overwriteApiConversationHistory(originalHistory, false)
+				throw new Error("Could not save the shortened API history. Conversation deletion stopped.")
+			}
 		}
+		return historyChanged
 	}
 
 	/**

@@ -1660,8 +1660,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true) {
 		this.hydrateApiConversationHistory(newHistory)
 		if (persist) {
-			await this.saveApiConversationHistory(false)
+			return this.saveApiConversationHistory(false)
 		}
+		return undefined
 	}
 
 	/**
@@ -1861,8 +1862,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	public async overwriteClineMessages(newMessages: ClineMessage[], persist = true) {
 		this.hydrateClineMessages(newMessages)
 		if (persist) {
-			await this.saveClineMessages(false)
+			return this.saveClineMessages(false)
 		}
+		return undefined
 	}
 
 	private hydrateClineMessages(messages: ClineMessage[]) {
@@ -3037,7 +3039,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		contextCondense?: ContextCondense,
 		contextTruncation?: ContextTruncation,
 	): Promise<undefined> {
-		if (this.abort) {
+		// Checkpoint deletion stops the active stream before recording its usage.
+		if (this.abort && (type !== "api_req_deleted" || this.abandoned)) {
 			throw new Error(`[RooCode#say] task ${this.taskId}.${this.instanceId} aborted`)
 		}
 
