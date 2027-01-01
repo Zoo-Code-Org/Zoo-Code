@@ -1508,6 +1508,19 @@ describe("ClineProvider", () => {
 		},
 	)
 
+	test("a slow state push reports the profile selected by then, so that it cannot take back a newer one", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.contextProxy.setValue("apiProvider", providerIdentifiers.anthropic)
+		const getState = provider.getState.bind(provider)
+		vi.spyOn(provider, "getState").mockImplementationOnce(async () => {
+			const state = await getState()
+			await provider.contextProxy.setValue("apiProvider", providerIdentifiers.zooGateway)
+			return state
+		})
+		const state = await provider.getStateToPostToWebview()
+		expect(state.remoteControlNeedsGateway).toBe(false)
+	})
+
 	test("getStateToPostToWebview returns an empty string when execaShellPath is unset", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 		await provider.contextProxy.setValue("execaShellPath", "/bin/zsh")

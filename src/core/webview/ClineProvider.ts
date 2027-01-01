@@ -117,6 +117,7 @@ import {
 	getZooRemoteControlAvailable,
 	isZooRemoteControlSessionActive,
 	isZooRemoteControlTaskConsented,
+	wasDeletedFrom,
 } from "@roo-code/core"
 import { MarketplaceManager } from "../../services/marketplace"
 import { ShadowCheckpointService } from "../../services/checkpoints/ShadowCheckpointService"
@@ -603,6 +604,8 @@ export class ClineProvider
 			const onTaskSpawned = (taskId: string) => this.emit(RooCodeEventName.TaskSpawned, taskId)
 			const onTaskUserMessage = (taskId: string) => this.emit(RooCodeEventName.TaskUserMessage, taskId)
 			const onMessage = (event: TaskEvents[RooCodeEventName.Message][0]) =>
+				// A closed task can still report a message that the user deleted from it before leaving.
+				wasDeletedFrom(instance, { taskId: instance.taskId, ...event }) ||
 				this.emit(RooCodeEventName.Message, { taskId: instance.taskId, ...event })
 			const onTaskTokenUsageUpdated = (taskId: string, tokenUsage: TokenUsage, toolUsage: ToolUsage) => {
 				this.taskTitleService.onTokenUsageUpdated(taskId, tokenUsage)
@@ -3424,8 +3427,9 @@ export class ClineProvider
 			...zooCodeState,
 			remoteControlEnabled: isZooRemoteControlTaskConsented(currentTask?.taskId),
 			remoteControlSessionActive: isZooRemoteControlSessionActive(),
-			// Of the selected profile, which the session depends on. The open task can run on another one.
-			remoteControlNeedsGateway: apiConfiguration.apiProvider !== providerIdentifiers.zooGateway,
+			// Of the selected profile, which the session depends on. The open task can run on another one. Read after the
+			// awaits above, because the user can select another profile during them.
+			remoteControlNeedsGateway: this.contextProxy.getValue("apiProvider") !== providerIdentifiers.zooGateway,
 			remoteControlAvailable: getZooRemoteControlAvailable(),
 			platform: process.platform,
 			arch: process.arch,

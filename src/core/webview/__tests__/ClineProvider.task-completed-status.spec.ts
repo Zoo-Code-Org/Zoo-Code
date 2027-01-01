@@ -445,6 +445,22 @@ describe("ClineProvider TaskCompleted status write", () => {
 		expect(onMessage).toHaveBeenCalledExactlyOnceWith({ taskId: "child-1", action: "created", message })
 	})
 
+	it("does not report a message that the user deleted, also when its task is no longer open", () => {
+		const { task, handlers } = makeFakeTask()
+		const kept = { ts: 1, type: "say", say: "text", text: "kept" }
+		captureTaskCompletedHandler(provider, Object.assign(task, { clineMessages: [kept] }))
+		const onMessage = vi.fn()
+		provider.on(RooCodeEventName.Message, onMessage)
+		expect(provider.getCurrentTask()).toBeUndefined()
+
+		const deleted = { ts: 2, type: "say", say: "text", text: "secret" }
+		for (const message of [deleted, kept]) {
+			handlers.get(RooCodeEventName.Message)?.({ action: "updated", message })
+		}
+
+		expect(onMessage).toHaveBeenCalledExactlyOnceWith({ taskId: "child-1", action: "updated", message: kept })
+	})
+
 	it("still records a top-level task completed", async () => {
 		const taskItem = makeHistoryItem("task-1")
 		historyGet.mockImplementation((id: string) => (id === "task-1" ? taskItem : undefined))
