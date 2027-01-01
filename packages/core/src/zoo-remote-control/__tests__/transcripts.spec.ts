@@ -25,7 +25,7 @@ describe("ZooRemoteTranscripts", () => {
 		expect(transcripts.outdated(task, all)).toBe(task)
 	})
 
-	it("remembers every task that changed before the user left it, and forgets each once it is sent", () => {
+	it("remembers every task that changed before the user left it, and lets go of each once it is sent", () => {
 		const [a, b, c] = [open("a", 1, 2), open("b", 1, 2), open("c", 1)]
 		const transcripts = sent(a)
 		a.clineMessages = messages(1)
@@ -39,7 +39,7 @@ describe("ZooRemoteTranscripts", () => {
 			transcripts.setSent(task.taskId, task.clineMessages)
 		}
 		expect(transcripts.outdated(c, isShared)).toBeUndefined()
-		transcripts.forgetClosed(c, () => false)
+		transcripts.releaseClosed(c, () => false)
 		transcripts.invalidate()
 		expect(transcripts.outdated(c, isShared)).toBeUndefined()
 	})
@@ -47,10 +47,58 @@ describe("ZooRemoteTranscripts", () => {
 	it("keeps a closed task while events of it are queued, or a snapshot of it is due", () => {
 		const task = open("a", 1)
 		const transcripts = sent(task)
-		transcripts.forgetClosed(undefined, (taskId) => taskId === "a")
+		transcripts.releaseClosed(undefined, (taskId) => taskId === "a")
 		transcripts.invalidate()
-		transcripts.forgetClosed(undefined, () => false)
+		transcripts.releaseClosed(undefined, () => false)
 		expect(transcripts.outdated(undefined, all)).toBe(task)
+	})
+
+	it("needs a snapshot for a closed task whose messages are replaced after it was let go", () => {
+		const task = open("a", 1, 2)
+		const transcripts = sent(task)
+		transcripts.releaseClosed(undefined, () => false)
+		expect(transcripts.outdated(undefined, all)).toBeUndefined()
+		task.clineMessages = messages(1)
+		expect(transcripts.outdated(undefined, all)).toBe(task)
+		// Due again after a failed upload, like any other.
+		transcripts.setSent("a", undefined)
+		transcripts.releaseClosed(undefined, () => false)
+		expect(transcripts.outdated(undefined, all)).toBe(task)
+	})
+
+	it("does not hold a closed task in memory, and holds it again once it is opened", () => {
+		const held = new Map<Task, boolean>()
+		class Ref {
+			constructor(private readonly task: Task) {
+				held.set(task, true)
+			}
+			deref() {
+				return held.get(this.task) ? this.task : undefined
+			}
+		}
+		vi.stubGlobal("WeakRef", Ref)
+		try {
+			const [a, b] = [open("a", 1), open("b", 1)]
+			const transcripts = sent(a)
+			transcripts.releaseClosed(undefined, () => false)
+			transcripts.track(a)
+			transcripts.invalidate()
+			expect(transcripts.outdated(a, all)).toBe(a)
+
+			transcripts.setSent("a", a.clineMessages)
+			transcripts.releaseClosed(undefined, () => false)
+			held.set(a, false)
+			transcripts.releaseClosed(undefined, () => false)
+			held.set(a, true)
+			a.clineMessages = messages(2)
+			expect(transcripts.outdated(undefined, all)).toBeUndefined()
+
+			transcripts.track(b)
+			held.set(b, false)
+			expect(transcripts.outdated(undefined, all)).toBeUndefined()
+		} finally {
+			vi.unstubAllGlobals()
+		}
 	})
 
 	it("keeps the earlier copy's change while a reopened one still loads", () => {
@@ -89,7 +137,7 @@ describe("ZooRemoteTranscripts", () => {
 		const empty = open("b")
 		transcripts.clear()
 		transcripts.track(empty)
-		transcripts.forgetClosed(undefined, () => false)
+		transcripts.releaseClosed(undefined, () => false)
 		empty.clineMessages.push(...messages(1))
 		expect(transcripts.outdated(undefined, all)).toBeUndefined()
 	})

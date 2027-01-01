@@ -8,6 +8,7 @@ import {
 	type BedrockServiceTier,
 	isBedrockFoundationModelArn,
 	resolveBedrockRequestModelId,
+	getBedrockInferenceRoutingHint,
 	BEDROCK_REGIONS,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
 	BEDROCK_GLOBAL_INFERENCE_MODEL_IDS,
@@ -298,6 +299,17 @@ export const BedrockRequestModel = ({ apiConfiguration }: { apiConfiguration: Pr
 	const { t } = useAppTranslation()
 	const customArn = apiConfiguration.awsCustomArn?.trim()
 	const requestModelId = resolveBedrockRequestModelId(apiConfiguration)
+	const routingHint = requestModelId ? undefined : getBedrockInferenceRoutingHint(apiConfiguration)
+	if (routingHint) {
+		return (
+			<div className="text-sm break-all" data-testid="bedrock-request-model" role="status">
+				{t(`settings:providers.awsInferenceRoutingHint.${routingHint}`, {
+					geographicOption: t("settings:providers.awsCrossRegion"),
+					globalOption: t("settings:providers.awsGlobalInference"),
+				})}
+			</div>
+		)
+	}
 	if (requestModelId === (customArn || apiConfiguration.apiModelId)) return null
 	// A foundation-model ARN without a profile sends only its model ID, and AWS processes it in the ARN's region.
 	const isFoundationArn = !!customArn && isBedrockFoundationModelArn(customArn)

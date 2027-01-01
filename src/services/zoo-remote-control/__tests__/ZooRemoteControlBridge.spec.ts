@@ -3190,6 +3190,49 @@ describe("ZooRemoteControlBridge", () => {
 			},
 		)
 
+		it("sends the messages again when a checkpoint restore finishes after the user opened another task", async () => {
+			const task = useLiveTask()
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(100)
+			useLiveTask({ taskId: "private" })
+			provider.emit(RooCodeEventName.TaskAborted, "task-1")
+			await vi.advanceTimersByTimeAsync(5_000)
+			client.postSnapshot.mockClear()
+
+			task.clineMessages = [{ ts: 10, type: "say", say: "text", text: "restored" }]
+			await vi.advanceTimersByTimeAsync(5_000)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+			expect(client.postSnapshot.mock.calls[0][0]).toMatchObject({ taskId: "task-1", messages: [{ ts: 10 }] })
+			bridge.dispose()
+		})
+
+		it("brings back a streamed message that was rejected after the user opened another task", async () => {
+			const task = useLiveTask()
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(100)
+			client.postSnapshot.mockClear()
+			let finish!: (result: { ok: boolean; status: number }) => void
+			client.postEvents
+				.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+				.mockResolvedValueOnce({ ok: false, status: 400 })
+			provider.emit(RooCodeEventName.TaskIdle, "task-1")
+			await vi.advanceTimersByTimeAsync(100)
+
+			const message = { ts: 50, type: "say", say: "text", text: "streamed" }
+			task.clineMessages.push(message)
+			const partial = { ...message, partial: true }
+			provider.emit(RooCodeEventName.Message, { taskId: "task-1", action: "created", message: partial })
+			useLiveTask({ taskId: "private" })
+			finish({ ok: true, status: 200 })
+			await vi.advanceTimersByTimeAsync(5_000)
+			expect(client.postSnapshot).toHaveBeenCalledTimes(1)
+			expect(client.postSnapshot.mock.calls[0][0]).toMatchObject({
+				taskId: "task-1",
+				messages: [{ ts: 1 }, { ts: 50 }],
+			})
+			bridge.dispose()
+		})
+
 		it("sends the messages again after a rewind, once", async () => {
 			const task = useLiveTask()
 			const bridge = await activateEligibleBridge()
