@@ -50,6 +50,9 @@ export function registerCommandOutput(
 			}
 			// The final name becomes visible only after the entire write succeeds.
 			await previous?.catch(() => {})
+			// Lock acquisition retries missing directories. A deleted capture cannot recover
+			// by waiting for a lock, and its task directory must stay deleted.
+			if ("file" in source && source.move) await fs.access(source.file)
 			return await withFileLock(path.join(directory, ".output-registration"), async () => {
 				const files = await fs.readdir(directory)
 				const next = files.reduce((max, file) => Math.max(max, Number(shortName.exec(file)?.[1] ?? 0)), 0) + 1

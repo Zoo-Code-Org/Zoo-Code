@@ -2,6 +2,8 @@ import * as fs from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
 
+import * as fileLock from "../../../utils/fileLock"
+
 import {
 	artifactFileName,
 	releaseClosedCapture,
@@ -104,8 +106,16 @@ describe("task command output references", () => {
 		const file = path.join(outputDir, ".pending.txt")
 		await fs.writeFile(file, "late output")
 		await fs.rm(taskDir, { recursive: true })
-		await expect(registerCommandOutput(outputDir, { file, move: true })).rejects.toMatchObject({ code: "ENOENT" })
-		await expect(fs.stat(taskDir)).rejects.toMatchObject({ code: "ENOENT" })
+		const lock = vi.spyOn(fileLock, "withFileLock")
+		try {
+			await expect(registerCommandOutput(outputDir, { file, move: true })).rejects.toMatchObject({
+				code: "ENOENT",
+			})
+			await expect(fs.stat(taskDir)).rejects.toMatchObject({ code: "ENOENT" })
+			expect(lock).not.toHaveBeenCalled()
+		} finally {
+			lock.mockRestore()
+		}
 	})
 
 	it("can discover output after a restart on either side of registration", async () => {
