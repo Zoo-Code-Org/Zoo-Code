@@ -144,6 +144,30 @@ describe("ZooPassHandler", () => {
 		}
 	})
 
+	it.each([
+		{ source: "the configured timeout", configured: 1, options: undefined },
+		{ source: "the caller timeout", configured: 600, options: { timeoutMs: 50 } },
+	])("ends a completion with a stalled body at $source", async ({ configured, options }) => {
+		getZooGatewayModels.mockResolvedValue({})
+		const config = vscode.workspace.getConfiguration()
+		vi.spyOn(vscode.workspace, "getConfiguration").mockReturnValue({
+			...config,
+			get: vi.fn().mockImplementation((key, fallback) => (key === "apiRequestTimeout" ? configured : fallback)),
+		})
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+			const body = new ReadableStream({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode('{"choices":['))
+					init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason), { once: true })
+				},
+			})
+			return new Response(body, { headers: { "content-type": "application/json" } })
+		})
+		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
+
+		await expect(handler.completePrompt("prompt", options)).rejects.toMatchObject({ name: "TimeoutError" })
+	})
+
 	it.each([false, true])("uses an inactivity timeout when chunks continue: %s", async (continues) => {
 		getZooGatewayModels.mockResolvedValue({})
 		const config = vscode.workspace.getConfiguration()

@@ -36,6 +36,7 @@ import {
 	createAbortError,
 	hasUsableTimeout,
 	isRequestAborted,
+	isTimeoutAbort,
 	mergeAbortSignalAndTimeout,
 	mergeAbortSignals,
 	rejectOnAbort,
@@ -457,7 +458,12 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		const { signal: bridgedCallerSignal, dispose: removeExternalAbortListener } = bridgeExternalAbortSignal(
 			options?.abortSignal,
 		)
-		const requestAbortSignal = mergeAbortSignalAndTimeout(bridgedCallerSignal, options?.timeoutMs)
+		const zooPass = this.service.providerId === providerIdentifiers.zooPass
+		// The SDK timeout ends at the response headers, so a stalled body needs its own deadline.
+		const requestAbortSignal = mergeAbortSignalAndTimeout(
+			bridgedCallerSignal,
+			options?.timeoutMs ?? (zooPass ? this.timeoutMs : undefined),
+		)
 
 		try {
 			// A cancel that came first wins over every other failure, also a missing session.
@@ -505,6 +511,7 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 					? await rejectOnAbort(pendingCompletion, requestAbortSignal, this.service.name)
 					: await pendingCompletion
 			} catch (error) {
+				if (zooPass && isTimeoutAbort(requestAbortSignal)) requestAbortSignal?.throwIfAborted()
 				await this.reportApiError(error, requestToken, requestAbortSignal)
 				if (error instanceof Error) {
 					throw new Error(`${this.service.name} completion error: ${error.message}`)
