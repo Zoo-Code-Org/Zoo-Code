@@ -1755,6 +1755,10 @@ export class ClineProvider
 			}
 
 			if (oldTask) {
+				// The dashboard can resume a busy task, and its queued remote messages already count as delivered. Stop has
+				// aborted the task by now, and drops them on purpose.
+				if (!oldTask.abort)
+					this.taskRegistry.keepRemoteMessages(oldTask.taskId, oldTask.messageQueueService?.messages)
 				// Abort the old task to stop running processes and mark as abandoned
 				try {
 					await oldTask.abortTask(true)
@@ -2673,9 +2677,7 @@ export class ClineProvider
 		}
 
 		const { mode } = await this.getState()
-		const mapMode = async () => {
-			if (id && persistModeConfig) await this.setModeConfig(mode, id)
-		}
+		const mapMode = async () => id && persistModeConfig && this.setModeConfig(mode, id)
 		if (!signal?.aborted || skipCurrentTaskRebuild) await mapMode()
 
 		// It timed out after its settings applied, so a later change can be done or running. In its turn, this finishes

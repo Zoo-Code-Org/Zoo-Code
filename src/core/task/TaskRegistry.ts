@@ -18,7 +18,7 @@ export class TaskRegistry {
 	private stack: string[] = []
 	private _currentTaskId: string | undefined
 	/** The remote messages that wait for their task to open, by task ID. A Stop or a deletion of the task drops them. */
-	readonly undelivered = new Map<string, QueuedMessage[][]>()
+	readonly undelivered = new Map<string, Set<QueuedMessage[]>>()
 
 	/**
 	 * Add a task and focus it. If the task ID already exists, remove the
@@ -38,10 +38,10 @@ export class TaskRegistry {
 	 * Keeps the remote messages of a task that closed for the task that takes over from it. They count as delivered
 	 * once queued, so they wait here until that task opens, also when the first try to open it fails. One from the
 	 * IDE is not kept, because it could approve something there. Pass the queue's own list, not a copy: a task that
-	 * failed to load stays open, so its queue can change until the next try.
+	 * failed to load stays open, so its queue can change until the next try, which can keep the same list again.
 	 */
 	keepRemoteMessages(taskId: string, queued: QueuedMessage[] = []): void {
-		this.undelivered.set(taskId, [...(this.undelivered.get(taskId) ?? []), queued])
+		this.undelivered.set(taskId, new Set(this.undelivered.get(taskId)).add(queued))
 	}
 
 	/**
@@ -52,8 +52,8 @@ export class TaskRegistry {
 	deliverRemoteMessages(taskId: string, next: Task): void {
 		// The old text of one that is being edited must not be sent. Its editor gets the new text back as a draft.
 		const isReady = (m: QueuedMessage) => m.remote && !MessageQueueService.beingEdited.has(m)
-		const remote = this.undelivered.get(taskId)?.flatMap((queued) => queued.filter(isReady))
-		if (!remote || next.abort || this.tasks.get(next.taskId) !== next) return
+		const remote = [...(this.undelivered.get(taskId) ?? [])].flatMap((queued) => queued.filter(isReady))
+		if (next.abort || this.tasks.get(next.taskId) !== next) return
 		this.undelivered.delete(taskId)
 		if (remote.length > 0) next.messageQueueService.putFirst(remote)
 	}

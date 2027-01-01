@@ -88,6 +88,7 @@ function createFixture() {
 				return this.current?.taskId === id ? this.current : undefined
 			},
 			replace: vi.fn(),
+			keepRemoteMessages: vi.fn(),
 		},
 		taskEventListeners: new Map<Task, Array<() => void>>(),
 		performPreparationTasks: vi.fn<(task: Task) => Promise<void>>(),

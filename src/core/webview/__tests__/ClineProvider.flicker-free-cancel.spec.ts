@@ -3,6 +3,7 @@ import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import * as vscode from "vscode"
 
+import { MessageQueueService } from "../../message-queue/MessageQueueService"
 import { ClineProvider } from "../ClineProvider"
 import { Task } from "../../task/Task"
 import { TaskRegistry } from "../../task/TaskRegistry"
@@ -75,6 +76,7 @@ vi.mock("vscode", () => {
 })
 
 vi.mock("../../task/Task", () => ({
+	PendingActionSettlementError: class extends Error {},
 	Task: vi.fn().mockImplementation(function () {
 		return {
 			taskId: "mock-task-id",
@@ -470,6 +472,44 @@ describe("ClineProvider flicker-free cancel", () => {
 
 		// Verify new task received focus event
 		expect(mockTask2.emit).toHaveBeenCalledWith("taskFocused")
+	})
+
+	it.each([
+		{ when: "it was busy", failedBefore: false, abort: false, delivered: ["from the dashboard"] },
+		{
+			when: "an earlier try to load it failed",
+			failedBefore: true,
+			abort: false,
+			delivered: ["from the dashboard"],
+		},
+		{ when: "Stop aborted it", failedBefore: false, abort: true, delivered: [] },
+	])("restores the open task with $delivered still queued when $when", async ({ failedBefore, abort, delivered }) => {
+		const [queue, restoredQueue] = [new MessageQueueService(), new MessageQueueService()]
+		queue.addMessage("typed in the IDE")
+		queue.addMessage("from the dashboard", undefined, undefined, { remote: true })
+		Object.assign(mockTask1, {
+			abort,
+			messageQueueService: queue,
+			abortTask: vi.fn(async () => queue.dispose()),
+		})
+		Object.assign(mockTask2, { messageQueueService: restoredQueue })
+		seedRegistry(provider, mockTask1)
+		if (failedBefore)
+			await provider["cleanupFailedHistoryTask"](mockTask1 as unknown as Task, new Error("unreadable"))
+
+		await provider.createTaskWithHistoryItem({
+			id: mockTask1.taskId,
+			number: 1,
+			task: "test task",
+			ts: Date.now(),
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+			workspace: "/test/workspace",
+		})
+
+		expect(provider.getCurrentTask()).toBe(mockTask2)
+		expect(restoredQueue.messages.map(({ text }) => text)).toEqual(delivered)
 	})
 
 	it("should remove task from stack when creating different task", async () => {
