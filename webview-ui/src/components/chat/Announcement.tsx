@@ -34,6 +34,7 @@ const Announcement = ({ hideAnnouncement }: AnnouncementProps) => {
 	const { t } = useAppTranslation()
 	const [open, setOpen] = useState(true)
 	const zooPassUrl = t("chat:announcement.release.highlight0Url")
+	const zooPassSignupUrl = t("chat:announcement.release.highlight1Url")
 
 	return (
 		<Dialog
@@ -63,7 +64,16 @@ const Announcement = ({ hideAnnouncement }: AnnouncementProps) => {
 									{zooPassUrl}
 								</a>
 							</li>
-							<li>{t("chat:announcement.release.highlight1")}</li>
+							<li>
+								{t("chat:announcement.release.highlight1")}
+								<br />
+								<a
+									href={zooPassSignupUrl}
+									className="text-vscode-textLink-foreground"
+									onClick={openExternal(zooPassSignupUrl)}>
+									{zooPassSignupUrl}
+								</a>
+							</li>
 							<li>{t("chat:announcement.release.highlight2")}</li>
 						</ul>
 					</div>
