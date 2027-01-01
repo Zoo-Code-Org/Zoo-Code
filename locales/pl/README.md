@@ -45,11 +45,11 @@ Zoo Code rozwija fundament stworzony przez Roo Code i stale rozszerza go o:
 - **Bardziej niezawodne workflow terminala i edycji** — poprawki przedwczesnego kończenia poleceń terminala, race condition stanu zadań, zarządzania kontekstem, edycji diff i użycia narzędzi właściwych dla providerów.
 - **Większą kontrolę nad workspace** — zarządzanie regułami, ograniczenia MCP dla poszczególnych trybów, kontrolę ścieżek multi-root, opcje reasoning modeli i akcje przeglądu zmian po ukończeniu.
 
-## Nowości w Zoo Code v3.104.0
+## Nowości w Zoo Code v3.106.0
 
-- 🤖 Nowe modele: Dodano Gemini Helium u dostawców Gemini i Vertex AI, DeepSeek V4.1 Flash 1214 oraz Claude Mythos 5.2 z Qwen4 Max u OpenCode Go.
-- 🧹 Usunięte funkcje: Zoo Code usuwa interfejs wiersza poleceń, eksperyment narzędzi niestandardowych, wbudowane proxy debugowania, automatyczny import ustawień przy uruchamianiu i lokalny hot reload webview.
-- 🛡️ Poprawki bezpieczeństwa i niezawodności: Parametry MCP marketplace, wyszukiwanie commitów Git i zamiana tekstu na mowę w Linuksie są teraz odporne na wstrzyknięcia. Zoo Code zachowuje przeplatane dane wyjściowe poleceń i MCP oraz zachowuje zgodność z punktami końcowymi Databricks.
+- 🤖 Nowe modele: Claude Opus 5.6 i Sonnet 5.6 teraz w Amazon Bedrock i Vertex AI, GPT-6 Cyber w OpenAI Native, Kimi K3.1 Pro i K3.2 Flash, MiMo V2.6 z domyślnym modelem kodowania Qwen, 17 nowych modeli w katalogu OpenCode Go, dwa podglądy Mistral 5 i GLM-5.3-FlashX-Legal.
+- 🎛️ Więcej kontroli: automatyczne zatwierdzanie podzadań w innych trybach, pierwsze podstawy protokołu zdalnego sterowania Zoo oraz poprawki Zoo Gateway i Zoo Pass — anulowanie zadania zatrzymuje teraz jego żądania, Zoo Pass wykonuje jedno żądanie naraz, a zapisany model pozostaje wybrany.
+- 🛡️ Bezpieczeństwo i uczciwe błędy: przechowywanie zadań, apply_patch, indeksowanie kodu, reguły projektu i workspaces z dowiązaniami symbolicznymi chronią przed ucieczką ścieżek, formatowanie XLSX mieści się w określonych limitach, wbudowane dane logowania Vertex są ograniczone do kont usług, zatrzymania filtra treści pokazują przyczynę, a telemetria jest ściśle opt-in.
 
 ## Co Zoo Code może zrobić dla CIEBIE?
 

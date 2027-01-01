@@ -47,11 +47,11 @@ Zoo Code parte dalle fondamenta create da Roo Code e continua ad ampliarle con:
 - **Workflow di terminale e modifica più affidabili** — correzioni per il completamento prematuro del terminale, le race condition dello stato delle attività, la gestione del contesto, la modifica dei diff e l'uso di strumenti specifici dei provider.
 - **Più controllo sul tuo workspace** — gestione delle regole, restrizioni MCP per modalità, controlli dei percorsi multi-root, opzioni di reasoning dei modelli e azioni per esaminare le modifiche al completamento.
 
-## Novità di Zoo Code v3.104.0
+## Novità di Zoo Code v3.106.0
 
-- 🤖 Nuovi modelli: Aggiunti Gemini Helium sui provider Gemini e Vertex AI, DeepSeek V4.1 Flash 1214, e Claude Mythos 5.2 con Qwen4 Max su OpenCode Go.
-- 🧹 Rimozioni importanti: Zoo Code rimuove l'interfaccia a riga di comando, l'esperimento degli strumenti personalizzati, il proxy di debug integrato, l'importazione automatica delle impostazioni all'avvio e l'hot reload del webview locale.
-- 🛡️ Correzioni di sicurezza e affidabilità: I parametri MCP del marketplace, la ricerca dei commit Git e la sintesi vocale su Linux ora resistono all'injection. Zoo Code preserva l'output intrecciato di comandi e MCP e mantiene la compatibilità con gli endpoint Databricks.
+- 🤖 Nuovi modelli: Claude Opus 5.6 e Sonnet 5.6 ora su Amazon Bedrock e Vertex AI, GPT-6 Cyber su OpenAI Native, Kimi K3.1 Pro e K3.2 Flash, MiMo V2.6 con un modello di coding Qwen predefinito, 17 nuovi modelli nel catalogo di OpenCode Go, due anteprime di Mistral 5 e GLM-5.3-FlashX-Legal.
+- 🎛️ Più controllo: approvazione automatica delle subtask in altre modalità, prime basi del protocollo di controllo remoto di Zoo e correzioni di Zoo Gateway e Zoo Pass — annullare un task ora ne interrompe le richieste, Zoo Pass esegue una richiesta alla volta e il tuo modello salvato resta selezionato.
+- 🛡️ Sicurezza ed errori onesti: l'archiviazione dei task, apply_patch, l'indicizzazione del codice, le regole di progetto e i workspace con link simbolici resistono ai path escape, la formattazione XLSX resta entro limiti definiti, le credenziali Vertex inline sono limitate agli account di servizio, gli arresti da filtro dei contenuti mostrano la loro causa e la telemetria è rigorosamente opt-in.
 
 ## Cosa può fare Zoo Code per TE?
 

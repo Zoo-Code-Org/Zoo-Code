@@ -46,11 +46,11 @@ Zoo Code builds on the foundation created by Roo Code and continues to expand it
 - **More dependable terminal and editing workflows** — fixes for premature terminal completion, task-state races, context management, diff editing, and provider-specific tool use.
 - **More control over your workspace** — rules management, per-mode MCP restrictions, multi-root path controls, model reasoning options, and completion change review actions.
 
-## What is new in Zoo Code v3.104.0
+## What is new in Zoo Code v3.106.0
 
-- 🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go.
-- 🧹 Breaking removals: Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload.
-- 🛡️ Security and reliability fixes: Marketplace MCP parameters, Git commit search, and Linux text-to-speech now resist injection. Zoo Code preserves interleaved command and MCP output and keeps Databricks endpoints compatible.
+- 🤖 New models: Claude Opus 5.6 and Sonnet 5.6 now on Amazon Bedrock and Vertex AI, GPT-6 Cyber on OpenAI Native, Kimi K3.1 Pro and K3.2 Flash, MiMo V2.6 with a Qwen coder-model default, 17 new OpenCode Go catalog models, two Mistral 5 previews, and GLM-5.3-FlashX-Legal.
+- 🎛️ More control: auto-approve subtasks in other modes, first groundwork for the Zoo remote control protocol, and Zoo Gateway and Zoo Pass fixes — canceling a task now stops its requests, Zoo Pass runs one request at a time, and your saved model stays selected.
+- 🛡️ Security and honest errors: task storage, apply_patch, code indexing, project rules, and symlinked workspaces resist path escapes, XLSX formatting stays within bounded limits, inline Vertex credentials are limited to service accounts, content-filter stops show their cause, and telemetry is strictly opt-in.
 
 <details>
   <summary>🌐 Available languages</summary>

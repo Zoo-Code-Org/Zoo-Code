@@ -46,11 +46,11 @@ Zoo Code phát triển trên nền tảng do Roo Code tạo ra và tiếp tục 
 - **Workflow terminal và chỉnh sửa đáng tin cậy hơn** — sửa lỗi terminal hoàn tất quá sớm, xung đột trạng thái tác vụ, quản lý ngữ cảnh, chỉnh sửa diff và sử dụng công cụ riêng của từng provider.
 - **Kiểm soát workspace tốt hơn** — quản lý quy tắc, giới hạn MCP theo từng chế độ, kiểm soát đường dẫn multi-root, tùy chọn reasoning của model và thao tác xem lại thay đổi khi hoàn tất.
 
-## Điểm mới trong Zoo Code v3.104.0
+## Điểm mới trong Zoo Code v3.106.0
 
-- 🤖 Mô hình mới: Thêm Gemini Helium trên các nhà cung cấp Gemini và Vertex AI, DeepSeek V4.1 Flash 1214, và Claude Mythos 5.2 cùng Qwen4 Max trên OpenCode Go.
-- 🧹 Loại bỏ quan trọng: Zoo Code loại bỏ giao diện dòng lệnh, thử nghiệm công cụ tùy chỉnh, proxy gỡ lỗi tích hợp, tự động nhập cài đặt khi khởi động và hot reload webview cục bộ.
-- 🛡️ Sửa lỗi bảo mật và độ tin cậy: Tham số MCP từ marketplace, tìm kiếm commit Git và chuyển văn bản thành giọng nói trên Linux giờ đã chống được chèn mã. Zoo Code giữ nguyên đầu ra lệnh và MCP đan xen và giữ tương thích với endpoint Databricks.
+- 🤖 Mô hình mới: Claude Opus 5.6 và Sonnet 5.6 giờ có mặt trên Amazon Bedrock và Vertex AI, GPT-6 Cyber trên OpenAI Native, Kimi K3.1 Pro và K3.2 Flash, MiMo V2.6 với mô hình coder Qwen làm mặc định, 17 mô hình mới trong danh mục OpenCode Go, hai bản xem trước Mistral 5 và GLM-5.3-FlashX-Legal.
+- 🎛️ Kiểm soát nhiều hơn: tự động duyệt tác vụ con ở chế độ khác, nền móng đầu tiên của giao thức điều khiển từ xa Zoo và các bản sửa Zoo Gateway cùng Zoo Pass — hủy một tác vụ giờ cũng dừng các yêu cầu của nó, Zoo Pass chạy mỗi lần một yêu cầu và mô hình đã lưu của bạn vẫn được giữ chọn.
+- 🛡️ Bảo mật và lỗi trung thực: kho lưu trữ tác vụ, apply_patch, đánh chỉ mục mã, quy tắc dự án và workspace có liên kết biểu tượng chống thoát đường dẫn, định dạng XLSX giữ trong giới hạn nhất định, thông tin đăng nhập Vertex nội tuyến chỉ giới hạn cho tài khoản dịch vụ, điểm dừng do bộ lọc nội dung hiển thị nguyên nhân và telemetry hoàn toàn là opt-in.
 
 ## Zoo Code có thể làm gì cho BẠN?
 

@@ -436,7 +436,7 @@ export class ClineProvider
 
 	public isViewLaunched = false
 	public settingsImportedAt?: number
-	public readonly latestAnnouncementId = "dec-2026-v3.104.0-models-removals-security" // v3.104.0 new models, breaking removals, security and reliability fixes
+	public readonly latestAnnouncementId = "jan-2027-v3.106.0-models-gateway-security" // v3.106.0 new models, subtasks auto-approve and remote control groundwork, Zoo Gateway/Zoo Pass reliability, security and honest failures
 	public readonly providerSettingsManager: ProviderSettingsManager
 	public readonly customModesManager: CustomModesManager
 

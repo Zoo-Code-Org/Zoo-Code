@@ -338,11 +338,11 @@
 		"title": "Zoo Code {{version}} lançado",
 		"support": "Apoie o Zoo Code nos dando uma estrela no <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novidades do Zoo Code v3.104.0",
-			"highlight0": "🤖 Novos modelos: Adicionados Gemini Helium nos provedores Gemini e Vertex AI, DeepSeek V4.1 Flash 1214, e Claude Mythos 5.2 com Qwen4 Max no OpenCode Go.",
+			"heading": "Novidades do Zoo Code v3.106.0",
+			"highlight0": "🤖 Novos modelos: Claude Opus 5.6 e Sonnet 5.6 agora no Amazon Bedrock e Vertex AI, GPT-6 Cyber no OpenAI Native, Kimi K3.1 Pro e K3.2 Flash, MiMo V2.6 com um modelo de código Qwen padrão, 17 novos modelos no catálogo do OpenCode Go, duas prévias do Mistral 5 e GLM-5.3-FlashX-Legal.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🧹 Remoções importantes: O Zoo Code remove a interface de linha de comando, o experimento de ferramentas personalizadas, o proxy de depuração integrado, a importação automática de configurações na inicialização e o hot reload do webview local.",
-			"highlight2": "🛡️ Correções de segurança e confiabilidade: Os parâmetros MCP do marketplace, a busca de commits do Git e a conversão de texto em voz no Linux agora resistem a injeção. O Zoo Code preserva a saída intercalada de comandos e MCP e mantém a compatibilidade com endpoints do Databricks."
+			"highlight1": "🎛️ Mais controle: aprovação automática de subtarefas em outros modos, primeiros alicerces do protocolo de controle remoto do Zoo e correções do Zoo Gateway e Zoo Pass — cancelar uma tarefa agora interrompe as solicitudes dela, o Zoo Pass executa uma solicitação por vez e seu modelo salvo permanece selecionado.",
+			"highlight2": "🛡️ Segurança e erros honestos: o armazenamento de tarefas, o apply_patch, a indexação de código, as regras de projeto e os workspaces com links simbólicos resistem a escapes de caminho, a formatação XLSX permanece dentro de limites definidos, credenciais inline do Vertex são restritas a contas de serviço, paradas por filtro de conteúdo mostram a causa e a telemetria é estritamente opt-in."
 		}
 	},
 	"costs": {

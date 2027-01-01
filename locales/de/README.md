@@ -47,11 +47,11 @@ Zoo Code baut auf dem von Roo Code geschaffenen Fundament auf und erweitert es f
 - **Zuverlässigere Terminal- und Bearbeitungsabläufe** — Korrekturen für vorzeitige Terminalabschlüsse, Race Conditions beim Aufgabenstatus, Kontextverwaltung, diff-Bearbeitung und anbieterspezifische Tool-Nutzung.
 - **Mehr Kontrolle über deinen Workspace** — Regelverwaltung, MCP-Beschränkungen pro Modus, Pfadsteuerung für Multi-Root-Workspaces, Reasoning-Optionen für Modelle und Aktionen zur Prüfung von Änderungen nach Abschluss.
 
-## Neu in Zoo Code v3.104.0
+## Neu in Zoo Code v3.106.0
 
-- 🤖 Neue Modelle: Gemini Helium ist neu bei den Gemini- und Vertex-AI-Anbietern, DeepSeek V4.1 Flash 1214 ist neu, und Claude Mythos 5.2 mit Qwen4 Max ist neu bei OpenCode Go.
-- 🧹 Entfernte Funktionen: Zoo Code entfernt die Kommandozeile, das Experiment für benutzerdefinierte Tools, den integrierten Debug-Proxy, den automatischen Import von Einstellungen beim Start und das lokale Webview-Hot-Reload.
-- 🛡️ Sicherheits- und Zuverlässigkeitskorrekturen: Marketplace-MCP-Parameter, die Git-Commit-Suche und Linux-Text-to-Speech sind jetzt gegen Injektionen geschützt. Zoo Code bewahrt verschränkte Befehls- und MCP-Ausgaben und hält Databricks-Endpunkte kompatibel.
+- 🤖 Neue Modelle: Claude Opus 5.6 und Sonnet 5.6 jetzt auf Amazon Bedrock und Vertex AI, GPT-6 Cyber bei OpenAI Native, Kimi K3.1 Pro und K3.2 Flash, MiMo V2.6 mit Qwen coder-model als Standard, 17 neue Modelle im OpenCode Go-Katalog, zwei Mistral 5 Vorschauen und GLM-5.3-FlashX-Legal.
+- 🎛️ Mehr Kontrolle: Unteraufgaben in anderen Modi automatisch genehmigen, die ersten Grundlagen für das Zoo Remote-Control-Protokoll und Fehlerbehebungen für Zoo Gateway und Zoo Pass — ein Abbruch stoppt jetzt die Anfragen, Zoo Pass führt eine Anfrage nach der anderen aus und dein gespeichertes Modell bleibt ausgewählt.
+- 🛡️ Sicherheit und ehrliche Fehler: Taskspeicher, apply_patch, Code-Indexierung, Projektregeln und Workspaces mit Symlinks wehren Pfadfluchten ab, XLSX-Formatierung bleibt in festen Grenzen, inline Vertex-Zugangsdaten sind auf Service Accounts beschränkt, Content-Filter-Stops zeigen ihre Ursache und Telemetrie ist strikt Opt-in.
 
 ## Was kann Zoo Code für DICH tun?
 

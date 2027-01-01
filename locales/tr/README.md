@@ -47,11 +47,11 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 - **Daha güvenilir terminal ve düzenleme iş akışları** — terminalin erken tamamlanması, görev durumu yarış koşulları, bağlam yönetimi, diff düzenleme ve sağlayıcıya özel araç kullanımı için düzeltmeler.
 - **Çalışma alanın üzerinde daha fazla kontrol** — kural yönetimi, mod başına MCP kısıtlamaları, çok köklü yol denetimleri, model reasoning seçenekleri ve tamamlanan değişiklikleri inceleme eylemleri.
 
-## Zoo Code v3.104.0'deki yenilikler
+## Zoo Code v3.106.0'daki yenilikler
 
-- 🤖 Yeni modeller: Gemini ve Vertex AI sağlayıcılarına Gemini Helium, DeepSeek V4.1 Flash 1214; OpenCode Go'ya da Qwen4 Max ile birlikte Claude Mythos 5.2 eklendi.
-- 🧹 Kaldırılan özellikler: Zoo Code; komut satırı arayüzünü, özel araç deneyini, yerleşik hata ayıklama proxy'sini, başlangıçta ayarların otomatik içe aktarılmasını ve yerel webview hot reload özelliğini kaldırır.
-- 🛡️ Güvenlik ve güvenilirlik düzeltmeleri: Marketplace MCP parametreleri, Git commit araması ve Linux metin okuma artık enjeksiyona karşı dirençli. Zoo Code, komut ve MCP çıktılarının iç içe geçmiş halini korur ve Databricks uç noktalarıyla uyumluluğu sürdürür.
+- 🤖 Yeni modeller: Claude Opus 5.6 ve Sonnet 5.6 artık Amazon Bedrock ve Vertex AI'de, GPT-6 Cyber OpenAI Native'de, Kimi K3.1 Pro ve K3.2 Flash, Qwen coder-model varsayılanıyla MiMo V2.6, OpenCode Go kataloğunda 17 yeni model, iki Mistral 5 önizlemesi ve GLM-5.3-FlashX-Legal.
+- 🎛️ Daha fazla kontrol: diğer modlarda alt görevleri otomatik onaylama, Zoo uzaktan kontrol protokolünün ilk temelleri ve Zoo Gateway ile Zoo Pass düzeltmeleri — bir görevi iptal etmek artık isteklerini de durduruyor, Zoo Pass aynı anda tek istek çalıştırıyor ve kaydedilen modelin seçimi korunuyor.
+- 🛡️ Güvenlik ve dürüst hatalar: görev depolama, apply_patch, kod indeksleme, proje kuralları ve symlink'li workspaces yol kaçışlarına karşı korunuyor, XLSX biçimlendirme belirlenen sınırlar içinde kalıyor, satır içi Vertex kimlik bilgileri hizmet hesaplarıyla sınırlı, içerik filtresi duruşları nedenini gösteriyor ve telemetri tamamen opt-in.
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?
 

@@ -43,11 +43,11 @@ Zoo Code 以 Roo Code 建立的基礎持續擴充，新增了：
 - **更可靠的終端機與編輯工作流程** — 修正終端機過早完成、工作狀態競爭、上下文管理、差異更新編輯和供應商專用工具使用等問題。
 - **更完整的工作區控制** — 支援規則管理、依模式限制 MCP、多根工作區路徑控制、模型推理選項，以及完成後的變更檢閱操作。
 
-## Zoo Code v3.104.0 新功能
+## Zoo Code v3.106.0 新功能
 
-- 🤖 新模型：Gemini 和 Vertex AI 提供商新增 Gemini Helium 和 DeepSeek V4.1 Flash 1214，OpenCode Go 新增 Claude Mythos 5.2 與 Qwen4 Max。
-- 🧹 功能移除：Zoo Code 移除了命令行介面、自訂工具實驗、內建除錯代理、啟動時自動匯入設定，以及本地 webview 熱重載。
-- 🛡️ 安全性與可靠性修復：Marketplace MCP 參數、Git 提交搜尋和 Linux 文字轉語音現已抵禦注入攻擊。Zoo Code 會保留交錯的命令與 MCP 輸出，並保持與 Databricks 端點的相容。
+- 🤖 新模型：Claude Opus 5.6 與 Sonnet 5.6 現已登上 Amazon Bedrock 與 Vertex AI，OpenAI Native 新增 GPT-6 Cyber，Kimi K3.1 Pro 與 K3.2 Flash，MiMo V2.6 採用 Qwen coder-model 預設模型，OpenCode Go 目錄新增 17 個模型，Mistral 5 預覽版兩款，以及 GLM-5.3-FlashX-Legal。
+- 🎛️ 更多控制：支援自動核准其他模式的子任務，Zoo 遠端控制協定的首批基礎，以及 Zoo Gateway 與 Zoo Pass 修正 — 取消任務現在會停止其請求，Zoo Pass 一次只執行一個請求，您儲存的模型保持選取。
+- 🛡️ 安全與如實的錯誤提示：任務儲存、apply_patch、程式碼索引、專案規則和符號連結 workspace 可抵禦路徑逃逸，XLSX 格式化保持在限定範圍內，內嵌 Vertex 憑證僅限服務帳戶，內容過濾停止會顯示原因，遙測嚴格需要選擇加入。
 
 ## Zoo Code 能為您做什麼？
 

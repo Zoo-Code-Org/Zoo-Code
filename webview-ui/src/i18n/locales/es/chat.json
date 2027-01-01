@@ -338,11 +338,11 @@
 		"title": "Zoo Code {{version}} publicado",
 		"support": "Apoya a Zoo Code dándonos una estrella en <githubLink>GitHub</githubLink>.",
 		"release": {
-			"heading": "Novedades de Zoo Code v3.104.0",
-			"highlight0": "🤖 Nuevos modelos: Se añaden Gemini Helium en los proveedores Gemini y Vertex AI, DeepSeek V4.1 Flash 1214, y Claude Mythos 5.2 con Qwen4 Max en OpenCode Go.",
+			"heading": "Novedades de Zoo Code v3.106.0",
+			"highlight0": "🤖 Nuevos modelos: Claude Opus 5.6 y Sonnet 5.6 ahora en Amazon Bedrock y Vertex AI, GPT-6 Cyber en OpenAI Native, Kimi K3.1 Pro y K3.2 Flash, MiMo V2.6 con un modelo de código Qwen por defecto, 17 nuevos modelos en el catálogo de OpenCode Go, dos vistas previas de Mistral 5 y GLM-5.3-FlashX-Legal.",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🧹 Eliminaciones importantes: Zoo Code elimina la interfaz de línea de comandos, el experimento de herramientas personalizadas, el proxy de depuración integrado, la importación automática de ajustes al inicio y la recarga en caliente del webview local.",
-			"highlight2": "🛡️ Correcciones de seguridad y fiabilidad: Los parámetros MCP del marketplace, la búsqueda de commits de Git y la síntesis de voz en Linux ahora resisten la inyección. Zoo Code conserva la salida intercalada de comandos y MCP y mantiene la compatibilidad con los endpoints de Databricks."
+			"highlight1": "🎛️ Más control: aprueba automáticamente subtareas en otros modos, primeros cimientos del protocolo de control remoto de Zoo y correcciones de Zoo Gateway y Zoo Pass — cancelar una tarea ahora detiene sus solicitudes, Zoo Pass ejecuta una solicitud a la vez y tu modelo guardado permanece seleccionado.",
+			"highlight2": "🛡️ Seguridad y errores honestos: el almacenamiento de tareas, apply_patch, la indexación de código, las reglas de proyecto y los workspaces con enlaces simbólicos resisten los escapes de rutas, el formato XLSX permanece dentro de límites definidos, las credenciales en línea de Vertex se limitan a cuentas de servicio, las paradas por filtro de contenido muestran su causa y la telemetría solo se activa con tu consentimiento."
 		}
 	},
 	"costs": {

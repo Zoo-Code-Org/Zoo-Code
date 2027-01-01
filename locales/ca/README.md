@@ -47,11 +47,11 @@ Zoo Code parteix de la base creada per Roo Code i continua ampliant-la amb:
 - **Fluxos de terminal i edició més fiables** — correccions per a la finalització prematura del terminal, les condicions de cursa en l'estat de les tasques, la gestió del context, l'edició de diff i l'ús d'eines específiques de cada proveïdor.
 - **Més control sobre el teu espai de treball** — gestió de regles, restriccions MCP per mode, controls de rutes multiarrel, opcions de raonament dels models i accions per revisar els canvis en completar una tasca.
 
-## Novetats de Zoo Code v3.104.0
+## Novetats de Zoo Code v3.106.0
 
-- 🤖 Nous models: Afegeix Gemini Helium als proveïdors Gemini i Vertex AI, DeepSeek V4.1 Flash 1214, i Claude Mythos 5.2 amb Qwen4 Max a OpenCode Go.
-- 🧹 Eliminacions importants: Zoo Code elimina la interfície de línia d'ordres, l'experiment d'eines personalitzades, el servidor intermediari de depuració integrat, la importació automàtica d'ajustos en iniciar i la recàrrega en calent del webview local.
-- 🛡️ Correccions de seguretat i fiabilitat: Els paràmetres MCP del marketplace, la cerca de commits de Git i la text-to-speech de Linux ara resisteixen la injecció. Zoo Code preserva la sortida intercalada d'ordres i MCP i manté la compatibilitat dels endpoints de Databricks.
+- 🤖 Nous models: Claude Opus 5.6 i Sonnet 5.6 ara a Amazon Bedrock i Vertex AI, GPT-6 Cyber a OpenAI Native, Kimi K3.1 Pro i K3.2 Flash, MiMo V2.6 amb un model de codi Qwen per defecte, 17 models nous al catàleg d'OpenCode Go, dues previsualitzacions de Mistral 5 i GLM-5.3-FlashX-Legal.
+- 🎛️ Més control: aprovació automàtica de subtasques en altres modes, primeres bases del protocol de control remot de Zoo i correccions de Zoo Gateway i Zoo Pass: cancel·lar una tasca ara atura les seves peticions, Zoo Pass executa una petició alhora i el teu model desat es manté seleccionat.
+- 🛡️ Seguretat i errors honests: l'emmagatzematge de tasques, apply_patch, la indexació de codi, les regles de projecte i els workspaces amb enllaços simbòlics resisteixen escapes de rutes, el formatat XLSX es manté dins de límits acotats, les credencials en línia de Vertex es limiten a comptes de servei, les aturades per filtres de contingut mostren la seva causa i la telemetria és estrictament opcional.
 
 ## Què pot fer Zoo Code per TU?
 
