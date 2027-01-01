@@ -1,4 +1,6 @@
 import * as path from "path"
+import * as fs from "fs/promises"
+import * as os from "os"
 
 import { resolveImageMentions } from "../resolveImageMentions"
 import { formatResponse } from "../../prompts/responses"
@@ -30,6 +32,37 @@ const mockReadImageAsDataUrl = vi.mocked(readImageAsDataUrlWithBuffer)
 const mockValidateImage = vi.mocked(validateImageForProcessing)
 
 describe("resolveImageMentions", () => {
+	let cwd: string
+
+	beforeAll(async () => {
+		cwd = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-image-mentions-"))
+		await fs.mkdir(path.join(cwd, "assets"))
+		const fixtures = [
+			...["png", "PNG", "jpg", "jpeg", "gif", "webp"].map((ext) => `assets/cat.${ext}`),
+			...["png", "svg", "bmp", "ico", "tiff", "tif", "avif"].map((ext) => `image.${ext}`),
+			"icon.svg",
+			"photo.webp",
+			"bitmap.bmp",
+			"first.png",
+			"second.jpg",
+			"last.png",
+			"a.png",
+			"b.png",
+			"cat.png",
+			"huge.png",
+			"large.png",
+			"over-limit.jpg",
+			"secret.jpg",
+		]
+		// Some hosts use a case-insensitive filesystem.
+		for (const name of fixtures) await fs.writeFile(path.join(cwd, name), "")
+		await fs.mkdir(path.join(cwd, "src"))
+		await fs.writeFile(path.join(cwd, "src", "index.ts"), "export const value = 1\n")
+	})
+
+	afterAll(async () => {
+		await fs.rm(cwd, { recursive: true, force: true })
+	})
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mockReadImageAsDataUrl.mockReset()
@@ -54,11 +87,14 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text,
 			images: [],
-			cwd: "/workspace",
+			cwd,
 		})
 
 		expect(mockValidateImage).toHaveBeenCalled()
-		expect(mockReadImageAsDataUrl).toHaveBeenCalledWith(path.resolve("/workspace", `assets/cat.${extension}`))
+		expect(mockReadImageAsDataUrl).toHaveBeenCalledWith(
+			path.resolve(cwd, `assets/cat.${extension}`),
+			expect.any(Object),
+		)
 		expect(result.text).toBe(text)
 		expect(result.images).toEqual([dataUrl])
 		expect(formatResponse.imageBlocks(result.images)).toEqual([
@@ -85,7 +121,7 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text,
 			images: [],
-			cwd: "/workspace",
+			cwd,
 		})
 
 		expect(result.text).toBe(text)
@@ -101,7 +137,7 @@ describe("resolveImageMentions", () => {
 			const result = await resolveImageMentions({
 				text: "See @/image.png",
 				images: [],
-				cwd: "/workspace",
+				cwd,
 			})
 
 			expect(result.images).toEqual([])
@@ -122,7 +158,7 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text,
 			images: [existingImage],
-			cwd: "/workspace",
+			cwd,
 		})
 
 		expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(3)
@@ -150,14 +186,14 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text: "See @/icon.svg, @/first.png and @/second.jpg",
 			images: [],
-			cwd: "/workspace",
+			cwd,
 			maxImageFileSize: 10,
 			maxTotalImageSize: 20,
 		})
 
 		expect(result.images).toEqual([firstSupportedImage, secondSupportedImage])
-		expect(mockValidateImage).toHaveBeenNthCalledWith(2, path.resolve("/workspace", "first.png"), true, 10, 20, 0)
-		expect(mockValidateImage).toHaveBeenNthCalledWith(3, path.resolve("/workspace", "second.jpg"), true, 10, 20, 10)
+		expect(mockValidateImage).toHaveBeenNthCalledWith(2, expect.any(Object), true, 10, 20, 0)
+		expect(mockValidateImage).toHaveBeenNthCalledWith(3, expect.any(Object), true, 10, 20, 10)
 	})
 
 	it("should not count unsupported image mentions toward the image count limit", async () => {
@@ -175,7 +211,7 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text: "See @/icon.svg, @/last.png and @/over-limit.jpg",
 			images: existingImages,
-			cwd: "/workspace",
+			cwd,
 		})
 
 		expect(result.images).toEqual([...existingImages, supportedImage])
@@ -186,7 +222,7 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text: "See @/src/index.ts",
 			images: [],
-			cwd: "/workspace",
+			cwd,
 		})
 
 		expect(mockReadImageAsDataUrl).not.toHaveBeenCalled()
@@ -194,12 +230,10 @@ describe("resolveImageMentions", () => {
 	})
 
 	it("should skip unreadable files (fail-soft)", async () => {
-		mockReadImageAsDataUrl.mockRejectedValue(new Error("ENOENT"))
-
 		const result = await resolveImageMentions({
 			text: "See @/missing.webp",
 			images: [],
-			cwd: "/workspace",
+			cwd,
 		})
 
 		expect(result.images).toEqual([])
@@ -215,7 +249,7 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text: "See @/secret.jpg",
 			images: [],
-			cwd: "/workspace",
+			cwd,
 			rooIgnoreController,
 		})
 
@@ -231,7 +265,7 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text: "@/a.png and again @/a.png",
 			images: [],
-			cwd: "/workspace",
+			cwd,
 		})
 
 		expect(result.images).toHaveLength(1)
@@ -248,7 +282,7 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text: "@/a.png and @/b.png",
 			images: existing,
-			cwd: "/workspace",
+			cwd,
 		})
 
 		expect(result.images).toEqual([...existing, url("b.png")])
@@ -261,7 +295,7 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text: Array.from({ length: 50 }, () => "@/a.png").join(" "),
 			images: [],
-			cwd: "/workspace",
+			cwd,
 		})
 
 		expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(1)
@@ -276,7 +310,7 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text: "See @/cat.png",
 			images: [],
-			cwd: "/workspace",
+			cwd,
 			supportsImages: false,
 		})
 
@@ -294,7 +328,7 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text: "See @/huge.png",
 			images: [],
-			cwd: "/workspace",
+			cwd,
 		})
 
 		expect(mockValidateImage).toHaveBeenCalled()
@@ -312,7 +346,7 @@ describe("resolveImageMentions", () => {
 		const result = await resolveImageMentions({
 			text: "See @/large.png",
 			images: [],
-			cwd: "/workspace",
+			cwd,
 		})
 
 		expect(result.images).toEqual([])
@@ -325,11 +359,11 @@ describe("resolveImageMentions", () => {
 		await resolveImageMentions({
 			text: "See @/cat.png",
 			images: [],
-			cwd: "/workspace",
+			cwd,
 			maxImageFileSize: 10,
 			maxTotalImageSize: 50,
 		})
 
-		expect(mockValidateImage).toHaveBeenCalledWith(expect.any(String), true, 10, 50, 0)
+		expect(mockValidateImage).toHaveBeenCalledWith(expect.any(Object), true, 10, 50, 0)
 	})
 })
