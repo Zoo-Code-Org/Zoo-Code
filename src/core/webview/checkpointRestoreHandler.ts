@@ -1,3 +1,4 @@
+import { RooCodeEventName } from "@roo-code/types"
 import { Task } from "../task/Task"
 import { ClineProvider } from "./ClineProvider"
 import { saveTaskMessages } from "../task-persistence"
@@ -6,7 +7,27 @@ import pWaitFor from "p-wait-for"
 
 import { t } from "../../i18n"
 
-const restartOffers = new WeakMap<Task, object>()
+const restartOffers = new WeakMap<Task, AbortController>()
+
+// VS Code does not expose a close handle for notifications. Settle our wait even
+// if the user leaves the notification open, so a late click cannot revive a task.
+async function waitForRestart(task: Task, attempt: AbortController, restart: string) {
+	const cancel = () => attempt.abort()
+	const cancelled = new Promise<undefined>((resolve) => {
+		attempt.signal.addEventListener("abort", () => resolve(undefined), { once: true })
+	})
+	const timeout = setTimeout(cancel, 5 * 60_000)
+	task.once(RooCodeEventName.TaskUnfocused, cancel)
+	try {
+		return await Promise.race([
+			vscode.window.showWarningMessage(t("common:checkpoints.restart_after_restore_failure"), restart),
+			cancelled,
+		])
+	} finally {
+		clearTimeout(timeout)
+		task.off(RooCodeEventName.TaskUnfocused, cancel)
+	}
+}
 
 export interface CheckpointRestoreConfig {
 	provider: ClineProvider
@@ -31,7 +52,8 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 	const { provider, currentCline, messageTs, messageId, checkpoint, operation, editData } = config
 
 	// A second attempt can fail on the very same Task while its earlier warning is open.
-	const attempt = {}
+	restartOffers.get(currentCline)?.abort()
+	const attempt = new AbortController()
 	restartOffers.set(currentCline, attempt)
 	let checkpointRestored = false
 	let pendingEditOwner: object | undefined
@@ -105,11 +127,9 @@ export async function handleCheckpointRestoreOperation(config: CheckpointRestore
 			// A notification can stay open indefinitely. Only the failed task may restart.
 			const offerRestart = async () => {
 				const restart = t("common:checkpoints.restart")
-				const response = await vscode.window.showWarningMessage(
-					t("common:checkpoints.restart_after_restore_failure"),
-					restart,
-				)
-				const stillRequested = () => restartOffers.get(currentCline) === attempt
+				if (restartOffers.get(currentCline) !== attempt) return
+				const response = await waitForRestart(currentCline, attempt, restart)
+				const stillRequested = () => !attempt.signal.aborted && restartOffers.get(currentCline) === attempt
 				if (response === restart && stillRequested() && provider.getCurrentTask() === currentCline) {
 					await provider.restartTaskIfCurrent(currentCline, stillRequested)
 				}

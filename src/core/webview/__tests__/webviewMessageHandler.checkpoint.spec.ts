@@ -42,6 +42,8 @@ const LATEST_CHECKPOINT = "b".repeat(40)
 
 function createFixture() {
 	const taskDouble = {
+		once: vi.fn(),
+		off: vi.fn(),
 		taskId: "test-task-123",
 		isInitialized: true,
 		abort: false,
@@ -196,7 +198,9 @@ describe("webviewMessageHandler - checkpoint operations", () => {
 		answerPrompt(accept ? "common:checkpoints.restart" : undefined)
 		await operation
 		if (accept) {
-			expect(providerDouble.restartTaskIfCurrent).toHaveBeenCalledExactlyOnceWith(task, expect.any(Function))
+			await vi.waitFor(() =>
+				expect(providerDouble.restartTaskIfCurrent).toHaveBeenCalledExactlyOnceWith(task, expect.any(Function)),
+			)
 		} else {
 			expect(providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
 		}

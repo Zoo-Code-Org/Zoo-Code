@@ -1,5 +1,6 @@
 import * as vscode from "vscode"
-import type { HistoryItem } from "@roo-code/types"
+import { EventEmitter } from "node:events"
+import { RooCodeEventName, type HistoryItem } from "@roo-code/types"
 
 import { Task } from "../../task/Task"
 import { ClineProvider } from "../ClineProvider"
@@ -41,7 +42,7 @@ vi.mock("../../../i18n", () => ({
 }))
 
 function createTaskDouble() {
-	const taskDouble = {
+	const taskDouble = Object.assign(new EventEmitter(), {
 		taskId: "test-task-123",
 		abort: false,
 		clineMessages: [
@@ -59,8 +60,7 @@ function createTaskDouble() {
 		overwriteClineMessages: vi.fn<Task["overwriteClineMessages"]>(),
 		overwriteApiConversationHistory: vi.fn<Task["overwriteApiConversationHistory"]>(),
 		handleWebviewAskResponse: vi.fn<Task["handleWebviewAskResponse"]>(),
-		emit: vi.fn<Task["emit"]>(),
-	}
+	})
 	return taskDouble
 }
 
@@ -318,6 +318,24 @@ describe("checkpointRestoreHandler", () => {
 		expect(showWarningMessage).not.toHaveBeenCalled()
 		expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
 		expect(Task).not.toHaveBeenCalled()
+	})
+
+	it.each(["timeout", "unfocus"] as const)("releases an unanswered restart offer on %s", async (reason) => {
+		vi.useFakeTimers()
+		fixture.taskDouble.checkpointRestore.mockRejectedValueOnce(new Error("Missing commit"))
+		let answer!: (value: string) => void
+		const warning = new Promise<string>((resolve) => {
+			answer = resolve
+		})
+		showWarningMessage.mockReturnValueOnce(warning)
+		await expect(handleCheckpointRestoreOperation(fixture.config)).rejects.toThrow("Missing commit")
+		expect(fixture.taskDouble.listenerCount(RooCodeEventName.TaskUnfocused)).toBe(1)
+		if (reason === "unfocus") EventEmitter.prototype.emit.call(fixture.taskDouble, RooCodeEventName.TaskUnfocused)
+		await vi.advanceTimersByTimeAsync(reason === "timeout" ? 300000 : 0)
+		expect(fixture.taskDouble.listenerCount(RooCodeEventName.TaskUnfocused)).toBe(0)
+		answer("common:checkpoints.restart")
+		await vi.advanceTimersByTimeAsync(0)
+		expect(fixture.providerDouble.restartTaskIfCurrent).not.toHaveBeenCalled()
 	})
 
 	it.each(["switch", "retry"])(

@@ -274,6 +274,32 @@ describe("Checkpoint functionality", () => {
 			expect(mockTask.say).not.toHaveBeenCalled()
 		})
 
+		it("leaves reloading to the delete handler after restoring both histories", async () => {
+			await checkpointRestore(mockTask, {
+				ts: 2,
+				commitHash: RESTORE_HASH,
+				mode: "restore",
+				operation: "delete",
+				reloadTask: false,
+			})
+			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledExactlyOnceWith(RESTORE_HASH)
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([
+				mockTask.apiConversationHistory[0],
+			])
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith([mockTask.clineMessages[0]])
+			expect(mockTask.say).toHaveBeenCalledWith("api_req_deleted", expect.any(String))
+			expect(mockProvider.cancelTask).not.toHaveBeenCalled()
+		})
+
+		it("does not start either write on a retired task", async () => {
+			mockTask.abandoned = true
+			await expect(mockTask.messageManager.rewindToIndex(1)).rejects.toThrow(
+				"Task replaced before saving conversation history.",
+			)
+			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+		})
+
 		it("should restore checkpoint for delete operation", async () => {
 			await checkpointRestore(mockTask, {
 				ts: 2,

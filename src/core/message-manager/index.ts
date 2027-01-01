@@ -94,6 +94,7 @@ export class MessageManager {
 				apiCutoffMessageId === undefined ? undefined : this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
 			if (restoreWorkspace) await restoreWorkspace()
 
+			if (this.task.abandoned) throw new Error("Task replaced before saving conversation history.")
 			const removedIds = this.collectRemovedContextEventIds(toIndex)
 			const originalHistory = this.task.apiConversationHistory
 			const originalRows = this.task.clineMessages
@@ -101,7 +102,11 @@ export class MessageManager {
 			if (this.task.abandoned) throw new Error("Task replaced during conversation rewind.")
 			const saved = await this.task.overwriteClineMessages(originalRows.slice(0, toIndex))
 			if (saved === false) {
-				await this.task.overwriteClineMessages(originalRows, false)
+				// A pending question can still receive an answer while the replacement is saving.
+				const current = this.task.clineMessages
+				const restoredRows =
+					current === originalRows ? originalRows : originalRows.concat(current.slice(toIndex))
+				await this.task.overwriteClineMessages(restoredRows, false)
 				if (changed && !this.task.abandoned) {
 					const restored = await this.task.overwriteApiConversationHistory(originalHistory)
 					if (restored === false) {

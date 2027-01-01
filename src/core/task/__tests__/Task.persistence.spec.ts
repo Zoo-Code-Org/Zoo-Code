@@ -33,6 +33,7 @@ import { computeHistoryDelta, mergeHistoryDelta } from "../../task-persistence/t
 const limits = (initialK: number) => ({ initialK, searchTurns: DEFAULT_MCP_DYNAMIC_LOAD_SEARCH_TURNS })
 
 type TaskPersistenceAccess = {
+	addToClineMessages: (message: ClineMessage) => Promise<void>
 	addToApiConversationHistory: (message: Anthropic.MessageParam) => Promise<void>
 	resetAssistantMessagePersistence: () => void
 	resolveAssistantMessagePersistence: (result: boolean) => void
@@ -1681,6 +1682,42 @@ describe("Task persistence", () => {
 			const result = await (task as Record<string, any>).saveClineMessages()
 			expect(result).toBe(true)
 			expect(mockSaveTaskMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: true }))
+		})
+
+		it("preserves an answer appended during a failed rewind write", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test",
+				startTask: false,
+			})
+			const original: ClineMessage[] = [
+				{ ts: 1, type: "say", say: "text", text: "keep" },
+				{ ts: 2, type: "ask", ask: "followup", text: "question" },
+			]
+			await task.overwriteClineMessages(original, false)
+			const reply: ClineMessage = { ts: 3, type: "say", say: "user_feedback", text: "answer" }
+			let fail!: (reason: Error) => void
+			const pending = new Promise<never>((_, reject) => {
+				fail = reject
+			})
+			mockSaveTaskMessages.mockReturnValueOnce(pending)
+			const rewind = task.messageManager.rewindToIndex(1)
+			try {
+				await vi.waitFor(() =>
+					expect(mockSaveTaskMessages).toHaveBeenCalledWith(
+						expect.objectContaining({ merge: false, messages: [original[0]] }),
+					),
+				)
+				await getTaskPersistenceAccess(task).addToClineMessages(reply)
+				expect(task.clineMessages).toEqual([original[0], reply])
+			} finally {
+				fail(new Error("disk full"))
+				await expect(rewind).rejects.toThrow(
+					"Could not save the shortened chat history. Conversation deletion stopped.",
+				)
+			}
+			expect(task.clineMessages).toEqual([...original, reply])
 		})
 
 		it("reports a failed UI write to the checkpoint caller", async () => {
