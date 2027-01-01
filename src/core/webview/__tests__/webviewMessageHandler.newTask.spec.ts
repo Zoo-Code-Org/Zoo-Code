@@ -424,20 +424,29 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		})
 
 		it.each([
-			{ when: "its task closed during the image scan", change: "closes", returned: true },
-			{ when: "its task is being stopped and is still open", change: "stops", returned: true },
-			{ when: "the message left the queue of the open task", change: undefined, returned: false },
-		])("returns an edit that could not be saved as a draft: $returned when $when", async ({ change, returned }) => {
-			currentTask.messageQueueService.commitEdit.mockReturnValueOnce(false)
-			resolveImageMentions.mockImplementationOnce(async () => {
-				if (change === "closes") provider.getCurrentTask.mockReturnValue(undefined)
-				if (change === "stops") currentTask.abort = true
-				return { text: "", images: ["data:resolved"] }
-			})
+			{ when: "the task closes", removed: false, drafts: ["newest"] },
+			{ when: "the user removes the message and the task closes", removed: true, drafts: [] },
+		])("returns $drafts as the draft when $when during two edits", async ({ removed, drafts }) => {
+			const queue = new MessageQueueService()
+			const { id } = queue.addMessage("sent")!
+			provider.getCurrentTask.mockReturnValue({ ...currentTask, messageQueueService: queue } as never)
+			let finishScans!: () => void
+			const scans = new Promise<void>((resolve) => (finishScans = resolve))
+			const scan = async () => {
+				await scans
+				return { text: "", images: [] }
+			}
+			resolveImageMentions.mockImplementationOnce(scan).mockImplementationOnce(scan)
 			provider.postMessageToWebview.mockClear()
-			await edit({ id: "q1", text, images: ["data:old"], segments })
-			const draft = { type: "invoke", invoke: "setChatBoxMessage", text, images: ["data:old"], segments }
-			expect(provider.postMessageToWebview.mock.calls).toEqual(returned ? [[draft]] : [])
+			const edits = ["older", "newest"].map((text) => edit({ id, text }))
+			if (removed) queue.removeMessage(id)
+			queue.dispose()
+			provider.getCurrentTask.mockReturnValue(undefined)
+			finishScans()
+			await Promise.all(edits)
+			expect(provider.postMessageToWebview.mock.calls.map(([sent]) => sent)).toEqual(
+				drafts.map((text) => expect.objectContaining({ invoke: "setChatBoxMessage", text })),
+			)
 		})
 
 		it("scans nothing and logs when the message has left the queue", async () => {

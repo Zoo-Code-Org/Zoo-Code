@@ -4372,8 +4372,7 @@ export const webviewMessageHandler = async (
 			const edit = editQueuedMessagePayloadSchema.safeParse(message.payload)
 			if (edit.success) {
 				const { id, text, segments: given } = edit.data
-				const task = provider.getCurrentTask()
-				const queue = task?.messageQueueService
+				const queue = provider.getCurrentTask()?.messageQueueService
 				// The edit holds the message during the image scan, so a drain cannot send the old text.
 				const token = queue?.beginEdit(id)
 				if (queue && token !== undefined) {
@@ -4384,8 +4383,8 @@ export const webviewMessageHandler = async (
 						provider.log(`[editQueuedMessage] Image scan failed: ${error}`)
 					}
 					const saved = queue.commitEdit(id, token, text, images, given)
-					// The task closed or stopped meanwhile, and its queue with it.
-					if (!saved && (task?.abort || provider.getCurrentTask() !== task)) await returnDraft(edit.data)
+					// The task closed meanwhile, and its queue with it. An edit that a newer one replaced stays dropped.
+					if (!saved && queue.isNewestEdit(id, token)) await returnDraft(edit.data)
 				} else {
 					provider.log("[editQueuedMessage] Edit dropped: the message already left the queue.")
 				}

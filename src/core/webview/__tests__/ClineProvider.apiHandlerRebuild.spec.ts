@@ -1176,8 +1176,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			manager.activateProfile = vi.fn(async (params: { name: string } | { id: string }) => {
 				if (!("name" in params)) throw new Error("by name only")
 				const openRouterModelId = modelOf(params.name)
-				return { name: params.name, apiProvider: providerIdentifiers.openrouter, openRouterModelId }
+				const id = `id-of/${params.name}`
+				return { name: params.name, id, apiProvider: providerIdentifiers.openrouter, openRouterModelId }
 			})
+			const modes = new Map<string, string>()
+			manager.setModeConfig = vi.fn(async (mode: string, id: string) => void modes.set(mode, id))
 			const getState = provider.getState.bind(provider)
 			let finishRead!: () => void
 			const reading = new Promise<void>((resolve) => (finishRead = resolve))
@@ -1200,6 +1203,7 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect.objectContaining({ openRouterModelId: modelOf(name) }),
 			)
 			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe(name)
+			expect([...modes.values()]).toEqual([`id-of/${name}`])
 		} finally {
 			vi.useRealTimers()
 		}

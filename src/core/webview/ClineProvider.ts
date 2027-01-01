@@ -2673,15 +2673,18 @@ export class ClineProvider
 		}
 
 		const { mode } = await this.getState()
-
-		if (id && persistModeConfig) {
-			await this.setModeConfig(mode, id)
+		const mapMode = async () => {
+			if (id && persistModeConfig) await this.setModeConfig(mode, id)
 		}
+		if (!signal?.aborted || skipCurrentTaskRebuild) await mapMode()
 
 		// It timed out after its settings applied, so a later change can be done or running. In its turn, this finishes
 		// with the settings in use by then, which are its own when nothing came later. The stored profile can differ from
-		// them, because a profile can be saved without activating it.
-		const finish = () => this.useProfile(used().name, this.contextProxy.getProviderSettings(), options)
+		// them, because a profile can be saved without activating it. The mode keeps the profile of a later change too.
+		const finish = async () => {
+			if (used().name === name) await mapMode()
+			return this.useProfile(used().name, this.contextProxy.getProviderSettings(), options)
+		}
 		if (signal?.aborted) return this.enqueueProviderProfileMutation(finish)
 		return this.useProfile(name, providerSettings, options)
 	}

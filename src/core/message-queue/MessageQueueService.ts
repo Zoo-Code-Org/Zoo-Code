@@ -102,7 +102,7 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 	public commitEdit(id: string, token: number, text: string, images?: string[], segments?: unknown): boolean {
 		const { index, message } = this.findMessage(id)
 
-		if (!message || this.editTokens.get(id) !== token) {
+		if (!message || !this.isNewestEdit(id, token)) {
 			return false
 		}
 
@@ -115,6 +115,11 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 		this.emit("stateChanged", this._messages)
 		this.serveBlockedDrains()
 		return true
+	}
+
+	/** Whether no newer edit of the message began and nobody removed it. Closing the queue leaves the answer as it is. */
+	public isNewestEdit(id: string, token: number): boolean {
+		return this.editTokens.get(id) === token
 	}
 
 	public dequeueMessage(): QueuedMessage | undefined {
@@ -233,7 +238,6 @@ export class MessageQueueService extends EventEmitter<QueueEvents> {
 	public dispose(): void {
 		this._messages = []
 		this.claimedMessageIds.clear()
-		this.editTokens.clear()
 		this.blockedDrains = []
 		this.removeAllListeners()
 	}
