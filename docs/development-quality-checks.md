@@ -53,6 +53,8 @@ These source files have explicit production-only exceptions:
 | `src/core/tools/helpers/toolResultFormatting.ts` | Existing display helper with direct tests and no runtime callers. Retained as existing debt rather than expanding this PR's removal scope. Remove the exception when integrated or delete the helper and its tests. |
 | `src/core/config/providerCatalog.ts`             | Staged provider catalog code for #3070. Remove this exception in the layer that connects the file to the extension.                                                                                                 |
 | `src/core/config/providerProfileSelection.ts`    | Staged provider catalog code for #3070. Remove this exception in the layer that connects the file to the extension.                                                                                                 |
+| `src/core/config/providerCatalogStore.ts`        | Staged provider catalog code for #3070. Remove this exception in the layer that connects the file to the extension.                                                                                                 |
+| `src/core/config/providerCatalogMigration.ts`    | Staged provider catalog code for #3070. Remove this exception in the layer that connects the file to the extension.                                                                                                 |
 
 `resolveModelWithAbort` also currently has only contract-test callers. Its explicit
 `@internal` annotation retains the existing shared cancellation helper for provider
