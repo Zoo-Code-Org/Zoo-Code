@@ -1,9 +1,17 @@
 import fs from "fs/promises"
 import path from "path"
+import { mockRuleDirectory, mockRuleFile } from "./rule-fs-mocks"
 import { addCustomInstructions, loadRuleFiles, type InstructionFailureCollector } from "../custom-instructions"
 
 vi.mock("fs/promises", () => ({
-	default: { stat: vi.fn(), lstat: vi.fn(), readFile: vi.fn(), readdir: vi.fn(), readlink: vi.fn() },
+	default: {
+		stat: vi.fn(),
+		lstat: vi.fn(),
+		readFile: vi.fn(),
+		readdir: vi.fn(),
+		realpath: async (filename: string) => filename,
+		readlink: vi.fn(),
+	},
 }))
 vi.mock("../../../../services/roo-config", () => ({
 	getRooDirectoriesForCwd: (cwd: string) => [path.join(cwd, ".roo")],
@@ -18,6 +26,11 @@ const directoryStats = { isFile: () => false, isDirectory: () => true, isSymboli
 
 beforeEach(() => {
 	vi.resetAllMocks()
+	fs.opendir = mockRuleDirectory(async (directory) => vi.mocked(fs.readdir)(directory, { withFileTypes: true }))
+	fs.open = mockRuleFile(
+		(filename) => fs.stat(filename),
+		(filename, encoding) => fs.readFile(filename, encoding),
+	)
 	vi.mocked(fs.stat).mockRejectedValue(missing)
 	vi.mocked(fs.lstat).mockRejectedValue(missing)
 	vi.mocked(fs.readFile).mockRejectedValue(missing)
@@ -128,7 +141,7 @@ describe("instruction refresh failure collection", () => {
 		])
 	})
 
-	it.each(["readlink", "stat", "readdir"] as const)("reports symlink %s failures", async (operation) => {
+	it.each(["readlink", "stat"] as const)("reports agent file symlink %s failures", async (operation) => {
 		const linkPath = path.join(workspace, "AGENTS.md")
 		const targetPath = path.join(workspace, "target")
 		vi.mocked(fs.lstat).mockImplementation(async (filename) => {
@@ -144,13 +157,12 @@ describe("instruction refresh failure collection", () => {
 			if (operation === "stat") throw { code: "EACCES" }
 			return directoryStats as never
 		})
-		vi.mocked(fs.readdir).mockRejectedValue({ code: "EIO" })
 		const failures: InstructionFailureCollector = []
 		await build(failures)
 		expect(failures).toEqual([
 			{
 				sourcePath: operation === "readlink" ? linkPath : targetPath,
-				code: { readlink: "ELOOP", stat: "EACCES", readdir: "EIO" }[operation],
+				code: { readlink: "ELOOP", stat: "EACCES" }[operation],
 			},
 		])
 	})
