@@ -4,7 +4,7 @@ export function isWriteToolAction(tool: ClineSayTool): boolean {
 	return ["editedExistingFile", "appliedDiff", "newFileCreated", "generateImage"].includes(tool.tool)
 }
 
-export function isReadOnlyToolAction(tool: ClineSayTool): boolean {
+export function isReadOnlyToolAction(tool: { tool?: string }): boolean {
 	return [
 		"readFile",
 		"listFiles",
@@ -13,5 +13,5 @@ export function isReadOnlyToolAction(tool: ClineSayTool): boolean {
 		"searchFiles",
 		"codebaseSearch",
 		"runSlashCommand",
-	].includes(tool.tool)
+	].includes(tool.tool ?? "")
 }
