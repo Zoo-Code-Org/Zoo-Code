@@ -40,6 +40,23 @@ describe("alwaysDenyUnapprovedCommands global setting", () => {
 	})
 })
 
+describe("alwaysAllowCrossModeSubtasks global setting", () => {
+	it("is opt-in by default", () => {
+		expect(globalSettingsSchema.parse({}).alwaysAllowCrossModeSubtasks).toBeUndefined()
+	})
+
+	it("accepts and exposes the persisted setting", () => {
+		expect(globalSettingsSchema.parse({ alwaysAllowCrossModeSubtasks: true })).toEqual({
+			alwaysAllowCrossModeSubtasks: true,
+		})
+		expect(GLOBAL_SETTINGS_KEYS).toContain("alwaysAllowCrossModeSubtasks")
+	})
+
+	it("rejects non-boolean setting values", () => {
+		expect(() => globalSettingsSchema.parse({ alwaysAllowCrossModeSubtasks: "true" })).toThrow()
+	})
+})
+
 describe("collapseCommandOutputByDefault global setting", () => {
 	it.each([true, false, undefined])("round-trips %s through the export/import schema", (value) => {
 		const settings = globalSettingsSchema.parse({ collapseCommandOutputByDefault: value })

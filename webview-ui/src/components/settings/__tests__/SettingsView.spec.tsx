@@ -77,10 +77,11 @@ vi.mock("@vscode/webview-ui-toolkit/react", () => ({
 				{children}
 			</button>
 		),
-	VSCodeCheckbox: ({ children, onChange, checked, "data-testid": dataTestId }: any) => (
+	VSCodeCheckbox: ({ children, onChange, checked, disabled, "data-testid": dataTestId }: any) => (
 		<label>
 			<input
 				type="checkbox"
+				disabled={disabled}
 				checked={checked}
 				onChange={(e) => onChange({ target: { checked: e.target.checked } })}
 				aria-label={typeof children === "string" ? children : undefined}
@@ -115,13 +116,10 @@ vi.mock("@vscode/webview-ui-toolkit/react", () => ({
 	),
 }))
 
-vi.mock("../../../components/common/Tab", () => ({
-	...vi.importActual("../../../components/common/Tab"),
+vi.mock("../../../components/common/Tab", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../../components/common/Tab")>()),
 	Tab: ({ children }: any) => <div data-testid="tab-container">{children}</div>,
 	TabHeader: ({ children }: any) => <div data-testid="tab-header">{children}</div>,
-	TabContent: ({ children, "data-testid": dataTestId }: any) => (
-		<div data-testid={dataTestId || "tab-content"}>{children}</div>
-	),
 	TabList: ({ children, value, onValueChange, "data-testid": dataTestId }: any) => {
 		// Store onValueChange in a global variable so TabTrigger can access it
 		;(window as any).__onValueChange = onValueChange
@@ -213,8 +211,15 @@ vi.mock("@/components/ui", () => ({
 		</button>
 	),
 	StandardTooltip: ({ children, content }: any) => <div title={content}>{children}</div>,
-	Input: ({ value, onChange, placeholder, "data-testid": dataTestId }: any) => (
-		<input type="text" value={value} onChange={onChange} placeholder={placeholder} data-testid={dataTestId} />
+	Input: ({ value, onChange, onFocus, placeholder, "data-testid": dataTestId }: any) => (
+		<input
+			type="text"
+			value={value}
+			onChange={onChange}
+			onFocus={onFocus}
+			placeholder={placeholder}
+			data-testid={dataTestId}
+		/>
 	),
 	Select: ({ children, value, onValueChange }: any) => (
 		<div data-testid="select" data-value={value}>
@@ -1405,6 +1410,92 @@ describe("SettingsView - Blanket Auto-Deny", () => {
 			expect.objectContaining({
 				type: "updateSettings",
 				updatedSettings: expect.objectContaining({ alwaysDenyUnapprovedCommands: true }),
+			}),
+		)
+	})
+})
+
+describe("SettingsView - cross-mode subtask override save round trip", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("finds the cross-mode setting in Settings search when Subtasks is off", async () => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} />, { state: { alwaysAllowSubtasks: false } })
+
+		const search = screen.getByTestId("settings-search-input")
+		fireEvent.focus(search)
+		fireEvent.change(search, { target: { value: "crossMode.label" } })
+
+		fireEvent.click(await screen.findByRole("option", { name: /settings:autoApprove.subtasks/ }))
+
+		const row = screen.getByRole("group", { name: "settings:autoApprove.subtasks.crossMode.label" })
+		await waitFor(() => expect(row).toHaveClass("settings-highlight"))
+		expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" })
+		await waitFor(() => expect(row).not.toHaveClass("settings-highlight"), { timeout: 2500 })
+	})
+
+	it("focuses the linked setting once when Subtasks is off", async () => {
+		renderWithExtensionState(
+			<SettingsView
+				onDone={vi.fn()}
+				targetSection="autoApprove"
+				targetSettingId="auto-approve-subtasks-cross-mode"
+			/>,
+			{ state: { alwaysAllowSubtasks: false } },
+		)
+
+		const override = screen.getByTestId("always-allow-cross-mode-subtasks-checkbox")
+		const row = screen.getByRole("group", { name: "settings:autoApprove.subtasks.crossMode.label" })
+		const focus = vi.fn()
+		row.focus = focus
+		expect(override).toBeDisabled()
+		expect(row).toContainElement(override)
+		expect(row).toHaveAttribute("tabindex", "-1")
+		await waitFor(() => expect(focus).toHaveBeenCalledWith({ preventScroll: true }))
+		const scroll = vi.mocked(Element.prototype.scrollIntoView)
+		expect(scroll.mock.contexts).toContain(row)
+		scroll.mockClear()
+
+		fireEvent.click(screen.getByRole("button", { name: "settings:sections.notifications" }))
+		expect(screen.getByTestId("sound-enabled-checkbox")).toBeVisible()
+		fireEvent.click(screen.getByRole("button", { name: "settings:sections.autoApprove" }))
+		await act(async () => {
+			await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+		})
+		expect(screen.getByTestId("always-allow-cross-mode-subtasks-checkbox")).toBeVisible()
+		expect(scroll.mock.contexts).not.toContain(
+			screen.getByRole("group", { name: "settings:autoApprove.subtasks.crossMode.label" }),
+		)
+	})
+
+	it.each([
+		{ initial: undefined, toggle: false, saved: false },
+		{ initial: undefined, toggle: true, saved: true },
+		{ initial: true, toggle: true, saved: false },
+	])("saves $saved with initial value $initial and toggle $toggle", ({ initial, toggle, saved }) => {
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="autoApprove" />, {
+			state: {
+				alwaysAllowSubtasks: true,
+				alwaysAllowCrossModeSubtasks: initial,
+			},
+		})
+
+		const override = within(screen.getByTestId("settings-content")).getByTestId(
+			"always-allow-cross-mode-subtasks-checkbox",
+		)
+		expect(override).toHaveProperty("checked", initial ?? false)
+		if (toggle) {
+			fireEvent.click(override)
+		}
+		expect(override).toHaveProperty("checked", saved)
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "updateSettings" }))
+
+		fireEvent.click(screen.getByTestId("save-button"))
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "updateSettings",
+				updatedSettings: expect.objectContaining({ alwaysAllowCrossModeSubtasks: saved }),
 			}),
 		)
 	})

@@ -22,6 +22,8 @@ type CheckboxHost = HTMLElement & { checked: boolean }
 type CheckboxHostProps = {
 	children?: React.ReactNode
 	checked?: boolean
+	disabled?: boolean
+	"aria-describedby"?: string
 	"data-testid"?: string
 	onChange?: (event: Event) => void
 }
@@ -29,13 +31,22 @@ type CheckboxHostProps = {
 vi.mock("@vscode/webview-ui-toolkit/react", async () => {
 	const toolkitMock = await import("@/__mocks__/@vscode/webview-ui-toolkit/react")
 
-	const VSCodeCheckboxHost = ({ children, onChange, checked, "data-testid": dataTestId }: CheckboxHostProps) =>
+	const VSCodeCheckboxHost = ({
+		children,
+		onChange,
+		checked,
+		disabled,
+		"aria-describedby": description,
+		"data-testid": dataTestId,
+	}: CheckboxHostProps) =>
 		React.createElement(
 			"vscode-checkbox",
 			{
 				"data-testid": dataTestId,
 				role: "checkbox",
 				"aria-checked": String(checked ?? false),
+				"aria-disabled": disabled,
+				"aria-describedby": description,
 				// Mirror the controlled prop onto the host like the real component's internal state,
 				// and flip it on click so the dispatched change event carries the post-click value.
 				// An unset prop leaves the host without `checked` at all — the degenerate shape the
@@ -316,6 +327,62 @@ describe("AutoApproveSettings - Save/Discard contract", () => {
 		fireEvent.click(screen.getByTestId("auto-deny-unapproved-checkbox"))
 
 		expect(setCachedStateField).toHaveBeenCalledWith("alwaysDenyUnapprovedCommands", false)
+		expectNoImmediateUpdateSettings()
+	})
+
+	it("buffers the cross-mode subtask override", () => {
+		const { setCachedStateField } = renderSettings({ alwaysAllowSubtasks: true })
+
+		fireEvent.click(screen.getByTestId("always-allow-cross-mode-subtasks-checkbox"))
+
+		expect(setCachedStateField).toHaveBeenCalledWith("alwaysAllowCrossModeSubtasks", true)
+		expectNoImmediateUpdateSettings()
+	})
+
+	it("renders the cross-mode subtask override unchecked by default", () => {
+		renderSettings({ alwaysAllowSubtasks: true })
+
+		expect(screen.getByTestId("always-allow-cross-mode-subtasks-checkbox")).not.toBeChecked()
+	})
+
+	it("ignores a cross-mode subtask change from the checkbox label", () => {
+		const { setCachedStateField } = renderSettings({ alwaysAllowSubtasks: true })
+
+		fireEvent.change(screen.getByText("settings:autoApprove.subtasks.crossMode.label"))
+
+		expect(setCachedStateField).not.toHaveBeenCalled()
+		expectNoImmediateUpdateSettings()
+	})
+
+	it("renders the cross-mode subtask override checked from cached settings", () => {
+		renderSettings({ alwaysAllowSubtasks: true, alwaysAllowCrossModeSubtasks: true })
+
+		expect(screen.getByTestId("always-allow-cross-mode-subtasks-checkbox")).toBeChecked()
+	})
+
+	it("keeps the saved override visible and explains why it is unavailable", () => {
+		const { setCachedStateField } = renderSettings({
+			alwaysAllowSubtasks: false,
+			alwaysAllowCrossModeSubtasks: true,
+		})
+
+		const override = screen.getByTestId("always-allow-cross-mode-subtasks-checkbox")
+		expect(override).toBeChecked()
+		expect(override).toHaveAttribute("aria-disabled", "true")
+		expect(override).toHaveAccessibleDescription(/settings:autoApprove.subtasks.crossMode.requiresSubtasks/)
+		fireEvent.change(override)
+		expect(setCachedStateField).not.toHaveBeenCalled()
+	})
+
+	it("buffers disabling the cross-mode subtask override", () => {
+		const { setCachedStateField } = renderSettings({
+			alwaysAllowSubtasks: true,
+			alwaysAllowCrossModeSubtasks: true,
+		})
+
+		fireEvent.click(screen.getByTestId("always-allow-cross-mode-subtasks-checkbox"))
+
+		expect(setCachedStateField).toHaveBeenCalledWith("alwaysAllowCrossModeSubtasks", false)
 		expectNoImmediateUpdateSettings()
 	})
 

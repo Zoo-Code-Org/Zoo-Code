@@ -42,6 +42,7 @@ vitest.mock("../fetchers/modelCache", () => ({
 			"qwen3.7-max": { ...opencodeGoModels["qwen3.7-max"] },
 			"qwen3.8-max": { ...opencodeGoModels["qwen3.8-max"] },
 			"qwen4-max": { ...opencodeGoModels["qwen4-max"] },
+			"claude-haiku-5-5": { ...opencodeGoModels["claude-haiku-5-5"] },
 			// Responses-format models (Zoo-Code-Org/Zoo-Code#1431 and issue #1979).
 			"gpt-5.6-luna": { ...opencodeGoModels["gpt-5.6-luna"] },
 			"gpt-6-luna": { ...opencodeGoModels["gpt-6-luna"] },
@@ -56,6 +57,7 @@ vitest.mock("../fetchers/modelCache", () => ({
 			"qwen3.7-max": { ...opencodeGoModels["qwen3.7-max"] },
 			"qwen3.8-max": { ...opencodeGoModels["qwen3.8-max"] },
 			"qwen4-max": { ...opencodeGoModels["qwen4-max"] },
+			"claude-haiku-5-5": { ...opencodeGoModels["claude-haiku-5-5"] },
 			"gpt-5.6-luna": { ...opencodeGoModels["gpt-5.6-luna"] },
 			"gpt-6-luna": { ...opencodeGoModels["gpt-6-luna"] },
 			"grok-4.6": { ...opencodeGoModels["grok-4.6"] },
@@ -684,6 +686,51 @@ describe("OpencodeGoHandler", () => {
 			// qwen3.7-max advertises supportsPromptCache, so the system prompt
 			// gets an ephemeral cache_control breakpoint.
 			expect(callArgs.system[0].cache_control).toEqual({ type: "ephemeral" })
+		})
+
+		it.each([
+			{ modelId: "claude-haiku-5-5", enabled: true, summary: true },
+			{ modelId: "claude-haiku-5-5", enabled: false, summary: false },
+			{ modelId: "claude-haiku-5-5", enabled: undefined, summary: false },
+			{ modelId: "qwen3.7-max", enabled: true, summary: false },
+		])(
+			"requests visible thinking only for Claude with reasoning enabled ($modelId, $enabled)",
+			async ({ modelId, enabled, summary }) => {
+				mockAnthropicCreate.mockResolvedValue(asyncStreamFrom([]))
+				const handler = new OpencodeGoHandler({
+					...anthropicOptions,
+					opencodeGoModelId: modelId,
+					enableReasoningEffort: enabled,
+				})
+
+				await collectStream(handler.createMessage("system", [{ role: "user", content: "ping" }]))
+				const request: unknown = mockAnthropicCreate.mock.calls[0][0]
+				if (summary) {
+					expect(request).toMatchObject({ thinking: { type: "adaptive", display: "summarized" } })
+				} else {
+					expect(request).not.toHaveProperty("thinking")
+				}
+				if (modelId === "claude-haiku-5-5") {
+					expect(request).not.toHaveProperty("temperature")
+				} else {
+					expect(request).toHaveProperty("temperature", expect.any(Number))
+				}
+			},
+		)
+
+		it("omits Haiku sampling and summaries on text-only completion", async () => {
+			mockAnthropicCreate.mockResolvedValue({ content: [{ type: "text", text: "ok" }] })
+			const handler = new OpencodeGoHandler({
+				...anthropicOptions,
+				opencodeGoModelId: "claude-haiku-5-5",
+				enableReasoningEffort: true,
+				modelTemperature: 0.5,
+			})
+
+			expect(await handler.completePrompt("ping")).toBe("ok")
+			const request: unknown = mockAnthropicCreate.mock.calls[0][0]
+			expect(request).not.toHaveProperty("temperature")
+			expect(request).not.toHaveProperty("thinking")
 		})
 
 		it("completePrompt uses the Anthropic messages endpoint and returns text content", async () => {

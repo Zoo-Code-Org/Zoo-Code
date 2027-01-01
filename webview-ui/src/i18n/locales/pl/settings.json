@@ -318,7 +318,12 @@
 		},
 		"subtasks": {
 			"label": "Podzadania",
-			"description": "Zezwalaj na tworzenie i ukończenie podzadań bez konieczności zatwierdzania"
+			"description": "Automatycznie zatwierdzaj tworzenie podzadań w bieżącym trybie i kończenie podzadań",
+			"crossMode": {
+				"label": "Automatycznie zatwierdzaj podzadania w innych trybach",
+				"description": "Zezwól Zoo na tworzenie podzadań w innych trybach bez zatwierdzania. Wyłącz Tryb, aby bezpośrednie zmiany trybu wymagały zatwierdzenia. Te podzadania nadal będą zatwierdzane automatycznie.",
+				"requiresSubtasks": "Włącz Podzadania, aby użyć tej opcji."
+			}
 		},
 		"followupQuestions": {
 			"label": "Pytanie",
@@ -560,6 +565,11 @@
 		"awsRegion": "Region AWS",
 		"awsCrossRegion": "Użyj geograficznego wnioskowania międzyregionalnego",
 		"awsGlobalInference": "Użyj wnioskowania globalnego (routing na całym świecie)",
+		"awsInferenceRoutingHint": {
+			"govcloudArn": "Wybierz zweryfikowany profil wnioskowania GovCloud za pomocą opcji niestandardowego ARN.",
+			"enableInference": "Ten model wymaga profilu wnioskowania. Włącz „{{geographicOption}}” lub „{{globalOption}}”.",
+			"enableGlobal": "Włącz „{{globalOption}}”, jeśli zezwalają na to zasady dotyczące lokalizacji danych."
+		},
 		"awsCrossRegionDescription": "AWS przetwarza żądania w regionach jednego obszaru geograficznego, na przykład w Europie dla eu-west-3. Gdy żadna opcja routingu nie jest włączona, Zoo Code nie dodaje prefiksu: identyfikator modelu bez prefiksu jest przetwarzany tylko w wybranym regionie. Niektóre modele, w tym Claude Sonnet 4.5, wymagają wnioskowania geograficznego lub globalnego.",
 		"awsGlobalInferenceDescription": "AWS może przetwarzać żądania w dowolnym komercyjnym regionie AWS na świecie. Ta opcja ma pierwszeństwo przed wnioskowaniem geograficznym.",
 		"awsRequestModelId": "Wysłane do AWS:",

@@ -628,6 +628,20 @@ export const openAiNativeModels = {
 		description:
 			"GPT-5.3 Codex: Our most intelligent coding model optimized for long-horizon, agentic coding tasks",
 	},
+	"chat-latest": {
+		maxTokens: 128_000,
+		contextWindow: 400_000,
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsTemperature: false,
+		inputPrice: 5.0,
+		outputPrice: 30.0,
+		cacheReadsPrice: 0.5,
+		description:
+			"Chat Latest is the latest Instant model used in ChatGPT. The underlying snapshot updates regularly.",
+	},
 	"gpt-5.2-chat-latest": {
 		maxTokens: 16_384,
 		contextWindow: 128_000,

@@ -16,16 +16,38 @@ EXTENDS Naturals
 \* Result: no additional defect or false alarm.
 \* Follow-up in chat: the model ID guard leaves older Qwen defaults above the SDK limit.
 \* Expectation: the shared entry point must apply the limit to all three IDs.
+\* PR 3220 review in chat, findings 1, 3, 4, and 7 through 12.
+\* Expectation: Haiku omits summaries and sends a sampling parameter.
+\* Sources: Go catalog and reasoning setting. Sinks: both Anthropic SDK calls.
+\* Failures: Haiku hides requested summaries or sends a sampling parameter.
+\* Invariants: HaikuSummary and HaikuSampling.
+\* Findings 4 and 7: the catalog advertises controls the request does not use.
+\* Invariants: AdvertisedCacheTtl and AdvertisedBinaryControl.
+\* Ratchet: 0 covered, 4 added, 5 gaps. The review preceded these invariants.
+\* Gaps 8 through 10: Beam's default is unknown and this model omits Responses pricing and sampling.
+\* Gaps 11 and 12: a request model cannot check wording.
+\* Property gate: Opencode Go handler and catalog tests.
+\* Replay: Haiku request and catalog assertions fail at the PR head.
+\* TLC: 22 states pass and all seven variants fail. No additional defect found.
+\* Cost: about five minutes for both provider models and their replays.
 CONSTANTS Boundary, SdkLimit
 VARIABLE source
 Domain == [model : {"qwen4-max", "qwen3.7-max", "qwen3.8-max"},
            slider : {0, 2048, 16384, 16385, 262144}]
-Init == source \in Domain
+HaikuDomain == [model : {"claude-haiku-5-5"}, stream : BOOLEAN, reasoning : BOOLEAN]
+CatalogDomain == [model : {"claude-haiku-5-5", "longcat-2.5", "iceman-contributor-free"}]
+Init == source \in (Domain \cup HaikuDomain \cup CatalogDomain)
 Next == UNCHANGED source
 Spec == Init /\ [][Next]_source
 sink == Boundary[source]
 ReasoningControls == source.model = "qwen4-max" => ~sink.offersReasoning
-AcceptedLimit == /\ sink.tokens <= SdkLimit
+AcceptedLimit == source \in Domain => /\ sink.tokens <= SdkLimit
                  /\ (source.slider = 0 => sink.tokens = 16384)
                  /\ (source.slider \in 1..16384 => sink.tokens = source.slider)
+HaikuSummary == source \in HaikuDomain =>
+    sink.summary = (source.stream /\ source.reasoning)
+HaikuSampling == source \in HaikuDomain => ~sink.temperature
+AdvertisedCacheTtl == (source \in CatalogDomain /\ source.model = "claude-haiku-5-5") => ~sink.oneHour
+AdvertisedBinaryControl == source \in CatalogDomain =>
+    sink.offersBinary = (source.model = "claude-haiku-5-5")
 ====
