@@ -2,12 +2,7 @@ import { z } from "zod"
 
 import { type ModelInfo } from "../model.js"
 import { providerIdentifiers } from "../provider-identifiers.js"
-import {
-	API_MODEL_ID_FIELD,
-	apiModelIdProviderModelShape,
-	createModelIdAccessor,
-	createProviderDefinition,
-} from "./common.js"
+import { API_MODEL_ID_FIELD, apiModelIdProviderModelShape, createProviderDefinition } from "./common.js"
 
 // https://mimo.mi.com/docs/en-US/quick-start/summary/model
 // https://mimo.mi.com/docs/en-US/price/pay-as-you-go
@@ -57,18 +52,35 @@ export const mimoModels = {
 		cacheReadsPrice: 0.036, // $0.036/1M tokens (cache hit)
 		cacheWritesPrice: 0, // Free for limited time
 		description:
-			"MiMo V2.6 Pro Ultraspeed - MiMo V2.6 Pro performance with up to 20x faster output, built for real-time and latency-sensitive workloads.",
+			"MiMo V2.6 Pro Ultraspeed - MiMo V2.6 Pro performance with up to 20x faster output, built for real-time and latency-sensitive workloads. On Token Plan, this model requires a Pro or Max plan.",
 	},
 } as const satisfies Record<string, ModelInfo>
 
 export const mimoDefaultModelInfo: ModelInfo = mimoModels[mimoDefaultModelId]
+
+function resolveMimoModelId(id: string): string {
+	switch (id) {
+		case "mimo-v2.5-pro":
+			return "mimo-v2.6-pro"
+		case "mimo-v2.5":
+			return "mimo-v2.6-flash"
+		default:
+			return id
+	}
+}
+
+export function getMimoModel(configuredId?: string): { id: string; info: ModelInfo } {
+	const id = resolveMimoModelId(configuredId ?? mimoDefaultModelId)
+	const info = Object.hasOwn(mimoModels, id) ? mimoModels[id as MimoModelId] : mimoDefaultModelInfo
+	return { id, info }
+}
 
 export const MIMO_DEFAULT_TEMPERATURE = 1.0
 
 export const mimoProviderDefinition = createProviderDefinition({
 	apiProvider: providerIdentifiers.mimo,
 	modelIdKey: API_MODEL_ID_FIELD,
-	getModelId: createModelIdAccessor(API_MODEL_ID_FIELD),
+	getModelId: ({ apiModelId }) => (apiModelId === undefined ? undefined : resolveMimoModelId(apiModelId)),
 	getDefaultModelId: () => mimoDefaultModelId,
 	schema: {
 		...apiModelIdProviderModelShape,

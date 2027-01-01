@@ -105,6 +105,22 @@ describe("MimoHandler", () => {
 		})
 	})
 
+	it.each([
+		["mimo-v2.5-pro", "mimo-v2.6-pro"],
+		["mimo-v2.5", "mimo-v2.6-flash"],
+	] as const)("sends the replacement for saved model %s", async (apiModelId, replacement) => {
+		const h = new MimoHandler({ ...mockOptions, apiModelId })
+
+		expect(h.getModel()).toMatchObject({ id: replacement, info: mimoModels[replacement] })
+
+		await collectStream(h.createMessage("System prompt", []))
+		expect(mockCreate).toHaveBeenLastCalledWith(expect.objectContaining({ model: replacement }))
+
+		mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "Test response" } }] })
+		await expect(h.completePrompt("Test prompt")).resolves.toBe("Test response")
+		expect(mockCreate).toHaveBeenLastCalledWith(expect.objectContaining({ model: replacement }), expect.anything())
+	})
+
 	describe("convertMessagesForMiMo (via convertToR1Format)", () => {
 		const convert = (messages: Anthropic.Messages.MessageParam[]) =>
 			convertToR1Format(messages, {

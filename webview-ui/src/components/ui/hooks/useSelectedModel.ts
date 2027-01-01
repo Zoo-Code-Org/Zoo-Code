@@ -11,7 +11,7 @@ import {
 	deepSeekModels,
 	moonshotModels,
 	minimaxModels,
-	mimoModels,
+	getMimoModel,
 	geminiModels,
 	mistralModels,
 	openAiModelInfoSaneDefaults,
@@ -406,11 +406,8 @@ function getSelectedModel({
 			const info = minimaxModels[id as keyof typeof minimaxModels]
 			return { id, info }
 		}
-		case providerIdentifiers.mimo: {
-			const id = apiConfiguration.apiModelId ?? defaultModelId
-			const info = mimoModels[id as keyof typeof mimoModels] ?? mimoModels["mimo-v2.6-pro"]
-			return { id, info }
-		}
+		case providerIdentifiers.mimo:
+			return getMimoModel(apiConfiguration.apiModelId)
 		case providerIdentifiers.zai: {
 			const apiLine = apiConfiguration.zaiApiLine ?? "international_coding"
 			const models = getZAiModels(apiLine)

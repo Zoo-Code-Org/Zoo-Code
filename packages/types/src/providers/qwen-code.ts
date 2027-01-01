@@ -13,8 +13,7 @@ import {
 // model under the stable alias `coder-model`, described by Qwen as
 // "Qwen 3.7 Max — efficient hybrid model with leading coding performance".
 // https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/models/constants.ts
-// The legacy qwen3-coder entries remain for configurations that still target
-// the commercial DashScope endpoints.
+// Keep the legacy qwen3-coder IDs for existing saved profiles.
 export type QwenCodeModelId = "coder-model" | "qwen3-coder-plus" | "qwen3-coder-flash"
 
 export const qwenCodeDefaultModelId: QwenCodeModelId = "coder-model"

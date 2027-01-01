@@ -32,11 +32,10 @@ export const vertexModels = {
 		supportsReasoningBudget: false,
 		supportsTemperature: false,
 		// Track price updates: https://github.com/Zoo-Code-Org/Zoo-Code/issues/2642
-		// TODO (2027-01-01): Set input to $1.50, output to $7.50, and cache reads to $0.15 per million tokens.
 		// Google lists cache storage per hour, not a separate cache write price.
-		inputPrice: 0.75,
-		outputPrice: 3.75,
-		cacheReadsPrice: 0.075,
+		inputPrice: 1.5,
+		outputPrice: 7.5,
+		cacheReadsPrice: 0.15,
 	},
 	// https://aistudio.google.com/docs/models/gemini-4-carbon
 	"gemini-4-carbon": {

@@ -1,3 +1,6 @@
+import { providerIdentifiers } from "../provider-identifiers.js"
+import { getModelId } from "../provider-settings.js"
+import { isLiteLLMPreserveReasoningModel } from "../providers/lite-llm.js"
 import { mimoDefaultModelId, mimoModels } from "../providers/mimo.js"
 
 describe("MiMo V2.6 provider catalog", () => {
@@ -48,6 +51,7 @@ describe("MiMo V2.6 provider catalog", () => {
 		const model = mimoModels[id as keyof typeof mimoModels]
 		expect(model).toBeDefined()
 		expect(model).toMatchObject(expected)
+		expect(model).not.toHaveProperty("longContextPricing")
 		expect(model?.description).toContain("V2.6")
 	})
 
@@ -59,4 +63,22 @@ describe("MiMo V2.6 provider catalog", () => {
 		expect(mimoModels).not.toHaveProperty("mimo-v2.5-pro")
 		expect(mimoModels).not.toHaveProperty("mimo-v2.5")
 	})
+})
+
+it.each(["mimo-v2.5", "mimo-v2.5-pro", "mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.6-pro-ultraspeed"])(
+	"preserves LiteLLM reasoning for MiMo model %s",
+	(id) => {
+		expect(isLiteLLMPreserveReasoningModel(id)).toBe(true)
+		expect(isLiteLLMPreserveReasoningModel(`xiaomi/${id}`)).toBe(true)
+	},
+)
+
+it.each([
+	["mimo-v2.5-pro", "mimo-v2.6-pro"],
+	["mimo-v2.5", "mimo-v2.6-flash"],
+	["mimo-v2.6-pro-ultraspeed", "mimo-v2.6-pro-ultraspeed"],
+	["custom-model", "custom-model"],
+	[undefined, undefined],
+])("resolves the configured MiMo model ID %s", (apiModelId, expected) => {
+	expect(getModelId({ apiProvider: providerIdentifiers.mimo, apiModelId })).toBe(expected)
 })

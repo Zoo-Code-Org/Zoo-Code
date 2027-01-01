@@ -91,7 +91,7 @@ const newGeminiModels = [
 	{
 		id: "gemini-3.8-flash",
 		levels: ["low", "medium", "high"],
-		price: [0.75, 3.75, 0.075],
+		price: [1.5, 7.5, 0.15],
 		defaultLevel: "medium",
 	},
 	{

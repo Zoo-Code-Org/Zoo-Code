@@ -40,6 +40,9 @@ export const LITELLM_PRESERVE_REASONING_MODEL_IDS = [
 	// mimo.ts, opencode-go.ts
 	"mimo-v2.5",
 	"mimo-v2.5-pro",
+	"mimo-v2.6-pro",
+	"mimo-v2.6-flash",
+	"mimo-v2.6-pro-ultraspeed",
 
 	// moonshot.ts, bedrock.ts, fireworks.ts
 	"kimi-k2-thinking",
