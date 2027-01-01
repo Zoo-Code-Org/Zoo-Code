@@ -168,7 +168,9 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			await this.requestApproval(task, toolCallId, filesToApprove, updateFileResult)
 
 			// Phase 3: Process approved files
-			const imageMemoryTracker = new ImageMemoryTracker()
+			// The tracker lives on the Task so `maxTotalImageSize` accumulates across
+			// read_file calls and turns instead of resetting on every call.
+			const imageMemoryTracker = task.imageMemoryTracker
 			const state = await task.providerRef.deref()?.getState()
 			const {
 				maxImageFileSize = DEFAULT_MAX_IMAGE_FILE_SIZE_MB,
@@ -758,13 +760,14 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 							supportsImages,
 							maxImageFileSize,
 							maxTotalImageSize,
-							0, // Legacy path doesn't track cumulative memory
+							task.imageMemoryTracker.getTotalMemoryUsed(),
 						)
 						if (!validation.isValid) {
 							results.push(`File: ${relPath}\nNotice: ${validation.notice ?? "Image validation failed"}`)
 							continue
 						}
 						const imageResult = await processImageFile(fullPath)
+						task.imageMemoryTracker.addMemoryUsage(imageResult.sizeInMB)
 						if (imageResult) {
 							results.push(`File: ${relPath}\n[Image file - content processed for vision model]`)
 						}
