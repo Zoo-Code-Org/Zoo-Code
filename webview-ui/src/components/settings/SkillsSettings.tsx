@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react"
-import { Plus, Globe, Folder, Edit, Trash2, Settings } from "lucide-react"
+import { Plus, Globe, Folder, Edit, Trash2, Settings, TriangleAlert } from "lucide-react"
 import { Trans } from "react-i18next"
 
 import { useAppTranslation } from "@/i18n/TranslationContext"
@@ -35,8 +35,9 @@ import { CreateSkillDialog } from "./CreateSkillDialog"
 
 export const SkillsSettings: React.FC = () => {
 	const { t } = useAppTranslation()
-	const { cwd, skills: rawSkills, customModes } = useExtensionState()
+	const { cwd, skills: rawSkills, skillDiagnostics: rawSkillDiagnostics, customModes } = useExtensionState()
 	const skills = useMemo(() => rawSkills ?? [], [rawSkills])
+	const skillDiagnostics = useMemo(() => rawSkillDiagnostics ?? [], [rawSkillDiagnostics])
 
 	const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
 	const [skillToDelete, setSkillToDelete] = useState<SkillMetadata | null>(null)
@@ -233,7 +234,6 @@ export const SkillsSettings: React.FC = () => {
 							}}
 						/>
 					</p>
-
 					{/* Add Skill button */}
 					<Button variant="secondary" className="py-1" onClick={() => setCreateDialogOpen(true)}>
 						<Plus />
@@ -244,6 +244,32 @@ export const SkillsSettings: React.FC = () => {
 
 			{/* Scrollable List Area */}
 			<div className="flex-1 overflow-y-auto px-4 py-2 min-h-0">
+				{skillDiagnostics.length > 0 && (
+					<div
+						role="alert"
+						className="mx-1 mb-2 flex gap-2 rounded-md border border-vscode-inputValidation-warningBorder bg-vscode-inputValidation-warningBackground p-3 text-sm">
+						<TriangleAlert className="mt-0.5 size-4 shrink-0" />
+						<div className="min-w-0">
+							<div className="font-medium">{t("settings:skills.diagnostics.title")}</div>
+							<div className="text-vscode-descriptionForeground">
+								{t("settings:skills.diagnostics.description")}
+							</div>
+							<ul className="mb-0 mt-2 max-h-60 space-y-1 overflow-y-auto pl-4">
+								{skillDiagnostics.map((diagnostic) => {
+									const location = diagnostic.line
+										? `:${diagnostic.line}${diagnostic.column ? `:${diagnostic.column}` : ""}`
+										: ""
+									return (
+										<li key={`${diagnostic.path}-${diagnostic.line}-${diagnostic.column}`}>
+											<span className="break-all font-mono">{diagnostic.path + location}</span>
+											<span>: {diagnostic.message}</span>
+										</li>
+									)
+								})}
+							</ul>
+						</div>
+					</div>
+				)}
 				<div className="flex flex-col gap-1">
 					{/* Project Skills Section - Only show if in a workspace */}
 					{hasWorkspace && (
