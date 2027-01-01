@@ -58,7 +58,6 @@ describe("apply_patch parser", () => {
 			expect(result.hunks[0]).toEqual({
 				type: "UpdateFile",
 				path: "path/update.py",
-				movePath: null,
 				chunks: [
 					{
 						changeContext: "def f():",
@@ -70,29 +69,16 @@ describe("apply_patch parser", () => {
 			})
 		})
 
-		it("should parse Update File hunk with Move to", () => {
-			const result = parsePatch(`*** Begin Patch
+		it("rejects a Move to header", () => {
+			expect(() =>
+				parsePatch(`*** Begin Patch
 *** Update File: path/update.py
 *** Move to: path/update2.py
-@@ def f():
--    pass
-+    return 123
-*** End Patch`)
-
-			expect(result.hunks).toHaveLength(1)
-			expect(result.hunks[0]).toEqual({
-				type: "UpdateFile",
-				path: "path/update.py",
-				movePath: "path/update2.py",
-				chunks: [
-					{
-						changeContext: "def f():",
-						oldLines: ["    pass"],
-						newLines: ["    return 123"],
-						isEndOfFile: false,
-					},
-				],
-			})
+@@
+-old
++new
+*** End Patch`),
+			).toThrow(/Move to is not supported\.$/)
 		})
 
 		it("should parse Update File hunk with empty context marker", () => {
@@ -106,7 +92,6 @@ describe("apply_patch parser", () => {
 			expect(result.hunks[0]).toEqual({
 				type: "UpdateFile",
 				path: "file.py",
-				movePath: null,
 				chunks: [
 					{
 						changeContext: null,
@@ -125,7 +110,6 @@ describe("apply_patch parser", () => {
 +def
 *** Delete File: path/delete.py
 *** Update File: path/update.py
-*** Move to: path/update2.py
 @@ def f():
 -    pass
 +    return 123
@@ -144,7 +128,6 @@ describe("apply_patch parser", () => {
 			expect(result.hunks[2]).toEqual({
 				type: "UpdateFile",
 				path: "path/update.py",
-				movePath: "path/update2.py",
 				chunks: [
 					{
 						changeContext: "def f():",
@@ -169,7 +152,6 @@ describe("apply_patch parser", () => {
 			expect(result.hunks[0]).toEqual({
 				type: "UpdateFile",
 				path: "file.py",
-				movePath: null,
 				chunks: [
 					{
 						changeContext: null,
@@ -197,7 +179,6 @@ describe("apply_patch parser", () => {
 			expect(result.hunks[0]).toEqual({
 				type: "UpdateFile",
 				path: "file2.py",
-				movePath: null,
 				chunks: [
 					{
 						changeContext: null,
@@ -267,7 +248,6 @@ EOF`)
 			expect(result.hunks[0]).toEqual({
 				type: "UpdateFile",
 				path: "file.py",
-				movePath: null,
 				chunks: [
 					{
 						changeContext: null,
@@ -296,7 +276,6 @@ EOF`)
 			expect(result.hunks[0]).toEqual({
 				type: "UpdateFile",
 				path: "multi.txt",
-				movePath: null,
 				chunks: [
 					{
 						changeContext: null,

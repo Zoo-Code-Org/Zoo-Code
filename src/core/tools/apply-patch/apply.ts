@@ -23,8 +23,6 @@ export interface ApplyPatchFileChange {
 	type: "add" | "delete" | "update"
 	/** Original path of the file */
 	path: string
-	/** New path if the file was moved/renamed */
-	movePath?: string
 	/** Original content (for delete/update) */
 	originalContent?: string
 	/** New content (for add/update) */
@@ -175,7 +173,6 @@ export async function processHunk(
 			return {
 				type: "update",
 				path: hunk.path,
-				movePath: hunk.movePath ?? undefined,
 				originalContent,
 				newContent,
 			}

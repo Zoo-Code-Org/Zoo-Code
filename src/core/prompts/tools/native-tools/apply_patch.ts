@@ -14,7 +14,6 @@ Each file section starts with one of three headers:
 - *** Update File: <path> - Patch an existing file in place.
 
 For Update File operations:
-- May be immediately followed by *** Move to: <new path> if you want to rename the file.
 - Then one or more "hunks", each introduced by @@ (optionally followed by context like a class or function name).
 - Within a hunk each line starts with:
   - ' ' (space) for context lines (unchanged)
@@ -31,7 +30,6 @@ Example patch:
 *** Add File: hello.txt
 +Hello world
 *** Update File: src/app.py
-*** Move to: src/main.py
 @@ def greet():
 -print("Hi")
 +print("Hello, world!")

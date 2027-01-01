@@ -1,7 +1,6 @@
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
-
 import type { MockedFunction } from "vitest"
 
 import { checkAutoApproval } from "../../auto-approval"
@@ -10,6 +9,7 @@ import { RooProtectedController } from "../../protect/RooProtectedController"
 import type { Task } from "../../task/Task"
 import { ApplyPatchTool } from "../ApplyPatchTool"
 import type { ToolCallbacks } from "../BaseTool"
+import { EXPERIMENT_IDS } from "../../../shared/experiments"
 
 let workspaceRoot: string
 
@@ -314,5 +314,219 @@ describe("ApplyPatchTool.execute deletion", () => {
 		])
 		await expect(fs.lstat(link)).rejects.toMatchObject({ code: "ENOENT" })
 		await expect(fs.readFile(file, "utf8")).resolves.toBe("keep")
+	})
+
+	it("rejects Move to before changing either file", async () => {
+		const source = path.join(workspaceRoot, "old.md")
+		const destination = path.join(workspaceRoot, "new.md")
+		await fs.writeFile(source, "old\n")
+		const patch = "*** Begin Patch\n*** Update File: old.md\n*** Move to: new.md\n@@\n-old\n+new\n*** End Patch"
+
+		await tool.execute({ patch }, mockTask as Task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "move-tool-call",
+		})
+
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("Move to is not supported"))
+		expect(mockAskApproval).not.toHaveBeenCalled()
+		await expect(fs.readFile(source, "utf8")).resolves.toBe("old\n")
+		await expect(fs.lstat(destination)).rejects.toMatchObject({ code: "ENOENT" })
+	})
+
+	it.each(["existing", "rejected"])("keeps the source when an Add is %s before Delete", async (outcome) => {
+		const source = path.join(workspaceRoot, "old.md")
+		const destination = path.join(workspaceRoot, "new.md")
+		await fs.writeFile(source, "source\n")
+		if (outcome === "existing") await fs.writeFile(destination, "existing\n")
+		else mockAskApproval.mockResolvedValueOnce(false)
+
+		const diffViewProvider = {
+			reset: vi.fn(),
+			saveDirectly: vi.fn(),
+		}
+		// The double supplies the provider and diff writer used before Add approval.
+		const task = {
+			...mockTask,
+			diffViewProvider,
+			providerRef: {
+				deref: () => ({
+					getState: async () => ({
+						experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true },
+					}),
+				}),
+			},
+		} as unknown as Task
+		const patch = "*** Begin Patch\n*** Add File: new.md\n+new\n*** Delete File: old.md\n*** End Patch"
+
+		await tool.execute({ patch }, task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "sequence-tool-call",
+		})
+
+		await expect(fs.readFile(source, "utf8")).resolves.toBe("source\n")
+		if (outcome === "existing") await expect(fs.readFile(destination, "utf8")).resolves.toBe("existing\n")
+		else await expect(fs.lstat(destination)).rejects.toMatchObject({ code: "ENOENT" })
+		expect(mockAskApproval).toHaveBeenCalledTimes(outcome === "existing" ? 0 : 1)
+		expect(mockPushToolResult).not.toHaveBeenCalledWith(expect.stringContaining("Successfully deleted"))
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("1 later file changes were skipped"))
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("continues from a successful Add to a Delete", async () => {
+		const source = path.join(workspaceRoot, "old.md")
+		const destination = path.join(workspaceRoot, "new.md")
+		await fs.writeFile(source, "source\n")
+		const diffViewProvider = {
+			reset: vi.fn(),
+			saveDirectly: vi.fn(async (relativePath: string, content: string) => {
+				await fs.writeFile(path.join(workspaceRoot, relativePath), content)
+			}),
+			pushToolWriteResult: vi.fn().mockResolvedValue("saved new.md"),
+		}
+		// The double supplies the provider, diff writer, and tracker used by Add.
+		const task = {
+			...mockTask,
+			diffViewProvider,
+			providerRef: {
+				deref: () => ({
+					getState: async () => ({ experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true } }),
+				}),
+			},
+			fileContextTracker: { trackFileContext: vi.fn() },
+		} as unknown as Task
+		const patch = "*** Begin Patch\n*** Add File: new.md\n+new\n*** Delete File: old.md\n*** End Patch"
+
+		await tool.execute({ patch }, task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "sequence-success-tool-call",
+		})
+
+		await expect(fs.readFile(destination, "utf8")).resolves.toBe("new\n")
+		await expect(fs.lstat(source)).rejects.toMatchObject({ code: "ENOENT" })
+		expect(mockAskApproval).toHaveBeenCalledTimes(2)
+		expect(mockPushToolResult).toHaveBeenCalledWith("saved new.md")
+		expect(mockPushToolResult).toHaveBeenCalledWith("Successfully deleted old.md")
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("does not delete a later file after a rejected Update", async () => {
+		const source = path.join(workspaceRoot, "old.md")
+		const toDelete = path.join(workspaceRoot, "src", "keep.md")
+		await fs.writeFile(source, "old\n")
+		await fs.writeFile(toDelete, "keep\n")
+		mockAskApproval.mockResolvedValueOnce(false)
+		const diffViewProvider = { reset: vi.fn() }
+		// The double supplies the provider and diff writer used before Update approval.
+		const task = {
+			...mockTask,
+			diffViewProvider,
+			providerRef: {
+				deref: () => ({
+					getState: async () => ({ experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true } }),
+				}),
+			},
+		} as unknown as Task
+		const patch =
+			"*** Begin Patch\n*** Update File: old.md\n@@\n-old\n+new\n*** Delete File: src/keep.md\n*** End Patch"
+
+		await tool.execute({ patch }, task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "rejected-update-sequence",
+		})
+
+		await expect(fs.readFile(source, "utf8")).resolves.toBe("old\n")
+		await expect(fs.readFile(toDelete, "utf8")).resolves.toBe("keep\n")
+		expect(mockAskApproval).toHaveBeenCalledOnce()
+		expect(mockPushToolResult).toHaveBeenCalledWith(expect.stringContaining("1 later file changes were skipped"))
+		expect(mockHandleError).not.toHaveBeenCalled()
+	})
+
+	it("approves and writes an ordinary update", async () => {
+		const source = path.join(workspaceRoot, "old.md")
+		await fs.writeFile(source, "old\n")
+		const diffViewProvider = {
+			saveDirectly: vi.fn(async (relativePath: string, content: string) => {
+				await fs.writeFile(path.join(workspaceRoot, relativePath), content)
+			}),
+			pushToolWriteResult: vi.fn().mockResolvedValue("saved"),
+			reset: vi.fn(),
+		}
+		// The double supplies the provider, diff writer, and tracker used by the update path.
+		const task = {
+			...mockTask,
+			diffViewProvider,
+			providerRef: {
+				deref: () => ({
+					getState: async () => ({
+						diagnosticsEnabled: false,
+						writeDelayMs: 0,
+						experiments: { [EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION]: true },
+					}),
+				}),
+			},
+			fileContextTracker: { trackFileContext: vi.fn() },
+		} as unknown as Task
+		const patch = "*** Begin Patch\n*** Update File: old.md\n@@\n-old\n+new\n*** End Patch"
+
+		await tool.execute({ patch }, task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "update-tool-call",
+		})
+
+		expect(mockAskApproval).toHaveBeenCalledOnce()
+		expect(diffViewProvider.saveDirectly).toHaveBeenCalledWith("old.md", "new\n", false, false, 0)
+		await expect(fs.readFile(source, "utf8")).resolves.toBe("new\n")
+		expect(mockPushToolResult).toHaveBeenCalledWith("saved")
+	})
+
+	it("saves an ordinary update through the editor", async () => {
+		const source = path.join(workspaceRoot, "old.md")
+		await fs.writeFile(source, "old\n")
+		const diffViewProvider = {
+			open: vi.fn(),
+			update: vi.fn(async (content: string) => {
+				await fs.writeFile(source, content)
+			}),
+			scrollToFirstDiff: vi.fn(),
+			saveChanges: vi.fn(),
+			pushToolWriteResult: vi.fn().mockResolvedValue("saved"),
+			reset: vi.fn(),
+		}
+		// The double supplies the editor and tracker used by the update path.
+		const task = {
+			...mockTask,
+			diffViewProvider,
+			providerRef: {
+				deref: () => ({
+					getState: async () => ({ diagnosticsEnabled: false, writeDelayMs: 0, experiments: {} }),
+				}),
+			},
+			fileContextTracker: { trackFileContext: vi.fn() },
+		} as unknown as Task
+		const patch = "*** Begin Patch\n*** Update File: old.md\n@@\n-old\n+new\n*** End Patch"
+
+		await tool.execute({ patch }, task, {
+			askApproval: mockAskApproval,
+			handleError: mockHandleError,
+			pushToolResult: mockPushToolResult,
+			toolCallId: "editor-update-tool-call",
+		})
+
+		expect(mockAskApproval).toHaveBeenCalledOnce()
+		expect(diffViewProvider.open).toHaveBeenCalledWith("old.md")
+		expect(diffViewProvider.update).toHaveBeenCalledWith("new\n", true)
+		expect(diffViewProvider.saveChanges).toHaveBeenCalledWith(false, 0)
+		await expect(fs.readFile(source, "utf8")).resolves.toBe("new\n")
+		expect(mockPushToolResult).toHaveBeenCalledWith("saved")
 	})
 })
