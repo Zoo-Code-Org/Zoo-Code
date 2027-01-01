@@ -273,15 +273,24 @@ export const anthropicModels = {
 		supportsPromptCache: true,
 		promptCacheTtlSupport: ["5m", "1h"],
 		// Standard pricing (prompts of 100,000 tokens or fewer) from Anthropic's
-		// pricing page. Prompts over 100,000 tokens bill at tiered rates
-		// ($0.50 in / $2.50 out / $0.625 5m cache write / $0.05 cache read per
-		// million tokens) that this entry does not model.
+		// pricing page. Prompts over 100,000 tokens bill at exactly five times
+		// every rate below ($0.50 in / $2.50 out / $0.625 5m cache write /
+		// $1.00 1h cache write / $0.05 cache read per million tokens).
+		// calculateApiCostAnthropic applies the tier once the prompt, counted
+		// as input plus cache reads and writes, passes the threshold.
 		// https://platform.claude.com/docs/en/about-claude/pricing
 		inputPrice: 0.1, // $0.10 per million input tokens
 		outputPrice: 0.5, // $0.50 per million output tokens
 		cacheWritesPrice: 0.125, // $0.125 per million tokens (5m cache writes)
 		cacheWritesPrice1h: 0.2, // $0.20 per million tokens (2x input price, 1h cache writes)
 		cacheReadsPrice: 0.01, // $0.01 per million tokens (cache hits / refreshes)
+		longContextPricing: {
+			thresholdTokens: 100_000,
+			inputPriceMultiplier: 5,
+			outputPriceMultiplier: 5,
+			cacheWritesPriceMultiplier: 5,
+			cacheReadsPriceMultiplier: 5,
+		},
 		// Haiku 5.5 uses the same adaptive-thinking / binary-toggle convention as
 		// Sonnet 5 and Opus 5 on the direct Anthropic provider path. Manual
 		// extended thinking (budget_tokens) is not accepted, and sampling

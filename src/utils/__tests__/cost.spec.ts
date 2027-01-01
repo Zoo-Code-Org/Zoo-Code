@@ -1,6 +1,6 @@
 // npx vitest utils/__tests__/cost.spec.ts
 
-import { OpenAiServiceTier, opencodeGoModels, type ModelInfo } from "@roo-code/types"
+import { anthropicModels, OpenAiServiceTier, opencodeGoModels, type ModelInfo } from "@roo-code/types"
 
 import { calculateApiCostAnthropic, calculateApiCostOpenAI } from "../../shared/cost"
 
@@ -31,6 +31,38 @@ describe("Cost Utility", () => {
 			const result = calculateApiCostAnthropic(opencodeGoModels["qwen3.7-plus"], 255_999, 10, 1, 1)
 			expect(result.totalInputTokens).toBe(256_001)
 			expect(result.totalCost).toBeCloseTo((255_999 * 1.2 + 10 * 4.8 + 1.5 + 0.12) / 1_000_000, 10)
+		})
+
+		it("applies the Haiku 5.5 tier rates once the prompt passes 100,000 tokens", () => {
+			// Prompt: 60,000 fresh input tokens, 40,000 cache writes (10,000 with the
+			// 1h TTL), and 10,000 cache reads. Total 110,000 tokens, so Anthropic
+			// bills the over-100,000 tier: every rate is five times the base rate.
+			const result = calculateApiCostAnthropic(
+				anthropicModels["claude-haiku-5-5"],
+				60_000,
+				1_000,
+				40_000,
+				10_000,
+				10_000,
+			)
+
+			// Input: 60,000 × $0.50. Output: 1,000 × $2.50. Writes: 30,000 × $0.625
+			// (5m) plus 10,000 × $1.00 (1h). Reads: 10,000 × $0.05.
+			expect(result.totalInputTokens).toBe(110_000)
+			expect(result.totalCost).toBeCloseTo(
+				(60_000 * 0.5 + 1_000 * 2.5 + 30_000 * 0.625 + 10_000 * 1.0 + 10_000 * 0.05) / 1_000_000,
+				10,
+			)
+		})
+
+		it("keeps the Haiku 5.5 standard rates when the prompt is at the 100,000-token threshold", () => {
+			// 99,999 fresh input tokens plus one cache read reach exactly 100,000
+			// prompt tokens. Anthropic bills prompts up to 100,000 at standard rates.
+			const result = calculateApiCostAnthropic(anthropicModels["claude-haiku-5-5"], 99_999, 10, undefined, 1)
+
+			// Input: 99,999 × $0.10. Output: 10 × $0.50. Reads: 1 × $0.01.
+			expect(result.totalInputTokens).toBe(100_000)
+			expect(result.totalCost).toBeCloseTo((99_999 * 0.1 + 10 * 0.5 + 1 * 0.01) / 1_000_000, 10)
 		})
 
 		it("should handle cache writes cost", () => {
