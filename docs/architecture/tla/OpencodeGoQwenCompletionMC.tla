@@ -19,6 +19,9 @@ RequestBoundary == [s \in Inputs |->
     ELSE IF s \in HaikuUsage THEN
         [multiplier |-> IF Fault # "haikuBaseRate" /\ s.input + s.write + s.read > 100000
                         THEN 5 ELSE 1]
+    ELSE IF s \in QwenUsage THEN
+        [multiplier |-> IF Fault # "qwenBaseRate" /\ s.input + s.write + s.read > 256000
+                        THEN 3 ELSE 1]
     ELSE
     [offersReasoning |-> Fault = "unfixed" /\ s.model = "qwen4-max",
      tokens |-> IF (Fault \notin {"unfixed", "flagsOnly", "qwen4Only"} \/ (Fault = "qwen4Only" /\ s.model = "qwen4-max"))

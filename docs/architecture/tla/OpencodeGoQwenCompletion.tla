@@ -43,6 +43,13 @@ EXTENDS Naturals
 \* The base rate and the Fast Kimi lookup pass on the base.
 \* Cost: about four agent minutes for the model and replay after the rebase.
 \* Result: the model found no other defect. It checks the local contract.
+\* PR 3229 publishing review in chat. Qwen can also miss its declared tier.
+\* Expectation: the shared fix selects 3x for Qwen 3.7 Plus above 256K.
+\* Source: Qwen input and cache counts. Sink: calculateApiCostAnthropic.
+\* Invariant: QwenUsageTier. Ratchet: 0 covered, 1 added, 0 gaps.
+\* Replay: the Qwen cost test fails when the shared tier calculation is removed.
+\* TLC: 47 states pass and all ten fault configs fail.
+\* Cost: about two agent minutes. The model found no other defect.
 CONSTANTS Boundary, SdkLimit
 VARIABLE source
 Domain == [model : {"qwen4-max", "qwen3.7-max", "qwen3.8-max"},
@@ -52,7 +59,9 @@ CatalogDomain == [model : {"claude-haiku-5-5", "longcat-2.5", "iceman-contributo
 KimiDomain == [model : {"kimi-k3.1-pro", "kimi-k3.1-pro-fast"}]
 HaikuUsage == [model : {"claude-haiku-5-5"}, input : {99997, 99998, 99999, 100000, 100001},
                write : {0, 1}, read : {0, 1}]
-Inputs == Domain \cup HaikuDomain \cup CatalogDomain \cup KimiDomain \cup HaikuUsage
+QwenUsage == [model : {"qwen3.7-plus"}, input : {255998, 255999, 256000},
+              write : {1}, read : {1}]
+Inputs == Domain \cup HaikuDomain \cup CatalogDomain \cup KimiDomain \cup HaikuUsage \cup QwenUsage
 Init == source \in Inputs
 Next == UNCHANGED source
 Spec == Init /\ [][Next]_source
@@ -71,4 +80,6 @@ KimiInputPrice == source \in KimiDomain =>
     sink.inputPrice = (IF source.model = "kimi-k3.1-pro" THEN 2 ELSE 4)
 HaikuUsageTier == source \in HaikuUsage =>
     sink.multiplier = (IF source.input + source.write + source.read > 100000 THEN 5 ELSE 1)
+QwenUsageTier == source \in QwenUsage =>
+    sink.multiplier = (IF source.input + source.write + source.read > 256000 THEN 3 ELSE 1)
 ====
