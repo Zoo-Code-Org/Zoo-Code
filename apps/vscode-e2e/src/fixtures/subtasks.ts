@@ -23,6 +23,12 @@ export const SUBTASK_CHILD_FOLLOWUP_ANSWER = "9"
 export const SUBTASK_FAST_CHILD_RESULT = "Fast child completed"
 const SUBTASK_FAST_CHILD_PROMPT = `${SUBTASK_FAST_CHILD_MARKER}: Complete immediately with the exact result "${SUBTASK_FAST_CHILD_RESULT}".`
 export const SUBTASK_FAST_PARENT_PROMPT = `${SUBTASK_FAST_PARENT_MARKER}: Use the new_task tool exactly once. Create an ask-mode subtask with this exact message: "${SUBTASK_FAST_CHILD_PROMPT}" Do not answer directly.`
+const SUBTASK_RETRY_PARENT_MARKER = "SUBTASK_PARENT_AUTO_APPROVAL_RETRY"
+const SUBTASK_RETRY_CHILD_MARKER = "SUBTASK_CHILD_AUTO_APPROVAL_RETRY"
+const SUBTASK_RETRY_CHILD_PROMPT = `${SUBTASK_RETRY_CHILD_MARKER}: Complete immediately with the exact result "${SUBTASK_FAST_CHILD_RESULT}".`
+export const SUBTASK_RETRY_PARENT_RESULT = "Parent resumed after the retry"
+export const SUBTASK_RETRY_PARENT_PROMPT = `${SUBTASK_RETRY_PARENT_MARKER}: Use new_task to create a Code subtask with this exact message: "${SUBTASK_RETRY_CHILD_PROMPT}". If asked again, retry the handoff.`
+
 export const SUBTASK_APPROVAL_RESTORE_CHILD_RESULT = "Restored child completed"
 const SUBTASK_APPROVAL_RESTORE_CHILD_PROMPT = `${SUBTASK_APPROVAL_RESTORE_CHILD_MARKER}: Complete immediately with the exact result "${SUBTASK_APPROVAL_RESTORE_CHILD_RESULT}".`
 export const SUBTASK_APPROVAL_RESTORE_PARENT_PROMPT = `${SUBTASK_APPROVAL_RESTORE_PARENT_MARKER}: Use the new_task tool exactly once. Create an ask-mode subtask with this exact message: "${SUBTASK_APPROVAL_RESTORE_CHILD_PROMPT}" Do not answer directly.`
@@ -67,6 +73,12 @@ export const SCHED_STANDALONE_PROMPT = `${SCHED_STANDALONE_MARKER}: Ask the user
 export const SCHED_STANDALONE_FOLLOWUP_ANSWER = "8"
 export const SCHED_COMPLETED_PROMPT = `${SCHED_COMPLETED_MARKER}: Complete immediately with the exact result "Scheduler completed task".`
 export const SCHED_COMPLETED_RESULT = "Scheduler completed task"
+
+const retryHandoff = (id: string) => ({
+	name: "new_task",
+	arguments: JSON.stringify({ mode: "code", message: SUBTASK_RETRY_CHILD_PROMPT }),
+	id,
+})
 
 const apiHangChildMatch = new RegExp(SUBTASK_API_HANG_CHILD_MARKER)
 
@@ -232,6 +244,53 @@ export function addSubtaskFixtures(mock: InstanceType<typeof LLMock>) {
 					name: "attempt_completion",
 					arguments: JSON.stringify({ result: "Fast parent resumed" }),
 					id: "call_subtasks_fast_parent_completion_003",
+				},
+			],
+		},
+	})
+
+	mock.addFixture({
+		match: { userMessage: new RegExp(SUBTASK_RETRY_PARENT_MARKER), sequenceIndex: 0 },
+		response: { toolCalls: [retryHandoff("call_subtasks_retry_first_handoff")] },
+	})
+
+	mock.addFixture({
+		match: {
+			predicate: (req: ChatCompletionRequest) =>
+				toolResultContains(req, "call_subtasks_retry_first_handoff", ["again"]) &&
+				!requestContains(req, [SUBTASK_RESULT_INJECTION]),
+		},
+		response: { toolCalls: [retryHandoff("call_subtasks_retry_second_handoff")] },
+	})
+
+	mock.addFixture({
+		match: {
+			predicate: (req: ChatCompletionRequest) =>
+				lastUserMessageContains(req, SUBTASK_RETRY_CHILD_MARKER) &&
+				!requestContains(req, [SUBTASK_RETRY_PARENT_MARKER]),
+		},
+		response: {
+			toolCalls: [
+				{
+					name: "attempt_completion",
+					arguments: JSON.stringify({ result: SUBTASK_FAST_CHILD_RESULT }),
+					id: "call_subtasks_retry_child_completion",
+				},
+			],
+		},
+	})
+
+	mock.addFixture({
+		match: {
+			predicate: (req: ChatCompletionRequest) =>
+				requestContains(req, [SUBTASK_RETRY_PARENT_MARKER, SUBTASK_RESULT_INJECTION]),
+		},
+		response: {
+			toolCalls: [
+				{
+					name: "attempt_completion",
+					arguments: JSON.stringify({ result: SUBTASK_RETRY_PARENT_RESULT }),
+					id: "call_subtasks_retry_parent_completion",
 				},
 			],
 		},

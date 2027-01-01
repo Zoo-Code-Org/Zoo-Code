@@ -281,6 +281,9 @@
 		"proxyProvider": "看起来你在使用基于代理的提供商。请检查日志并确保它不会重写 Zoo 的请求。"
 	},
 	"autoApprove": {
+		"crossModeAsk": "其他模式下的子任务需要批准",
+		"crossModeApproved": "其他模式下的子任务会自动获批",
+		"crossModeSettings": "管理其他模式的审批",
 		"tooltipManage": "管理自动批准设置",
 		"tooltipStatus": "自动批准已启用：{{toggles}}",
 		"title": "自动批准",
