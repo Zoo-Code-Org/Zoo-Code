@@ -1,12 +1,24 @@
-import { DiffViewProvider, DIFF_VIEW_URI_SCHEME, DIFF_VIEW_LABEL_CHANGES } from "../DiffViewProvider"
-import { DecorationController } from "../DecorationController"
-import type { Task } from "../../../core/task/Task"
-import type { Mock } from "vitest"
+import {
+	DocumentSaveFailedError,
+	DiffViewProvider,
+	DIFF_VIEW_URI_SCHEME,
+	DIFF_VIEW_LABEL_CHANGES,
+} from "../DiffViewProvider"
 import * as vscode from "vscode"
 import delay from "delay"
 import { DEFAULT_WRITE_DELAY_MS } from "@roo-code/types"
-
-import { makePosition, makeRange, makeTextDocument, makeTextEditor, makeUri } from "../../../test-utils/vscode"
+import {
+	makeDisposable,
+	makePosition,
+	makeRange,
+	makeTextDocument,
+	makeTextEditor,
+	makeUri,
+} from "../../../test-utils/vscode"
+import { DecorationController } from "../DecorationController"
+import { getReadablePath } from "../../../utils/path"
+import type { Task } from "../../../core/task/Task"
+import type { Mock } from "vitest"
 
 // Mock delay
 vi.mock("delay", () => ({
@@ -18,6 +30,12 @@ vi.mock("fs/promises", () => ({
 	readFile: vi.fn().mockResolvedValue("file content"),
 	writeFile: vi.fn().mockResolvedValue(undefined),
 	access: vi.fn().mockResolvedValue(undefined),
+	// revertChanges() rolls a new-file edit back by deleting the placeholder and the
+	// directories the edit created. stat lets the editorless rollback check the placeholder
+	// is still empty before unlinking it (default: an empty placeholder).
+	stat: vi.fn().mockResolvedValue({ size: 0 }),
+	unlink: vi.fn().mockResolvedValue(undefined),
+	rmdir: vi.fn().mockResolvedValue(undefined),
 }))
 
 // Mock utils
@@ -54,7 +72,7 @@ vi.mock("vscode", () => ({
 		onDidChangeTextEditorVisibleRanges: vi.fn(() => ({ dispose: vi.fn() })),
 		tabGroups: {
 			all: [],
-			close: vi.fn(),
+			close: vi.fn().mockResolvedValue(true),
 			activeTabGroup: { activeTab: undefined },
 		},
 		visibleTextEditors: [],
@@ -151,7 +169,7 @@ describe("DiffViewProvider", () => {
 	const makeDiffTabInput = (originalScheme: string, modifiedFsPath: string): vscode.TabInputTextDiff =>
 		Object.assign(new vscode.TabInputTextDiff(makeUri(modifiedFsPath), makeUri(modifiedFsPath)), {
 			original: { scheme: originalScheme },
-			modified: { fsPath: modifiedFsPath },
+			modified: makeUri(modifiedFsPath),
 		})
 
 	const makeTab = (input: vscode.Tab["input"], label: string, overrides: Partial<vscode.Tab> = {}): vscode.Tab => ({
@@ -374,6 +392,26 @@ describe("DiffViewProvider", () => {
 
 			expect(diffViewProvider["documentWasPinned"]).toBe(true)
 			expect(diffViewProvider["documentWasOpen"]).toBe(true)
+		})
+		it("folds directories the caller created into createdDirs so a rollback can remove them", async () => {
+			// WriteToFileTool.execute() creates the parent directories before the diff view
+			// exists, so the provider's own mkdir records nothing. Without the adoption
+			// createdDirs stayed empty and a rolled-back new-file write left them on disk.
+			const mockDocument = makeTextDocument({ uri: makeUri(`${mockCwd}/adopt.md`) })
+			const mockEditor = makeTextEditor({ document: mockDocument })
+			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(mockEditor)
+			vi.mocked(vscode.commands.executeCommand).mockResolvedValue(undefined)
+			vi.mocked(vscode.workspace.onDidOpenTextDocument).mockImplementation((callback) => {
+				setTimeout(() => callback(mockDocument), 0)
+				return makeDisposable()
+			})
+			vi.mocked(vscode.window).visibleTextEditors = [mockEditor]
+			diffViewProvider.adoptCreatedDirs([`${mockCwd}/new-parent`])
+			diffViewProvider.editType = "create"
+
+			await diffViewProvider.open("adopt.md")
+
+			expect(diffViewProvider["createdDirs"]).toEqual([`${mockCwd}/new-parent`])
 		})
 	})
 
@@ -849,6 +887,173 @@ describe("DiffViewProvider", () => {
 			expect(diffViewProvider["relPath"]).toBe("test.ts")
 			expect(diffViewProvider["newContent"]).toBe("new content")
 		})
+
+		it("signals the commit point right after fs.writeFile before later work can reject", async () => {
+			const fs = await import("fs/promises")
+			const onCommit = vi.fn()
+			let commitSeenByShowDocument: boolean | undefined
+			vi.mocked(vscode.window.showTextDocument).mockImplementationOnce(async () => {
+				commitSeenByShowDocument = diffViewProvider["writeCommitted"]
+				return makeTextEditor()
+			})
+			vi.mocked(mockTask.providerRef.deref).mockReturnValueOnce({
+				getState: vi.fn().mockRejectedValue(new Error("getState failed")),
+			} as unknown as ReturnType<typeof mockTask.providerRef.deref>)
+
+			await expect(
+				diffViewProvider.saveDirectly("test.ts", "new content", true, true, 0, onCommit),
+			).rejects.toThrow("getState failed")
+
+			expect(fs.writeFile).toHaveBeenCalledWith(`${mockCwd}/test.ts`, "new content", "utf-8")
+			expect(onCommit).toHaveBeenCalledTimes(1)
+			expect(commitSeenByShowDocument).toBe(true)
+			expect(diffViewProvider["writeCommitted"]).toBe(true)
+			expect(onCommit.mock.invocationCallOrder[0]).toBeLessThan(
+				vi.mocked(vscode.window.showTextDocument).mock.invocationCallOrder[0],
+			)
+		})
+
+		it("does not signal the commit point when fs.writeFile rejects", async () => {
+			const fs = await import("fs/promises")
+			vi.mocked(fs.writeFile).mockRejectedValueOnce(new Error("disk full"))
+			const onCommit = vi.fn()
+
+			await expect(
+				diffViewProvider.saveDirectly("test.ts", "new content", true, true, 0, onCommit),
+			).rejects.toThrow("disk full")
+
+			expect(onCommit).not.toHaveBeenCalled()
+			expect(diffViewProvider["writeCommitted"]).toBe(false)
+		})
+
+		it("does not mark a newer transaction as writeCommitted when a stale save resolves after reset and open", async () => {
+			const fs = await import("fs/promises")
+			let resolveStaleWrite!: () => void
+			let staleWriteStarted!: () => void
+			const staleWriteEntered = new Promise<void>((resolve) => {
+				staleWriteStarted = resolve
+			})
+			const staleWriteGate = new Promise<void>((resolve) => {
+				resolveStaleWrite = resolve
+			})
+			const onCommit = vi.fn()
+			const originalContent = "original content"
+
+			vi.mocked(fs.writeFile).mockImplementationOnce(async () => {
+				staleWriteStarted()
+				await staleWriteGate
+			})
+			vi.mocked(fs.readFile).mockResolvedValueOnce(originalContent)
+			const diffEditorDocument = makeTextDocument({
+				uri: makeUri(`${mockCwd}/next.ts`),
+				getText: vi.fn().mockReturnValue("unapproved draft"),
+				save: vi.fn().mockResolvedValue(true),
+			})
+			const diffEditor = makeTextEditor({ document: diffEditorDocument })
+			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(diffEditor)
+			vi.mocked(vscode.workspace.onDidOpenTextDocument).mockImplementationOnce((callback) => {
+				setTimeout(() => {
+					callback(diffEditorDocument)
+				}, 0)
+				return { dispose: vi.fn() }
+			})
+			vi.mocked(vscode.window).visibleTextEditors = [diffEditor]
+			vi.mocked(vscode.workspace.applyEdit).mockResolvedValueOnce(true)
+
+			const staleSave = diffViewProvider.saveDirectly("stale.ts", "stale content", true, false, 0, onCommit)
+			try {
+				await staleWriteEntered
+
+				await diffViewProvider.reset()
+				diffViewProvider.editType = "modify"
+				await diffViewProvider.open("next.ts")
+				expect(diffViewProvider["writeCommitted"]).toBe(false)
+
+				resolveStaleWrite()
+				await staleSave
+
+				expect(onCommit).toHaveBeenCalledTimes(1)
+				expect(diffViewProvider["writeCommitted"]).toBe(false)
+
+				await diffViewProvider.revertChanges()
+
+				expect(vscode.workspace.applyEdit).toHaveBeenCalledTimes(1)
+				expect(mockWorkspaceEdit.replace).toHaveBeenCalledWith(
+					diffEditorDocument.uri,
+					expect.anything(),
+					originalContent,
+				)
+				expect(diffEditorDocument.save).toHaveBeenCalledTimes(1)
+			} finally {
+				resolveStaleWrite()
+				await staleSave.catch(() => {})
+			}
+		})
+
+		it("does not overwrite a newer new-file transaction's relPath when a stale direct save finishes", async () => {
+			const fs = await import("fs/promises")
+			let resolveStaleWrite!: () => void
+			let staleWriteStarted!: () => void
+			const staleWriteEntered = new Promise<void>((resolve) => {
+				staleWriteStarted = resolve
+			})
+			const staleWriteGate = new Promise<void>((resolve) => {
+				resolveStaleWrite = resolve
+			})
+			const onCommit = vi.fn()
+
+			vi.mocked(fs.writeFile).mockImplementationOnce(async () => {
+				staleWriteStarted()
+				await staleWriteGate
+			})
+			const newFileDoc = makeTextDocument({
+				uri: makeUri(`${mockCwd}/rejected-b.ts`),
+				isDirty: false,
+			})
+			const newFileEditor = makeTextEditor({ document: newFileDoc })
+			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(newFileEditor)
+			vi.mocked(vscode.workspace.onDidOpenTextDocument).mockImplementationOnce((callback) => {
+				setTimeout(() => {
+					callback(newFileDoc)
+				}, 0)
+				return { dispose: vi.fn() }
+			})
+			vi.mocked(vscode.window).visibleTextEditors = [newFileEditor]
+
+			const staleSave = diffViewProvider.saveDirectly(
+				"approved-a.ts",
+				"approved content",
+				true,
+				false,
+				0,
+				onCommit,
+			)
+			try {
+				await staleWriteEntered
+
+				await diffViewProvider.reset()
+				diffViewProvider.editType = "create"
+				await diffViewProvider.open("rejected-b.ts")
+
+				resolveStaleWrite()
+				const result = await staleSave
+
+				expect(onCommit).toHaveBeenCalledTimes(1)
+				expect(result.relPath).toBe("approved-a.ts")
+				expect(result.finalContent).toBe("approved content")
+				expect(diffViewProvider["relPath"]).toBe("rejected-b.ts")
+				expect(diffViewProvider["newContent"]).toBeUndefined()
+				expect(diffViewProvider["writeCommitted"]).toBe(false)
+
+				await diffViewProvider.revertChanges()
+
+				expect(fs.unlink).toHaveBeenCalledWith(`${mockCwd}/rejected-b.ts`)
+				expect(fs.unlink).not.toHaveBeenCalledWith(`${mockCwd}/approved-a.ts`)
+			} finally {
+				resolveStaleWrite()
+				await staleSave.catch(() => {})
+			}
+		})
 	})
 
 	describe("saveChanges method with diagnostic settings", () => {
@@ -929,6 +1134,449 @@ describe("DiffViewProvider", () => {
 			// Verify custom delay was used
 			expect(mockDelay).toHaveBeenCalledWith(5000)
 			expect(vscode.languages.getDiagnostics).toHaveBeenCalled()
+		})
+
+		it("signals the commit point once the document write has landed", async () => {
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			const onCommit = vi.fn()
+
+			await diffViewProvider.saveChanges(false, 0, onCommit)
+
+			// The shared document is clean, so nothing is written: the file already matches the
+			// buffer, which is just as irreversible. The caller stops rolling back here.
+			expect(onCommit).toHaveBeenCalledTimes(1)
+			// The stand-down flag revertChanges() relies on must be set by saveChanges(), not by
+			// the caller: remove this assignment in the provider and an abort-driven teardown
+			// would roll back an approved write.
+			expect((diffViewProvider as unknown as { writeCommitted: boolean })["writeCommitted"]).toBe(true)
+		})
+
+		it("does not signal the commit point when the document save rejects", async () => {
+			const save = vi.fn().mockRejectedValue(new Error("save failed"))
+			// Structural double carrying only the members saveChanges() reaches before the commit
+			// point; the full TextEditor shape needs a live editor host - hence the assertion.
+			diffViewProvider["activeDiffEditor"] = {
+				document: { getText: vi.fn().mockReturnValue("new content"), isDirty: true, save },
+			} as unknown as vscode.TextEditor
+			const onCommit = vi.fn()
+
+			await expect(diffViewProvider.saveChanges(false, 0, onCommit)).rejects.toThrow("save failed")
+
+			// A rejected save leaves the file absent or holding the previous content: the caller has
+			// to keep the rollback available, so signalling here would lose the write's debris.
+			expect(onCommit).not.toHaveBeenCalled()
+			expect((diffViewProvider as unknown as { writeCommitted: boolean })["writeCommitted"]).toBe(false)
+		})
+
+		it("throws a typed write failure before any success bookkeeping when the save reports false", async () => {
+			// The double resolves an explicit false, not undefined: a bare await would let a
+			// double resolving undefined pass by accident, so the reported-failure contract is
+			// pinned with a real false.
+			const save = vi.fn().mockResolvedValue(false)
+			// Structural double carrying only the members saveChanges() reaches at the save; the
+			// full TextEditor shape needs a live editor host - hence the assertion.
+			diffViewProvider["activeDiffEditor"] = {
+				document: { getText: vi.fn().mockReturnValue("new content"), isDirty: true, save },
+			} as unknown as vscode.TextEditor
+			const closeAllDiffViews = vi.fn().mockResolvedValue(undefined)
+			diffViewProvider["closeAllDiffViews"] = closeAllDiffViews
+
+			await expect(diffViewProvider.saveChanges(false, 0)).rejects.toThrow(DocumentSaveFailedError)
+
+			expect(save).toHaveBeenCalledTimes(1)
+			// Success bookkeeping must not run: the caller is told the write failed, so the diff
+			// views stay open and no result is stored for formatFileWriteResponse().
+			expect(closeAllDiffViews).not.toHaveBeenCalled()
+			expect(diffViewProvider.newProblemsMessage).toBeUndefined()
+			expect(diffViewProvider.userEdits).toBeUndefined()
+		})
+
+		it("does not signal the commit point when the save reports false", async () => {
+			const save = vi.fn().mockResolvedValue(false)
+			// Structural double, as in the rejected-save test above.
+			diffViewProvider["activeDiffEditor"] = {
+				document: { getText: vi.fn().mockReturnValue("new content"), isDirty: true, save },
+			} as unknown as vscode.TextEditor
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			const onCommit = vi.fn()
+
+			await expect(diffViewProvider.saveChanges(false, 0, onCommit)).rejects.toThrow(DocumentSaveFailedError)
+
+			// Ordering for this branch: the commit point stands in for the placeholder release the
+			// sibling branches gate on. A callback that ran here would set the caller's
+			// writeCommitted flag and stand the rollback down on a write that never landed.
+			expect(onCommit).not.toHaveBeenCalled()
+		})
+
+		it("behaves exactly as before when the save reports true", async () => {
+			const save = vi.fn().mockResolvedValue(true)
+			// Structural double, as in the rejected-save test above.
+			diffViewProvider["activeDiffEditor"] = {
+				document: { getText: vi.fn().mockReturnValue("new content"), isDirty: true, save },
+			} as unknown as vscode.TextEditor
+			let commitSeenByCleanup: boolean | undefined
+			const closeAllDiffViews = vi.fn().mockImplementation(async () => {
+				commitSeenByCleanup = diffViewProvider["writeCommitted"]
+			})
+			diffViewProvider["closeAllDiffViews"] = closeAllDiffViews
+			const onCommit = vi.fn()
+
+			const result = await diffViewProvider.saveChanges(false, 0, onCommit)
+
+			expect(save).toHaveBeenCalledTimes(1)
+			expect(onCommit).toHaveBeenCalledTimes(1)
+			expect(closeAllDiffViews).toHaveBeenCalledTimes(1)
+			// Ordering, not just presence: a regression that set the flag and fired the callback after
+			// cleanup would still satisfy the three counts above and would leave an approved write
+			// eligible for rollback in the window between the save and the tab close.
+			expect(commitSeenByCleanup).toBe(true)
+			expect(onCommit.mock.invocationCallOrder[0]).toBeLessThan(closeAllDiffViews.mock.invocationCallOrder[0])
+			expect(result.finalContent).toBe("new content")
+		})
+
+		it("skips post-save cleanup and state writes when a newer transaction starts during document.save", async () => {
+			const fs = await import("fs/promises")
+			let resolveSaveA!: (saved: boolean) => void
+			let saveAStarted!: () => void
+			const saveAEntered = new Promise<void>((resolve) => {
+				saveAStarted = resolve
+			})
+			const saveAGate = new Promise<boolean>((resolve) => {
+				resolveSaveA = resolve
+			})
+			const saveA = vi.fn().mockImplementation(async () => {
+				saveAStarted()
+				return saveAGate
+			})
+			diffViewProvider["relPath"] = "save-a.ts"
+			diffViewProvider["newContent"] = "content a"
+			diffViewProvider["activeDiffEditor"] = {
+				document: { getText: vi.fn().mockReturnValue("content a"), isDirty: true, save: saveA },
+			} as unknown as vscode.TextEditor
+
+			const closeAllDiffViews = vi
+				.spyOn(diffViewProvider as unknown as { closeAllDiffViews: () => Promise<void> }, "closeAllDiffViews")
+				.mockResolvedValue(undefined)
+			const keepOrCloseSpy = vi
+				.spyOn(
+					diffViewProvider as unknown as { keepOrCloseEditedFile: () => Promise<void> },
+					"keepOrCloseEditedFile",
+				)
+				.mockResolvedValue(undefined)
+			const restorePreviewSpy = vi
+				.spyOn(diffViewProvider as unknown as { restorePreviewTabs: () => Promise<void> }, "restorePreviewTabs")
+				.mockResolvedValue(undefined)
+			const onCommitA = vi.fn()
+
+			const activeListenerDispose = vi.fn()
+			const selectionListenerDispose = vi.fn()
+			const scrollListenerDispose = vi.fn()
+			vi.mocked(vscode.window.onDidChangeActiveTextEditor).mockReturnValueOnce({ dispose: activeListenerDispose })
+			vi.mocked(vscode.window.onDidChangeTextEditorSelection).mockReturnValueOnce({
+				dispose: selectionListenerDispose,
+			})
+			vi.mocked(vscode.window.onDidChangeTextEditorVisibleRanges).mockReturnValueOnce({
+				dispose: scrollListenerDispose,
+			})
+
+			vi.mocked(fs.readFile).mockResolvedValueOnce("original b")
+			const editBDoc = makeTextDocument({ uri: makeUri(`${mockCwd}/edit-b.ts`) })
+			const editBEditor = makeTextEditor({ document: editBDoc })
+			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(editBEditor)
+			vi.mocked(vscode.workspace.onDidOpenTextDocument).mockImplementationOnce((callback) => {
+				setTimeout(() => {
+					callback(editBDoc)
+				}, 0)
+				return { dispose: vi.fn() }
+			})
+			vi.mocked(vscode.window).visibleTextEditors = [editBEditor]
+
+			const staleSave = diffViewProvider.saveChanges(false, 0, onCommitA)
+			try {
+				await saveAEntered
+
+				await diffViewProvider.reset()
+				closeAllDiffViews.mockClear()
+				vi.mocked(vscode.window.tabGroups.close).mockClear()
+				diffViewProvider.editType = "modify"
+				await diffViewProvider.open("edit-b.ts")
+
+				resolveSaveA(true)
+				const resultA = await staleSave
+
+				expect(onCommitA).toHaveBeenCalledTimes(1)
+				expect(resultA.relPath).toBe("save-a.ts")
+				expect(resultA.finalContent).toBe("content a")
+				expect(diffViewProvider["writeCommitted"]).toBe(false)
+				expect(diffViewProvider["relPath"]).toBe("edit-b.ts")
+				expect(diffViewProvider.userEdits).toBeUndefined()
+				expect(closeAllDiffViews).not.toHaveBeenCalled()
+				expect(vscode.window.tabGroups.close).not.toHaveBeenCalled()
+				expect(keepOrCloseSpy).not.toHaveBeenCalled()
+				expect(restorePreviewSpy).not.toHaveBeenCalled()
+				expect(activeListenerDispose).not.toHaveBeenCalled()
+				expect(selectionListenerDispose).not.toHaveBeenCalled()
+				expect(scrollListenerDispose).not.toHaveBeenCalled()
+			} finally {
+				resolveSaveA(true)
+				await staleSave.catch(() => {})
+			}
+		})
+
+		it("does not clear a newer transaction's preview snapshot when reset and open run during restorePreviewTabs", async () => {
+			const fs = await import("fs/promises")
+			let resolvePreviewRestore!: () => void
+			let previewRestoreStarted!: () => void
+			const previewRestoreEntered = new Promise<void>((resolve) => {
+				previewRestoreStarted = resolve
+			})
+			const previewRestoreGate = new Promise<void>((resolve) => {
+				resolvePreviewRestore = resolve
+			})
+
+			diffViewProvider["relPath"] = "save-a.ts"
+			diffViewProvider["newContent"] = "content a"
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({ getText: vi.fn().mockReturnValue("content a"), isDirty: false }),
+			})
+			diffViewProvider["snapshotPreviewTabs"] = [
+				{
+					uri: makeSnapshotUri(`${mockCwd}/preview-a.ts`),
+					scrollLine: undefined,
+					viewColumn: vscode.ViewColumn.One,
+				},
+				{
+					uri: makeSnapshotUri(`${mockCwd}/preview-a2.ts`),
+					scrollLine: undefined,
+					viewColumn: vscode.ViewColumn.One,
+				},
+			]
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			vi.spyOn(
+				diffViewProvider as unknown as { keepOrCloseEditedFile: () => Promise<void> },
+				"keepOrCloseEditedFile",
+			).mockResolvedValue(undefined)
+
+			vi.mocked(fs.readFile).mockResolvedValueOnce("original b")
+			const editBDoc = makeTextDocument({ uri: makeUri(`${mockCwd}/edit-b.ts`) })
+			const editBEditor = makeTextEditor({ document: editBDoc })
+			vi.mocked(vscode.workspace.onDidOpenTextDocument).mockImplementationOnce((callback) => {
+				setTimeout(() => {
+					callback(editBDoc)
+				}, 0)
+				return { dispose: vi.fn() }
+			})
+			vi.mocked(vscode.window).visibleTextEditors = [editBEditor]
+			const showSpy = vi.mocked(vscode.window.showTextDocument).mockImplementation(async (uri) => {
+				if ((uri as vscode.Uri).fsPath === `${mockCwd}/preview-a.ts`) {
+					previewRestoreStarted()
+					await previewRestoreGate
+				}
+				return editBEditor
+			})
+
+			const staleSave = diffViewProvider.saveChanges(false, 0)
+			try {
+				await previewRestoreEntered
+
+				await diffViewProvider.reset()
+				const previewBTab = makePreviewTab(`${mockCwd}/preview-b.ts`)
+				Object.defineProperty(vscode.window.tabGroups, "all", {
+					value: [
+						{
+							isActive: true,
+							viewColumn: vscode.ViewColumn.One,
+							activeTab: previewBTab,
+							tabs: [previewBTab],
+						},
+					],
+					configurable: true,
+				})
+				diffViewProvider.editType = "modify"
+				await diffViewProvider.open("edit-b.ts")
+
+				const snapshotB = diffViewProvider["snapshotPreviewTabs"]
+				expect(snapshotB).toHaveLength(1)
+				expect(snapshotB[0]?.uri.fsPath).toBe(`${mockCwd}/preview-b.ts`)
+
+				resolvePreviewRestore()
+				await staleSave
+
+				expect(diffViewProvider["snapshotPreviewTabs"]).toBe(snapshotB)
+				expect(diffViewProvider["snapshotPreviewTabs"]).toHaveLength(1)
+				expect(diffViewProvider["snapshotPreviewTabs"][0]?.uri.fsPath).toBe(`${mockCwd}/preview-b.ts`)
+				expect(
+					showSpy.mock.calls.some(([uri]) => (uri as vscode.Uri).fsPath === `${mockCwd}/preview-a2.ts`),
+				).toBe(false)
+			} finally {
+				Object.defineProperty(vscode.window.tabGroups, "all", {
+					value: [],
+					configurable: true,
+				})
+				resolvePreviewRestore()
+				await staleSave.catch(() => {})
+			}
+		})
+
+		it("skips scroll restore when a newer transaction starts while showTextDocument is pending", async () => {
+			const fs = await import("fs/promises")
+			let resolvePreviewRestore!: () => void
+			let previewRestoreStarted!: () => void
+			const previewRestoreEntered = new Promise<void>((resolve) => {
+				previewRestoreStarted = resolve
+			})
+			const previewRestoreGate = new Promise<void>((resolve) => {
+				resolvePreviewRestore = resolve
+			})
+			const revealRange = vi.fn()
+			const stalePreviewEditor = makeTextEditor({ revealRange })
+
+			diffViewProvider["relPath"] = "save-a.ts"
+			diffViewProvider["newContent"] = "content a"
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({ getText: vi.fn().mockReturnValue("content a"), isDirty: false }),
+			})
+			diffViewProvider["snapshotPreviewTabs"] = [
+				{
+					uri: makeSnapshotUri(`${mockCwd}/preview-a.ts`),
+					scrollLine: 25,
+					viewColumn: vscode.ViewColumn.One,
+				},
+			]
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			vi.spyOn(
+				diffViewProvider as unknown as { keepOrCloseEditedFile: () => Promise<void> },
+				"keepOrCloseEditedFile",
+			).mockResolvedValue(undefined)
+
+			vi.mocked(fs.readFile).mockResolvedValueOnce("original b")
+			const editBDoc = makeTextDocument({ uri: makeUri(`${mockCwd}/edit-b.ts`) })
+			const editBEditor = makeTextEditor({ document: editBDoc })
+			vi.mocked(vscode.workspace.onDidOpenTextDocument).mockImplementationOnce((callback) => {
+				setTimeout(() => {
+					callback(editBDoc)
+				}, 0)
+				return { dispose: vi.fn() }
+			})
+			vi.mocked(vscode.window).visibleTextEditors = [editBEditor]
+			vi.mocked(vscode.window.showTextDocument).mockImplementation(async (uri) => {
+				if ((uri as vscode.Uri).fsPath === `${mockCwd}/preview-a.ts`) {
+					previewRestoreStarted()
+					await previewRestoreGate
+					return stalePreviewEditor
+				}
+				return editBEditor
+			})
+
+			const staleSave = diffViewProvider.saveChanges(false, 0)
+			try {
+				await previewRestoreEntered
+
+				await diffViewProvider.reset()
+				diffViewProvider.editType = "modify"
+				await diffViewProvider.open("edit-b.ts")
+
+				resolvePreviewRestore()
+				await staleSave
+
+				expect(revealRange).not.toHaveBeenCalled()
+			} finally {
+				resolvePreviewRestore()
+				await staleSave.catch(() => {})
+			}
+		})
+	})
+
+	describe("pushToolWriteResult result scoping", () => {
+		beforeEach(() => {
+			diffViewProvider["relPath"] = "test.ts"
+			diffViewProvider["preDiagnostics"] = []
+			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			vi.mocked(vscode.languages.getDiagnostics).mockReturnValue([])
+		})
+
+		it("lines 520 and 527: reports the patch of the save whose call it reports, not of the save that parked last", async () => {
+			// Two saves on one provider, which is the interleaving the thread describes: the first
+			// edit's report is serialized only after a second edit has parked its own pair on the
+			// provider. A report that reads the parked pair hands the second edit's patch to the first
+			// edit's caller, under the first edit's path.
+			const say = vi.fn().mockResolvedValue(undefined)
+			// pushToolWriteResult only reaches task.say(), so the double carries only that member.
+			const reportTask = { say } as unknown as Task
+
+			diffViewProvider["newContent"] = "aaa"
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({ getText: vi.fn().mockReturnValue("aaa\nuser typed one"), isDirty: false }),
+			})
+			const saveA = await diffViewProvider.saveChanges(false, 0)
+
+			diffViewProvider["newContent"] = "bbb"
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({ getText: vi.fn().mockReturnValue("bbb\nuser typed two"), isDirty: false }),
+			})
+			const saveB = await diffViewProvider.saveChanges(false, 0)
+
+			// Both saves typed a patch, and the parked pair now holds save B.
+			expect(saveA.userEdits).toBeTruthy()
+			expect(saveB.userEdits).toBeTruthy()
+			expect(saveA.userEdits).not.toBe(saveB.userEdits)
+			expect(diffViewProvider.userEdits).toBe(saveB.userEdits)
+
+			const reportA: { path: string; user_edits?: string } = JSON.parse(
+				await diffViewProvider.pushToolWriteResult(reportTask, mockCwd, false, saveA),
+			)
+
+			expect(reportA.user_edits).toBe(saveA.userEdits)
+			expect(reportA.path).toBe("test.ts")
+			const card: { tool: string; path: string; diff: string } = JSON.parse(String(say.mock.calls[0]?.[1]))
+
+			expect(card.tool).toBe("editedExistingFile")
+			expect(card.diff).toBe(saveA.userEdits)
+			expect(card.diff).not.toBe(saveB.userEdits)
+		})
+
+		it("uses the relPath captured in savedResults even after another edit overwrites it or reset clears it", async () => {
+			const say = vi.fn().mockResolvedValue(undefined)
+			const reportTask = { say } as unknown as Task
+
+			diffViewProvider["relPath"] = "first.ts"
+			diffViewProvider["newContent"] = "aaa"
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({ getText: vi.fn().mockReturnValue("aaa\nuser typed one"), isDirty: false }),
+			})
+			const saveA = await diffViewProvider.saveChanges(false, 0)
+
+			diffViewProvider["relPath"] = "second.ts"
+			diffViewProvider["newContent"] = "bbb"
+			diffViewProvider["activeDiffEditor"] = makeTextEditor({
+				document: makeTextDocument({ getText: vi.fn().mockReturnValue("bbb\nuser typed two"), isDirty: false }),
+			})
+			const saveB = await diffViewProvider.saveChanges(false, 0)
+
+			expect(saveA.relPath).toBe("first.ts")
+			expect(saveB.relPath).toBe("second.ts")
+			expect(diffViewProvider["relPath"]).toBe("second.ts")
+
+			const reportWhileOverwritten: { path: string; user_edits?: string } = JSON.parse(
+				await diffViewProvider.pushToolWriteResult(reportTask, mockCwd, false, saveA),
+			)
+			expect(reportWhileOverwritten.path).toBe("first.ts")
+			expect(reportWhileOverwritten.user_edits).toBe(saveA.userEdits)
+			const cardWhileOverwritten: { path: string; diff: string } = JSON.parse(String(say.mock.calls[0]?.[1]))
+			expect(cardWhileOverwritten.path).toBe(getReadablePath(mockCwd, "first.ts"))
+			expect(cardWhileOverwritten.diff).toBe(saveA.userEdits)
+
+			await diffViewProvider.reset()
+			expect(diffViewProvider["relPath"]).toBeUndefined()
+
+			const reportAfterReset: { path: string; user_edits?: string } = JSON.parse(
+				await diffViewProvider.pushToolWriteResult(reportTask, mockCwd, false, saveA),
+			)
+			expect(reportAfterReset.path).toBe("first.ts")
+			expect(reportAfterReset.user_edits).toBe(saveA.userEdits)
+			const cardAfterReset: { path: string; diff: string } = JSON.parse(String(say.mock.calls[1]?.[1]))
+			expect(cardAfterReset.path).toBe(getReadablePath(mockCwd, "first.ts"))
+			expect(cardAfterReset.diff).toBe(saveA.userEdits)
 		})
 	})
 
@@ -1060,14 +1708,20 @@ describe("DiffViewProvider", () => {
 
 			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(mockSavedEditor)
 			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
+			// Self-contained: revertChanges() only acts while an edit is in progress.
+			diffViewProvider["relPath"] = "test.txt"
+			diffViewProvider["isEditing"] = true
 			diffViewProvider["documentWasOpen"] = true
 			diffViewProvider["preEditScrollLine"] = 15
-			diffViewProvider.editType = "modify"
-			diffViewProvider.originalContent = "original"
+			diffViewProvider["editType"] = "modify"
+			diffViewProvider["originalContent"] = "original"
 			diffViewProvider["activeDiffEditor"] = makeTextEditor({
 				document: makeTextDocument({
 					uri: makeUri(`${mockCwd}/test.txt`),
 					getText: vi.fn().mockReturnValue("modified"),
+					isDirty: false,
+					// The revert branch reads the save result; report a save that landed.
+					save: vi.fn().mockResolvedValue(true),
 					positionAt: vi.fn().mockReturnValue(makePosition()),
 				}),
 			})
@@ -1086,11 +1740,16 @@ describe("DiffViewProvider", () => {
 	describe("userTouchedDocument close/keep behavior", () => {
 		const mockTargetPath = `${mockCwd}/mock-target-file.ts`
 
-		const buildActiveDiffEditor = () =>
+		// Both the approved save (saveChanges) and the existing-file rollback (revertChanges) read
+		// the save result, so the shared double reports a save that landed; an undefined-
+		// resolving double would read as a refused save.
+		const buildActiveDiffEditor = (docOverrides: { isDirty?: boolean } = {}) =>
 			makeTextEditor({
 				document: makeTextDocument({
 					uri: makeUri(mockTargetPath),
 					getText: vi.fn().mockReturnValue("content"),
+					isDirty: docOverrides.isDirty ?? false,
+					save: vi.fn().mockResolvedValue(true),
 					positionAt: vi.fn().mockReturnValue(makePosition()),
 				}),
 			})
@@ -1136,11 +1795,13 @@ describe("DiffViewProvider", () => {
 			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
 			diffViewProvider["relPath"] = "mock-target-file.ts"
+			// revertChanges() only acts while an edit is in progress.
+			diffViewProvider["isEditing"] = true
 			diffViewProvider["documentWasOpen"] = false
 			diffViewProvider["userTouchedDocument"] = false
 			diffViewProvider["preEditScrollLine"] = undefined
-			diffViewProvider.editType = "modify"
-			diffViewProvider.originalContent = "original"
+			diffViewProvider["editType"] = "modify"
+			diffViewProvider["originalContent"] = "original"
 			diffViewProvider["activeDiffEditor"] = buildActiveDiffEditor()
 
 			await diffViewProvider.revertChanges()
@@ -1152,15 +1813,17 @@ describe("DiffViewProvider", () => {
 		it("revertChanges() keeps the file open when the user touched it", async () => {
 			const closeFileTab = vi.fn().mockResolvedValue(undefined)
 			vi.mocked(vscode.workspace.applyEdit).mockResolvedValue(true)
-			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor())
+			vi.mocked(vscode.window.showTextDocument).mockResolvedValue(makeTextEditor({ revealRange: vi.fn() }))
 			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
 			diffViewProvider["relPath"] = "mock-target-file.ts"
+			// revertChanges() only acts while an edit is in progress.
+			diffViewProvider["isEditing"] = true
 			diffViewProvider["documentWasOpen"] = false
 			diffViewProvider["userTouchedDocument"] = true
 			diffViewProvider["preEditScrollLine"] = undefined
-			diffViewProvider.editType = "modify"
-			diffViewProvider.originalContent = "original"
+			diffViewProvider["editType"] = "modify"
+			diffViewProvider["originalContent"] = "original"
 			diffViewProvider["activeDiffEditor"] = buildActiveDiffEditor()
 
 			await diffViewProvider.revertChanges()
@@ -1212,11 +1875,16 @@ describe("DiffViewProvider", () => {
 	describe("userTouchedDiffEditor keep/close behavior", () => {
 		const mockTargetPath = `${mockCwd}/mock-target-file.ts`
 
-		const buildActiveDiffEditor = () =>
+		// Both the approved save (saveChanges) and the existing-file rollback (revertChanges) read
+		// the save result, so the shared double reports a save that landed; an undefined-
+		// resolving double would read as a refused save.
+		const buildActiveDiffEditor = (docOverrides: { isDirty?: boolean } = {}) =>
 			makeTextEditor({
 				document: makeTextDocument({
 					uri: makeUri(mockTargetPath),
 					getText: vi.fn().mockReturnValue("content"),
+					isDirty: docOverrides.isDirty ?? false,
+					save: vi.fn().mockResolvedValue(true),
 					positionAt: vi.fn().mockReturnValue(makePosition()),
 				}),
 			})
@@ -1409,6 +2077,8 @@ describe("DiffViewProvider", () => {
 			diffViewProvider["closeAllDiffViews"] = vi.fn().mockResolvedValue(undefined)
 			diffViewProvider["closeFileTab"] = closeFileTab
 			diffViewProvider["relPath"] = "mock-target-file.ts"
+			// revertChanges() only acts while an edit is in progress.
+			diffViewProvider["isEditing"] = true
 			diffViewProvider["documentWasOpen"] = false
 			diffViewProvider["userTouchedDocument"] = false
 			// The user clicked inside the diff pane -- but this is a deny, so it must be ignored.
@@ -1594,11 +2264,16 @@ describe("DiffViewProvider", () => {
 	describe("auto-close settings decision table", () => {
 		const mockTargetPath = `${mockCwd}/auto-close-test.ts`
 
-		const buildActiveDiffEditor = () =>
+		// Both the approved save (saveChanges) and the existing-file rollback (revertChanges) read
+		// the save result, so the shared double reports a save that landed; an undefined-
+		// resolving double would read as a refused save.
+		const buildActiveDiffEditor = (docOverrides: { isDirty?: boolean } = {}) =>
 			makeTextEditor({
 				document: makeTextDocument({
 					uri: makeUri(mockTargetPath),
 					getText: vi.fn().mockReturnValue("content"),
+					isDirty: docOverrides.isDirty ?? false,
+					save: vi.fn().mockResolvedValue(true),
 					positionAt: vi.fn().mockReturnValue(makePosition()),
 				}),
 			})
