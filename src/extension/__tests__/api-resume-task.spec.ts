@@ -10,6 +10,9 @@ vi.mock("vscode", () => ({ commands: { executeCommand: vi.fn().mockResolvedValue
 vi.mock("@roo-code/ipc", () => ({ IpcServer: class {} }))
 vi.mock("../../core/webview/ClineProvider", () => ({ ClineProvider: class {} }))
 
+// The API only logs with appendLine here. A complete OutputChannel would hide what the tests are about.
+const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
+
 describe("API - resumeTask", () => {
 	it("checks with the caller right before the open task closes, and reports a refusal", async () => {
 		const historyItem = { id: "task-1", number: 1, ts: 1, task: "Task", tokensIn: 0, tokensOut: 0, totalCost: 0 }
@@ -23,8 +26,7 @@ describe("API - resumeTask", () => {
 				return { abort: false, abandoned: false }
 			}),
 		})
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, sidebar as unknown as ClineProvider, makeClineProviderFactory())
+		const api = new API(outputChannel, sidebar, makeClineProviderFactory())
 		const beforeReplace = vi.fn(() => {
 			throw new Error("the session ended")
 		})
@@ -59,8 +61,7 @@ describe("API - resumeTask of a task that never runs", () => {
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 			createTaskWithHistoryItem: vi.fn().mockResolvedValue({ abort: false, abandoned: false, ...stopped }),
 		})
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, sidebar as unknown as ClineProvider, makeClineProviderFactory())
+		const api = new API(outputChannel, sidebar, makeClineProviderFactory())
 		const error = await api.resumeTask("task-1", { beforeReplace: vi.fn() }).catch((e: unknown) => e)
 		expect(error).toBeInstanceOf(OpenedTaskFailedError)
 		expect(error).toMatchObject({ openedTaskId: "task-1", message: "The task was stopped before it ran" })
@@ -75,8 +76,7 @@ describe("API - cancelCurrentTask", () => {
 			on: vi.fn(),
 			cancelTask,
 		})
-		const outputChannel = { appendLine: vi.fn() } as unknown as vscode.OutputChannel
-		const api = new API(outputChannel, sidebar as unknown as ClineProvider, makeClineProviderFactory())
+		const api = new API(outputChannel, sidebar, makeClineProviderFactory())
 		const beforeStop = vi.fn(() => {
 			throw new Error("the session ended")
 		})
