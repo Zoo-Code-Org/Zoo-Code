@@ -302,15 +302,356 @@ describe("buildManifest", () => {
 
 	it("fails rather than skipping a package over the changed-line cap", () => {
 		const source = Array.from({ length: MAX_CHANGED_LINES + 1 }, (_, index) => `call(${index})`).join("\n")
-		assert.throws(
-			() =>
-				buildManifest(
-					[{ status: "A", path: "packages/telemetry/src/large.ts" }],
-					() => source,
-					() => "",
-				),
-			/split the PR or obtain a maintainer-reviewed narrow exclusion/i,
+		// Captured because this fixture is itself an over-cap head: the breakdown buildManifest prints here
+		// would otherwise land in the test report as a bare "# telemetry bills 501 changed executable lines ..."
+		// line, which reads like a billing finding on a run that billed nothing.
+		const chunks = []
+		const stdoutWrite = process.stdout.write
+		const stderrWrite = process.stderr.write
+		const capture = (chunk) => {
+			chunks.push(String(chunk))
+			return true
+		}
+		process.stdout.write = capture
+		process.stderr.write = capture
+		try {
+			assert.throws(
+				() =>
+					buildManifest(
+						[{ status: "A", path: "packages/telemetry/src/large.ts" }],
+						() => source,
+						() => "",
+					),
+				/split the PR or obtain a maintainer-reviewed narrow exclusion/i,
+			)
+		} finally {
+			process.stdout.write = stdoutWrite
+			process.stderr.write = stderrWrite
+		}
+
+		const captured = chunks.join("")
+		assert.ok(
+			captured.includes("telemetry bills 501 changed executable lines in 1 file(s)"),
+			"the over-cap print should have been produced and captured: " + captured,
 		)
+	})
+
+	it("prints the billed per-file breakdown before the changed-line cap throws", () => {
+		const overCap = Array.from({ length: MAX_CHANGED_LINES + 1 }, (_, index) => `call(${index})`).join("\n")
+		const underCap = Array.from({ length: 120 }, (_, index) => `call(${index})`).join("\n")
+		const total = MAX_CHANGED_LINES + 1 + 120
+		const stderrChunks = []
+		const stdoutChunks = []
+		const stderrWrite = process.stderr.write
+		const stdoutWrite = process.stdout.write
+		process.stderr.write = (chunk) => {
+			stderrChunks.push(String(chunk))
+			return true
+		}
+		process.stdout.write = (chunk) => {
+			stdoutChunks.push(String(chunk))
+			return true
+		}
+		let failure
+		try {
+			buildManifest(
+				[
+					{ status: "A", path: "packages/telemetry/src/a-small.ts" },
+					{ status: "A", path: "packages/telemetry/src/z-large.ts" },
+				],
+				(filePath) => (filePath.endsWith("z-large.ts") ? overCap : underCap),
+				() => "",
+			)
+			throw new Error("buildManifest accepted a package over the changed-line cap")
+		} catch (error) {
+			failure = error
+		} finally {
+			process.stderr.write = stderrWrite
+			process.stdout.write = stdoutWrite
+		}
+
+		const printed = stderrChunks.join("")
+		const largeLine = `${MAX_CHANGED_LINES + 1}\tpackages/telemetry/src/z-large.ts`
+		const smallLine = `120\tpackages/telemetry/src/a-small.ts`
+		assert.ok(
+			printed.includes(
+				`telemetry bills ${total} changed executable lines in 2 file(s), over the ${MAX_CHANGED_LINES}-line limit:`,
+			),
+			`no breakdown was printed before the throw: ${printed}`,
+		)
+		assert.ok(printed.includes(largeLine), `missing the over-cap file in the breakdown: ${printed}`)
+		assert.ok(printed.includes(smallLine), `missing the second file in the breakdown: ${printed}`)
+		assert.ok(
+			printed.indexOf(largeLine) < printed.indexOf(smallLine),
+			"the largest contributor must be listed first",
+		)
+		assert.ok(
+			failure.message.includes(`telemetry has ${total} changed executable lines (limit ${MAX_CHANGED_LINES}).`),
+			`the failure sentence lost the count: ${failure.message}`,
+		)
+		assert.ok(
+			failure.message.includes(`packages/telemetry/src/z-large.ts (${MAX_CHANGED_LINES + 1})`),
+			`the failure sentence does not name the largest contributor: ${failure.message}`,
+		)
+		assert.ok(
+			failure.message.indexOf("z-large.ts") < failure.message.indexOf("a-small.ts"),
+			"the failure sentence must name the contributors in the order they cost",
+		)
+		assert.match(failure.message, /split the PR or obtain a maintainer-reviewed narrow exclusion/i)
+		assert.ok(
+			!failure.message.includes("file(s) billed in total"),
+			"the file count belongs on the breakdown's first line, not repeated inside the sentence: " +
+				failure.message,
+		)
+		assert.equal(stdoutChunks.join(""), "", "the breakdown belongs on stderr, not on stdout")
+		assert.deepEqual(
+			failure.billedFiles.map((file) => [file.path, file.lines]),
+			[
+				["packages/telemetry/src/z-large.ts", MAX_CHANGED_LINES + 1],
+				["packages/telemetry/src/a-small.ts", 120],
+			],
+			"the structured list on the error must match the printed one",
+		)
+	})
+
+	it("escapes control characters and legacy workflow markers in over-cap diagnostic paths while preserving billedFiles", () => {
+		const rawPath = "packages/telemetry/src/##[warning]bad\n::error::injected\r\t\u0007.ts"
+		const escapedPath = "packages/telemetry/src/##\\[warning]bad\\n::error::injected\\r\\t\\x07.ts"
+		const overCap = Array.from({ length: MAX_CHANGED_LINES + 1 }, (_, index) => `call(${index})`).join("\n")
+		const stderrChunks = []
+		const stderrWrite = process.stderr.write
+		process.stderr.write = (chunk) => {
+			stderrChunks.push(String(chunk))
+			return true
+		}
+		let failure
+		try {
+			buildManifest(
+				[{ status: "A", path: rawPath }],
+				() => overCap,
+				() => "",
+			)
+			throw new Error("buildManifest accepted a package over the changed-line cap")
+		} catch (error) {
+			failure = error
+		} finally {
+			process.stderr.write = stderrWrite
+		}
+
+		const printed = stderrChunks.join("")
+		assert.ok(printed.includes(`\t${MAX_CHANGED_LINES + 1}\t${escapedPath}`), `unescaped breakdown: ${printed}`)
+		assert.ok(!printed.includes("\n::error::injected"), `raw newline leaked into stderr: ${printed}`)
+		assert.ok(!printed.includes("##[warning]"), `raw workflow marker leaked into stderr: ${printed}`)
+		assert.ok(
+			failure.message.includes(`Largest contributors: ${escapedPath} (${MAX_CHANGED_LINES + 1}).`),
+			`unescaped message: ${failure.message}`,
+		)
+		assert.ok(
+			!failure.message.includes("\n::error::injected"),
+			`raw newline leaked into message: ${failure.message}`,
+		)
+		assert.ok(
+			!failure.message.includes("##[warning]"),
+			`raw workflow marker leaked into message: ${failure.message}`,
+		)
+		assert.deepEqual(failure.billedFiles, [{ path: rawPath, lines: MAX_CHANGED_LINES + 1 }])
+	})
+
+	it("truncates Largest contributors to the top three files while keeping all files in billedFiles", () => {
+		const counts = new Map([
+			["packages/telemetry/src/a-first.ts", 210],
+			["packages/telemetry/src/b-second.ts", 180],
+			["packages/telemetry/src/c-third.ts", 120],
+			["packages/telemetry/src/d-fourth.ts", 10],
+		])
+		const total = [...counts.values()].reduce((sum, count) => sum + count, 0)
+		const sources = new Map(
+			[...counts.entries()].map(([filePath, count]) => [
+				filePath,
+				Array.from({ length: count }, (_, index) => `call(${index})`).join("\n"),
+			]),
+		)
+		const stderrChunks = []
+		const stderrWrite = process.stderr.write
+		process.stderr.write = (chunk) => {
+			stderrChunks.push(String(chunk))
+			return true
+		}
+		let failure
+		try {
+			buildManifest(
+				[
+					{ status: "A", path: "packages/telemetry/src/c-third.ts" },
+					{ status: "A", path: "packages/telemetry/src/d-fourth.ts" },
+					{ status: "A", path: "packages/telemetry/src/a-first.ts" },
+					{ status: "A", path: "packages/telemetry/src/b-second.ts" },
+				],
+				(filePath) => sources.get(filePath),
+				() => "",
+			)
+			throw new Error("buildManifest accepted a package over the changed-line cap")
+		} catch (error) {
+			failure = error
+		} finally {
+			process.stderr.write = stderrWrite
+		}
+
+		const printed = stderrChunks.join("")
+		assert.ok(
+			printed.includes(
+				`telemetry bills ${total} changed executable lines in 4 file(s), over the ${MAX_CHANGED_LINES}-line limit:`,
+			),
+			`unexpected breakdown header: ${printed}`,
+		)
+		const expectedRows = [
+			"\t210\tpackages/telemetry/src/a-first.ts",
+			"\t180\tpackages/telemetry/src/b-second.ts",
+			"\t120\tpackages/telemetry/src/c-third.ts",
+			"\t10\tpackages/telemetry/src/d-fourth.ts",
+		]
+		assert.deepEqual(
+			printed.trimEnd().split("\n").slice(1),
+			expectedRows,
+			`unexpected stderr breakdown rows: ${printed}`,
+		)
+		assert.ok(
+			failure.message.includes(
+				"Largest contributors: packages/telemetry/src/a-first.ts (210), " +
+					"packages/telemetry/src/b-second.ts (180), packages/telemetry/src/c-third.ts (120).",
+			),
+			`unexpected Largest contributors list: ${failure.message}`,
+		)
+		assert.ok(
+			!failure.message.includes("packages/telemetry/src/d-fourth.ts"),
+			`fourth file should be truncated from failure.message: ${failure.message}`,
+		)
+		assert.deepEqual(failure.billedFiles, [
+			{ path: "packages/telemetry/src/a-first.ts", lines: 210 },
+			{ path: "packages/telemetry/src/b-second.ts", lines: 180 },
+			{ path: "packages/telemetry/src/c-third.ts", lines: 120 },
+			{ path: "packages/telemetry/src/d-fourth.ts", lines: 10 },
+		])
+	})
+
+	it("orders tied over-cap billed files ascending by path across stderr, message, and billedFiles", () => {
+		const equalLines = Math.floor(MAX_CHANGED_LINES / 2) + 1
+		const source = Array.from({ length: equalLines }, (_, index) => `call(${index})`).join("\n")
+		const stderrChunks = []
+		const stderrWrite = process.stderr.write
+		process.stderr.write = (chunk) => {
+			stderrChunks.push(String(chunk))
+			return true
+		}
+		let failure
+		try {
+			buildManifest(
+				[
+					{ status: "A", path: "packages/telemetry/src/z-beta.ts" },
+					{ status: "A", path: "packages/telemetry/src/a-alpha.ts" },
+				],
+				() => source,
+				() => "",
+			)
+			throw new Error("buildManifest accepted a package over the changed-line cap")
+		} catch (error) {
+			failure = error
+		} finally {
+			process.stderr.write = stderrWrite
+		}
+
+		const printed = stderrChunks.join("")
+		const alphaRow = `\t${equalLines}\tpackages/telemetry/src/a-alpha.ts`
+		const betaRow = `\t${equalLines}\tpackages/telemetry/src/z-beta.ts`
+		assert.ok(printed.includes(alphaRow), `missing alpha row in stderr: ${printed}`)
+		assert.ok(printed.includes(betaRow), `missing beta row in stderr: ${printed}`)
+		assert.ok(
+			printed.indexOf(alphaRow) < printed.indexOf(betaRow),
+			`tied files must be sorted ascending by path in stderr: ${printed}`,
+		)
+		assert.ok(
+			failure.message.includes(
+				`Largest contributors: packages/telemetry/src/a-alpha.ts (${equalLines}), ` +
+					`packages/telemetry/src/z-beta.ts (${equalLines}).`,
+			),
+			`tied files must be sorted ascending by path in failure.message: ${failure.message}`,
+		)
+		assert.deepEqual(failure.billedFiles, [
+			{ path: "packages/telemetry/src/a-alpha.ts", lines: equalLines },
+			{ path: "packages/telemetry/src/z-beta.ts", lines: equalLines },
+		])
+	})
+
+	it("omits zero-executable-line files from over-cap stderr rows, file count, message, and billedFiles", () => {
+		const overCapLines = MAX_CHANGED_LINES + 1
+		const overCapSource = Array.from({ length: overCapLines }, (_, index) => `call(${index})`).join("\n")
+		const sources = new Map([
+			["packages/telemetry/src/zero-types.ts", "export type OnlyType = { value: string }\n// comment only\n"],
+			["packages/telemetry/src/over-cap.ts", overCapSource],
+		])
+		const stderrChunks = []
+		const stderrWrite = process.stderr.write
+		process.stderr.write = (chunk) => {
+			stderrChunks.push(String(chunk))
+			return true
+		}
+		let failure
+		try {
+			buildManifest(
+				[
+					{ status: "A", path: "packages/telemetry/src/zero-types.ts" },
+					{ status: "A", path: "packages/telemetry/src/over-cap.ts" },
+				],
+				(filePath) => sources.get(filePath),
+				() => "",
+			)
+			throw new Error("buildManifest accepted a package over the changed-line cap")
+		} catch (error) {
+			failure = error
+		} finally {
+			process.stderr.write = stderrWrite
+		}
+
+		const printed = stderrChunks.join("")
+		assert.ok(
+			printed.includes(
+				`telemetry bills ${overCapLines} changed executable lines in 1 file(s), over the ${MAX_CHANGED_LINES}-line limit:`,
+			),
+			`zero-line file must not be counted in file(s): ${printed}`,
+		)
+		assert.ok(!printed.includes("zero-types.ts"), `zero-line file leaked into stderr: ${printed}`)
+		assert.ok(
+			failure.message.includes(`Largest contributors: packages/telemetry/src/over-cap.ts (${overCapLines}).`),
+			`unexpected Largest contributors list: ${failure.message}`,
+		)
+		assert.ok(!failure.message.includes("zero-types.ts"), `zero-line file leaked into message: ${failure.message}`)
+		assert.deepEqual(failure.billedFiles, [{ path: "packages/telemetry/src/over-cap.ts", lines: overCapLines }])
+	})
+
+	it("prints no breakdown while a billed package stays under the changed-line cap", () => {
+		const source = Array.from({ length: 40 }, (_, index) => `call(${index})`).join("\n")
+		const chunks = []
+		const stdoutWrite = process.stdout.write
+		const stderrWrite = process.stderr.write
+		const capture = (chunk) => {
+			chunks.push(String(chunk))
+			return true
+		}
+		process.stdout.write = capture
+		process.stderr.write = capture
+		let manifest
+		try {
+			manifest = buildManifest(
+				[{ status: "A", path: "packages/telemetry/src/value.ts" }],
+				() => source,
+				() => "",
+			)
+		} finally {
+			process.stdout.write = stdoutWrite
+			process.stderr.write = stderrWrite
+		}
+
+		assert.equal(manifest.packages[0].changedExecutableLines, 40)
+		assert.equal(chunks.join(""), "")
 	})
 
 	it("reports invalid mutation exclusions without bypassing executable-line accounting", () => {
