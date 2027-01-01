@@ -545,9 +545,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 				this.options.includeMaxTokens === true
 					? this.options.modelMaxTokens || maxTokens || 16_384
 					: (maxTokens ?? 16_384),
-			...(info.supportsTemperature !== false && this.supportsTemperature(modelId)
-				? { temperature: temperature ?? 1.0 }
-				: {}),
+			...(temperature !== undefined ? { temperature } : {}),
 			...(thinking?.type === "adaptive" && thinking.display === "summarized"
 				? { thinking: { type: "adaptive", display: thinking.display } }
 				: {}),
@@ -757,7 +755,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 	 * @throws Error with an Opencode Go-specific prefix if the request fails.
 	 */
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
-		const { id: modelId, info, format, temperature, reasoningEffort, maxTokens } = await this.resolveModel()
+		const { id: modelId, format, temperature, reasoningEffort, maxTokens } = await this.resolveModel()
 
 		if (format === "anthropic") {
 			const requestedMaxTokens =
@@ -769,9 +767,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 					model: modelId,
 					// Keep single completions within the Anthropic SDK's non-streaming limit.
 					max_tokens: Math.min(requestedMaxTokens, 16_384),
-					...(info.supportsTemperature !== false && this.supportsTemperature(modelId)
-						? { temperature: temperature ?? 1.0 }
-						: {}),
+					...(temperature !== undefined ? { temperature } : {}),
 					messages: [{ role: "user", content: prompt }],
 					stream: false,
 				})
