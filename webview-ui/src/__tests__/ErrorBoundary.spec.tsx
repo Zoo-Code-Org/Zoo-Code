@@ -35,11 +35,17 @@ const ErrorThrower = ({ shouldThrow = false, message = "Test error" }: { shouldT
 describe("ErrorBoundary", () => {
 	// Suppress console errors during tests
 	beforeEach(() => {
+		// Mark the expected jsdom window error for the setup gate.
+		globalThis.__suppressNextWindowErrors = true
 		vi.spyOn(console, "error").mockImplementation(() => {})
 		vi.mocked(recordDiagnosticsError).mockClear()
 	})
 
-	afterEach(() => {
+	afterEach(async () => {
+		// React dev logs the caught error on a deferred task.
+		// Flush it while console.error is still mocked.
+		// A restore first lets the late log reach the worker RPC at teardown (#2352).
+		await new Promise((resolve) => setTimeout(resolve, 0))
 		vi.restoreAllMocks()
 	})
 
@@ -54,7 +60,7 @@ describe("ErrorBoundary", () => {
 		expect(screen.getByText("Test Content")).toBeInTheDocument()
 	})
 
-	it("records a caught error once under StrictMode", () => {
+	it("records a caught error once under StrictMode", async () => {
 		render(
 			<React.StrictMode>
 				<ErrorBoundary>
@@ -63,11 +69,29 @@ describe("ErrorBoundary", () => {
 			</React.StrictMode>,
 		)
 
+		// Flush the deferred React dev log while console.error stays mocked.
+		await new Promise((resolve) => setTimeout(resolve, 0))
+
 		expect(recordDiagnosticsError).toHaveBeenCalledTimes(1)
 		expect(recordDiagnosticsError).toHaveBeenCalledWith("errorBoundary", expect.any(Error))
 	})
 
-	it("renders error UI when a child component throws", () => {
+	it("swallows the expected caught error before the deferred log flushes (#2352)", async () => {
+		// Canary: proves React dev emits the caught-error log after a macrotask.
+		// The leg exit on the unfixed code was the RED signal, not this assert.
+		// The setup afterEach fails on any unmarked window error.
+		const consoleErrorSpy = vi.mocked(console.error)
+		render(
+			<ErrorBoundary>
+				<ErrorThrower shouldThrow message="teardown race probe" />
+			</ErrorBoundary>,
+		)
+		await new Promise((resolve) => setTimeout(resolve, 0))
+		expect(consoleErrorSpy).toHaveBeenCalled()
+		expect(screen.getByText(/errorBoundary.title/)).toBeInTheDocument()
+	})
+
+	it("renders error UI when a child component throws", async () => {
 		vi.stubEnv("PKG_VERSION", "1.2.3")
 
 		// Using the React testing library's render method with an error boundary is tricky
@@ -79,6 +103,9 @@ describe("ErrorBoundary", () => {
 				<ErrorThrower shouldThrow={true} message="Test component error" />
 			</ErrorBoundary>,
 		)
+
+		// Flush the deferred React dev log while console.error stays mocked.
+		await new Promise((resolve) => setTimeout(resolve, 0))
 
 		// Verify error boundary elements are displayed - using partial matchers to account for version info
 		expect(screen.getByText(/errorBoundary.title/)).toBeInTheDocument()
