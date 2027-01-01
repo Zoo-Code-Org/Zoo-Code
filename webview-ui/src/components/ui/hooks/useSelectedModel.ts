@@ -187,9 +187,15 @@ export const useSelectedModel = (apiConfiguration: ProviderSettings) => {
 						info: undefined,
 					}
 
+	// While the Infer catalog loads, the selection is not resolved yet. Keep the
+	// configured route as the ID, with no metadata, so the picker does not show
+	// the default route in its place.
+	const pendingInferModelId =
+		!isReady && activeProvider === providerIdentifiers.infer ? apiConfiguration?.inferModelId : undefined
+
 	return {
 		provider,
-		id,
+		id: pendingInferModelId || id,
 		info,
 		isLoading:
 			(needRouterModels && routerModels.isLoading) ||

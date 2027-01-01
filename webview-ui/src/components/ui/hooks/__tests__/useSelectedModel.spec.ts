@@ -1468,6 +1468,34 @@ describe("useSelectedModel", () => {
 			expect(result.current.info).toEqual(inferDefaultModelInfo)
 			expect(result.current.isError).toBe(true)
 		})
+
+		it("keeps the configured route while the catalog is loading", () => {
+			mockUseRouterModels.mockReturnValue(createRouterModelsResult(undefined, { isLoading: true }))
+
+			const { result } = renderHook(
+				() =>
+					useSelectedModel({
+						apiProvider: providerIdentifiers.infer,
+						inferModelId: "infer/test-model:stable",
+					}),
+				{ wrapper: createWrapper() },
+			)
+
+			expect(result.current.id).toBe("infer/test-model:stable")
+			expect(result.current.info).toBeUndefined()
+			expect(result.current.isLoading).toBe(true)
+		})
+
+		it("uses the default route while the catalog is loading and no route is configured", () => {
+			mockUseRouterModels.mockReturnValue(createRouterModelsResult(undefined, { isLoading: true }))
+
+			const { result } = renderHook(() => useSelectedModel({ apiProvider: providerIdentifiers.infer }), {
+				wrapper: createWrapper(),
+			})
+
+			expect(result.current.id).toBe(inferDefaultModelId)
+			expect(result.current.info).toBeUndefined()
+		})
 	})
 
 	describe("openai provider", () => {
