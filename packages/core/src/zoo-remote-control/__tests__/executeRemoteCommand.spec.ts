@@ -9,6 +9,7 @@ import type {
 	ZooRemoteCommandHostTask,
 	ZooRemoteHandledCommands,
 } from "../executeRemoteCommand.js"
+import type { ZooRemoteCommand } from "../types.js"
 
 type ExecuteOptions = Parameters<typeof executeWithHandledCommands>[0]
 
@@ -1616,6 +1617,51 @@ describe("executeRemoteCommand", () => {
 		expect(ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "failed", errorCode: "empty_task" })
 	})
 
+	it.each([
+		{ type: "start_task" as const, payload: { text: "go", mode: "code" } },
+		{ type: "start_task" as const, payload: { text: "go", modelId: "m1" } },
+		{ type: "resume_task" as const, taskId: "t1", payload: { text: "go on" } },
+		{ type: "approve_ask" as const, taskId: "t1", payload: { askTs: 42, mode: "code" } },
+		{ type: "message" as const, taskId: "t1", payload: { text: "hi", askTs: 42, modelId: "m1" } },
+		{ type: "switch_model" as const, payload: { modelId: "m1", mode: "code" } },
+	])("refuses $type with $payload, a part of which it would ignore", async (command) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42, pendingAskType: () => "tool" })
+		const host = makeHost({ getCurrentTask: () => task })
+		await executeRemoteCommand({ command: { commandId: "c1", ...command }, epoch: 1, client: { ackCommand }, host })
+		for (const action of [
+			host.startNewTask,
+			host.resumeTask,
+			host.switchModel,
+			task.approveAsk,
+			task.submitMessage,
+		]) {
+			expect(action).not.toHaveBeenCalled()
+		}
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({
+			commandId: "c1",
+			status: "failed",
+			errorCode: "unsupported_field",
+		})
+	})
+
+	it("stops a task whatever else the command carries, and ignores a field without a value", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const host = makeHost({ getCurrentTask: () => liveTask() })
+		const run = (command: Omit<ZooRemoteCommand, "commandId">) =>
+			executeRemoteCommand({
+				command: { commandId: command.type, ...command },
+				epoch: 1,
+				client: { ackCommand },
+				host,
+			})
+		await run({ type: "cancel_task", taskId: "t1", payload: { text: "stop", mode: "code" } })
+		await run({ type: "start_task", payload: { text: "go", mode: undefined } })
+		expect(host.cancelCurrentTask).toHaveBeenCalledTimes(1)
+		expect(host.startNewTask).toHaveBeenCalledTimes(1)
+		expect(ackCommand.mock.calls.map(([ack]) => ack.status)).toEqual(["acked", "acked"])
+	})
+
 	it("refuses an empty message or answer", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42 })
@@ -1874,26 +1920,29 @@ describe("executeRemoteCommand", () => {
 		})
 	})
 
-	it("acks missing_ask_id when approve_ask omits the ask timestamp", async () => {
-		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
-		const approveAsk = vi.fn()
+	it.each([{ payload: { text: "ok" } }, { payload: {} }, { payload: undefined }])(
+		"acks missing_ask_id when approve_ask omits the ask timestamp: $payload",
+		async ({ payload }) => {
+			const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+			const approveAsk = vi.fn()
 
-		await executeRemoteCommand({
-			command: { commandId: "c1", type: "approve_ask", taskId: "t1", payload: { text: "ok" } },
-			epoch: 1,
-			client: { ackCommand },
-			host: makeHost({
-				getCurrentTask: () => liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42, approveAsk }),
-			}),
-		})
+			await executeRemoteCommand({
+				command: { commandId: "c1", type: "approve_ask", taskId: "t1", payload },
+				epoch: 1,
+				client: { ackCommand },
+				host: makeHost({
+					getCurrentTask: () => liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42, approveAsk }),
+				}),
+			})
 
-		expect(approveAsk).not.toHaveBeenCalled()
-		expect(ackCommand).toHaveBeenCalledWith({
-			commandId: "c1",
-			status: "failed",
-			errorCode: "missing_ask_id",
-		})
-	})
+			expect(approveAsk).not.toHaveBeenCalled()
+			expect(ackCommand).toHaveBeenCalledWith({
+				commandId: "c1",
+				status: "failed",
+				errorCode: "missing_ask_id",
+			})
+		},
+	)
 
 	it("acks ask_mismatch when approve_ask names a different ask", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
