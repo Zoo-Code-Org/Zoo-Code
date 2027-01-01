@@ -626,8 +626,8 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 		this.flushInFlight = true
 		try {
 			if (await this.publishSnapshot()) await this.flushEventsOnce()
-			this.transcripts.forgetClosed(this.provider.getCurrentTask(), (taskId) =>
-				this.pendingEvents.some((event) => event.taskId === taskId),
+			this.transcripts.releaseClosed(this.provider.getCurrentTask(), (taskId) =>
+				[...this.pendingEvents, ...this.pendingPartials.values()].some((queued) => queued.taskId === taskId),
 			)
 		} finally {
 			this.flushInFlight = false
