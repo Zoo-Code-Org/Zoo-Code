@@ -1683,6 +1683,81 @@ describe("executeRemoteCommand", () => {
 				expect(results()).toEqual([failed, failed])
 			})
 
+			it("sends each of two queued messages in its own mode", async () => {
+				const { log, host, switchMode } = setup()
+				switchMode.mockImplementation(async (mode, _open, beforeApply) => {
+					beforeApply()
+					log.push(`i1 in ${mode}`)
+					await new Promise((resolve) => setTimeout(resolve))
+				})
+				const queue = new RemoteCommandQueue(vi.fn())
+				const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+				const handledCommands: ZooRemoteHandledCommands = new Map()
+
+				for (const mode of ["code", "architect"]) {
+					const command = {
+						commandId: mode,
+						type,
+						taskId: "t1",
+						payload: { text: `text for ${mode}`, mode, askTs: 42 },
+					}
+					queue.enqueue(
+						command,
+						() => true,
+						() =>
+							executeRemoteCommand({ command, epoch: 1, client: { ackCommand }, host, handledCommands }),
+					)
+				}
+				await vi.waitFor(() => expect(ackCommand).toHaveBeenCalledTimes(2))
+
+				expect(log).toEqual([
+					"i1 in code",
+					"i1 got text for code",
+					"i1 in architect",
+					"i1 got text for architect",
+				])
+			})
+
+			it("checks the ask right before it sends, so that of two answers only the first gets through", async () => {
+				const { state, log, host } = setup()
+				const receiver = host.getCurrentTask
+				host.getCurrentTask = () => ({
+					...receiver()!,
+					submitMessage: async (text) => {
+						log.push(text)
+						state.askTs = 43
+					},
+				})
+				const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+				const handledCommands: ZooRemoteHandledCommands = new Map()
+
+				await Promise.all(
+					["first", "second"].map((text) =>
+						executeRemoteCommand({
+							command: {
+								commandId: text,
+								type,
+								taskId: "t1",
+								payload: { text, mode: "code", askTs: 42 },
+							},
+							epoch: 1,
+							client: { ackCommand },
+							host,
+							handledCommands,
+						}),
+					),
+				)
+
+				expect(log).toEqual(["i1 in code", "i1 in code", "first"])
+				expect(ackCommand.mock.calls.map(([ack]) => ack)).toEqual(
+					expect.arrayContaining([
+						{ commandId: "first", status: "acked" },
+						expect.objectContaining({ commandId: "second", status: "failed", errorCode: "ask_mismatch" }),
+					]),
+				)
+				expect(ackCommand).toHaveBeenCalledTimes(2)
+			})
+
 			it("keeps the text back when the session ended during the switch, also in the next one", async () => {
 				const { state, log, switchMode, deliver, results } = setup()
 				switchMode.mockImplementation(async (_mode, _open, beforeApply) => {

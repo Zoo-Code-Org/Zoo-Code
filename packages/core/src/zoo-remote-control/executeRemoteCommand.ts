@@ -258,7 +258,12 @@ export type ZooRemoteCommandDelivery = {
 	arrival?: ZooRemoteCommandArrival
 }
 
-/** Apply one remote command through host callbacks, respecting lifecycle epoch checks. */
+/**
+ * Apply one remote command through host callbacks, respecting lifecycle epoch checks.
+ *
+ * Run commands one at a time, in the order they arrived, as `RemoteCommandQueue` does: a mode, a start or a message is
+ * meant for what the one before it left behind. Only a command that stops something may overtake a slow one.
+ */
 export async function executeRemoteCommand(
 	options: ZooRemoteCommandDelivery & {
 		client: Pick<ZooRemoteControlClient, "ackCommand">
@@ -377,12 +382,17 @@ export async function executeRemoteCommand(
 		unsentAck = { commandId: command.commandId, status: "acked" }
 	}
 
-	/** Resolves with the task that may still get the message: everything can have changed during the switch. */
 	const switchModeFirst = async (mode: string, { taskId, instanceId }: ZooRemoteCommandHostTask) => {
 		await host.handleModeSwitch(mode, taskId, beforeApplyTo(taskId, instanceId)).catch((error) => {
 			if (error instanceof CommandRefusedError) throw error
 			throw new CommandRefusedError("mode_switch_failed", error instanceof Error ? error.message : String(error))
 		})
+	}
+	/**
+	 * The task that may still get the message: everything can have changed during the switch. Call this and send
+	 * without an `await` between them.
+	 */
+	const receiverAfterSwitch = ({ instanceId }: ZooRemoteCommandHostTask) => {
 		assertSessionOn()
 		const bound = bindMessageTask(host, command, host.getCurrentTask())
 		const isSameTask = "task" in bound && bound.task.instanceId === instanceId
@@ -423,7 +433,8 @@ export async function executeRemoteCommand(
 					bound.task.assertMayContinue()
 					const { text, mode } = command.payload
 					// First the mode: the message can let the task go on, and its next turn must run in the new one.
-					const receiver = mode ? await switchModeFirst(mode, bound.task) : bound.task
+					if (mode) await switchModeFirst(mode, bound.task)
+					const receiver = mode ? receiverAfterSwitch(bound.task) : bound.task
 					// The mode can have brought another profile.
 					if (mode) receiver.assertMayContinue()
 					await receiver.submitMessage(text)
