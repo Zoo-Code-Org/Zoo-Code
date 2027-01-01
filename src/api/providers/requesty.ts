@@ -28,7 +28,7 @@ import type {
 	ModelCacheScope,
 } from "../index"
 import { toRequestyServiceUrl, InvalidRequestyUrlError } from "../../shared/utils/requesty"
-import { handleOpenAIError } from "./utils/error-handler"
+import { describeOpenAIStreamErrors, handleOpenAIError } from "./utils/error-handler"
 import {
 	hasUsableTimeout,
 	toSdkTimeoutMs,
@@ -247,7 +247,7 @@ export class RequestyHandler extends BaseProvider implements SingleCompletionHan
 		}
 		let lastUsage: any = undefined
 
-		for await (const chunk of stream) {
+		for await (const chunk of describeOpenAIStreamErrors(stream, this.providerName)) {
 			const delta = chunk.choices[0]?.delta
 
 			const reasoningText = extractReasoningFromDelta(delta)

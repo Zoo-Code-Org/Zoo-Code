@@ -53,6 +53,24 @@ describe("MimoHandler", () => {
 		clearAllMocks()
 	})
 
+	it("reports a disconnect after yielding the first response chunk", async () => {
+		const error = new TypeError("terminated", { cause: { message: "socket reset", code: "ECONNRESET" } })
+		mockCreate.mockResolvedValueOnce(
+			(async function* () {
+				yield { choices: [{ delta: { content: "started" }, index: 0 }] }
+				throw error
+			})(),
+		)
+		const stream = handler.createMessage("instructions", [])
+		await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+		const failure = await stream.next().catch((error: unknown) => error)
+		expect(failure).toMatchObject({
+			message:
+				"MiMo completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
+		})
+		expect((failure as Error).cause).toBe(error)
+	})
+
 	describe("constructor", () => {
 		it("should initialize with provided options", () => {
 			expect(handler).toBeInstanceOf(MimoHandler)
