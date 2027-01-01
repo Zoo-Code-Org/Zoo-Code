@@ -40,7 +40,7 @@ RULES
 
 - The project base directory is: /test/path
 - All file paths must be relative to this directory.
-- You are stuck operating from '/test/path', so be sure to pass in the correct 'path' parameter when using tools that require a path.
+- Use the project base directory for tool paths. Pass the correct 'path' parameter to tools that require it.
 - Do not use the ~ character or $HOME to refer to the home directory.
 - Be sure to consider the type of project (e.g. Python, JavaScript, web application) when determining the appropriate structure and files to include. Also consider what files may be most relevant to accomplishing the task, for example looking at a project's manifest file would help you understand the project's dependencies, which you could incorporate into any code you write.
 - When making changes to code, always consider the context in which the code is being used. Ensure that your changes are compatible with the existing codebase and that they follow the project's coding standards and best practices.
