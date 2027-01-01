@@ -89,9 +89,21 @@ export class MessageManager {
 				: this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
 
 		const removedIds = this.collectRemovedContextEventIds(toIndex)
-		// Select both boundaries before handing the cutoffs to the existing storage path.
-		await this.truncateClineMessages(toIndex)
+		// Keep the selected row available for retry if the model history cannot be saved.
 		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
+		await this.truncateClineMessages(toIndex)
+		if (!skipCleanup) {
+			const validIds = new Set<string>()
+			for (const message of this.task.clineMessages) {
+				if (message.ts) validIds.add(String(message.ts))
+			}
+			for (const message of this.task.apiConversationHistory) {
+				if (message.ts) validIds.add(String(message.ts))
+			}
+			void this.cleanupOrphanedArtifacts(validIds).catch((error) => {
+				console.error("[MessageManager] Error cleaning up orphaned command output artifacts:", error)
+			})
+		}
 	}
 
 	/** Resolve before applying the workspace checkpoint or deleting either history. */
@@ -363,37 +375,17 @@ export class MessageManager {
 			apiHistory = cleanupAfterTruncation(apiHistory)
 		}
 
-		// Step 6: Cleanup orphaned command output artifacts
-		// Collect timestamps from remaining messages to identify valid artifact IDs
-		// Artifacts whose IDs don't match any remaining message timestamp will be removed
-		if (!skipCleanup) {
-			const validIds = new Set<string>()
-
-			// Collect timestamps from remaining clineMessages
-			for (const msg of this.task.clineMessages) {
-				if (msg.ts) {
-					validIds.add(String(msg.ts))
-				}
-			}
-
-			// Collect timestamps from remaining apiHistory
-			for (const msg of apiHistory) {
-				if (msg.ts) {
-					validIds.add(String(msg.ts))
-				}
-			}
-
-			// Cleanup artifacts asynchronously (fire-and-forget with error handling)
-			this.cleanupOrphanedArtifacts(validIds).catch((error) => {
-				console.error("[MessageManager] Error cleaning up orphaned command output artifacts:", error)
-			})
-		}
 		// Only write if the history actually changed
 		const historyChanged =
 			apiHistory.length !== originalHistory.length || apiHistory.some((msg, i) => msg !== originalHistory[i])
 
 		if (historyChanged) {
-			await this.task.overwriteApiConversationHistory(apiHistory)
+			const saved = await this.task.overwriteApiConversationHistory(apiHistory)
+			if (saved === false) {
+				// Restore only in memory. A second disk write could overwrite another task's work.
+				await this.task.overwriteApiConversationHistory(originalHistory, false)
+				throw new Error("Could not save the shortened API history. Conversation deletion stopped.")
+			}
 		}
 	}
 

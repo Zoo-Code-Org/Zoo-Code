@@ -1009,6 +1009,18 @@ describe("Task persistence", () => {
 			expect(mockSaveApiMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: true }))
 		})
 
+		it("reports a failed API history replacement so rewind can stop", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test",
+				startTask: false,
+			})
+			mockSaveApiMessages.mockRejectedValueOnce(new Error("disk full"))
+			await expect(task.overwriteApiConversationHistory([])).resolves.toBe(false)
+			expect(mockSaveApiMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: false, messages: [] }))
+		})
+
 		it("uses authoritative replacement for explicit API history overwrites", async () => {
 			const task = new Task({
 				provider: mockProvider,

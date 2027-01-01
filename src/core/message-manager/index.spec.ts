@@ -27,6 +27,20 @@ describe("MessageManager", () => {
 	})
 
 	describe("Basic rewind operations", () => {
+		it("keeps the selected chat row and API history available after a failed write", async () => {
+			const row = { ts: 300, type: "say", say: "user_feedback", messageId: "target" }
+			const history = [{ ts: 300, role: "user", content: "prompt", messageId: "target" }]
+			mockTask.clineMessages = [row]
+			mockTask.apiConversationHistory = history
+			mockTask.overwriteApiConversationHistory.mockResolvedValueOnce(false)
+			await expect(manager.rewindToIndex(0, { apiCutoffMessageId: "target" })).rejects.toThrow(
+				"Could not save the shortened API history. Conversation deletion stopped.",
+			)
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenNthCalledWith(1, [])
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenNthCalledWith(2, history, false)
+			expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+		})
+
 		it.each([false, true])(
 			"keeps the earlier API turn on a timestamp collision (shared ID=%s)",
 			async (sharedId) => {

@@ -1659,8 +1659,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true) {
 		this.hydrateApiConversationHistory(newHistory)
 		if (persist) {
-			await this.saveApiConversationHistory(false)
+			return this.saveApiConversationHistory(false)
 		}
+		return undefined
 	}
 
 	/**
