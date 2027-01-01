@@ -529,6 +529,7 @@ export async function executeCommandInTerminal(
 
 	let accumulatedOutput = ""
 	let interceptedChars = 0
+	let skippedOutput = false
 	// Bound accumulated output buffer size to prevent unbounded memory growth for long-running commands.
 	// The interceptor preserves full output; this buffer is only for UI display (100KB limit).
 	const maxAccumulatedOutputSize = 100_000
@@ -590,7 +591,10 @@ export async function executeCommandInTerminal(
 
 	const callbacks: RooTerminalCallbacks = {
 		onLine: async (lines: string) => {
-			if (task.abort) return
+			if (task.abort) {
+				if (lines.length > 0) skippedOutput = true
+				return
+			}
 			accumulatedOutput += lines
 
 			// Trim accumulated output to prevent unbounded memory growth
@@ -648,20 +652,15 @@ export async function executeCommandInTerminal(
 						output === undefined ||
 						(output.length >= interceptedChars &&
 							output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length))
-					// Only a detached listener needs the final snapshot to reconstruct its capture.
-					// Foreground terminals can normalize escape sequences differently on completion.
-					const mismatch = detachedBeforeCompletion && !agrees
+					// Foreground snapshots can normalize escape sequences. Only demand a matching
+					// prefix if the listener actually missed output or detached.
+					const mismatch = skippedOutput ? !hasSuffix || !agrees : detachedBeforeCompletion && !agrees
 					if (hasSuffix && agrees) interceptor.write(output.slice(interceptedChars))
-					if (owned === undefined && !mismatch) {
-						// Recheck after close so a transient stat failure cannot strand a private file.
-						const closed = await interceptor.finalize(false, verifyClosed)
-						if (closed.artifactPath) releaseClosedCapture(closed.artifactPath)
-						return
-					}
 					persistedResult = await interceptor.finalize(mismatch, verifyClosed)
 					if (mismatch) persistedResult.artifactPath = null
 					if (persistedResult.artifactPath) {
-						const verified = (await ownsCapture()) ?? (await ownsCapture())
+						// A short delayed retry handles transient errors, but never retries a known replacement.
+						const verified = (await ownsCapture()) ?? (await verifyClosed())
 						if (verified !== true) {
 							replaced = verified === false
 							persistedResult.artifactPath = null

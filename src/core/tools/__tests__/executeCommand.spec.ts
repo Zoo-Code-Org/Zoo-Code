@@ -776,6 +776,76 @@ describe("executeCommand", () => {
 			expect(registerCommandOutput).not.toHaveBeenCalled()
 			expect(answer).not.toContain("Artifact ID:")
 		})
+		it.each(["before close", "after close", "replaced"] as const)(
+			"publishes only verified captures after an ownership interruption (%s)",
+			async (phase) => {
+				mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+				const busy = Object.assign(new Error("busy"), { code: "EBUSY" })
+				const interrupt = () => vitest.mocked(fs.stat).mockRejectedValueOnce(busy).mockRejectedValueOnce(busy)
+				vitest
+					.spyOn(OutputInterceptor.prototype, "finalize")
+					.mockImplementationOnce(async (_discard, verify) => {
+						expect(await verify?.()).toBe(true)
+						if (phase === "after close") interrupt()
+						if (phase === "replaced")
+							vitest.mocked(fs.stat).mockResolvedValueOnce({ ino: 99, isDirectory: () => true } as Stats)
+						return {
+							preview: "output",
+							totalBytes: 30000,
+							truncated: true,
+							artifactPath: "/storage/cmd-123.45.ready",
+						}
+					})
+				if (phase !== "replaced") vitest.mocked(registerCommandOutput).mockResolvedValueOnce("output-7")
+				mockTerminal.runCommand.mockImplementation((_cmd: string, events: RooTerminalCallbacks) => {
+					if (phase === "before close") interrupt()
+					void events.onCompleted("output", mockProcess)
+					events.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+					return mockProcess
+				})
+				const [, answer] = await executeCommandInTerminal(mockTask, {
+					executionId: "123",
+					toolCallId: "ownership",
+					command: "echo test",
+					terminalShellIntegrationDisabled: false,
+				})
+				if (phase === "replaced") {
+					expect(registerCommandOutput).not.toHaveBeenCalled()
+					expect(answer).not.toContain("Artifact ID:")
+				} else {
+					expect(registerCommandOutput).toHaveBeenCalledOnce()
+					expect(answer).toContain("Artifact ID: output-7")
+				}
+			},
+		)
+
+		it.each(["prefix-tail", "changed", "prefix", undefined])(
+			"reconciles skipped lines after disposal with %s",
+			async (snapshot) => {
+				mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+				const write = vitest.spyOn(OutputInterceptor.prototype, "write")
+				const finalize = vitest
+					.spyOn(OutputInterceptor.prototype, "finalize")
+					.mockResolvedValue({ preview: "prefix", totalBytes: 6, truncated: false, artifactPath: null })
+				mockTerminal.runCommand.mockImplementation((_cmd: string, events: RooTerminalCallbacks) => {
+					void events.onLine("prefix", mockProcess)
+					Object.assign(mockTask, { abort: true })
+					void events.onLine("-tail", mockProcess)
+					void events.onCompleted(snapshot, mockProcess)
+					events.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+					return mockProcess
+				})
+				await executeCommandInTerminal(mockTask, {
+					executionId: "123",
+					toolCallId: "skipped",
+					command: "echo test",
+					terminalShellIntegrationDisabled: false,
+				})
+				expect(write.mock.calls).toEqual(snapshot === "prefix-tail" ? [["prefix"], ["-tail"]] : [["prefix"]])
+				expect(finalize).toHaveBeenCalledExactlyOnceWith(snapshot !== "prefix-tail", expect.any(Function))
+			},
+		)
+
 		it("preserves a foreground spill when terminal normalization changes the snapshot", async () => {
 			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
 			const finalize = vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
