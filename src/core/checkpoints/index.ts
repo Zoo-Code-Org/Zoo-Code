@@ -255,6 +255,12 @@ export async function checkpointRestore(
 	}
 
 	const provider = task.providerRef.deref()
+	// Rollback snapshot: no part of the rewind is durable until the one
+	// authoritative write below succeeds (PR #2861 threads 4921719183 and
+	// 4921719211).
+	const originalClineMessages = task.clineMessages
+	const originalApiHistory = task.apiConversationHistory
+	let rewindPersisted = false
 
 	try {
 		await service.restoreCheckpoint(commitHash)
@@ -262,30 +268,55 @@ export async function checkpointRestore(
 		await provider?.postMessageToWebview({ type: "currentCheckpointUpdated", text: commitHash })
 
 		if (mode === "restore") {
-			// Calculate metrics from messages that will be deleted (must be done before rewind)
-			const deletedMessages = task.clineMessages.slice(index + 1)
+			// Calculate metrics from messages that will be deleted (must be done before rewind).
+			// Earlier api_req_deleted records stay after the rewind, so the new
+			// record must carry only the requests removed now (chained restores,
+			// PR #2861 thread 4921719263).
+			const deletedMessages = task.clineMessages
+				.slice(index + 1)
+				.filter((message) => !(message.type === "say" && message.say === "api_req_deleted"))
 
 			const { totalTokensIn, totalTokensOut, totalCacheWrites, totalCacheReads, totalCost } = getApiMetrics(
 				task.combineMessages(deletedMessages),
 			)
 
 			// Use MessageManager to properly handle context-management events
-			// This ensures orphaned Summary messages and truncation markers are cleaned up
+			// This ensures orphaned Summary messages and truncation markers are cleaned up.
+			// persistClineMessages: false holds the rewind in memory. The record is
+			// appended, and both persist in one write below. say() throws after the
+			// provider aborts the task, and a crash between two saves would lose the
+			// carried cost (PR #2861 threads 4921719183 and 4921719233).
 			await task.messageManager.rewindToTimestamp(ts, {
 				includeTargetMessage: operation === "edit",
+				persistClineMessages: false,
 			})
 
-			// Report the deleted API request metrics
-			await task.say(
-				"api_req_deleted",
-				JSON.stringify({
+			task.clineMessages.push({
+				ts: Date.now(),
+				type: "say",
+				say: "api_req_deleted",
+				text: JSON.stringify({
 					tokensIn: totalTokensIn,
 					tokensOut: totalTokensOut,
 					cacheWrites: totalCacheWrites,
 					cacheReads: totalCacheReads,
 					cost: totalCost,
 				} satisfies ClineApiReqInfo),
-			)
+			})
+
+			rewindPersisted = await task.overwriteClineMessages(task.clineMessages)
+			// Fail-closed: a double that returns undefined counts as a failed
+			// write here, so a stuck write always throws into the rollback
+			// below (the ClineProvider and MessageManager sites fail open on
+			// undefined by design).
+			if (!rewindPersisted) {
+				throw new Error("[checkpointRestore] failed to save the rewound messages and api_req_deleted record")
+			}
+
+			// KNOWN GAP (PR #2861 thread 4921719250): a stale task instance can
+			// still merge-save its pre-restore snapshot after this write, and
+			// resurrect the requests next to the record. Merge tombstones are out
+			// of scope here.
 		}
 
 		// The task is already cancelled by the provider beforehand, but we
@@ -300,6 +331,22 @@ export async function checkpointRestore(
 		// `Task` instance.
 		provider?.cancelTask()
 	} catch (error) {
+		if (!rewindPersisted && task.clineMessages !== originalClineMessages) {
+			// Nothing became durable: set memory back to the on-disk record, so a
+			// later merge save cannot pair resurrected requests with the record
+			// (the 1.42-vs-0.88 case).
+			await task.overwriteClineMessages(originalClineMessages, false).catch(() => {
+				// Best effort: report the original error below.
+			})
+		}
+		if (task.apiConversationHistory !== originalApiHistory) {
+			// The rewind already persisted the api history, so the two stores
+			// diverge (rewound api history next to the original ui messages on
+			// disk). Put the original back, memory and disk together.
+			await task.overwriteApiConversationHistory(originalApiHistory).catch(() => {
+				// Best effort: report the original error below.
+			})
+		}
 		provider?.log("[checkpointRestore] failed to restore checkpoint")
 		throw error
 	}

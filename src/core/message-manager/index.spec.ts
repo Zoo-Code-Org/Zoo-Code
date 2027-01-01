@@ -895,4 +895,53 @@ describe("MessageManager", () => {
 			expect(apiCall[2].role).toBe("assistant")
 		})
 	})
+
+	describe("Carried cost records (PR #2861)", () => {
+		it("keeps an api_req_deleted record that sits in the removed tail", async () => {
+			const record = { ts: 250, type: "say", say: "api_req_deleted", text: '{"cost":0.38}' }
+			mockTask.clineMessages = [
+				{ ts: 100, type: "say", say: "user", text: "First" },
+				{ ts: 200, type: "say", say: "user", text: "Second" },
+				record,
+				{ ts: 300, type: "say", say: "user", text: "Third" },
+			]
+			mockTask.apiConversationHistory = []
+
+			await manager.rewindToTimestamp(200)
+
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledWith([
+				{ ts: 100, type: "say", say: "user", text: "First" },
+				record,
+			])
+		})
+
+		it("throws when the cline message write reports failure", async () => {
+			mockTask.clineMessages = [
+				{ ts: 100, type: "say", say: "user", text: "First" },
+				{ ts: 200, type: "say", say: "user", text: "Second" },
+			]
+			mockTask.apiConversationHistory = []
+			mockTask.overwriteClineMessages.mockResolvedValueOnce(false)
+
+			await expect(manager.rewindToTimestamp(200)).rejects.toThrow(
+				"Failed to persist the rewound message history",
+			)
+			expect(mockTask.overwriteApiConversationHistory).not.toHaveBeenCalled()
+		})
+
+		it("passes persist false through to overwriteClineMessages", async () => {
+			mockTask.clineMessages = [
+				{ ts: 100, type: "say", say: "user", text: "First" },
+				{ ts: 200, type: "say", say: "user", text: "Second" },
+			]
+			mockTask.apiConversationHistory = []
+
+			await manager.rewindToTimestamp(200, { persistClineMessages: false })
+
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledWith(
+				[{ ts: 100, type: "say", say: "user", text: "First" }],
+				false,
+			)
+		})
+	})
 })

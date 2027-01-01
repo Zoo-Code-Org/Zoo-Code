@@ -9,11 +9,33 @@ export interface RewindOptions {
 	includeTargetMessage?: boolean
 	/** Skip cleanup for special cases (default: false) */
 	skipCleanup?: boolean
+	/**
+	 * Persist the truncated clineMessages (default: true). A checkpoint restore
+	 * passes false to append its carried-cost record and persist both in one
+	 * write (PR #2861 thread 4921719183).
+	 */
+	persistClineMessages?: boolean
 }
 
 interface ContextEventIds {
 	condenseIds: Set<string>
 	truncationIds: Set<string>
+}
+
+/**
+ * Slice away the message tail from `toIndex` on, and keep the api_req_deleted
+ * records in that tail. The records carry the cost of requests an earlier
+ * checkpoint restore rewound, so a later rewind must not drop that cost
+ * (PR #2861 threads 4921719194 and 4921719241).
+ */
+export function sliceKeepingCarriedCost<T extends { type?: string; say?: string }>(
+	messages: T[],
+	toIndex: number,
+): T[] {
+	const carried = messages
+		.slice(toIndex)
+		.filter((message) => message.type === "say" && message.say === "api_req_deleted")
+	return [...messages.slice(0, toIndex), ...carried]
 }
 
 /**
@@ -44,7 +66,7 @@ export class MessageManager {
 	 * @throws Error if timestamp not found in clineMessages
 	 */
 	async rewindToTimestamp(ts: number, options: RewindOptions = {}): Promise<void> {
-		const { includeTargetMessage = false, skipCleanup = false } = options
+		const { includeTargetMessage = false, skipCleanup = false, persistClineMessages = true } = options
 
 		// Find the index in clineMessages
 		const clineIndex = this.task.clineMessages.findIndex((m) => m.ts === ts)
@@ -55,7 +77,7 @@ export class MessageManager {
 		// Calculate the actual cutoff index
 		const cutoffIndex = includeTargetMessage ? clineIndex + 1 : clineIndex
 
-		await this.performRewind(cutoffIndex, ts, { skipCleanup })
+		await this.performRewind(cutoffIndex, ts, { skipCleanup, persistClineMessages })
 	}
 
 	/**
@@ -74,13 +96,13 @@ export class MessageManager {
 	 * Internal method that performs the actual rewind operation.
 	 */
 	private async performRewind(toIndex: number, cutoffTs: number, options: RewindOptions): Promise<void> {
-		const { skipCleanup = false } = options
+		const { skipCleanup = false, persistClineMessages = true } = options
 
 		// Step 1: Collect context event IDs from messages being removed
 		const removedIds = this.collectRemovedContextEventIds(toIndex)
 
 		// Step 2: Truncate clineMessages
-		await this.truncateClineMessages(toIndex)
+		await this.truncateClineMessages(toIndex, persistClineMessages)
 
 		// Step 3: Truncate and clean API history (combined with cleanup for efficiency)
 		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup)
@@ -120,10 +142,21 @@ export class MessageManager {
 	}
 
 	/**
-	 * Truncate clineMessages to the specified index.
+	 * Truncate clineMessages to the specified index, keeping api_req_deleted
+	 * cost records from the removed tail. Throws when the replacement write
+	 * reports failure, so the rewind cannot silently diverge from the on-disk
+	 * record (PR #2861 thread 4921719211).
 	 */
-	private async truncateClineMessages(toIndex: number): Promise<void> {
-		await this.task.overwriteClineMessages(this.task.clineMessages.slice(0, toIndex))
+	private async truncateClineMessages(toIndex: number, persist = true): Promise<void> {
+		const kept = sliceKeepingCarriedCost(this.task.clineMessages, toIndex)
+		const saved = persist
+			? await this.task.overwriteClineMessages(kept)
+			: await this.task.overwriteClineMessages(kept, false)
+		// Fail-open: only an explicit false throws; legacy doubles that
+		// return undefined keep the old behavior.
+		if (saved === false) {
+			throw new Error(`Failed to persist the rewound message history at index ${toIndex}`)
+		}
 	}
 
 	/**

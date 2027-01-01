@@ -16,6 +16,10 @@ export type ParsedApiReqStartedTextType = {
  * consolidated with their corresponding 'api_req_finished' messages by the consolidateApiRequests function.
  * It extracts and sums up the tokensIn, tokensOut, cacheWrites, cacheReads, and cost from these messages.
  *
+ * An `api_req_deleted` record — written when a checkpoint restore rewinds
+ * requests whose cost was already spent — adds its carried cost only, never
+ * tokens (PR #2861 thread 4921719271).
+ *
  * @param messages - An array of ClineMessage objects to process.
  * @returns A TokenUsage object containing totalTokensIn, totalTokensOut, totalCacheWrites, totalCacheReads, totalCost, and contextTokens.
  *
@@ -67,6 +71,19 @@ export function consolidateTokenUsage(messages: ClineMessage[]): TokenUsage {
 			}
 		} else if (message.type === "say" && message.say === "condense_context") {
 			result.totalCost += message.contextCondense?.cost ?? 0
+		} else if (message.type === "say" && message.say === "api_req_deleted" && message.text) {
+			// A checkpoint restore rewinds requests whose cost was still spent;
+			// keep the carried-forward cost the api_req_deleted record reports.
+			try {
+				const parsedText: ParsedApiReqStartedTextType = JSON.parse(message.text)
+				const { cost } = parsedText
+
+				if (typeof cost === "number") {
+					result.totalCost += cost
+				}
+			} catch (error) {
+				console.error("Error parsing JSON:", error)
+			}
 		}
 	})
 
