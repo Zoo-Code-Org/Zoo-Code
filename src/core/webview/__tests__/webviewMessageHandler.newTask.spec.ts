@@ -60,6 +60,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	}
 	let providerAsClineProvider: ClineProvider
 	let currentTask: {
+		abort?: boolean
 		hasPendingAsk: ReturnType<typeof vi.fn>
 		lastMessageTs: number
 		handleWebviewAskResponse: ReturnType<typeof vi.fn>
@@ -423,12 +424,14 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		})
 
 		it.each([
-			{ when: "its task closed during the image scan", closes: true, returned: true },
-			{ when: "the message left the queue of the open task", closes: false, returned: false },
-		])("returns an edit that could not be saved as a draft only when $when", async ({ closes, returned }) => {
+			{ when: "its task closed during the image scan", change: "closes", returned: true },
+			{ when: "its task is being stopped and is still open", change: "stops", returned: true },
+			{ when: "the message left the queue of the open task", change: undefined, returned: false },
+		])("returns an edit that could not be saved as a draft: $returned when $when", async ({ change, returned }) => {
 			currentTask.messageQueueService.commitEdit.mockReturnValueOnce(false)
 			resolveImageMentions.mockImplementationOnce(async () => {
-				if (closes) provider.getCurrentTask.mockReturnValue(undefined)
+				if (change === "closes") provider.getCurrentTask.mockReturnValue(undefined)
+				if (change === "stops") currentTask.abort = true
 				return { text: "", images: ["data:resolved"] }
 			})
 			provider.postMessageToWebview.mockClear()

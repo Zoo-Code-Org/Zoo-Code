@@ -85,8 +85,17 @@ describe("mentionSegments", () => {
 			expect(applyEdit([remote(from)], from, to)).toEqual(expected)
 		})
 
-		it("does not open a word that holds generated text", () => {
-			expect(applyEdit([remote("@/a"), gen("b")], "@/ab", "@/aXb")).toEqual([remote("@/a"), user("X"), gen("b")])
+		it.each([
+			{
+				edit: "typing in it",
+				before: [remote("@/a"), gen("b")],
+				to: "@/aXb",
+				expected: [gen("@/aXb")],
+			},
+			{ edit: "deleting the space before it", before: [remote("see @/a"), gen(" b")], to: "see @/ab" },
+		])("does not open any part of a word that holds generated text after $edit", ({ before, to, expected }) => {
+			const from = before.map(({ text }) => text).join("")
+			expect(applyEdit(before, from, to)).toEqual(expected ?? [remote("see "), gen("@/ab")])
 		})
 
 		it("keeps all user text user", () => {

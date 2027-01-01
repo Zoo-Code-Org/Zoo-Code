@@ -1,6 +1,7 @@
 import type { MentionSegment } from "@roo-code/types"
 import { expandUserMentions, wrapUserMessage } from "../processUserContentMentions"
 import { parseMentions } from "../index"
+import { applyEdit } from "../../../shared/mentionSegments"
 import { FileContextTracker } from "../../context-tracking/FileContextTracker"
 
 vi.mock("../index", () => ({ parseMentions: vi.fn() }))
@@ -59,6 +60,11 @@ describe("expandUserMentions authorization", () => {
 		const typedFirst = await expand([user("/typed"), remote("/sent")])
 		expect(typedFirst.isRemote).toBe(false)
 		expect(workspaceOnly()).toEqual([true, false, true])
+	})
+
+	it("reads no other file when an edit joins a remote mention and generated text", async () => {
+		await expand(applyEdit([remote("see @/a"), gen(" b")], "see @/a b", "see @/ab"))
+		expect(vi.mocked(parseMentions).mock.calls.map(([text]) => text)).toEqual(["see "])
 	})
 
 	it("expands only the user segments of a support prompt", async () => {

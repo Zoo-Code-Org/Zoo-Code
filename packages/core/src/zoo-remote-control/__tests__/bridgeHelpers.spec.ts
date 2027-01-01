@@ -467,4 +467,8 @@ describe("isOnProvider and assertOnProvider", () => {
 		if (passes) expect(() => assertOnProvider(uses, required)).not.toThrow()
 		else expect(() => assertOnProvider(uses, required)).toThrow("can only be resumed in the IDE")
 	})
+
+	it("passes a mode that has no saved profile", () => {
+		expect(isOnProvider(undefined, zooGateway)).toBe(true)
+	})
 })
