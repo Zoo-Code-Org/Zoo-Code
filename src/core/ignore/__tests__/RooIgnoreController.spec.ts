@@ -10,7 +10,8 @@ import * as fsSync from "fs"
 import { fileExistsAtPath } from "../../../utils/fs"
 
 // Mock dependencies
-vi.mock("fs/promises")
+const fsMock = vi.hoisted(() => ({ readFile: vi.fn(), lstat: vi.fn(), open: vi.fn() }))
+vi.mock("fs/promises", () => ({ ...fsMock, default: fsMock }))
 vi.mock("fs")
 vi.mock("../../../utils/fs")
 
@@ -71,6 +72,17 @@ describe("RooIgnoreController", () => {
 		// Setup fs mocks
 		mockFileExists = fileExistsAtPath as Mock<typeof fileExistsAtPath>
 		mockReadFile = fs.readFile as Mock<typeof fs.readFile>
+		vi.mocked(fs.lstat).mockRejectedValue(Object.assign(new Error("missing"), { code: "ENOENT" }))
+		fsMock.open.mockImplementation(async (policyPath: string) => {
+			if (!(await mockFileExists(policyPath))) {
+				throw Object.assign(new Error("missing"), { code: "ENOENT" })
+			}
+			return {
+				stat: async () => ({ isFile: () => true }),
+				readFile: async () => mockReadFile(policyPath, "utf8"),
+				close: async () => undefined,
+			}
+		})
 
 		// Setup fsSync mocks with default behavior (return path as-is, like regular files)
 		const mockRealpathSync = vi.mocked(fsSync.realpathSync.native)
@@ -92,8 +104,8 @@ describe("RooIgnoreController", () => {
 			// Initialize controller
 			await controller.initialize()
 
-			// Verify file was checked and read
-			expect(mockFileExists).toHaveBeenCalledWith(path.join(TEST_CWD, ".rooignore"))
+			// Verify the policy was opened and read through its handle.
+			expect(fsMock.open).toHaveBeenCalledWith(path.join(TEST_CWD, ".rooignore"), expect.any(Number))
 			expect(mockReadFile).toHaveBeenCalledWith(path.join(TEST_CWD, ".rooignore"), "utf8")
 
 			// Verify content was stored
@@ -161,6 +173,34 @@ describe("RooIgnoreController", () => {
 
 			// Cleanup
 			consoleSpy.mockRestore()
+		})
+	})
+
+	describe("policy read failures", () => {
+		it("rejects a denied open and keeps the active policy", async () => {
+			mockFileExists.mockResolvedValue(true)
+			mockReadFile.mockResolvedValue("secret.txt\n")
+			await controller.initialize()
+			const denied = Object.assign(new Error("denied"), { code: "EACCES" })
+			fsMock.open.mockRejectedValue(denied)
+			const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await expect(RooIgnoreController.loadSnapshot(TEST_CWD)).rejects.toMatchObject({ code: "EACCES" })
+				await controller.initialize()
+				expect(controller.rooIgnoreContent).toBe("secret.txt\n")
+				expect(controller.validateAccess("secret.txt")).toBe(false)
+			} finally {
+				consoleSpy.mockRestore()
+			}
+		})
+
+		it("rejects an uncertain absence instead of clearing the policy", async () => {
+			const missing = Object.assign(new Error("missing"), { code: "ENOENT" })
+			const denied = Object.assign(new Error("denied"), { code: "EACCES" })
+			fsMock.open.mockRejectedValue(missing)
+			vi.mocked(fs.lstat).mockRejectedValue(denied)
+
+			await expect(RooIgnoreController.loadSnapshot(TEST_CWD)).rejects.toMatchObject({ code: "EACCES" })
 		})
 	})
 
@@ -524,7 +564,7 @@ describe("RooIgnoreController", () => {
 			await onDeleteHandler()
 
 			// Verify content was reset
-			expect(controller.rooIgnoreContent).toBeUndefined()
+			await vi.waitFor(() => expect(controller.rooIgnoreContent).toBeUndefined())
 
 			// Verify access validation changed
 			expect(controller.validateAccess("node_modules/package.json")).toBe(true)

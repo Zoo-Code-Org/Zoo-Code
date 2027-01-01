@@ -1,8 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
+import * as fs from "fs/promises"
+import * as path from "path"
+import { tmpdir } from "os"
 import { webviewMessageHandler } from "../webviewMessageHandler"
 import type { ClineProvider } from "../ClineProvider"
 import type { MentionSegment } from "@roo-code/types"
 import type { WebviewMessage } from "../../../shared/WebviewMessage"
+import type { ResolveImageMentionsOptions } from "../../mentions/resolveImageMentions"
 
 vi.mock("../../../i18n", () => ({
 	t: vi.fn((key: string) => key),
@@ -32,7 +36,10 @@ vi.mock("vscode", () => ({
 }))
 
 const { resolveImageMentions } = vi.hoisted(() => ({
-	resolveImageMentions: vi.fn(async ({ images }: { images?: string[] }) => ({ text: "", images: images ?? [] })),
+	resolveImageMentions: vi.fn(async ({ images }: ResolveImageMentionsOptions) => ({
+		text: "",
+		images: images ?? [],
+	})),
 }))
 vi.mock("../../mentions/resolveImageMentions", () => ({ resolveImageMentions }))
 
@@ -54,10 +61,13 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		getState: ReturnType<typeof vi.fn>
 		postStateToWebview: ReturnType<typeof vi.fn>
 		log: ReturnType<typeof vi.fn>
+		cwd?: string
 		contextProxy: { globalStorageUri: { fsPath: string } }
 	}
 	let providerAsClineProvider: ClineProvider
 	let currentTask: {
+		cwd: string
+		rooIgnoreController: { validateAccess: ReturnType<typeof vi.fn> }
 		handleWebviewAskResponse: ReturnType<typeof vi.fn>
 		messageQueueService: {
 			addMessage: ReturnType<typeof vi.fn>
@@ -69,6 +79,8 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		currentTask = {
+			cwd: "/workspace",
+			rooIgnoreController: { validateAccess: vi.fn(() => true) },
 			handleWebviewAskResponse: vi.fn(),
 			messageQueueService: {
 				addMessage: vi.fn(),
@@ -77,6 +89,7 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 			},
 		}
 		provider = {
+			cwd: "/workspace",
 			createTask: vi.fn().mockResolvedValue({ taskId: "task-1" }),
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 			getCurrentTask: vi.fn(() => currentTask),
@@ -87,6 +100,78 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		}
 		providerAsClineProvider = provider as unknown as ClineProvider
 	})
+
+	it.each(["newTask", "askResponse", "queueMessage"] as const)(
+		"passes the adopted policy for %s image scans",
+		async (type) => {
+			await webviewMessageHandler(providerAsClineProvider, {
+				type,
+				text: "See @/photo.png",
+				segments: [user("See @/photo.png")],
+				askResponse: "messageResponse",
+			} as WebviewMessage)
+
+			expect(resolveImageMentions).toHaveBeenCalledWith(
+				expect.objectContaining({ cwd: "/workspace", adoptedPolicy: currentTask.rooIgnoreController }),
+			)
+		},
+	)
+
+	it("uses the new workspace when an old task belongs to another workspace", async () => {
+		provider.cwd = "/new-workspace"
+		await webviewMessageHandler(providerAsClineProvider, {
+			type: "newTask",
+			text: "See @/photo.png",
+			segments: [user("See @/photo.png")],
+		} as WebviewMessage)
+
+		expect(resolveImageMentions).toHaveBeenCalledWith(
+			expect.objectContaining({ cwd: "/new-workspace", adoptedPolicy: undefined }),
+		)
+	})
+
+	it.each(["askResponse", "queueMessage"] as const)(
+		"restores %s if the task changes during the scan",
+		async (type) => {
+			let releaseScan: () => void = () => undefined
+			const gate = new Promise<void>((resolve) => (releaseScan = resolve))
+			let signalScan: () => void = () => undefined
+			const started = new Promise<void>((resolve) => (signalScan = resolve))
+			resolveImageMentions.mockImplementationOnce(async ({ images }: ResolveImageMentionsOptions) => {
+				signalScan()
+				await gate
+				return { text: "", images: [...(images ?? []), "data:image/png;base64,bmV3"] }
+			})
+			const send = webviewMessageHandler(providerAsClineProvider, {
+				type,
+				text: "See @/photo.png",
+				images: ["data:original"],
+				segments: [user("See @/photo.png")],
+				askResponse: "messageResponse",
+			} as WebviewMessage)
+			await started
+			const nextTask = {
+				...currentTask,
+				handleWebviewAskResponse: vi.fn(),
+				messageQueueService: { ...currentTask.messageQueueService, addMessage: vi.fn() },
+			}
+			provider.getCurrentTask.mockReturnValue(nextTask)
+			releaseScan()
+			await send
+
+			expect(currentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+			expect(currentTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(nextTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+			expect(nextTask.messageQueueService.addMessage).not.toHaveBeenCalled()
+			expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+				type: "invoke",
+				invoke: "setChatBoxMessage",
+				text: "See @/photo.png",
+				images: ["data:original"],
+				segments: [user("See @/photo.png")],
+			})
+		},
+	)
 
 	const text = "context @/secret\nuser line"
 	const segments = [generated("context @/secret\n"), user("user line")]
@@ -140,6 +225,73 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		})
 	})
 
+	it("applies the workspace ignore rules to first-message attachments before creating a task", async () => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "first-message-images-"))
+		try {
+			provider.cwd = cwd
+			provider.getCurrentTask.mockReturnValue(undefined)
+			const allowed = Buffer.from("allowed image fixture")
+			await Promise.all([
+				fs.writeFile(path.join(cwd, ".rooignore"), "private.png\n"),
+				fs.writeFile(path.join(cwd, "private.png"), "ignored image fixture"),
+				fs.writeFile(path.join(cwd, "public.png"), allowed),
+			])
+			const actual = await vi.importActual<typeof import("../../mentions/resolveImageMentions")>(
+				"../../mentions/resolveImageMentions",
+			)
+			resolveImageMentions.mockImplementationOnce(actual.resolveImageMentions)
+			const text = "Compare @/private.png and @/public.png"
+			await webviewMessageHandler(providerAsClineProvider, { type: "newTask", text, segments: [user(text)] })
+
+			expect(provider.createTask.mock.calls[0]?.slice(0, 2)).toEqual([
+				text,
+				[`data:image/png;base64,${allowed.toString("base64")}`],
+			])
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
+	})
+
+	it.each(["askResponse", "queueMessage"] as const)(
+		"keeps an active Task deny rule for a %s image mention",
+		async (type) => {
+			const cwd = await fs.mkdtemp(path.join(tmpdir(), "active-task-images-"))
+			try {
+				provider.cwd = cwd
+				currentTask.cwd = cwd
+				currentTask.rooIgnoreController.validateAccess.mockReturnValue(false)
+				await fs.writeFile(path.join(cwd, ".rooignore"), "other.png\n")
+				await fs.writeFile(path.join(cwd, "private.png"), "image fixture")
+				const actual = await vi.importActual<typeof import("../../mentions/resolveImageMentions")>(
+					"../../mentions/resolveImageMentions",
+				)
+				resolveImageMentions.mockImplementationOnce(actual.resolveImageMentions)
+				const text = "See @/private.png"
+
+				await webviewMessageHandler(providerAsClineProvider, {
+					type,
+					text,
+					segments: [user(text)],
+					askResponse: "messageResponse",
+				} as WebviewMessage)
+
+				expect(currentTask.rooIgnoreController.validateAccess).toHaveBeenCalledWith("private.png")
+				if (type === "askResponse") {
+					expect(currentTask.handleWebviewAskResponse).toHaveBeenCalledWith(
+						"messageResponse",
+						text,
+						[],
+						[user(text)],
+					)
+				} else {
+					expect(currentTask.messageQueueService.addMessage).toHaveBeenCalledWith(text, [], [user(text)])
+				}
+			} finally {
+				await fs.rm(cwd, { recursive: true, force: true })
+			}
+		},
+	)
+
 	it("keeps the original text and images when it forwards", async () => {
 		const message: WebviewMessage = { type: "newTask", text, segments }
 		await webviewMessageHandler(providerAsClineProvider, message)
@@ -175,6 +327,9 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 		it("commits a valid edit with its segments and the resolved images", async () => {
 			resolveImageMentions.mockResolvedValueOnce({ text: "", images: ["data:resolved"] })
 			await edit({ id: "q1", text, images: ["data:old"], segments })
+			expect(resolveImageMentions).toHaveBeenCalledWith(
+				expect.objectContaining({ cwd: "/workspace", adoptedPolicy: currentTask.rooIgnoreController }),
+			)
 			expect(currentTask.messageQueueService.beginEdit).toHaveBeenCalledWith("q1")
 			expect(currentTask.messageQueueService.commitEdit).toHaveBeenCalledWith(
 				"q1",

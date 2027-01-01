@@ -1,5 +1,4 @@
 import path from "path"
-import { fileExistsAtPath } from "../../utils/fs"
 import fs from "fs/promises"
 import fsSync from "fs"
 import ignore, { Ignore } from "ignore"
@@ -49,15 +48,59 @@ function resolveTargetPath(target: string): string {
 export class RooIgnoreController {
 	private cwd: string
 	private ignoreInstance: Ignore
+	private reloadVersion = 0
+	private publishedVersion = 0
 	private disposables: vscode.Disposable[] = []
 	rooIgnoreContent: string | undefined
 
-	constructor(cwd: string) {
+	constructor(cwd: string, watch = true) {
 		this.cwd = cwd
 		this.ignoreInstance = ignore()
 		this.rooIgnoreContent = undefined
 		// Set up file watcher for .rooignore
-		this.setupFileWatcher()
+		if (watch) {
+			this.setupFileWatcher()
+		}
+	}
+
+	/** Load a one-time policy for a file scan. Only a missing .rooignore permits an empty policy. */
+	static async loadSnapshot(cwd: string): Promise<RooIgnoreController> {
+		const controller = new RooIgnoreController(cwd, false)
+		const ignorePath = path.join(cwd, ".rooignore")
+		let handle: Awaited<ReturnType<typeof fs.open>>
+		try {
+			handle = await fs.open(ignorePath, fsSync.constants.O_RDONLY | (fsSync.constants.O_NONBLOCK ?? 0))
+		} catch (error) {
+			if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT") {
+				// ENOENT from a linked policy target is a failed policy, not an absent entry.
+				try {
+					await fs.lstat(ignorePath)
+				} catch (statError) {
+					if (statError instanceof Error && (statError as NodeJS.ErrnoException).code === "ENOENT") {
+						return controller
+					}
+					throw statError
+				}
+			}
+			throw error
+		}
+		let content: string
+		try {
+			if (!(await handle.stat()).isFile()) {
+				throw new Error("The .rooignore policy is not a regular file.")
+			}
+			content = await handle.readFile("utf8")
+		} finally {
+			await handle.close()
+		}
+		controller.setIgnoreContent(content)
+		return controller
+	}
+
+	private setIgnoreContent(content: string): void {
+		this.rooIgnoreContent = content
+		this.ignoreInstance.add(content)
+		this.ignoreInstance.add(".rooignore")
 	}
 
 	/**
@@ -65,7 +108,12 @@ export class RooIgnoreController {
 	 * Must be called after construction and before using the controller
 	 */
 	async initialize(): Promise<void> {
-		await this.loadRooIgnore()
+		await this.queueReload()
+	}
+
+	private queueReload(): Promise<void> {
+		// A new event may complete even if an older policy read never settles.
+		return this.loadRooIgnore(++this.reloadVersion)
 	}
 
 	/**
@@ -78,13 +126,13 @@ export class RooIgnoreController {
 		// Watch for changes and updates
 		this.disposables.push(
 			fileWatcher.onDidChange(() => {
-				this.loadRooIgnore()
+				void this.queueReload()
 			}),
 			fileWatcher.onDidCreate(() => {
-				this.loadRooIgnore()
+				void this.queueReload()
 			}),
 			fileWatcher.onDidDelete(() => {
-				this.loadRooIgnore()
+				void this.queueReload()
 			}),
 		)
 
@@ -95,21 +143,16 @@ export class RooIgnoreController {
 	/**
 	 * Load custom patterns from .rooignore if it exists
 	 */
-	private async loadRooIgnore(): Promise<void> {
+	private async loadRooIgnore(version: number): Promise<void> {
 		try {
-			// Reset ignore instance to prevent duplicate patterns
-			this.ignoreInstance = ignore()
-			const ignorePath = path.join(this.cwd, ".rooignore")
-			if (await fileExistsAtPath(ignorePath)) {
-				const content = await fs.readFile(ignorePath, "utf8")
-				this.rooIgnoreContent = content
-				this.ignoreInstance.add(content)
-				this.ignoreInstance.add(".rooignore")
-			} else {
-				this.rooIgnoreContent = undefined
+			const snapshot = await RooIgnoreController.loadSnapshot(this.cwd)
+			// A late read must not replace a newer successful policy.
+			if (version > this.publishedVersion) {
+				this.publishedVersion = version
+				this.ignoreInstance = snapshot.ignoreInstance
+				this.rooIgnoreContent = snapshot.rooIgnoreContent
 			}
 		} catch (error) {
-			// Should never happen: reading file failed even though it exists
 			console.error("Unexpected error loading .rooignore:", error)
 		}
 	}

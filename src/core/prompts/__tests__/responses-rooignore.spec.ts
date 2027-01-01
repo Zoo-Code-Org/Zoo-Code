@@ -10,7 +10,8 @@ import { toPosix } from "./utils"
 
 // Mock dependencies
 vi.mock("../../../utils/fs")
-vi.mock("fs/promises")
+const fsMock = vi.hoisted(() => ({ readFile: vi.fn(), lstat: vi.fn(), open: vi.fn() }))
+vi.mock("fs/promises", () => ({ ...fsMock, default: fsMock }))
 vi.mock("vscode", () => {
 	const mockDisposable = { dispose: vi.fn() }
 	return {
@@ -38,6 +39,17 @@ describe("RooIgnore Response Formatting", () => {
 		// Setup fs mocks
 		mockFileExists = fileExistsAtPath as Mock<typeof fileExistsAtPath>
 		mockReadFile = fs.readFile as Mock<typeof fs.readFile>
+		fsMock.lstat.mockRejectedValue(Object.assign(new Error("missing"), { code: "ENOENT" }))
+		fsMock.open.mockImplementation(async (policyPath: string) => {
+			if (!(await mockFileExists(policyPath))) {
+				throw Object.assign(new Error("missing"), { code: "ENOENT" })
+			}
+			return {
+				stat: async () => ({ isFile: () => true }),
+				readFile: async () => mockReadFile(policyPath, "utf8"),
+				close: async () => undefined,
+			}
+		})
 
 		// Default mock implementations
 		mockFileExists.mockResolvedValue(true)

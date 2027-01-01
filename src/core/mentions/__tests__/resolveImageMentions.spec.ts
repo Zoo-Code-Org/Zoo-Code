@@ -1,7 +1,10 @@
 import * as path from "path"
+import * as fs from "fs/promises"
+import { tmpdir } from "os"
 
 import { resolveImageMentions } from "../resolveImageMentions"
 import { formatResponse } from "../../prompts/responses"
+import { RooIgnoreController } from "../../ignore/RooIgnoreController"
 
 vi.mock("../../tools/helpers/imageHelpers", () => ({
 	isSupportedImageFormat: vi.fn((ext: string) =>
@@ -193,6 +196,16 @@ describe("resolveImageMentions", () => {
 		expect(result.images).toEqual([])
 	})
 
+	it("does not read image mentions without a workspace path", async () => {
+		const text = "See @/photo.png"
+		const images = ["data:image/png;base64,cGFzdGVk"]
+		const result = await resolveImageMentions({ text, images, cwd: "" })
+
+		expect(result).toEqual({ text, images })
+		expect(mockValidateImage).not.toHaveBeenCalled()
+		expect(mockReadImageAsDataUrl).not.toHaveBeenCalled()
+	})
+
 	it("should skip unreadable files (fail-soft)", async () => {
 		mockReadImageAsDataUrl.mockRejectedValue(new Error("ENOENT"))
 
@@ -205,23 +218,206 @@ describe("resolveImageMentions", () => {
 		expect(result.images).toEqual([])
 	})
 
-	it("should respect rooIgnoreController", async () => {
-		const dataUrl = `data:image/jpeg;base64,${Buffer.from("jpg-bytes").toString("base64")}`
-		mockReadImageAsDataUrl.mockResolvedValue({ dataUrl, buffer: Buffer.from("jpg-bytes") })
-		const rooIgnoreController = {
-			validateAccess: vi.fn().mockReturnValue(false),
+	it.each(["ignore rule", "unreadable policy"])("skips file access with an %s", async (policy) => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-mentions-"))
+		try {
+			const ignorePath = path.join(cwd, ".rooignore")
+			if (policy === "ignore rule") {
+				await fs.writeFile(ignorePath, "*.jpg\n")
+			} else {
+				await fs.mkdir(ignorePath)
+			}
+			const images = ["data:image/png;base64,cGFzdGVk"]
+			const result = await resolveImageMentions({ text: "See @/photo.jpg", images, cwd })
+
+			expect(mockValidateImage).not.toHaveBeenCalled()
+			expect(mockReadImageAsDataUrl).not.toHaveBeenCalled()
+			expect(result.images).toEqual(images)
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
 		}
+	})
 
-		const result = await resolveImageMentions({
-			text: "See @/secret.jpg",
-			images: [],
-			cwd: "/workspace",
-			rooIgnoreController,
+	it.each([
+		{ diskRule: "other.png\n", adoptedAllow: false, shouldRead: false },
+		{ diskRule: "photo.png\n", adoptedAllow: true, shouldRead: false },
+		{ diskRule: "other.png\n", adoptedAllow: true, shouldRead: true },
+	])("requires both disk and adopted policy to allow an image", async ({ diskRule, adoptedAllow, shouldRead }) => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-adopted-policy-"))
+		try {
+			await fs.writeFile(path.join(cwd, ".rooignore"), diskRule)
+			const dataUrl = "data:image/png;base64,cGhvdG8="
+			mockReadImageAsDataUrl.mockResolvedValue({ dataUrl, buffer: Buffer.from("photo") })
+			const adoptedPolicy = { validateAccess: vi.fn(() => adoptedAllow) }
+
+			const result = await resolveImageMentions({ text: "See @/photo.png", cwd, adoptedPolicy })
+
+			expect(result.images).toEqual(shouldRead ? [dataUrl] : [])
+			expect(adoptedPolicy.validateAccess).toHaveBeenCalledWith("photo.png")
+			expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(shouldRead ? 1 : 0)
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
+	})
+
+	it.each(["policy load", "image validation", "image read"])(
+		"does not attach an image denied during %s",
+		async (wait) => {
+			const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-adopted-race-"))
+			let release: (() => void) | undefined
+			const gate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			let entered: (() => void) | undefined
+			const started = new Promise<void>((resolve) => {
+				entered = resolve
+			})
+			let allowed = true
+			const adoptedPolicy = { validateAccess: vi.fn(() => allowed) }
+			const dataUrl = "data:image/png;base64,cGhvdG8="
+			const loadSnapshot = RooIgnoreController.loadSnapshot
+			const policySpy =
+				wait === "policy load"
+					? vi.spyOn(RooIgnoreController, "loadSnapshot").mockImplementation(async (workspace) => {
+							entered?.()
+							await gate
+							return loadSnapshot(workspace)
+						})
+					: undefined
+			if (wait === "image read") {
+				mockReadImageAsDataUrl.mockImplementation(async () => {
+					entered?.()
+					await gate
+					return { dataUrl, buffer: Buffer.from("photo") }
+				})
+			}
+			if (wait === "image validation") {
+				mockValidateImage.mockImplementation(async () => {
+					entered?.()
+					await gate
+					return { isValid: true, sizeInMB: 0.1 }
+				})
+			}
+			try {
+				const result = resolveImageMentions({ text: "See @/photo.png", cwd, adoptedPolicy })
+				await started
+				allowed = false
+				release?.()
+				expect((await result).images).toEqual([])
+				expect(mockValidateImage).toHaveBeenCalledTimes(wait === "policy load" ? 0 : 1)
+				expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(wait === "image read" ? 1 : 0)
+			} finally {
+				release?.()
+				policySpy?.mockRestore()
+				await fs.rm(cwd, { recursive: true, force: true })
+			}
+		},
+	)
+
+	it("continues to a later allowed image after the first image is denied during its read", async () => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-adopted-next-"))
+		let denyFirst = false
+		const adoptedPolicy = {
+			validateAccess: vi.fn((relativePath: string) => relativePath !== "first.png" || !denyFirst),
+		}
+		mockReadImageAsDataUrl.mockImplementation(async (filePath) => {
+			if (path.basename(filePath) === "first.png") {
+				denyFirst = true
+			}
+			return {
+				dataUrl: `data:image/png;base64,${Buffer.from(path.basename(filePath)).toString("base64")}`,
+				buffer: Buffer.from("photo"),
+			}
 		})
+		try {
+			const result = await resolveImageMentions({ text: "See @/first.png and @/second.png", cwd, adoptedPolicy })
+			expect(result.images).toEqual([`data:image/png;base64,${Buffer.from("second.png").toString("base64")}`])
+			expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(2)
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
+	})
 
-		expect(rooIgnoreController.validateAccess).toHaveBeenCalledWith("secret.jpg")
-		expect(mockReadImageAsDataUrl).not.toHaveBeenCalled()
-		expect(result.images).toEqual([])
+	it.skipIf(process.platform === "win32").each([
+		{ source: "dangling policy link", content: undefined, linkTarget: undefined, shouldRead: false },
+		{
+			source: "linked regular policy that allows the image",
+			content: "private.jpg\n",
+			linkTarget: undefined,
+			shouldRead: true,
+		},
+		{
+			source: "linked regular policy that denies the image",
+			content: "photo.jpg\n",
+			linkTarget: undefined,
+			shouldRead: false,
+		},
+		{ source: "linked nonregular device", content: undefined, linkTarget: "/dev/null", shouldRead: false },
+	])("handles a $source without changing other image policy", async ({ content, linkTarget, shouldRead }) => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-policy-link-"))
+		try {
+			const target = linkTarget ?? path.join(cwd, "policy.txt")
+			if (content !== undefined) {
+				await fs.writeFile(target, content)
+			}
+			await fs.symlink(target, path.join(cwd, ".rooignore"))
+			const dataUrl = "data:image/jpeg;base64,cGhvdG8="
+			mockReadImageAsDataUrl.mockResolvedValue({ dataUrl, buffer: Buffer.from("photo") })
+
+			const result = await resolveImageMentions({ text: "See @/photo.jpg", images: [], cwd })
+
+			expect(mockValidateImage).toHaveBeenCalledTimes(shouldRead ? 1 : 0)
+			expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(shouldRead ? 1 : 0)
+			expect(result.images).toEqual(shouldRead ? [dataUrl] : [])
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
+	})
+
+	it("loads policy again when it changes between image mentions", async () => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-live-policy-"))
+		try {
+			mockValidateImage.mockImplementationOnce(async () => {
+				await fs.writeFile(path.join(cwd, ".rooignore"), "second.jpg\n")
+				return { isValid: true, sizeInMB: 0.1 }
+			})
+			const dataUrl = "data:image/jpeg;base64,Zmlyc3Q="
+			mockReadImageAsDataUrl.mockResolvedValue({ dataUrl, buffer: Buffer.from("first") })
+
+			const result = await resolveImageMentions({
+				text: "See @/first.jpg and @/second.jpg",
+				images: [],
+				cwd,
+			})
+
+			expect(mockValidateImage).toHaveBeenCalledTimes(1)
+			expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(1)
+			expect(result.images).toEqual([dataUrl])
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
+	})
+
+	it.skipIf(process.platform === "win32")("skips a later image when its policy becomes a broken link", async () => {
+		const cwd = await fs.mkdtemp(path.join(tmpdir(), "image-broken-later-policy-"))
+		try {
+			mockValidateImage.mockImplementationOnce(async () => {
+				await fs.symlink(path.join(cwd, "missing-rules"), path.join(cwd, ".rooignore"))
+				return { isValid: true, sizeInMB: 0.1 }
+			})
+			mockReadImageAsDataUrl.mockResolvedValue({
+				dataUrl: "data:image/jpeg;base64,Zmlyc3Q=",
+				buffer: Buffer.from("first"),
+			})
+
+			const result = await resolveImageMentions({ text: "@/first.jpg @/second.jpg", cwd })
+
+			expect(mockValidateImage).toHaveBeenCalledTimes(1)
+			expect(mockReadImageAsDataUrl).toHaveBeenCalledTimes(1)
+			expect(result.images).toHaveLength(1)
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true })
+		}
 	})
 
 	it("should dedupe when mention repeats", async () => {
