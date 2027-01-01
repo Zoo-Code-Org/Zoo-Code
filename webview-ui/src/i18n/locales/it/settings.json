@@ -317,7 +317,12 @@
 		},
 		"subtasks": {
 			"label": "Sottoattività",
-			"description": "Consenti la creazione e il completamento di attività secondarie senza richiedere approvazione"
+			"description": "Approva automaticamente la creazione di sottoattività nella modalità corrente e il loro completamento",
+			"crossMode": {
+				"label": "Approva automaticamente le sottoattività in altre modalità",
+				"description": "Consenti a Zoo di creare sottoattività in altre modalità senza approvazione. Disattiva Modalità per richiedere l’approvazione dei cambi di modalità diretti e mantenere l’approvazione automatica per queste sottoattività.",
+				"requiresSubtasks": "Attiva Sottoattività per usare questa opzione."
+			}
 		},
 		"followupQuestions": {
 			"label": "Domanda",

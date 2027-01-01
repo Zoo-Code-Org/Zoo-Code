@@ -296,6 +296,9 @@
 		"proxyProvider": "Il semble que tu utilises un fournisseur basé sur un proxy. Assure-toi de vérifier ses journaux et de t'assurer qu'il ne réécrit pas les demandes de Zoo."
 	},
 	"autoApprove": {
+		"crossModeAsk": "Les sous-tâches dans les autres modes nécessitent une approbation",
+		"crossModeApproved": "Les sous-tâches dans les autres modes sont approuvées automatiquement",
+		"crossModeSettings": "Gérer l’approbation dans les autres modes",
 		"tooltipManage": "Gérer les paramètres d'approbation automatique",
 		"tooltipStatus": "Approbation automatique activée pour : {{toggles}}",
 		"title": "Approbation automatique",

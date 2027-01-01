@@ -1,3 +1,4 @@
+import { newTaskTool } from "../../tools/NewTaskTool"
 import { Task } from "../Task"
 import * as autoApprovalModule from "../../auto-approval"
 import { setAbortLatch } from "../../../test-utils/run-state"
@@ -65,7 +66,7 @@ vi.mock("../../auto-approval", async (importOriginal) => {
 })
 
 describe("Task.ask forwards the task's own mode to checkAutoApproval", () => {
-	async function createTask() {
+	async function createTask(alwaysAllowCrossModeSubtasks?: boolean) {
 		const task = Object.create(Task.prototype, {
 			taskId: { value: "task-current-mode", enumerable: true },
 			instanceId: { value: "instance-current-mode", enumerable: true },
@@ -84,20 +85,30 @@ describe("Task.ask forwards the task's own mode to checkAutoApproval", () => {
 		fields["taskModeReady"] = Promise.resolve()
 		const { MessageQueueService } = await import("../../message-queue/MessageQueueService")
 		fields["messageQueueService"] = new MessageQueueService()
-		fields["addToClineMessages"] = vi.fn(async () => {})
+		const addToClineMessages = vi.fn<Task["addToClineMessages"]>(async () => {})
+		fields["addToClineMessages"] = addToClineMessages
 		fields["saveClineMessages"] = vi.fn(async () => {})
 		fields["updateClineMessage"] = vi.fn(async () => {})
 		fields["cancelAutoApprovalTimeout"] = vi.fn(() => {})
 		fields["checkpointSave"] = vi.fn(async () => {})
 		fields["emit"] = vi.fn()
+		const delegateParentAndOpenChild = vi.fn(async () => ({ taskId: "child-task" }))
 		fields["providerRef"] = {
-			deref: () => ({ getState: async () => ({ autoApprovalEnabled: true, alwaysAllowSubtasks: true }) }),
+			deref: () => ({
+				getState: async () => ({
+					autoApprovalEnabled: true,
+					alwaysAllowSubtasks: true,
+					alwaysAllowModeSwitch: true,
+					alwaysAllowCrossModeSubtasks,
+				}),
+				delegateParentAndOpenChild,
+			}),
 		}
-		return task
+		return { task, addToClineMessages, delegateParentAndOpenChild }
 	}
 
 	it("passes currentMode for a tool ask", async () => {
-		const task = await createTask()
+		const { task } = await createTask()
 		const spy = vi.mocked(autoApprovalModule.checkAutoApproval)
 
 		const askPromise = task.ask("tool", JSON.stringify({ tool: "newTask", modeSlug: "code" }), false)
@@ -106,5 +117,33 @@ describe("Task.ask forwards the task's own mode to checkAutoApproval", () => {
 
 		task.approveAsk()
 		await askPromise
+	})
+
+	it.each([undefined, false])("waits before opening a cross-mode child with override %s", async (override) => {
+		const { task, addToClineMessages, delegateParentAndOpenChild } = await createTask(override)
+		const handleError = vi.fn()
+
+		const delegation = newTaskTool.execute({ mode: "code", message: "Implement the change" }, task, {
+			askApproval: async (type, text) => (await task.ask(type, text, false)).response === "yesButtonClicked",
+			handleError,
+			pushToolResult: vi.fn(),
+			toolCallId: "",
+		})
+
+		try {
+			await vi.waitFor(() => expect(addToClineMessages).toHaveBeenCalled())
+			expect(addToClineMessages).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "ask", ask: "tool", isAnswered: undefined }),
+			)
+			expect(delegateParentAndOpenChild).not.toHaveBeenCalled()
+		} finally {
+			task.approveAsk()
+			await delegation
+		}
+
+		expect(handleError).not.toHaveBeenCalled()
+		expect(delegateParentAndOpenChild).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ parentTaskId: task.taskId, mode: "code" }),
+		)
 	})
 })

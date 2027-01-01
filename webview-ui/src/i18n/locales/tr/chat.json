@@ -296,6 +296,9 @@
 		"proxyProvider": "Proxy tabanlı bir sağlayıcı kullanıyor gibi görünüyorsun. Günlüklerini kontrol ettiğinden ve Zoo'nun isteklerini yeniden yazmadığından emin ol."
 	},
 	"autoApprove": {
+		"crossModeAsk": "Diğer modlardaki alt görevler onay gerektirir",
+		"crossModeApproved": "Diğer modlardaki alt görevler otomatik onaylanır",
+		"crossModeSettings": "Diğer modların onayını yönet",
 		"tooltipManage": "Otomatik onay ayarlarını yönet",
 		"tooltipStatus": "Otomatik onay şunlar için etkinleştirildi: {{toggles}}",
 		"title": "Otomatik onayla",

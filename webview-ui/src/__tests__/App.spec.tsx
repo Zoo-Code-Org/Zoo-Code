@@ -42,9 +42,9 @@ vi.mock("@src/components/chat/ChatView", () => ({
 
 vi.mock("@src/components/settings/SettingsView", () => ({
 	__esModule: true,
-	default: function SettingsView({ onDone }: { onDone: () => void }) {
+	default: function SettingsView({ onDone, targetSettingId }: { onDone: () => void; targetSettingId?: string }) {
 		return (
-			<div data-testid="settings-view" onClick={onDone}>
+			<div data-testid="settings-view" data-target-setting-id={targetSettingId} onClick={onDone}>
 				Settings View
 			</div>
 		)
@@ -326,6 +326,37 @@ describe("App", () => {
 
 		const chatView = screen.getByTestId("chat-view")
 		expect(chatView.getAttribute("data-hidden")).toBe("true")
+	})
+
+	it("clears the requested setting on ordinary tab navigation", async () => {
+		render(<AppWithProviders />)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "action",
+						action: "settingsButtonClicked",
+						values: { section: "autoApprove", settingId: "auto-approve-subtasks-cross-mode" },
+					},
+				}),
+			)
+		})
+
+		expect(await screen.findByTestId("settings-view")).toHaveAttribute(
+			"data-target-setting-id",
+			"auto-approve-subtasks-cross-mode",
+		)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "action", action: "switchTab", tab: "settings" },
+				}),
+			)
+		})
+
+		expect(screen.getByTestId("settings-view")).not.toHaveAttribute("data-target-setting-id")
 	})
 
 	it.each([

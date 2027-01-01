@@ -297,6 +297,9 @@
 		"proxyProvider": "Wygląda na to, że używasz dostawcy opartego na proxy. Pamiętaj, aby sprawdzić jego dzienniki i upewnić się, że nie przepisuje żądań Zoo."
 	},
 	"autoApprove": {
+		"crossModeAsk": "Podzadania w innych trybach wymagają zatwierdzenia",
+		"crossModeApproved": "Podzadania w innych trybach są zatwierdzane automatycznie",
+		"crossModeSettings": "Zarządzaj zatwierdzaniem w innych trybach",
 		"tooltipManage": "Zarządzaj ustawieniami automatycznego zatwierdzania",
 		"tooltipStatus": "Automatyczne zatwierdzanie włączone dla: {{toggles}}",
 		"title": "Automatyczne zatwierdzanie",

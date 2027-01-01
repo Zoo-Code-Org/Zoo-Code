@@ -2185,8 +2185,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					isProtected,
 					dcgDecision: autoApprovalContext?.dcgDecision,
 					fileTargets: autoApprovalContext?.fileTargets,
-					// The task's own mode, so a cross-mode `new_task` ask is
-					// judged as the mode switch it is (issue #2906).
+					// Compare the child's target mode with the parent task's own mode
+					// to apply the cross-mode delegation rule.
 					currentMode: await this.getTaskMode(),
 				})
 		const isAutoAnswered = approval.decision === "approve" || approval.decision === "deny"
