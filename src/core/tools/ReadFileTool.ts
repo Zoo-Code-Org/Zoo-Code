@@ -17,14 +17,19 @@ import type { ReadFileParams, ReadFileMode, ReadFileToolParams, FileEntry, LineR
 import { isLegacyReadFileParams, type ClineSayTool } from "@roo-code/types"
 
 import { Task } from "../task/Task"
+import { computeVersionToken } from "../../utils/versionToken"
 import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { getReadablePath } from "../../utils/path"
 import { resolveApprovalFileTarget } from "./helpers/approvalFileTarget"
 import { extractTextFromFile, addLineNumbers, getSupportedBinaryFormats } from "../../integrations/misc/extract-text"
-import { readWithIndentation, readWithSlice } from "../../integrations/misc/indentation-reader"
-import { DEFAULT_LINE_LIMIT } from "../prompts/tools/native-tools/read_file"
+import {
+	readWithIndentation,
+	readWithSlice,
+	type IndentationReadResult,
+} from "../../integrations/misc/indentation-reader"
+import { DEFAULT_LINE_LIMIT, MAX_LINE_LENGTH } from "../prompts/tools/native-tools/read_file"
 import type { ToolUse, PushToolResult } from "../../shared/tools"
 
 import {
@@ -216,11 +221,16 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					// Read text file content with lossy UTF-8 conversion
 					// Reading as Buffer first allows graceful handling of non-UTF8 bytes
 					// (they become U+FFFD replacement characters instead of throwing)
+					// Observe the on-disk version before reading so the token can never be newer than
+					// the bytes this read returns; see observeReadVersion.
+					const version = await computeVersionToken(fullPath).catch(() => undefined)
 					const buffer = await fs.readFile(fullPath)
 					const fileContent = buffer.toString("utf-8")
-					const result = this.processTextFile(fileContent, entry)
+					const { output: result, complete: readComplete } = this.processTextFile(fileContent, entry)
 
 					await task.fileContextTracker.trackFileContext(relPath, "read_tool" as RecordSource)
+
+					observeReadVersion(task, fullPath, version, readComplete)
 
 					updateFileResult(relPath, {
 						nativeContent: `File: ${relPath}\n${result}`,
@@ -268,7 +278,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 	/**
 	 * Process a text file according to the requested mode.
 	 */
-	private processTextFile(content: string, entry: InternalFileEntry): string {
+	private processTextFile(content: string, entry: InternalFileEntry): { output: string; complete: boolean } {
 		const mode = entry.mode || "slice"
 
 		if (mode === "indentation") {
@@ -301,7 +311,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				output += `\n\nIncluded ranges: ${rangeStr} (total: ${result.totalLines} lines)`
 			}
 
-			return output
+			return { output, complete: readCoversWholeFile(result, content) }
 		}
 
 		// Slice mode (default): simple offset/limit reading
@@ -328,7 +338,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			output = "Note: File is empty"
 		}
 
-		return output
+		return { output, complete: readCoversWholeFile(result, content) }
 	}
 
 	/**
@@ -702,6 +712,21 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				continue
 			}
 
+			// Reject unusable range endpoints before spending the approval prompt on them: the parser
+			// builds these ranges with Number(), so a fractional endpoint survives. It indexes the line
+			// array fractionally, which prints undefined content, and the coverage helper counts it as
+			// a covered line, so a partial view would have been recorded as a complete observation.
+			const invalidRange = invalidLegacyRange(entry)
+			if (invalidRange) {
+				const where = `start=${invalidRange.start}, end=${invalidRange.end}`
+				const errorMsg = `line range endpoints must be whole line numbers (got ${where})`
+				results.push(`File: ${relPath}\nError: ${errorMsg}`)
+				await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
+				// Mirror the native path: a failed read marks the tool turn as failed.
+				task.didToolFailInCurrentTurn = true
+				continue
+			}
+
 			// Request approval for single file
 			let lineSnippet = ""
 			if (entry.lineRanges && entry.lineRanges.length > 0) {
@@ -775,10 +800,14 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				}
 
 				// Read text file
+				// Observe the on-disk version before reading so the token can never be newer than
+				// the bytes this read returns; see observeReadVersion.
+				const version = await computeVersionToken(fullPath).catch(() => undefined)
 				const rawContent = await fs.readFile(fullPath, "utf8")
 
 				// Handle line ranges if specified
 				let content: string
+				let readComplete: boolean
 				if (entry.lineRanges && entry.lineRanges.length > 0) {
 					const lines = rawContent.split("\n")
 					const selectedLines: string[] = []
@@ -793,10 +822,12 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 						}
 					}
 					content = selectedLines.join("\n")
+					readComplete = lineRangesCoverWholeFile(entry.lineRanges, lines.length)
 				} else {
 					// Read with default limits using slice mode
 					const result = readWithSlice(rawContent, 0, DEFAULT_LINE_LIMIT)
 					content = result.content
+					readComplete = readCoversWholeFile(result, rawContent)
 					if (result.wasTruncated) {
 						content += `\n\n[File truncated: showing ${result.returnedLines} of ${result.totalLines} total lines]`
 					}
@@ -806,6 +837,8 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 				// Track file in context
 				await task.fileContextTracker.trackFileContext(relPath, "read_tool")
+
+				observeReadVersion(task, fullPath, version, readComplete)
 			} catch (error) {
 				const errorMsg = error instanceof Error ? error.message : String(error)
 				results.push(`File: ${relPath}\nError: ${errorMsg}`)
@@ -821,3 +854,103 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 }
 
 export const readFileTool = new ReadFileTool()
+
+/**
+ * Record (or drop) the version of a file this tool just read, in one place so the
+ * native and legacy read paths cannot drift apart.
+ *
+ * A present token is stored as observed. A missing token means the stat failed, so
+ * the target is unobserved and any earlier entry must be dropped: that token came from
+ * a previous read and no longer describes this file, and leaving it would let the write
+ * guard compare against a stale version. The token itself is taken before the read by
+ * both call sites, which is deliberate - a token taken afterwards could be newer than
+ * the content the model saw, and a guard built on it would green-light a stale write.
+ * The conservative direction is the one chosen here: a mutation during the read yields
+ * a token that mismatches and blocks the guarded write.
+ *
+ * Completeness travels with the observation: callers pass whether the read that produced
+ * this token returned the whole file or only a view of it, so a slice, ranged or truncated
+ * read cannot later be mistaken for authority over a full-file replacement.
+ */
+function observeReadVersion(task: Task, fullPath: string, version: string | undefined, complete: boolean): void {
+	if (version) {
+		task.observationRegistry.observe(fullPath, version, complete)
+	} else {
+		task.observationRegistry.forget(fullPath)
+	}
+}
+
+/**
+ * Whether a slice or indentation read returned every line of the file.
+ *
+ * Completeness is what the S4 guarded-write needs: a truncated, ranged or offset read
+ * shows the model a view of the file, and an observation built on a view must not authorize
+ * a full-file replacement. A single range covering lines 1..totalLines and no truncation is
+ * the only shape that says the whole file came back; an empty file counts as whole because
+ * there was nothing left out.
+ *
+ * Coverage is only half the claim. formatWithLineNumbers rewrites any line longer than
+ * MAX_LINE_LENGTH into that many characters with the tail replaced by an ellipsis, so a
+ * file holding such a line came back shortened even when every line number is in range.
+ * Checking the read source against the same limit is what says the model saw everything.
+ */
+function readCoversWholeFile(result: IndentationReadResult, source: string): boolean {
+	if (result.totalLines === 0) {
+		return true
+	}
+	if (result.wasTruncated) {
+		return false
+	}
+	if (result.includedRanges.length !== 1) {
+		return false
+	}
+	const [start, end] = result.includedRanges[0]
+	if (start !== 1 || end !== result.totalLines) {
+		return false
+	}
+	return !source.split("\n").some((line) => line.length > MAX_LINE_LENGTH)
+}
+
+/**
+ * The first legacy line range whose endpoints are not whole line numbers.
+ *
+ * Legacy ranges arrive as JSON numbers that the parser passes through Number(), so nothing in
+ * the type stops 1.5 or NaN. A fractional endpoint indexes the line array fractionally - the
+ * line it prints is undefined - and coverage counting would credit it as a line of its own.
+ * Callers reject such endpoints before reading; returning the offending range keeps the message
+ * concrete.
+ */
+function invalidLegacyRange(entry: FileEntry): LineRange | undefined {
+	return entry.lineRanges?.find((range) => !Number.isInteger(range.start) || !Number.isInteger(range.end))
+}
+
+/**
+ * Whether explicit 1-based line ranges together cover every line of the file.
+ *
+ * The legacy read path lets a caller name its own ranges, so coverage is measured on the
+ * ranges rather than on a slice result: overlapping or unordered ranges still count, and a
+ * range clipped by the end of the file counts only for the lines that actually exist.
+ */
+function lineRangesCoverWholeFile(ranges: LineRange[], totalLines: number): boolean {
+	if (totalLines === 0) {
+		return true
+	}
+	const covered = new Set<number>()
+	for (const range of ranges) {
+		if (!Number.isInteger(range.start) || !Number.isInteger(range.end)) {
+			// Not a line index, so it covers nothing. executeLegacy rejects these endpoints before
+			// the read; skipping here keeps a fractional range from handing a partial view
+			// full-file authority if another caller appears.
+			continue
+		}
+		const start = Math.max(1, range.start)
+		const end = Math.min(totalLines, range.end)
+		for (let line = start; line <= end; line++) {
+			covered.add(line)
+		}
+		if (covered.size === totalLines) {
+			return true
+		}
+	}
+	return covered.size === totalLines
+}
