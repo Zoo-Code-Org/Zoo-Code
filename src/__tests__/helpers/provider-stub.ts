@@ -5,7 +5,12 @@ import { type Task } from "../../core/task/Task"
 type ProviderStubFields = {
 	cancelledDelegationChildIds?: Set<string>
 	log?: ReturnType<typeof vi.fn>
-	taskHistoryStore?: { get: (id: string) => unknown; invalidate?: (id: string) => Promise<void> }
+	taskHistoryStore?: {
+		get: (id: string) => unknown
+		invalidate?: (id: string) => Promise<void>
+		acquireSessionClaim?: (taskId: string) => Promise<void>
+		releaseSessionClaim?: (taskId: string) => Promise<void>
+	}
 	taskScheduler?: { schedule: (task: Task, run: () => Promise<void>) => Promise<void> }
 	taskRegistry?: TaskRegistry
 	clineStack?: Task[]
@@ -13,12 +18,14 @@ type ProviderStubFields = {
 	runDelegationTransition?: unknown
 	removeClineFromStack?: unknown
 	evictCurrentTask?: unknown
+	performPreparationTasks?: (this: unknown, task: Task) => Promise<void>
 }
 
 type PrivateProviderMethods = {
 	runDelegationTransition: (this: unknown, ...args: unknown[]) => unknown
 	removeClineFromStack: (this: unknown, ...args: unknown[]) => unknown
 	evictCurrentTask: (this: unknown, ...args: unknown[]) => unknown
+	performPreparationTasks: (this: unknown, task: Task) => Promise<void>
 }
 
 /**
@@ -38,6 +45,10 @@ export function makeProviderStub<T extends object>(stub: T): ClineProvider {
 	s.log ??= vi.fn()
 	s.taskHistoryStore ??= { get: () => undefined }
 	s.taskHistoryStore.invalidate ??= async () => {}
+	// ClineProvider task lifecycle claims the session in shared storage
+	// (#2918); stub stores must carry the claim methods.
+	s.taskHistoryStore.acquireSessionClaim ??= async () => {}
+	s.taskHistoryStore.releaseSessionClaim ??= async () => {}
 	s.taskScheduler ??= { schedule: async (_task, run) => run() }
 
 	// Convert legacy clineStack array into a TaskRegistry
@@ -52,5 +63,6 @@ export function makeProviderStub<T extends object>(stub: T): ClineProvider {
 	s.runDelegationTransition ??= proto.runDelegationTransition.bind(s)
 	s.removeClineFromStack ??= proto.removeClineFromStack.bind(s)
 	s.evictCurrentTask ??= proto.evictCurrentTask.bind(s)
+	s.performPreparationTasks ??= proto.performPreparationTasks.bind(s)
 	return s as unknown as ClineProvider
 }
