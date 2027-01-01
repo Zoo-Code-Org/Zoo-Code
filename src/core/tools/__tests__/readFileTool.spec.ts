@@ -965,6 +965,50 @@ describe("ReadFileTool", () => {
 			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "also check b.ts", [image])
 		})
 
+		it("gives the model everything the user wrote with each file of a legacy read", async () => {
+			const mockTask = createMockTask({ supportsImages: true })
+			const callbacks = createMockCallbacks()
+			const image = (data: string) => `data:image/png;base64,${data}`
+			mockTask.ask
+				.mockResolvedValueOnce({
+					response: "yesButtonClicked",
+					text: "first note",
+					images: [image("AAAA"), image("BBBB")],
+				})
+				.mockResolvedValueOnce({
+					response: "noButtonClicked",
+					text: "second note",
+					images: [image("CCCC"), image("AAAA")],
+				})
+				.mockResolvedValueOnce({ response: "yesButtonClicked", text: undefined, images: undefined })
+			mockedFsReadFile.mockResolvedValue("legacy content")
+
+			await readFileTool.execute(
+				{ files: [{ path: "a.ts" }, { path: "b.ts" }, { path: "c.ts" }], _legacyFormat: true },
+				asTask(mockTask),
+				callbacks,
+			)
+
+			const text = [
+				formatResponse.toolApprovedWithFeedback("first note"),
+				"File: a.ts\n1 | test content",
+				formatResponse.toolDeniedWithFeedback("second note"),
+				"File: b.ts\nStatus: Denied by user",
+				"File: c.ts\n1 | test content",
+			].join("\n\n---\n\n")
+			expect(callbacks.pushToolResult.mock.calls).toEqual([
+				[
+					[
+						{ type: "text", text },
+						...["AAAA", "BBBB", "CCCC", "AAAA"].map((data) => ({
+							type: "image",
+							source: { type: "base64", media_type: "image/png", data },
+						})),
+					],
+				],
+			])
+		})
+
 		it.each([
 			{ before: false, after: true, images: 1 },
 			{ before: true, after: false, images: 0 },
