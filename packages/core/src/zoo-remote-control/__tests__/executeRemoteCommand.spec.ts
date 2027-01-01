@@ -1513,15 +1513,17 @@ describe("executeRemoteCommand", () => {
 			beforeStop()
 			throw new Error("history write failed")
 		})
+		let instanceId = "i1"
 		const delivery = {
 			command: { commandId: "stop", type: "cancel_task" as const, taskId: "t1" },
 			epoch: 1,
 			client: { ackCommand },
-			host: makeHost({ getCurrentTask: () => liveTask(), cancelCurrentTask }),
+			host: makeHost({ getCurrentTask: () => liveTask({ instanceId }), cancelCurrentTask }),
 			handledCommands: new Map() as ZooRemoteHandledCommands,
 		}
 
 		await executeRemoteCommand(delivery)
+		instanceId = "reopened"
 		await executeRemoteCommand(delivery)
 
 		expect(cancelCurrentTask).toHaveBeenCalledTimes(1)
