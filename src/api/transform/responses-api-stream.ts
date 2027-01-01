@@ -36,7 +36,7 @@ export async function* processResponsesApiStream(
 			event?.type === "response.incomplete" ||
 			event?.type === "response.cancelled"
 		) {
-			assertResponsesApiSuccess(event.response ?? event, event.type.slice("response.".length))
+			assertResponsesApiSuccess(event.response ?? event, event.type.slice("response.".length), normalizeUsage)
 		}
 		if (event?.type === "error" || event?.type === "response.error") {
 			assertResponsesApiSuccess(event, "failed")
@@ -114,7 +114,7 @@ export async function* processResponsesApiStream(
 
 		// Completion events — extract usage
 		if (event?.type === "response.completed" || event?.type === "response.done") {
-			assertResponsesApiSuccess(event.response)
+			assertResponsesApiSuccess(event.response, undefined, normalizeUsage)
 			const output = Array.isArray(event.response?.output) ? event.response.output : undefined
 			if (observer?.onCompleted) observer.onCompleted(output)
 			else if (output) for (const item of output) observer?.onOutputItem?.(item)
