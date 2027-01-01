@@ -304,6 +304,8 @@ export async function getBuiltInCommands(): Promise<Command[]> {
  * Get a specific built-in command by name
  */
 export async function getBuiltInCommand(name: string): Promise<Command | undefined> {
+	if (!Object.hasOwn(BUILT_IN_COMMANDS, name)) return undefined
+
 	const cmd = BUILT_IN_COMMANDS[name]
 	if (!cmd) return undefined
 

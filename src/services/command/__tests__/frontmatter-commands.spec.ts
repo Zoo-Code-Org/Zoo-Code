@@ -1,7 +1,7 @@
 import fs from "fs/promises"
 import * as path from "path"
 
-import { getCommand, getCommands } from "../commands"
+import { getCommand, getCommands, getCommandNames } from "../commands"
 
 // Mock fs and path modules
 vi.mock("fs/promises")
@@ -17,8 +17,16 @@ vi.mock("../built-in-commands", () => ({
 
 const mockFs = vi.mocked(fs)
 
-// Adapt the existing directory fixtures to the streaming discovery API.
+function mockCommandStats() {
+	mockFs.stat = vi.fn().mockImplementation(async (filePath: string) => ({
+		isFile: () => filePath.endsWith(".md"),
+		isDirectory: () => filePath.endsWith("commands"),
+	}))
+}
+
+// Adapt the directory fixtures to the bounded streaming discovery API.
 beforeEach(() => {
+	mockCommandStats()
 	mockFs.realpath = vi.fn().mockImplementation(async (dirPath: string) => dirPath)
 	mockFs.opendir = vi.fn().mockImplementation(async (dirPath: string) => {
 		if (!(await mockFs.stat(dirPath)).isDirectory()) {
@@ -38,7 +46,7 @@ describe("Command loading with frontmatter", () => {
 
 	describe.each(["lookup", "discovery"] as const)("%s engine restrictions", (entryPoint) => {
 		async function load(content: string) {
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(content)
 			mockFs.readdir = vi.fn().mockResolvedValue([{ name: "test.md", isFile: () => true }])
 			return entryPoint === "lookup"
@@ -94,7 +102,7 @@ npm install
 npm run build
 \`\`\``
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "setup")
@@ -119,7 +127,7 @@ npm install
 npm run build
 \`\`\``
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "setup")
@@ -145,7 +153,7 @@ author: John Doe
 
 Command content here.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "setup")
@@ -163,7 +171,7 @@ invalid: yaml: [
 
 Command content here.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "setup")
@@ -196,7 +204,7 @@ description: Global setup
 
 Global setup instructions.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi
 				.fn()
 				.mockResolvedValueOnce(projectCommandContent) // First call for project
@@ -224,11 +232,12 @@ description: Global setup command
 
 Global setup instructions.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
-			mockFs.readFile = vi
+			mockCommandStats()
+			mockFs.realpath = vi
 				.fn()
-				.mockRejectedValueOnce(new Error("File not found")) // Project command doesn't exist
-				.mockResolvedValueOnce(globalCommandContent) // Global command exists
+				.mockRejectedValueOnce(new Error("File not found")) // Project entry does not exist.
+				.mockImplementation(async (filePath: Parameters<typeof fs.realpath>[0]) => String(filePath))
+			mockFs.readFile = vi.fn().mockResolvedValue(globalCommandContent)
 
 			const result = await getCommand("/test/cwd", "setup")
 
@@ -255,7 +264,7 @@ argument-hint: patch | minor | major
 
 Create a new release.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "release")
@@ -282,7 +291,7 @@ author: DevOps Team
 
 Deploy the application.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "deploy")
@@ -308,7 +317,7 @@ argument-hint: ""
 
 Test content.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "test")
@@ -326,7 +335,7 @@ argument-hint: "   "
 
 Test content.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "test")
@@ -344,7 +353,7 @@ argument-hint: 123
 
 Test content.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "test")
@@ -362,7 +371,7 @@ mode: debug
 
 Start debugging.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "debug-app")
@@ -388,7 +397,7 @@ mode: ""
 
 Test content.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "test")
@@ -407,7 +416,7 @@ mode: code
 
 Deploy the application.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readFile = vi.fn().mockResolvedValue(commandContent)
 
 			const result = await getCommand("/test/cwd", "deploy")
@@ -446,7 +455,7 @@ Deploy instructions.`
 
 Build instructions without frontmatter.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readdir = vi.fn().mockResolvedValue([
 				{ name: "setup.md", isFile: () => true },
 				{ name: "deploy.md", isFile: () => true },
@@ -503,7 +512,7 @@ argument-hint: staging | production
 
 Deploy the app.`
 
-			mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+			mockCommandStats()
 			mockFs.readdir = vi.fn().mockResolvedValue([
 				{ name: "release.md", isFile: () => true },
 				{ name: "deploy.md", isFile: () => true },
@@ -539,7 +548,7 @@ Deploy the app.`
 // Exercise the real parser through both public loading paths.
 describe.each(["discovery", "individual"])("%s frontmatter security", (entryPoint) => {
 	async function load(content: string) {
-		mockFs.stat = vi.fn().mockResolvedValue({ isDirectory: () => true })
+		mockCommandStats()
 		mockFs.readdir = vi.fn().mockResolvedValue([{ name: "security-probe.md", isFile: () => true }])
 		mockFs.readFile = vi.fn().mockResolvedValue(content)
 		return entryPoint === "discovery"
@@ -583,5 +592,22 @@ describe.each(["discovery", "individual"])("%s frontmatter security", (entryPoin
 			mode: "code",
 			content: "Command body",
 		})
+	})
+})
+
+describe("command file boundaries", () => {
+	it.each([".", "..", "folder/tool", "folder\\tool", "name:stream"])(
+		"does not resolve a filename for invalid identifier %s",
+		async (name) => {
+			await expect(getCommand("/test/cwd", name)).resolves.toBeUndefined()
+			expect(mockFs.realpath).not.toHaveBeenCalled()
+		},
+	)
+
+	it("lists command names without reading command files", async () => {
+		mockFs.readdir = vi.fn().mockResolvedValue([{ name: "setup.md", isFile: () => true }])
+		mockFs.readFile = vi.fn().mockResolvedValue("")
+		await expect(getCommandNames("/test/cwd")).resolves.toContain("setup")
+		expect(mockFs.readFile).not.toHaveBeenCalled()
 	})
 })

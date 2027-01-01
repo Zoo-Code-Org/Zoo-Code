@@ -2,14 +2,32 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { runSlashCommandTool } from "../RunSlashCommandTool"
 import { Task } from "../../task/Task"
 import { formatResponse } from "../../prompts/responses"
-import { getCommand, getCommandNames } from "../../../services/command/commands"
+import { getCommand, getCommandNames, type Command } from "../../../services/command/commands"
 import type { ToolUse } from "../../../shared/tools"
 
 // Mock dependencies
-vi.mock("../../../services/command/commands", () => ({
+vi.mock("../../../services/command/commands", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../../services/command/commands")>()),
 	getCommand: vi.fn(),
 	getCommandNames: vi.fn(),
 }))
+
+vi.mock("../../../utils/pathUtils", () => ({
+	isRealPathOutsideWorkspace: vi.fn(async (filePath: string) => filePath.startsWith("~/")),
+}))
+
+function mockCommandLookup(command: Command) {
+	vi.mocked(getCommand).mockImplementation(async (_cwd, _name, authorizeFile) => {
+		if (
+			command.source !== "built-in" &&
+			authorizeFile &&
+			!(await authorizeFile({ ...command, entryPath: command.filePath }))
+		) {
+			return undefined
+		}
+		return command
+	})
+}
 
 describe("runSlashCommandTool", () => {
 	let mockTask: any
@@ -147,6 +165,20 @@ Use skill workflow`,
 		expect(getCommandNames).not.toHaveBeenCalled()
 	})
 
+	it("does not use a skill when the selected command fails to load", async () => {
+		const provider = mockTask.providerRef.deref()
+		mockTask.providerRef.deref = vi.fn().mockReturnValue(provider)
+		vi.mocked(getCommand).mockRejectedValue(new Error("The selected slash command file cannot be read."))
+
+		await runSlashCommandTool.execute({ command: "setup" }, mockTask as Task, mockCallbacks)
+
+		expect(provider.getSkillsManager).not.toHaveBeenCalled()
+		expect(mockCallbacks.handleError).toHaveBeenCalledWith(
+			"running slash command",
+			expect.objectContaining({ message: expect.stringContaining("cannot be read") }),
+		)
+	})
+
 	it("should preserve command precedence over skill fallback", async () => {
 		const block: ToolUse<"run_slash_command"> = {
 			type: "tool_use" as const,
@@ -186,7 +218,7 @@ Use skill workflow`,
 			}),
 		})
 
-		vi.mocked(getCommand).mockResolvedValue(mockCommand)
+		mockCommandLookup(mockCommand)
 
 		await runSlashCommandTool.handle(mockTask as Task, block, mockCallbacks)
 
@@ -221,7 +253,7 @@ Command content`,
 			description: "Initialize the project",
 		}
 
-		vi.mocked(getCommand).mockResolvedValue(mockCommand)
+		mockCommandLookup(mockCommand)
 		mockCallbacks.askApproval.mockResolvedValue(false)
 
 		await runSlashCommandTool.handle(mockTask as Task, block, mockCallbacks)
@@ -249,7 +281,7 @@ Command content`,
 			description: "Analyze codebase and create AGENTS.md",
 		}
 
-		vi.mocked(getCommand).mockResolvedValue(mockCommand)
+		mockCommandLookup(mockCommand)
 
 		await runSlashCommandTool.handle(mockTask as Task, block, mockCallbacks)
 
@@ -296,7 +328,7 @@ Initialize project content here`,
 			argumentHint: "test type or focus area",
 		}
 
-		vi.mocked(getCommand).mockResolvedValue(mockCommand)
+		mockCommandLookup(mockCommand)
 
 		await runSlashCommandTool.handle(mockTask as Task, block, mockCallbacks)
 
@@ -331,10 +363,22 @@ Run tests with specific focus`,
 			filePath: "~/.roo/commands/deploy.md",
 		}
 
-		vi.mocked(getCommand).mockResolvedValue(mockCommand)
+		mockCommandLookup(mockCommand)
 
 		await runSlashCommandTool.handle(mockTask as Task, block, mockCallbacks)
 
+		expect(mockCallbacks.askApproval).toHaveBeenCalledWith(
+			"tool",
+			JSON.stringify({
+				tool: "runSlashCommand",
+				command: "deploy",
+				source: "global",
+				path: "~/.roo/commands/deploy.md",
+				isOutsideWorkspace: true,
+			}),
+			undefined,
+			true,
+		)
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
 			`Command: /deploy
 Source: global
@@ -431,7 +475,7 @@ Deploy application to production`,
 			filePath: "<built-in:init>",
 		}
 
-		vi.mocked(getCommand).mockResolvedValue(mockCommand)
+		mockCommandLookup(mockCommand)
 
 		await runSlashCommandTool.handle(mockTask as Task, block, mockCallbacks)
 
@@ -469,7 +513,7 @@ Deploy application to production`,
 			handleModeSwitch: mockHandleModeSwitch,
 		})
 
-		vi.mocked(getCommand).mockResolvedValue(mockCommand)
+		mockCommandLookup(mockCommand)
 
 		await runSlashCommandTool.handle(mockTask as Task, block, mockCallbacks)
 
@@ -516,14 +560,14 @@ Start debugging the application`,
 			handleModeSwitch: mockHandleModeSwitch,
 		})
 
-		vi.mocked(getCommand).mockResolvedValue(mockCommand)
+		mockCommandLookup(mockCommand)
 
 		await runSlashCommandTool.handle(mockTask as Task, block, mockCallbacks)
 
 		expect(mockHandleModeSwitch).not.toHaveBeenCalled()
 	})
 
-	it("should include mode in askApproval message when mode is specified", async () => {
+	it("should show the file path before loading mode metadata", async () => {
 		const block: ToolUse<"run_slash_command"> = {
 			type: "tool_use" as const,
 			name: "run_slash_command" as const,
@@ -553,7 +597,7 @@ Start debugging the application`,
 			handleModeSwitch: vi.fn(),
 		})
 
-		vi.mocked(getCommand).mockResolvedValue(mockCommand)
+		mockCommandLookup(mockCommand)
 
 		await runSlashCommandTool.handle(mockTask as Task, block, mockCallbacks)
 
@@ -564,9 +608,11 @@ Start debugging the application`,
 				command: "debug-app",
 				args: undefined,
 				source: "project",
-				description: "Debug the application",
-				mode: "debug",
+				path: ".roo/commands/debug-app.md",
+				isOutsideWorkspace: false,
 			}),
+			undefined,
+			true,
 		)
 	})
 })

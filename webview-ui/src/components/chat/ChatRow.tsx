@@ -989,6 +989,9 @@ export const ChatRowContent = ({
 								<span
 									className={`codicon codicon-chevron-${isExpanded ? "up" : "down"} opacity-0 group-hover:opacity-100 transition-opacity duration-200`}></span>
 							</ToolUseBlockHeader>
+							{slashCommandInfo.path && (
+								<div className="px-3 pb-2 break-all">{slashCommandInfo.path}</div>
+							)}
 							{isExpanded && (slashCommandInfo.args || slashCommandInfo.description) && (
 								<div
 									style={{

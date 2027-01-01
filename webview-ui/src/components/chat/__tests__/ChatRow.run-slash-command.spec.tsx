@@ -88,6 +88,7 @@ describe("ChatRow - runSlashCommand tool", () => {
 				args: "focus on unit tests",
 				description: "Run project tests",
 				source: "project",
+				path: "/workspace/.roo/commands/test.md",
 			}),
 			partial: false,
 		}
@@ -100,6 +101,25 @@ describe("ChatRow - runSlashCommand tool", () => {
 		expect(getByText("focus on unit tests")).toBeInTheDocument()
 		expect(getByText("Run project tests")).toBeInTheDocument()
 		expect(getByText("project")).toBeInTheDocument()
+		expect(getByText("/workspace/.roo/commands/test.md")).toBeInTheDocument()
+	})
+
+	it("shows the selected file path while the approval row is collapsed", () => {
+		const message: React.ComponentProps<typeof ChatRowContent>["message"] = {
+			type: "ask",
+			ask: "tool",
+			ts: Date.now(),
+			text: JSON.stringify({
+				tool: "runSlashCommand",
+				command: "test",
+				path: "/workspace/.roo/commands/test.md",
+			}),
+			partial: false,
+		}
+
+		const { getByText } = renderChatRowWithProviders(message)
+
+		expect(getByText("/workspace/.roo/commands/test.md")).toBeInTheDocument()
 	})
 
 	it("should display runSlashCommand say message", () => {
