@@ -511,10 +511,7 @@ export const ExtensionStateContextProvider: React.FC<{
 						}
 					})
 					if (message.type === "clineMessagesSync") break
-					// Settings are independent of transcript sequence. A repair payload may omit credentials.
-					if (!rejectedDelta || newState.apiConfiguration !== undefined) {
-						setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
-					}
+					setShowWelcome(!checkExistKey(newState.apiConfiguration, newState.zooCodeIsAuthenticated))
 					if (!rejectedDelta) {
 						setDidHydrateState(true)
 						recordDiagnosticsHydration(true)
