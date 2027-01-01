@@ -1,5 +1,6 @@
 import type OpenAI from "openai"
 import { readReplayableResponsesReasoning } from "./responses-api-reasoning"
+import { isSupportedImageMimeType, isWellFormedImageBase64, omittedImageNote } from "../../utils/imageMime"
 import { Anthropic } from "@anthropic-ai/sdk"
 
 export type ResponsesApiMessage = Anthropic.Messages.MessageParam | OpenAI.Responses.ResponseReasoningItem
@@ -94,11 +95,23 @@ export function convertToResponsesApiInput(messages: ResponsesApiMessage[], reas
 						break
 					case "image":
 						if (part.source.type === "base64") {
-							contentParts.push({
-								type: "input_image",
-								detail: "auto",
-								image_url: `data:${part.source.media_type};base64,${part.source.data}`,
-							})
+							if (
+								isSupportedImageMimeType(part.source.media_type) &&
+								isWellFormedImageBase64(part.source.data)
+							) {
+								contentParts.push({
+									type: "input_image",
+									detail: "auto",
+									image_url: `data:${part.source.media_type};base64,${part.source.data}`,
+								})
+							} else {
+								// The provider rejects or corrupts image types outside the
+								// safe set: forward a notice instead of the block.
+								contentParts.push({
+									type: "input_text",
+									text: omittedImageNote(part.source.media_type),
+								})
+							}
 						}
 						break
 					case "tool_result": {
