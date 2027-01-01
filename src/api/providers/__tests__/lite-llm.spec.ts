@@ -446,6 +446,125 @@ describe("LiteLLMHandler", () => {
 		})
 	})
 
+	describe("reasoning effort wiring", () => {
+		it("sends the configured effort when the model supports it (createMessage)", async () => {
+			handler = new LiteLLMHandler({
+				...mockOptions,
+				litellmModelId: "gpt-5",
+				reasoningEffort: "high",
+				enableReasoningEffort: true,
+			})
+			mockCreate.mockReturnValue({
+				withResponse: vi.fn().mockResolvedValue({
+					data: asyncStreamFrom([{ choices: [{ delta: { content: "ok" } }] }]),
+				}),
+			})
+
+			await collectStream(handler.createMessage("system", [{ role: "user", content: "hi" }]))
+
+			expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("high")
+		})
+
+		it("omits the effort when no effort is configured (createMessage)", async () => {
+			handler = new LiteLLMHandler({ ...mockOptions, litellmModelId: "gpt-5" })
+			mockCreate.mockReturnValue({
+				withResponse: vi.fn().mockResolvedValue({
+					data: asyncStreamFrom([{ choices: [{ delta: { content: "ok" } }] }]),
+				}),
+			})
+
+			await collectStream(handler.createMessage("system", [{ role: "user", content: "hi" }]))
+
+			expect(mockCreate.mock.calls[0][0].reasoning_effort).toBeUndefined()
+		})
+
+		it("sends the configured effort when the model supports it (completePrompt)", async () => {
+			handler = new LiteLLMHandler({
+				...mockOptions,
+				litellmModelId: "gpt-5",
+				reasoningEffort: "low",
+				enableReasoningEffort: true,
+			})
+			mockCreate.mockResolvedValue({ choices: [{ message: { content: "ok" } }] })
+
+			await handler.completePrompt("hi")
+
+			expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("low")
+		})
+
+		it("omits the effort when reasoning effort is disabled (createMessage)", async () => {
+			handler = new LiteLLMHandler({
+				...mockOptions,
+				litellmModelId: "gpt-5",
+				reasoningEffort: "high",
+				enableReasoningEffort: false,
+			})
+			mockCreate.mockReturnValue({
+				withResponse: vi.fn().mockResolvedValue({
+					data: asyncStreamFrom([{ choices: [{ delta: { content: "ok" } }] }]),
+				}),
+			})
+
+			await collectStream(handler.createMessage("system", [{ role: "user", content: "hi" }]))
+
+			expect(mockCreate.mock.calls[0][0].reasoning_effort).toBeUndefined()
+		})
+
+		it("sends the configured effort when enableReasoningEffort is unset (completePrompt)", async () => {
+			handler = new LiteLLMHandler({
+				...mockOptions,
+				litellmModelId: "gpt-5",
+				reasoningEffort: "medium",
+			})
+			mockCreate.mockResolvedValue({ choices: [{ message: { content: "ok" } }] })
+
+			await handler.completePrompt("hi")
+
+			expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("medium")
+		})
+
+		it("omits an effort outside the advertised levels (completePrompt)", async () => {
+			handler = new LiteLLMHandler({
+				...mockOptions,
+				litellmModelId: "gpt-5",
+				reasoningEffort: "minimal",
+				enableReasoningEffort: true,
+			})
+			mockCreate.mockResolvedValue({ choices: [{ message: { content: "ok" } }] })
+
+			await handler.completePrompt("hi")
+
+			expect(mockCreate.mock.calls[0][0].reasoning_effort).toBeUndefined()
+		})
+
+		it("still sends the required default when reasoning effort is disabled (completePrompt)", async () => {
+			handler = new LiteLLMHandler({
+				...mockOptions,
+				litellmModelId: "gpt-6-astra",
+				reasoningEffort: "max",
+				enableReasoningEffort: false,
+			})
+			mockCreate.mockResolvedValue({ choices: [{ message: { content: "ok" } }] })
+
+			await handler.completePrompt("hi")
+
+			expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("medium")
+		})
+
+		it("omits the effort for a disable selection (completePrompt)", async () => {
+			handler = new LiteLLMHandler({
+				...mockOptions,
+				litellmModelId: "gpt-5",
+				reasoningEffort: "disable",
+			})
+			mockCreate.mockResolvedValue({ choices: [{ message: { content: "ok" } }] })
+
+			await handler.completePrompt("hi")
+
+			expect(mockCreate.mock.calls[0][0].reasoning_effort).toBeUndefined()
+		})
+	})
+
 	describe("GPT-6 Astra handling", () => {
 		it("triggers LiteLLM's Responses bridge with safe request parameters", async () => {
 			handler = new LiteLLMHandler({
