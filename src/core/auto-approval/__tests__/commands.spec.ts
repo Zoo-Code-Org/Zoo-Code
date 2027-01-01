@@ -89,6 +89,36 @@ describe("containsDangerousSubstitution — true positives still caught", () => 
 })
 
 describe("getCommandDecision — integration with dangerous substitution checks", () => {
+	it.each([
+		'echo "$(printf hi)"',
+		'echo "`printf hi`"',
+		'echo $"$(printf hi)"',
+		'echo "${ printf hi; }"',
+		'echo "$\\\n(printf hi)"',
+		'echo ${word:-"$(printf hi)"}',
+		'echo `echo "$(printf hi)"`',
+		'cat <<EOF "$(printf hi)"\nbody\nEOF',
+		'cat <<EOF\n$(echo "$(printf hi)")\nEOF',
+	])("requires approval for an unparsed substitution in %j", (command) => {
+		expect(getCommandDecision(command, ["echo", "cat"])).toBe("ask_user")
+		expect(getCommandDecision(command, ["*"])).toBe("ask_user")
+	})
+
+	it.each([
+		"echo '$(printf hi)'",
+		'echo "\\$(printf hi)"',
+		'echo "\\`printf hi\\`"',
+		'echo "<(printf hi)"',
+		'echo "${word:-literal}"',
+		'echo "quoted argument" $(printf hi)',
+	])("still auto-approves inert or analyzed syntax in %j", (command) => {
+		expect(getCommandDecision(command, ["echo", "printf"])).toBe("auto_approve")
+	})
+
+	it("preserves known denials when a quoted substitution requires approval", () => {
+		expect(getCommandDecision('echo "$(printf hi)" && date', ["echo"], ["date"])).toBe("auto_deny")
+	})
+
 	const allowedCommands = ["node", "echo"]
 
 	it("should auto-approve the complex node -e one-liner when node is allowed", () => {
