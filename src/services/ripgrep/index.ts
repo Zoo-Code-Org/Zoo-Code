@@ -18,7 +18,9 @@ Key components:
      * cwd: The current working directory (for relative path calculation)
      * directoryPath: The directory to search in
      * regex: The regular expression to search for (Rust regex syntax)
-     * filePattern: Optional glob pattern to filter files (default: '*')
+     * filePattern: Optional glob pattern to filter files (e.g. '*.ts').
+       When omitted, .jsonl dataset files are excluded by default; pass a
+       pattern such as '*.jsonl' to search them.
    - Returns: A formatted string containing search results with context
 
 The search results include:
@@ -74,6 +76,11 @@ interface SearchLineResult {
 // Constants
 const MAX_RESULTS = 300
 const MAX_LINE_LENGTH = 500
+// Default exclusions for content searches without an explicit file_pattern.
+// .jsonl dataset files flood the model context when a search matches their
+// rows. An exclude-only glob keeps ignore rules: ripgrep falls through to
+// them for any path the glob does not match.
+const DEFAULT_EXCLUDED_GLOBS = ["!*.jsonl"]
 
 /**
  * Truncates a line if it exceeds the maximum length
@@ -184,8 +191,15 @@ export async function regexSearchFiles(
 
 	// Only add --glob if a specific file pattern is provided
 	// Using --glob "*" overrides .gitignore behavior, so we omit it when no pattern is specified
+	// An explicit pattern is the opt-in path and replaces the default exclusions.
+	// An empty string is no explicit choice: it falls through to the default
+	// exclusion, like an omitted pattern (the it.each empty case pins this).
 	if (filePattern) {
 		args.push("--glob", filePattern)
+	} else {
+		for (const glob of DEFAULT_EXCLUDED_GLOBS) {
+			args.push("--glob", glob)
+		}
 	}
 
 	args.push("--context", "1", "--no-messages", directoryPath)

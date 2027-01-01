@@ -7,19 +7,22 @@ Craft your regex patterns carefully to balance specificity and flexibility. Use 
 Parameters:
 - path: (required) The path of the directory to search in (relative to the current workspace directory). This directory will be recursively searched.
 - regex: (required) The regular expression pattern to search for. Uses Rust regex syntax.
-- file_pattern: (optional) Glob pattern to filter files (e.g., '*.ts' for TypeScript files). If not provided, it will search all files (*).
+- file_pattern: (optional) Glob pattern to filter files (e.g., '*.ts' for TypeScript files). If not provided, the search skips '*.jsonl' dataset files. Pass a file_pattern such as '*.jsonl' to search JSONL files.
 
 Example: Searching for all .ts files in the current directory
 { "path": ".", "regex": ".*", "file_pattern": "*.ts" }
 
 Example: Searching for function definitions in JavaScript files
-{ "path": "src", "regex": "function\\s+\\w+", "file_pattern": "*.js" }`
+{ "path": "src", "regex": "function\\s+\\w+", "file_pattern": "*.js" }
+
+Example: Searching JSONL dataset files explicitly
+{ "path": "data", "regex": "ERROR", "file_pattern": "*.jsonl" }`
 
 const PATH_PARAMETER_DESCRIPTION = `Directory to search recursively, relative to the workspace`
 
 const REGEX_PARAMETER_DESCRIPTION = `Rust-compatible regular expression pattern to match`
 
-const FILE_PATTERN_PARAMETER_DESCRIPTION = `Optional glob to limit which files are searched (e.g., *.ts)`
+const FILE_PATTERN_PARAMETER_DESCRIPTION = `Optional glob to limit which files are searched (e.g., *.ts). When omitted, *.jsonl dataset files are skipped`
 
 export default {
 	type: "function",
