@@ -613,8 +613,8 @@ export async function executeRemoteCommand(
 			// Ack 404 (command_not_found) must not mark the bridge unavailable.
 			await client.ackCommand({ commandId: command.commandId, status: "acked" })
 		} catch (error) {
-			// The result of an action that landed was already sent.
-			if (!applied) {
+			// The result of an action that landed was already sent. So was a refusal that could not be delivered.
+			if (!applied && !lastAck) {
 				await failCommand(
 					client,
 					host,

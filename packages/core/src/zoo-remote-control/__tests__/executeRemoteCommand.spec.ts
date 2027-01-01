@@ -1758,6 +1758,27 @@ describe("executeRemoteCommand", () => {
 				expect(ackCommand).toHaveBeenCalledTimes(2)
 			})
 
+			it("keeps the failure of a text that the task did not take after the switch", async () => {
+				const { log, host, deliver, results } = setup()
+				const receiver = host.getCurrentTask
+				const submitMessage = vi.fn().mockRejectedValue(new Error("not accepted"))
+				host.getCurrentTask = () => ({ ...receiver()!, submitMessage })
+
+				await deliver()
+				await deliver()
+
+				expect(log).toEqual(["i1 in code"])
+				expect(submitMessage).toHaveBeenCalledTimes(1)
+				expect(results()).toEqual(
+					Array(2).fill({
+						commandId: "c",
+						status: "failed",
+						errorCode: "execution_failed",
+						message: "not accepted",
+					}),
+				)
+			})
+
 			it("keeps the text back when the session ended during the switch, also in the next one", async () => {
 				const { state, log, switchMode, deliver, results } = setup()
 				switchMode.mockImplementation(async (_mode, _open, beforeApply) => {
@@ -2428,6 +2449,122 @@ describe("executeRemoteCommand", () => {
 			status: "failed",
 			errorCode: "mode_switch_failed",
 			message: "no such mode",
+		})
+	})
+
+	it("sends only the refusal when its result cannot be delivered", async () => {
+		const ackCommand = vi.fn().mockRejectedValue(new Error("offline"))
+
+		await executeRemoteCommand({
+			command: { commandId: "c", type: "message", taskId: "t1", payload: { text: " " } },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ getCurrentTask: () => liveTask() }),
+		})
+
+		expect(ackCommand.mock.calls).toEqual([[{ commandId: "c", status: "failed", errorCode: "empty_message" }]])
+	})
+
+	// The invariants of docs/architecture/tla/RemoteCommandDelivery.tla, on the real code.
+	describe.each([
+		{ type: "message" as const, payload: { text: "hi", mode: "code", askTs: 1 } },
+		{ type: "switch_mode" as const, payload: { mode: "code" } },
+		{ type: "cancel_task" as const, payload: undefined },
+		{ type: "start_task" as const, payload: { text: "go" } },
+	])("$type delivered twice", ({ type, payload }) => {
+		const events = ["nothing", "another task opens", "the ask is answered", "a new session starts"] as const
+		const moments = ["before the change", "after the change", "between the deliveries"] as const
+		const outcomes = ["works", "fails before the change", "fails after the change"] as const
+		const cases = events.flatMap((event) =>
+			moments.flatMap((moment) =>
+				outcomes.flatMap((outcome) => [true, false].map((overlap) => ({ event, moment, outcome, overlap }))),
+			),
+		)
+
+		it.each(cases)("$event $moment, the host $outcome, overlap $overlap", async (test) => {
+			const state = { instance: 1, ask: 1, epoch: 1, tries: 0 }
+			const meant = "i1"
+			const changed: string[] = []
+			const texts: string[] = []
+			const faults: string[] = []
+			const happen = (moment: string) => {
+				if (moment !== test.moment || state.tries > 1) return
+				if (test.event === "another task opens") state.instance = 2
+				if (test.event === "the ask is answered") state.ask = 2
+				if (test.event === "a new session starts") state.epoch = 2
+			}
+			const change = (epoch: () => number) => async (beforeChange: () => void) => {
+				state.tries++
+				const failing = state.tries === 1 && test.outcome
+				await Promise.resolve()
+				happen("before the change")
+				if (failing === "fails before the change") throw new Error("not ready")
+				beforeChange()
+				if (epoch() !== state.epoch) faults.push("changed after its session")
+				changed.push(`i${state.instance}`)
+				await Promise.resolve()
+				happen("after the change")
+				if (failing === "fails after the change") throw new Error("half done")
+			}
+			const handledCommands: ZooRemoteHandledCommands = new Map()
+			const deliver = async () => {
+				const epoch = state.epoch
+				const apply = change(() => epoch)
+				const results: string[] = []
+				await executeRemoteCommand({
+					command: { commandId: "c", type, ...(type === "start_task" ? {} : { taskId: "t1" }), payload },
+					epoch,
+					client: {
+						ackCommand: async ({ status }) => {
+							results.push(status)
+							return { ok: false, status: 0 }
+						},
+					},
+					handledCommands,
+					host: makeHost({
+						isLifecycleCurrent: (asked) => asked === state.epoch,
+						getCurrentTask: () => {
+							const instanceId = `i${state.instance}`
+							return liveTask({
+								instanceId,
+								hasPendingAsk: () => true,
+								pendingAskTs: () => state.ask,
+								submitMessage: async () => {
+									if (changed.length === 0) faults.push("text before the mode")
+									if (instanceId !== `i${state.instance}` || state.ask !== 1)
+										faults.push("stray text")
+									texts.push(instanceId)
+								},
+							})
+						},
+						handleModeSwitch: (_mode, _taskId, beforeApply) => apply(beforeApply),
+						cancelCurrentTask: (beforeStop) => apply(beforeStop),
+						startNewTask: (_text, beforeReplace) => apply(beforeReplace),
+					}),
+				})
+				return results
+			}
+
+			const first = deliver()
+			if (!test.overlap) {
+				await first
+				happen("between the deliveries")
+			}
+			const results = await Promise.all([first, deliver()])
+
+			expect(faults).toEqual([])
+			expect(changed.length).toBeLessThanOrEqual(1)
+			expect(texts.length).toBeLessThanOrEqual(1)
+			// A start is not meant for the open task, so it may replace whichever is open.
+			if (type !== "start_task") expect([...changed, ...texts].filter((at) => at !== meant)).toEqual([])
+			for (const told of results) expect(told.length).toBeLessThanOrEqual(1)
+			const landed = type === "message" ? texts.length === 1 : changed.length === 1
+			if (results.flat().includes("acked")) expect(landed).toBe(true)
+			// Without this the host could do nothing at all and still pass.
+			if (test.event === "nothing" && test.outcome === "works") {
+				expect(landed).toBe(true)
+				expect(results[1]).toEqual(["acked"])
+			}
 		})
 	})
 })
