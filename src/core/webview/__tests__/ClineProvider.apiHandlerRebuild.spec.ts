@@ -1205,6 +1205,44 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		}
 	})
 
+	test("a profile change that times out after its settings applied activates nothing that was only saved since", async () => {
+		vi.useFakeTimers()
+		try {
+			const task = new Task({ ...defaultTaskOptions })
+			await provider.addClineToStack(task)
+			const manager = provider["providerSettingsManager"]
+			let openRouterModelId = "model/applied"
+			manager.activateProfile = vi.fn(async () => ({
+				name: "slow-config",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId,
+			}))
+			const getState = provider.getState.bind(provider)
+			let finishRead!: () => void
+			const reading = new Promise<void>((resolve) => (finishRead = resolve))
+			vi.spyOn(provider, "getState").mockImplementationOnce(async () => {
+				await reading
+				return getState()
+			})
+
+			const slow = expect(provider.activateProviderProfile({ name: "slow-config" })).rejects.toThrow("timed out")
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			await slow
+			openRouterModelId = "model/only-saved"
+			vi.mocked(task.updateApiConfiguration).mockClear()
+			finishRead()
+			await vi.advanceTimersByTimeAsync(100)
+
+			expect(task.updateApiConfiguration).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ openRouterModelId: "model/applied" }),
+			)
+			expect(provider.contextProxy.getProviderSettings().openRouterModelId).toBe("model/applied")
+			expect(manager.activateProfile).toHaveBeenCalledTimes(1)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
 	test("tells the user when a refused profile change cannot put the stored profile back", async () => {
 		const manager = provider["providerSettingsManager"]
 		await provider.contextProxy.setValue("currentApiConfigName", "test-config")

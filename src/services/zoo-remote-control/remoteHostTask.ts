@@ -1,6 +1,6 @@
-import type { ZooRemoteCommandHostTask } from "@roo-code/core"
+import { askTakingText, waitingAsk, type ZooRemoteCommandHostTask } from "@roo-code/core"
 import { CloudService } from "@roo-code/cloud"
-import { isButtonOnlyAsk, isInteractiveAsk, providerIdentifiers } from "@roo-code/types"
+import { isInteractiveAsk, providerIdentifiers } from "@roo-code/types"
 
 import { assertProfileAllowed } from "../../core/config/assertProfileAllowed"
 import type { Task } from "../../core/task/Task"
@@ -13,12 +13,6 @@ function assertMayContinue({ apiConfiguration }: Task) {
 	// The extension API can select another profile without changing the one the open task runs on.
 	if (apiConfiguration.apiProvider !== providerIdentifiers.zooGateway) throw new Error("Not a Zoo Gateway task")
 	if (CloudService.hasInstance()) assertProfileAllowed(apiConfiguration, CloudService.instance.getAllowList())
-}
-
-/** The waiting ask, unless it reads only the button. */
-function askTakingText(task: Task) {
-	const ask = findLast(task.clineMessages, ({ ts, ask }) => !!ask && ts === task.lastMessageTs)?.ask
-	return task.hasPendingAsk() && ask && !isButtonOnlyAsk(ask) ? ask : undefined
 }
 
 /** File mentions and slash commands work as in the chat box, within the workspace and the provider in use. */
@@ -39,11 +33,11 @@ function queueMessage(task: Task, text: string) {
 
 function pressButton(task: Task, response: ClineAskResponse, text = "") {
 	const ask = askTakingText(task)
-	// Some, such as a resume prompt, read text only from a typed reply. That makes the task go on, so never for a denial.
-	const needsReply = ask && !isInteractiveAsk(ask)
-	const read = ask && !(needsReply && response === "noButtonClicked") ? text : ""
+	const read = ask ? text : ""
 	if (text && !read) queueMessage(task, text)
-	task.handleWebviewAskResponse(read && needsReply ? "messageResponse" : response, read, [], remoteSegments(read))
+	// Some, such as a resume prompt, read text only from a typed reply. None of those can be denied.
+	const needsReply = read && ask && !isInteractiveAsk(ask)
+	task.handleWebviewAskResponse(needsReply ? "messageResponse" : response, read, [], remoteSegments(read))
 }
 
 /**
@@ -57,6 +51,7 @@ export function toRemoteHostTask(task: Task | undefined): ZooRemoteCommandHostTa
 		instanceId: task.instanceId,
 		hasPendingAsk: () => task.hasPendingAsk(),
 		pendingAskTs: () => (task.hasPendingAsk() ? task.lastMessageTs : undefined),
+		pendingAskType: () => waitingAsk(task),
 		runningCommandTs: () =>
 			task.terminalProcesses.size > 0 ? findLast(task.clineMessages, (m) => m.ask === "command")?.ts : undefined,
 		assertMayContinue: () => assertMayContinue(task),

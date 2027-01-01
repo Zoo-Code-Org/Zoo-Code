@@ -4,6 +4,7 @@ import {
 	chunkRemoteEvents,
 	currentStatusEventType,
 	executeRemoteCommand,
+	gatewayModelPatch,
 	OpenedTaskStoppedError,
 	refuseInvalidCommands,
 	RemoteCommandQueue,
@@ -613,8 +614,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 			beforeApply()
 		}
 		const guard = { expectedCurrentTaskId: openTaskId ?? null, beforeApply: assertSameProfile }
-		const reset = { reasoningEffort: null, modelMaxTokens: null, modelMaxThinkingTokens: null }
-		const patch = { zooGatewayModelId: modelId, ...reset }
+		const patch = gatewayModelPatch(modelId)
 		const updated = await this.provider.updateProfileModel(profileName, zooGateway, patch, guard)
 		if (!updated) throw new Error("The model could not be changed on the current profile")
 		await this.publishPresence(true)

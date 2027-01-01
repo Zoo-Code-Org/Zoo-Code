@@ -880,7 +880,7 @@ describe("executeRemoteCommand", () => {
 		}
 		const host = makeHost({
 			isLifecycleCurrent: (epoch) => epoch === currentEpoch,
-			startNewTask: replace,
+			startNewTask: (text, beforeReplace) => replace(text, beforeReplace).then(() => "t2"),
 			resumeTask: replace,
 		})
 		const delivery = { command: { commandId: "c", ...command }, client: { ackCommand }, host, handledCommands }

@@ -113,7 +113,9 @@ import WorkspaceTracker from "../../integrations/workspace/WorkspaceTracker"
 import { McpHub } from "../../services/mcp/McpHub"
 import { McpServerManager } from "../../services/mcp/McpServerManager"
 import {
+	assertOnProvider,
 	getZooRemoteControlAvailable,
+	isOnProvider,
 	isZooRemoteControlSessionActive,
 	isZooRemoteControlTaskConsented,
 } from "@roo-code/core"
@@ -261,15 +263,12 @@ type TaskRebuildOptions = {
 	expectedCurrentTaskId?: string | null
 }
 
+type UseProfileOptions = Omit<TaskRebuildOptions, "forceRebuild"> & { persistTaskHistory?: boolean }
+
 class ModeProfileRefusedError extends Error {}
 
 /** After these, a mode switch goes on with the profile in use. */
 const MODE_PROFILE_REFUSALS = [OrganizationAllowListViolationError, ModeProfileRefusedError, TaskSupersededError]
-
-/** Without a required provider every profile passes, and one without a provider is never activated. */
-function isOnProvider(profile: ProviderSettings | undefined, required: ProviderSettings["apiProvider"]): boolean {
-	return !required || !profile?.apiProvider || profile.apiProvider === required
-}
 
 /** `expectedTaskId` undefined accepts any task; null accepts none. */
 function isExpectedTask(task: Task | undefined, expectedTaskId: string | null | undefined): boolean {
@@ -302,12 +301,6 @@ function removeTaskEventListeners(listeners: WeakMap<Task, Array<() => void>>, t
 		cleanupFunctions.forEach((cleanup) => cleanup())
 		listeners.delete(task)
 	}
-}
-
-/** For a resume from outside the IDE. */
-function assertOnProvider(apiProvider: ProviderSettings["apiProvider"], required: ProviderSettings["apiProvider"]) {
-	if (isOnProvider({ apiProvider }, required)) return
-	throw new Error(`The task's profile uses ${apiProvider}, so it can only be resumed in the IDE`)
 }
 
 export class ClineProvider
@@ -2643,7 +2636,6 @@ export class ClineProvider
 		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
 
 		const persistModeConfig = options?.persistModeConfig ?? true
-		const persistTaskHistory = options?.persistTaskHistory ?? true
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
 		// The profile the window uses, read when it is needed: after a timeout, a later change may have picked another one.
 		const used = () => ({ name: this.contextProxy.getValue("currentApiConfigName") ?? "default" })
@@ -2679,12 +2671,17 @@ export class ClineProvider
 		}
 
 		// It timed out after its settings applied, so a later change can be done or running. In its turn, this finishes
-		// with the profile in use by then, which is its own when nothing came later.
-		const finish = (next: AbortSignal) => this.activateProviderProfileUnlocked(used(), options, next)
+		// with the settings in use by then, which are its own when nothing came later. The stored profile can differ from
+		// them, because a profile can be saved without activating it.
+		const finish = () => this.useProfile(used().name, this.contextProxy.getProviderSettings(), options)
 		if (signal?.aborted) return this.enqueueProviderProfileMutation(finish)
+		return this.useProfile(name, providerSettings, options)
+	}
 
+	/** Moves the current task and the chat to settings that the window already uses. */
+	private async useProfile(name: string, providerSettings: ProviderSettings, options: UseProfileOptions = {}) {
+		const { persistTaskHistory = true, skipCurrentTaskRebuild = false, expectedCurrentTaskId } = options
 		// Change the provider for the current task.
-		const expectedCurrentTaskId = options?.expectedCurrentTaskId
 		this.updateTaskApiHandlerIfNeeded(providerSettings, {
 			forceRebuild: true,
 			skipCurrentTaskRebuild,

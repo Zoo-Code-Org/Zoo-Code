@@ -158,20 +158,10 @@ describe("toRemoteHostTask", () => {
 		},
 	)
 
-	it.each(["resume_task", "resume_completed_task", "completion_result", "mistake_limit_reached"])(
-		"keeps a denial with text at a %s prompt a denial, and queues the text",
-		(ask) => {
-			const { task, host } = setup({ pendingAsk: true, ask })
-			host.denyAsk({ text: "do not continue" })
-			expect(task.handleWebviewAskResponse.mock.calls).toEqual([["noButtonClicked", "", [], []]])
-			expect(task.messageQueueService.addMessage).toHaveBeenCalledExactlyOnceWith(
-				"do not continue",
-				undefined,
-				remoteSegments("do not continue"),
-				{ remote: true },
-			)
-		},
-	)
+	it("says which prompt waits, so that one a denial cannot refuse is never denied", () => {
+		expect(setup({ pendingAsk: true, ask: "resume_task" }).host.pendingAskType()).toBe("resume_task")
+		expect(setup().host.pendingAskType()).toBeUndefined()
+	})
 
 	it("goes by the waiting prompt when an earlier one has the same timestamp", async () => {
 		const { task, host } = setup({ pendingAsk: true, ask: "api_req_failed" })
