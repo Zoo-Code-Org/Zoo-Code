@@ -27,6 +27,36 @@ describe("MessageManager", () => {
 	})
 
 	describe("Basic rewind operations", () => {
+		it("rejects another rewind while API history is saving and allows retry after failure", async () => {
+			const row = { ts: 300, type: "say", say: "user_feedback", messageId: "target" }
+			const history = [{ ts: 300, role: "user", content: "prompt", messageId: "target" }]
+			mockTask.clineMessages = [row]
+			mockTask.apiConversationHistory = history
+			let failSave!: () => void
+			const pending = new Promise<boolean>((resolve) => {
+				failSave = () => resolve(false)
+			})
+			mockTask.overwriteApiConversationHistory.mockReturnValueOnce(pending)
+			const first = manager.rewindToIndex(0, { apiCutoffMessageId: "target" })
+			try {
+				expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledExactlyOnceWith([])
+				await expect(manager.rewindToTimestamp(300)).rejects.toThrow(
+					"Another rewind is already in progress for this task.",
+				)
+				expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledOnce()
+				expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+			} finally {
+				failSave()
+				await expect(first).rejects.toThrow(
+					"Could not save the shortened API history. Conversation deletion stopped.",
+				)
+			}
+			mockTask.overwriteApiConversationHistory.mockResolvedValueOnce(true)
+			await manager.rewindToTimestamp(300)
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenLastCalledWith([])
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledExactlyOnceWith([])
+		})
+
 		it("keeps the selected chat row and API history available after a failed write", async () => {
 			const row = { ts: 300, type: "say", say: "user_feedback", messageId: "target" }
 			const history = [{ ts: 300, role: "user", content: "prompt", messageId: "target" }]

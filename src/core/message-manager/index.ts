@@ -40,6 +40,9 @@ interface ContextEventIds {
  * @see Task.messageManager - The getter that provides lazy-initialized access to this manager
  */
 export class MessageManager {
+	// Task owns a single manager. Both timestamp and ID rewinds use the same writer.
+	private rewinding = false
+
 	constructor(private task: Task) {}
 
 	/**
@@ -81,28 +84,36 @@ export class MessageManager {
 	 * Internal method that performs the actual rewind operation.
 	 */
 	private async performRewind(toIndex: number, cutoffTs: number, options: RewindOptions): Promise<void> {
-		const { skipCleanup = false, apiCutoffMessageId, validatedApiCutoff } = options
-		const apiCutoffIndex = validatedApiCutoff
-			? validatedApiCutoff.index
-			: apiCutoffMessageId === undefined
-				? undefined
-				: this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
+		if (this.rewinding) {
+			throw new Error("Another rewind is already in progress for this task.")
+		}
+		this.rewinding = true
+		try {
+			const { skipCleanup = false, apiCutoffMessageId, validatedApiCutoff } = options
+			const apiCutoffIndex = validatedApiCutoff
+				? validatedApiCutoff.index
+				: apiCutoffMessageId === undefined
+					? undefined
+					: this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
 
-		const removedIds = this.collectRemovedContextEventIds(toIndex)
-		// Keep the selected row available for retry if the model history cannot be saved.
-		await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
-		await this.truncateClineMessages(toIndex)
-		if (!skipCleanup) {
-			const validIds = new Set<string>()
-			for (const message of this.task.clineMessages) {
-				if (message.ts) validIds.add(String(message.ts))
+			const removedIds = this.collectRemovedContextEventIds(toIndex)
+			// Keep the selected row available for retry if the model history cannot be saved.
+			await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
+			await this.truncateClineMessages(toIndex)
+			if (!skipCleanup) {
+				const validIds = new Set<string>()
+				for (const message of this.task.clineMessages) {
+					if (message.ts) validIds.add(String(message.ts))
+				}
+				for (const message of this.task.apiConversationHistory) {
+					if (message.ts) validIds.add(String(message.ts))
+				}
+				void this.cleanupOrphanedArtifacts(validIds).catch((error) => {
+					console.error("[MessageManager] Error cleaning up orphaned command output artifacts:", error)
+				})
 			}
-			for (const message of this.task.apiConversationHistory) {
-				if (message.ts) validIds.add(String(message.ts))
-			}
-			void this.cleanupOrphanedArtifacts(validIds).catch((error) => {
-				console.error("[MessageManager] Error cleaning up orphaned command output artifacts:", error)
-			})
+		} finally {
+			this.rewinding = false
 		}
 	}
 
