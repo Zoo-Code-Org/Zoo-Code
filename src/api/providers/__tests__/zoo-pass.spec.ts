@@ -146,7 +146,7 @@ describe("ZooPassHandler", () => {
 
 	it.each([
 		{ source: "the configured timeout", configured: 1, options: undefined },
-		{ source: "the caller timeout", configured: 600, options: { timeoutMs: 50 } },
+		{ source: "the caller timeout", configured: 600, options: { timeoutMs: 250 } },
 	])("ends a completion with a stalled body at $source", async ({ configured, options }) => {
 		getZooGatewayModels.mockResolvedValue({})
 		const config = vscode.workspace.getConfiguration()
@@ -154,18 +154,27 @@ describe("ZooPassHandler", () => {
 			...config,
 			get: vi.fn().mockImplementation((key, fallback) => (key === "apiRequestTimeout" ? configured : fallback)),
 		})
+		const events: string[] = []
 		vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-			const body = new ReadableStream({
-				start(controller) {
-					controller.enqueue(new TextEncoder().encode('{"choices":['))
-					init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason), { once: true })
+			const onAbort = (controller: ReadableStreamDefaultController) => {
+				events.push("connection aborted")
+				controller.error(init?.signal?.reason)
+			}
+			const body = new ReadableStream(
+				{
+					start: (controller) =>
+						init?.signal?.addEventListener("abort", () => onAbort(controller), { once: true }),
+					pull: () => void events.push("body read"),
 				},
-			})
+				// Without a buffer, the stream asks for data only when the SDK reads the body.
+				{ highWaterMark: 0 },
+			)
 			return new Response(body, { headers: { "content-type": "application/json" } })
 		})
 		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
 
 		await expect(handler.completePrompt("prompt", options)).rejects.toMatchObject({ name: "TimeoutError" })
+		expect(events).toEqual(["body read", "connection aborted"])
 	})
 
 	it.each([false, true])("uses an inactivity timeout when chunks continue: %s", async (continues) => {
