@@ -19,7 +19,7 @@ export type MistralModelId = keyof typeof mistralModels
 // rate published with their pricing
 // (https://mistral.ai/news/mistral-5). Reporting cache reads without this
 // price would bill them at $0 instead of the vendor rate.
-export const mistralDefaultModelId: MistralModelId = "codestral-latest"
+export const mistralDefaultModelId: MistralModelId = "mistral-5-flash"
 
 export const mistralModels = {
 	"mistral-5-flash": {
@@ -76,6 +76,9 @@ export const mistralModels = {
 		cacheReadsPrice: 0.04,
 	},
 	"codestral-latest": {
+		// Mistral deprecated Codestral on 2026-11-30 and retires it on
+		// 2026-12-31 (https://docs.mistral.ai/getting-started/models).
+		deprecated: true,
 		maxTokens: 8192,
 		contextWindow: 256_000,
 		supportsImages: false,
