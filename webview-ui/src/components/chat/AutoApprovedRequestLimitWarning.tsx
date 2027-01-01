@@ -3,6 +3,7 @@ import { Trans } from "react-i18next"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 
 import type { ClineMessage } from "@roo-code/types"
+import { safeJsonParse } from "@roo/core"
 
 import { vscode } from "@src/utils/vscode"
 import { Button } from "@src/components/ui"
@@ -14,7 +15,9 @@ type AutoApprovedRequestLimitWarningProps = {
 export const AutoApprovedRequestLimitWarning = memo(({ message }: AutoApprovedRequestLimitWarningProps) => {
 	const { t } = useAppTranslation()
 	const [buttonClicked, setButtonClicked] = useState(false)
-	const { count, type = "requests" } = JSON.parse(message.text ?? "{}")
+	// A stale or corrupt persisted text must fall back to the default
+	// wording instead of throwing during render and taking the panel down.
+	const { count, type = "requests" } = safeJsonParse<{ count?: string | number; type?: string }>(message.text) ?? {}
 
 	if (buttonClicked) {
 		return null
