@@ -1,9 +1,21 @@
-import { type ModelInfo, type ProviderSettings, ANTHROPIC_DEFAULT_MAX_TOKENS } from "@roo-code/types"
+import {
+	openAiNativeModels,
+	type ModelInfo,
+	type ProviderSettings,
+	ANTHROPIC_DEFAULT_MAX_TOKENS,
+} from "@roo-code/types"
 
 import { getModelMaxOutputTokens, shouldUseReasoningBudget, shouldUseReasoningEffort } from "../api"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
 describe("getModelMaxOutputTokens", () => {
+	it("reserves the full Chat Latest output budget when format is omitted", () => {
+		const modelId = "chat-latest"
+		const model = openAiNativeModels[modelId]
+
+		expect(getModelMaxOutputTokens({ modelId, model })).toBe(128_000)
+	})
+
 	const mockModel: ModelInfo = {
 		maxTokens: 8192,
 		contextWindow: 200000,
