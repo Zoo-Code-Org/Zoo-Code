@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 // npx vitest src/core/config/__tests__/ProviderSettingsManager.spec.ts
 
 import {
@@ -14,6 +17,7 @@ import { makeExtensionContext } from "../../../test-utils/vscode"
 
 import { hasManagedZooCodeSession } from "../../../services/zoo-code-auth"
 import { ProviderSettingsManager, ProviderProfiles } from "../ProviderSettingsManager"
+import { ProviderCatalogStore } from "../providerCatalogStore"
 
 // `export()` builds an API handler per profile to read model capabilities. Mock
 // buildApiHandler with the real @roo-code/types model definitions so the token-field
@@ -92,6 +96,20 @@ describe("ProviderSettingsManager", () => {
 		mockGlobalState.update.mockResolvedValue(undefined)
 
 		providerSettingsManager = new ProviderSettingsManager(mockContext)
+	})
+
+	it.each(["default", "Work"])("starts with an unconfigured profile (%s)", async (name) => {
+		mockSecrets.get.mockResolvedValue(
+			JSON.stringify({
+				currentApiConfigName: name,
+				apiConfigs: { [name]: { id: "seed-id", rateLimitSeconds: 0, todoListEnabled: true } },
+			}),
+		)
+		await expect(providerSettingsManager.getTaskProfile(name, "seed-id")).resolves.toEqual({
+			profileName: name,
+			profileId: "seed-id",
+			settings: { apiProvider: providerIdentifiers.anthropic, rateLimitSeconds: 0, todoListEnabled: true },
+		})
 	})
 
 	it.each([false, true])("keeps a profile token only for legacy sessions (managed: %s)", async (managed) => {
@@ -1161,6 +1179,22 @@ describe("ProviderSettingsManager", () => {
 			})
 		})
 
+		it("selects and returns the profile from one storage read", async () => {
+			await providerSettingsManager.initialize()
+			const config = { id: "test-id", apiProvider: providerIdentifiers.anthropic, apiKey: "test-key" }
+			mockSecrets.get.mockClear()
+			mockSecrets.get.mockResolvedValueOnce(
+				JSON.stringify({ currentApiConfigName: "default", apiConfigs: { test: config } }),
+			)
+			mockSecrets.get.mockResolvedValue(JSON.stringify({ currentApiConfigName: "default", apiConfigs: {} }))
+
+			await expect(providerSettingsManager.activateProfile({ id: "test-id" })).resolves.toEqual({
+				...config,
+				name: "test",
+			})
+			expect(mockSecrets.get).toHaveBeenCalledOnce()
+		})
+
 		it("should throw error when config does not exist", async () => {
 			mockSecrets.get.mockResolvedValue(
 				JSON.stringify({
@@ -1996,4 +2030,96 @@ describe("ProviderSettingsManager", () => {
 			expect(result.activeProfileId).toBe("local-id")
 		})
 	})
+})
+
+it("migrates raw legacy profiles once when the catalog manager opens", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "provider-manager-open-"))
+	try {
+		let persisted: string | undefined
+		const legacy = vi.fn(async () =>
+			JSON.stringify({
+				currentApiConfigName: "A",
+				apiConfigs: { A: { id: "a", apiProvider: providerIdentifiers.anthropic, apiKey: "legacy-key" } },
+			}),
+		)
+		const context = makeExtensionContext({ secrets: { ...baseContext.secrets, get: legacy } })
+		const store = new ProviderCatalogStore(
+			directory,
+			{
+				get: async () => persisted,
+				store: async (_key, raw) => {
+					persisted = raw
+				},
+			},
+			"catalog",
+		)
+		const open = () => new ProviderSettingsManager(context, undefined, store)
+		const first = open()
+		const second = open()
+		await Promise.all([first.initialize(), second.initialize()])
+		expect(legacy).toHaveBeenCalledOnce()
+		expect((await store.read()).active?.settings.apiKey).toBe("legacy-key")
+
+		await first.resetAllConfigs()
+		await open().initialize()
+		expect(legacy).toHaveBeenCalledOnce()
+		expect((await store.read()).active).toBeUndefined()
+	} finally {
+		await rm(directory, { recursive: true, force: true })
+	}
+})
+
+it("updates the catalog selection and saved profiles without dropping recovery data", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "provider-manager-catalog-"))
+	try {
+		let secret: string | undefined
+		const store = new ProviderCatalogStore(
+			directory,
+			{
+				get: async () => secret,
+				store: async (_key, raw) => {
+					secret = raw
+				},
+			},
+			"catalog",
+		)
+		const recovery = { id: "future", apiProvider: "future-provider", opaque: "recovery-data" }
+		await store.provision(() => ({
+			version: 1,
+			revision: "00000000-0000-4000-8000-000000000001",
+			selectedId: "a",
+			profiles: {
+				A: { id: "a", apiProvider: providerIdentifiers.anthropic, apiKey: "saved-key" },
+				B: { id: "b", apiProvider: providerIdentifiers.openai },
+				Recovery: recovery,
+			},
+		}))
+		const manager = new ProviderSettingsManager(mockContext, undefined, store)
+
+		await expect(manager.activateProfile({ id: "b" })).resolves.toMatchObject({
+			apiProvider: providerIdentifiers.openai,
+			name: "B",
+		})
+		expect((await store.read()).active?.settings).toEqual({ apiProvider: providerIdentifiers.openai })
+		await manager.saveConfig("A", { apiProvider: providerIdentifiers.anthropic, apiKey: "updated-key" })
+		expect((await store.read()).catalog.profiles.Recovery).toEqual(recovery)
+		await expect(manager.saveConfig("Recovery", { apiProvider: providerIdentifiers.anthropic })).rejects.toThrow(
+			"An unreadable profile already uses this name",
+		)
+		const { catalog } = await store.read()
+		await store.update(catalog.revision, (current) => ({
+			...current,
+			selectedId: "empty",
+			profiles: { ...current.profiles, Empty: { id: "empty" } },
+		}))
+		await manager.saveConfig("A", { apiProvider: providerIdentifiers.anthropic })
+		expect((await store.read()).catalog.selectedId).toBe("empty")
+		await manager.saveConfig("Empty", { apiProvider: providerIdentifiers.openai })
+		expect((await store.read()).active?.name).toBe("Empty")
+
+		await manager.resetAllConfigs()
+		expect((await store.read()).catalog.profiles).toEqual({})
+	} finally {
+		await rm(directory, { recursive: true, force: true })
+	}
 })

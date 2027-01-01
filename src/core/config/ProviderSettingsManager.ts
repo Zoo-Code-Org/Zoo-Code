@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { ExtensionContext } from "vscode"
 import { z, ZodError } from "zod"
 import deepEqual from "fast-deep-equal"
@@ -23,6 +24,10 @@ import { buildApiHandler } from "../../api"
 import { hasManagedZooCodeSession } from "../../services/zoo-code-auth"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
+import type { ProviderCatalog, ProviderCatalogRead } from "./providerCatalog"
+import { prepareProviderCatalogMigration } from "./providerCatalogMigration"
+import { ProviderCatalogConflict, ProviderCatalogStore } from "./providerCatalogStore"
+import { taskProviderSnapshot } from "./taskProviderSnapshot"
 
 // Type-safe model migrations mapping
 type ModelMigrations = {
@@ -81,10 +86,19 @@ export class ProviderSettingsManager {
 	}
 
 	private readonly context: ExtensionContext
+	private readonly catalogReads = new WeakMap<
+		ProviderProfiles,
+		{
+			catalog: ProviderCatalog
+			active: Extract<ProviderCatalogRead, { kind: "loaded" }>["active"]
+			readableProfiles: ProviderProfiles["apiConfigs"]
+		}
+	>()
 
 	constructor(
 		context: ExtensionContext,
 		private readonly onImport?: (modeConfigIds: Record<string, string>) => void,
+		private readonly catalogStore?: ProviderCatalogStore,
 	) {
 		this.context = context
 
@@ -108,6 +122,18 @@ export class ProviderSettingsManager {
 	 * Initialize config if it doesn't exist and run migrations.
 	 */
 	public async initialize() {
+		const catalogStore = this.catalogStore
+		if (catalogStore) {
+			await this.lock(() =>
+				catalogStore.open(async () => {
+					const raw = await this.context.secrets.get(this.secretsKey)
+					return raw === undefined
+						? { version: 1, revision: randomUUID(), selectedId: null, profiles: {} }
+						: prepareProviderCatalogMigration(raw)
+				}),
+			)
+			return
+		}
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
@@ -396,21 +422,47 @@ export class ProviderSettingsManager {
 		return modelId
 	}
 
+	private profileEntries(configs: ProviderProfiles["apiConfigs"]): ProviderSettingsEntry[] {
+		return Object.entries(configs).map(([name, settings]) => ({
+			name,
+			id: settings.id || "",
+			apiProvider: settings.apiProvider,
+			modelId: this.cleanModelId(getModelId(settings)),
+		}))
+	}
+
+	/** Read the selection and profile list from the same encrypted record. */
+	public async getCatalogState() {
+		const store = this.catalogStore
+		if (!store) return undefined
+		return this.lock(async () => {
+			const profiles = await this.loadCatalog(store)
+			const snapshot = this.catalogReads.get(profiles)
+			return {
+				active: snapshot?.active,
+				revision: snapshot?.catalog.revision,
+				entries: this.profileEntries(profiles.apiConfigs),
+			}
+		})
+	}
+
+	/** Latest verified catalog state for the synchronous extension API. */
+	public getCachedCatalogState() {
+		const snapshot = this.catalogStore?.getSnapshot()
+		if (!snapshot) return undefined
+		return {
+			active: snapshot.active,
+			entries: this.profileEntries(this.readableCatalogProfiles(snapshot.catalog)),
+			modeApiConfigs: snapshot.catalog.modeProfileIds,
+		}
+	}
+
 	/**
 	 * List all available configs with metadata.
 	 */
 	public async listConfig(): Promise<ProviderSettingsEntry[]> {
 		try {
-			return await this.lock(async () => {
-				const providerProfiles = await this.load()
-
-				return Object.entries(providerProfiles.apiConfigs).map(([name, apiConfig]) => ({
-					name,
-					id: apiConfig.id || "",
-					apiProvider: apiConfig.apiProvider,
-					modelId: this.cleanModelId(getModelId(apiConfig)),
-				}))
-			})
+			return await this.lock(async () => this.profileEntries((await this.load()).apiConfigs))
 		} catch (error) {
 			throw new Error(`Failed to list configs: ${error}`)
 		}
@@ -425,16 +477,54 @@ export class ProviderSettingsManager {
 	public async saveConfig(
 		name: string,
 		config: ProviderSettingsWithId,
-		options: { ifAbsent?: boolean } = {},
+		options: { ifAbsent?: boolean; expectedRevision?: string } = {},
 	): Promise<string> {
+		const { id } = await this.saveProfile(name, config, options)
+		return id
+	}
+
+	/** Save and select a profile with its mode reference in a single catalog write. */
+	public async saveAndActivateConfig(
+		name: string,
+		config: ProviderSettingsWithId,
+		mode: Mode,
+		expectedRevision?: string,
+		modeProfileIds?: Record<string, string>,
+	) {
+		return this.saveProfile(name, config, { mode, expectedRevision, modeProfileIds })
+	}
+
+	private async saveProfile(
+		name: string,
+		config: ProviderSettingsWithId,
+		options: {
+			ifAbsent?: boolean
+			mode?: Mode
+			expectedRevision?: string
+			modeProfileIds?: Record<string, string>
+		},
+	) {
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
+				const loaded = this.catalogReads.get(providerProfiles)
+				if (options.expectedRevision !== undefined && loaded?.catalog.revision !== options.expectedRevision) {
+					throw new ProviderCatalogConflict()
+				}
+				if (!name.trim()) {
+					if (name !== "" || !loaded || options.mode === undefined || loaded.catalog.selectedId) {
+						throw new Error("Invalid provider profile name")
+					}
+					name = "default"
+					for (let suffix = 2; Object.hasOwn(loaded.catalog.profiles, name); suffix++) {
+						name = `default ${suffix}`
+					}
+				}
 				// Preserve the existing ID if this is an update to an existing config.
 				const existing = Object.hasOwn(providerProfiles.apiConfigs, name)
 					? providerProfiles.apiConfigs[name]
 					: undefined
-				if (options.ifAbsent && existing) return existing.id || ""
+				if (options.ifAbsent && existing) return { id: existing.id || "", name, settings: existing }
 
 				const existingId = existing?.id
 				const id = config.id || existingId || this.generateId()
@@ -457,9 +547,27 @@ export class ProviderSettingsManager {
 				) {
 					delete filteredConfig.zooSessionToken
 				}
-				providerProfiles.apiConfigs[name] = { ...filteredConfig, id }
+				if (name === "__proto__") throw new Error("Invalid provider profile name")
+				const entry = { ...filteredConfig, id }
+				providerProfiles.apiConfigs[name] = entry
+				if (options.mode !== undefined) {
+					if (!loaded) throw new Error("An authoritative catalog is required to save and select a profile")
+					const { settings } = taskProviderSnapshot(
+						{ profiles: { ...loaded.catalog.profiles, [name]: entry }, selectedId: id },
+						{ kind: "current" },
+					)
+					providerProfiles.currentApiConfigName = name
+					providerProfiles.modeApiConfigs = {
+						...providerProfiles.modeApiConfigs,
+						[options.mode]: id,
+						...options.modeProfileIds,
+					}
+					await this.store(providerProfiles)
+					if (options.modeProfileIds) this.onImport?.({ ...providerProfiles.modeApiConfigs })
+					return { id, name, settings }
+				}
 				await this.store(providerProfiles)
-				return id
+				return { id, name, settings: filteredConfig }
 			})
 		} catch (error) {
 			throw new Error(`Failed to save config: ${error}`)
@@ -486,40 +594,43 @@ export class ProviderSettingsManager {
 		})
 	}
 
+	/** Read task settings without activating a profile or changing mode defaults. */
+	public async getTaskProfile(name?: string, profileId?: string) {
+		return this.lock(async () => {
+			if (this.catalogStore) {
+				const { catalog } = await this.catalogStore.read()
+				return taskProviderSnapshot(catalog, { kind: "saved", name, profileId })
+			}
+			const { apiConfigs } = await this.load()
+			return taskProviderSnapshot({ profiles: apiConfigs, selectedId: null }, { kind: "saved", name, profileId })
+		})
+	}
+
+	private findProfile(
+		profiles: ProviderProfiles,
+		params: { name: string } | { id: string },
+	): ProviderSettingsWithId & { name: string } {
+		const configs = profiles.apiConfigs
+		if ("name" in params) {
+			if (!Object.hasOwn(configs, params.name)) {
+				throw new Error(`Config with name '${params.name}' not found`)
+			}
+			return { ...configs[params.name], name: params.name }
+		}
+
+		const matches = Object.entries(configs).filter(([, settings]) => settings.id === params.id)
+		if (matches.length !== 1) {
+			throw new Error(`Config with ID '${params.id}' is unavailable`)
+		}
+		const [name, settings] = matches[0]
+		return { ...settings, name }
+	}
+
 	public async getProfile(
 		params: { name: string } | { id: string },
 	): Promise<ProviderSettingsWithId & { name: string }> {
 		try {
-			return await this.lock(async () => {
-				const providerProfiles = await this.load()
-				let name: string
-				let providerSettings: ProviderSettingsWithId
-
-				if ("name" in params) {
-					name = params.name
-
-					if (!providerProfiles.apiConfigs[name]) {
-						throw new Error(`Config with name '${name}' not found`)
-					}
-
-					providerSettings = providerProfiles.apiConfigs[name]
-				} else {
-					const id = params.id
-
-					const entry = Object.entries(providerProfiles.apiConfigs).find(
-						([_, apiConfig]) => apiConfig.id === id,
-					)
-
-					if (!entry) {
-						throw new Error(`Config with ID '${id}' not found`)
-					}
-
-					name = entry[0]
-					providerSettings = entry[1]
-				}
-
-				return { name, ...providerSettings }
-			})
+			return await this.lock(async () => this.findProfile(await this.load(), params))
 		} catch (error) {
 			throw new Error(`Failed to get profile: ${error instanceof Error ? error.message : error}`)
 		}
@@ -530,19 +641,79 @@ export class ProviderSettingsManager {
 	 */
 	public async activateProfile(
 		params: { name: string } | { id: string },
+		mode?: Mode,
 	): Promise<ProviderSettingsWithId & { name: string }> {
-		const { name, ...providerSettings } = await this.getProfile(params)
-
 		try {
 			return await this.lock(async () => {
 				const providerProfiles = await this.load()
-				providerProfiles.currentApiConfigName = name
+				const profile = this.findProfile(providerProfiles, params)
+				const loaded = this.catalogReads.get(providerProfiles)
+				if (loaded) {
+					const selected = taskProviderSnapshot(loaded.catalog, { kind: "saved", name: profile.name })
+					providerProfiles.currentApiConfigName = profile.name
+					if (mode !== undefined && selected.profileId) {
+						;(providerProfiles.modeApiConfigs ??= {})[mode] = selected.profileId
+					}
+					await this.store(providerProfiles)
+					return { ...selected.settings, name: profile.name, id: selected.profileId }
+				}
+				providerProfiles.currentApiConfigName = profile.name
 				await this.store(providerProfiles)
-				return { name, ...providerSettings }
+				return profile
 			})
 		} catch (error) {
 			throw new Error(`Failed to activate profile: ${error instanceof Error ? error.message : error}`)
 		}
+	}
+
+	public async renameCatalogProfile(oldName: string, newName: string, expectedId: string) {
+		const store = this.catalogStore
+		if (!store) throw new Error("An authoritative catalog is required to rename a profile")
+		await this.lock(async () => {
+			const { catalog } = await store.read()
+			await store.update(catalog.revision, (current) => {
+				const entry = this.catalogEntry(current, oldName, expectedId)
+				if (!newName || newName === "__proto__" || Object.hasOwn(current.profiles, newName)) {
+					throw new Error("The replacement profile name is unavailable")
+				}
+				const profiles = { ...current.profiles }
+				delete profiles[oldName]
+				profiles[newName] = entry
+				return { ...current, profiles }
+			})
+		})
+	}
+
+	private catalogEntry(catalog: ProviderCatalog, name: string, expectedId: string) {
+		const entry = Object.hasOwn(catalog.profiles, name) ? catalog.profiles[name] : undefined
+		const identity = z.object({ id: z.string().min(1) }).safeParse(entry)
+		if (!identity.success || identity.data.id !== expectedId) {
+			throw new Error("The saved provider profile changed")
+		}
+		return entry
+	}
+
+	public async deleteCatalogProfile(name: string, expectedId: string) {
+		const store = this.catalogStore
+		if (!store) throw new Error("An authoritative catalog is required to delete a profile")
+		await this.lock(async () => {
+			const { catalog } = await store.read()
+			await store.update(catalog.revision, (current) => {
+				this.catalogEntry(current, name, expectedId)
+				const profiles = { ...current.profiles }
+				delete profiles[name]
+				const modeProfileIds = current.modeProfileIds
+					? Object.fromEntries(Object.entries(current.modeProfileIds).filter(([, id]) => id !== expectedId))
+					: undefined
+				return {
+					...current,
+					profiles,
+					selectedId: current.selectedId === expectedId ? null : current.selectedId,
+					modeProfileIds,
+					cloudProfileIds: current.cloudProfileIds?.filter((id) => id !== expectedId),
+				}
+			})
+		})
 	}
 
 	/**
@@ -601,6 +772,18 @@ export class ProviderSettingsManager {
 		} catch (error) {
 			throw new Error(`Failed to set mode config: ${error}`)
 		}
+	}
+
+	public async setCatalogModeConfigs(modeProfileIds: Record<string, string>, expectedRevision: string) {
+		const store = this.catalogStore
+		if (!store) throw new Error("An authoritative catalog is required to set mode profiles")
+		await this.lock(async () => {
+			const { catalog } = await store.update(expectedRevision, (current) => ({
+				...current,
+				modeProfileIds: { ...current.modeProfileIds, ...modeProfileIds },
+			}))
+			this.onImport?.({ ...catalog.modeProfileIds })
+		})
 	}
 
 	/**
@@ -697,7 +880,12 @@ export class ProviderSettingsManager {
 	public async import(providerProfiles: ProviderProfiles) {
 		try {
 			await this.lock(async () => {
-				await this.store(providerProfiles)
+				if (this.catalogStore) {
+					const current = await this.loadCatalog(this.catalogStore)
+					await this.store(Object.assign(current, providerProfiles), { replaceSelection: true })
+				} else {
+					await this.store(providerProfiles)
+				}
 				this.onImport?.({ ...providerProfiles.modeApiConfigs })
 			})
 		} catch (error) {
@@ -710,7 +898,11 @@ export class ProviderSettingsManager {
 	 */
 	public async resetAllConfigs() {
 		return await this.lock(async () => {
-			await this.context.secrets.delete(this.secretsKey)
+			if (this.catalogStore) {
+				await this.catalogStore.reset()
+			} else {
+				await this.context.secrets.delete(this.secretsKey)
+			}
 		})
 	}
 
@@ -718,7 +910,44 @@ export class ProviderSettingsManager {
 		return `${ProviderSettingsManager.SCOPE_PREFIX}api_config`
 	}
 
+	private readableCatalogProfiles(catalog: ProviderCatalog) {
+		return Object.fromEntries(
+			Object.entries(catalog.profiles).flatMap(([name, raw]) => {
+				const parsed = providerSettingsWithIdSchema.safeParse(raw)
+				return parsed.success ? [[name, parsed.data] as const] : []
+			}),
+		)
+	}
+
+	private async loadCatalog(store: ProviderCatalogStore): Promise<ProviderProfiles> {
+		const { catalog, active } = await store.read()
+		const apiConfigs = this.readableCatalogProfiles(catalog)
+		const currentApiConfigName = active?.name ?? ""
+		const profiles = {
+			apiConfigs,
+			currentApiConfigName,
+			modeApiConfigs: catalog.modeProfileIds,
+			cloudProfileIds: catalog.cloudProfileIds,
+		}
+		this.catalogReads.set(profiles, { catalog, active, readableProfiles: structuredClone(apiConfigs) })
+		return profiles
+	}
+
+	private toCatalog(catalog: ProviderCatalog, profiles: ProviderProfiles): ProviderCatalog {
+		const selected = Object.hasOwn(profiles.apiConfigs, profiles.currentApiConfigName)
+			? profiles.apiConfigs[profiles.currentApiConfigName]
+			: undefined
+		return {
+			...catalog,
+			profiles: profiles.apiConfigs,
+			selectedId: selected?.id || null,
+			modeProfileIds: profiles.modeApiConfigs,
+			cloudProfileIds: profiles.cloudProfileIds,
+		}
+	}
+
 	private async load(): Promise<ProviderProfiles> {
+		if (this.catalogStore) return this.loadCatalog(this.catalogStore)
 		try {
 			const content = await this.context.secrets.get(this.secretsKey)
 
@@ -807,7 +1036,41 @@ export class ProviderSettingsManager {
 		return apiConfig
 	}
 
-	private async store(providerProfiles: ProviderProfiles) {
+	private async store(providerProfiles: ProviderProfiles, options: { replaceSelection?: boolean } = {}) {
+		if (this.catalogStore) {
+			const loaded = this.catalogReads.get(providerProfiles)
+			if (!loaded) throw new Error("Provider profiles must be read before updating the catalog")
+			const { catalog, readableProfiles } = loaded
+			const next = this.toCatalog(catalog, providerProfiles)
+			const profiles = Object.fromEntries(
+				Object.entries(catalog.profiles).filter(([name]) => !Object.hasOwn(readableProfiles, name)),
+			)
+			for (const [name, profile] of Object.entries(providerProfiles.apiConfigs)) {
+				if (!Object.hasOwn(readableProfiles, name) && Object.hasOwn(profiles, name)) {
+					throw new Error("An unreadable profile already uses this name")
+				}
+				profiles[name] = deepEqual(profile, readableProfiles[name]) ? catalog.profiles[name] : profile
+			}
+			// An unavailable selected profile can still be repaired. Keep its ID
+			// on unrelated writes while its entry remains in the catalog.
+			const selectedId =
+				next.selectedId ??
+				(!options.replaceSelection &&
+				!providerProfiles.currentApiConfigName &&
+				catalog.selectedId &&
+				Object.values(profiles).some(
+					(entry) =>
+						typeof entry === "object" &&
+						entry !== null &&
+						Object.hasOwn(entry, "id") &&
+						"id" in entry &&
+						entry.id === catalog.selectedId,
+				)
+					? catalog.selectedId
+					: null)
+			await this.catalogStore.update(catalog.revision, () => ({ ...next, profiles, selectedId }))
+			return
+		}
 		try {
 			await this.context.secrets.store(this.secretsKey, JSON.stringify(providerProfiles, null, 2))
 		} catch (error) {

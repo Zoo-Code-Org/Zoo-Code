@@ -36,6 +36,16 @@ describe("provider handoff decisions", () => {
 		expect(parent.apiConfiguration).toBe(parentConfiguration)
 	})
 
+	it("keeps inline settings when a child uses a different mode", () => {
+		const selected = selectHandoffExecutionContext({ ...parent, usesInlineProvider: true }, "ask", "code", false, {
+			name: "ask-profile",
+			apiConfiguration: savedConfiguration,
+		})
+
+		expect(selected).toMatchObject({ mode: "ask", usesInlineProvider: true, apiConfiguration: parentConfiguration })
+		expect(selected.apiConfigName).toBeUndefined()
+	})
+
 	it("derives task limits from the effective handoff configuration", () => {
 		const handoff = selectHandoffExecutionContext(parent, "ask", "code", false, {
 			name: "ask-profile",

@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import { isCanonicalMcpToolName } from "./mcp.js"
 
+import { taskProviderTuningSchema } from "./provider-settings.js"
 import { todoItemSchema } from "./todo.js"
 
 /**
@@ -54,6 +55,9 @@ export const historyItemSchema = z.object({
 	size: z.number().optional(),
 	workspace: z.string().optional(),
 	mode: z.string().optional(),
+	apiConfigId: z.string().optional(),
+	usesInlineProvider: z.boolean().optional(),
+	providerTuning: taskProviderTuningSchema.optional(),
 	apiConfigName: z.string().optional(), // Provider profile name for sticky profile feature
 	status: z.enum(["active", "completed", "delegated", "interrupted"]).optional(),
 	delegatedToId: z.string().optional(), // Last child this parent delegated to

@@ -4,16 +4,24 @@ EXTENDS Naturals
    Expect missing, invalid and duplicate IDs to resolve to no credentials. *)
 (* Cost: one resolution with bounded counts. Profile schema is an oracle.
    Source tests check the selected endpoint and key together. *)
-(* Result: base passed with 12 states. Fallback violated BoundSelection in 7 states. *)
-CONSTANT Fallback
-VARIABLES matches, valid, result
-vars == <<matches, valid, result>>
-Init == /\ matches \in 0..2 /\ valid \in BOOLEAN /\ result = "pending"
+(* Result: base passed in 18 distinct states. Fallback failed in 10 states. *)
+(* Review ratchet: an unrelated save clearing an unavailable selected ID failed PreserveSelection in 16 states. *)
+CONSTANTS Fallback, DropUnavailableSelection
+VARIABLES matches, kind, result, selection
+vars == <<matches, kind, result, selection>>
+Init == /\ matches \in 0..2 /\ kind \in {"bound", "seed", "unbound"} /\ result = "pending" /\ selection = "selected"
+Expected == CASE matches = 1 /\ kind = "bound" -> "selected"
+              [] matches = 1 /\ kind = "seed" -> "keyless"
+              [] OTHER -> "unavailable"
 Resolve == /\ result = "pending"
-           /\ result' = IF matches = 1 /\ valid THEN "selected"
-                        ELSE IF Fallback THEN "previous" ELSE "unavailable"
-           /\ UNCHANGED <<matches, valid>>
-Spec == Init /\ [][Resolve]_vars
+           /\ result' = IF Fallback /\ Expected = "unavailable" THEN "previous" ELSE Expected
+           /\ UNCHANGED <<matches, kind, selection>>
+(* An unrelated save keeps a selected ID while its entry is present. *)
+Save == /\ matches = 1 /\ kind = "unbound"
+        /\ selection' = IF DropUnavailableSelection THEN "none" ELSE selection
+        /\ UNCHANGED <<matches, kind, result>>
+Spec == Init /\ [][Resolve \/ Save]_vars
+PreserveSelection == selection = "selected"
 BoundSelection == result = "pending" \/
-                  result = IF matches = 1 /\ valid THEN "selected" ELSE "unavailable"
+                  result = Expected
 ====

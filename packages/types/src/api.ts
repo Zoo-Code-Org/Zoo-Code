@@ -19,6 +19,9 @@ export interface TaskApiConversationHistorySequence {
 export interface RooCodeAPI extends EventEmitter<RooCodeAPIEvents> {
 	/**
 	 * Starts a new task with an optional initial message and images.
+	 * A named profile supplies the provider and credentials. Model and limit
+	 * overrides apply to the task and stay with it when resumed. Without a
+	 * profile name, an explicit provider uses only the supplied credentials.
 	 * @param task Optional initial task message.
 	 * @param images Optional array of image data URIs (e.g., "data:image/webp;base64,...").
 	 * @returns The ID of the new task.
@@ -37,9 +40,10 @@ export interface RooCodeAPI extends EventEmitter<RooCodeAPIEvents> {
 	/**
 	 * Resumes a task with the given ID.
 	 * @param taskId The ID of the task to resume.
+	 * @param options Optional saved profile ID to use instead of the original provider.
 	 * @throws Error if the task is not found in the task history.
 	 */
-	resumeTask(taskId: string): Promise<void>
+	resumeTask(taskId: string, options?: { replacementProfileId?: string }): Promise<void>
 	/**
 	 * Checks if a task with the given ID is in the task history.
 	 * @param taskId The ID of the task to check.

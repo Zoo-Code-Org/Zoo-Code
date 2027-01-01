@@ -11,6 +11,9 @@
 		"requesty_deep_link_detail": "Thao tác này sẽ thay thế nhà cung cấp hiện tại. Các yêu cầu tiếp theo có thể gửi nội dung cuộc trò chuyện và không gian làm việc của bạn đến:\n{{url}}\n\nChỉ tiếp tục nếu bạn đã yêu cầu các thông tin xác thực này và tin tưởng đích đến này."
 	},
 	"errors": {
+		"task_provider_recovery_title": "Nhà cung cấp của tác vụ này không khả dụng",
+		"task_provider_recovery_prompt": "Chọn một hồ sơ để tiếp tục tác vụ và gửi cuộc trò chuyện cho nhà cung cấp đó",
+		"task_provider_recovery_no_profiles": "Tạo hồ sơ nhà cung cấp trong phần Cài đặt trước khi tiếp tục tác vụ.",
 		"invalid_data_uri": "Định dạng URI dữ liệu không hợp lệ",
 		"error_copying_image": "Lỗi khi sao chép hình ảnh: {{errorMessage}}",
 		"error_saving_image": "Lỗi khi lưu hình ảnh: {{errorMessage}}",

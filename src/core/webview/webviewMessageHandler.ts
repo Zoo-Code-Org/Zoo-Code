@@ -658,6 +658,11 @@ export const webviewMessageHandler = async (
 						return
 					}
 
+					if (provider.contextProxy.providerCatalogStore) {
+						await provider.postMessageToWebview({ type: "listApiConfig", listApiConfig })
+						return
+					}
+
 					if (listApiConfig.length === 1) {
 						// Check if first time init then sync with exist config.
 						if (!checkExistKey(listApiConfig[0])) {
@@ -2829,8 +2834,24 @@ export const webviewMessageHandler = async (
 			}
 			break
 		case "upsertApiConfiguration":
-			if (message.text && message.apiConfiguration) {
-				await provider.upsertProviderProfile(message.text, message.apiConfiguration)
+			if (
+				(message.text || (message.text === "" && provider.contextProxy.providerCatalogStore)) &&
+				message.apiConfiguration
+			) {
+				if (provider.contextProxy.providerCatalogStore) {
+					if (typeof message.catalogRevision !== "string") {
+						void vscode.window.showWarningMessage(t("common:errors.save_api_config"))
+						break
+					}
+					await provider.upsertProviderProfile(
+						message.text,
+						message.apiConfiguration,
+						true,
+						message.catalogRevision,
+					)
+				} else {
+					await provider.upsertProviderProfile(message.text, message.apiConfiguration)
+				}
 			}
 			break
 		case "updateProfileModel": {
@@ -2843,18 +2864,41 @@ export const webviewMessageHandler = async (
 				typeof patch === "object" &&
 				!Array.isArray(patch)
 			) {
-				await provider.updateProfileModel(message.text, expectedProvider, patch)
+				if (provider.contextProxy.providerCatalogStore) {
+					if (typeof message.catalogRevision !== "string") {
+						void vscode.window.showWarningMessage(t("common:errors.update_profile_model"))
+						break
+					}
+					await provider.updateProfileModel(message.text, expectedProvider, patch, message.catalogRevision)
+				} else {
+					await provider.updateProfileModel(message.text, expectedProvider, patch)
+				}
 			}
 			break
 		}
 		case "renameApiConfiguration":
-			if (message.values && message.apiConfiguration) {
+			if (message.values) {
 				try {
-					const { oldName, newName } = message.values
+					const { oldName, newName, profileId } = message.values
 
 					if (oldName === newName) {
 						break
 					}
+
+					if (provider.contextProxy.providerCatalogStore) {
+						if (
+							typeof oldName !== "string" ||
+							typeof newName !== "string" ||
+							typeof profileId !== "string"
+						) {
+							throw new Error("Missing catalog profile identity")
+						}
+						await provider.providerSettingsManager.renameCatalogProfile(oldName, newName, profileId)
+						await provider.postStateToWebview()
+						break
+					}
+
+					if (!message.apiConfiguration) break
 
 					// Load the old configuration to get its ID.
 					const { id } = await provider.providerSettingsManager.getProfile({ name: oldName })
@@ -2880,7 +2924,7 @@ export const webviewMessageHandler = async (
 		case "loadApiConfiguration":
 			if (message.text) {
 				try {
-					await provider.activateProviderProfile({ name: message.text })
+					await provider.activateProviderProfile({ name: message.text }, { allowInlineRebind: true })
 				} catch (error) {
 					provider.log(
 						`Error load api configuration: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
@@ -2892,7 +2936,7 @@ export const webviewMessageHandler = async (
 		case "loadApiConfigurationById":
 			if (message.text) {
 				try {
-					await provider.activateProviderProfile({ id: message.text })
+					await provider.activateProviderProfile({ id: message.text }, { allowInlineRebind: true })
 				} catch (error) {
 					provider.log(
 						`Error load api configuration by ID: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
@@ -2914,6 +2958,19 @@ export const webviewMessageHandler = async (
 				}
 
 				const oldName = message.text
+
+				if (provider.contextProxy.providerCatalogStore) {
+					try {
+						const profileId = message.values?.profileId
+						if (typeof profileId !== "string") throw new Error("Missing catalog profile identity")
+						await provider.providerSettingsManager.deleteCatalogProfile(oldName, profileId)
+						await provider.postStateToWebview()
+					} catch (error) {
+						provider.log(`Error deleting catalog profile: ${error}`)
+						void vscode.window.showErrorMessage(t("common:errors.delete_api_config"))
+					}
+					break
+				}
 
 				const newName = (await provider.providerSettingsManager.listConfig()).filter(
 					(c) => c.name !== oldName,

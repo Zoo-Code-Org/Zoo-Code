@@ -414,6 +414,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * @see {@link taskApiConfigName} - For sync access after initialization
 	 */
 	private _taskApiConfigName: string | undefined
+	private _taskApiConfigId: string | undefined
 
 	/**
 	 * Promise that resolves when the task API config name has been initialized.
@@ -902,15 +903,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// Store the task's mode and API config name when it's created.
 		// For history items, use the stored values; for new tasks, we'll set them
 		// after getting state.
+		this.usesInlineProvider = handoffExecutionContext?.usesInlineProvider ?? historyItem?.usesInlineProvider
+		this.providerTuning = handoffExecutionContext?.providerTuning ?? historyItem?.providerTuning
 		if (handoffExecutionContext) {
 			this._taskMode = handoffExecutionContext.mode
 			this._taskApiConfigName = handoffExecutionContext.apiConfigName
+			this._taskApiConfigId = handoffExecutionContext.apiConfigId
 			this.taskModeReady = Promise.resolve()
 			this.taskApiConfigReady = Promise.resolve()
 			TelemetryService.instance.captureTaskCreated(this.taskId)
 		} else if (historyItem) {
 			this._taskMode = historyItem.mode || defaultModeSlug
 			this._taskApiConfigName = historyItem.apiConfigName
+			this._taskApiConfigId = historyItem.apiConfigId
 			this.taskModeReady = Promise.resolve()
 			this.taskApiConfigReady = Promise.resolve()
 			TelemetryService.instance.captureTaskRestarted(this.taskId)
@@ -1223,7 +1228,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * @param apiConfigName - The new API config name to set
 	 * @internal
 	 */
-	public setTaskApiConfigName(apiConfigName: string | undefined): void {
+	public get taskApiConfigId(): string | undefined {
+		return this._taskApiConfigId
+	}
+
+	public usesInlineProvider?: boolean
+	public providerTuning?: HistoryItem["providerTuning"]
+
+	public setTaskApiConfigName(apiConfigName: string | undefined, apiConfigId?: string): void {
+		this._taskApiConfigId = apiConfigId
+		this.usesInlineProvider = undefined
+		this.providerTuning = undefined
 		this._taskApiConfigName = apiConfigName
 	}
 
@@ -1989,6 +2004,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				globalStoragePath: this.globalStoragePath,
 				workspace: this.cwd,
 				mode: this._taskMode || defaultModeSlug, // Use the task's own mode, not the current provider mode.
+				apiConfigId: this._taskApiConfigId,
+				usesInlineProvider: this.usesInlineProvider,
+				providerTuning: this.providerTuning,
 				apiConfigName: this._taskApiConfigName, // Use the task's own provider profile, not the current provider profile.
 				initialStatus: this.initialStatus,
 				attachedMcpToolNames: this.mcpToolSelection.initialized ? [...this.attachedMcpToolNames] : undefined,
@@ -2828,7 +2846,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					// Update this task's API configuration to match the new profile
 					// This ensures the parser state is synchronized with the selected model
 					const newState = await provider.getState()
-					this.setTaskApiConfigName(newState?.currentApiConfigName ?? providerProfile)
+					const name = newState?.currentApiConfigName ?? providerProfile
+					if (name !== this._taskApiConfigName) this.setTaskApiConfigName(name)
 					if (newState?.apiConfiguration) {
 						this.updateApiConfiguration(newState.apiConfiguration)
 					}

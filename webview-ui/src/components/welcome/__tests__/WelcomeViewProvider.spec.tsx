@@ -232,20 +232,30 @@ describe("WelcomeViewProvider", () => {
 		})
 	})
 
-	it("saves the configured provider from setup", () => {
+	it.each([false, true])("saves the configured provider from setup (catalog: %s)", (catalog) => {
 		const apiConfiguration = {
 			apiProvider: providerIdentifiers.openrouter,
 			openRouterApiKey: "test-key",
 			openRouterModelId: openRouterDefaultModelId,
 		}
-		renderWelcomeViewProvider({ apiConfiguration })
+		renderWelcomeViewProvider({
+			apiConfiguration,
+			...(catalog
+				? {
+						currentApiConfigName: "",
+						providerCatalogRevision: "setup-revision",
+						listApiConfigMeta: [{ name: "default", id: "existing-default" }],
+					}
+				: {}),
+		})
 
 		fireEvent.click(screen.getByTestId("button-primary"))
 		fireEvent.click(screen.getByText(/welcome:providerSignup.finish/))
 
 		expect(vscode.postMessage).toHaveBeenCalledWith({
 			type: "upsertApiConfiguration",
-			text: "default",
+			text: catalog ? "default 2" : "default",
+			...(catalog ? { catalogRevision: "setup-revision" } : {}),
 			apiConfiguration,
 		})
 	})

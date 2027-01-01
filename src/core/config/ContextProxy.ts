@@ -22,6 +22,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { logger } from "../../utils/logging"
 import { supportPrompt } from "../../shared/support-prompt"
+import type { ProviderCatalogStore } from "./providerCatalogStore"
 import { downgradeLegacyRooConfig } from "./routerRemoval"
 
 type GlobalStateKey = keyof GlobalState
@@ -85,11 +86,17 @@ export class ContextProxy {
 	private secretCache: SecretState
 	private _isInitialized = false
 
-	constructor(context: vscode.ExtensionContext) {
+	constructor(
+		context: vscode.ExtensionContext,
+		readonly providerCatalogStore?: ProviderCatalogStore,
+	) {
 		this.originalContext = context
 		this.stateCache = {}
 		this.secretCache = {}
 		this._isInitialized = false
+		if (providerCatalogStore && typeof context.secrets.onDidChange === "function") {
+			context.subscriptions.push(providerCatalogStore.watch(context.secrets.onDidChange))
+		}
 	}
 
 	public get isInitialized() {

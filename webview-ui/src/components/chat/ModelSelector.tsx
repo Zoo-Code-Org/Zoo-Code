@@ -91,7 +91,7 @@ export const ModelSelector = ({
 	const searchInputRef = React.useRef<HTMLInputElement>(null)
 	const portalContainer = useRooPortal("roo-portal")
 	const { t } = useAppTranslation()
-	const { organizationAllowList, currentApiConfigName } = useExtensionState()
+	const { organizationAllowList, currentApiConfigName, providerCatalogRevision } = useExtensionState()
 
 	const providerRaw = apiConfiguration.apiProvider || providerIdentifiers.openrouter
 	const provider: ProviderName | undefined = isRetiredProvider(providerRaw) ? undefined : providerRaw
@@ -160,9 +160,10 @@ export const ModelSelector = ({
 				type: "updateProfileModel",
 				text: currentApiConfigName,
 				values: { expectedProvider: provider, patch },
+				...(providerCatalogRevision == null ? {} : { catalogRevision: providerCatalogRevision }),
 			})
 		},
-		[currentApiConfigName, provider],
+		[currentApiConfigName, provider, providerCatalogRevision],
 	)
 
 	const handleSelect = React.useCallback(

@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { providerIdentifiers } from "@roo-code/types"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -58,6 +59,37 @@ describe("SettingsView – saving the time and date settings", () => {
 		expect(screen.getByTestId("save-button")).toBeDisabled()
 		// The messages that never waited for an answer still go out as before.
 		expect(posted("upsertApiConfiguration")).toHaveLength(1)
+	})
+
+	it("saves the selected profile without copying the task-only credentials", async () => {
+		const savedSettings = { apiProvider: providerIdentifiers.anthropic, apiKey: "saved-key" }
+		renderWithExtensionState(<SettingsView onDone={vi.fn()} targetSection="language" />, {
+			state: {
+				currentApiConfigName: "previous-profile",
+				apiConfiguration: { apiProvider: providerIdentifiers.openai, openAiApiKey: "inline-key" },
+				providerCatalogRevision: "form-revision",
+				settingsProviderProfile: { name: "saved-profile", settings: savedSettings },
+			},
+		})
+		await editDisplaySetting()
+
+		await act(async () => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "state", state: { providerCatalogRevision: "incoming-revision" } },
+				}),
+			)
+		})
+		fireEvent.click(screen.getByTestId("save-button"))
+
+		expect(posted("upsertApiConfiguration")).toEqual([
+			{
+				type: "upsertApiConfiguration",
+				text: "saved-profile",
+				apiConfiguration: savedSettings,
+				catalogRevision: "form-revision",
+			},
+		])
 	})
 
 	it("clears the unsaved flag once the host confirms the save", async () => {

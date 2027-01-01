@@ -11,6 +11,9 @@
 		"requesty_deep_link_detail": "這將替換目前啟用的提供者。後續請求可能會將您的對話和工作區內容傳送到：\n{{url}}\n\n僅當您主動要求了這些憑證並且信任此目標時才繼續。"
 	},
 	"errors": {
+		"task_provider_recovery_title": "此任務的供應商無法使用",
+		"task_provider_recovery_prompt": "選擇設定檔以繼續任務，並將對話傳送給該供應商",
+		"task_provider_recovery_no_profiles": "繼續任務前，請先在設定中建立供應商設定檔。",
 		"invalid_data_uri": "資料 URI 格式無效",
 		"error_copying_image": "複製圖片時發生錯誤：{{errorMessage}}",
 		"error_saving_image": "儲存圖片時發生錯誤：{{errorMessage}}",

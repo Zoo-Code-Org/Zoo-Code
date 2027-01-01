@@ -6,8 +6,11 @@ import * as vscode from "vscode"
 import { RooCodeEventName, historyItemSchema, type HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
+import { API } from "../../../extension/api"
+import { makeClineProviderFactory } from "../../../test-utils/provider"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
 import { ContextProxy } from "../../config/ContextProxy"
+import { ProviderCatalogStore } from "../../config/providerCatalogStore"
 import { presentAssistantMessage } from "../../assistant-message/presentAssistantMessage"
 import { Task } from "../../task/Task"
 import {
@@ -19,10 +22,12 @@ import {
 } from "../../task-persistence"
 import * as taskMessages from "../../task-persistence/taskMessages"
 import { ClineProvider } from "../ClineProvider"
+import { webviewMessageHandler } from "../webviewMessageHandler"
 import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { GlobalFileNames } from "../../../shared/globalFileNames"
 
-// Editor services and telemetry are external to the return protocol.
+// Editor services, telemetry and IPC are external to the return protocol.
+vi.mock("@roo-code/ipc", () => ({ IpcServer: class {} }))
 vi.mock("vscode", async (importOriginal) => ({
 	...(await importOriginal<typeof import("vscode")>()),
 	RelativePattern: class {
@@ -179,6 +184,344 @@ describe("subtask return production contract (#2677)", () => {
 		vi.restoreAllMocks()
 		await fs.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
 	})
+
+	it("reads a supplied catalog and starts tasks without falling back to legacy credentials", async () => {
+		const context = provider.context
+		let saved: string | undefined
+		const write = vi.fn(async (_key: string, raw: string) => {
+			saved = raw
+		})
+		const catalog = new ProviderCatalogStore(
+			await fs.mkdtemp(path.join(storage, "catalog-")),
+			{
+				get: async () => saved,
+				store: write,
+			},
+			"catalog",
+		)
+		await catalog.open(() => ({
+			version: 1,
+			revision: "00000000-0000-4000-8000-000000000001",
+			selectedId: "before",
+			profiles: {
+				Before: { id: "before", apiProvider: providerIdentifiers.openai, openAiApiKey: "prior-key" },
+				Keyless: { id: "keyless", apiProvider: providerIdentifiers.openai },
+			},
+		}))
+		const proxy = new ContextProxy(context, catalog)
+		await proxy.initialize()
+		await proxy.setProviderSettings({ apiProvider: providerIdentifiers.openai, openAiApiKey: "legacy-key" })
+		const view = new ClineProvider(
+			context,
+			vscode.window.createOutputChannel("catalog test"),
+			"sidebar",
+			proxy,
+			new WebviewFocusTracker(),
+		)
+		const api = new API(vscode.window.createOutputChannel("catalog API"), view, makeClineProviderFactory())
+		const mirror = vi.spyOn(proxy, "setProviderSettings")
+		await proxy.setValue("mode", "code")
+
+		try {
+			expect((await view.getState()).apiConfiguration.openAiApiKey).toBe("prior-key")
+			expect(api.getProfiles()).toEqual(["Before", "Keyless"])
+			expect(api.getActiveProfile()).toBe("Before")
+			expect(api.getConfiguration().openAiApiKey).toBeUndefined()
+			await expect(
+				api.createProfile("Before", { apiProvider: providerIdentifiers.openai, openAiApiKey: "duplicate-key" }),
+			).rejects.toThrow('Profile with name "Before" already exists')
+			write.mockClear()
+			await expect(api.setActiveProfile("Keyless")).resolves.toBe("Keyless")
+			expect(write).toHaveBeenCalledOnce()
+			expect((await catalog.read()).catalog).toMatchObject({
+				selectedId: "keyless",
+				modeProfileIds: { code: "keyless" },
+			})
+
+			write.mockClear()
+			const id = await api.updateProfile("Before", {
+				apiProvider: providerIdentifiers.openai,
+				openAiApiKey: "rotated-key",
+			})
+			expect(id).toBe("before")
+			expect(write).toHaveBeenCalledOnce()
+			expect((await catalog.read()).catalog).toMatchObject({
+				selectedId: "before",
+				modeProfileIds: { code: "before" },
+				profiles: { Before: { openAiApiKey: "rotated-key" } },
+			})
+			expect(mirror).not.toHaveBeenCalled()
+
+			write.mockClear()
+			await api.setConfiguration({ timeFormat: "24h" })
+			expect(write).not.toHaveBeenCalled()
+			expect(proxy.getValue("timeFormat")).toBe("24h")
+			await api.setConfiguration({
+				openAiApiKey: "updated-through-api",
+				openAiHeaders: { Authorization: "configuration-header" },
+				openAiModelId: "saved-model",
+			})
+			await api.setConfiguration({ modelTemperature: 0.2 })
+			expect((await catalog.read()).active?.settings).toMatchObject({
+				openAiApiKey: "updated-through-api",
+				openAiHeaders: { Authorization: "configuration-header" },
+				openAiModelId: "saved-model",
+				modelTemperature: 0.2,
+			})
+			expect(api.getConfiguration()).not.toHaveProperty("openAiHeaders")
+			await api.setConfiguration({ openAiBaseUrl: "https://different.invalid/v1" })
+			expect((await catalog.read()).active?.settings).toEqual({
+				apiProvider: providerIdentifiers.openai,
+				openAiBaseUrl: "https://different.invalid/v1",
+				openAiModelId: "saved-model",
+				modelTemperature: 0.2,
+			})
+			expect(proxy.getProviderSettings().openAiApiKey).toBe("legacy-key")
+
+			await view.setModeConfig("code", "before")
+			await view.setModeConfig("ask", "before")
+			const { catalog: beforeOtherWindow } = await catalog.read()
+			await catalog.update(beforeOtherWindow.revision, (current) => ({
+				...current,
+				modeProfileIds: { ...current.modeProfileIds, ask: "keyless" },
+			}))
+			await api.setConfiguration({ currentApiConfigName: "Keyless" })
+			await view.handleModeSwitch("ask", null)
+			expect((await view.getState()).currentApiConfigName).toBe("Before")
+			await view.handleModeSwitch("code", null)
+			expect((await view.getState()).currentApiConfigName).toBe("Keyless")
+			await view.setModeConfig("code", "before")
+
+			const state = await view.getState()
+			expect(state.currentApiConfigName).toBe("Keyless")
+			expect(state.apiConfiguration).toEqual({ apiProvider: providerIdentifiers.openai })
+			expect(api.getActiveProfile()).toBe("Keyless")
+			const task = await view.createTask("catalog task", undefined, undefined, { startTask: false })
+			expect(task.apiConfiguration).toEqual(state.apiConfiguration)
+
+			await view.setModeConfig("ask", "keyless")
+			write.mockClear()
+			await view.providerSettingsManager.renameCatalogProfile("Keyless", "Renamed", "keyless")
+			expect(write).toHaveBeenCalledOnce()
+			expect((await catalog.read()).active).toMatchObject({ name: "Renamed", profileId: "keyless" })
+
+			write.mockClear()
+			await expect(view.providerSettingsManager.deleteCatalogProfile("Renamed", "stale-id")).rejects.toThrow(
+				"The saved provider profile changed",
+			)
+			expect(write).not.toHaveBeenCalled()
+			const formRevision = (await view.getStateToPostToWebview()).providerCatalogRevision
+			expect(formRevision).toEqual(expect.any(String))
+
+			await view.providerSettingsManager.deleteCatalogProfile("Renamed", "keyless")
+			expect(write).toHaveBeenCalledOnce()
+			const { catalog: afterDelete } = await catalog.read()
+			expect(afterDelete.selectedId).toBeNull()
+			expect(afterDelete.modeProfileIds).toEqual({ code: "before" })
+			expect(afterDelete.profiles).not.toHaveProperty("Renamed")
+
+			write.mockClear()
+			await webviewMessageHandler(view, {
+				type: "upsertApiConfiguration",
+				text: "Renamed",
+				apiConfiguration: { apiProvider: providerIdentifiers.openai, openAiApiKey: "stale-key" },
+				catalogRevision: formRevision ?? undefined,
+			})
+			expect(write).not.toHaveBeenCalled()
+			expect((await catalog.read()).catalog.profiles).not.toHaveProperty("Renamed")
+
+			await view.providerSettingsManager.saveConfig("default", {
+				apiProvider: providerIdentifiers.openai,
+				openAiApiKey: "existing-key",
+			})
+			const emptySelection = await view.getStateToPostToWebview()
+			expect(emptySelection.currentApiConfigName).toBe("")
+			await webviewMessageHandler(view, {
+				type: "upsertApiConfiguration",
+				text: "",
+				apiConfiguration: { apiProvider: providerIdentifiers.openai, openAiApiKey: "new-key" },
+				catalogRevision: emptySelection.providerCatalogRevision ?? undefined,
+			})
+			const afterSetup = await catalog.read()
+			expect(afterSetup.active?.name).toBe("default 2")
+			expect(afterSetup.catalog.profiles.default).toMatchObject({ openAiApiKey: "existing-key" })
+
+			const beforeReset = await view.getStateToPostToWebview()
+			await view.providerSettingsManager.resetAllConfigs()
+			write.mockClear()
+			await webviewMessageHandler(view, {
+				type: "upsertApiConfiguration",
+				text: "Before",
+				apiConfiguration: { apiProvider: providerIdentifiers.openai, openAiApiKey: "stale-key" },
+				catalogRevision: beforeReset.providerCatalogRevision ?? undefined,
+			})
+			expect(write).not.toHaveBeenCalled()
+			expect((await catalog.read()).catalog.profiles).toEqual({})
+
+			await api.setConfiguration({
+				currentApiConfigName: "Bedrock",
+				apiProvider: providerIdentifiers.bedrock,
+				awsAccessKey: "access-key",
+				awsSecretKey: "secret-key",
+			})
+			await api.setConfiguration({ awsUseCrossRegionInference: true, awsRegion: "us-east-2" })
+			expect((await catalog.read()).active?.settings).toMatchObject({
+				awsAccessKey: "access-key",
+				awsSecretKey: "secret-key",
+				awsUseCrossRegionInference: true,
+				awsRegion: "us-east-2",
+			})
+
+			await api.setConfiguration({
+				currentApiConfigName: "Azure",
+				apiProvider: providerIdentifiers.openaiNative,
+				openAiNativeBaseUrl: "https://azure.invalid/openai",
+				openAiNativeApiKey: "azure-key",
+			})
+			await api.setConfiguration({ openAiNativeDeploymentName: "another-deployment" })
+			expect((await catalog.read()).active?.settings).toMatchObject({
+				openAiNativeApiKey: "azure-key",
+				openAiNativeDeploymentName: "another-deployment",
+			})
+
+			saved = undefined
+			expect((await view.getState()).apiConfiguration).toEqual({})
+			expect(api.getActiveProfile()).toBeUndefined()
+			expect(api.getProfiles()).toEqual([])
+			await expect(
+				view.createTask("unavailable catalog", undefined, undefined, { startTask: false }),
+			).rejects.toThrow("Select a provider profile")
+			expect(view.getCurrentTask()).toBe(task)
+		} finally {
+			await view.dispose()
+		}
+	})
+
+	it("resumes an inline parent after the child leaves the task registry", async () => {
+		const { parent: storedParent, child: storedChild } = savedCompletion(storage)
+		const inlineParent = { ...storedParent, usesInlineProvider: true }
+		await provider["taskHistoryStore"].upsert(inlineParent)
+		const settings = { apiProvider: providerIdentifiers.anthropic, apiKey: "inline-test-key" }
+		const liveParent = new Task({
+			provider,
+			apiConfiguration: settings,
+			historyItem: inlineParent,
+			startTask: false,
+			enableCheckpoints: false,
+			workspacePath: storage,
+		})
+		try {
+			child = await provider.createTaskWithHistoryItem(
+				{ ...storedChild, parentTask: liveParent },
+				{ startTask: false },
+			)
+			// A checkpoint delete reopens the child from plain stored history.
+			child = await provider.createTaskWithHistoryItem(storedChild, { startTask: false })
+			expect(child.parentTask).toBe(liveParent)
+
+			await expect(
+				provider.reopenParentFromDelegation({
+					parentTaskId: "parent",
+					childTaskId: "child",
+					completionResultSummary: "inline result",
+				}),
+			).resolves.toBe(true)
+			expect(provider.getCurrentTask()).toMatchObject({
+				taskId: "parent",
+				apiConfiguration: settings,
+				usesInlineProvider: true,
+			})
+			expect(savedCompletion(storage).parent).toMatchObject({ status: "active", usesInlineProvider: true })
+		} finally {
+			await liveParent.dispose()
+		}
+	})
+
+	it.each(["startup failure", "completion"])(
+		"preserves the upstream task link after nested delegation %s",
+		async (outcome) => {
+			const { parent: storedParent, child: storedChild } = savedCompletion(storage)
+			const inlineParent = { ...storedParent, usesInlineProvider: true }
+			await provider["taskHistoryStore"].upsert(inlineParent)
+			const settings = { apiProvider: providerIdentifiers.anthropic, apiKey: "inline-test-key" }
+			const liveParent = new Task({
+				provider,
+				apiConfiguration: settings,
+				historyItem: inlineParent,
+				startTask: false,
+				enableCheckpoints: false,
+				workspacePath: storage,
+			})
+			try {
+				child = await provider.createTaskWithHistoryItem(
+					{ ...storedChild, usesInlineProvider: true, parentTask: liveParent, rootTask: liveParent },
+					{ startTask: false, inlineProvider: { taskId: storedChild.id, settings } },
+				)
+				await provider["taskHistoryStore"].atomicReadAndUpdate("child", (item) => ({
+					...item,
+					usesInlineProvider: true,
+				}))
+				if (outcome === "completion") {
+					const grandchild = history("grandchild", {
+						parentTaskId: "child",
+						rootTaskId: "parent",
+						usesInlineProvider: true,
+					})
+					await provider["taskHistoryStore"].upsert(grandchild)
+					await provider.removeClineFromStack()
+					await provider.createTaskWithHistoryItem(
+						{ ...grandchild, parentTask: child, rootTask: liveParent },
+						{ startTask: false, inlineProvider: { taskId: grandchild.id, settings } },
+					)
+					await provider["taskHistoryStore"].atomicReadAndUpdate("child", (item) => ({
+						...item,
+						status: "delegated",
+						delegatedToId: "grandchild",
+						awaitingChildId: "grandchild",
+						childIds: ["grandchild"],
+					}))
+					await saveTaskMessages({ taskId: "child", globalStoragePath: storage, messages: [] })
+					await expect(
+						provider.reopenParentFromDelegation({
+							parentTaskId: "child",
+							childTaskId: "grandchild",
+							completionResultSummary: "grandchild result",
+						}),
+					).resolves.toBe(true)
+				} else {
+					const failure = new Error("Child startup failed")
+					vi.spyOn(provider, "createTask").mockRejectedValueOnce(failure)
+
+					await expect(
+						provider.delegateParentAndOpenChild({
+							parentTaskId: "child",
+							message: "new child",
+							initialTodos: [],
+							mode: "code",
+						}),
+					).rejects.toBe(failure)
+				}
+				const restored = provider.getCurrentTask()
+				expect(restored).toMatchObject({
+					taskId: "child",
+					apiConfiguration: settings,
+					usesInlineProvider: true,
+				})
+				expect(restored?.parentTask).toBe(liveParent)
+				expect(restored?.rootTaskId).toBe(liveParent.taskId)
+				await expect(
+					provider.reopenParentFromDelegation({
+						parentTaskId: "parent",
+						childTaskId: "child",
+						completionResultSummary: "nested result",
+					}),
+				).resolves.toBe(true)
+				expect(provider.getCurrentTask()).toMatchObject({ taskId: "parent", apiConfiguration: settings })
+			} finally {
+				await liveParent.dispose()
+			}
+		},
+	)
 
 	it("does not publish an isolated completed status while the parent still awaits this child", async () => {
 		const completed = vi.fn()

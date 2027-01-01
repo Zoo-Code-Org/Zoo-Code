@@ -29,3 +29,13 @@ it.each([
 it("refuses malformed legacy data instead of provisioning an empty catalog", () => {
 	expect(() => prepareProviderCatalogMigration("{}")).toThrow()
 })
+
+it("keeps the unconfigured keyless default selected", () => {
+	const catalog = prepareProviderCatalogMigration(
+		JSON.stringify({
+			currentApiConfigName: "default",
+			apiConfigs: { default: { id: "default", rateLimitSeconds: 0 } },
+		}),
+	)
+	expect(catalog.selectedId).toBe("default")
+})

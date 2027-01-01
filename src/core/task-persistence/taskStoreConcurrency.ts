@@ -18,6 +18,19 @@ export function computeHistoryDelta(cached: HistoryItem, incoming: Partial<Histo
 	const delta = Object.fromEntries(
 		Object.entries(incoming).filter(([key, value]) => !deepEqual(value, (cached as Record<string, unknown>)[key])),
 	) as Partial<HistoryItem>
+	// A profile change carries the name and ID together, including a
+	// cleared ID when the caller has no authoritative replacement ID.
+	if (
+		"apiConfigName" in delta ||
+		"apiConfigId" in delta ||
+		"usesInlineProvider" in delta ||
+		"providerTuning" in delta
+	) {
+		delta.apiConfigName = "apiConfigName" in incoming ? incoming.apiConfigName : cached.apiConfigName
+		delta.apiConfigId = incoming.apiConfigId
+		delta.usesInlineProvider = incoming.usesInlineProvider
+		delta.providerTuning = incoming.providerTuning
+	}
 	// Keep the attachment generation with its snapshot even when the cache matches.
 	if ("attachedMcpToolNames" in incoming || incoming.mcpToolSelectionEpoch !== undefined) {
 		delta.mcpToolSelectionEpoch = incoming.mcpToolSelectionEpoch ?? 0

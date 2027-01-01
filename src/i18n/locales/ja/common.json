@@ -11,6 +11,9 @@
 		"requesty_deep_link_detail": "これによりアクティブなプロバイダーが置き換えられます。以降のリクエストで会話やワークスペースの内容が次の場所に送信される可能性があります：\n{{url}}\n\nこれらの資格情報を自分で要求した場合、およびこの送信先を信頼できる場合のみ続行してください。"
 	},
 	"errors": {
+		"task_provider_recovery_title": "このタスクのプロバイダーは利用できません",
+		"task_provider_recovery_prompt": "再開して会話を送信するプロバイダーのプロファイルを選択してください",
+		"task_provider_recovery_no_profiles": "タスクを再開する前に、設定でプロバイダーのプロファイルを作成してください。",
 		"invalid_data_uri": "データURIフォーマットが無効です",
 		"error_copying_image": "画像のコピー中にエラーが発生しました：{{errorMessage}}",
 		"error_saving_image": "画像の保存中にエラーが発生しました：{{errorMessage}}",

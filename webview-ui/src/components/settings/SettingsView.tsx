@@ -249,7 +249,13 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 	const { onDone, targetSection, targetSettingId } = props
 	const { t } = useAppTranslation()
 
-	const extensionState = useExtensionState()
+	const liveState = useExtensionState()
+	const extensionState = useMemo(() => {
+		const profile = liveState.settingsProviderProfile
+		return profile
+			? { ...liveState, currentApiConfigName: profile.name, apiConfiguration: profile.settings }
+			: liveState
+	}, [liveState])
 	const { currentApiConfigName, listApiConfigMeta, uriScheme, settingsImportedAt, mode } = extensionState
 
 	const [isDiscardDialogShow, setDiscardDialogShow] = useState(false)
@@ -267,6 +273,8 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 	const contentRef = useRef<HTMLDivElement | null>(null)
 
 	const prevApiConfigName = useRef(currentApiConfigName)
+	const pendingProfileRename = useRef<{ name: string; baseline: ProviderSettings }>()
+	const providerFieldsEdited = useRef(false)
 	const prevMode = useRef(mode)
 	const handledSettingsImportedAt = useRef<number | undefined>(undefined)
 	const confirmDialogHandler = useRef<() => void>()
@@ -416,14 +424,42 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 	} = cachedState
 
 	const apiConfiguration = cachedState.apiConfiguration
+	const catalogRevision = cachedState.providerCatalogRevision ?? undefined
 
 	useEffect(() => {
 		// Update when currentApiConfigName or mode changes.
 		// Expected to be triggered by loadApiConfiguration/upsertApiConfiguration or mode switch.
 		if (prevApiConfigName.current === currentApiConfigName && prevMode.current === mode) {
+			if (
+				!isChangeDetected &&
+				!pendingSaveId &&
+				extensionState.providerCatalogRevision !== cachedState.providerCatalogRevision
+			) {
+				setCachedState((previous) => ({
+					...previous,
+					apiConfiguration: extensionState.apiConfiguration,
+					providerCatalogRevision: extensionState.providerCatalogRevision,
+				}))
+			}
 			return
 		}
 
+		const rename = pendingProfileRename.current
+		pendingProfileRename.current = undefined
+		if (rename && rename.name === currentApiConfigName && prevMode.current === mode) {
+			prevApiConfigName.current = currentApiConfigName
+			setCachedState((previous) => ({
+				...previous,
+				currentApiConfigName,
+				// Keep the old fence if provider settings changed while the rename was in flight.
+				providerCatalogRevision:
+					JSON.stringify(rename.baseline) === JSON.stringify(extensionState.apiConfiguration)
+						? extensionState.providerCatalogRevision
+						: previous.providerCatalogRevision,
+			}))
+			return
+		}
+		providerFieldsEdited.current = false
 		setCachedState((prevCachedState) => ({ ...prevCachedState, ...extensionState }))
 		prevApiConfigName.current = currentApiConfigName
 		prevMode.current = mode
@@ -433,7 +469,14 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 		// write the baseline it captured from it.
 		baselineGeneration.current += 1
 		setChangeDetected(false)
-	}, [currentApiConfigName, mode, extensionState])
+	}, [
+		currentApiConfigName,
+		mode,
+		extensionState,
+		isChangeDetected,
+		pendingSaveId,
+		cachedState.providerCatalogRevision,
+	])
 
 	// Bust the cache when settings are imported.
 	useEffect(() => {
@@ -442,6 +485,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 		}
 
 		handledSettingsImportedAt.current = settingsImportedAt
+		providerFieldsEdited.current = false
 		setCachedState((prevCachedState) => ({ ...prevCachedState, ...extensionState }))
 		lastDisplayedCommandSnapshot.current = displayedCommandListStamp(extensionState)
 		commandListsTouched.current = false
@@ -564,6 +608,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 			const isAutomaticNoOpSync = !isUserAction && areValuesEqual(previousValue, value)
 
 			if (!isInitialSync && !isAutomaticNoOpSync) {
+				if (isUserAction) providerFieldsEdited.current = true
 				markUserEdit()
 			}
 
@@ -815,7 +860,18 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 
 			// These have more complex logic so they aren't (yet) handled
 			// by the `updateSettings` message.
-			vscode.postMessage({ type: "upsertApiConfiguration", text: currentApiConfigName, apiConfiguration })
+			if (
+				cachedState.currentApiConfigName !== "" ||
+				catalogRevision === undefined ||
+				providerFieldsEdited.current
+			) {
+				vscode.postMessage({
+					type: "upsertApiConfiguration",
+					text: cachedState.currentApiConfigName,
+					apiConfiguration,
+					...(catalogRevision === undefined ? {} : { catalogRevision }),
+				})
+			}
 			vscode.postMessage({ type: "telemetrySetting", text: telemetrySetting })
 			vscode.postMessage({ type: "debugSetting", bool: cachedState.debug })
 
@@ -1005,6 +1061,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 		(confirm: boolean) => {
 			if (confirm) {
 				// Discard changes: Reset state and flag
+				providerFieldsEdited.current = false
 				setCachedState(extensionState) // Revert to original state
 				lastDisplayedCommandSnapshot.current = displayedCommandListStamp(extensionState)
 				commandListsTouched.current = false // Buffered edits are gone, so live lists are not held off
@@ -1327,21 +1384,38 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 											)
 										}
 										onDeleteConfig={(configName: string) =>
-											vscode.postMessage({ type: "deleteApiConfiguration", text: configName })
+											vscode.postMessage({
+												type: "deleteApiConfiguration",
+												text: configName,
+												values: {
+													profileId: listApiConfigMeta?.find(
+														({ name }) => name === configName,
+													)?.id,
+												},
+											})
 										}
 										onRenameConfig={(oldName: string, newName: string) => {
+											pendingProfileRename.current = {
+												name: newName,
+												baseline: extensionState.apiConfiguration,
+											}
 											vscode.postMessage({
 												type: "renameApiConfiguration",
-												values: { oldName, newName },
+												values: {
+													oldName,
+													newName,
+													profileId: listApiConfigMeta?.find(({ name }) => name === oldName)
+														?.id,
+												},
 												apiConfiguration,
 											})
-											prevApiConfigName.current = newName
 										}}
 										onUpsertConfig={(configName: string) =>
 											vscode.postMessage({
 												type: "upsertApiConfiguration",
 												text: configName,
 												apiConfiguration,
+												...(catalogRevision === undefined ? {} : { catalogRevision }),
 											})
 										}
 									/>

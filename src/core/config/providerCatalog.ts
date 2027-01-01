@@ -1,6 +1,14 @@
 import { z } from "zod"
+import { codebaseIndexProviderSchema, PROVIDER_SETTINGS_KEYS } from "@roo-code/types"
 
 import { resolveProviderProfile } from "./providerProfileSelection"
+
+const indexingKeys = new Set<string>(codebaseIndexProviderSchema.keyof().options)
+const catalogProviderKeys = new Set<string>(PROVIDER_SETTINGS_KEYS.filter((key) => !indexingKeys.has(key)))
+
+export function isCatalogProviderKey(key: string) {
+	return catalogProviderKeys.has(key)
+}
 
 const catalogSchema = z
 	.object({

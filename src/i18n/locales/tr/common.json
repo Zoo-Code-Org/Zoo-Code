@@ -11,6 +11,9 @@
 		"requesty_deep_link_detail": "Bu işlem etkin sağlayıcıyı değiştirir. Sonraki istekler sohbet ve çalışma alanı içeriğinizi şuraya gönderebilir:\n{{url}}\n\nYalnızca bu kimlik bilgilerini siz istediyseniz ve bu hedefe güveniyorsanız devam edin."
 	},
 	"errors": {
+		"task_provider_recovery_title": "Bu görevin sağlayıcısı kullanılamıyor",
+		"task_provider_recovery_prompt": "Göreve devam etmek ve konuşmayı bu sağlayıcıya göndermek için bir profil seçin",
+		"task_provider_recovery_no_profiles": "Göreve devam etmeden önce Ayarlar'da bir sağlayıcı profili oluşturun.",
 		"invalid_data_uri": "Geçersiz veri URI formatı",
 		"error_copying_image": "Resim kopyalanırken hata oluştu: {{errorMessage}}",
 		"error_saving_image": "Resim kaydedilirken hata oluştu: {{errorMessage}}",

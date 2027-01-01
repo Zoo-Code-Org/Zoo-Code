@@ -398,6 +398,8 @@ export type ExtensionState = Pick<
 	currentTaskItem?: HistoryItem
 	currentTaskTodos?: TodoItem[] // Initial todos for the current task
 	apiConfiguration: ProviderSettings
+	providerCatalogRevision?: string | null
+	settingsProviderProfile?: { name?: string; settings: ProviderSettings } | null
 	uriScheme?: string
 	shouldShowAnnouncement: boolean
 
@@ -800,6 +802,7 @@ export interface WebviewMessage {
 	customPrompt?: PromptComponent
 	dataUrls?: string[]
 	/** Generic payload for webview messages that use `values` */
+	catalogRevision?: string
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	values?: Record<string, any>
 	query?: string

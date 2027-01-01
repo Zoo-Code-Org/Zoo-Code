@@ -1,19 +1,27 @@
 ---- MODULE ProviderCatalogProvision ----
-(* Source: ProviderCatalogStore.provision. Sink: a second legacy import.
-   Expect the first reservation or a surviving secret to block reimport.
-   Cost: one attempt and one retry. Storage reads and locks are oracles. *)
-(* Result: base passed in 6 states. IgnoreReservation violated NoReimport in 5 states. *)
+(* Source: ProviderCatalogStore.open and provision. Sink: a second legacy import.
+   An interrupted first migration may retry. A committed catalog or reset must never retry it.
+   Cost: one reservation, one store outcome, one recover or reset and one later open. *)
+(* Result: base passed in 5 distinct states. IgnoreReservation failed NoReimport in 6 distinct states. *)
 CONSTANT IgnoreReservation
-VARIABLES reserved, secret, phase, reimport
-vars == <<reserved, secret, phase, reimport>>
-Init == /\ reserved = FALSE /\ secret = FALSE /\ phase = "fresh" /\ reimport = FALSE
-Reserve == /\ phase = "fresh" /\ phase' = "pending" /\ reserved' = TRUE
-           /\ UNCHANGED <<secret, reimport>>
-Settle == /\ phase = "pending" /\ phase' = "settled" /\ secret' \in BOOLEAN
-          /\ UNCHANGED <<reserved, reimport>>
-Retry == /\ phase = "settled" /\ phase' = "done"
-         /\ reimport' = (~secret /\ (~reserved \/ IgnoreReservation))
-         /\ UNCHANGED <<secret, reserved>>
-Spec == Init /\ [][Reserve \/ Settle \/ Retry]_vars
-NoReimport == ~reimport
+VARIABLES reservation, secret, attemptedImport
+vars == <<reservation, secret, attemptedImport>>
+Init == /\ reservation = "absent"
+        /\ secret = "absent" /\ attemptedImport = FALSE
+Reserve == /\ reservation = "absent" /\ secret = "absent"
+           /\ reservation' = "initializing" /\ attemptedImport' = TRUE
+           /\ UNCHANGED secret
+Store == /\ reservation = "initializing" /\ secret = "absent"
+         /\ secret' \in {"absent", "matching"}
+         /\ UNCHANGED <<reservation, attemptedImport>>
+Finalize == /\ reservation = "initializing" /\ secret = "matching"
+            /\ reservation' = "ready" /\ attemptedImport' = FALSE
+            /\ UNCHANGED secret
+Reset == /\ reservation # "absent"
+         /\ reservation' = "ready" /\ secret' \in {"absent", "matching"} /\ attemptedImport' = FALSE
+Open == /\ reservation # "absent" /\ secret = "absent"
+        /\ attemptedImport' = (reservation = "initializing" \/ IgnoreReservation)
+        /\ UNCHANGED <<reservation, secret>>
+Spec == Init /\ [][Reserve \/ Store \/ Finalize \/ Reset \/ Open]_vars
+NoReimport == reservation = "ready" => ~attemptedImport
 ====

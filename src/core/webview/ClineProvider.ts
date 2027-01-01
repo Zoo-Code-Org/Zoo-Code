@@ -102,6 +102,8 @@ import { experimentDefault } from "../../shared/experiments"
 import { formatLanguage } from "../../shared/language"
 import { WebviewMessage } from "../../shared/WebviewMessage"
 import { EMBEDDING_MODEL_PROFILES } from "../../shared/embeddingModels"
+import { isCatalogProviderKey } from "../config/providerCatalog"
+import { splitTaskConfiguration, TaskProviderUnavailableError } from "../config/taskProviderSnapshot"
 import { ProfileValidator } from "../../shared/ProfileValidator"
 
 import { Terminal } from "../../integrations/terminal/Terminal"
@@ -183,6 +185,12 @@ import { PendingEditOperationStore, type PendingEditOperationInput } from "./Pen
  */
 
 type DelegatedChildContext = TaskExecutionContext
+type HistoryRestoreOptions = {
+	startTask?: boolean
+	skipPreparation?: boolean
+	inlineProvider?: { taskId: string; settings: ProviderSettings }
+	replacementProfileId?: string
+}
 
 function runDelegationTransition<T>(
 	locks: Map<string, Promise<void>>,
@@ -518,11 +526,15 @@ export class ClineProvider
 
 		this._workspaceTracker = new WorkspaceTracker(this)
 
-		this.providerSettingsManager = new ProviderSettingsManager(this.context, (modeConfigIds) => {
-			// Imports replace this provider's previous mode choices.
-			this.localModeConfigIds.clear()
-			this.initialModeConfigIds = Promise.resolve(modeConfigIds)
-		})
+		this.providerSettingsManager = new ProviderSettingsManager(
+			this.context,
+			(modeConfigIds) => {
+				// Imports replace this provider's previous mode choices.
+				this.localModeConfigIds.clear()
+				this.initialModeConfigIds = Promise.resolve(modeConfigIds)
+			},
+			this.contextProxy.providerCatalogStore,
+		)
 		this.captureInitialModeConfigIds()
 
 		this.customModesManager = new CustomModesManager(this.context, async () => {
@@ -1474,7 +1486,7 @@ export class ClineProvider
 
 	public createTaskWithHistoryItem(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean; skipPreparation?: boolean },
+		options?: HistoryRestoreOptions,
 	): Promise<Task> {
 		// History navigation can arrive concurrently (for example, two rapid
 		// showTaskWithId messages). Serialize the full eviction/installation
@@ -1522,11 +1534,80 @@ export class ClineProvider
 
 	private async createTaskWithHistoryItemUnlocked(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean; skipPreparation?: boolean },
+		options?: HistoryRestoreOptions,
 	): Promise<Task> {
-		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
+		// Rehydration after cancellation keeps the task's own provider. A
+		// changed or missing saved profile must not rebind a running task.
+		const replacementProfile =
+			options?.replacementProfileId !== undefined
+				? await this.providerSettingsManager.getTaskProfile(undefined, options.replacementProfileId)
+				: undefined
+		const retained = options?.inlineProvider
+		const inlineSettings = replacementProfile
+			? undefined
+			: retained?.taskId === historyItem.id
+				? retained.settings
+				: isRehydratingCurrentTask && currentTask.usesInlineProvider
+					? currentTask.apiConfiguration
+					: undefined
+		if (historyItem.usesInlineProvider && !inlineSettings && !replacementProfile) {
+			throw new TaskProviderUnavailableError("This task needs its original inline provider settings to resume")
+		}
+		const restoredProfile =
+			replacementProfile ??
+			(inlineSettings
+				? { profileId: undefined, profileName: undefined, settings: structuredClone(inlineSettings) }
+				: isRehydratingCurrentTask && currentTask.apiConfiguration
+					? {
+							profileId: currentTask.taskApiConfigId,
+							profileName: currentTask.taskApiConfigName,
+							settings: structuredClone(currentTask.apiConfiguration),
+						}
+					: historyItem.apiConfigId || historyItem.apiConfigName
+						? await this.providerSettingsManager.getTaskProfile(
+								historyItem.apiConfigName,
+								historyItem.apiConfigId,
+							)
+						: undefined)
+		const originalTuning = restoredProfile
+			? isRehydratingCurrentTask
+				? currentTask.providerTuning
+				: historyItem.providerTuning
+			: undefined
+		const { apiModelId: _previousModel, ...portableTuning } = originalTuning ?? {}
+		const providerTuning = replacementProfile
+			? Object.keys(portableTuning).length
+				? portableTuning
+				: undefined
+			: originalTuning
+		if (restoredProfile) {
+			const { organizationAllowList } = await this.getState()
+			if (
+				!ProfileValidator.isProfileAllowed(
+					{ ...restoredProfile.settings, ...providerTuning },
+					organizationAllowList,
+				)
+			) {
+				throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+			}
+		}
+
+		if (this.contextProxy.providerCatalogStore && !restoredProfile) {
+			throw new TaskProviderUnavailableError("The saved task provider profile is unavailable")
+		}
+
+		if (replacementProfile) {
+			await this.taskHistoryStore.atomicReadAndUpdate(historyItem.id, (current) => ({
+				...current,
+				apiConfigName: replacementProfile.profileName,
+				apiConfigId: replacementProfile.profileId,
+				usesInlineProvider: undefined,
+				providerTuning,
+			}))
+			this.recentTasksCache = undefined
+		}
 
 		if (!isRehydratingCurrentTask) {
 			await this.evictCurrentTask()
@@ -1553,7 +1634,7 @@ export class ClineProvider
 			// since the task's specific provider profile will override it anyway.
 			const lockApiConfigAcrossModes = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
 
-			if (!historyItem.apiConfigName && !lockApiConfigAcrossModes) {
+			if (!restoredProfile && !lockApiConfigAcrossModes) {
 				const savedConfigId = await this.getModeConfigId(historyItem.mode)
 				const listApiConfig = await this.providerSettingsManager.listConfig()
 
@@ -1592,45 +1673,9 @@ export class ClineProvider
 			}
 		}
 
-		// If the history item has a saved API config name (provider profile), restore it.
-		// This overrides any mode-based config restoration above, because the task's
-		// specific provider profile takes precedence over mode defaults.
-		if (historyItem.apiConfigName) {
-			const listApiConfig = await this.providerSettingsManager.listConfig()
-			// Keep global state/UI in sync with latest profiles for parity with mode restoration above.
-			await this.updateGlobalState("listApiConfigMeta", listApiConfig)
-			const profile = listApiConfig.find(({ name }) => name === historyItem.apiConfigName)
-
-			if (profile?.name) {
-				try {
-					if (profile.apiProvider) {
-						await this.activateProviderProfile(
-							{ name: profile.name },
-							{
-								persistModeConfig: false,
-								persistTaskHistory: false,
-								expectedCurrentTaskId: historyItem.id,
-							},
-						)
-					}
-				} catch (error) {
-					// Log the error but continue with task restoration.
-					this.log(
-						`Failed to restore API configuration '${historyItem.apiConfigName}' for task: ${
-							error instanceof Error ? error.message : String(error)
-						}. Continuing with current configuration.`,
-					)
-				}
-			} else {
-				// Profile no longer exists, log warning but continue
-				this.log(
-					`Provider profile '${historyItem.apiConfigName}' from history no longer exists. Using current configuration.`,
-				)
-			}
-		}
-
-		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
-			await this.getState()
+		const state = await this.getState()
+		const { enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } = state
+		const apiConfiguration = { ...(restoredProfile?.settings ?? state.apiConfiguration), ...providerTuning }
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -1638,10 +1683,18 @@ export class ClineProvider
 			checkpointTimeout,
 			consecutiveMistakeLimit: apiConfiguration.consecutiveMistakeLimit,
 			toolRepetitionSoftLimit: apiConfiguration.toolRepetitionSoftLimit,
-			historyItem,
+			historyItem: restoredProfile
+				? {
+						...historyItem,
+						apiConfigName: restoredProfile.profileName,
+						apiConfigId: restoredProfile.profileId,
+						usesInlineProvider: inlineSettings ? true : undefined,
+						providerTuning,
+					}
+				: historyItem,
 			experiments,
-			rootTask: historyItem.rootTask,
-			parentTask: historyItem.parentTask,
+			rootTask: historyItem.rootTask ?? (isRehydratingCurrentTask ? currentTask.rootTask : undefined),
+			parentTask: historyItem.parentTask ?? (isRehydratingCurrentTask ? currentTask.parentTask : undefined),
 			taskNumber: historyItem.number,
 			workspacePath: historyItem.workspace,
 			onCreated: this.taskCreationCallback,
@@ -2042,12 +2095,15 @@ export class ClineProvider
 
 		// Load the saved API config for the new mode if it exists.
 		const savedConfigId = await this.getModeConfigId(newMode)
-		const listApiConfig = await this.providerSettingsManager.listConfig()
+		const catalogState = this.contextProxy.providerCatalogStore
+			? await this.providerSettingsManager.getCatalogState()
+			: undefined
+		const listApiConfig = catalogState?.entries ?? (await this.providerSettingsManager.listConfig())
 
 		if (signal?.aborted) return
 
 		// Update listApiConfigMeta first to ensure UI has latest data.
-		await this.updateGlobalState("listApiConfigMeta", listApiConfig)
+		if (!catalogState) await this.updateGlobalState("listApiConfigMeta", listApiConfig)
 
 		// If this mode has a saved config, use it.
 		if (savedConfigId) {
@@ -2077,7 +2133,9 @@ export class ClineProvider
 			}
 		} else {
 			// Keep an unmapped mode's default local; another window may already have saved a shared choice.
-			const currentApiConfigNameAfter = this.getGlobalState("currentApiConfigName")
+			const currentApiConfigNameAfter = catalogState
+				? catalogState.active?.name
+				: this.getGlobalState("currentApiConfigName")
 
 			if (currentApiConfigNameAfter) {
 				const config = listApiConfig.find((c) => c.name === currentApiConfigNameAfter)
@@ -2157,6 +2215,8 @@ export class ClineProvider
 	}
 
 	getProviderProfileEntries(): ProviderSettingsEntry[] {
+		if (this.contextProxy.providerCatalogStore)
+			return this.providerSettingsManager.getCachedCatalogState()?.entries ?? []
 		return this.contextProxy.getValues().listApiConfigMeta || []
 	}
 
@@ -2172,10 +2232,11 @@ export class ClineProvider
 		name: string,
 		providerSettings: ProviderSettings,
 		activate: boolean = true,
+		catalogRevision?: string,
 	): Promise<string | undefined> {
 		try {
 			return await this.enqueueProviderProfileMutation(
-				(signal) => this.persistProviderProfile(name, providerSettings, activate, signal),
+				(signal) => this.persistProviderProfile(name, providerSettings, activate, signal, catalogRevision),
 				{ runToCompletion: true },
 			)
 		} catch (error) {
@@ -2193,7 +2254,12 @@ export class ClineProvider
 	 * so a stale webview snapshot cannot overwrite newer profile settings.
 	 * A `null` patch value clears the key.
 	 */
-	async updateProfileModel(name: string, expectedProvider: string, patch: Record<string, unknown>): Promise<void> {
+	async updateProfileModel(
+		name: string,
+		expectedProvider: string,
+		patch: Record<string, unknown>,
+		catalogRevision?: string,
+	): Promise<void> {
 		let partialState = false
 
 		try {
@@ -2257,8 +2323,15 @@ export class ClineProvider
 					if (signal.aborted) return
 
 					try {
-						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal)
+						await this.persistProviderProfile(
+							name,
+							merged as ProviderSettings,
+							true,
+							signal,
+							catalogRevision,
+						)
 					} catch (persistError) {
+						if (this.contextProxy.providerCatalogStore) throw persistError
 						// Saving and activating are separate writes. Put the previous profile back so
 						// storage, context settings, and the task do not disagree about the model.
 						try {
@@ -2288,58 +2361,74 @@ export class ClineProvider
 		}
 	}
 
+	async saveCatalogProviderProfile(
+		name: string,
+		settings: ProviderSettings,
+		mode: Mode,
+		catalogRevision?: string,
+		modeProfileIds?: Record<string, string>,
+	) {
+		const saved = await this.providerSettingsManager.saveAndActivateConfig(
+			name,
+			settings,
+			mode,
+			catalogRevision,
+			modeProfileIds,
+		)
+		this.localModeConfigIds.set(mode, modeProfileIds?.[mode] ?? saved.id)
+		return saved
+	}
+
 	private async persistProviderProfile(
 		name: string,
 		providerSettings: ProviderSettings,
 		activate: boolean,
 		signal: AbortSignal,
+		catalogRevision?: string,
 	): Promise<string | undefined> {
-		// TODO: Do we need to be calling `activateProfile`? It's not
-		// clear to me what the source of truth should be; in some cases
-		// we rely on the `ContextProxy`'s data store and in other cases
-		// we rely on the `ProviderSettingsManager`'s data store. It might
-		// be simpler to unify these two.
-		const id = await this.providerSettingsManager.saveConfig(name, providerSettings)
+		const catalog = this.contextProxy.providerCatalogStore
+		let id: string
+		if (catalog && activate) {
+			const mode = this.contextProxy.getValue("mode") ?? defaultModeSlug
+			const saved = await this.saveCatalogProviderProfile(name, providerSettings, mode, catalogRevision)
+			id = saved.id
+			name = saved.name
+			providerSettings = saved.settings
+		} else {
+			id =
+				catalogRevision === undefined
+					? await this.providerSettingsManager.saveConfig(name, providerSettings)
+					: await this.providerSettingsManager.saveConfig(name, providerSettings, {
+							expectedRevision: catalogRevision,
+						})
+		}
 
 		if (signal.aborted) return id
 
 		if (activate) {
-			const { mode } = await this.getState()
+			if (!catalog) {
+				const { mode } = await this.getState()
+				if (signal.aborted) return id
 
+				const results = await Promise.allSettled([
+					this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
+					this.updateGlobalState("currentApiConfigName", name),
+					this.setModeConfig(mode, id),
+					this.contextProxy.setProviderSettings(providerSettings),
+				])
+				const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected")
+				if (failed) throw failed.reason
+			}
 			if (signal.aborted) return id
 
-			// These promises do the following:
-			// 1. Adds or updates the list of provider profiles.
-			// 2. Sets the current provider profile.
-			// 3. Sets the current mode's provider profile.
-			// 4. Copies the provider settings to the context.
-			//
-			// Note: 1, 2, and 4 can be done in one `ContextProxy` call:
-			// this.contextProxy.setValues({ ...providerSettings, listApiConfigMeta: ..., currentApiConfigName: ... })
-			// We should probably switch to that and verify that it works.
-			// I left the original implementation in just to be safe.
-			// `allSettled` so a caller that rolls back after a failure never races a write still in flight.
-			const activationResults = await Promise.allSettled([
-				this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-				this.updateGlobalState("currentApiConfigName", name),
-				this.setModeConfig(mode, id),
-				this.contextProxy.setProviderSettings(providerSettings),
-			])
-			const failedActivation = activationResults.find(
-				(result): result is PromiseRejectedResult => result.status === "rejected",
-			)
-
-			if (failedActivation) throw failedActivation.reason
-
-			if (signal.aborted) return id
-
-			// Change the provider for the current task.
-			// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
-			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
-
-			// Keep the current task's sticky provider profile in sync with the newly-activated profile.
-			await this.persistStickyProviderProfileToCurrentTask(name)
-		} else {
+			const task = this.getCurrentTask()
+			if (task?.providerTuning && id && task.taskApiConfigId === id) {
+				await task.updateApiConfiguration({ ...providerSettings, ...task.providerTuning })
+			} else if (!task?.usesInlineProvider && !task?.providerTuning) {
+				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+				await this.persistStickyProviderProfileToCurrentTask(name, id)
+			}
+		} else if (!catalog) {
 			await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
 		}
 
@@ -2374,6 +2463,7 @@ export class ClineProvider
 
 	private async persistStickyProviderProfileToCurrentTask(
 		apiConfigName: string,
+		apiConfigId: string | undefined,
 		options: { skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
 	): Promise<void> {
 		if (options.skipCurrentTaskRebuild) return
@@ -2385,12 +2475,18 @@ export class ClineProvider
 		try {
 			// Update in-memory state immediately so sticky behavior works even before the task has
 			// been persisted into taskHistory (it will be captured on the next save).
-			task.setTaskApiConfigName(apiConfigName)
+			task.setTaskApiConfigName(apiConfigName, apiConfigId)
 
 			const taskHistoryItem = this.getTaskHistoryItem(task.taskId)
 
 			if (taskHistoryItem) {
-				await this.updateTaskHistory({ ...taskHistoryItem, apiConfigName })
+				await this.updateTaskHistory({
+					...taskHistoryItem,
+					apiConfigName,
+					apiConfigId,
+					usesInlineProvider: undefined,
+					providerTuning: undefined,
+				})
 			}
 		} catch (error) {
 			// If persistence fails, log the error but don't fail the profile switch.
@@ -2408,6 +2504,7 @@ export class ClineProvider
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
+			allowInlineRebind?: boolean
 			/** Rebuild and sticky-write only when this task is still current. */
 			expectedCurrentTaskId?: string
 		},
@@ -2423,45 +2520,51 @@ export class ClineProvider
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
+			allowInlineRebind?: boolean
 			expectedCurrentTaskId?: string
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
-		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
-
-		if (signal?.aborted) return
-
+		const catalog = this.contextProxy.providerCatalogStore
 		const persistModeConfig = options?.persistModeConfig ?? true
 		const persistTaskHistory = options?.persistTaskHistory ?? true
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
+		const catalogMode =
+			catalog && persistModeConfig ? (this.contextProxy.getValue("mode") ?? defaultModeSlug) : undefined
+		const { name, id, ...providerSettings } =
+			catalogMode === undefined
+				? await this.providerSettingsManager.activateProfile(args)
+				: await this.providerSettingsManager.activateProfile(args, catalogMode)
 
-		if (!skipCurrentTaskRebuild) {
-			// See `upsertProviderProfile` for a description of what this is doing.
-			await Promise.all([
-				this.contextProxy.setValue("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-				this.contextProxy.setValue("currentApiConfigName", name),
-				this.contextProxy.setProviderSettings(providerSettings),
-			])
+		if (signal?.aborted) return
+
+		if (catalog) {
+			if (id && catalogMode !== undefined) this.localModeConfigIds.set(catalogMode, id)
+		} else {
+			if (!skipCurrentTaskRebuild) {
+				await Promise.all([
+					this.contextProxy.setValue("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
+					this.contextProxy.setValue("currentApiConfigName", name),
+					this.contextProxy.setProviderSettings(providerSettings),
+				])
+			}
+
+			const { mode } = await this.getState()
+			if (id && persistModeConfig) await this.setModeConfig(mode, id)
 		}
 
-		const { mode } = await this.getState()
-
-		if (id && persistModeConfig) {
-			await this.setModeConfig(mode, id)
-		}
-
-		// Change the provider for the current task.
 		const expectedCurrentTaskId = options?.expectedCurrentTaskId
+		const preserveInlineTask = this.getCurrentTask()?.usesInlineProvider && !options?.allowInlineRebind
 		this.updateTaskApiHandlerIfNeeded(providerSettings, {
 			forceRebuild: true,
-			skipCurrentTaskRebuild,
+			skipCurrentTaskRebuild: skipCurrentTaskRebuild || preserveInlineTask,
 			expectedCurrentTaskId,
 		})
 
 		// Update the current task's sticky provider profile, unless this activation is
 		// being used purely as a non-persisting restoration (e.g., reopening a task from history).
-		if (persistTaskHistory) {
-			await this.persistStickyProviderProfileToCurrentTask(name, {
+		if (persistTaskHistory && !preserveInlineTask) {
+			await this.persistStickyProviderProfileToCurrentTask(name, id, {
 				skipCurrentTaskRebuild,
 				expectedCurrentTaskId,
 			})
@@ -2516,7 +2619,7 @@ export class ClineProvider
 	// OpenRouter
 
 	async handleOpenRouterCallback(code: string) {
-		const { apiConfiguration, currentApiConfigName = "default" } = await this.getState()
+		const { apiConfiguration, currentApiConfigName = "default", providerCatalogRevision } = await this.getState()
 
 		let apiKey: string
 
@@ -2546,40 +2649,45 @@ export class ClineProvider
 			openRouterModelId: apiConfiguration?.openRouterModelId || openRouterDefaultModelId,
 		}
 
-		await this.upsertProviderProfile(currentApiConfigName, newConfiguration)
+		await this.upsertProviderProfile(
+			currentApiConfigName,
+			newConfiguration,
+			true,
+			providerCatalogRevision ?? undefined,
+		)
 	}
 
 	// Zoo Code Auth
 
 	async clearZooProfileTokens(): Promise<void> {
 		await this.enqueueProviderProfileMutation(
-			async () => {
-				const isZooProvider = (provider: ProviderSettings["apiProvider"]) =>
-					provider === providerIdentifiers.zooGateway || provider === providerIdentifiers.zooPass
-				const profiles = await this.providerSettingsManager.listConfig()
-
-				for (const entry of profiles) {
-					if (!isZooProvider(entry.apiProvider)) continue
-
-					try {
-						await this.providerSettingsManager.clearZooProfileToken(entry.id)
-					} catch (error) {
-						this.log(`[zooCodeSignOut] Failed to clear profile token for "${entry.name}": ${error}`)
-					}
-				}
-
-				const { zooSessionToken, ...settings } = this.contextProxy.getProviderSettings()
-				if (isZooProvider(settings.apiProvider)) {
-					if (zooSessionToken) await this.contextProxy.setValue("zooSessionToken", undefined)
-				}
-				const task = this.getCurrentTask()
-				if (task && isZooProvider(task.apiConfiguration.apiProvider)) {
-					const { zooSessionToken: _token, ...taskSettings } = task.apiConfiguration
-					task.updateApiConfiguration(taskSettings)
-				}
-			},
+			async () => this.clearZooProfileTokensUnlocked(await this.providerSettingsManager.listConfig()),
 			{ runToCompletion: true },
 		)
+	}
+
+	private async clearZooProfileTokensUnlocked(profiles: ProviderSettingsEntry[]): Promise<void> {
+		const isZooProvider = (provider: ProviderSettingsEntry["apiProvider"]) =>
+			provider === providerIdentifiers.zooGateway || provider === providerIdentifiers.zooPass
+		for (const entry of profiles) {
+			if (!isZooProvider(entry.apiProvider)) continue
+
+			try {
+				await this.providerSettingsManager.clearZooProfileToken(entry.id)
+			} catch (error) {
+				this.log(`[clearZooProfileTokens] Failed to clear profile token for "${entry.name}": ${error}`)
+			}
+		}
+
+		const { zooSessionToken, apiProvider } = this.contextProxy.getProviderSettings()
+		if (zooSessionToken && isZooProvider(apiProvider)) {
+			await this.contextProxy.setValue("zooSessionToken", undefined)
+		}
+		const task = this.getCurrentTask()
+		if (task && isZooProvider(task.apiConfiguration.apiProvider)) {
+			const { zooSessionToken: _token, ...taskSettings } = task.apiConfiguration
+			await task.updateApiConfiguration(taskSettings)
+		}
 	}
 
 	async handleZooCodeCallback() {
@@ -2587,35 +2695,35 @@ export class ClineProvider
 		if (!getCachedZooCodeToken()) return
 
 		try {
-			const gatewayName = "Zoo Gateway"
-			const profiles = await this.providerSettingsManager.listConfig()
-			const gatewayProfiles = profiles.filter((profile) => profile.apiProvider === providerIdentifiers.zooGateway)
+			await this.enqueueProviderProfileMutation(
+				async () => {
+					const gatewayName = "Zoo Gateway"
+					const profiles = await this.providerSettingsManager.listConfig()
+					await this.clearZooProfileTokensUnlocked(profiles)
 
-			if (!gatewayProfiles.length && !profiles.some((profile) => profile.name === gatewayName)) {
-				const { apiConfiguration } = await this.getState()
-				await this.providerSettingsManager.saveConfig(
-					gatewayName,
-					{
-						apiProvider: providerIdentifiers.zooGateway,
-						zooGatewayModelId: apiConfiguration.zooGatewayModelId,
-					},
-					{ ifAbsent: true },
-				)
-				await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
-			}
-
-			for (const entry of gatewayProfiles) {
-				const { zooSessionToken, ...settings } = await this.providerSettingsManager.getProfile({
-					name: entry.name,
-				})
-				if (!zooSessionToken) continue
-
-				const active =
-					this.contextProxy.getProviderSettings().apiProvider === providerIdentifiers.zooGateway &&
-					this.contextProxy.getValues().currentApiConfigName === entry.name
-				if (active) await this.upsertProviderProfile(entry.name, settings, true)
-				else await this.providerSettingsManager.saveConfig(entry.name, settings)
-			}
+					if (
+						!profiles.some(
+							({ name, apiProvider }) =>
+								name === gatewayName || apiProvider === providerIdentifiers.zooGateway,
+						)
+					) {
+						const { apiConfiguration } = await this.getState()
+						await this.providerSettingsManager.saveConfig(
+							gatewayName,
+							{
+								apiProvider: providerIdentifiers.zooGateway,
+								zooGatewayModelId: apiConfiguration.zooGatewayModelId,
+							},
+							{ ifAbsent: true },
+						)
+						await this.updateGlobalState(
+							"listApiConfigMeta",
+							await this.providerSettingsManager.listConfig(),
+						)
+					}
+				},
+				{ runToCompletion: true },
+			)
 		} catch (error) {
 			this.log(
 				`[handleZooCodeCallback] Failed to save zoo-gateway profile: ${error instanceof Error ? error.message : String(error)}`,
@@ -2734,7 +2842,25 @@ export class ClineProvider
 			if (id !== this.getCurrentTask()?.taskId) {
 				// Non-current task.
 				const { historyItem } = await this.getTaskWithId(id)
-				await this.createTaskWithHistoryItem(historyItem) // Clears existing task.
+				try {
+					await this.createTaskWithHistoryItem(historyItem)
+				} catch (error) {
+					if (!(error instanceof TaskProviderUnavailableError)) throw error
+					const entries = await this.providerSettingsManager.listConfig()
+					const choices = entries
+						.filter((entry) => entry.id && entry.apiProvider && !isRetiredProvider(entry.apiProvider))
+						.map((entry) => ({ label: entry.name, id: entry.id }))
+					if (!choices.length) {
+						void vscode.window.showWarningMessage(t("common:errors.task_provider_recovery_no_profiles"))
+						return
+					}
+					const choice = await vscode.window.showQuickPick(choices, {
+						title: t("common:errors.task_provider_recovery_title"),
+						placeHolder: t("common:errors.task_provider_recovery_prompt"),
+					})
+					if (!choice) return
+					await this.createTaskWithHistoryItem(historyItem, { replacementProfileId: choice.id })
+				}
 			}
 
 			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
@@ -3114,6 +3240,7 @@ export class ClineProvider
 			"mcp.dynamicLoad.searchK": mcpDynamicLoadSearchK,
 			currentApiConfigName,
 			listApiConfigMeta,
+			providerCatalogRevision,
 			pinnedApiConfigs,
 			mode,
 			customModePrompts,
@@ -3201,7 +3328,10 @@ export class ClineProvider
 		} catch {
 			// A just-created task may still be initializing its mode; retain the persisted projection for this post.
 		}
-		const currentTaskApiConfigName = currentTask?.taskApiConfigName
+		const currentTaskApiConfigName =
+			this.contextProxy.providerCatalogStore && currentTask?.taskApiConfigId
+				? (listApiConfigMeta?.find(({ id }) => id === currentTask.taskApiConfigId)?.name ?? "")
+				: currentTask?.taskApiConfigName
 		const currentTaskApiConfiguration = currentTask?.apiConfiguration
 		let zooCodeState: {
 			zooCodeIsAuthenticated: boolean
@@ -3239,6 +3369,11 @@ export class ClineProvider
 		return {
 			version: this.context.extension?.packageJSON?.version ?? "",
 			apiConfiguration: currentTaskApiConfiguration ?? apiConfiguration,
+			providerCatalogRevision,
+			settingsProviderProfile:
+				this.contextProxy.providerCatalogStore || currentTask?.usesInlineProvider || currentTask?.providerTuning
+					? { name: currentApiConfigName, settings: apiConfiguration }
+					: null,
 			customInstructions,
 			alwaysAllowReadOnly: alwaysAllowReadOnly ?? false,
 			alwaysAllowReadOnlyOutsideWorkspace: alwaysAllowReadOnlyOutsideWorkspace ?? false,
@@ -3433,21 +3568,27 @@ export class ClineProvider
 			McpDynamicLoadSettings
 	> {
 		const stateValues = this.contextProxy.getValues()
-		const customModes = await this.customModesManager.getCustomModes()
 
-		// Determine apiProvider with the same logic as before, while filtering retired providers.
-		const apiProvider: ProviderName =
-			stateValues.apiProvider && !isRetiredProvider(stateValues.apiProvider)
-				? stateValues.apiProvider
-				: providerIdentifiers.anthropic
-
-		// Build the apiConfiguration object combining state values and secrets.
-		const providerSettings = this.contextProxy.getProviderSettings()
-
-		// Ensure apiProvider is set properly if not already in state
-		if (!providerSettings.apiProvider) {
-			providerSettings.apiProvider = apiProvider
+		const catalogState = this.contextProxy.providerCatalogStore
+			? await this.providerSettingsManager.getCatalogState().catch((error: unknown) => {
+					this.log(
+						`Failed to read provider catalog: ${error instanceof Error ? error.message : String(error)}`,
+					)
+					return { active: undefined, entries: [], revision: null }
+				})
+			: undefined
+		const providerSettings = catalogState
+			? (catalogState.active?.settings ?? {})
+			: this.contextProxy.getProviderSettings()
+		if (!catalogState && !providerSettings.apiProvider) {
+			const fallback: ProviderName =
+				stateValues.apiProvider && !isRetiredProvider(stateValues.apiProvider)
+					? stateValues.apiProvider
+					: providerIdentifiers.anthropic
+			providerSettings.apiProvider = fallback
 		}
+
+		const customModes = await this.customModesManager.getCustomModes()
 
 		let organizationAllowList = ORGANIZATION_ALLOW_ALL
 
@@ -3550,6 +3691,7 @@ export class ClineProvider
 		// Return the same structure as before.
 		return {
 			apiConfiguration: providerSettings,
+			providerCatalogRevision: catalogState?.revision,
 			lastShownAnnouncementId: stateValues.lastShownAnnouncementId,
 			customInstructions: stateValues.customInstructions,
 			apiModelId: stateValues.apiModelId,
@@ -3618,8 +3760,10 @@ export class ClineProvider
 			mcpEnabled: stateValues.mcpEnabled ?? true,
 			...resolveMcpDynamicLoadSettings(stateValues),
 			mcpServers: this.mcpHub?.getAllServers() ?? [],
-			currentApiConfigName: stateValues.currentApiConfigName ?? "default",
-			listApiConfigMeta: stateValues.listApiConfigMeta ?? [],
+			currentApiConfigName: catalogState
+				? (catalogState.active?.name ?? "")
+				: (stateValues.currentApiConfigName ?? "default"),
+			listApiConfigMeta: catalogState?.entries ?? stateValues.listApiConfigMeta ?? [],
 			pinnedApiConfigs: stateValues.pinnedApiConfigs ?? {},
 			modeApiConfigs: stateValues.modeApiConfigs ?? ({} as Record<Mode, string>),
 			customModePrompts: stateValues.customModePrompts ?? {},
@@ -3767,7 +3911,17 @@ export class ClineProvider
 	}
 
 	public getValues() {
-		return this.contextProxy.getValues()
+		const values = this.contextProxy.getValues()
+		if (!this.contextProxy.providerCatalogStore) return values
+
+		const catalog = this.providerSettingsManager.getCachedCatalogState()
+		return {
+			...Object.fromEntries(Object.entries(values).filter(([key]) => !isCatalogProviderKey(key))),
+			...catalog?.active?.settings,
+			currentApiConfigName: catalog?.active?.name,
+			listApiConfigMeta: catalog?.entries ?? [],
+			modeApiConfigs: catalog?.modeApiConfigs,
+		}
 	}
 
 	public async setValues(values: RooCodeSettings) {
@@ -3789,6 +3943,9 @@ export class ClineProvider
 			return
 		}
 
+		const catalog = this.contextProxy.providerCatalogStore
+		if (catalog) await this.providerSettingsManager.resetAllConfigs()
+
 		// Log out from cloud if authenticated
 		if (CloudService.hasInstance()) {
 			try {
@@ -3808,7 +3965,7 @@ export class ClineProvider
 			await this.contextProxy.resetAllState()
 			await ClineProvider.broadcastTelemetryState()
 		})
-		await this.providerSettingsManager.resetAllConfigs()
+		if (!catalog) await this.providerSettingsManager.resetAllConfigs()
 		// Cached choices point at profiles that no longer exist; re-read the reset mapping.
 		this.localModeConfigIds.clear()
 		this.captureInitialModeConfigIds()
@@ -4330,6 +4487,7 @@ export class ClineProvider
 		options: CreateTaskOptions & {
 			handoffExecutionContext?: DelegatedChildContext
 			segments?: MentionSegment[]
+			showChat?: boolean
 		} = {},
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
@@ -4337,8 +4495,14 @@ export class ClineProvider
 			throw new Error("Invalid task ID")
 		}
 
+		const { globals, profileName, override, tuning } = splitTaskConfiguration(configuration)
+		const namedProfile = profileName ? await this.providerSettingsManager.getTaskProfile(profileName) : undefined
+		if ((namedProfile || override || tuning) && options.handoffExecutionContext) {
+			throw new Error("Delegated tasks already have a provider snapshot")
+		}
+
 		if (configuration) {
-			await this.setValues(configuration)
+			await this.setValues(globals)
 
 			// Global target on purpose: these writes set the global layer only. A workspace layer still
 			// affects the task while the workspace-command-lists gate is on; the settings dialog splits the scopes.
@@ -4364,10 +4528,6 @@ export class ClineProvider
 					)
 			}
 
-			if (configuration.currentApiConfigName) {
-				await this.setProviderProfile(configuration.currentApiConfigName)
-			}
-
 			// Register custom modes so the CustomModesManager knows about them.
 			// setValues writes to global state, but the manager overwrites that
 			// when it merges .roomodes + global settings on refresh.  Persisting
@@ -4381,26 +4541,55 @@ export class ClineProvider
 
 		const {
 			apiConfiguration,
+			currentApiConfigName,
+			listApiConfigMeta,
+			mode,
 			enableCheckpoints,
 			checkpointTimeout,
 			experiments,
 			organizationAllowList,
 			diffFuzzyThreshold,
 		} = await this.getState()
-		const effectiveApiConfiguration = getEffectiveTaskApiConfiguration(
-			apiConfiguration,
-			options.handoffExecutionContext,
-		)
+		const selectedId = listApiConfigMeta?.find(({ name }) => name === currentApiConfigName)?.id
+		const taskProfile =
+			namedProfile ??
+			(!override && !options.handoffExecutionContext && selectedId
+				? await this.providerSettingsManager.getTaskProfile(currentApiConfigName, selectedId)
+				: undefined)
+		if (tuning && !taskProfile) throw new Error("Select a provider profile before starting a task")
+		const taskSettings = taskProfile ? { ...taskProfile.settings, ...tuning } : override
+		const handoffExecutionContext =
+			options.handoffExecutionContext ??
+			(taskSettings
+				? {
+						mode: mode ?? defaultModeSlug,
+						apiConfigName: taskProfile?.profileName,
+						apiConfigId: taskProfile?.profileId,
+						usesInlineProvider: override ? true : undefined,
+						providerTuning: tuning,
+						apiConfiguration: taskSettings,
+					}
+				: undefined)
+		const effectiveApiConfiguration = getEffectiveTaskApiConfiguration(apiConfiguration, handoffExecutionContext)
 
-		// Single-open-task invariant: always enforce for user-initiated top-level tasks.
+		if (this.contextProxy.providerCatalogStore && !effectiveApiConfiguration.apiProvider) {
+			throw new TaskProviderUnavailableError("Select a provider profile before starting a task")
+		}
+
+		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
+			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+		}
+
 		if (!parentTask) {
 			await this.evictCurrentTask().catch(() => {
 				// Non-fatal
 			})
 		}
 
-		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
-			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+		if (options.showChat) {
+			await this.postStateToWebview()
+			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
+			await this.postMessageToWebview({ type: "invoke", invoke: "newChat", text, images })
 		}
 
 		const task = new Task({
@@ -4423,6 +4612,7 @@ export class ClineProvider
 			startTask: false,
 			diffFuzzyThreshold,
 			...options,
+			handoffExecutionContext,
 			rateLimitClock: this.rateLimitClock,
 		})
 
@@ -4827,24 +5017,23 @@ export class ClineProvider
 		const parentExecutionContext: DelegatedChildContext = {
 			mode,
 			apiConfigName: await parent.getTaskApiConfigName(),
+			apiConfigId: parent.taskApiConfigId,
+			usesInlineProvider: parent.usesInlineProvider,
+			providerTuning: parent.providerTuning,
 			apiConfiguration: structuredClone(parent.apiConfiguration),
 		}
 		const parentMode = await parent.getTaskMode()
 		const lockApiConfigAcrossModes =
 			mode !== parentMode && this.context.workspaceState.get("lockApiConfigAcrossModes", false)
-		let savedModeProfile: { name?: string; apiConfiguration: ProviderSettings } | undefined
+		let savedModeProfile: { name?: string; id?: string; apiConfiguration: ProviderSettings } | undefined
 		if (mode !== parentMode && !lockApiConfigAcrossModes) {
 			const savedConfigId = await this.getModeConfigId(mode as Mode)
 			if (savedConfigId) {
 				try {
-					const {
-						name,
-						id: _id,
-						...savedConfiguration
-					} = await this.providerSettingsManager.getProfile({
+					const { name, id, ...savedConfiguration } = await this.providerSettingsManager.getProfile({
 						id: savedConfigId,
 					})
-					savedModeProfile = { name, apiConfiguration: savedConfiguration }
+					savedModeProfile = { name, id, apiConfiguration: savedConfiguration }
 				} catch (error) {
 					this.log(
 						`[delegateParentAndOpenChild] Saved profile ${savedConfigId} for mode '${mode}' could not be loaded for parent ${parentTaskId}: ${error instanceof Error ? error.message : String(error)}. Using the parent task configuration.`,
@@ -4920,12 +5109,7 @@ export class ClineProvider
 		// Without this, the child's fire-and-forget startTask() races with step 5,
 		// and the last writer to globalState overwrites the other's changes—
 		// causing the parent's delegation fields to be lost.
-		const child = await this.createTask(message, undefined, parent as any, {
-			initialTodos,
-			initialStatus: "active",
-			startTask: false,
-			handoffExecutionContext,
-		})
+		let child: Task | undefined
 
 		// 5) Persist parent delegation metadata BEFORE the child starts writing.
 		//    atomicReadAndUpdate reads from the in-memory cache and writes back within a
@@ -4941,6 +5125,13 @@ export class ClineProvider
 		//    slip between the status snapshot and the write. An active child must never be
 		//    silently detached.
 		try {
+			const createdChild = await this.createTask(message, undefined, parent, {
+				initialTodos,
+				initialStatus: "active",
+				startTask: false,
+				handoffExecutionContext,
+			})
+			child = createdChild
 			await this.taskHistoryStore.atomicReadAndUpdate(parentTaskId, (historyItem) => {
 				if (pendingActionId && historyItem.pendingAction?.actionId !== pendingActionId) {
 					throw new Error(
@@ -4950,7 +5141,7 @@ export class ClineProvider
 				const awaitedChildStatus = historyItem.awaitingChildId
 					? this.taskHistoryStore.get(historyItem.awaitingChildId)?.status
 					: undefined
-				const delegated = delegateTaskToChild(historyItem, child.taskId, awaitedChildStatus)
+				const delegated = delegateTaskToChild(historyItem, createdChild.taskId, awaitedChildStatus)
 				return {
 					...delegated,
 					pendingAction:
@@ -4966,7 +5157,7 @@ export class ClineProvider
 			}
 		} catch (err) {
 			this.log(
-				`[delegateParentAndOpenChild] Failed to persist parent metadata for ${parentTaskId} -> ${child.taskId}: ${
+				`[delegateParentAndOpenChild] Failed to delegate task ${parentTaskId}: ${
 					(err as Error)?.message ?? String(err)
 				}`,
 			)
@@ -4976,7 +5167,7 @@ export class ClineProvider
 			// a rejected action and a replacement action from another host is
 			// never cleared, then propagate the original error.
 			let settlementFailed = false
-			if (pendingActionId && err instanceof LifecycleTransitionError) {
+			if (pendingActionId && (!child || err instanceof LifecycleTransitionError)) {
 				try {
 					const authoritative = await this.taskHistoryStore.clearPendingActionIfMatching(
 						parentTaskId,
@@ -4995,36 +5186,48 @@ export class ClineProvider
 					)
 				}
 			}
-			try {
-				// Only pop the stack if the child we just created is still on top.
-				// A concurrent delegation could have pushed another child since we created ours.
-				if (this.getCurrentTask()?.taskId === child.taskId) {
-					await this.removeClineFromStack()
+			if (child) {
+				try {
+					// Only pop the stack if the child we just created is still on top.
+					// A concurrent delegation could have pushed another child since we created ours.
+					if (this.getCurrentTask()?.taskId === child.taskId) {
+						await this.removeClineFromStack()
+					}
+				} catch (cleanupError) {
+					this.log(
+						`[delegateParentAndOpenChild] Failed to close paused child ${child.taskId} during rollback: ${
+							(cleanupError as Error)?.message ?? String(cleanupError)
+						}`,
+					)
 				}
-			} catch (cleanupError) {
-				this.log(
-					`[delegateParentAndOpenChild] Failed to close paused child ${child.taskId} during rollback: ${
-						(cleanupError as Error)?.message ?? String(cleanupError)
-					}`,
-				)
-			}
-			try {
-				await this.deleteTaskWithId(child.taskId, false)
-			} catch (cleanupError) {
-				this.log(
-					`[delegateParentAndOpenChild] Failed to delete paused child ${child.taskId} during rollback: ${
-						(cleanupError as Error)?.message ?? String(cleanupError)
-					}`,
-				)
+				try {
+					await this.deleteTaskWithId(child.taskId, false)
+				} catch (cleanupError) {
+					this.log(
+						`[delegateParentAndOpenChild] Failed to delete paused child ${child.taskId} during rollback: ${
+							(cleanupError as Error)?.message ?? String(cleanupError)
+						}`,
+					)
+				}
 			}
 			try {
 				// A failed settlement write leaves the rejected pending action in
 				// durable storage. Restoring the stored parent would replay it in
 				// this process, so leave the parent unrestored. Restart recovery also
 				// settles interrupted create-subtask actions before allowing replay.
-				if (!settlementFailed) {
+				if (!settlementFailed && !this.getCurrentTask()) {
 					const { historyItem: parentHistory } = await this.getTaskWithId(parentTaskId)
-					await this.createTaskWithHistoryItem(parentHistory)
+					await this.createTaskWithHistoryItem(
+						{ ...parentHistory, parentTask: parent.parentTask, rootTask: parent.rootTask },
+						parentExecutionContext.usesInlineProvider
+							? {
+									inlineProvider: {
+										taskId: parentTaskId,
+										settings: parentExecutionContext.apiConfiguration,
+									},
+								}
+							: undefined,
+					)
 				}
 			} catch (rollbackError) {
 				this.log(
@@ -5103,6 +5306,7 @@ export class ClineProvider
 			// 1) Load parent from history and current persisted messages
 			const { historyItem } = await this.getTaskWithId(parentTaskId)
 			const childHistory = this.taskHistoryStore.get(childTaskId)
+
 			if (pendingActionId && childHistory?.pendingAction?.actionId !== pendingActionId) {
 				this.log(
 					`[reopenParentFromDelegation] Aborting: child ${childTaskId} pending action does not match ${pendingActionId}`,
@@ -5129,6 +5333,22 @@ export class ClineProvider
 			// Validate with the shared reducer before writing parent messages. Approval
 			// can outlive a child delegation. The atomic update validates again at commit.
 			completeDelegatedChild(historyItem, childHistory, completionResultSummary)
+
+			const child = this.getCurrentTask()
+			const parent = child?.taskId === childTaskId ? child.parentTask : undefined
+			const inlineProvider =
+				parent?.taskId === parentTaskId && parent.usesInlineProvider
+					? { taskId: parentTaskId, settings: structuredClone(parent.apiConfiguration) }
+					: undefined
+			if (historyItem.usesInlineProvider && !inlineProvider) {
+				throw new Error("This task needs its original inline provider settings to resume")
+			}
+			if (inlineProvider) {
+				const { organizationAllowList } = await this.getState()
+				if (!ProfileValidator.isProfileAllowed(inlineProvider.settings, organizationAllowList)) {
+					throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+				}
+			}
 
 			let parentClineMessages: ClineMessage[] = []
 			try {
@@ -5342,7 +5562,10 @@ export class ClineProvider
 
 			// 7) Reopen the parent from history as the sole active task (restores saved mode)
 			//    IMPORTANT: startTask=false to suppress resume-from-history ask scheduling
-			const parentInstance = await this.createTaskWithHistoryItem(updatedHistory, { startTask: false })
+			const parentInstance = await this.createTaskWithHistoryItem(
+				{ ...updatedHistory, parentTask: parent?.parentTask, rootTask: parent?.rootTask },
+				inlineProvider ? { startTask: false, inlineProvider } : { startTask: false },
+			)
 
 			// 8) Inject restored histories into the in-memory instance before resuming
 			if (parentInstance) {

@@ -73,20 +73,13 @@ describe("API - startNewTask routing", () => {
 			expect(providerFactory.createInNewTab).not.toHaveBeenCalled()
 			expect(editor.on).not.toHaveBeenCalled()
 		}
-		expect(target.evictCurrentTask).toHaveBeenCalledOnce()
-		expect(target.postStateToWebview).toHaveBeenCalledOnce()
-		expect(target.postMessageToWebview).toHaveBeenNthCalledWith(1, { type: "action", action: "chatButtonClicked" })
-		expect(target.postMessageToWebview).toHaveBeenNthCalledWith(2, {
-			type: "invoke",
-			invoke: "newChat",
-			text: "new task",
-			images,
-		})
+		expect(target.evictCurrentTask).not.toHaveBeenCalled()
 		expect(target.createTask).toHaveBeenCalledExactlyOnceWith(
 			"new task",
 			images,
 			undefined,
 			{
+				showChat: true,
 				consecutiveMistakeLimit: Number.MAX_SAFE_INTEGER,
 				toolRepetitionSoftLimit: 0,
 				segments: [{ text: "new task", source: "user" }],
@@ -122,6 +115,7 @@ describe("API - startNewTask routing", () => {
 		await expect(api.startNewTask({ configuration: {}, text: "blocked task", newTab })).rejects.toBe(error)
 
 		expect(target.createTask).toHaveBeenCalledOnce()
+		expect(target.evictCurrentTask).not.toHaveBeenCalled()
 		expect(other.createTask).not.toHaveBeenCalled()
 	})
 })

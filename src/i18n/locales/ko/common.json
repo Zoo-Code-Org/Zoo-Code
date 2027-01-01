@@ -11,6 +11,9 @@
 		"requesty_deep_link_detail": "활성 공급자가 대체됩니다. 이후 요청에서 대화 및 작업 영역 콘텐츠가 다음으로 전송될 수 있습니다:\n{{url}}\n\n이 자격 증명을 직접 요청했고 이 대상을 신뢰하는 경우에만 계속하십시오."
 	},
 	"errors": {
+		"task_provider_recovery_title": "이 작업의 제공자를 사용할 수 없습니다",
+		"task_provider_recovery_prompt": "작업을 다시 시작하고 대화를 보낼 제공자의 프로필을 선택하세요",
+		"task_provider_recovery_no_profiles": "작업을 다시 시작하기 전에 설정에서 제공자 프로필을 만드세요.",
 		"invalid_data_uri": "잘못된 데이터 URI 형식",
 		"error_copying_image": "이미지 복사 중 오류 발생: {{errorMessage}}",
 		"error_saving_image": "이미지 저장 중 오류 발생: {{errorMessage}}",

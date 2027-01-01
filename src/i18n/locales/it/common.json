@@ -11,6 +11,9 @@
 		"requesty_deep_link_detail": "Questo sostituirà il provider attivo. Le richieste successive possono inviare il contenuto della conversazione e dell'area di lavoro a:\n{{url}}\n\nContinua solo se hai richiesto queste credenziali e consideri affidabile questa destinazione."
 	},
 	"errors": {
+		"task_provider_recovery_title": "Il fornitore di questa attività non è disponibile",
+		"task_provider_recovery_prompt": "Scegli un profilo per riprendere l’attività e inviare la conversazione a quel fornitore",
+		"task_provider_recovery_no_profiles": "Crea un profilo del fornitore nelle impostazioni prima di riprendere l’attività.",
 		"invalid_data_uri": "Formato URI dati non valido",
 		"error_copying_image": "Errore durante la copia dell'immagine: {{errorMessage}}",
 		"error_saving_image": "Errore durante il salvataggio dell'immagine: {{errorMessage}}",

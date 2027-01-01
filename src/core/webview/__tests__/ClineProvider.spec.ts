@@ -9508,10 +9508,13 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				const postMessageSpy = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 				;(provider as any).providerSettingsManager = {
 					saveConfig,
+					clearZooProfileToken: vi.fn().mockResolvedValue(undefined),
 					listConfig: vi
 						.fn()
 						.mockResolvedValue(
-							taken ? [{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooPass }] : [],
+							taken
+								? [{ name: "Zoo Gateway", id: "pass", apiProvider: providerIdentifiers.zooPass }]
+								: [],
 						),
 				}
 
@@ -9531,49 +9534,37 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				)
 			})
 
-			it("clears legacy session tokens for every Zoo Gateway profile", async () => {
-				vi.spyOn(provider, "getState").mockResolvedValue({
-					apiConfiguration: { zooGatewayModelId: "anthropic/claude-sonnet-4" },
-				} as any)
-				vi.spyOn(provider.contextProxy, "getProviderSettings").mockReturnValue({
+			it("clears Gateway and Pass tokens without changing the restored task's model or profile", async () => {
+				const manager = provider.providerSettingsManager
+				vi.spyOn(manager, "listConfig").mockResolvedValue([
+					{ name: "Zoo Gateway", id: "gateway", apiProvider: providerIdentifiers.zooGateway },
+					{ name: "Zoo Pass", id: "pass", apiProvider: providerIdentifiers.zooPass },
+				])
+				const clear = vi.spyOn(manager, "clearZooProfileToken").mockResolvedValue(undefined)
+				const upsert = vi.spyOn(provider, "upsertProviderProfile")
+				const activate = vi.spyOn(manager, "activateProfile")
+				const task = await provider.createTask("restored task", undefined, undefined, { startTask: false })
+				task.apiConfiguration = {
 					apiProvider: providerIdentifiers.zooGateway,
-				} as any)
-				vi.spyOn(provider.contextProxy, "getValues").mockReturnValue({
-					currentApiConfigName: "Zoo Gateway",
-				} as any)
-				const upsertSpy = vi.spyOn(provider, "upsertProviderProfile").mockResolvedValue("profile-id")
-				const saveConfig = vi.fn().mockResolvedValue(undefined)
-				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
-				;(provider as any).providerSettingsManager = {
-					listConfig: vi.fn().mockResolvedValue([
-						{ name: "Zoo Gateway", apiProvider: providerIdentifiers.zooGateway },
-						{ name: "Backup Zoo", apiProvider: providerIdentifiers.zooGateway },
-					]),
-					getProfile: vi
-						.fn()
-						.mockResolvedValueOnce({
-							apiProvider: providerIdentifiers.zooGateway,
-							zooSessionToken: "old-token",
-							zooGatewayBaseUrl: "https://old.example/api/gateway/v1",
-						})
-						.mockResolvedValueOnce({
-							apiProvider: providerIdentifiers.zooGateway,
-							zooSessionToken: "old-token",
-						}),
-					saveConfig,
+					zooGatewayModelId: "restored-model",
+					zooSessionToken: "legacy-token",
 				}
+				const rebuild = vi.fn<Task["updateApiConfiguration"]>()
+				task.updateApiConfiguration = rebuild
+				const setTaskProfile = vi.fn<Task["setTaskApiConfigName"]>()
+				task.setTaskApiConfigName = setTaskProfile
+				vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 
 				await provider.handleZooCodeCallback()
 
-				expect(upsertSpy).toHaveBeenCalledWith(
-					"Zoo Gateway",
-					expect.not.objectContaining({ zooSessionToken: "old-token" }),
-					true,
-				)
-				expect(saveConfig).toHaveBeenCalledWith(
-					"Backup Zoo",
-					expect.not.objectContaining({ zooSessionToken: "old-token" }),
-				)
+				expect(clear.mock.calls).toEqual([["gateway"], ["pass"]])
+				expect(upsert).not.toHaveBeenCalled()
+				expect(activate).not.toHaveBeenCalled()
+				expect(setTaskProfile).not.toHaveBeenCalled()
+				expect(rebuild).toHaveBeenCalledExactlyOnceWith({
+					apiProvider: providerIdentifiers.zooGateway,
+					zooGatewayModelId: "restored-model",
+				})
 			})
 
 			it("logs and posts state when profile persistence fails", async () => {

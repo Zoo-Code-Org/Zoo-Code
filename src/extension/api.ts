@@ -1,4 +1,5 @@
 import { EventEmitter } from "events"
+import { isDeepStrictEqual } from "node:util"
 import fs from "fs/promises"
 import * as path from "path"
 import * as os from "os"
@@ -31,9 +32,10 @@ import { IpcServer } from "@roo-code/ipc"
 import { userSegments } from "../shared/mentionSegments"
 
 import { Package } from "../shared/package"
-import type { Mode } from "../shared/modes"
+import { defaultModeSlug, type Mode } from "../shared/modes"
 import type { ClineProvider } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
+import { isCatalogProviderKey } from "../core/config/providerCatalog"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
 import { getErrorCode } from "../core/task-persistence/readFileWithMissingRetry"
@@ -41,6 +43,37 @@ import { tracePersistenceEvent } from "../core/task-persistence/persistenceTrace
 import { Terminal } from "../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../integrations/terminal/TerminalRegistry"
 import { getCommands } from "../services/command/commands"
+
+// Changes to these fields can send requests to a different service.
+const providerRoutingFields: ReadonlySet<string> = new Set([
+	"apiProvider",
+	"anthropicBaseUrl",
+	"awsBedrockEndpoint",
+	"awsBedrockEndpointEnabled",
+	"deepSeekBaseUrl",
+	"googleGeminiBaseUrl",
+	"litellmBaseUrl",
+	"lmStudioBaseUrl",
+	"mimoBaseUrl",
+	"minimaxBaseUrl",
+	"mistralCodestralUrl",
+	"moonshotBaseUrl",
+	"ollamaBaseUrl",
+	"openAiBaseUrl",
+	"openAiNativeBaseUrl",
+	"openRouterBaseUrl",
+	"poeBaseUrl",
+	"requestyBaseUrl",
+	"zaiApiLine",
+] satisfies (keyof ProviderSettings)[])
+
+const catalogCredentialFields: ReadonlySet<string> = new Set([
+	"openAiHeaders",
+	"poeApiKey",
+	"vertexJsonCredentials",
+	"vertexKeyFile",
+	"zooSessionToken",
+] satisfies (keyof ProviderSettings)[])
 
 export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	private readonly outputChannel: vscode.OutputChannel
@@ -243,16 +276,12 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 			provider = this.sidebarProvider
 		}
 
-		await provider.evictCurrentTask()
-		await provider.postStateToWebview()
-		await provider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
-		await provider.postMessageToWebview({ type: "invoke", invoke: "newChat", text, images })
-
 		// API-driven tasks never stop to ask the user, so the hard stop is
 		// effectively unlimited. The soft repetition tier is disabled too:
 		// without a reachable hard stop it would reject every identical call
 		// with no escalation.
-		const options: CreateTaskOptions & { segments?: MentionSegment[] } = {
+		const options: CreateTaskOptions & { segments?: MentionSegment[]; showChat?: boolean } = {
+			showChat: true,
 			consecutiveMistakeLimit: Number.MAX_SAFE_INTEGER,
 			toolRepetitionSoftLimit: 0,
 			// The API caller authored the task text.
@@ -268,12 +297,18 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		return task.taskId
 	}
 
-	public async resumeTask(taskId: string): Promise<void> {
+	public async resumeTask(taskId: string, options?: { replacementProfileId?: string }): Promise<void> {
 		await vscode.commands.executeCommand(`${Package.name}.SidebarProvider.focus`)
 		await this.waitForWebviewLaunch(5_000)
 
 		const { historyItem } = await this.sidebarProvider.getTaskWithId(taskId)
-		await this.sidebarProvider.createTaskWithHistoryItem(historyItem)
+		if (options?.replacementProfileId !== undefined) {
+			await this.sidebarProvider.createTaskWithHistoryItem(historyItem, {
+				replacementProfileId: options.replacementProfileId,
+			})
+		} else {
+			await this.sidebarProvider.createTaskWithHistoryItem(historyItem)
+		}
 
 		if (this.sidebarProvider.viewLaunched) {
 			await this.sidebarProvider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
@@ -647,7 +682,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 
 	public getConfiguration(): RooCodeSettings {
 		return Object.fromEntries(
-			Object.entries(this.sidebarProvider.getValues()).filter(([key]) => !isSecretStateKey(key)),
+			Object.entries(this.sidebarProvider.getValues()).filter(
+				([key]) =>
+					!isSecretStateKey(key) &&
+					(!this.sidebarProvider.contextProxy.providerCatalogStore || !catalogCredentialFields.has(key)),
+			),
 		)
 	}
 
@@ -662,6 +701,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		const values = withoutInvalidDisplaySettings(allValues, (key) =>
 			this.sidebarProvider.log(`[setConfiguration] Ignored an invalid value for ${key}`),
 		)
+		if (this.sidebarProvider.contextProxy.providerCatalogStore) {
+			await this.setCatalogConfiguration(values)
+			return
+		}
+
 		await this.sidebarProvider.contextProxy.setValues(values)
 		await this.sidebarProvider.providerSettingsManager.saveConfig(values.currentApiConfigName || "default", values)
 		if (values.modeApiConfigs) {
@@ -671,6 +715,50 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 				),
 			)
 		}
+		await this.sidebarProvider.postStateToWebview()
+	}
+
+	private async setCatalogConfiguration(values: RooCodeSettings) {
+		const { contextProxy, providerSettingsManager } = this.sidebarProvider
+		const { currentApiConfigName, listApiConfigMeta: _legacyMetadata, modeApiConfigs, ...rest } = values
+		const entries = Object.entries(rest)
+		const providerEntries = entries.filter(([key]) => isCatalogProviderKey(key))
+		const globals = Object.fromEntries(entries.filter(([key]) => !isCatalogProviderKey(key)))
+		const savesProfile = providerEntries.length > 0 || !!currentApiConfigName
+		const catalog = savesProfile || modeApiConfigs ? await providerSettingsManager.getCatalogState() : undefined
+		if ((savesProfile || modeApiConfigs) && !catalog?.revision) throw new Error("Provider profiles are unavailable")
+
+		if (catalog?.revision && savesProfile) {
+			const name = currentApiConfigName || catalog.active?.name || ""
+			const profile = catalog.entries.find((entry) => entry.name === name)
+			const saved =
+				catalog.active?.name === name
+					? catalog.active.settings
+					: profile
+						? (await providerSettingsManager.getTaskProfile(name, profile.id)).settings
+						: undefined
+			const routingChanged = providerEntries.some(
+				([key, value]) =>
+					providerRoutingFields.has(key) && !isDeepStrictEqual(saved?.[key as keyof ProviderSettings], value),
+			)
+			// Keep model options when routing changes. Credentials for the new route must come from the caller.
+			const settings = Object.fromEntries([
+				...Object.entries(saved ?? {}).filter(
+					([key]) => !routingChanged || (!isSecretStateKey(key) && !catalogCredentialFields.has(key)),
+				),
+				...providerEntries,
+			])
+			await this.sidebarProvider.saveCatalogProviderProfile(
+				name,
+				settings,
+				values.mode ?? contextProxy.getValue("mode") ?? defaultModeSlug,
+				catalog.revision,
+				modeApiConfigs,
+			)
+		} else if (modeApiConfigs && catalog?.revision) {
+			await providerSettingsManager.setCatalogModeConfigs(modeApiConfigs, catalog.revision)
+		}
+		await contextProxy.setValues(globals)
 		await this.sidebarProvider.postStateToWebview()
 	}
 
@@ -693,14 +781,27 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		return this.sidebarProvider.getProviderProfileEntry(name)
 	}
 
+	private async profileMutationState(name: string) {
+		const catalog = this.sidebarProvider.contextProxy?.providerCatalogStore
+			? await this.sidebarProvider.providerSettingsManager.getCatalogState()
+			: undefined
+		return {
+			entry: catalog ? catalog.entries.find((profile) => profile.name === name) : this.getProfileEntry(name),
+			revision: catalog?.revision,
+		}
+	}
+
 	public async createProfile(name: string, profile?: ProviderSettings, activate: boolean = true) {
-		const entry = this.getProfileEntry(name)
+		const { entry, revision } = await this.profileMutationState(name)
 
 		if (entry) {
 			throw new Error(`Profile with name "${name}" already exists`)
 		}
 
-		const id = await this.sidebarProvider.upsertProviderProfile(name, profile ?? {}, activate)
+		const id =
+			revision === undefined
+				? await this.sidebarProvider.upsertProviderProfile(name, profile ?? {}, activate)
+				: await this.sidebarProvider.upsertProviderProfile(name, profile ?? {}, activate, revision)
 
 		if (!id) {
 			throw new Error(`Failed to create profile with name "${name}"`)
@@ -714,13 +815,16 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		profile: ProviderSettings,
 		activate: boolean = true,
 	): Promise<string | undefined> {
-		const entry = this.getProfileEntry(name)
+		const { entry, revision } = await this.profileMutationState(name)
 
 		if (!entry) {
 			throw new Error(`Profile with name "${name}" does not exist`)
 		}
 
-		const id = await this.sidebarProvider.upsertProviderProfile(name, profile, activate)
+		const id =
+			revision === undefined
+				? await this.sidebarProvider.upsertProviderProfile(name, profile, activate)
+				: await this.sidebarProvider.upsertProviderProfile(name, profile, activate, revision)
 
 		if (!id) {
 			throw new Error(`Failed to update profile with name "${name}"`)
@@ -744,6 +848,14 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	}
 
 	public async deleteProfile(name: string): Promise<void> {
+		if (this.sidebarProvider.contextProxy.providerCatalogStore) {
+			const manager = this.sidebarProvider.providerSettingsManager
+			const entry = (await manager.listConfig()).find((profile) => profile.name === name)
+			if (!entry) throw new Error(`Profile with name "${name}" does not exist`)
+			await manager.deleteCatalogProfile(name, entry.id)
+			await this.sidebarProvider.postStateToWebview()
+			return
+		}
 		const entry = this.getProfileEntry(name)
 
 		if (!entry) {
@@ -758,13 +870,11 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 	}
 
 	public async setActiveProfile(name: string): Promise<string | undefined> {
-		const entry = this.getProfileEntry(name)
-
-		if (!entry) {
+		if (!this.sidebarProvider.contextProxy?.providerCatalogStore && !this.getProfileEntry(name)) {
 			throw new Error(`Profile with name "${name}" does not exist`)
 		}
 
-		await this.sidebarProvider.activateProviderProfile({ name })
+		await this.sidebarProvider.activateProviderProfile({ name }, { allowInlineRebind: true })
 		return this.getActiveProfile()
 	}
 }
