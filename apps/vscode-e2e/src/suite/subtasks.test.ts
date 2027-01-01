@@ -1,5 +1,7 @@
 import { providerIdentifiers } from "@roo-code/types"
 import * as assert from "assert"
+import { readFile } from "fs/promises"
+import path from "path"
 
 import { RooCodeEventName, type ClineMessage } from "@roo-code/types"
 
@@ -28,6 +30,7 @@ import {
 	SUBTASK_INTERRUPT_PARENT_RESULT,
 	SUBTASK_PARENT_PROMPT,
 	SUBTASK_RETRY_PARENT_PROMPT,
+	SUBTASK_RETRY_PARENT_RESULT,
 	SUBTASK_XPROFILE_DIFFERENT_CHILD_RESULT,
 	SUBTASK_XPROFILE_PARENT_PROMPT,
 	SUBTASK_XPROFILE_PARENT_RESULT,
@@ -123,14 +126,25 @@ suite("Roo Code Subtasks", function () {
 
 	test("Orchestrator retries a Code handoff after enabling cross-mode approval with Mode off", async () => {
 		const api = globalThis.api
-		const handoffAsks = new Map<string, ClineMessage>()
-		const messageHandler = ({ taskId, message }: { taskId: string; message: ClineMessage }) => {
-			if (isCompletedAsk(message) && message.ask === "tool" && message.text?.includes('"tool":"newTask"')) {
-				handoffAsks.set(taskId, message)
+		const userDataDir = process.env.E2E_USER_DATA_DIR
+		if (!userDataDir) throw new Error("Expected the test runner to provide the VS Code user data directory")
+
+		const tasksDir = path.join(userDataDir, "User", "globalStorage", "zoocodeorganization.zoo-code", "tasks")
+
+		async function readTaskMessages(taskId: string): Promise<ClineMessage[]> {
+			const file = path.join(tasksDir, taskId, "ui_messages.json")
+			try {
+				return JSON.parse(await readFile(file, "utf8")) as ClineMessage[]
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+					return []
+				}
+				throw error
 			}
 		}
 
-		api.on(RooCodeEventName.Message, messageHandler)
+		const isHandoff = (message: ClineMessage) =>
+			isCompletedAsk(message) && message.ask === "tool" && message.text?.includes('"tool":"newTask"')
 
 		try {
 			const parentId = await api.startNewTask({
@@ -144,33 +158,46 @@ suite("Roo Code Subtasks", function () {
 				},
 				text: SUBTASK_RETRY_PARENT_PROMPT,
 			})
-			await waitFor(() => handoffAsks.has(parentId))
-			const firstAsk = handoffAsks.get(parentId)
+			let firstAsk: ClineMessage | undefined
+			await waitFor(async () => {
+				firstAsk = (await readTaskMessages(parentId)).find(isHandoff)
+				return firstAsk !== undefined
+			})
 			assert.ok(firstAsk?.text?.includes('"modeSlug":"code"'), "Expected a handoff into Code")
 			assert.ok(firstAsk && !firstAsk.isAnswered, "Expected the first handoff to ask")
 
 			await api.setConfiguration({ alwaysAllowCrossModeSubtasks: true })
 			await api.sendMessage("again")
 
-			let childId: string | undefined
+			// The parent can be replaced as soon as the retry delegates. Read the saved rows
+			// so the test does not depend on whether that instance forwarded its last UI event.
+			let retry: ClineMessage | undefined
 			await waitFor(async () => {
-				const retry = handoffAsks.get(parentId)
-				if (retry && retry.ts !== firstAsk.ts) {
-					assert.strictEqual(
-						retry.autoApprovalDecision,
-						"approve",
-						"Expected the retry to skip manual approval",
-					)
-					assert.strictEqual(retry.isAnswered, true)
-				}
-				childId = (await api.getTaskHistoryItem(parentId))?.childIds?.[0]
-				return childId !== undefined
+				const messages = await readTaskMessages(parentId)
+				retry = messages.filter(isHandoff)[1]
+				return retry !== undefined
 			})
+			assert.ok(retry, "Expected a second handoff ask")
+			assert.ok(retry.text?.includes('"modeSlug":"code"'), "Expected the retry to hand off into Code")
+			assert.strictEqual(retry.autoApprovalDecision, "approve", "Expected the retry to skip manual approval")
+			assert.strictEqual(retry.isAnswered, true)
 
-			assert.ok(childId, "Expected a child task without approving the retry")
-			assert.strictEqual((await api.getTaskHistoryItem(childId))?.mode, "code")
+			await waitFor(async () =>
+				(await readTaskMessages(parentId)).some(
+					(message) =>
+						message.type === "say" &&
+						message.say === "completion_result" &&
+						message.partial === false &&
+						message.text === SUBTASK_RETRY_PARENT_RESULT,
+				),
+			)
+			const parent = await api.getTaskHistoryItem(parentId)
+			assert.ok(parent?.completedByChildId, "Expected the child to complete and resume the parent")
+			assert.deepStrictEqual(parent.childIds, [parent.completedByChildId])
+			const child = await api.getTaskHistoryItem(parent.completedByChildId)
+			assert.strictEqual(child?.status, "completed")
+			assert.strictEqual(child.mode, "code")
 		} finally {
-			api.off(RooCodeEventName.Message, messageHandler)
 			while (api.getCurrentTaskStack().length > 0) {
 				await api.clearCurrentTask()
 			}

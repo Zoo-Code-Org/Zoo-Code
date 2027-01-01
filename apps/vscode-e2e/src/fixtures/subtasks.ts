@@ -26,6 +26,7 @@ export const SUBTASK_FAST_PARENT_PROMPT = `${SUBTASK_FAST_PARENT_MARKER}: Use th
 const SUBTASK_RETRY_PARENT_MARKER = "SUBTASK_PARENT_AUTO_APPROVAL_RETRY"
 const SUBTASK_RETRY_CHILD_MARKER = "SUBTASK_CHILD_AUTO_APPROVAL_RETRY"
 const SUBTASK_RETRY_CHILD_PROMPT = `${SUBTASK_RETRY_CHILD_MARKER}: Complete immediately with the exact result "${SUBTASK_FAST_CHILD_RESULT}".`
+export const SUBTASK_RETRY_PARENT_RESULT = "Parent resumed after the retry"
 export const SUBTASK_RETRY_PARENT_PROMPT = `${SUBTASK_RETRY_PARENT_MARKER}: Use new_task to create a Code subtask with this exact message: "${SUBTASK_RETRY_CHILD_PROMPT}". If asked again, retry the handoff.`
 
 export const SUBTASK_APPROVAL_RESTORE_CHILD_RESULT = "Restored child completed"
@@ -288,7 +289,7 @@ export function addSubtaskFixtures(mock: InstanceType<typeof LLMock>) {
 			toolCalls: [
 				{
 					name: "attempt_completion",
-					arguments: JSON.stringify({ result: "Parent resumed after the retry" }),
+					arguments: JSON.stringify({ result: SUBTASK_RETRY_PARENT_RESULT }),
 					id: "call_subtasks_retry_parent_completion",
 				},
 			],
