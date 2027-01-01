@@ -1383,6 +1383,24 @@ it("checkAutoApproval command: approves a blank command under the layered compos
 	).toEqual({ decision: "approve" })
 })
 
+it("checkAutoApproval command: routes opaque expansions through the layered policy", async () => {
+	const state = layeredState(["echo"])
+	const text = 'echo "$()"'
+
+	expect(await checkAutoApproval({ state, ask: "command", text })).toEqual({ decision: "ask" })
+	expect(
+		await checkAutoApproval({ state: { ...state, alwaysDenyUnapprovedCommands: true }, ask: "command", text }),
+	).toEqual({ decision: "deny", autoDeny: { kind: "dangerous_substitution", command: text } })
+
+	expect(
+		await checkAutoApproval({
+			state: { ...layeredState(["echo"], ["echo"]), alwaysDenyUnapprovedCommands: true },
+			ask: "command",
+			text,
+		}),
+	).toEqual({ decision: "deny", autoDeny: { kind: "denylist", command: text, pattern: "echo" } })
+})
+
 it("checkAutoApproval command: denies a malformed command under blanket and prompts without it", async () => {
 	vi.clearAllMocks()
 	// "sh" is allowlisted, so only the syntax-error detection of the layered path can

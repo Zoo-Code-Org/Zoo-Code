@@ -23,6 +23,12 @@ vi.mock("shell-quote", async (importOriginal) => {
 const structuralError = (command: string): UnterminatedQuote | null => parseCommand(command).parseError
 
 describe("parseCommand", () => {
+	it("keeps an opaque flag from a nested backtick payload", () => {
+		const parsed = parseCommand('echo `printf "$()"`')
+		expect(parsed.parseError).toBeNull()
+		expect(parsed.requiresExplicitApproval).toBe(true)
+	})
+
 	describe("basic chaining", () => {
 		it("returns empty array for empty input", () => {
 			expect(parseCommand("").commands).toEqual([])

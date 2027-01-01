@@ -837,6 +837,37 @@ describe("getCommandDecision — integration with dangerous substitution checks"
 	})
 })
 
+describe("getCommandDecision — opaque quoted expansions", () => {
+	it.each([
+		'echo "$()"',
+		'echo "``"',
+		'echo "${HOME:-default}"',
+		'echo "$[1]"',
+		'echo $"$()"',
+		'echo "line 1\n$() line 2"',
+		'echo "line 1 $\\\n() line 2"',
+		'echo ${value:-"$()"}',
+		'echo $(printf "$()")',
+		'cat <<E; echo "$(id)"\nE',
+		'cat <<EOF\n${x:-"$(id)"}\nEOF',
+		'echo "${values[index]}"',
+		'echo "${HOME:offset} ${HOME}"',
+	])("requires explicit approval for %j", (command) => {
+		expect(getCommandDecision(command, ["*"])).toBe("ask_user")
+	})
+
+	it.each(["echo '$()'", 'echo "\\$()"', 'echo "${HOME}"', 'echo "line 1\nline 2"'])(
+		"keeps approval for accounted-for argument text in %j",
+		(command) => {
+			expect(getCommandDecision(command, ["echo"])).toBe("auto_approve")
+		},
+	)
+
+	it("still enforces a known denylist match", () => {
+		expect(getCommandDecision('echo "$()"; printf literal', ["echo"], ["printf"])).toBe("auto_deny")
+	})
+})
+
 describe("getCommandDecision — multi-line script wrapped in a quoted argument", () => {
 	// A wrapper command (e.g. sh -c '...') carrying a multi-line script as a
 	// single quoted argument must be treated as one command. The embedded
