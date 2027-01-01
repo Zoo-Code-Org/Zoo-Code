@@ -27,13 +27,14 @@
 \* invariant was vacuous. `meant` fixed that.
 \* Replay: DoubleResult was real. The fix is in the same commit as this spec. The other variants were fixed before.
 \* Property test: "$type delivered twice" in executeRemoteCommand.spec.ts checks the same invariants on the code.
-\* Cost: 12 s for 8 TLC runs.
+\* Cost: 14 s for 9 TLC runs.
 \* Review of #3149: threads 5119124879, 5119179403, 5119239238, 5119355952 and the note on a refused ack: added 5.
 \* Gap 2: 5119355943 needs two commands, and the caller runs them one at a time. 5119179398 is a rule for the host,
 \* which is an oracle here. Totals: covered 0, added 5, gap 2.
-\* Coarser than the code: a start that waited for a failed one tries again here. In the code it stays silent.
-\* Out of scope: a retried start or resume can close a task that the user opened since. The check needs to know
-\* what was open when the command arrived, which the caller adds in #2014.
+\* #2014 adds the task that was open when the command arrived, so a start or resume is bound too. ReplaceAny takes
+\* that away and fails OnlyFirstTask. Review thread 5119320040: added 1. Totals: covered 0, added 6, gap 2.
+\* Out of scope: a start or resume may go on when that task was closed, or reopened as a copy with the same ID.
+\* executeRemoteCommand.spec.ts tests both, and remoteCommandQueue.spec.ts tests the record of each arrival.
 EXTENDS Naturals
 CONSTANT Variant
 VARIABLES kind, open, ask, epoch, record, first, meant, pc, born, changes, texts, touched, late, stray, landed, told, lied
@@ -41,8 +42,8 @@ vars == <<kind, open, ask, epoch, record, first, meant, pc, born, changes, texts
 
 Deliveries == {1, 2}
 Kinds == {"message", "switch", "replace"}
-\* A start or resume is not meant for the open task, so the first try does not bind it.
-Bound == kind # "replace"
+\* A start or resume closes the open task, so it is bound to the one it may close.
+Bound == kind # "replace" \/ Variant # "ReplaceAny"
 Live(d) == born[d] = epoch
 \* `meant` is what was open at the first try. `first` is what the code remembers of it.
 \* `record` is the entry in handledCommands: "none", "running", "unfinished", "acked" or "failed".
@@ -124,7 +125,7 @@ Change(d) ==
     /\ IF kind = "message" /\ Variant = "TextFirst"
         THEN Send(d, open) /\ UNCHANGED <<open, changes, landed>> /\ pc' = [pc EXCEPT ![d] = "changed"]
         ELSE /\ changes' = changes + 1
-             /\ touched' = (IF Bound THEN touched \cup {open} ELSE touched)
+             /\ touched' = touched \cup {open}
              /\ open' = (IF kind = "replace" THEN 4 ELSE open)
              /\ late' = (late \/ ~Live(d))
              /\ landed' = (kind # "message")

@@ -2539,7 +2539,7 @@ describe("executeRemoteCommand", () => {
 						},
 						handleModeSwitch: (_mode, _taskId, beforeApply) => apply(beforeApply),
 						cancelCurrentTask: (beforeStop) => apply(beforeStop),
-						startNewTask: (_text, beforeReplace) => apply(beforeReplace),
+						startNewTask: (_text, beforeReplace) => apply(beforeReplace).then(() => "new"),
 					}),
 				})
 				return results
