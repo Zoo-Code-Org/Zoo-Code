@@ -392,4 +392,36 @@ describe("OpenAI Codex models", () => {
 			description: "GPT-6 Luna: The fastest, most affordable member of the GPT-6 family via ChatGPT subscription",
 		})
 	})
+
+	it("describes GPT-6 Cyber Daybreak pricing, capabilities, and long-context rates", () => {
+		const model = openAiNativeModels["gpt-6-cyber"]
+		expect(model).toMatchObject({
+			maxTokens: 128_000,
+			contextWindow: 1_050_000,
+			includedTools: ["apply_patch"],
+			excludedTools: ["apply_diff", "write_to_file"],
+			supportsImages: true,
+			supportsPromptCache: true,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+			requiredReasoningEffort: true,
+			reasoningEffort: "medium",
+			supportsVerbosity: true,
+			supportsTemperature: false,
+			inputPrice: 20,
+			outputPrice: 100,
+			cacheWritesPrice: 25,
+			cacheWritesPrice12h: 50,
+			cacheReadsPrice: 2,
+			longContextPricing: {
+				thresholdTokens: 272_000,
+				inputPriceMultiplier: 2,
+				outputPriceMultiplier: 1.5,
+				cacheWritesPriceMultiplier: 2,
+				cacheReadsPriceMultiplier: 2,
+			},
+		})
+		// Daybreak cyber models have no priority service tier.
+		expect(model).not.toHaveProperty("tiers")
+		expect(model.description).toContain("Daybreak Red access required")
+	})
 })

@@ -109,6 +109,28 @@ export const openAiNativeModels = {
 		],
 		description: "GPT-6.2 Astra for complex software engineering and professional work",
 	},
+	// https://developers.openai.com/api/docs/models/gpt-6-cyber
+	// GPT-6 Cyber is OpenAI's Daybreak cyber model for authorized security
+	// research. Requests require a Daybreak Red organization approval and must
+	// carry access_programs.cyber = "daybreak_red"; the native handler adds
+	// that field for this model.
+	"gpt-6-cyber": {
+		...gpt62NativeModelInfo,
+		inputPrice: 20,
+		outputPrice: 100,
+		cacheWritesPrice: 25,
+		cacheWritesPrice12h: 50,
+		cacheReadsPrice: 2,
+		longContextPricing: {
+			thresholdTokens: 272_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 1.5,
+			cacheWritesPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+		},
+		description:
+			"GPT-6 Cyber: OpenAI's Daybreak model for authorized vulnerability research and security testing (Daybreak Red access required)",
+	},
 	// https://developers.openai.com/api/docs/models/gpt-6.1-terra
 	"gpt-6.1-terra": {
 		maxTokens: 128000,
