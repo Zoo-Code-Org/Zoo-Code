@@ -2703,6 +2703,25 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				})
 			}
 		}
+
+		// Mark the active command or MCP server ask as answered so a reloaded webview
+		// does not treat it as pending behind later messages or diagnostics notices.
+		const lastAskIndex = findLastIndex(this.clineMessages, (msg) => msg.type === "ask")
+		const lastAsk = lastAskIndex !== -1 ? this.clineMessages[lastAskIndex] : undefined
+		if (
+			lastAsk &&
+			lastAsk.ts === this.lastMessageTs &&
+			!lastAsk.isAnswered &&
+			(lastAsk.ask === "command" || lastAsk.ask === "use_mcp_server")
+		) {
+			lastAsk.isAnswered = true
+			void this.updateClineMessage(lastAsk).catch((error) => {
+				console.error("[Task#handleWebviewAskResponse] updateClineMessage failed:", error)
+			})
+			this.saveClineMessages().catch((error) => {
+				console.error("Failed to save answered ask state:", error)
+			})
+		}
 	}
 
 	/**
@@ -3990,6 +4009,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// signals below are cancelled and a request already past those checks
 		// could still build tools and call `createMessage()`.
 		this.requestDispose()
+
+		// Stop post-save diagnostics tails that are still waiting on their delay. A
+		// disposed task cannot receive their say() emit, and without this the timer (and
+		// the provider + diagnostics snapshot it holds) survives the teardown.
+		try {
+			this.diffViewProvider.cancelPostSaveDiagnosticsTails()
+		} catch (error) {
+			console.error("Error cancelling post-save diagnostics tails:", error)
+		}
 
 		// Cancel any in-progress HTTP request
 		try {

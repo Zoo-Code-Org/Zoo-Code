@@ -9,7 +9,13 @@ import * as path from "path"
 // against a `resolve.alias` mapping.
 import * as vscodeMock from "vscode"
 
-import { arePathsEqual, getReadablePath, getWorkspacePath, getWorkspacePathForContext } from "../path"
+import {
+	arePathsEqual,
+	getPathComparisonKey,
+	getReadablePath,
+	getWorkspacePath,
+	getWorkspacePathForContext,
+} from "../path"
 
 // Loose typing for the mock object — the file is plain JS and exposes a
 // hand-rolled subset of the VS Code API.
@@ -278,6 +284,23 @@ describe("Path Utilities", () => {
 			} finally {
 				restore()
 			}
+		})
+	})
+	describe("getPathComparisonKey", () => {
+		it("lowercases normalized paths on Windows", () => {
+			Object.defineProperty(process, "platform", {
+				value: "win32",
+			})
+			expect(getPathComparisonKey("C:\\Users\\Test\\File.TS")).toBe("c:\\users\\test\\file.ts")
+		})
+
+		it("preserves case and strips trailing slashes on POSIX", () => {
+			Object.defineProperty(process, "platform", {
+				value: "linux",
+			})
+			expect(getPathComparisonKey("/Users/Test/File.TS")).toBe(path.normalize("/Users/Test/File.TS"))
+			expect(getPathComparisonKey("/Users/Test/File.TS")).not.toBe(getPathComparisonKey("/Users/test/file.ts"))
+			expect(getPathComparisonKey("/Users/Test/")).toBe(path.normalize("/Users/Test"))
 		})
 	})
 	describe("arePathsEqual", () => {

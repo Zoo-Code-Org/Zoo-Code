@@ -52,6 +52,12 @@ String.prototype.toPosix = function (this: string): string {
 	return toPosixPath(this)
 }
 
+// Canonical key for platform-aware path identity (matches arePathsEqual)
+export function getPathComparisonKey(p: string): string {
+	const normalized = normalizePath(p)
+	return process.platform === "win32" ? normalized.toLowerCase() : normalized
+}
+
 // Safe path comparison that works across different platforms
 export function arePathsEqual(path1?: string, path2?: string): boolean {
 	if (!path1 && !path2) {
@@ -61,13 +67,7 @@ export function arePathsEqual(path1?: string, path2?: string): boolean {
 		return false
 	}
 
-	path1 = normalizePath(path1)
-	path2 = normalizePath(path2)
-
-	if (process.platform === "win32") {
-		return path1.toLowerCase() === path2.toLowerCase()
-	}
-	return path1 === path2
+	return getPathComparisonKey(path1) === getPathComparisonKey(path2)
 }
 
 function normalizePath(p: string): string {
