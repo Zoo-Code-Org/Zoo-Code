@@ -222,6 +222,58 @@ describe("Checkpoint functionality", () => {
 			]
 		})
 
+		it("rejects a second workspace restore during a pending history write", async () => {
+			let finish!: () => void
+			const pending = new Promise<boolean>((resolve) => {
+				finish = () => resolve(true)
+			})
+			mockTask.overwriteApiConversationHistory.mockReturnValueOnce(pending)
+			const restore = () => checkpointRestore(mockTask, { ts: 2, commitHash: RESTORE_HASH, mode: "restore" })
+			const first = restore()
+			try {
+				await vi.waitFor(() => expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledOnce())
+				await expect(restore()).rejects.toThrow("Another rewind is already in progress for this task.")
+				expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledOnce()
+				expect(mockTask.overwriteClineMessages).not.toHaveBeenCalled()
+			} finally {
+				finish()
+				await first
+			}
+			expect(mockTask.overwriteClineMessages).toHaveBeenCalledOnce()
+		})
+
+		it("does not restore history over a new owner after a failed chat write", async () => {
+			mockTask.overwriteApiConversationHistory.mockResolvedValueOnce(true)
+			mockTask.overwriteClineMessages.mockImplementationOnce(async () => {
+				mockTask.abandoned = true
+				return false
+			})
+			await expect(
+				checkpointRestore(mockTask, { ts: 2, commitHash: RESTORE_HASH, mode: "restore" }),
+			).rejects.toThrow("Could not save the shortened chat history. Conversation deletion stopped.")
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenCalledOnce()
+			expect(mockProvider.cancelTask).not.toHaveBeenCalled()
+			expect(mockTask.say).not.toHaveBeenCalled()
+		})
+
+		it.each([true, false])("stops before restart if the UI write fails (API recovery=%s)", async (recovered) => {
+			const history = mockTask.apiConversationHistory
+			const rows = mockTask.clineMessages
+			mockTask.overwriteApiConversationHistory.mockResolvedValueOnce(true).mockResolvedValueOnce(recovered)
+			mockTask.overwriteClineMessages.mockResolvedValueOnce(false)
+			await expect(
+				checkpointRestore(mockTask, { ts: 2, commitHash: RESTORE_HASH, mode: "restore" }),
+			).rejects.toThrow(
+				recovered
+					? "Could not save the shortened chat history. Conversation deletion stopped."
+					: "Chat save and API history recovery both failed. Check both histories before resuming.",
+			)
+			expect(mockTask.overwriteClineMessages).toHaveBeenNthCalledWith(2, rows, false)
+			expect(mockTask.overwriteApiConversationHistory).toHaveBeenNthCalledWith(2, history)
+			expect(mockCheckpointService.restoreCheckpoint).toHaveBeenCalledOnce()
+			expect(mockTask.say).not.toHaveBeenCalled()
+		})
+
 		it("should restore checkpoint for delete operation", async () => {
 			await checkpointRestore(mockTask, {
 				ts: 2,

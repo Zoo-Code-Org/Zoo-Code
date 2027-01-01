@@ -1861,8 +1861,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	public async overwriteClineMessages(newMessages: ClineMessage[], persist = true) {
 		this.hydrateClineMessages(newMessages)
 		if (persist) {
-			await this.saveClineMessages(false)
+			return this.saveClineMessages(false)
 		}
+		return undefined
 	}
 
 	private hydrateClineMessages(messages: ClineMessage[]) {

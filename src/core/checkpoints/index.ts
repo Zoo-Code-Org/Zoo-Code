@@ -260,10 +260,6 @@ export async function checkpointRestore(
 	const provider = task.providerRef.deref()
 
 	try {
-		const validatedApiCutoff =
-			mode === "restore" && messageId
-				? { index: task.messageManager.resolveApiCutoffIndex(messageId, ts) }
-				: undefined
 		const rows = messageId && mode === "restore" ? task.clineMessages.slice() : undefined
 		const api = rows ? task.apiConversationHistory.slice() : undefined
 		if (rows && rows[index].ts !== ts) throw new Error("Selected message timestamp changed.")
@@ -283,29 +279,31 @@ export async function checkpointRestore(
 				)
 			}
 		}
-		await service.restoreCheckpoint(commitHash)
-		verifyBoundary()
-		TelemetryService.instance.captureCheckpointRestored(task.taskId)
-		await provider?.postMessageToWebview({ type: "currentCheckpointUpdated", text: commitHash })
+		const restoreWorkspace = async () => {
+			await service.restoreCheckpoint(commitHash)
+			verifyBoundary()
+			TelemetryService.instance.captureCheckpointRestored(task.taskId)
+			await provider?.postMessageToWebview({ type: "currentCheckpointUpdated", text: commitHash })
+			verifyBoundary()
+		}
 
 		if (mode === "restore") {
-			verifyBoundary()
-			// Calculate metrics from messages that will be deleted (must be done before rewind)
 			const deletedMessages = task.clineMessages.slice(index + 1)
-
 			const { totalTokensIn, totalTokensOut, totalCacheWrites, totalCacheReads, totalCost } = getApiMetrics(
 				task.combineMessages(deletedMessages),
 			)
 
-			// Use MessageManager to properly handle context-management events
-			// This ensures orphaned Summary messages and truncation markers are cleaned up
 			if (messageId) {
 				await task.messageManager.rewindToIndex(index + (operation === "edit" ? 1 : 0), {
 					apiCutoffTs: ts,
-					validatedApiCutoff,
+					apiCutoffMessageId: messageId,
+					restoreWorkspace,
 				})
 			} else {
-				await task.messageManager.rewindToTimestamp(ts, { includeTargetMessage: operation === "edit" })
+				await task.messageManager.rewindToTimestamp(ts, {
+					includeTargetMessage: operation === "edit",
+					restoreWorkspace,
+				})
 			}
 
 			// Report the deleted API request metrics
@@ -319,6 +317,8 @@ export async function checkpointRestore(
 					cost: totalCost,
 				} satisfies ClineApiReqInfo),
 			)
+		} else {
+			await restoreWorkspace()
 		}
 
 		// The task is already cancelled by the provider beforehand, but we

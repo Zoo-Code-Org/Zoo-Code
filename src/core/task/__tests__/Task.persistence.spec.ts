@@ -1683,6 +1683,18 @@ describe("Task persistence", () => {
 			expect(mockSaveTaskMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: true }))
 		})
 
+		it("reports a failed UI write to the checkpoint caller", async () => {
+			const task = new Task({
+				provider: mockProvider,
+				apiConfiguration: mockApiConfig,
+				task: "test",
+				startTask: false,
+			})
+			mockSaveTaskMessages.mockRejectedValueOnce(new Error("disk full"))
+			await expect(task.overwriteClineMessages([])).resolves.toBe(false)
+			expect(mockSaveTaskMessages).toHaveBeenCalledWith(expect.objectContaining({ merge: false, messages: [] }))
+		})
+
 		it("uses authoritative replacement for explicit UI history overwrites", async () => {
 			const task = new Task({
 				provider: mockProvider,

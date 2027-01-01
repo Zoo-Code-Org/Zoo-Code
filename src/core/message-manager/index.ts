@@ -14,8 +14,8 @@ export interface RewindOptions {
 	apiCutoffTs?: number
 	/** Stable identity of the UI turn at the API cutoff, if available. */
 	apiCutoffMessageId?: string
-	/** Result of the cutoff check completed before restoring a checkpoint. */
-	validatedApiCutoff?: { index: number | undefined }
+	/** Run the workspace restore under the same lock, after validating the history boundary. */
+	restoreWorkspace?: () => Promise<void>
 }
 
 interface ContextEventIds {
@@ -54,7 +54,7 @@ export class MessageManager {
 	 * @throws Error if timestamp not found in clineMessages
 	 */
 	async rewindToTimestamp(ts: number, options: RewindOptions = {}): Promise<void> {
-		const { includeTargetMessage = false, skipCleanup = false } = options
+		const { includeTargetMessage = false, skipCleanup = false, restoreWorkspace } = options
 
 		// Find the index in clineMessages
 		const clineIndex = this.task.clineMessages.findIndex((m) => m.ts === ts)
@@ -65,7 +65,7 @@ export class MessageManager {
 		// Calculate the actual cutoff index
 		const cutoffIndex = includeTargetMessage ? clineIndex + 1 : clineIndex
 
-		await this.performRewind(cutoffIndex, ts, { skipCleanup })
+		await this.performRewind(cutoffIndex, ts, { skipCleanup, restoreWorkspace })
 	}
 
 	/**
@@ -89,17 +89,29 @@ export class MessageManager {
 		}
 		this.rewinding = true
 		try {
-			const { skipCleanup = false, apiCutoffMessageId, validatedApiCutoff } = options
-			const apiCutoffIndex = validatedApiCutoff
-				? validatedApiCutoff.index
-				: apiCutoffMessageId === undefined
-					? undefined
-					: this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
+			const { skipCleanup = false, apiCutoffMessageId, restoreWorkspace } = options
+			const apiCutoffIndex =
+				apiCutoffMessageId === undefined ? undefined : this.resolveApiCutoffIndex(apiCutoffMessageId, cutoffTs)
+			if (restoreWorkspace) await restoreWorkspace()
 
 			const removedIds = this.collectRemovedContextEventIds(toIndex)
-			// Keep the selected row available for retry if the model history cannot be saved.
-			await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
-			await this.truncateClineMessages(toIndex)
+			const originalHistory = this.task.apiConversationHistory
+			const originalRows = this.task.clineMessages
+			const changed = await this.truncateApiHistoryWithCleanup(cutoffTs, removedIds, skipCleanup, apiCutoffIndex)
+			if (this.task.abandoned) throw new Error("Task replaced during conversation rewind.")
+			const saved = await this.task.overwriteClineMessages(originalRows.slice(0, toIndex))
+			if (saved === false) {
+				await this.task.overwriteClineMessages(originalRows, false)
+				if (changed && !this.task.abandoned) {
+					const restored = await this.task.overwriteApiConversationHistory(originalHistory)
+					if (restored === false) {
+						throw new Error(
+							"Chat save and API history recovery both failed. Check both histories before resuming.",
+						)
+					}
+				}
+				throw new Error("Could not save the shortened chat history. Conversation deletion stopped.")
+			}
 			if (!skipCleanup) {
 				const validIds = new Set<string>()
 				for (const message of this.task.clineMessages) {
@@ -295,13 +307,6 @@ export class MessageManager {
 	}
 
 	/**
-	 * Truncate clineMessages to the specified index.
-	 */
-	private async truncateClineMessages(toIndex: number): Promise<void> {
-		await this.task.overwriteClineMessages(this.task.clineMessages.slice(0, toIndex))
-	}
-
-	/**
 	 * Truncate API history by timestamp, remove orphaned summaries/markers,
 	 * and clean up orphaned tags - all in a single write operation.
 	 *
@@ -323,7 +328,7 @@ export class MessageManager {
 		removedIds: ContextEventIds,
 		skipCleanup: boolean,
 		apiCutoffIndex?: number,
-	): Promise<void> {
+	): Promise<boolean> {
 		const originalHistory = this.task.apiConversationHistory
 		let apiHistory = apiCutoffIndex === undefined ? [...originalHistory] : originalHistory.slice(0, apiCutoffIndex)
 
@@ -398,6 +403,7 @@ export class MessageManager {
 				throw new Error("Could not save the shortened API history. Conversation deletion stopped.")
 			}
 		}
+		return historyChanged
 	}
 
 	/**
