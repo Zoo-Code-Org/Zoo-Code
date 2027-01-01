@@ -63,13 +63,15 @@ export function currentStatusEventType(
 
 /**
  * A completion is announced after the history is saved. By then a reopened copy of the task can have taken its
- * place and even be running again. Only the task that finished is marked as completed.
+ * place and even be running again. Only the task that finished is marked as completed. A closed task also reports
+ * late that it stopped, and a reopened copy has not.
  */
-export function isOutdatedCompletion(
+export function isOutdatedEnd(
 	{ type, taskId }: { type: ZooRemoteEvent["type"]; taskId: string },
-	open: { taskId: string; runState: { phase: string } } | undefined,
+	open: { taskId: string; abort: boolean; runState: { phase: string } } | undefined,
 ) {
-	return type === "task_completed" && open?.taskId === taskId && open.runState.phase !== "completed"
+	if (open?.taskId !== taskId) return false
+	return type === "task_aborted" ? !open.abort : type === "task_completed" && open.runState.phase !== "completed"
 }
 
 /** Whether the user deleted this message while its event was on the way. Unknown for a task that is not open. */
