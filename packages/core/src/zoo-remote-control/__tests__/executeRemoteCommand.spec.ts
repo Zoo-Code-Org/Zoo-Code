@@ -1166,7 +1166,7 @@ describe("executeRemoteCommand", () => {
 		const payload = { text: "go" }
 
 		await executeRemoteCommand({
-			command: { commandId: "1", type, taskId: "t2", payload },
+			command: { commandId: "1", type, taskId: "t2", ...(type === "start_task" && { payload }) },
 			arrival: first,
 			...shared,
 		})
