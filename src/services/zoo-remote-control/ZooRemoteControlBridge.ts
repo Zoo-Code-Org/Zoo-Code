@@ -3,7 +3,7 @@ import * as vscode from "vscode"
 import {
 	chunkRemoteEvents,
 	currentStatusEventType,
-	isOutdatedCompletion,
+	isOutdatedEnd,
 	wasDeletedFrom,
 	withoutDeletedMessages,
 	generateZooRemoteInstanceId,
@@ -103,7 +103,7 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 
 	private taskEventHandler(type: ZooRemoteEvent["type"]) {
 		return (taskId: string) => {
-			if (isOutdatedCompletion({ type, taskId }, this.provider.getCurrentTask())) return
+			if (isOutdatedEnd({ type, taskId }, this.provider.getCurrentTask())) return
 			this.enqueueEvent({ type, taskId, timestamp: this.now() })
 		}
 	}

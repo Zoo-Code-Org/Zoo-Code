@@ -5,7 +5,7 @@ import { TaskStatus, type ClineMessage } from "@roo-code/types"
 import type { ZooRemoteEvent } from "../types.js"
 import {
 	currentStatusEventType,
-	isOutdatedCompletion,
+	isOutdatedEnd,
 	wasDeletedFrom,
 	withoutDeletedMessages,
 	withoutEventsInSnapshot,
@@ -69,22 +69,23 @@ describe("currentStatusEventType", () => {
 	})
 })
 
-describe("isOutdatedCompletion", () => {
+describe("isOutdatedEnd", () => {
 	const completed = { type: "task_completed", taskId: "t1" } as const
+	const aborted = { type: "task_aborted", taskId: "t1" } as const
+	const open = (taskId: string, phase: string, abort = false) => ({ taskId, abort, runState: { phase } })
 
 	it.each([
-		["a reopened copy is open", completed, { taskId: "t1", runState: { phase: "running" } }, true],
-		["the task itself is open", completed, { taskId: "t1", runState: { phase: "completed" } }, false],
-		["another task is open", completed, { taskId: "t2", runState: { phase: "running" } }, false],
-		["no task is open", completed, undefined, false],
-		[
-			"it is another event",
-			{ type: "task_resumable", taskId: "t1" } as const,
-			{ taskId: "t1", runState: { phase: "running" } },
-			false,
-		],
+		["a task finished and a reopened copy is open", completed, open("t1", "running"), true],
+		["a task finished and is open", completed, open("t1", "completed"), false],
+		["a task finished and another is open", completed, open("t2", "running"), false],
+		["a task finished and none is open", completed, undefined, false],
+		["a task stopped and a reopened copy is open", aborted, open("t1", "running"), true],
+		["a task stopped and is still open", aborted, open("t1", "running", true), false],
+		["a task stopped and another is open", aborted, open("t2", "running"), false],
+		["a task stopped and none is open", aborted, undefined, false],
+		["it is another event", { type: "task_resumable", taskId: "t1" } as const, open("t1", "running"), false],
 	])("when %s", (_case, event, open, outdated) => {
-		expect(isOutdatedCompletion(event, open)).toBe(outdated)
+		expect(isOutdatedEnd(event, open)).toBe(outdated)
 	})
 })
 
