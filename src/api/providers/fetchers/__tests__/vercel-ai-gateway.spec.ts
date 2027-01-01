@@ -431,16 +431,6 @@ describe("Vercel AI Gateway Fetchers", () => {
 			expect(result.supportsTemperature).toBe(false)
 		})
 
-		it.each([
-			["reflection/beam", true],
-			["reflection/beam-contributor", true],
-			["anthropic/claude-sonnet-4.5", undefined],
-		])("sets preserveReasoning for %s to %s", (id, expected) => {
-			const result = parseVercelAiGatewayModel({ id, model: { ...baseModel, id } })
-
-			expect(result.preserveReasoning).toBe(expected)
-		})
-
 		it("detects vision-only models", () => {
 			// claude 3.5 haiku in VERCEL_AI_GATEWAY_VISION_ONLY_MODELS
 			const visionModel = {

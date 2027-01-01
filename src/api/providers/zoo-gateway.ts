@@ -32,6 +32,7 @@ import type {
 import { NOT_PROVIDED } from "./constants"
 import { RouterProvider } from "./router-provider"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { withReasoningHistory } from "./utils/reasoning-history"
 import { getConfiguredZooServiceBaseUrl, getZooGatewayModels } from "./fetchers/zoo-gateway"
 import {
 	bridgeExternalAbortSignal,
@@ -253,6 +254,10 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 			defaultModelInfo: service.defaultModelInfo,
 		})
 		this.service = service
+	}
+
+	override getModel() {
+		return withReasoningHistory(super.getModel())
 	}
 
 	override getModelCacheScope(): ModelCacheScope {

@@ -19,9 +19,6 @@ const VERCEL_ANTHROPIC_NO_TEMPERATURE_MODELS = new Set([
 	"anthropic/claude-haiku-5.5",
 ])
 
-// These models reject a request if an earlier assistant message has no `reasoning_content`.
-const REASONING_HISTORY_MODELS = new Set(["reflection/beam", "reflection/beam-contributor"])
-
 /**
  * VercelAiGatewayPricing
  */
@@ -160,10 +157,6 @@ export const parseVercelAiGatewayModel = ({ id, model }: { id: string; model: Ve
 
 	if (VERCEL_ANTHROPIC_NO_TEMPERATURE_MODELS.has(id)) {
 		modelInfo.supportsTemperature = false
-	}
-
-	if (REASONING_HISTORY_MODELS.has(id)) {
-		modelInfo.preserveReasoning = true
 	}
 
 	return modelInfo

@@ -28,6 +28,7 @@ import type {
 import { RouterProvider } from "./router-provider"
 import { getVercelAiGatewayModels } from "./fetchers/vercel-ai-gateway"
 import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { withReasoningHistory } from "./utils/reasoning-history"
 
 // Extend OpenAI's CompletionUsage to include Vercel AI Gateway specific fields
 interface VercelAiGatewayUsage extends OpenAI.CompletionUsage {
@@ -60,6 +61,10 @@ export class VercelAiGatewayHandler extends RouterProvider implements SingleComp
 			defaultModelId: vercelAiGatewayDefaultModelId,
 			defaultModelInfo: vercelAiGatewayDefaultModelInfo,
 		})
+	}
+
+	override getModel() {
+		return withReasoningHistory(super.getModel())
 	}
 
 	override getModelCacheScope(): ModelCacheScope {

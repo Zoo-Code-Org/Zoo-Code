@@ -569,16 +569,12 @@ describe("VercelAiGatewayHandler", () => {
 				{ role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: "hello" }] },
 			]
 
-			async function run(modelId: string, preserveReasoning?: boolean) {
-				const { getModels } = await import("../fetchers/modelCache")
-				vitest.mocked(getModels).mockResolvedValueOnce({
-					[modelId]: {
-						maxTokens: 8192,
-						contextWindow: 262144,
-						supportsPromptCache: false,
-						preserveReasoning,
-					},
-				})
+			const info = { maxTokens: 8192, contextWindow: 262144, supportsPromptCache: false }
+
+			async function run(modelId: string, catalog: Record<string, typeof info>) {
+				const { getModels, refreshModels } = await import("../fetchers/modelCache")
+				vitest.mocked(getModels).mockResolvedValueOnce(catalog)
+				if (vitest.isMockFunction(refreshModels)) vitest.mocked(refreshModels).mockResolvedValueOnce(catalog)
 				mockCreate.mockImplementation(async () =>
 					asyncStreamFrom([
 						{ choices: [{ delta: { reasoning: "Thinking", reasoning_content: "Thinking" } }] },
@@ -587,12 +583,17 @@ describe("VercelAiGatewayHandler", () => {
 				)
 				const handler = new VercelAiGatewayHandler({ ...mockOptions, vercelAiGatewayModelId: modelId })
 				const chunks = await collectStream(handler.createMessage("system", history))
-				return { chunks, messages: mockCreate.mock.calls[0][0].messages }
+				return { chunks, messages: mockCreate.mock.calls[0][0].messages, model: handler.getModel() }
 			}
 
-			it("sends earlier reasoning back and yields new reasoning", async () => {
-				const { chunks, messages } = await run(beam, true)
+			it.each<{ name: string; catalog: Record<string, typeof info> }>([
+				{ name: "the catalog lists the model", catalog: { [beam]: info } },
+				{ name: "the catalog fetch fails", catalog: {} },
+			])("sends earlier reasoning back and yields new reasoning when $name", async ({ catalog }) => {
+				const { chunks, messages, model } = await run(beam, catalog)
 
+				// Task reads this flag to decide if it sends the stored reasoning.
+				expect(model.info.preserveReasoning).toBe(true)
 				expect(chunks).toEqual([
 					{ type: "reasoning", text: "Thinking" },
 					{ type: "text", text: "Done" },
@@ -607,7 +608,7 @@ describe("VercelAiGatewayHandler", () => {
 			})
 
 			it("does not yield reasoning for other models", async () => {
-				const { chunks } = await run("anthropic/claude-sonnet-4.5")
+				const { chunks } = await run("anthropic/claude-sonnet-4.5", { "anthropic/claude-sonnet-4.5": info })
 
 				expect(chunks).toEqual([{ type: "text", text: "Done" }])
 			})
