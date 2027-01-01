@@ -315,7 +315,12 @@
 		},
 		"subtasks": {
 			"label": "子任务",
-			"description": "允许创建和完成子任务而无需批准"
+			"description": "自动批准在当前模式下创建子任务以及完成子任务",
+			"crossMode": {
+				"label": "自动批准其他模式下的子任务",
+				"description": "允许 Zoo 在其他模式中创建子任务而无需批准。关闭“模式”后，直接切换模式需要批准，这些子任务仍会自动获批。",
+				"requiresSubtasks": "请开启子任务以使用此选项。"
+			}
 		},
 		"followupQuestions": {
 			"label": "问题",

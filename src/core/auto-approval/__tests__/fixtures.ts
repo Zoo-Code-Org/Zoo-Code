@@ -45,6 +45,7 @@ export const baseState: State = {
 	alwaysAllowMcp: false,
 	alwaysAllowModeSwitch: false,
 	alwaysAllowSubtasks: false,
+	alwaysAllowCrossModeSubtasks: false,
 	alwaysAllowExecute: false,
 	alwaysAllowFollowupQuestions: false,
 	destructiveCommandGuardEnabled: false,

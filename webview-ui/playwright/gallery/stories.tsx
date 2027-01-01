@@ -350,6 +350,17 @@ export const stories: Record<string, Story> = {
 			await import("@/components/settings/__tests__/AutoApproveSettings.visual.fixture")
 		return <AutoApproveSettingsStory />
 	},
+	"auto-approve-dropdown": async () => {
+		const [{ AppProviders }, { AutoApproveDropdown }] = await Promise.all([
+			import("../AppProviders"),
+			import("@/components/chat/AutoApproveDropdown"),
+		])
+		return (
+			<AppProviders initialState={{ autoApprovalEnabled: true, alwaysAllowSubtasks: true }}>
+				<AutoApproveDropdown />
+			</AppProviders>
+		)
+	},
 	"chat-text-area": async (props) => {
 		const { ChatTextAreaStory } = await import("@/components/chat/__tests__/ChatTextArea.visual.fixture")
 		return <ChatTextAreaStory zooPass={props?.zooPass === true} />

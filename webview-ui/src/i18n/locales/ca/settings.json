@@ -317,7 +317,12 @@
 		},
 		"subtasks": {
 			"label": "Subtasques",
-			"description": "Permetre la creació i finalització de subtasques sense requerir aprovació"
+			"description": "Aprova automàticament la creació de subtasques en el mode actual i la seva finalització",
+			"crossMode": {
+				"label": "Aprova automàticament les subtasques en altres modes",
+				"description": "Permet que Zoo creï subtasques en altres modes sense aprovació. Desactiva Mode per demanar aprovació per als canvis de mode directes i mantenir l’aprovació automàtica d’aquestes subtasques.",
+				"requiresSubtasks": "Activa Subtasques per fer servir aquesta opció."
+			}
 		},
 		"followupQuestions": {
 			"label": "Pregunta",
