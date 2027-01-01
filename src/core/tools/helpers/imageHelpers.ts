@@ -1,5 +1,6 @@
 import path from "path"
 import * as fs from "fs/promises"
+import type { FileHandle } from "fs/promises"
 import { t } from "../../../i18n"
 import prettyBytes from "pretty-bytes"
 
@@ -72,8 +73,30 @@ export interface ImageProcessingResult {
 /**
  * Reads an image file and returns both the data URL and buffer
  */
-export async function readImageAsDataUrlWithBuffer(filePath: string): Promise<{ dataUrl: string; buffer: Buffer }> {
-	const fileBuffer = await fs.readFile(filePath)
+export async function readImageAsDataUrlWithBuffer(
+	filePath: string,
+	handle?: FileHandle,
+	maxBytes?: number,
+): Promise<{ dataUrl: string; buffer: Buffer }> {
+	let fileBuffer: Buffer
+	if (handle) {
+		if (maxBytes === undefined || !Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+			throw new Error("Image byte limit is invalid.")
+		}
+		const chunks: Buffer[] = []
+		let total = 0
+		while (total <= maxBytes) {
+			const chunk = Buffer.alloc(Math.min(64 * 1024, maxBytes + 1 - total))
+			const { bytesRead } = await handle.read(chunk, 0, chunk.length, total)
+			if (bytesRead === 0) break
+			chunks.push(chunk.subarray(0, bytesRead))
+			total += bytesRead
+		}
+		if (total > maxBytes) throw new Error("Image exceeded its byte limit while reading.")
+		fileBuffer = Buffer.concat(chunks, total)
+	} else {
+		fileBuffer = await fs.readFile(filePath)
+	}
 	const base64 = fileBuffer.toString("base64")
 	const ext = path.extname(filePath).toLowerCase()
 
@@ -94,7 +117,7 @@ export function isSupportedImageFormat(extension: string): boolean {
  * Validates if an image can be processed based on size limits and model support
  */
 export async function validateImageForProcessing(
-	fullPath: string,
+	filePathOrSize: string | number,
 	supportsImages: boolean,
 	maxImageFileSize: number,
 	maxTotalImageSize: number,
@@ -109,12 +132,12 @@ export async function validateImageForProcessing(
 		}
 	}
 
-	const imageStats = await fs.stat(fullPath)
-	const imageSizeInMB = imageStats.size / (1024 * 1024)
+	const imageSize = typeof filePathOrSize === "number" ? filePathOrSize : (await fs.stat(filePathOrSize)).size
+	const imageSizeInMB = imageSize / (1024 * 1024)
 
 	// Check individual file size limit
-	if (imageStats.size > maxImageFileSize * 1024 * 1024) {
-		const imageSizeFormatted = prettyBytes(imageStats.size)
+	if (imageSize > maxImageFileSize * 1024 * 1024) {
+		const imageSizeFormatted = prettyBytes(imageSize)
 		return {
 			isValid: false,
 			reason: "size_limit",
@@ -129,7 +152,7 @@ export async function validateImageForProcessing(
 	// Check total memory limit
 	if (currentTotalMemoryUsed + imageSizeInMB > maxTotalImageSize) {
 		const currentMemoryFormatted = prettyBytes(currentTotalMemoryUsed * 1024 * 1024)
-		const fileMemoryFormatted = prettyBytes(imageStats.size)
+		const fileMemoryFormatted = prettyBytes(imageSize)
 		return {
 			isValid: false,
 			reason: "memory_limit",
