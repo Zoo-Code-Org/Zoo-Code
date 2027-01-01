@@ -17,7 +17,10 @@ export type ZooRemoteCommandHostTask = {
 	approveAsk: (payload?: { text?: string }) => void
 	denyAsk: (payload?: { text?: string }) => void
 	handleTerminalOperation: (operation: "continue" | "abort") => Promise<void>
-	/** Deliver text on this task. Call it on the object returned by the same getCurrentTask read. */
+	/**
+	 * Deliver text on this task. Call it on the object returned by the same getCurrentTask read. It must reject when
+	 * the task did not accept the text, and resolve once the task accepted or queued it: the sender is told so.
+	 */
 	submitMessage: (text: string) => Promise<void>
 }
 
@@ -69,19 +72,33 @@ async function failCommand(
 
 type TaskBind = { task: ZooRemoteCommandHostTask } | { errorCode: string }
 
-/** One synchronous read. Callers mutate `task` before their next await. */
-function bindTask(host: ZooRemoteCommandHost, command: ZooRemoteCommand): TaskBind {
+/** `task` is the open one, just read. Callers mutate it before their next await. */
+function bindTask(
+	host: ZooRemoteCommandHost,
+	command: ZooRemoteCommand,
+	task: ZooRemoteCommandHostTask | undefined,
+): TaskBind {
 	if (!command.taskId) {
 		return { errorCode: "missing_task_id" }
 	}
 	if (!host.isTaskConsented(command.taskId)) {
 		return { errorCode: "task_not_consented" }
 	}
-	const task = host.getCurrentTask()
 	if (task?.taskId !== command.taskId) {
 		return { errorCode: "task_mismatch" }
 	}
 	return { task }
+}
+
+/** The task that may get a message, which must not answer another ask than the one it names. */
+function bindMessageTask(
+	host: ZooRemoteCommandHost,
+	command: ZooRemoteCommand,
+	task: ZooRemoteCommandHostTask | undefined,
+): TaskBind {
+	const bound = bindTask(host, command, task)
+	const errorCode = "task" in bound && messageAskError(bound.task, command)
+	return errorCode ? { errorCode } : bound
 }
 
 /** Mode and model commands are for the open task, whichever it is, unless they name one. */
@@ -144,6 +161,13 @@ function approvalAskError(task: ZooRemoteCommandHostTask, command: ZooRemoteComm
  */
 const DENIABLE_ASKS: ReadonlySet<ClineAsk | undefined> = new Set<ClineAsk>(["command", "tool", "use_mcp_server"])
 
+/** These are not for the open task. Every other command is, also when it does not name one. */
+const NOT_FOR_OPEN_TASK: ReadonlySet<ZooRemoteCommand["type"]> = new Set<ZooRemoteCommand["type"]>([
+	"start_task",
+	"resume_task",
+	"end_remote_session",
+])
+
 type CommandPayload = NonNullable<ZooRemoteCommand["payload"]>
 
 /**
@@ -176,8 +200,8 @@ function hasText(payload: CommandPayload | undefined): payload is CommandPayload
 /**
  * At-most-once record, kept across sessions because the server can deliver a command again in the
  * next one. An entry resolves to the ack once the host action landed, or to undefined when it did
- * not, so the server may deliver the command again. A stop or a switch that failed before it changed
- * anything resolves to the copy of the task it was for: the user may have opened another one since.
+ * not, so the server may deliver the command again. One for the open task that failed before it changed
+ * anything resolves to the copy that was open: the user may have opened another task since.
  */
 export type ZooRemoteHandledCommands = Map<string, Promise<ZooRemoteCommandAck | UnfinishedTry | undefined>>
 
@@ -242,14 +266,13 @@ export async function executeRemoteCommand(options: {
 	/** Ties every try of this command to the task that the first one was for. */
 	const keepToTask = (task: ZooRemoteCommandHostTask | undefined) => {
 		if (unfinishedTry && unfinishedTry.instanceId !== task?.instanceId) {
-			throw new CommandRefusedError("task_mismatch", "Another task was opened")
+			throw new CommandRefusedError("task_mismatch", "Another task was open at the first try")
 		}
 		unfinishedTry = { instanceId: task?.instanceId }
 	}
 	const claim = () => {
 		claimed = true
-		// A follow-up's mode switch comes after its message, which already set what to repeat.
-		if (!applied) unsentAck = { commandId: command.commandId, status: "failed", errorCode: "execution_failed" }
+		unsentAck = { commandId: command.commandId, status: "failed", errorCode: "execution_failed" }
 	}
 	const beforeApplyTo = (openTaskId: string | undefined, instanceId?: string) => () => {
 		assertSessionOn()
@@ -273,79 +296,60 @@ export async function executeRemoteCommand(options: {
 		claim()
 	}
 
-	try {
-		if (!host.isEligible()) {
-			await failCommand(client, host, epoch, command.commandId, "not_eligible")
-			return
-		}
-		if (hasUnusedField(command)) {
-			await failCommand(client, host, epoch, command.commandId, "unsupported_field")
-			return
-		}
+	/** Resolves with the task that may still get the message: everything can have changed during the switch. */
+	const switchModeFirst = async (mode: string, { taskId, instanceId }: ZooRemoteCommandHostTask) => {
+		await host.handleModeSwitch(mode, taskId, beforeApplyTo(taskId, instanceId)).catch((error) => {
+			if (error instanceof CommandRefusedError) throw error
+			throw new CommandRefusedError("mode_switch_failed", error instanceof Error ? error.message : String(error))
+		})
+		assertSessionOn()
+		const bound = bindMessageTask(host, command, host.getCurrentTask())
+		const isSameTask = "task" in bound && bound.task.instanceId === instanceId
+		if (isSameTask) return bound.task
+		const errorCode = "errorCode" in bound ? bound.errorCode : "task_mismatch"
+		throw new CommandRefusedError(errorCode, "The mode was switched, but the message was not sent")
+	}
 
+	try {
 		try {
+			const open = host.getCurrentTask()
+			// Also before a refusal: a redelivery after a lost one must not reach a task opened since.
+			if (!NOT_FOR_OPEN_TASK.has(command.type)) keepToTask(open)
+			if (!host.isEligible()) {
+				await failCommand(client, host, epoch, command.commandId, "not_eligible")
+				return
+			}
+			if (hasUnusedField(command)) {
+				await failCommand(client, host, epoch, command.commandId, "unsupported_field")
+				return
+			}
+
 			switch (command.type) {
 				case "message":
 				case "answer_followup": {
-					const bound = bindTask(host, command)
-					if ("errorCode" in bound) {
-						await failCommand(client, host, epoch, command.commandId, bound.errorCode)
-						return
-					}
 					if (!hasText(command.payload)) {
 						await failCommand(client, host, epoch, command.commandId, "empty_message")
 						return
 					}
-					const askError = messageAskError(bound.task, command)
-					if (askError) {
-						await failCommand(client, host, epoch, command.commandId, askError)
+					const bound = bindMessageTask(host, command, open)
+					if ("errorCode" in bound) {
+						await failCommand(client, host, epoch, command.commandId, bound.errorCode)
 						return
 					}
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await bound.task.submitMessage(command.payload.text)
-					// The message has landed. Keep the claim if the follow-up mode switch fails.
+					const { text, mode } = command.payload
+					// First the mode: the message can let the task go on, and its next turn must run in the new one.
+					const receiver = mode ? await switchModeFirst(mode, bound.task) : bound.task
+					await receiver.submitMessage(text)
 					applied = true
-					if (command.payload.mode) {
-						unsentAck = {
-							commandId: command.commandId,
-							status: "failed",
-							errorCode: "mode_switch_failed",
-						}
-						if (!host.isLifecycleCurrent(epoch)) {
-							return
-						}
-						try {
-							// A reopened task has the same ID, but it did not get the message.
-							const { instanceId } = bound.task
-							const open = bindTask(host, command)
-							if ("errorCode" in open || open.task.instanceId !== instanceId) {
-								throw new Error("The task that got the message is no longer open")
-							}
-							await host.handleModeSwitch(
-								command.payload.mode,
-								command.taskId,
-								beforeApplyTo(command.taskId, instanceId),
-							)
-							unsentAck = { commandId: command.commandId, status: "acked" }
-						} catch (error) {
-							await failCommand(
-								client,
-								host,
-								epoch,
-								command.commandId,
-								"mode_switch_failed",
-								error instanceof Error ? error.message : String(error),
-							)
-							return
-						}
-					}
+					unsentAck = { commandId: command.commandId, status: "acked" }
 					break
 				}
 				case "approve_ask":
 				case "deny_ask": {
-					const bound = bindTask(host, command)
+					const bound = bindTask(host, command, open)
 					if ("errorCode" in bound) {
 						await failCommand(client, host, epoch, command.commandId, bound.errorCode)
 						return
@@ -377,7 +381,7 @@ export async function executeRemoteCommand(options: {
 						await failCommand(client, host, epoch, command.commandId, "missing_terminal_operation")
 						return
 					}
-					const bound = bindTask(host, command)
+					const bound = bindTask(host, command, open)
 					if ("errorCode" in bound) {
 						await failCommand(client, host, epoch, command.commandId, bound.errorCode)
 						return
@@ -408,8 +412,6 @@ export async function executeRemoteCommand(options: {
 						await failCommand(client, host, epoch, command.commandId, "missing_model")
 						return
 					}
-					const open = host.getCurrentTask()
-					keepToTask(open)
 					const taskError = openTaskError(host, command)
 					if (taskError) {
 						await failCommand(client, host, epoch, command.commandId, taskError)
@@ -424,7 +426,7 @@ export async function executeRemoteCommand(options: {
 					break
 				}
 				case "cancel_task": {
-					const bound = bindTask(host, command)
+					const bound = bindTask(host, command, open)
 					if ("errorCode" in bound) {
 						await failCommand(client, host, epoch, command.commandId, bound.errorCode)
 						return
@@ -432,7 +434,6 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					keepToTask(bound.task)
 					await host.cancelCurrentTask(beforeApplyTo(bound.task.taskId, bound.task.instanceId))
 					applied = true
 					unsentAck = { commandId: command.commandId, status: "acked" }
@@ -481,8 +482,6 @@ export async function executeRemoteCommand(options: {
 						await failCommand(client, host, epoch, command.commandId, "missing_mode")
 						return
 					}
-					const open = host.getCurrentTask()
-					keepToTask(open)
 					const taskError = openTaskError(host, command)
 					if (taskError) {
 						await failCommand(client, host, epoch, command.commandId, taskError)
