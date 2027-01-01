@@ -15,22 +15,25 @@
 \* Failure 7: one delivery sends two results.
 \* Invariants, in the same order: AtMostOnce, OnlyFirstTask, NoLateEffect, ModeBeforeText, NoStrayText,
 \* HonestResult, OneResult.
-\* Variants: each takes one guard away. ForgetFirstTry: a retry goes by what is open now. ForgetResult: a landed
-\* action leaves no final result. NoWait: a duplicate does not wait. NoSessionCheck: the guard ignores the session.
-\* TextFirst: the text goes before the mode. AwaitAfterCheck: a wait between check and send. DoubleResult: a refusal
-\* whose ack rejects is reported again.
+\* An action lands when the host reports that it is complete. A change that began and then failed did not land.
+\* Variants: each takes one guard away. ForgetFirstTry: a retry goes by what is open now. ForgetResult: a command
+\* that began a change leaves no final result. ForgetFailure: the same, only when the change then failed. NoWait: a
+\* duplicate does not wait. NoSessionCheck: the guard ignores the session. TextFirst: the text goes before the mode.
+\* AwaitAfterCheck: a wait between check and send. DoubleResult: a refusal whose ack rejects is reported again.
 \* Expected before the run: nothing new in the code, because the spec was written after the reviews of #3149.
-\* FOUND: Fixed passes all 7 invariants over 3528 distinct states. Each variant fails: ForgetFirstTry (OnlyFirstTask),
-\* ForgetResult and NoWait (AtMostOnce), NoSessionCheck (NoLateEffect), TextFirst (ModeBeforeText), AwaitAfterCheck
-\* (NoStrayText), DoubleResult (OneResult). No new fault in the code.
+\* FOUND: Fixed passes all 7 invariants over 4284 distinct states. Each variant fails: ForgetFirstTry (OnlyFirstTask),
+\* ForgetResult, ForgetFailure and NoWait (AtMostOnce), NoSessionCheck (NoLateEffect), TextFirst (ModeBeforeText),
+\* AwaitAfterCheck (NoStrayText), DoubleResult (OneResult). No new fault in the code.
 \* The first OnlyFirstTask compared only the touched tasks with each other. ForgetFirstTry passed it, so the
 \* invariant was vacuous. `meant` fixed that.
 \* Replay: DoubleResult was real. The fix is in the same commit as this spec. The other variants were fixed before.
 \* Property test: "$type delivered twice" in executeRemoteCommand.spec.ts checks the same invariants on the code.
-\* Cost: 12 s for 8 TLC runs.
+\* Cost: 14 s for 9 TLC runs.
 \* Review of #3149: threads 5119124879, 5119179403, 5119239238, 5119355952 and the note on a refused ack: added 5.
 \* Gap 2: 5119355943 needs two commands, and the caller runs them one at a time. 5119179398 is a rule for the host,
-\* which is an oracle here. Totals: covered 0, added 5, gap 2.
+\* which is an oracle here.
+\* Findings about this spec: 5119595181, a switch or start could not fail after it began. Added ForgetFailure.
+\* Totals: covered 0, added 6, gap 2.
 \* Coarser than the code: a start that waited for a failed one tries again here. In the code it stays silent.
 \* Out of scope: a retried start or resume can close a task that the user opened since. The check needs to know
 \* what was open when the command arrived, which the caller adds in #2014.
@@ -83,7 +86,8 @@ Refuse(d) ==
 
 \* The command may have changed something, so its result is final.
 Settle(d, result) ==
-    /\ record' = (IF Variant = "ForgetResult" THEN "unfinished" ELSE result)
+    /\ record' = (IF Variant = "ForgetResult" \/ (Variant = "ForgetFailure" /\ result = "failed")
+                   THEN "unfinished" ELSE result)
     /\ pc' = [pc EXCEPT ![d] = "done"]
 
 \* ---- One delivery ----
@@ -127,19 +131,22 @@ Change(d) ==
              /\ touched' = (IF Bound THEN touched \cup {open} ELSE touched)
              /\ open' = (IF kind = "replace" THEN 4 ELSE open)
              /\ late' = (late \/ ~Live(d))
-             /\ landed' = (kind # "message")
-             /\ UNCHANGED <<texts, stray>>
-             /\ pc' = [pc EXCEPT ![d] = IF kind = "message" THEN "changed" ELSE "landed"]
+             /\ UNCHANGED <<texts, stray, landed>>
+             /\ pc' = [pc EXCEPT ![d] = "changed"]
 
-\* The mode is on. The checks and the send are one step, because no `await` is between them.
-AfterMode(d) ==
+\* The host began the change, and now it completes or fails. A message goes out only after that: its checks and
+\* the send are one step, because no `await` is between them.
+AfterChange(d) ==
     /\ pc[d] = "changed" /\ UNCHANGED <<kind, open, ask, epoch, first, meant, born>>
-    /\ \/ /\ Variant = "AwaitAfterCheck" /\ MaySend(d)
+    /\ \/ /\ kind # "message"
+          /\ landed' = TRUE /\ UNCHANGED <<changes, texts, touched, late, stray, record, told, lied>>
+          /\ pc' = [pc EXCEPT ![d] = "landed"]
+       \/ /\ kind = "message" /\ Variant = "AwaitAfterCheck" /\ MaySend(d)
           /\ pc' = [pc EXCEPT ![d] = "checked"] /\ UNCHANGED <<record, Effects, told, lied>>
-       \/ /\ Variant \notin {"AwaitAfterCheck", "TextFirst"} /\ MaySend(d)
+       \/ /\ kind = "message" /\ Variant \notin {"AwaitAfterCheck", "TextFirst"} /\ MaySend(d)
           /\ Send(d, open) /\ landed' = TRUE /\ UNCHANGED <<changes, record, told, lied>>
           /\ pc' = [pc EXCEPT ![d] = "landed"]
-       \/ /\ Variant = "TextFirst"
+       \/ /\ kind = "message" /\ Variant = "TextFirst"
           /\ changes' = changes + 1 /\ landed' = TRUE /\ UNCHANGED <<texts, touched, late, stray, record, told, lied>>
           /\ pc' = [pc EXCEPT ![d] = "landed"]
        \/ UNCHANGED Effects /\ Settle(d, "failed") /\ Tell(d, "failed", 1)
@@ -157,7 +164,7 @@ Finish(d) ==
 Next ==
     \/ OpenTask \/ AnswerAsk \/ NextSession
     \/ \E d \in Deliveries:
-        Arrive(d) \/ Begin(d) \/ Fail(d) \/ Change(d) \/ AfterMode(d) \/ SendLate(d) \/ Finish(d)
+        Arrive(d) \/ Begin(d) \/ Fail(d) \/ Change(d) \/ AfterChange(d) \/ SendLate(d) \/ Finish(d)
 Spec == Init /\ [][Next]_vars
 
 AtMostOnce == changes <= 1 /\ texts <= 1
