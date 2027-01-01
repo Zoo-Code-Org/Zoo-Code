@@ -1,8 +1,8 @@
-import { providerIdentifiers } from "@roo-code/types"
+import { providerIdentifiers, RooCodeEventName, type ClineMessage } from "@roo-code/types"
 import * as assert from "assert"
 
 import { setDefaultSuiteTimeout } from "../test-utils"
-import { waitUntilCompleted } from "../utils"
+import { isCompletedAsk, waitFor, waitUntilCompleted } from "../utils"
 
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY
 
@@ -104,6 +104,62 @@ suite("OpenRouter provider", function () {
 	suiteTeardown(() => {
 		restoreFetch?.()
 		restoreFetch = undefined
+	})
+
+	test("Requires approval to retry an OpenRouter content filter stop", async function () {
+		const aimockUrl = process.env.AIMOCK_URL
+		if (!aimockUrl || process.env.AIMOCK_RECORD === "true") {
+			this.skip()
+			return
+		}
+
+		const prompt = "openrouter-content-filter-e2e: reply with a short greeting."
+		type JournalEntry = {
+			body?: { messages?: Array<{ role: string; content: string | Array<{ text?: string }> }> }
+		}
+		const getRequestTurnCounts = async () => {
+			const response = await fetch(`${aimockUrl}/__aimock/journal`)
+			assert.ok(response.ok, `Could not read the aimock journal: ${response.status}`)
+			const entries: JournalEntry[] = await response.json()
+			return entries.flatMap(({ body }) => {
+				const turns = body?.messages?.filter(({ role, content }) => {
+					const text =
+						typeof content === "string" ? content : content?.map((part) => part.text ?? "").join("")
+					return role === "user" && text?.includes(prompt)
+				})
+				return turns?.length ? [turns.length] : []
+			})
+		}
+
+		const api = globalThis.api
+		const stopAsks = new Map<string, Set<number>>()
+		const onMessage = ({ taskId, message }: { taskId: string; message: ClineMessage }) => {
+			if (
+				isCompletedAsk(message) &&
+				message.ask === "api_req_failed" &&
+				/content filter/i.test(message.text ?? "")
+			) {
+				const timestamps = stopAsks.get(taskId) ?? new Set<number>()
+				timestamps.add(message.ts)
+				stopAsks.set(taskId, timestamps)
+			}
+		}
+		api.on(RooCodeEventName.Message, onMessage)
+		try {
+			const taskId = await api.startNewTask({
+				configuration: { mode: "ask", autoApprovalEnabled: true },
+				text: prompt,
+			})
+			await waitFor(() => stopAsks.get(taskId)?.size === 1)
+			assert.deepStrictEqual(await getRequestTurnCounts(), [1])
+			await api.pressPrimaryButton()
+
+			await waitFor(() => stopAsks.get(taskId)?.size === 2)
+			assert.deepStrictEqual(await getRequestTurnCounts(), [1, 1])
+		} finally {
+			api.off(RooCodeEventName.Message, onMessage)
+			await api.clearCurrentTask()
+		}
 	})
 
 	test("Should forward base64 images as image_url content parts in outbound request", async () => {

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
+import { clineAsks } from "@roo-code/types"
+
 import { executeRemoteCommand as executeWithHandledCommands, OpenedTaskStoppedError } from "../executeRemoteCommand.js"
 import { RemoteCommandQueue } from "../remoteCommandQueue.js"
 import type {
@@ -21,6 +23,7 @@ function liveTask(overrides: Partial<ZooRemoteCommandHostTask> = {}): ZooRemoteC
 		instanceId: "i1",
 		hasPendingAsk: () => false,
 		pendingAskTs: () => undefined,
+		pendingAskType: () => "tool",
 		runningCommandTs: () => undefined,
 		assertMayContinue: vi.fn(),
 		approveAsk: vi.fn(),
@@ -815,6 +818,79 @@ describe("executeRemoteCommand", () => {
 		await Promise.all([firstExecution, secondExecution])
 		expect(ackCommand).toHaveBeenCalledTimes(2)
 		expect(ackCommand).toHaveBeenLastCalledWith({ commandId: "dup", status: "acked" })
+	})
+
+	it.each(clineAsks)("denies a %s prompt only if a denial keeps the agent from going on", async (ask) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const task = liveTask({ hasPendingAsk: () => true, pendingAskTs: () => 42, pendingAskType: () => ask })
+		const run = (type: "approve_ask" | "deny_ask") =>
+			executeRemoteCommand({
+				command: { commandId: type, type, taskId: "t1", payload: { askTs: 42 } },
+				epoch: 1,
+				client: { ackCommand },
+				host: makeHost({ getCurrentTask: () => task }),
+			})
+		const goesOn = [
+			"followup",
+			"command_output",
+			"completion_result",
+			"resume_task",
+			"resume_completed_task",
+			"mistake_limit_reached",
+		].includes(ask)
+
+		await run("deny_ask")
+		expect(task.denyAsk).toHaveBeenCalledTimes(goesOn ? 0 : 1)
+		expect(ackCommand).toHaveBeenLastCalledWith(
+			goesOn
+				? { commandId: "deny_ask", status: "failed", errorCode: "ask_not_deniable" }
+				: { commandId: "deny_ask", status: "acked" },
+		)
+		await run("approve_ask")
+		expect(task.approveAsk).toHaveBeenCalledTimes(1)
+	})
+
+	it.each([
+		{ type: "switch_mode" as const, payload: { mode: "code" }, value: "code" },
+		{ type: "switch_model" as const, payload: { modelId: "m1" }, value: "m1" },
+	])("tells the host which task $type is for", async ({ value, ...command }) => {
+		const host = makeHost({ getCurrentTask: () => liveTask() })
+		await executeRemoteCommand({
+			command: { commandId: "c", ...command },
+			epoch: 1,
+			client: { ackCommand: vi.fn().mockResolvedValue({ ok: true, status: 200 }) },
+			host,
+		})
+		const change = command.type === "switch_mode" ? host.handleModeSwitch : host.switchModel
+		expect(change).toHaveBeenCalledExactlyOnceWith(value, "t1", expect.any(Function))
+	})
+
+	it.each([
+		{ type: "start_task" as const, payload: { text: "go" } },
+		{ type: "resume_task" as const, taskId: "t2" },
+	])("reports a $type that replaced the task before the session ended as done", async (command) => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+		const handledCommands: ZooRemoteHandledCommands = new Map()
+		let currentEpoch = 1
+		const replaced = vi.fn()
+		const replace = async (_target: string, beforeReplace: () => void) => {
+			beforeReplace()
+			replaced()
+			currentEpoch = 2
+		}
+		const host = makeHost({
+			isLifecycleCurrent: (epoch) => epoch === currentEpoch,
+			startNewTask: replace,
+			resumeTask: replace,
+		})
+		const delivery = { command: { commandId: "c", ...command }, client: { ackCommand }, host, handledCommands }
+
+		await executeRemoteCommand({ ...delivery, epoch: 1 })
+		expect(ackCommand).not.toHaveBeenCalled()
+
+		await executeRemoteCommand({ ...delivery, epoch: 2 })
+		expect(replaced).toHaveBeenCalledTimes(1)
+		expect(ackCommand).toHaveBeenCalledExactlyOnceWith({ commandId: "c", status: "acked" })
 	})
 
 	it("does not start a task twice when the session restarts before the first start was acked", async () => {

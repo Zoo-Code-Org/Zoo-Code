@@ -1,6 +1,10 @@
 {
 	"fixtures": [
 		{
+			"match": { "userMessage": "openrouter-content-filter-e2e" },
+			"response": { "content": "", "finishReason": "content_filter" }
+		},
+		{
 			"match": {
 				"userMessage": "openrouter-image-e2e"
 			},
