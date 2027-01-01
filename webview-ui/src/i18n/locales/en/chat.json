@@ -347,6 +347,9 @@
 	},
 	"troubleMessage": "Zoo is having trouble...",
 	"autoApprove": {
+		"crossModeAsk": "Subtasks in other modes ask for approval",
+		"crossModeApproved": "Subtasks in other modes are auto-approved",
+		"crossModeSettings": "Manage cross-mode approval",
 		"tooltipManage": "Manage auto-approval settings",
 		"tooltipStatus": "Auto-approval enabled for: {{toggles}}",
 		"title": "Auto-approve",

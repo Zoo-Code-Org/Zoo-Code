@@ -101,6 +101,7 @@ const App = () => {
 			}
 
 			setCurrentSection(undefined)
+			setCurrentSettingId(undefined)
 			setCurrentMarketplaceTab(undefined)
 
 			if (settingsRef.current?.checkUnsaveChanges) {
@@ -113,6 +114,7 @@ const App = () => {
 	)
 
 	const [currentSection, setCurrentSection] = useState<string | undefined>(undefined)
+	const [currentSettingId, setCurrentSettingId] = useState<string | undefined>(undefined)
 	const [currentMarketplaceTab, setCurrentMarketplaceTab] = useState<string | undefined>(undefined)
 
 	const onMessage = useCallback(
@@ -137,6 +139,9 @@ const App = () => {
 					if (newTab) {
 						switchTab(newTab)
 						setCurrentSection(section)
+						setCurrentSettingId(
+							typeof message.values?.settingId === "string" ? message.values.settingId : undefined,
+						)
 						setCurrentMarketplaceTab(marketplaceTab)
 					}
 				}
@@ -185,6 +190,7 @@ const App = () => {
 			handledImportRef.current = settingsImportedAt
 			if (!isRecoverableTab) {
 				setCurrentSection("providers")
+				setCurrentSettingId(undefined)
 				setCurrentMarketplaceTab(undefined)
 				setTab("settings")
 			}
@@ -273,7 +279,12 @@ const App = () => {
 		<>
 			{tab === "history" && <HistoryView onDone={() => switchTab("chat")} />}
 			{tab === "settings" && (
-				<SettingsView ref={settingsRef} onDone={() => setTab("chat")} targetSection={currentSection} />
+				<SettingsView
+					ref={settingsRef}
+					onDone={() => setTab("chat")}
+					targetSection={currentSection}
+					targetSettingId={currentSettingId}
+				/>
 			)}
 			{tab === "marketplace" && (
 				<MarketplaceView

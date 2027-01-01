@@ -296,6 +296,9 @@
 		"proxyProvider": "Sembra che tu stia utilizzando un provider basato su proxy. Assicurati di controllarne i log e di verificare che non stia riscrivendo le richieste di Zoo."
 	},
 	"autoApprove": {
+		"crossModeAsk": "Le sottoattività in altre modalità richiedono approvazione",
+		"crossModeApproved": "Le sottoattività in altre modalità sono approvate automaticamente",
+		"crossModeSettings": "Gestisci l’approvazione in altre modalità",
 		"tooltipManage": "Gestisci impostazioni di approvazione automatica",
 		"tooltipStatus": "Approvazione automatica abilitata per: {{toggles}}",
 		"title": "Approvazione Automatica",

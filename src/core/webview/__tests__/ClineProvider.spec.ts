@@ -1521,6 +1521,46 @@ describe("ClineProvider", () => {
 		expect(state.execaShellPath).toBe("")
 	})
 
+	test.each([true, false])(
+		"uses the saved cross-mode setting (%s) for Orchestrator delegations with Mode off",
+		async (enabled) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			const receiveMessage = vi.mocked(mockWebviewView.webview.onDidReceiveMessage).mock.calls[0][0]
+			await receiveMessage({ type: "autoApprovalEnabled", bool: true })
+			const updatedSettings = {
+				alwaysAllowSubtasks: true,
+				alwaysAllowModeSwitch: false,
+				alwaysAllowCrossModeSubtasks: enabled,
+			}
+			await receiveMessage({ type: "updateSettings", updatedSettings })
+
+			const state = await provider.getState()
+			const expected = { ...updatedSettings, autoApprovalEnabled: true }
+			expect(state).toMatchObject(expected)
+			expect(await provider.getStateToPostToWebview()).toMatchObject(expected)
+			await expect(
+				checkAutoApproval({
+					state,
+					currentMode: "orchestrator",
+					ask: "tool",
+					text: JSON.stringify({ tool: "newTask", mode: "💻 Code", modeSlug: "code" }),
+				}),
+			).resolves.toEqual({ decision: enabled ? "approve" : "ask" })
+		},
+	)
+
+	test("returns the cross-mode subtask override default to the webview when unset", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+
+		const state = await provider.getState()
+		const postedState = await provider.getStateToPostToWebview()
+
+		// The default is off (issue #3196): without the override, a cross-mode
+		// delegation asks exactly as #2919 made it.
+		expect(state.alwaysAllowCrossModeSubtasks).toBe(false)
+		expect(postedState.alwaysAllowCrossModeSubtasks).toBe(false)
+	})
+
 	test("resolveWebviewView sets up webview correctly", async () => {
 		await provider.resolveWebviewView(mockWebviewView)
 

@@ -294,6 +294,9 @@
 		"proxyProvider": "プロキシベースのプロバイダーを使用しているようです。ログを確認し、Zooのリクエストを書き換えていないことを確認してください。"
 	},
 	"autoApprove": {
+		"crossModeAsk": "別のモードのサブタスクは承認が必要です",
+		"crossModeApproved": "別のモードのサブタスクは自動承認されます",
+		"crossModeSettings": "別のモードの承認を管理",
 		"tooltipManage": "自動承認設定を管理する",
 		"tooltipStatus": "自動承認が有効です: {{toggles}}",
 		"title": "自動承認",
