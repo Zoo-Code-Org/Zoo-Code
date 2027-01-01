@@ -263,7 +263,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 		const body: OpenAI.Chat.ChatCompletionCreateParams = {
 			model: modelId,
 			messages: openAiMessages,
-			temperature: this.supportsTemperature(modelId) ? temperature : undefined,
+			...(info.supportsTemperature !== false && this.supportsTemperature(modelId) ? { temperature } : {}),
 			max_completion_tokens:
 				this.options.includeMaxTokens === true ? this.options.modelMaxTokens || maxTokens : maxTokens,
 			stream: true,
@@ -755,7 +755,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 	 * @throws Error with an Opencode Go-specific prefix if the request fails.
 	 */
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
-		const { id: modelId, format, temperature, reasoningEffort, maxTokens } = await this.resolveModel()
+		const { id: modelId, info, format, temperature, reasoningEffort, maxTokens } = await this.resolveModel()
 
 		if (format === "anthropic") {
 			const requestedMaxTokens =
@@ -829,7 +829,7 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 				stream: false,
 			}
 
-			if (this.supportsTemperature(modelId)) {
+			if (info.supportsTemperature !== false && this.supportsTemperature(modelId)) {
 				requestOptions.temperature = temperature
 			}
 
