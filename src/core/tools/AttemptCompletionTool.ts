@@ -261,6 +261,8 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 						const retryPendingActionId =
 							stagedPendingAction &&
 							livePendingAction?.actionId === stagedPendingAction.actionId &&
+							livePendingAction?.kind === "finish_subtask" &&
+							livePendingAction.parentTaskId === task.parentTaskId &&
 							stagedPendingAction.parentTaskId === task.parentTaskId
 								? stagedPendingAction.actionId
 								: undefined
@@ -304,6 +306,9 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 							await this.clearStagedPendingAction(task, provider, stagedPendingAction)
 							stagedPendingAction = undefined
 						}
+					}
+					if (task.abort || task.abandoned) {
+						return
 					}
 					if (askTs !== undefined && !task.abort && !task.abandoned) {
 						task.markCompletionAccepted(askTs)

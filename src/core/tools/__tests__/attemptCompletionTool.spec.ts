@@ -1430,6 +1430,151 @@ describe("attemptCompletionTool", () => {
 				},
 			)
 
+			it.each([
+				{ mismatch: "action id", liveActionId: "other-call", liveParentTaskId: "parent-1" },
+				{ mismatch: "parent", liveActionId: "call-mismatch", liveParentTaskId: "parent-2" },
+			])(
+				"omits the pending action id on retry when the live pending action has a different $mismatch",
+				async ({ liveActionId, liveParentTaskId }) => {
+					let parentReads = 0
+					const mockProvider = {
+						log: vi.fn(),
+						getTaskWithId: vi.fn().mockImplementation((id: string) => {
+							if (id === "child-1") {
+								return Promise.resolve({ historyItem: { id, status: "active" } })
+							}
+							if (id !== "parent-1") throw new Error(`unexpected task id ${id}`)
+							parentReads += 1
+							return Promise.resolve({
+								historyItem:
+									parentReads === 1
+										? { id, status: "active", awaitingChildId: undefined }
+										: { id, status: "delegated", awaitingChildId: "child-1" },
+							})
+						}),
+						setPendingTaskAction: vi.fn().mockResolvedValue(undefined),
+						clearPendingTaskAction: vi.fn().mockResolvedValue(true),
+						refreshTaskHistoryItem: vi.fn().mockResolvedValue(undefined),
+						reopenParentFromDelegation: vi.fn().mockResolvedValue(true),
+						emitDelegatedTaskCompleted: vi.fn(),
+					}
+					Object.assign(mockTask, {
+						taskId: "child-1",
+						parentTaskId: "parent-1",
+						providerRef: { deref: () => mockProvider },
+						currentAssistantMessageId: "completion-turn",
+						markCompletionAccepted: vi.fn(),
+					})
+					mockTask.ask = vi.fn().mockImplementation(() => {
+						const target = mockTask as Task
+						target["pendingAction"] = {
+							kind: "finish_subtask",
+							actionId: liveActionId,
+							approvalText: JSON.stringify({ tool: "finishTask" }),
+							parentTaskId: liveParentTaskId,
+							result: "9",
+						} satisfies PendingTaskAction
+						return Promise.resolve({ response: "yesButtonClicked", askTs: 46 })
+					})
+					mockAskFinishSubTaskApproval.mockResolvedValue(true)
+
+					await attemptCompletionTool.handle(
+						mockTask as Task,
+						{
+							type: "tool_use",
+							name: "attempt_completion",
+							partial: false,
+							params: { result: "9" },
+							nativeArgs: { result: "9" },
+						},
+						{
+							askApproval: mockAskApproval,
+							handleError: mockHandleError,
+							pushToolResult: mockPushToolResult,
+							toolDescription: mockToolDescription,
+							askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+							toolCallId: "call-mismatch",
+						},
+					)
+
+					expect(parentReads).toBe(2)
+					expect(mockProvider.reopenParentFromDelegation).toHaveBeenCalledExactlyOnceWith({
+						parentTaskId: "parent-1",
+						childTaskId: "child-1",
+						completionResultSummary: "9",
+					})
+					expect(mockProvider.clearPendingTaskAction).not.toHaveBeenCalled()
+					expect(mockTask.markCompletionAccepted).not.toHaveBeenCalled()
+					expect(mockTask.emit).not.toHaveBeenCalledWith(
+						RooCodeEventName.TaskCompleted,
+						expect.anything(),
+						expect.anything(),
+						expect.anything(),
+					)
+				},
+			)
+
+			it("acknowledges locally when the retry gate refresh rejects after a cache miss", async () => {
+				let parentReads = 0
+				const mockProvider = {
+					log: vi.fn(),
+					getTaskWithId: vi.fn().mockImplementation((id: string) => {
+						if (id === "child-1") return Promise.resolve({ historyItem: { id, status: "active" } })
+						if (id !== "parent-1") throw new Error(`unexpected task id ${id}`)
+						parentReads += 1
+						return Promise.resolve({
+							historyItem:
+								parentReads === 1 ? { id, status: "delegated", awaitingChildId: "child-1" } : undefined,
+						})
+					}),
+					setPendingTaskAction: vi.fn().mockResolvedValue(undefined),
+					clearPendingTaskAction: vi.fn().mockResolvedValue(true),
+					refreshTaskHistoryItem: vi.fn().mockRejectedValue(new Error("disk unavailable")),
+					reopenParentFromDelegation: vi.fn().mockResolvedValue(false),
+					emitDelegatedTaskCompleted: vi.fn(),
+				}
+				Object.assign(mockTask, {
+					taskId: "child-1",
+					parentTaskId: "parent-1",
+					providerRef: { deref: () => mockProvider },
+					currentAssistantMessageId: "completion-turn",
+					markCompletionAccepted: vi.fn(),
+				})
+				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 47 })
+				mockAskFinishSubTaskApproval.mockResolvedValue(true)
+
+				await attemptCompletionTool.handle(
+					mockTask as Task,
+					{
+						type: "tool_use",
+						name: "attempt_completion",
+						partial: false,
+						params: { result: "9" },
+						nativeArgs: { result: "9" },
+					},
+					{
+						askApproval: mockAskApproval,
+						handleError: mockHandleError,
+						pushToolResult: mockPushToolResult,
+						toolDescription: mockToolDescription,
+						askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+						toolCallId: "retry-refresh-rejects",
+					},
+				)
+
+				expect(parentReads).toBe(2)
+				expect(mockProvider.refreshTaskHistoryItem).toHaveBeenCalledExactlyOnceWith("parent-1")
+				expect(mockProvider.reopenParentFromDelegation).toHaveBeenCalledTimes(1)
+				expect(mockProvider.clearPendingTaskAction).toHaveBeenCalledExactlyOnceWith(
+					"child-1",
+					"retry-refresh-rejects",
+				)
+				expect(mockProvider.emitDelegatedTaskCompleted).not.toHaveBeenCalled()
+				expect(mockTask.markCompletionAccepted).toHaveBeenCalledExactlyOnceWith(47)
+				expect(mockTask.emit).toHaveBeenCalledExactlyOnceWith(RooCodeEventName.TaskCompleted, "child-1", {}, {})
+				expect(mockHandleError).not.toHaveBeenCalled()
+			})
+
 			it("falls back to a standalone acknowledgment when the user denies the retried finish ask", async () => {
 				const block: ToolUse<"attempt_completion"> = {
 					type: "tool_use",
@@ -1782,6 +1927,133 @@ describe("attemptCompletionTool", () => {
 				expect((mockTask as Task)["pendingAction"]).toBeUndefined()
 				expect(mockTask.markCompletionAccepted).toHaveBeenCalledExactlyOnceWith(44)
 				expect(mockTask.emit).toHaveBeenCalledExactlyOnceWith(RooCodeEventName.TaskCompleted, "child-1", {}, {})
+			})
+
+			it("settles the staged pending action at local acceptance when the initial gate refresh rejects", async () => {
+				const mockProvider = {
+					log: vi.fn(),
+					getTaskWithId: vi.fn().mockImplementation((id: string) => {
+						if (id === "child-1") return Promise.resolve({ historyItem: { id, status: "active" } })
+						if (id === "parent-1") {
+							return Promise.resolve({
+								historyItem: { id, status: "active", awaitingChildId: undefined },
+							})
+						}
+						throw new Error(`unexpected task id ${id}`)
+					}),
+					refreshTaskHistoryItem: vi.fn().mockRejectedValue(new Error("disk unavailable")),
+					setPendingTaskAction: vi.fn().mockResolvedValue(undefined),
+					clearPendingTaskAction: vi.fn().mockResolvedValue(true),
+					reopenParentFromDelegation: vi.fn().mockResolvedValue(true),
+					emitDelegatedTaskCompleted: vi.fn(),
+				}
+				Object.assign(mockTask, {
+					taskId: "child-1",
+					parentTaskId: "parent-1",
+					providerRef: { deref: () => mockProvider },
+					currentAssistantMessageId: "completion-turn",
+					markCompletionAccepted: vi.fn(),
+				})
+				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 48 })
+
+				await attemptCompletionTool.handle(
+					mockTask as Task,
+					{
+						type: "tool_use",
+						name: "attempt_completion",
+						partial: false,
+						params: { result: "9" },
+						nativeArgs: { result: "9" },
+					},
+					{
+						askApproval: mockAskApproval,
+						handleError: mockHandleError,
+						pushToolResult: mockPushToolResult,
+						toolDescription: mockToolDescription,
+						askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+						toolCallId: "call-gate-refresh-rejects",
+					},
+				)
+
+				expect(mockProvider.setPendingTaskAction).toHaveBeenCalledExactlyOnceWith(
+					"child-1",
+					expect.objectContaining({ actionId: "call-gate-refresh-rejects" }),
+				)
+				expect(mockProvider.refreshTaskHistoryItem).toHaveBeenCalledExactlyOnceWith("parent-1")
+				expect(mockAskFinishSubTaskApproval).not.toHaveBeenCalled()
+				expect(mockProvider.reopenParentFromDelegation).not.toHaveBeenCalled()
+				expect(mockProvider.clearPendingTaskAction).toHaveBeenCalledExactlyOnceWith(
+					"child-1",
+					"call-gate-refresh-rejects",
+				)
+				expect((mockTask as Task)["pendingAction"]).toBeUndefined()
+				expect(mockTask.markCompletionAccepted).toHaveBeenCalledExactlyOnceWith(48)
+				expect(mockTask.emit).toHaveBeenCalledExactlyOnceWith(RooCodeEventName.TaskCompleted, "child-1", {}, {})
+			})
+
+			it("does not record or emit completion when cancellation occurs while the staged action clear is pending", async () => {
+				let resolveClear!: (cleared: boolean) => void
+				const clearPending = new Promise<boolean>((resolve) => {
+					resolveClear = resolve
+				})
+				const mockProvider = {
+					log: vi.fn(),
+					getTaskWithId: vi.fn().mockImplementation((id: string) => {
+						if (id === "child-1") return Promise.resolve({ historyItem: { id, status: "active" } })
+						if (id === "parent-1") {
+							return Promise.resolve({
+								historyItem: { id, status: "active", awaitingChildId: undefined },
+							})
+						}
+						throw new Error(`unexpected task id ${id}`)
+					}),
+					refreshTaskHistoryItem: vi.fn().mockResolvedValue(undefined),
+					setPendingTaskAction: vi.fn().mockResolvedValue(undefined),
+					clearPendingTaskAction: vi.fn(() => clearPending),
+					reopenParentFromDelegation: vi.fn().mockResolvedValue(true),
+					emitDelegatedTaskCompleted: vi.fn(),
+				}
+				Object.assign(mockTask, {
+					taskId: "child-1",
+					parentTaskId: "parent-1",
+					providerRef: { deref: () => mockProvider },
+					currentAssistantMessageId: "completion-turn",
+					markCompletionAccepted: vi.fn(),
+				})
+				mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 49 })
+
+				const handling = attemptCompletionTool.handle(
+					mockTask as Task,
+					{
+						type: "tool_use",
+						name: "attempt_completion",
+						partial: false,
+						params: { result: "9" },
+						nativeArgs: { result: "9" },
+					},
+					{
+						askApproval: mockAskApproval,
+						handleError: mockHandleError,
+						pushToolResult: mockPushToolResult,
+						toolDescription: mockToolDescription,
+						askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+						toolCallId: "call-cancel-during-clear",
+					},
+				)
+
+				await vi.waitFor(() => expect(mockProvider.clearPendingTaskAction).toHaveBeenCalled())
+				Object.assign(mockTask, { abort: true })
+				resolveClear(true)
+				await handling
+
+				expect((mockTask as Task)["pendingAction"]).toBeUndefined()
+				expect(mockTask.markCompletionAccepted).not.toHaveBeenCalled()
+				expect(mockTask.emit).not.toHaveBeenCalledWith(
+					RooCodeEventName.TaskCompleted,
+					expect.anything(),
+					expect.anything(),
+					expect.anything(),
+				)
 			})
 
 			it("keeps the staged pending action when the user gives feedback after an unavailable parent refresh", async () => {

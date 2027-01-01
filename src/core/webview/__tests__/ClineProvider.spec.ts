@@ -9392,6 +9392,43 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 		})
 	})
 
+	describe("refreshTaskHistoryItem", () => {
+		afterEach(() => {
+			vi.restoreAllMocks()
+		})
+
+		it.each(["", "../escape", "CON"])(
+			"returns undefined for invalid id %j without invalidating the store",
+			async (id) => {
+				const invalidate = vi.spyOn(provider.taskHistoryStore, "invalidate")
+
+				await expect(provider.refreshTaskHistoryItem(id)).resolves.toBeUndefined()
+
+				expect(invalidate).not.toHaveBeenCalled()
+			},
+		)
+
+		it("invalidates the cache before it reads a valid task record", async () => {
+			const item = {
+				id: "refresh-valid-task",
+				task: "test",
+				ts: 1,
+				number: 1,
+				tokensIn: 0,
+				tokensOut: 0,
+				totalCost: 0,
+			}
+			const invalidate = vi.spyOn(provider.taskHistoryStore, "invalidate").mockResolvedValue(undefined)
+			const get = vi.spyOn(provider.taskHistoryStore, "get").mockReturnValue(item)
+
+			await expect(provider.refreshTaskHistoryItem(item.id)).resolves.toBe(item)
+
+			expect(invalidate).toHaveBeenCalledExactlyOnceWith(item.id)
+			expect(get).toHaveBeenCalledExactlyOnceWith(item.id)
+			expect(invalidate.mock.invocationCallOrder[0]).toBeLessThan(get.mock.invocationCallOrder[0])
+		})
+	})
+
 	describe("Zoo Code auth profile sync", () => {
 		beforeEach(async () => {
 			const { getCachedZooCodeToken } = await import("../../../services/zoo-code-auth")
