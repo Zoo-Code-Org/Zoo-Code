@@ -198,6 +198,11 @@ export class OpencodeGoHandler extends RouterProvider implements SingleCompletio
 						settings: this.options,
 						defaultTemperature: OPENCODE_GO_DEFAULT_TEMPERATURE,
 					})
+		// Kimi K3.2 Flash fixes temperature upstream at 1.0 (Kimi docs) and the
+		// gateway advertises `capabilities.temperature: false` for it, so pin
+		// vendor-fixed models to their declared value: a saved override is kept
+		// in settings but never sent on the wire.
+		params.temperature = info.supportsTemperature === false ? info.defaultTemperature : params.temperature
 		return {
 			id,
 			info,

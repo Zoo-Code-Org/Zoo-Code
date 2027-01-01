@@ -41,17 +41,17 @@ const serviceTierPricingCases = [
 	{
 		requestedTier: OpenAiServiceTier.Default,
 		resolvedTier: OpenAiServiceTier.Priority,
-		expectedCost: 0.0016,
+		expectedCost: 0.0022,
 	},
 	{
 		requestedTier: OpenAiServiceTier.Priority,
 		resolvedTier: OpenAiServiceTier.Flex,
-		expectedCost: 0.0004,
+		expectedCost: 0.00055,
 	},
 	{
 		requestedTier: OpenAiServiceTier.Flex,
 		resolvedTier: OpenAiServiceTier.Default,
-		expectedCost: 0.0008,
+		expectedCost: 0.0011,
 	},
 ]
 

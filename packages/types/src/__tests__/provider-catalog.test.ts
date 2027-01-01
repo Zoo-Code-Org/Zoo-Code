@@ -1,7 +1,57 @@
+import { friendliModels } from "../providers/friendli.js"
 import { xaiModels } from "../providers/xai.js"
 import { getZAiModels } from "../providers/zai.js"
 
 describe("provider catalog contracts", () => {
+	it.each([
+		[
+			"zai-org/GLM-5.4",
+			{
+				contextWindow: 1_000_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				inputPrice: 1.4,
+				outputPrice: 4.4,
+				cacheWritesPrice: 0,
+				cacheReadsPrice: 0.26,
+			},
+		],
+		[
+			"zai-org/GLM-5.3",
+			{
+				contextWindow: 1_000_000,
+				supportsImages: false,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				inputPrice: 1.4,
+				outputPrice: 4.4,
+				cacheWritesPrice: 0,
+				cacheReadsPrice: 0.26,
+			},
+		],
+		[
+			"zai-org/GLM-5.3-Flash",
+			{
+				contextWindow: 1_000_000,
+				supportsImages: true,
+				supportsPromptCache: true,
+				supportsMaxTokens: true,
+				inputPrice: 0.15,
+				outputPrice: 0.5,
+				cacheWritesPrice: 0,
+				cacheReadsPrice: 0.03,
+			},
+		],
+	] as const)("keeps the Friendli rates and capabilities for %s", (id, expected) => {
+		expect(friendliModels[id]).toMatchObject({
+			...expected,
+			maxTokens: 131_072,
+			supportsReasoningEffort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+			reasoningEffort: "high",
+		})
+	})
+
 	it.each(["grok-4.6", "grok-4.7"] as const)("keeps the rates and capabilities for %s", (id) => {
 		expect(xaiModels[id]).toMatchObject({
 			maxTokens: 65_536,
