@@ -38,6 +38,8 @@ vitest.mock("../fetchers/modelCache", () => ({
 			// Use the native registry entry so capability flags (reasoning
 			// effort, preserveReasoning, prompt cache) are exercised.
 			"glm-5.1": { ...opencodeGoModels["glm-5.1"] },
+			"minimax-m4": { ...opencodeGoModels["minimax-m4"] },
+			"minimax-m3.1-flash": { ...opencodeGoModels["minimax-m3.1-flash"] },
 			// Anthropic-format model used to exercise the /v1/messages path.
 			"qwen3.7-max": { ...opencodeGoModels["qwen3.7-max"] },
 			"qwen3.8-max": { ...opencodeGoModels["qwen3.8-max"] },
@@ -54,6 +56,8 @@ vitest.mock("../fetchers/modelCache", () => ({
 	refreshModels: vitest.fn().mockImplementation(function () {
 		return Promise.resolve({
 			"glm-5.1": { ...opencodeGoModels["glm-5.1"] },
+			"minimax-m4": { ...opencodeGoModels["minimax-m4"] },
+			"minimax-m3.1-flash": { ...opencodeGoModels["minimax-m3.1-flash"] },
 			"qwen3.7-max": { ...opencodeGoModels["qwen3.7-max"] },
 			"qwen3.8-max": { ...opencodeGoModels["qwen3.8-max"] },
 			"qwen4-max": { ...opencodeGoModels["qwen4-max"] },
@@ -100,6 +104,36 @@ describe("OpencodeGoHandler", () => {
 		mockCreate.mockClear()
 		mockAnthropicCreate.mockClear()
 		mockResponsesCreate.mockClear()
+	})
+
+	describe.each(["stream", "completion"] as const)("Chat Completions temperature (%s)", (path) => {
+		it.each([
+			{ modelId: "minimax-m4", supportsTemperature: false },
+			{ modelId: "minimax-m3.1-flash", supportsTemperature: true },
+		])("honors the temperature capability of $modelId", async ({ modelId, supportsTemperature }) => {
+			const handler = new OpencodeGoHandler({
+				...mockOptions,
+				opencodeGoModelId: modelId,
+				modelTemperature: 0.7,
+			})
+
+			if (path === "stream") {
+				mockCreate.mockResolvedValue(asyncStreamFrom([]))
+				await collectStream(handler.createMessage("system", [{ role: "user", content: "ping" }]))
+			} else {
+				mockCreate.mockResolvedValue({ choices: [{ message: { content: "ok" } }] })
+				await handler.completePrompt("ping")
+			}
+
+			expect(mockCreate).toHaveBeenCalledTimes(1)
+			const [body] = mockCreate.mock.calls[0]
+			expect(body).toMatchObject({ model: modelId, stream: path === "stream" })
+			if (supportsTemperature) {
+				expect(body).toHaveProperty("temperature", 0.7)
+			} else {
+				expect(body).not.toHaveProperty("temperature")
+			}
+		})
 	})
 
 	it("initializes the OpenAI client with the Opencode Go base URL and key", () => {
