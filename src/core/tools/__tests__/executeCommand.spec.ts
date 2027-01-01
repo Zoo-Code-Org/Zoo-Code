@@ -214,6 +214,86 @@ describe("executeCommand", () => {
 				} else expect(result).toContain("Artifact ID: cmd-123.45.fallback")
 			},
 		)
+		it("releases a closed capture when post-finalization ownership is unknown", async () => {
+			let statCalls = 0
+			vitest.mocked(fs.stat).mockImplementation(async () => {
+				statCalls++
+				if (statCalls > 1) throw Object.assign(new Error("busy"), { code: "EBUSY" })
+				return { isDirectory: () => true, dev: 1, ino: 2, birthtimeNs: 1n } as unknown as Stats
+			})
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			const file = path.join("/storage", `cmd-123.${process.pid}.ready`)
+			vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
+				preview: "preview",
+				totalBytes: 20000,
+				truncated: true,
+				artifactPath: file,
+			})
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				void callbacks.onCompleted("preview", mockProcess)
+				callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				return mockProcess
+			})
+			const [, result] = await executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "unknown-owner",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			})
+			expect(registerCommandOutput).not.toHaveBeenCalled()
+			expect(result).toContain(`Artifact ID: ${path.basename(file)}`)
+		})
+		it("starts the default publication budget after the process settles", async () => {
+			vitest.useFakeTimers()
+			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((text) => text)
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			let resolveProcess!: () => void
+			const pending = Object.assign(
+				new Promise<void>((resolve) => {
+					resolveProcess = resolve
+				}),
+				{ continue: vitest.fn(), abort: vitest.fn() },
+			)
+			let finish!: RooTerminalCallbacks["onCompleted"]
+			let publish!: (id: string) => void
+			vitest.spyOn(OutputInterceptor.prototype, "finalize").mockResolvedValue({
+				preview: "preview",
+				totalBytes: 20000,
+				truncated: true,
+				artifactPath: "/storage/cmd-123.45.ready",
+			})
+			vitest.mocked(registerCommandOutput).mockReturnValueOnce(
+				new Promise((resolve) => {
+					publish = resolve
+				}),
+			)
+			mockTerminal.runCommand.mockImplementation((_command: string, events: RooTerminalCallbacks) => {
+				finish = events.onCompleted
+				return pending
+			})
+			let settled = false
+			const execution = executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "default-deadline",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+			}).then((result) => {
+				settled = true
+				return result
+			})
+			await vitest.advanceTimersByTimeAsync(12000)
+			expect(settled).toBe(false)
+			resolveProcess()
+			const finishing = finish("final snapshot", mockProcess)
+			await vitest.advanceTimersByTimeAsync(100)
+			expect(registerCommandOutput).toHaveBeenCalledOnce()
+			expect(settled).toBe(false)
+			await vitest.advanceTimersByTimeAsync(10000)
+			expect(settled).toBe(true)
+			expect((await execution)[1]).toContain("final snapshot")
+			publish("output-7")
+			await finishing
+		})
 		it("should use terminal.getCurrentWorkingDirectory() in the output message for completed commands", async () => {
 			// Setup: Mock terminal to return a different current working directory
 			const initialCwd = "/test/project"

@@ -142,15 +142,27 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 					try {
 						const stats = await fs.stat(path.join(outputDir, file))
 						if (!stats.isFile()) return undefined
-						return { file, modified: stats.mtimeMs }
+						return { file, modified: stats.mtimeMs, dev: stats.dev, ino: stats.ino }
 					} catch (error) {
 						if (getErrorCode(error) !== "ENOENT") throw error
 						return undefined
 					}
 				}),
 		)
-		return artifacts
+		const visible = artifacts
 			.filter((artifact) => artifact !== undefined)
+			.sort((a, b) => a.modified - b.modified || a.file.localeCompare(b.file, "en", { numeric: true }))
+		// One physical output must appear once. A legacy name that is a hard
+		// link to a short, fallback, or recovery name is the same output.
+		// Prefer the short reference when both names exist.
+		const byIdentity = new Map<string, (typeof visible)[number]>()
+		for (const artifact of visible) {
+			const identity = `${artifact.dev}:${artifact.ino}`
+			const existing = byIdentity.get(identity)
+			if (!existing || (!shortName.test(existing.file) && shortName.test(artifact.file)))
+				byIdentity.set(identity, artifact)
+		}
+		return [...byIdentity.values()]
 			.sort((a, b) => a.modified - b.modified || a.file.localeCompare(b.file, "en", { numeric: true }))
 			.map(({ file }) => (shortName.test(file) ? file.slice(0, -4) : file))
 	} catch (error) {

@@ -82,6 +82,13 @@ describe("task command output references", () => {
 			probe.mockRestore()
 		}
 	})
+	it("lists a hard-linked legacy name only once when it duplicates a short reference", async () => {
+		const short = path.join(directory, "output-1.txt")
+		await fs.writeFile(short, "complete")
+		await fs.link(short, path.join(directory, "cmd-456.txt"))
+		expect(await listCommandOutputs(directory)).toEqual(["output-1"])
+	})
+
 	it("keeps complete captures available if registration was interrupted before the host restarted", async () => {
 		const completed = "cmd-123." + (process.pid + 1) + ".ready"
 		await fs.writeFile(path.join(directory, completed), "retained")

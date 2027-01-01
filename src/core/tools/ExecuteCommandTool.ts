@@ -469,6 +469,7 @@ export async function executeCommandInTerminal(
 	let runInBackground = false
 	let detached = false
 	let completed = false
+	let completionStarted = false
 	let receivedSnapshot = false
 	let result: string = ""
 	let persistedResult: PersistedCommandOutput | undefined
@@ -614,6 +615,7 @@ export async function executeCommandInTerminal(
 			schedulePartialCommandOutputUpdate()
 		},
 		onCompleted: async (output: string | undefined) => {
+			completionStarted = true
 			const detachedBeforeCompletion = detached || runInBackground
 			clearTimeout(pendingCommandOutputEmitTimer)
 			pendingCommandOutputEmitTimer = undefined
@@ -659,14 +661,20 @@ export async function executeCommandInTerminal(
 					persistedResult = await interceptor.finalize(mismatch, verifyClosed)
 					if (mismatch) persistedResult.artifactPath = null
 					if (persistedResult.artifactPath) {
+						const file = persistedResult.artifactPath
 						// A short delayed retry handles transient errors, but never retries a known replacement.
 						const verified = (await ownsCapture()) ?? (await verifyClosed())
-						if (verified !== true) {
-							replaced = verified === false
+						if (verified === false) {
+							replaced = true
 							persistedResult.artifactPath = null
 							return
 						}
-						const file = persistedResult.artifactPath
+						if (verified !== true) {
+							// Unknown ownership is retryable, not a confirmed replacement.
+							// Release the closed capture so a later list can recover it.
+							if (!releaseClosedCapture(file)) persistedResult.artifactPath = null
+							return
+						}
 						const directory = path.dirname(file)
 						try {
 							persistedResult.artifactId = await registerCommandOutput(directory, { file, move: true })
@@ -753,7 +761,8 @@ export async function executeCommandInTerminal(
 	let userTimeoutId: NodeJS.Timeout | undefined
 	let isUserTimedOut = false
 	// Publishing the optional short name must not hold the task past the agent deadline.
-	const publicationDeadline = Date.now() + (agentTimeout > 0 ? agentTimeout : 10000)
+	// With no agent timeout, the default budget starts only after the process settles.
+	const agentDeadline = agentTimeout > 0 ? Date.now() + agentTimeout : undefined
 
 	try {
 		const racers: Promise<void>[] = [process]
@@ -816,14 +825,19 @@ export async function executeCommandInTerminal(
 	// grouping command_output messages despite any gaps anyways).
 	await delay(50)
 
+	// A manual Continue returns without waiting. Normal completion also emits
+	// "continue", so the completion flag separates the two cases.
 	// The agent deadline also releases a command whose storage is still pending.
-	if (!runInBackground && !completed) {
+	if (!runInBackground && !completed && !(detached && !completionStarted)) {
 		let timeout: NodeJS.Timeout | undefined
 		try {
 			await Promise.race([
 				onCompletedPromise,
 				new Promise<void>((resolve) => {
-					timeout = setTimeout(resolve, Math.max(0, Math.min(10000, publicationDeadline - Date.now())))
+					timeout = setTimeout(
+						resolve,
+						Math.max(0, Math.min(10000, (agentDeadline ?? Date.now() + 10000) - Date.now())),
+					)
 				}),
 			])
 		} finally {
