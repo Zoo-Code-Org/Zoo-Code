@@ -436,9 +436,12 @@ describe("webviewMessageHandler mention segment forwarding", () => {
 				await scans
 				return { text: "", images: [] }
 			}
+			resolveImageMentions.mockClear()
 			resolveImageMentions.mockImplementationOnce(scan).mockImplementationOnce(scan)
 			provider.postMessageToWebview.mockClear()
 			const edits = ["older", "newest"].map((text) => edit({ id, text }))
+			await vi.waitFor(() => expect(resolveImageMentions).toHaveBeenCalledTimes(2))
+			expect(provider.postMessageToWebview).not.toHaveBeenCalled()
 			if (removed) queue.removeMessage(id)
 			queue.dispose()
 			provider.getCurrentTask.mockReturnValue(undefined)
