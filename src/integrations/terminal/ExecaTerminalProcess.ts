@@ -3,7 +3,6 @@ import psTree from "ps-tree"
 import process from "process"
 
 import type { RooTerminal } from "./types"
-import { BaseTerminal } from "./BaseTerminal"
 import { BaseTerminalProcess } from "./BaseTerminalProcess"
 import { getShell } from "../../utils/shell"
 import { getUtf8LocaleEnv } from "./localeEnv"
@@ -42,7 +41,11 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			this.isHot = true
 
 			this.subprocess = execa({
-				shell: BaseTerminal.getExecaShellPath() || getShell(),
+				// The executable passed to execa is a validated shell: getShell()
+				// prefers the execaShellPath setting and gates the result against
+				// the shell allowlist, substituting the platform-safe fallback for
+				// unlisted paths (issue #1743).
+				shell: getShell(),
 				cwd: this.terminal.getCurrentWorkingDirectory(),
 				all: true,
 				// Ignore stdin to ensure non-interactive mode and prevent hanging
