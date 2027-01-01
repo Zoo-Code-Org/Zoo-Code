@@ -274,6 +274,26 @@ describe("TerminalRegistry", () => {
 			expect(mockCreateTerminal).toHaveBeenCalledTimes(2)
 		})
 
+		it("reads both completed commands exactly once when the same task reuses Execa", async () => {
+			const terminal = await TerminalRegistry.getOrCreateTerminal("/test/path", "owner", "execa")
+			if (!(terminal instanceof ExecaTerminal)) throw new Error("Expected an Execa terminal")
+			for (const name of ["first", "second"]) {
+				const done = vi.fn()
+				const command = terminal.runCommand(name, {
+					onLine: vi.fn(),
+					onCompleted: done,
+					onShellExecutionStarted: vi.fn(),
+					onShellExecutionComplete: vi.fn(),
+				})
+				command.continue()
+				await command
+				await vi.waitFor(() => expect(done).toHaveBeenCalledExactlyOnceWith("output\n", command))
+				expect(await TerminalRegistry.getOrCreateTerminal("/test/path", "owner", "execa")).toBe(terminal)
+			}
+			expect(terminal.getUnretrievedOutput()).toBe("output\noutput\n")
+			expect(terminal.getUnretrievedOutput()).toBe("")
+		})
+
 		it("reuses a finished Execa process and bounds the released capture queue", async () => {
 			const limit = TerminalRegistry["maxIdleCaptures"]
 			const released = []

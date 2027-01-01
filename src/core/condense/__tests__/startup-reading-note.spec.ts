@@ -159,6 +159,39 @@ describe("startup-reading note", () => {
 		},
 	)
 
+	it("waits for the provider to finish before reading terminal observations", async () => {
+		const provider = createProvider()
+		const collect = vi.fn(async () => [environmentDetails])
+		let finish!: () => void
+		const pending = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		const waiting = vi.fn()
+		provider.createMessage.mockImplementationOnce(() =>
+			(async function* () {
+				yield { type: "text" as const, text: summaryText }
+				waiting()
+				await pending
+			})(),
+		)
+		const result = summarizeConversation({
+			isAutomaticTrigger: true,
+			messages: initialHistory(),
+			apiHandler: provider.apiHandler,
+			systemPrompt: "system",
+			taskId: "pending-summary",
+			environmentDetails: collect,
+		})
+		try {
+			await vi.waitFor(() => expect(waiting).toHaveBeenCalledOnce())
+			expect(collect).not.toHaveBeenCalled()
+		} finally {
+			finish()
+		}
+		expect((await result).summary).toContain(summaryText)
+		expect(collect).toHaveBeenCalledOnce()
+	})
+
 	it.each([true, false])("preserves a consumed observation when counting succeeds=%s", async (success) => {
 		const provider = createProvider()
 		provider.countTokens.mockResolvedValueOnce(41).mockResolvedValueOnce(7)

@@ -8,7 +8,10 @@ export function formatEnvironmentBlock(
 	// Older resume code removes every environment_details envelope. Keep
 	// one-time observations outside it so a downgrade cannot drop them.
 	if (kind === "environment_observations") return `<environment_observations>\n${text}\n</environment_observations>`
-	return `<environment_details>\n<${kind}>\n${text}\n</${kind}>\n</environment_details>`
+	// A command or filename may quote the wrapper. Escape only generated snapshots;
+	// keep the conservative reader for coalesced history containing user prose.
+	const body = text.replaceAll("</environment_details>", "&lt;/environment_details&gt;")
+	return `<environment_details>\n<${kind}>\n${body}\n</${kind}>\n</environment_details>`
 }
 
 /** Legacy combined blocks may contain terminal output, so only match the dedicated snapshot wrappers. */

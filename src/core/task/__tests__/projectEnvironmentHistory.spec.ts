@@ -7,6 +7,21 @@ const current = (value: string) =>
 	text(`<environment_details>\n<current_environment>\n${value}\n</current_environment>\n</environment_details>`)
 
 describe("projectEnvironmentHistory", () => {
+	it.each(["current_environment", "workspace_snapshot"] as const)(
+		"keeps generated %s replaceable even when it quotes closing tags",
+		(kind) => {
+			const command = "echo </environment_details> </environment_details>"
+			const old = text(formatEnvironmentBlock(kind, command))
+			const latest: ApiMessage = { role: "user", content: [text(formatEnvironmentBlock(kind, "fresh"))] }
+			expect(old.text).toContain("echo &lt;/environment_details&gt; &lt;/environment_details&gt;")
+			expect(projectEnvironmentHistory([{ role: "user", content: [text("keep"), old] }, latest])).toEqual([
+				{ role: "user", content: [text("keep")] },
+				latest,
+			])
+			expect(formatEnvironmentBlock("environment_observations", command)).toContain(command)
+		},
+	)
+
 	it("drops only the older current-state blocks, retaining terminal output verbatim", () => {
 		const observations = text(`<environment_observations>
 # Actively Running Terminals
