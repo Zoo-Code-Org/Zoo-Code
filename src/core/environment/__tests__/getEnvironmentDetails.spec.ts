@@ -195,12 +195,20 @@ describe("getEnvironmentDetails", () => {
 		},
 	)
 
-	it("reports a single different workspace root", async () => {
-		const root = process.platform === "win32" ? "D:\\other" : mockCwd + "\\"
-		workspace.workspaceFolders = [{ uri: { fsPath: root } }]
-		expect(await getEnvironmentDetails(mockCline as Task, false)).toContain(
-			"# Open Workspace Folders\n" + (process.platform === "win32" ? "D:/other" : root),
-		)
+	it.each([
+		["win32", "D:\\other", "D:/other"],
+		["linux", "/other\\folder", "/other\\folder"],
+	])("reports a single different workspace root on %s", async (platform, fsPath, expected) => {
+		workspace.workspaceFolders = [{ uri: { fsPath } }]
+		vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }))
+		try {
+			expect(await getEnvironmentDetails(mockCline as Task, false)).toContain(
+				"# Open Workspace Folders\n" + expected,
+			)
+			expect(listFiles).not.toHaveBeenCalled()
+		} finally {
+			vi.unstubAllGlobals()
+		}
 	})
 
 	it("reports nested and independent roots without scanning their trees", async () => {
