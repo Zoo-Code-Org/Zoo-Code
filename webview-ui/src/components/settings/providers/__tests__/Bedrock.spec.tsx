@@ -57,7 +57,10 @@ vi.mock("@vscode/webview-ui-toolkit/react", () => ({
 // Mock the translation hook
 vi.mock("@src/i18n/TranslationContext", () => ({
 	useAppTranslation: () => ({
-		t: (key: string) => key,
+		t: (key: string, options?: { geographicOption?: string; globalOption?: string }) =>
+			key.startsWith("settings:providers.awsInferenceRoutingHint.")
+				? [key, options?.geographicOption, options?.globalOption].join(" ")
+				: key,
 	}),
 }))
 
@@ -91,6 +94,28 @@ describe("Bedrock Component", () => {
 		render(<BedrockRequestModel apiConfiguration={apiConfiguration} />)
 		return screen.queryByTestId("bedrock-request-model")
 	}
+
+	it.each([
+		[{ awsRegion: "us-east-1" }, "enableInference"],
+		[{ awsRegion: "ap-southeast-1", awsUseCrossRegionInference: true }, "enableGlobal"],
+		[{ awsRegion: "us-gov-west-1", awsUseGlobalInference: true }, "govcloudArn"],
+	] as const)("explains why Claude 5.6 cannot use the selected route %j", (settings, hint) => {
+		const preview = requestModel({ apiModelId: "anthropic.claude-opus-5-6", ...settings })
+		expect(preview).toHaveTextContent(
+			`settings:providers.awsInferenceRoutingHint.${hint} settings:providers.awsCrossRegion settings:providers.awsGlobalInference`,
+		)
+		expect(preview?.querySelector("code")).toBeNull()
+	})
+
+	it("previews the selected global profile for Claude 5.6", () => {
+		expect(
+			requestModel({
+				apiModelId: "anthropic.claude-opus-5-6",
+				awsRegion: "ap-southeast-1",
+				awsUseGlobalInference: true,
+			})?.querySelector("code"),
+		).toHaveTextContent("global.anthropic.claude-opus-5-6")
+	})
 
 	const ergoArn = "arn:aws:bedrock:eu-west-3::foundation-model/amazon.ergo-1.0"
 

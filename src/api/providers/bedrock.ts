@@ -30,6 +30,7 @@ import {
 	AWS_INFERENCE_PROFILE_MAPPING,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
 	resolveBedrockRequestModelId,
+	getBedrockInferenceRoutingHint,
 	stripBedrockInferencePrefix,
 	BEDROCK_THINKING_DISABLE_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
@@ -486,7 +487,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 			}
 		} else if ((BEDROCK_THINKING_DISABLE_MODEL_IDS as readonly string[]).includes(baseModelId)) {
 			// Omitting thinking enables it by default on these models. Adaptive-only
-			// models (Fable 5/5.1, Opus 5.5) reject "disabled", so they keep the omit behavior.
+			// models reject "disabled". Omit thinking to use their default behavior.
 			additionalModelRequestFields = { thinking: { type: "disabled" } }
 		}
 
@@ -879,6 +880,19 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 						'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or a US region with "Use cross-region inference".',
 			)
 		}
+		const routingHint = getBedrockInferenceRoutingHint(this.options)
+		switch (routingHint) {
+			case "govcloudArn":
+				throw new Error("Select a verified GovCloud inference profile with the custom ARN option.")
+			case "enableInference":
+				throw new Error(
+					'This model requires an inference profile. Enable "Use geographic cross-region inference" or "Use global inference (worldwide routing)".',
+				)
+			case "enableGlobal":
+				throw new Error(
+					'This model requires an inference profile. Enable "Use global inference (worldwide routing)" if your data residency policy permits it.',
+				)
+		}
 	}
 
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
@@ -1256,7 +1270,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 			? this.getModelById(this.getCustomArnLookupModelId(), this.arnInfo.modelType)
 			: this.getModelById(this.options.apiModelId as string)
 
-		// Undefined only for an empty custom ARN or an invalid Ergo route, which the request paths reject first.
+		// The request paths reject empty custom ARNs and invalid bundled routes before sending.
 		modelConfig.id = resolveBedrockRequestModelId(this.options) ?? modelConfig.id
 
 		modelConfig.info = getBedrockModelInfoWithPrices(modelConfig.info, ergoRoute)

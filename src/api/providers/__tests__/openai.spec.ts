@@ -1172,6 +1172,27 @@ describe("OpenAiHandler", () => {
 	})
 
 	describe("error handling", () => {
+		it.each(["gpt-4o", "o3-mini"])(
+			"adds socket details when the %s stream fails after a chunk",
+			async (openAiModelId) => {
+				const handler = new OpenAiHandler(makeApiHandlerOptions({ openAiModelId, openAiApiKey: "test-key" }))
+				const error = new TypeError("terminated", { cause: { message: "socket reset", code: "ECONNRESET" } })
+				mockCreate.mockResolvedValueOnce(
+					(async function* () {
+						yield { choices: [{ delta: { content: "started" }, index: 0 }] }
+						throw error
+					})(),
+				)
+				const stream = handler.createMessage("instructions", [])
+				await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+				const failure = await stream.next().catch((error: unknown) => error)
+				expect(failure).toMatchObject({
+					message:
+						"OpenAI completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
+				})
+				expect((failure as Error).cause).toBe(error)
+			},
+		)
 		const testMessages: Anthropic.Messages.MessageParam[] = [
 			{
 				role: "user",
@@ -2731,7 +2752,7 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 	)
 
 	const terminalCases = ["message", "completion"].flatMap((entry) =>
-		["failed", "incomplete", "cancelled"].map((status) => ({ entry, status })),
+		["failed", "cancelled"].map((status) => ({ entry, status })),
 	)
 	it.each(terminalCases)("rejects terminal $status from $entry", async ({ entry, status }) => {
 		const handler = new OpenAiHandler({ ...baseOptions, openAiStreamingEnabled: false })
@@ -2749,6 +2770,28 @@ describe("OpenAiHandler Responses API (openAiUseResponsesApi)", () => {
 			message: expect.stringContaining("server rejected"),
 		})
 	})
+
+	it.each(["message", "completion"] as const)(
+		"rejects terminal incomplete from $s as a stream stop (#2769)",
+		async (entry) => {
+			const handler = new OpenAiHandler({ ...baseOptions, openAiStreamingEnabled: false })
+			mockResponsesCreate.mockResolvedValueOnce({
+				status: "incomplete",
+				usage: { input_tokens: 12, output_tokens: 3, total_tokens: 15 },
+				output: [{ type: "message", content: [{ type: "output_text", text: "partial" }] }],
+				error: { message: "server rejected", code: "server_error" },
+			})
+			const request =
+				entry === "completion"
+					? handler.completePrompt("prompt")
+					: collectStream(handler.createMessage(systemPrompt, messages))
+			await expect(request).rejects.toMatchObject({
+				name: "StreamStopError",
+				stopReason: "unknown",
+				...(entry === "message" ? { usage: { inputTokens: 12, outputTokens: 3 } } : {}),
+			})
+		},
+	)
 
 	it.each(["message", "completion"])("preserves token-limit classification from $s", async (entry) => {
 		const handler = new OpenAiHandler({ ...baseOptions, openAiStreamingEnabled: false })

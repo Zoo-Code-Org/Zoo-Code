@@ -593,7 +593,7 @@ describe("Model Validation Functions", () => {
 		it("returns an apiKey error when the MiMo API key is missing (welcome-view entry point)", () => {
 			const config: ProviderSettings = {
 				apiProvider: providerIdentifiers.mimo,
-				apiModelId: "mimo-v2.5-pro",
+				apiModelId: "mimo-v2.6-pro",
 				// Missing mimoApiKey
 			}
 
@@ -604,7 +604,7 @@ describe("Model Validation Functions", () => {
 		it("returns an apiKey error when the MiMo API key is missing (settings form entry point)", () => {
 			const config: ProviderSettings = {
 				apiProvider: providerIdentifiers.mimo,
-				apiModelId: "mimo-v2.5-pro",
+				apiModelId: "mimo-v2.6-pro",
 				// Missing mimoApiKey
 			}
 
@@ -626,7 +626,7 @@ describe("Model Validation Functions", () => {
 			const config: ProviderSettings = {
 				apiProvider: providerIdentifiers.mimo,
 				mimoApiKey: "",
-				apiModelId: "mimo-v2.5-pro",
+				apiModelId: "mimo-v2.6-pro",
 			}
 
 			expect(validate(config, t, mockRouterModels, allowAllOrganization)).toBe("settings:validation.apiKey")
@@ -636,7 +636,7 @@ describe("Model Validation Functions", () => {
 			const config: ProviderSettings = {
 				apiProvider: providerIdentifiers.mimo,
 				mimoApiKey: "valid-key",
-				apiModelId: "mimo-v2.5-pro",
+				apiModelId: "mimo-v2.6-pro",
 			}
 
 			const result = validateApiConfiguration(config, t, mockRouterModels, allowAllOrganization)
@@ -647,7 +647,7 @@ describe("Model Validation Functions", () => {
 			const config: ProviderSettings = {
 				apiProvider: providerIdentifiers.mimo,
 				mimoApiKey: "valid-key",
-				apiModelId: "mimo-v2.5-pro",
+				apiModelId: "mimo-v2.6-pro",
 			}
 
 			const result = validateApiConfigurationExcludingModelErrors(

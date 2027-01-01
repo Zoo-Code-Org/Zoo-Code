@@ -142,6 +142,40 @@ describe("getBedrockInferenceModelId", () => {
 	const globalModel = BEDROCK_GLOBAL_INFERENCE_MODEL_IDS[0]
 	const regionalOnlyModel = "amazon.titan-text-express-v1"
 
+	it.each(["anthropic.claude-sonnet-5-6", "anthropic.claude-opus-5-6"])(
+		"requires a profile for %s and does not use Global inference in GovCloud",
+		(modelId) => {
+			expect(getBedrockInferenceModelId(modelId, "us-east-1", false, false)).toBeUndefined()
+			expect(getBedrockInferenceModelId(modelId, "us-gov-west-1", true, true)).toBeUndefined()
+		},
+	)
+
+	it.each([
+		["us-east-1", "us.", "us."],
+		["ca-central-1", "us.", "us."],
+		["us-gov-west-1", undefined, undefined],
+		["ap-south-1", "in.", undefined],
+		["ap-south-2", "in.", undefined],
+		["eu-west-1", undefined, undefined],
+		["ap-northeast-1", undefined, undefined],
+		["ap-southeast-2", undefined, undefined],
+		["ap-southeast-1", undefined, undefined],
+	] as const)("resolves the Claude 5.6 geographic profiles from %s", (region, sonnetPrefix, opusPrefix) => {
+		const sonnet = "anthropic.claude-sonnet-5-6"
+		const opus = "anthropic.claude-opus-5-6"
+		expect(getBedrockInferenceModelId(sonnet, region, true, false)).toBe(
+			sonnetPrefix ? sonnetPrefix + sonnet : undefined,
+		)
+		expect(getBedrockInferenceModelId(opus, region, true, false)).toBe(opusPrefix ? opusPrefix + opus : undefined)
+	})
+
+	it.each(["anthropic.claude-sonnet-5-6", "anthropic.claude-opus-5-6"])(
+		"uses the selected global profile for %s from Europe",
+		(modelId) => {
+			expect(getBedrockInferenceModelId(modelId, "eu-west-1", true, true)).toBe(`global.${modelId}`)
+		},
+	)
+
 	it.each([
 		[
 			"strips an existing regional prefix",

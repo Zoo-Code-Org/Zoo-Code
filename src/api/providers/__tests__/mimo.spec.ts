@@ -46,17 +46,35 @@ describe("MimoHandler", () => {
 	beforeEach(() => {
 		mockOptions = {
 			mimoApiKey: "test-api-key",
-			apiModelId: "mimo-v2.5-pro",
+			apiModelId: "mimo-v2.6-pro",
 			mimoBaseUrl: "https://token-plan-sgp.xiaomimimo.com/v1",
 		}
 		handler = new MimoHandler(mockOptions)
 		clearAllMocks()
 	})
 
+	it("reports a disconnect after yielding the first response chunk", async () => {
+		const error = new TypeError("terminated", { cause: { message: "socket reset", code: "ECONNRESET" } })
+		mockCreate.mockResolvedValueOnce(
+			(async function* () {
+				yield { choices: [{ delta: { content: "started" }, index: 0 }] }
+				throw error
+			})(),
+		)
+		const stream = handler.createMessage("instructions", [])
+		await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "started" } })
+		const failure = await stream.next().catch((error: unknown) => error)
+		expect(failure).toMatchObject({
+			message:
+				"MiMo completion error: terminated (response stream ended unexpectedly; cause: socket reset; code: ECONNRESET)",
+		})
+		expect((failure as Error).cause).toBe(error)
+	})
+
 	describe("constructor", () => {
 		it("should initialize with provided options", () => {
 			expect(handler).toBeInstanceOf(MimoHandler)
-			expect(handler.getModel().id).toBe("mimo-v2.5-pro")
+			expect(handler.getModel().id).toBe("mimo-v2.6-pro")
 		})
 
 		it("should use default model ID if not provided", () => {
@@ -80,29 +98,45 @@ describe("MimoHandler", () => {
 	})
 
 	describe("getModel", () => {
-		it("should return correct model info for mimo-v2.5-pro", () => {
+		it("should return correct model info for mimo-v2.6-pro", () => {
 			const model = handler.getModel()
-			expect(model.id).toBe("mimo-v2.5-pro")
+			expect(model.id).toBe("mimo-v2.6-pro")
 			expect(model.info.contextWindow).toBe(1_048_576)
 			expect(model.info.maxTokens).toBe(131_072)
-			expect(model.info.inputPrice).toBe(1.0)
-			expect(model.info.outputPrice).toBe(3.0)
+			expect(model.info.inputPrice).toBe(0.435)
+			expect(model.info.outputPrice).toBe(0.87)
 		})
 
-		it("should return correct model info for mimo-v2.5", () => {
-			const h = new MimoHandler({ ...mockOptions, apiModelId: "mimo-v2.5" })
+		it("should return correct model info for mimo-v2.6-flash", () => {
+			const h = new MimoHandler({ ...mockOptions, apiModelId: "mimo-v2.6-flash" })
 			const model = h.getModel()
-			expect(model.id).toBe("mimo-v2.5")
-			expect(model.info.inputPrice).toBe(0.4)
-			expect(model.info.outputPrice).toBe(2.0)
+			expect(model.id).toBe("mimo-v2.6-flash")
+			expect(model.info.inputPrice).toBe(0.14)
+			expect(model.info.outputPrice).toBe(0.28)
 		})
 
 		it("should fallback to default model for unknown model ID", () => {
 			const h = new MimoHandler({ ...mockOptions, apiModelId: "unknown-model" })
 			const model = h.getModel()
 			expect(model.id).toBe("unknown-model")
-			expect(model.info).toBe(mimoModels["mimo-v2.5-pro"])
+			expect(model.info).toBe(mimoModels["mimo-v2.6-pro"])
 		})
+	})
+
+	it.each([
+		["mimo-v2.5-pro", "mimo-v2.6-pro"],
+		["mimo-v2.5", "mimo-v2.6-flash"],
+	] as const)("sends the replacement for saved model %s", async (apiModelId, replacement) => {
+		const h = new MimoHandler({ ...mockOptions, apiModelId })
+
+		expect(h.getModel()).toMatchObject({ id: replacement, info: mimoModels[replacement] })
+
+		await collectStream(h.createMessage("System prompt", []))
+		expect(mockCreate).toHaveBeenLastCalledWith(expect.objectContaining({ model: replacement }))
+
+		mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: "Test response" } }] })
+		await expect(h.completePrompt("Test prompt")).resolves.toBe("Test response")
+		expect(mockCreate).toHaveBeenLastCalledWith(expect.objectContaining({ model: replacement }), expect.anything())
 	})
 
 	describe("convertMessagesForMiMo (via convertToR1Format)", () => {
@@ -884,7 +918,7 @@ describe("MimoHandler", () => {
 			await handler.completePrompt("What is 2+2?")
 
 			const params = mockCreate.mock.calls[0][0]
-			expect(params.model).toBe("mimo-v2.5-pro")
+			expect(params.model).toBe("mimo-v2.6-pro")
 			expect(params.messages).toHaveLength(1)
 			expect(params.messages[0].role).toBe("user")
 			expect(params.messages[0].content).toBe("What is 2+2?")
@@ -924,20 +958,20 @@ describe("MimoHandler", () => {
 			await expect(handler.completePrompt("Test prompt")).rejects.toThrow("OpenAI completion error:")
 		})
 
-		it("should use correct model ID for mimo-v2.5 variant", async () => {
-			const v25Handler = new MimoHandler({
+		it("should use correct model ID for mimo-v2.6-flash variant", async () => {
+			const flashHandler = new MimoHandler({
 				...mockOptions,
-				apiModelId: "mimo-v2.5",
+				apiModelId: "mimo-v2.6-flash",
 			})
 
 			mockCreate.mockResolvedValueOnce({
 				choices: [{ message: { content: "Response" } }],
 			})
 
-			await v25Handler.completePrompt("Test")
+			await flashHandler.completePrompt("Test")
 
 			const params = mockCreate.mock.calls[0][0]
-			expect(params.model).toBe("mimo-v2.5")
+			expect(params.model).toBe("mimo-v2.6-flash")
 		})
 	})
 })

@@ -30,8 +30,16 @@
 \* Cleanup cost: about two minutes of agent work. No new code defect was found.
 \* Helium (#3129): base passes with 256 states. Unfixed fails RegistrationMatchesAvailability.
 \* Helium catalog and reasoning tests fail before the fix and pass after it.
+\* PR #3219 finding #1 adds pricing for Gemini 3.8 Flash on both providers.
+\* Sources: geminiModels and vertexModels. Sink: token cost estimates.
+\* Expected: the expired promotion understates input, output, and cache reads.
+\* #3219 ratchet: 0 covered, 1 added (#1), 1 gap (#11, an issue-tracking update).
+\* Flash replay: both catalog tests failed before the price fix and pass after it.
+\* Result: 256 states pass. All five defect configs fail. No additional defect was found.
+\* The January 12 Gemini 4 cache-write change belongs to issue #2642.
+\* Cost: included in the #3219 selection and pricing checks.
 EXTENDS TLC
-CONSTANT CatalogFixed, LevelsFixed, VertexNeonRegistered, EffortGuard
+CONSTANT CatalogFixed, LevelsFixed, VertexNeonRegistered, EffortGuard, FlashPriceUpdated
 VARIABLE input
 NewModels == {"flash", "carbon", "hydrogen", "neon", "helium"}
 Models == NewModels \cup {"budget", "standard", "boolean"}
@@ -68,4 +76,7 @@ RegistrationMatchesAvailability ==
     (<<input.provider, input.model>> \in Registered) = (<<input.provider, input.model>> \in RequiredRegistrations)
 SupportedLevelsReachRequest == Sent = Expected
 NoUnsupportedEffort == ~HasEffort /\ ~BudgetSelected => Sent = "none"
+FlashPriceMatches ==
+    input.model = "flash" =>
+      (IF FlashPriceUpdated THEN <<1500, 7500, 150>> ELSE <<750, 3750, 75>>) = <<1500, 7500, 150>>
 ====

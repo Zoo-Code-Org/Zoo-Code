@@ -225,11 +225,12 @@ async function main() {
 			if (!testWorkspace) {
 				throw new Error("Regular E2E runs require a temporary test workspace")
 			}
+			const userDataDir = path.resolve(__dirname, "../.vscode-test/user-data")
 			await runTests({
 				extensionDevelopmentPath,
 				extensionTestsPath,
-				launchArgs: [testWorkspace],
-				extensionTestsEnv,
+				launchArgs: [testWorkspace, `--user-data-dir=${userDataDir}`],
+				extensionTestsEnv: { ...extensionTestsEnv, E2E_USER_DATA_DIR: userDataDir },
 				version: vscodeVersion,
 			})
 		}
