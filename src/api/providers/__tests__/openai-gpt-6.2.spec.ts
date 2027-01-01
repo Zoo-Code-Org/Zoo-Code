@@ -91,3 +91,39 @@ describe.each(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"])("%s tool reques
 		expect(body).not.toHaveProperty("max_output_tokens")
 	})
 })
+
+describe("Daybreak GPT-6 Cyber", () => {
+	it.each([
+		{ inputTokens: 272_000, effort: undefined, expectedEffort: "medium", expectedCost: 5.45 },
+		{ inputTokens: 272_001, effort: "max" as const, expectedEffort: "max", expectedCost: 10.89504 },
+	])(
+		"uses the default tier at $inputTokens input tokens",
+		async ({ inputTokens, effort, expectedEffort, expectedCost }) => {
+			create.mockReset().mockImplementation(() =>
+				asyncStreamFrom([
+					{
+						type: "response.completed",
+						response: { usage: { input_tokens: inputTokens, output_tokens: 100 } },
+					},
+				]),
+			)
+			const handler = new OpenAiNativeHandler({
+				apiModelId: "gpt-6-cyber",
+				openAiNativeApiKey: "test-key",
+				openAiNativeServiceTier: "priority",
+				reasoningEffort: effort,
+			})
+			const chunks = await collectStream(handler.createMessage("System", [{ role: "user", content: "Hello" }]))
+			expect(create).toHaveBeenCalledTimes(1)
+			const [body] = create.mock.calls[0]
+			expect(body).toMatchObject({
+				model: "gpt-6-cyber",
+				stream: true,
+				reasoning: { effort: expectedEffort },
+			})
+			expect(body).not.toHaveProperty("service_tier")
+			const usage = chunks.find((chunk) => chunk.type === "usage")
+			expect(usage?.totalCost).toBeCloseTo(expectedCost, 8)
+		},
+	)
+})

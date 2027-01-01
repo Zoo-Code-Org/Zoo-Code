@@ -347,6 +347,38 @@ describe("OpenAI native models", () => {
 		})
 	})
 
+	it("offers GPT-6 Cyber with default-tier long-context pricing", () => {
+		expect(openAiNativeModels).not.toHaveProperty(["gpt-6.2-cyber"])
+
+		expect(openAiNativeModels["gpt-6-cyber"]).toEqual({
+			maxTokens: 128_000,
+			contextWindow: 1_050_000,
+			includedTools: ["apply_patch"],
+			excludedTools: ["apply_diff", "write_to_file"],
+			supportsImages: true,
+			supportsPromptCache: true,
+			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+			requiredReasoningEffort: true,
+			reasoningEffort: "medium",
+			inputPrice: 20,
+			outputPrice: 100,
+			cacheWritesPrice: 25,
+			cacheWritesPrice12h: 50,
+			cacheReadsPrice: 2,
+			longContextPricing: {
+				thresholdTokens: 272_000,
+				inputPriceMultiplier: 2,
+				outputPriceMultiplier: 1.5,
+				cacheWritesPriceMultiplier: 2,
+				cacheReadsPriceMultiplier: 2,
+				appliesToServiceTiers: ["default"],
+			},
+			supportsTemperature: false,
+			description:
+				"GPT-6 Cyber: Investigate a vulnerability, reproduce it in an authorized test environment, or verify a fix. Requires Daybreak Red.",
+		})
+	})
+
 	it("uses current GPT-5.6 base pricing and context metadata", () => {
 		expect(openAiNativeModels["gpt-5.6-sol"]).toMatchObject({
 			contextWindow: 1_050_000,
