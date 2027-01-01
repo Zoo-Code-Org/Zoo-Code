@@ -332,34 +332,8 @@ describe("OpenAI native models", () => {
 		})
 	})
 
-	it("describes the Daybreak Cyber models with text-only 6.2 input and default-tier long-context pricing", () => {
-		expect(openAiNativeModels["gpt-6.2-cyber"]).toEqual({
-			maxTokens: 128_000,
-			contextWindow: 1_050_000,
-			includedTools: ["apply_patch"],
-			excludedTools: ["apply_diff", "write_to_file"],
-			supportsImages: false,
-			supportsPromptCache: true,
-			supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
-			requiredReasoningEffort: true,
-			reasoningEffort: "medium",
-			inputPrice: 40,
-			outputPrice: 200,
-			cacheWritesPrice: 50,
-			cacheWritesPrice12h: 100,
-			cacheReadsPrice: 2,
-			longContextPricing: {
-				thresholdTokens: 272_000,
-				inputPriceMultiplier: 2,
-				outputPriceMultiplier: 1.5,
-				cacheWritesPriceMultiplier: 2,
-				cacheReadsPriceMultiplier: 2,
-				appliesToServiceTiers: ["default"],
-			},
-			supportsTemperature: false,
-			description:
-				"GPT-6.2 Cyber: Investigate vulnerabilities in code and binaries, then verify fixes. Requires Daybreak Red and separate model approval.",
-		})
+	it("offers GPT-6 Cyber with default-tier long-context pricing", () => {
+		expect(openAiNativeModels).not.toHaveProperty(["gpt-6.2-cyber"])
 
 		expect(openAiNativeModels["gpt-6-cyber"]).toEqual({
 			maxTokens: 128_000,

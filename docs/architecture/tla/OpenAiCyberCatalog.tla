@@ -1,33 +1,40 @@
 ---- MODULE OpenAiCyberCatalog ----
-\* Source: openAiNativeModels in packages/types/src/providers/openai.ts. Sink: the native
-\* OpenAI handler's getModel and createMessage, which serve the Responses API only.
-\* Failure: a Cyber selection shows image input on the text-only GPT-6.2 Cyber, loses
-\* its 1.05M context window, or loses the published long-context rates above 272K
-\* input tokens on the default service tier.
-\* Invariant: each Cyber entry retains its recorded Daybreak catalog contract.
-\* Expected: no new code failure. Static fixtures replace the artificial read transition.
-\* Timing: the invariants were written before any review of this change. No review
-\* thread exists yet, so no finding is covered, added, or a gap.
-\* No extra code coverage is claimed. The trial policy requires this contract record.
-\* The MC module records catalog fixtures. It does not extract values from TypeScript.
-\* Handler tests check the real code. This model checks only the recorded contract.
-\* Replay: wrong window, wrong long-context multipliers, wrong tier set, and an image
-\* flag on the text-only model each fail the OpenAI native models test.
-\* The real-code property matrix covers models, effort levels, prices, and transports.
-\* Simplification: fixed passes with 2 initial states. All four fault configs fail an
-\* initial-state invariant.
-\* Results: the fixed config passes with 2 states. Each fault config fails one invariant.
-\* Cost: five TLC runs took under 1 second each. Agent work took about 5 minutes.
+\* Source: openAiNativeModels. Sinks: OpenAiNativeHandler.getModel and
+\* createMessage for streamed requests with function tools, and normalizeUsage for cost.
+\* Failure: the catalog lists an incompatible model or gives wrong image support,
+\* a wrong context window, or wrong long-context prices or threshold.
+\* Invariants: each listed model supports the request path and keeps its catalog values.
+\* Expected: the old faults all fail the image check. The revised faults fail
+\* only their target checks. The old catalog fails the compatibility check.
+\* The MC module records catalog fixtures. TLC checks those fixtures.
+\* PR #3234 review ratchet: 0 covered, 2 added, 4 gaps.
+\* Finding 1 (gap): config setup. Each variant now changes one field or adds one model.
+\* Finding 3 (gap): test coverage is a property of the test suite.
+\* Finding 4 (gap): the changeset policy concerns repository files.
+\* Finding 5 (gap): openai-gpt-6.2.spec.ts checks requests and costs on the handler.
+\* Handler replay: above 272,000 tokens, an omitted Priority tier used the short rate.
+\* Expected: tier sabotage fails when there is no tier in the request or response.
+\* Results: the base config passes with one state. Each of seven fault configs
+\* fails only its target invariant. TLC found no additional fixture errors.
+\* Replay: the catalog test rejects the old ID and all five field faults.
+\* The handler test failed above the threshold before the pricing fix and now passes.
+\* Cost: about 4 seconds for the TLC gate and about 3 minutes for the review round.
 EXTENDS Naturals
 CONSTANTS CyberCatalog
 VARIABLE model
 Init == model \in DOMAIN CyberCatalog
 Next == UNCHANGED model
 ImagesOk(m) == IF m = "gpt-6.2-cyber" THEN ~CyberCatalog[m].images ELSE CyberCatalog[m].images
+\* PR #3234 finding 2. The handler requires streaming and function calling.
+CompatibleModelContract == model \in {"gpt-6-cyber"}
 ImageContract == ImagesOk(model)
 WindowContract == CyberCatalog[model].window = 1050000
+\* PR #3234 finding 6. Standard rates apply through 272,000 input tokens.
+ThresholdContract == CyberCatalog[model].threshold = 272000
 LongContextContract ==
     /\ CyberCatalog[model].longMults = [input |-> "2x", output |-> "1.5x", writes |-> "2x", reads |-> "2x"]
     /\ CyberCatalog[model].longTiers = {"default"}
+\* PR #3234 finding 5 replay. With no tier on the wire, bill at the default tier.
+PricingTierContract == CyberCatalog[model].pricingTier = "default"
 Spec == Init /\ [][Next]_model
 ====
