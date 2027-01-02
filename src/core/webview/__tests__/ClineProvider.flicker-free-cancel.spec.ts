@@ -1267,6 +1267,81 @@ describe("ClineProvider flicker-free cancel", () => {
 		)
 	})
 
+	describe("when New Task clears the stopped task", () => {
+		const childHistory: HistoryItem = {
+			id: "task-1",
+			number: 2,
+			task: "child task",
+			ts: 1,
+			tokensIn: 10,
+			tokensOut: 20,
+			totalCost: 0.001,
+			workspace: "/test/workspace",
+			parentTaskId: "parent-1",
+			rootTaskId: "parent-1",
+			status: "active",
+		}
+		const parentHistory: HistoryItem = {
+			...childHistory,
+			id: "parent-1",
+			number: 1,
+			task: "parent task",
+			parentTaskId: undefined,
+			rootTaskId: undefined,
+			status: "delegated",
+			awaitingChildId: "task-1",
+			delegatedToId: "task-1",
+		}
+
+		it("keeps the empty chat when the abort ends after the task is cleared", async () => {
+			let finishAbort = () => {}
+			const abortPending = new Promise<void>((resolve) => {
+				finishAbort = resolve
+			})
+			Object.assign(mockTask1, { cancelCurrentRequest: vi.fn() })
+			mockTask1.abortTask = vi
+				.fn<Task["abortTask"]>()
+				.mockReturnValueOnce(abortPending)
+				.mockResolvedValue(undefined)
+			seedRegistry(provider, mockTask1)
+			const restore = vi.spyOn(provider, "createTaskWithHistoryItem")
+
+			const cancelled = provider.cancelTask()
+			await vi.waitFor(() => expect(mockTask1.abortTask).toHaveBeenCalledTimes(1))
+			await provider.evictCurrentTask()
+			finishAbort()
+			await cancelled
+
+			expect(restore).not.toHaveBeenCalled()
+			expect(provider.getCurrentTask()).toBeUndefined()
+		})
+
+		it("saves the interrupted child and keeps the empty chat when the task is cleared during the save", async () => {
+			Object.assign(mockTask1, { cancelCurrentRequest: vi.fn(), parentTaskId: "parent-1" })
+			seedRegistry(provider, mockTask1)
+			provider.getTaskWithId = vi.fn<ClineProvider["getTaskWithId"]>().mockImplementation(async (id) => ({
+				historyItem: id === "parent-1" ? parentHistory : childHistory,
+				taskDirPath: "/test/task/path",
+				apiConversationHistoryFilePath: "/test/task/path/api_conversation_history.json",
+				uiMessagesFilePath: "/test/task/path/ui_messages.json",
+				apiConversationHistory: [],
+			}))
+			const save = vi.spyOn(provider, "updateTaskHistory").mockImplementation(async () => {
+				await provider.evictCurrentTask()
+				return []
+			})
+			const restore = vi.spyOn(provider, "createTaskWithHistoryItem")
+
+			await provider.cancelTask()
+
+			expect(save).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ id: "task-1", status: "interrupted", parentTaskId: "parent-1" }),
+			)
+			expect(restore).not.toHaveBeenCalled()
+			expect(provider.getCurrentTask()).toBeUndefined()
+		})
+	})
+
 	it("removeClineFromStack never mutates delegation metadata (pure lifecycle after refactor)", async () => {
 		// After the refactor, removeClineFromStack() is pure lifecycle: pop, abort, clean up.
 		// Delegation state is owned by reopenParentFromDelegation() and markDelegatedChildInterrupted().

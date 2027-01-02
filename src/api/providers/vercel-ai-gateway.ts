@@ -27,6 +27,8 @@ import type {
 } from "../index"
 import { RouterProvider } from "./router-provider"
 import { getVercelAiGatewayModels } from "./fetchers/vercel-ai-gateway"
+import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { withReasoningHistory } from "./utils/reasoning-history"
 
 // Extend OpenAI's CompletionUsage to include Vercel AI Gateway specific fields
 interface VercelAiGatewayUsage extends OpenAI.CompletionUsage {
@@ -59,6 +61,10 @@ export class VercelAiGatewayHandler extends RouterProvider implements SingleComp
 			defaultModelId: vercelAiGatewayDefaultModelId,
 			defaultModelInfo: vercelAiGatewayDefaultModelInfo,
 		})
+	}
+
+	override getModel() {
+		return withReasoningHistory(super.getModel())
 	}
 
 	override getModelCacheScope(): ModelCacheScope {
@@ -121,6 +127,13 @@ export class VercelAiGatewayHandler extends RouterProvider implements SingleComp
 			}
 
 			const delta = chunk.choices[0]?.delta
+			// The task keeps this text only for models that need it back. A condense request
+			// sends all kept reasoning, and other models can reject reasoning they did not sign.
+			const reasoning = info.preserveReasoning ? extractReasoningFromDelta(delta) : undefined
+			if (reasoning) {
+				yield { type: "reasoning", text: reasoning }
+			}
+
 			if (delta?.content) {
 				yield {
 					type: "text",
