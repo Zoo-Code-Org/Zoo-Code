@@ -533,33 +533,32 @@ describe("ChatView - Tool Batching Tests", () => {
 	})
 
 	it.each([
-		{ say: "reasoning", partial: false, expected: [2, 3, 4] },
+		{ say: "reasoning", partial: false, expected: [2] },
 		{ say: "api_req_rate_limit_wait", partial: true, expected: [2] },
 		{ say: "api_req_rate_limit_wait", partial: false, expected: [2] },
-	])(
-		"groups across filtered waits and preserves reasoning ($say, partial=$partial)",
-		async ({ say, partial, expected }) => {
-			renderChatView()
-			const text = JSON.stringify({ tool: "readCommandOutput", totalBytes: 12 })
-			mockPostMessage({
-				clineMessages: [
-					{ type: "say", say: "task", ts: 1, text: "Initial task" },
-					{ type: "say", say: "tool", ts: 2, text },
-					{
-						type: "say",
-						say,
-						ts: 3,
-						partial,
-						text: say === "reasoning" ? "Planning" : JSON.stringify({ seconds: 3 }),
-					},
-					{ type: "say", say: "tool", ts: 4, text },
-				],
-			})
-			await waitFor(() =>
-				expect(mockVirtuosoState.lastData.filter((row) => row.ts >= 2).map((row) => row.ts)).toEqual(expected),
-			)
-		},
-	)
+	])("groups output reads across $say rows ($say, partial=$partial)", async ({ say, partial, expected }) => {
+		renderChatView()
+		const text = JSON.stringify({ tool: "readCommandOutput", totalBytes: 12 })
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: 1, text: "Initial task" },
+				{ type: "say", say: "tool", ts: 2, text },
+				{
+					type: "say",
+					say,
+					ts: 3,
+					partial,
+					text: say === "reasoning" ? "Planning" : JSON.stringify({ seconds: 3 }),
+				},
+				{ type: "say", say: "tool", ts: 4, text },
+			],
+		})
+		await waitFor(() => {
+			expect(mockVirtuosoState.lastData.filter((row) => row.ts >= 2).map((row) => row.ts)).toEqual(expected)
+			const grouped = mockVirtuosoState.lastData.find((row) => row.ts === 2)
+			expect(JSON.parse(grouped?.text ?? "{}").tool).toBe("readCommandOutput")
+		})
+	})
 
 	it("hides a rate-limit wait once it is no longer last and groups the reads", async () => {
 		renderChatView()

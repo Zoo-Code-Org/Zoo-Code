@@ -1385,8 +1385,17 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				}
 			},
 			isIgnorableBetweenTargets: (msg) => {
-				// Rate-limit waits are already filtered above. Keep visible reasoning as a boundary.
-				if (msg.type !== "say" || msg.say !== "api_req_started") return false
+				// Reasoning and finalized rate-limit waits carry no content that
+				// should split adjacent output reads across turns. A wait that is
+				// still last is restored as pending ignorable by batchNearby.
+				if (msg.type !== "say") return false
+				if (
+					msg.say === "reasoning" ||
+					msg.say === "api_req_rate_limit_wait" ||
+					msg.say === "api_req_retry_delayed"
+				)
+					return true
+				if (msg.say !== "api_req_started") return false
 				const request = safeJsonParse<ClineApiReqInfo>(msg.text)
 				return !request?.cancelReason && !request?.streamingFailedMessage
 			},
