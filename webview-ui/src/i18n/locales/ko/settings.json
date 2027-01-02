@@ -315,7 +315,12 @@
 		},
 		"subtasks": {
 			"label": "하위 작업",
-			"description": "승인 없이 하위 작업 생성 및 완료 허용"
+			"description": "현재 모드에서 하위 작업을 만들거나 하위 작업을 완료할 때 자동으로 승인합니다",
+			"crossMode": {
+				"label": "다른 모드에서 하위 작업 자동 승인",
+				"description": "Zoo가 다른 모드의 하위 작업을 승인 없이 만들 수 있도록 허용합니다. 직접적인 모드 전환에 승인을 요청하려면 ‘모드’를 끄세요. 이러한 하위 작업은 계속 자동으로 승인됩니다.",
+				"requiresSubtasks": "이 옵션을 사용하려면 하위 작업을 켜세요."
+			}
 		},
 		"followupQuestions": {
 			"label": "질문",
@@ -557,6 +562,11 @@
 		"awsRegion": "AWS 리전",
 		"awsCrossRegion": "지리적 교차 리전 추론 사용",
 		"awsGlobalInference": "글로벌 추론 사용(전 세계 라우팅)",
+		"awsInferenceRoutingHint": {
+			"govcloudArn": "사용자 지정 ARN 옵션에서 확인된 GovCloud 추론 프로필을 선택하세요.",
+			"enableInference": "이 모델에는 추론 프로필이 필요합니다. “{{geographicOption}}” 또는 “{{globalOption}}”을 활성화하세요.",
+			"enableGlobal": "데이터 레지던시 정책에서 허용하는 경우 “{{globalOption}}”을 활성화하세요."
+		},
 		"awsCrossRegionDescription": "AWS는 하나의 지리적 범위 내 리전에서 요청을 처리합니다(예: eu-west-3의 경우 유럽). 두 라우팅 옵션이 모두 꺼져 있으면 Zoo Code는 접두사를 추가하지 않습니다. 접두사가 없는 모델 ID는 선택한 리전에서만 처리됩니다. Claude Sonnet 4.5 등 일부 모델은 지리적 추론 또는 글로벌 추론이 필요합니다.",
 		"awsGlobalInferenceDescription": "AWS는 전 세계의 모든 상용 AWS 리전에서 요청을 처리할 수 있습니다. 이 옵션은 지리적 추론보다 우선합니다.",
 		"awsRequestModelId": "AWS로 전송:",

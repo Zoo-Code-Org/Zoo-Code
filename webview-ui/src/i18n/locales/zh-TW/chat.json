@@ -333,6 +333,9 @@
 	},
 	"troubleMessage": "Zoo 遇到問題...",
 	"autoApprove": {
+		"crossModeAsk": "其他模式下的子任務需要核准",
+		"crossModeApproved": "其他模式下的子任務會自動獲准",
+		"crossModeSettings": "管理其他模式的核准",
 		"tooltipManage": "管理自動核准設定",
 		"tooltipStatus": "自動核准已啟用：{{toggles}}",
 		"title": "自動核准",

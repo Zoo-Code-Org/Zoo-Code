@@ -38,12 +38,16 @@ describe("waitForThoughtSignatureDrain", () => {
 	it("rejects a stalled drain at the independent deadline", async () => {
 		const onTimeout = vi.fn()
 		const waiting = waitForThoughtSignatureDrain(new Promise<void>(() => {}), { timeoutMs: 20_000, onTimeout })
-		const rejected = expect(waiting).rejects.toMatchObject({ name: "TimeoutError" })
+		const expectedError = {
+			name: "TimeoutError",
+			message: "The Thought signature drain completion request timed out",
+		}
+		const rejected = expect(waiting).rejects.toMatchObject(expectedError)
 		await vi.advanceTimersByTimeAsync(19_999)
 		expect(onTimeout).not.toHaveBeenCalled()
 		await vi.advanceTimersByTimeAsync(1)
 		await rejected
-		expect(onTimeout).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "TimeoutError" }))
+		expect(onTimeout).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(expectedError))
 		expect(vi.getTimerCount()).toBe(0)
 	})
 

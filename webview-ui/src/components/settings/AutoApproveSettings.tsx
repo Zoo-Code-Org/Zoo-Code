@@ -1,4 +1,4 @@
-import { FormEvent, HTMLAttributes, useState } from "react"
+import { FormEvent, HTMLAttributes, useId, useState } from "react"
 import { X } from "lucide-react"
 import { Trans } from "react-i18next"
 import { Package } from "@roo/package"
@@ -30,6 +30,7 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	alwaysAllowMcp?: boolean
 	alwaysAllowModeSwitch?: boolean
 	alwaysAllowSubtasks?: boolean
+	alwaysAllowCrossModeSubtasks?: boolean
 	alwaysAllowExecute?: boolean
 	destructiveCommandGuardEnabled?: boolean
 	alwaysDenyUnapprovedCommands?: boolean
@@ -50,6 +51,7 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 		| "alwaysAllowMcp"
 		| "alwaysAllowModeSwitch"
 		| "alwaysAllowSubtasks"
+		| "alwaysAllowCrossModeSubtasks"
 		| "alwaysAllowExecute"
 		| "destructiveCommandGuardEnabled"
 		| "alwaysDenyUnapprovedCommands"
@@ -80,6 +82,7 @@ export const AutoApproveSettings = ({
 	alwaysAllowMcp,
 	alwaysAllowModeSwitch,
 	alwaysAllowSubtasks,
+	alwaysAllowCrossModeSubtasks,
 	alwaysAllowExecute,
 	destructiveCommandGuardEnabled,
 	alwaysDenyUnapprovedCommands,
@@ -95,6 +98,8 @@ export const AutoApproveSettings = ({
 	const { t } = useAppTranslation()
 	const [commandInput, setCommandInput] = useState("")
 	const [deniedCommandInput, setDeniedCommandInput] = useState("")
+	const crossModeLabelId = useId()
+	const crossModeDescriptionId = useId()
 	const { autoApprovalEnabled, setAutoApprovalEnabled } = useExtensionState()
 
 	const toggles = useAutoApprovalToggles()
@@ -259,6 +264,43 @@ export const AutoApproveSettings = ({
 						</SearchableSetting>
 					</div>
 				)}
+
+				<div className="flex flex-col gap-3 pl-3 border-l-2 border-vscode-button-background">
+					<div className="flex items-center gap-4 font-bold">
+						<span className="codicon codicon-list-tree" />
+						<div>{t("settings:autoApprove.subtasks.label")}</div>
+					</div>
+					<SearchableSetting
+						settingId="auto-approve-subtasks-cross-mode"
+						section="autoApprove"
+						tabIndex={-1}
+						role="group"
+						aria-labelledby={crossModeLabelId}
+						aria-describedby={crossModeDescriptionId}
+						label={t("settings:autoApprove.subtasks.crossMode.label")}>
+						<VSCodeCheckbox
+							checked={alwaysAllowCrossModeSubtasks ?? false}
+							disabled={!alwaysAllowSubtasks}
+							aria-describedby={crossModeDescriptionId}
+							onChange={(e) => {
+								if (!alwaysAllowSubtasks || !isCheckboxTarget(e.target)) {
+									return
+								}
+								setCachedStateField("alwaysAllowCrossModeSubtasks", e.target.checked)
+							}}
+							data-testid="always-allow-cross-mode-subtasks-checkbox">
+							<span id={crossModeLabelId} className="font-medium">
+								{t("settings:autoApprove.subtasks.crossMode.label")}
+							</span>
+						</VSCodeCheckbox>
+						<div id={crossModeDescriptionId} className="text-vscode-descriptionForeground text-sm mt-1">
+							{t("settings:autoApprove.subtasks.crossMode.description")}
+							{!alwaysAllowSubtasks && (
+								<p>{t("settings:autoApprove.subtasks.crossMode.requiresSubtasks")}</p>
+							)}
+						</div>
+					</SearchableSetting>
+				</div>
 
 				{/*
 				 * Shown regardless of the category toggles above: listing a file

@@ -46,6 +46,10 @@
 \* Cost for round 3: TLC takes about 20 seconds for all 12 configs. Agent time is not measured.
 \* Code check (step 10): scripts/check-run-state-kernel.ts runs the same invariants on the real nextRunState.
 \* Cost: TLC takes under 10 seconds per config. Agent time is not measured.
+\* PR 3183: expect reopening to preserve the prior invariants. The base passes with 10260 states.
+\* All 12 fault configs fail. The pre-turn recovery test exercises the reopened ask on Task.
+\* PR 3183, pullrequestreview-6473419333. Expect handoff to preserve the prior invariants.
+\* The base passes with 12390 states. All 13 fault configs fail, including IgnorePendingApproval.
 
 EXTENDS Naturals
 
@@ -61,14 +65,17 @@ AskTimestamps == {n + 1}
 latches == <<abort, abandoned, disposed, reason>>
 
 \* The guards and effects of the Transitions table. RunStateKernelMC.tla overrides one of them in each sabotage config.
-\* Input rule: Task gives each ask a new askTs. Issue 2365 tracks that Task does not make sure of this.
+\* PR 3183, discussion_r5041045646. Use a distinct task-local ID even when row timestamps match.
+\* The ID is assigned at blocking ask start. Partial rows do not consume IDs.
+\* Covered 1, added 0, gap 0. The base passes with 12390 states. Reuse fails at 115 states.
+\* The Task.ask tests use the same wall-clock value for both rows. TLC takes under one minute.
 AskTsFresh(t) == t = n + 1
 InitializedLatches == UNCHANGED <<abort, abandoned, disposed>>
 StreamStartGuard == phase = "running"
 StreamEndGen == gen
-AskStartGuard == phase = "running" /\ ~abort
+AskStartGuard == phase # "uninitialized" /\ ~abort
 SettleMatches(k) == ask.ts = tsOf[k]
-AcceptGuard(k) == phase = "running" /\ ~abort /\ lastComp = tsOf[k]
+AcceptGuard(k) == phase = "running" /\ ~abort /\ lastComp = tsOf[k] /\ ask.tag # "handoff"
 AcceptAsk == NoAsk
 ReasonGuard == reason = ""
 AbandonGuard == abort
@@ -93,14 +100,16 @@ StreamCleanupFinished == /\ stream # "none" /\ stream' = "clean"
 StreamEnded == /\ stream # "none" /\ stream' = "none" /\ gen' = StreamEndGen
                /\ UNCHANGED <<phase, ask, lastComp, latches, ghosts>>
 
-\* Approval and other asks have the same effect, so the spec merges them.
+\* PR 3183, pullrequestreview-6473296614. A new blocking ask reopens completion.
+\* A handoff approval retains the completion identity so acceptance must check the pending ask.
 AskStarted(tag, t) ==
-    /\ AskStartGuard /\ AskTsFresh(t)
+    /\ AskStartGuard /\ AskTsFresh(t) /\ phase' = "running"
+    /\ (tag = "handoff" => phase = "running" /\ ask.tag = "none" /\ lastComp # 0)
     /\ n' = n + 1 /\ tsOf' = [k \in 1..(n + 1) |-> IF k = n + 1 THEN t ELSE tsOf[k]] /\ open' = open \cup {n + 1}
     /\ ask' = [id |-> n + 1, tag |-> tag, ts |-> t]
-    /\ lastComp' = IF tag = "completion" THEN t ELSE 0
-    /\ fresh' = IF tag = "completion" THEN n + 1 ELSE 0
-    /\ UNCHANGED <<phase, gen, stream, latches, done>>
+    /\ lastComp' = IF tag = "completion" THEN t ELSE IF tag = "handoff" THEN lastComp ELSE 0
+    /\ fresh' = IF tag = "completion" THEN n + 1 ELSE IF tag = "handoff" THEN fresh ELSE 0
+    /\ UNCHANGED <<gen, stream, latches, done>>
 
 \* Each started ask exits once: the abort throw, superseded or the return. Each exit sends askSettled.
 AskSettled(k) == /\ k \in open
@@ -125,14 +134,31 @@ AbandonRequested == /\ AbandonGuard /\ abandoned' = TRUE
 DisposeRequested == /\ abort' = DisposeAbort /\ disposed' = TRUE
                     /\ UNCHANGED <<phase, gen, stream, ask, lastComp, abandoned, reason, ghosts>>
 
-Next == \/ Initialized \/ StreamStarted \/ StreamCleanupFinished \/ StreamEnded
-        \/ \E tag \in {"completion", "other"}, t \in AskTimestamps : AskStarted(tag, t)
-        \/ \E k \in 1..n : AskSettled(k) \/ CompletionAccepted(k)
-        \/ \E r \in Reasons : ReasonSet(r)
-        \/ \E b \in BOOLEAN : AbortRequested(b)
-        \/ AbandonRequested \/ DisposeRequested
+\* The extension-host replay starts another turn on the same Task after acceptance.
+\* The production acceptance caller already settled its ask. A new turn clears that identity.
+\* Expect the next turn to reopen the phase. Keeping it completed must fail.
+\* Result: 5160 states pass. KeepCompletedPhase fails after 231 states.
+\* Cost: under 1 minute. runState.spec.ts replays the next turn and a stale accept.
+ReopenPhase == "running"
+ReopenTurn == /\ phase = "completed" /\ stream = "none" /\ n \notin open
+              /\ phase' = ReopenPhase /\ lastComp' = 0 /\ fresh' = 0 /\ done' = 0
+              /\ UNCHANGED <<gen, stream, ask, latches, n, tsOf, open>>
+CompletedTurnReopens == [][ReopenTurn => phase' = "running"]_vars
+
+NonStreamEvent ==
+    \/ Initialized \/ ReopenTurn
+    \/ \E tag \in {"completion", "other", "handoff"}, t \in AskTimestamps : AskStarted(tag, t)
+    \/ \E k \in 1..n : AskSettled(k) \/ CompletionAccepted(k)
+    \/ \E r \in Reasons : ReasonSet(r)
+    \/ \E b \in BOOLEAN : AbortRequested(b)
+    \/ AbandonRequested \/ DisposeRequested
+
+Next == NonStreamEvent \/ StreamStarted \/ StreamCleanupFinished \/ StreamEnded
 
 Spec == Init /\ [][Next]_vars
+
+\* PR 3183, pullrequestreview-6473419333. An open handoff approval blocks local acceptance.
+ApprovalBlocksAccept == [][(ask.tag = "handoff") => phase' # "completed"]_vars
 
 TypeOK == /\ phase \in {"uninitialized", "running", "completed"} /\ gen \in Nat
           /\ stream \in {"none", "live", "clean"} /\ lastComp \in Nat

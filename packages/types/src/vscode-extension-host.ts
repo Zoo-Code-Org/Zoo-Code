@@ -183,6 +183,8 @@ export interface ExtensionMessage {
 	bedrockModels?: BedrockCatalogEntry[]
 	ollamaModels?: ModelRecord
 	lmStudioModels?: ModelRecord
+	lmStudioModelAliases?: ModelRecord
+	lmStudioModelsPreview?: boolean
 	vsCodeLmModels?: {
 		vendor?: string
 		family?: string
@@ -329,6 +331,7 @@ export type ExtensionState = Pick<
 	| "alwaysAllowMcp"
 	| "alwaysAllowModeSwitch"
 	| "alwaysAllowSubtasks"
+	| "alwaysAllowCrossModeSubtasks"
 	| "alwaysAllowFollowupQuestions"
 	| "alwaysAllowExecute"
 	| "destructiveCommandGuardEnabled"

@@ -30,6 +30,7 @@ import {
 	AWS_INFERENCE_PROFILE_MAPPING,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
 	resolveBedrockRequestModelId,
+	getBedrockInferenceRoutingHint,
 	stripBedrockInferencePrefix,
 	BEDROCK_THINKING_DISABLE_MODEL_IDS,
 	BEDROCK_SERVICE_TIER_MODEL_IDS,
@@ -312,13 +313,13 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 	 * Detect models that require the adaptive-thinking API contract.
 	 *
 	 * Starting with Claude Opus 4.7 (and the matching Sonnet 4.7), and continuing
-	 * in Opus 4.8 / Sonnet 4.8, Claude Fable 5/5.1, Claude Sonnet 5, Claude Opus 5,
-	 * and Claude Haiku 5.5, Anthropic removed sampling parameters (temperature/top_p/top_k)
-	 * and replaced budget_tokens-based thinking with `thinking.type: "adaptive"` plus
-	 * `output_config.effort`. The migration guide from 4.7 → 4.8 confirms there
-	 * are no further breaking API changes, and Fable 5+ / Sonnet 5 / Opus 5 /
-	 * Haiku 5.5 keep the same adaptive-thinking contract, so a single guard
-	 * matches all generations.
+	 * in Opus 4.8 / Sonnet 4.8, Claude Fable 5/5.1/5.2, Claude Mythos 5.2, Claude
+	 * Sonnet 5, Claude Opus 5, and Claude Haiku 5.5, Anthropic removed sampling
+	 * parameters (temperature/top_p/top_k) and replaced budget_tokens-based
+	 * thinking with `thinking.type: "adaptive"` plus `output_config.effort`. The
+	 * migration guide from 4.7 → 4.8 confirms there are no further breaking API
+	 * changes, and Fable 5+ / Mythos 5.2 / Sonnet 5 / Opus 5 / Haiku 5.5 keep the
+	 * same adaptive-thinking contract, so a single guard matches all generations.
 	 * Shared by createMessage and completePrompt so both request paths omit
 	 * temperature for these models (sending it causes a 400).
 	 *
@@ -332,6 +333,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 			baseModelId.includes("opus-4-8") ||
 			baseModelId.includes("opus-5") ||
 			baseModelId.includes("fable-5") ||
+			baseModelId.includes("mythos-5") ||
 			baseModelId.includes("sonnet-4-7") ||
 			baseModelId.includes("sonnet-4-8") ||
 			baseModelId.includes("sonnet-5") ||
@@ -485,7 +487,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 			}
 		} else if ((BEDROCK_THINKING_DISABLE_MODEL_IDS as readonly string[]).includes(baseModelId)) {
 			// Omitting thinking enables it by default on these models. Adaptive-only
-			// models (Fable 5/5.1, Opus 5.5) reject "disabled", so they keep the omit behavior.
+			// models reject "disabled". Omit thinking to use their default behavior.
 			additionalModelRequestFields = { thinking: { type: "disabled" } }
 		}
 
@@ -878,6 +880,19 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 						'Amazon Ergo 1.0 requires "Use Global inference (auto-select optimal AWS Region)", or a US region with "Use cross-region inference".',
 			)
 		}
+		const routingHint = getBedrockInferenceRoutingHint(this.options)
+		switch (routingHint) {
+			case "govcloudArn":
+				throw new Error("Select a verified GovCloud inference profile with the custom ARN option.")
+			case "enableInference":
+				throw new Error(
+					'This model requires an inference profile. Enable "Use geographic cross-region inference" or "Use global inference (worldwide routing)".',
+				)
+			case "enableGlobal":
+				throw new Error(
+					'This model requires an inference profile. Enable "Use global inference (worldwide routing)" if your data residency policy permits it.',
+				)
+		}
 	}
 
 	async completePrompt(prompt: string, options?: CompletePromptOptions): Promise<string> {
@@ -1255,7 +1270,7 @@ export class AwsBedrockHandler extends BaseProvider implements SingleCompletionH
 			? this.getModelById(this.getCustomArnLookupModelId(), this.arnInfo.modelType)
 			: this.getModelById(this.options.apiModelId as string)
 
-		// Undefined only for an empty custom ARN or an invalid Ergo route, which the request paths reject first.
+		// The request paths reject empty custom ARNs and invalid bundled routes before sending.
 		modelConfig.id = resolveBedrockRequestModelId(this.options) ?? modelConfig.id
 
 		modelConfig.info = getBedrockModelInfoWithPrices(modelConfig.info, ergoRoute)

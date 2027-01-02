@@ -32,11 +32,10 @@ export const vertexModels = {
 		supportsReasoningBudget: false,
 		supportsTemperature: false,
 		// Track price updates: https://github.com/Zoo-Code-Org/Zoo-Code/issues/2642
-		// TODO (2027-01-01): Set input to $1.50, output to $7.50, and cache reads to $0.15 per million tokens.
 		// Google lists cache storage per hour, not a separate cache write price.
-		inputPrice: 0.75,
-		outputPrice: 3.75,
-		cacheReadsPrice: 0.075,
+		inputPrice: 1.5,
+		outputPrice: 7.5,
+		cacheReadsPrice: 0.15,
 	},
 	// https://aistudio.google.com/docs/models/gemini-4-carbon
 	"gemini-4-carbon": {
@@ -50,10 +49,11 @@ export const vertexModels = {
 		supportsReasoningBudget: false,
 		supportsTemperature: false,
 		// Track price updates: https://github.com/Zoo-Code-Org/Zoo-Code/issues/2642
-		// TODO (2026-12-01): Set input to $4, output to $20, and cache reads to $0.20 per million tokens.
-		inputPrice: 2,
-		outputPrice: 10,
-		cacheReadsPrice: 0.1,
+		// Intro pricing ended Dec 1, 2026: input $4, output $20, and cache
+		// reads $0.20 per million tokens on the paid tier.
+		inputPrice: 4,
+		outputPrice: 20,
+		cacheReadsPrice: 0.2,
 	},
 	// https://aistudio.google.com/docs/models/gemini-4-hydrogen
 	"gemini-4-hydrogen": {
@@ -117,12 +117,13 @@ export const vertexModels = {
 		supportsReasoningBudget: false,
 		// The backend ignores temperature/top_p/top_k.
 		supportsTemperature: false,
-		// Standard tier promo pricing (Global) through Nov 30, 2026; from
-		// Dec 1, 2026: input $4.00, output $20.00, cached input $0.20 per 1M
-		// tokens. Non-global locations are +10%.
-		inputPrice: 2.0,
-		outputPrice: 10.0, // Includes thinking tokens.
-		cacheReadsPrice: 0.1,
+		// Standard tier pricing (Global) effective Dec 1, 2026: input
+		// $4.00, output $20.00, cached input $0.20 per 1M tokens.
+		// Non-global locations are +10%. Still generally available on
+		// Vertex; only the Gemini API deprecated this model ID.
+		inputPrice: 4.0,
+		outputPrice: 20.0, // Includes thinking tokens.
+		cacheReadsPrice: 0.2,
 	},
 	"gemini-3.7-flash": {
 		maxTokens: 65_536,
@@ -528,6 +529,22 @@ export const vertexModels = {
 		supportsTemperature: false,
 		description: "Claude Sonnet 5.5 is the best combination of speed and intelligence for everyday tasks.",
 	},
+	"claude-sonnet-5-6": {
+		maxTokens: 128_000,
+		supportsMaxTokens: true,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheWritesPrice: 2.5,
+		cacheReadsPrice: 0.1,
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Sonnet 5.6 is the best combination of speed and intelligence for everyday tasks, with always-on adaptive thinking.",
+	},
 	"claude-haiku-4-5@20251001": {
 		maxTokens: 8192,
 		contextWindow: 200_000,
@@ -636,6 +653,22 @@ export const vertexModels = {
 		description:
 			"Claude Opus 5.5 is Anthropic's most capable model for complex agentic coding and enterprise work.",
 	},
+	"claude-opus-5-6": {
+		maxTokens: 128_000,
+		supportsMaxTokens: true,
+		contextWindow: 1_000_000, // 1M context window native (no beta header required)
+		supportsImages: true,
+		supportsPromptCache: true,
+		inputPrice: 4.0, // $4 per million input tokens
+		outputPrice: 20.0, // $20 per million output tokens
+		cacheWritesPrice: 5.0, // $5 per million tokens
+		cacheReadsPrice: 0.2, // $0.20 per million tokens
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Opus 5.6 is Anthropic's most capable model for long-running agentic coding and knowledge work, with always-on adaptive thinking.",
+	},
 	"claude-haiku-5-5": {
 		maxTokens: 128_000,
 		contextWindow: 1_000_000, // 1M context window native (no beta header required)
@@ -652,6 +685,36 @@ export const vertexModels = {
 		supportsTemperature: false,
 		description:
 			"Claude Haiku 5.5 is the fastest, most efficient Claude 5.5 model, built for high-volume, latency-sensitive coding and agent work.",
+	},
+	"claude-fable-5-2": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		inputPrice: 8.0,
+		outputPrice: 40.0,
+		cacheWritesPrice: 10,
+		cacheReadsPrice: 0.2,
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Fable 5.2 is built for demanding reasoning and long-horizon agentic work, with always-on adaptive thinking.",
+	},
+	"claude-mythos-5-2": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		inputPrice: 8.0,
+		outputPrice: 40.0,
+		cacheWritesPrice: 10,
+		cacheReadsPrice: 0.2,
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Mythos 5.2 is the same model as Claude Fable 5.2 without the cyber and biology safeguards, for verified organizations doing cybersecurity and life sciences work.",
 	},
 	"claude-fable-5-1": {
 		maxTokens: 128_000,

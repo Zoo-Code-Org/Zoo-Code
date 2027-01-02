@@ -339,6 +339,9 @@
 		"proxyProvider": "Tampaknya kamu menggunakan penyedia berbasis proxy. Pastikan untuk memeriksa log-nya dan memastikan tidak menulis ulang permintaan Zoo."
 	},
 	"autoApprove": {
+		"crossModeAsk": "Subtugas di mode lain memerlukan persetujuan",
+		"crossModeApproved": "Subtugas di mode lain disetujui otomatis",
+		"crossModeSettings": "Kelola persetujuan untuk mode lain",
 		"tooltipManage": "Kelola pengaturan persetujuan otomatis",
 		"tooltipStatus": "Persetujuan otomatis diaktifkan untuk: {{toggles}}",
 		"title": "Setujui Otomatis",

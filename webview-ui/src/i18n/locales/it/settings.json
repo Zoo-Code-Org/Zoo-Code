@@ -317,7 +317,12 @@
 		},
 		"subtasks": {
 			"label": "Sottoattività",
-			"description": "Consenti la creazione e il completamento di attività secondarie senza richiedere approvazione"
+			"description": "Approva automaticamente la creazione di sottoattività nella modalità corrente e il loro completamento",
+			"crossMode": {
+				"label": "Approva automaticamente le sottoattività in altre modalità",
+				"description": "Consenti a Zoo di creare sottoattività in altre modalità senza approvazione. Disattiva Modalità per richiedere l’approvazione dei cambi di modalità diretti e mantenere l’approvazione automatica per queste sottoattività.",
+				"requiresSubtasks": "Attiva Sottoattività per usare questa opzione."
+			}
 		},
 		"followupQuestions": {
 			"label": "Domanda",
@@ -559,6 +564,11 @@
 		"awsRegion": "Regione AWS",
 		"awsCrossRegion": "Usa inferenza geografica tra regioni",
 		"awsGlobalInference": "Usa inferenza globale (instradamento mondiale)",
+		"awsInferenceRoutingHint": {
+			"govcloudArn": "Seleziona un profilo di inferenza GovCloud verificato tramite l’opzione ARN personalizzato.",
+			"enableInference": "Questo modello richiede un profilo di inferenza. Attiva «{{geographicOption}}» o «{{globalOption}}».",
+			"enableGlobal": "Attiva «{{globalOption}}» se i criteri di residenza dei dati lo consentono."
+		},
 		"awsCrossRegionDescription": "AWS elabora le richieste nelle regioni di una stessa area geografica, ad esempio l'Europa per eu-west-3. Se nessuna opzione di instradamento è attiva, Zoo Code non aggiunge alcun prefisso: un ID modello senza prefisso viene elaborato solo nella regione selezionata. Alcuni modelli, tra cui Claude Sonnet 4.5, richiedono l'inferenza geografica o globale.",
 		"awsGlobalInferenceDescription": "AWS può elaborare le richieste in qualsiasi regione AWS commerciale del mondo. Questa opzione ha la priorità sull'inferenza geografica.",
 		"awsRequestModelId": "Inviato ad AWS:",

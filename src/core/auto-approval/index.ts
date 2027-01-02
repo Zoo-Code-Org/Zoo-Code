@@ -55,6 +55,7 @@ export type AutoApprovalStateOptions =
 	| "alwaysAllowWriteOutsideWorkspace" // For `alwaysAllowWrite`.
 	| "alwaysAllowWriteProtected"
 	| "allowedWriteFiles" // Grants writes per file, without `alwaysAllowWrite`.
+	| "alwaysAllowCrossModeSubtasks" // For `alwaysAllowSubtasks`.
 	| "followupAutoApproveTimeoutMs" // For `alwaysAllowFollowupQuestions`.
 	| "mcpServers" // For `alwaysAllowMcp`.
 	| "allowedCommands" // For `alwaysAllowExecute`.
@@ -342,9 +343,10 @@ export async function checkAutoApproval({
 	/**
 	 * The asking task's own mode slug (`Task.getTaskMode`), not the provider's
 	 * UI mode, which can belong to another task. Only the `new_task` branch
-	 * reads it: a delegation into a different mode is a mode switch and also
-	 * needs `alwaysAllowModeSwitch` (issue #2906). A caller that omits it gets
-	 * the strict rule: without a current mode, no ask counts as same-mode.
+	 * reads it: a delegation into a different mode also needs the
+	 * cross-mode subtask override beside `alwaysAllowSubtasks` (issues #2906
+	 * and #3196). A caller that omits it gets the strict rule: without a
+	 * current mode, no ask counts as same-mode.
 	 */
 	currentMode?: string
 }): Promise<CheckAutoApprovalResult> {
@@ -571,9 +573,11 @@ export async function checkAutoApproval({
 
 		if (tool?.tool === "newTask") {
 			// The message slug is the delegation's target; `currentMode` is the
-			// task's own mode. A delegation into another mode is a mode switch,
-			// so it also needs `alwaysAllowModeSwitch` (issue #2906). An ask
-			// whose target cannot be compared is treated as cross-mode, so a
+			// task's own mode. A delegation into another mode is its own consent
+			// class (issue #2906): with the Subtasks toggle on, it auto-approves
+			// only when the cross-mode subtask override is also on, so Mode
+			// auto-approve governs `switch_mode` alone again (issue #3196). An
+			// ask whose target cannot be compared is treated as cross-mode, so a
 			// crafted or malformed message cannot hide behind a missing slug.
 			// The same polarity applies when the caller omits the current mode:
 			// an unknown current mode is not a proof of same-mode.
@@ -581,7 +585,7 @@ export async function checkAutoApproval({
 			const isCrossMode = targetSlug === undefined || targetSlug.length === 0 || targetSlug !== currentMode
 
 			if (isCrossMode) {
-				return state.alwaysAllowSubtasks === true && state.alwaysAllowModeSwitch === true
+				return state.alwaysAllowSubtasks === true && state.alwaysAllowCrossModeSubtasks === true
 					? { decision: "approve" }
 					: { decision: "ask" }
 			}

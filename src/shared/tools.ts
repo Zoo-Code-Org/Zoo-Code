@@ -29,6 +29,8 @@ export type ApprovalFileTarget = {
  * keep the existing behavior.
  */
 export type AutoApprovalContext = {
+	/** Completion prompt that led to this finish-subtask approval retry. */
+	handoffCompletionAskTs?: number
 	/**
 	 * Verdict of a Destructive Command Guard run the tool already performed
 	 * for this exact command (`execute_command` only). Infra failures never
