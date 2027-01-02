@@ -76,7 +76,7 @@ describe("bounded process snapshots", () => {
 		])
 	})
 
-	it("keeps genuine grandchildren created after a backward clock step and drops stale-creator subtrees", async () => {
+	it("keeps the direct child and drops stale-creator subtrees after a backward clock step", async () => {
 		mocks.execFile.mockImplementation((_file, _args, _options, callback) =>
 			callback(
 				null,
