@@ -22,13 +22,14 @@
 \* FOUND: the design passes all 7 invariants over 13236 distinct states. Each variant fails: ForgetFirstTry,
 \* ReplaceAny, TargetAtBegin and LastArrival (OnlyFirstTask), ForgetResult, ForgetFailure, ForgetEnd and NoWait
 \* (AtMostOnce),
-\* NoSessionCheck (NoLateEffect), TextFirst (ModeBeforeText), AwaitAfterCheck (NoStrayText), DoubleResult (OneResult).
+\* NoSessionCheck (NoLateEffect), TextFirst (ModeBeforeText), AwaitAfterCheck (NoStrayText), DoubleResult and
+\* DoubleEnd (OneResult).
 \* The first OnlyFirstTask compared only the touched tasks with each other. ForgetFirstTry passed it, so the
 \* invariant was vacuous. `meant` fixed that.
 \* Replay: DoubleResult and ForgetEnd were real, and executeRemoteCommand.spec.ts has a test for each. Reviews found
 \* both, not TLC. The other variants were fixed before.
 \* Property test: "$type delivered twice" in executeRemoteCommand.spec.ts checks the same invariants on the code.
-\* Cost: 24 s for 13 TLC runs.
+\* Cost: 25 s for 14 TLC runs.
 \* Review of #3149: threads 5119124879, 5119179403, 5119239238, 5119355952 and the note on a refused ack: added 5.
 \* Gap 2: 5119355943 needs two commands, and the caller runs them one at a time. 5119179398 is a rule for the host,
 \* which is an oracle here.
@@ -40,7 +41,8 @@
 \* first delivery never had its turn: added LastArrival. That one was real.
 \* 5120135949 and 5120135956, one finding: the record of the first arrival has to follow a start that replaced its task,
 \* also over two later sessions. That needs two commands: a gap here, and remoteCommandQueue.spec.ts tests it.
-\* Totals: covered 0, added 11, gap 3.
+\* 5120503665, about this spec: the result of an ended session was not counted. Added `Hears` and DoubleEnd.
+\* Totals: covered 0, added 12, gap 3.
 \* Out of scope: a start or resume may go on when that task was closed, or reopened as a copy with the same ID.
 \* executeRemoteCommand.spec.ts tests both, and remoteCommandQueue.spec.ts tests the record of each arrival.
 EXTENDS Naturals
@@ -71,6 +73,8 @@ CanFailAfterChange == kind # "end"
 MustWait == record = "running"
 \* The command belongs to the session that it arrived in.
 InItsSession(d) == Live(d)
+\* How many results a command that landed sends.
+LandedResults == 1
 \* How many results a refusal sends. `rejected` is TRUE when the first could not be delivered.
 RefusalResults(rejected) == 1
 
@@ -93,10 +97,11 @@ NextSession == epoch = 1 /\ epoch' = 2
     /\ UNCHANGED <<kind, open, ask, record, first, meant, pc, born, seen, changes, texts, touched, late, stray, landed, told, lied>>
 
 \* ---- Results ----
-\* Only a live session hears one of the `n` results.
+\* Only a live session hears one of the `n` results. The end of a session also reports its own, after it ended it.
+Hears(d) == Live(d) \/ (kind = "end" /\ pc[d] = "landed")
 Tell(d, result, n) ==
-    /\ told' = [told EXCEPT ![d] = IF Live(d) THEN @ + n ELSE @]
-    /\ lied' = (lied \/ (Live(d) /\ (result = "acked") # landed'))
+    /\ told' = [told EXCEPT ![d] = IF Hears(d) THEN @ + n ELSE @]
+    /\ lied' = (lied \/ (Hears(d) /\ (result = "acked") # landed'))
 
 Rest == <<kind, open, ask, epoch, born, seen, meant>>
 Effects == <<changes, texts, touched, late, stray, landed>>
@@ -166,7 +171,7 @@ AfterChange(d) ==
 
 Finish(d) ==
     /\ pc[d] = "landed" /\ UNCHANGED <<Rest, first, Effects>>
-    /\ Settle(d, "acked") /\ Tell(d, "acked", 1)
+    /\ Settle(d, "acked") /\ Tell(d, "acked", LandedResults)
 
 Next ==
     \/ OpenTask \/ AnswerAsk \/ NextSession

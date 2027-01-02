@@ -2158,7 +2158,7 @@ export class ClineProvider
 
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
-			const undoSwitch = this.modeSwitches.begin(task.taskId, newMode, this.getTaskHistoryItem(task.taskId)?.mode)
+			const change = this.modeSwitches.begin(task.taskId, newMode, this.getTaskHistoryItem(task.taskId)?.mode)
 
 			try {
 				// Update the task history with the new mode first.
@@ -2169,7 +2169,8 @@ export class ClineProvider
 					this.assertTaskStillOpen(expectedCurrentTaskId, signal)
 				}
 				await this.updateGlobalState("mode", newMode)
-				this.modeSwitches.settle(task.taskId)
+				// It timed out while it was saved, and a later switch is complete.
+				if (!change.settle()) throw new TaskSupersededError()
 
 				// Only update the task's mode after successful persistence. The task can have been restored
 				// as a new instance meanwhile, which read the earlier mode.
@@ -2189,7 +2190,7 @@ export class ClineProvider
 				// Optionally, we could emit an event to notify about the failure.
 				// This ensures the in-memory state remains consistent with persisted state.
 				// The task must not have the mode of a refused or failed switch when the user opens it again.
-				await undoSwitch(this.taskHistoryStore).then(() => this.broadcastTaskHistoryUpdate())
+				await change.undo(this.taskHistoryStore).then(() => this.broadcastTaskHistoryUpdate())
 				throw error
 			}
 		} else await this.updateGlobalState("mode", newMode)

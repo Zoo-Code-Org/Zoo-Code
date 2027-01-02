@@ -871,6 +871,49 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect([storedMode(), task["_taskMode"]]).toEqual(["architect", "architect"])
 		})
 
+		it.each([{ later: "debug" }, { later: undefined }])(
+			"a switch that timed out while the mode of the IDE was saved gives way to a later one ($later)",
+			async ({ later }) => {
+				const task = new Task({ provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } })
+				await provider.addClineToStack(task)
+				const usage = { number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 }
+				await seedTaskHistory([{ id: task.taskId, ts: 1, task: "Task", ...usage, mode: "ask" }])
+				const update = vi.mocked(mockContext.globalState.update)
+				const save = update.getMockImplementation()!
+				let finishSave!: () => void
+				let reachedSave!: () => void
+				const slow = new Promise<void>((resolve) => (finishSave = resolve))
+				const saving = new Promise<void>((resolve) => (reachedSave = resolve))
+				update.mockImplementationOnce(async (key, value) => {
+					expect([key, value]).toEqual(["mode", "architect"])
+					await save(key, value)
+					reachedSave()
+					await slow
+				})
+				const announced: unknown[] = []
+				provider.on(RooCodeEventName.TaskModeSwitched, (_taskId, mode) => void announced.push(mode))
+
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+				try {
+					const timedOut = expect(provider.handleModeSwitch("architect")).rejects.toThrow("timed out")
+					await saving
+					await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+					await timedOut
+				} finally {
+					vi.useRealTimers()
+				}
+				if (later) await provider.handleModeSwitch(later)
+				finishSave()
+				await new Promise((resolve) => setTimeout(resolve, 20))
+
+				const mode = later ?? "architect"
+				expect(task["_taskMode"]).toBe(mode)
+				expect(provider.taskHistoryStore.get(task.taskId)?.mode).toBe(mode)
+				expect(provider.contextProxy.getValue("mode")).toBe(mode)
+				expect(announced).toEqual([mode])
+			},
+		)
+
 		it("should update task's taskMode property when switching modes", async () => {
 			// Create a mock task with initial mode
 			const mockTask = {

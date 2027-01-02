@@ -20,6 +20,8 @@ LastArrival(d) == IF kind = "replace" THEN seen[d] ELSE open
 NoWait == FALSE
 NoSessionCheck(d) == TRUE
 DoubleResult(rejected) == IF rejected THEN 2 ELSE 1
+\* The end of a session reports its own result, and the shared report at the end does so again.
+DoubleEnd == IF kind = "end" THEN 2 ELSE 1
 
 \* The text goes before the mode.
 TextFirst(d) ==

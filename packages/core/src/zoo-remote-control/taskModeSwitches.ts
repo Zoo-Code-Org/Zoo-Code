@@ -1,5 +1,6 @@
-/** `before` is the mode that the task had in its history when the switch began. */
-type TaskModeSwitch = { mode: string; before: string | undefined; undone?: boolean }
+type TaskModeSwitch = { mode: string; undone?: boolean }
+/** `good` is the last mode that is there to stay. The switches are in the order in which they began. */
+type TaskModes = { good: string | undefined; switches: TaskModeSwitch[] }
 
 type TaskModeStore<Item extends { mode?: string }> = {
 	get(taskId: string): Item | undefined
@@ -7,40 +8,58 @@ type TaskModeStore<Item extends { mode?: string }> = {
 }
 
 /**
- * Puts a task's earlier mode back when a switch of it is refused or fails. Switches overlap only when one timed out:
- * it is refused once it ends, and a later one can have been stored by then, or can still be.
+ * Keeps a task in the mode of the newest switch that succeeded when others are refused or fail. Switches overlap only
+ * when one timed out: it can still end after a later one began, or after that one was stored.
  */
 export class TaskModeSwitches {
-	/** The switches of each task since the last one that was stored for good. */
-	private readonly open = new Map<string, TaskModeSwitch[]>()
+	/** Only tasks with a switch that runs, or whose refused mode could not be replaced yet. */
+	private readonly tasks = new Map<string, TaskModes>()
 
-	/** Returns how to undo the switch. */
-	begin(taskId: string, mode: string, before: string | undefined) {
-		const started: TaskModeSwitch = { mode, before }
-		this.open.set(taskId, [...(this.open.get(taskId) ?? []), started])
-		return async <Item extends { mode?: string }>(store: TaskModeStore<Item>) => {
-			started.undone = true
-			const switches = this.open.get(taskId) ?? []
-			// A later switch that is still open decides: once stored, its mode stays, and if it fails too, it undoes
-			// this one as well.
-			if (switches.some(({ undone }) => !undone)) return
-			this.open.delete(taskId)
-			const isUndone = (item: Item) => switches.some((undone) => undone.mode === item.mode)
-			const stored = store.get(taskId)
-			// Never an upsert: that would bring back a task the user deleted meanwhile.
-			if (!stored || !isUndone(stored)) return
-			try {
-				await store.atomicReadAndUpdate(taskId, (item) =>
-					isUndone(item) ? { ...item, mode: switches[0]?.before } : item,
-				)
-			} catch (error) {
-				throw new Error(`The refused task keeps '${stored.mode}': ${error}`)
-			}
+	/** Call this right before the switch stores its mode. `current` is the mode that the task has until then. */
+	begin(taskId: string, mode: string, current: string | undefined) {
+		const modes = this.tasks.get(taskId) ?? { good: current, switches: [] }
+		this.tasks.set(taskId, modes)
+		const started: TaskModeSwitch = { mode }
+		modes.switches.push(started)
+		const forget = (ended: TaskModeSwitch[]) => {
+			modes.switches = modes.switches.filter((other) => !ended.includes(other))
+			if (modes.switches.length === 0 && this.tasks.get(taskId) === modes) this.tasks.delete(taskId)
 		}
-	}
-
-	/** The newest switch was stored for good, so the ones before it have nothing left to undo. */
-	settle(taskId: string): void {
-		this.open.delete(taskId)
+		return {
+			/** The switch is stored for good, unless this returns false: then a later one was, and that one counts. */
+			settle: (): boolean => {
+				const at = modes.switches.indexOf(started)
+				if (at < 0) return false
+				modes.good = mode
+				forget(modes.switches.slice(0, at + 1))
+				return true
+			},
+			/** Replaces the mode of this switch in the store, if it is still there. */
+			undo: async <Item extends { mode?: string }>(store: TaskModeStore<Item>) => {
+				started.undone = true
+				const { switches } = modes
+				const running = switches.filter(({ undone }) => !undone)
+				const newest = running.at(-1)
+				// A later switch that still runs replaces this mode itself, or undoes both.
+				if (!switches.includes(started) || (newest && switches.indexOf(newest) > switches.indexOf(started)))
+					return
+				const refused = switches.filter(({ undone }) => undone)
+				const target = newest ? newest.mode : modes.good
+				const isRefused = (item: Item) => refused.some((undone) => undone.mode === item.mode)
+				const stored = store.get(taskId)
+				// Never an upsert: that would bring back a task the user deleted meanwhile.
+				if (stored && isRefused(stored)) {
+					try {
+						await store.atomicReadAndUpdate(taskId, (item) =>
+							isRefused(item) ? { ...item, mode: target } : item,
+						)
+					} catch (error) {
+						// They stay recorded, so the next switch that fails replaces the mode as well.
+						throw new Error(`The refused task keeps '${stored.mode}': ${error}`)
+					}
+				}
+				forget(refused)
+			},
+		}
 	}
 }
