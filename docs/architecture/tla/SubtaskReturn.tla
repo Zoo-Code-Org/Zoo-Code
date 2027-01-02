@@ -75,22 +75,28 @@
 \* RetainOnAccept fails the first with childStatus = "completed" and
 \* pendingAction = "staged"; IgnoreCancellation fails the second with
 \* phase = "cancelled" and childStatus = "completed". Model limits: one
-\* staged action per child; the yes answer settles the action when the
-\* handoff re-runs; the pre-gate write and the pair-write clear collapse
-\* into one ReturnToParent step; cancellation covers only the cleanup
-\* window; no liveness, so healing an unreadable parent is not promised.
+\* staged action per child; the yes answer settles the action while the
+\* handoff retry is pending; the pre-gate write and the pair-write clear
+\* collapse into one ReturnToParent step; ParentStillAwaitsChild is the
+\* single parent view, so a healed-cache reread that shows awaiting folds
+\* into the awaiting branch and the refresh oracle has no third value;
+\* cancellation covers only the cleanup window; no liveness, so healing
+\* an unreadable parent is not promised.
 \* Prior knowledge: the fix at b35b61ef0 and both CodeRabbit threads were
 \* read before this extension. Ratchet PR 3238: 0 covered, 2 added, 2 gap
 \* (the action-ID exactly-once guard and the completed-to-completed wall
 \* live in the TypeScript model checks, not in this spec).
-\* Result after the run: Guarded passes with 386 generated and 207 distinct
+\* Result after the run: Guarded passes with 296 generated and 177 distinct
 \* states. RetainOnAccept fails NoDurableUnreplayable with childStatus =
 \* "completed" and pendingAction = "staged". IgnoreCancellation fails
 \* CancelledStaysIncomplete with phase = "cancelled" and childStatus =
-\* "completed". The other five variants keep their original invariant
-\* failures. Cost: nine TLC runs, about 12 seconds, Java 21, TLC 2026.12.31.
+\* "completed". The other six variants keep their original invariant
+\* failures, including RecoveryWitness on NoRecoveredReturn. Cost: nine
+\* TLC runs, about 11 seconds, Java 21, TLC 2026.12.31.
 \* Finding: the run exposed one spec error (ListenerObserve missed the new
 \* variable in UNCHANGED); no new model or runtime defect beyond review.
+\* Pre-push round: confirmed detachment also clears the parent view, and
+\* TypeOK now asserts that a delegated child implies an awaiting parent.
 EXTENDS Naturals
 
 CONSTANTS Mode
@@ -134,8 +140,11 @@ StageReturn ==
 \* reopen succeeds: the pair update frees the parent and completes the child)
 \* or skips that attempt (gate miss or reopen failure) and the tool
 \* falls through to the plain completion ask. The refresh oracle runs after
-\* the staged write: a confirmed detachment clears it; an unreadable parent
-\* keeps it for a later attempt.
+\* the staged write: a confirmed detachment clears the action and the parent
+\* view, and it is offered only when that view already shows no awaiting
+\* parent, because production runs the reread after a non-awaiting cached
+\* read. An unreadable parent keeps the action for a later attempt. A failed
+\* reopen while the view still awaits is abstracted into that unknown value.
 AttemptReturn ==
     /\ phase \in {"running", "retrying"}
     /\ pendingAction = "staged"
@@ -143,8 +152,13 @@ AttemptReturn ==
           /\ ReturnToParent
        \/ /\ \E r \in {"detached", "unknown"} :
                 /\ phase' = "askUser"
-                /\ pendingAction' = IF r = "detached" THEN "none" ELSE "staged"
-                /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
+                /\ IF r = "detached"
+                      THEN /\ ~ParentStillAwaitsChild
+                           /\ parentAwaiting' = "none"
+                           /\ pendingAction' = "none"
+                      ELSE /\ pendingAction' = "staged"
+                           /\ UNCHANGED parentAwaiting
+                /\ UNCHANGED <<parentStatus, childStatus, listenerObserved>>
 
 \* The provider onTaskCompleted listener fires for the finished child. The
 \* guarded form writes "completed" only when the parent record is free; a
@@ -167,9 +181,10 @@ ListenerObserve ==
                 /\ phase' = "closed"
 
 \* The user answers the completion ask. "Poison" records the child completed
-\* in place; the parent record keeps awaiting. The other modes re-run the
-\* handoff while the parent still awaits this child; only a free child
-\* completes in place. A poisoned child can never re-run the handoff: the
+\* in place; the parent record keeps awaiting. When the parent still awaits,
+\* the answer retries the handoff now, leaves it pending, or denies it. A
+\* parent that no longer awaits takes the plain acknowledgment, which clears
+\* through cleanup. A poisoned child can never re-run the handoff: the
 \* stale-replay gate reads "completed" and skips delegation forever.
 \* An approved skip preserves the live child until the listener runs.
 AcceptCompletion ==
@@ -181,7 +196,8 @@ AcceptCompletion ==
           ELSE IF Mode # "Poison" /\ ParentStillAwaitsChild
           THEN \/ ReturnToParent
                \/ /\ phase' = "completionPending"
-                  \* The yes answer settles the staged action as the handoff re-runs.
+                  \* The yes answer settles the staged action while the
+                  \* retried handoff is pending; it does not rerun here.
                   /\ pendingAction' = "none"
                   /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
                \/ /\ phase' = "denied"
@@ -193,8 +209,8 @@ AcceptCompletion ==
                               /\ UNCHANGED listenerObserved
                          ELSE UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved, pendingAction>>
           ELSE /\ phase' = "clearing"
-               \* Explicit local acceptance clears the staged action, except
-               \* in the RetainOnAccept sabotage, which must keep it.
+               \* The plain acknowledgment of explicit local acceptance
+               \* clears the staged action, except in RetainOnAccept.
                /\ IF Mode = "RetainOnAccept" THEN UNCHANGED pendingAction
                   ELSE pendingAction' = "none"
                /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
@@ -254,6 +270,7 @@ TypeOK == /\ parentAwaiting \in {"child", "none"}
                         "invalidChildWrite", "clearing", "cancelled"}
           /\ listenerObserved \in BOOLEAN
           /\ pendingAction \in {"none", "staged"}
+          /\ childStatus = "delegated" => ParentStillAwaitsChild
 
 NoPoisonedCompletion == ~(childStatus = "completed" /\ ParentStillAwaitsChild)
 

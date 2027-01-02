@@ -1644,6 +1644,10 @@ describe("attemptCompletionTool", () => {
 					nativeArgs: { result: "9" },
 					partial: false,
 				}
+				let releasePendingWrite!: () => void
+				const pendingWrite = new Promise<void>((resolve) => {
+					releasePendingWrite = resolve
+				})
 				const mockProvider = {
 					log: vi.fn(),
 					getTaskWithId: vi.fn().mockImplementation((id: string) => {
@@ -1662,7 +1666,7 @@ describe("attemptCompletionTool", () => {
 						status: "delegated",
 						awaitingChildId: "child-1",
 					}),
-					setPendingTaskAction: vi.fn().mockResolvedValue(undefined),
+					setPendingTaskAction: vi.fn().mockReturnValue(pendingWrite),
 					clearPendingTaskAction: vi.fn().mockResolvedValue(true),
 					reopenParentFromDelegation: vi.fn().mockResolvedValue(true),
 					emitDelegatedTaskCompleted: vi.fn(),
@@ -1684,7 +1688,22 @@ describe("attemptCompletionTool", () => {
 					toolCallId: "call-recover",
 				}
 
-				await attemptCompletionTool.handle(mockTask as Task, block, callbacks)
+				const handlingCompletion = attemptCompletionTool.handle(mockTask as Task, block, callbacks)
+
+				await vi.waitFor(() => expect(mockProvider.setPendingTaskAction).toHaveBeenCalled())
+
+				// While the pre-gate write is pending, the parent read and any
+				// refresh must not have started.
+				expect(mockProvider.getTaskWithId).toHaveBeenCalledTimes(1)
+				expect(mockProvider.getTaskWithId).not.toHaveBeenCalledWith("parent-1")
+				expect(mockProvider.refreshTaskHistoryItem).not.toHaveBeenCalled()
+
+				releasePendingWrite()
+				await handlingCompletion
+
+				// The parent read starts after the write resolves and the normal
+				// recovery behavior continues.
+				expect(mockProvider.getTaskWithId).toHaveBeenCalledWith("parent-1")
 
 				const pendingAction = {
 					kind: "finish_subtask",
