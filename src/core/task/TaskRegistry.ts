@@ -34,7 +34,10 @@ export class TaskRegistry {
 		this._currentTaskId = task.taskId
 	}
 
-	/** Keeps the queue of a task that closes for its next instance. Stop has aborted the task by now, and drops it. */
+	/**
+	 * Keeps the queue of a task that closes for its next instance, because the user can open it again. Stop has aborted
+	 * the task by now, and drops it.
+	 */
 	keepRemoteMessages(task: Task): void {
 		if (!task.abort) this.undelivered.keep(task.taskId, task.messageQueueService?.messages)
 	}

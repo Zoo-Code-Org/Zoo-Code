@@ -1529,6 +1529,11 @@ describe("ChatView - Message Queueing Tests", () => {
 				.filter(({ text }) => text === "no, stop")
 				.map(({ type }) => type)
 		await waitFor(() => expect(sentTypes()).toEqual(sent))
+		if (sent[0] === "askResponse") {
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ askResponse: "messageResponse", askTs: now, text: "no, stop" }),
+			)
+		}
 	})
 
 	it("queues text typed while a remote message waits and no prompt is open", async () => {

@@ -54,9 +54,9 @@ function askTakingText(task: RemoteControllableTask) {
 }
 
 /**
- * File mentions and slash commands work as in the chat box, within the workspace and the provider in use. A slash
- * command is the exception to the workspace: its file can be global, or a link to one that is shared between projects.
- * The message only names a command that is already set up, never a path.
+ * Mentions and slash commands work as in the chat box, with the provider in use. Mentions read only the workspace.
+ * Slash commands are not limited to it, on purpose: the file of a command can be global, or a project's link to one that
+ * projects share. The message can only name a command that is already set up, never a path.
  */
 async function submitMessage(task: RemoteControllableTask, text: string) {
 	// Stop keeps the task open until its restored copy replaces it, and the queue goes with it.

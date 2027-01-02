@@ -94,19 +94,15 @@ export class RemoteCommandQueue {
 	}
 
 	private follow({ number, replacedId, arrivals }: Replacement, taskId: string): void {
+		const older = [...this.unfinished].filter((other) => other.number < number).reverse()
 		for (const arrival of arrivals) {
+			const replaced = new Set([undefined, replacedId])
+			// Older ones that have yet to end can have led here, each from the task that the next one replaced.
+			for (const { openedId, replacedId: before, arrivals: changes } of older) {
+				if (openedId && replaced.has(openedId) && changes.includes(arrival)) replaced.add(before)
+			}
 			for (const target of [arrival, ...arrival.kept.filter(({ until }) => number <= until)]) {
-				// It can wait on an older replacement that opened the task this one replaced, and has yet to end.
-				const followsOlder = [...this.unfinished].some(
-					(older) =>
-						older.number < number &&
-						older.openedId === replacedId &&
-						older.replacedId === target.openTaskId &&
-						older.arrivals.includes(arrival),
-				)
-				if (followsOlder || target.openTaskId === replacedId || target.openTaskId === undefined) {
-					target.openTaskId = taskId
-				}
+				if (replaced.has(target.openTaskId)) target.openTaskId = taskId
 			}
 		}
 	}

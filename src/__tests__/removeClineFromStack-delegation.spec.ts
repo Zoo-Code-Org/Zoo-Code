@@ -270,7 +270,7 @@ describe("ClineProvider failed history restoration cleanup", () => {
 	})
 })
 
-describe("ClineProvider.evictCurrentTask() — remote messages", () => {
+describe.each(["evictCurrentTask", "clearTask"] as const)("ClineProvider.%s() — remote messages", (close) => {
 	it.each([
 		{ outcome: "gives the task its remote messages when the user opens it again, once", stopped: false },
 		{ outcome: "drops them when the task was stopped", stopped: true },
@@ -303,15 +303,15 @@ describe("ClineProvider.evictCurrentTask() — remote messages", () => {
 		first.messageQueueService.addMessage("from the IDE")
 		first.messageQueueService.addMessage("from the dashboard", undefined, undefined, { remote: true })
 
-		await privateClineProvider.evictCurrentTask.call(provider)
+		await ClineProvider.prototype[close].call(provider)
 		expect(open(makeTask("b"))).toEqual([])
-		await privateClineProvider.evictCurrentTask.call(provider)
+		await ClineProvider.prototype[close].call(provider)
 		expect([...taskRegistry.undelivered.keys()]).toEqual(stopped ? [] : ["a"])
 
 		const reopened = makeTask("a")
 		expect(open(reopened)).toEqual(stopped ? [] : ["from the dashboard"])
 		reopened.messageQueueService.dequeueMessage()
-		await privateClineProvider.evictCurrentTask.call(provider)
+		await ClineProvider.prototype[close].call(provider)
 		expect(open(makeTask("a"))).toEqual([])
 	})
 })

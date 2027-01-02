@@ -208,6 +208,32 @@ describe("RemoteCommandQueue", () => {
 			expect([onceOpen, wentBack].map((arrival) => arrival.openTaskId)).toEqual([undefined, "a"])
 		})
 
+		it.each(["bcd", "bdc", "cbd", "cdb", "dbc", "dcb"])(
+			"follows three overlapping replacements that end in the order %s",
+			async (order) => {
+				const command = { commandId: "waits", type: "start_task" } as const
+				add("slow", "resume_task", deferred().promise)
+				await settle()
+				const reports = new Map<string, (taskId: string) => void>()
+				let waits = queue.arrivalOf(command, queue.arrive(open("a")))
+				const batches = []
+				for (const [from, to] of ["ab", "bc", "cd"] as const) {
+					reports.set(to!, queue.arrive(open(from!)).replacing())
+					waits = queue.arrivalOf(command, queue.arrive(open(from!)))
+					queue.onTaskOpened(to!)
+					batches.push(queue.arrive(open("a")))
+					queue.reset()
+				}
+				for (const taskId of order) {
+					reports.get(taskId)!(taskId)
+					if (taskId === "d") expect(waits.openTaskId).toBe("d")
+				}
+				expect(waits.openTaskId).toBe("d")
+				// The user had gone back to the first task before these arrived.
+				expect(batches.map((batch) => batch.openTaskId)).toEqual(["a", "a", "a"])
+			},
+		)
+
 		it("changes what a command keeps only for the replacements that had begun by then", () => {
 			add("slow", "resume_task", deferred().promise)
 			const report = queue.arrive(open("x")).replacing()

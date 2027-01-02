@@ -846,6 +846,7 @@ export class ClineProvider
 
 		if (task) {
 			task.emit(RooCodeEventName.TaskUnfocused)
+			if (task.messageQueueService?.messages.some((m) => m.remote)) this.taskRegistry.keepRemoteMessages(task)
 
 			try {
 				// Abort the running task and set isAbandoned to true so
@@ -908,9 +909,6 @@ export class ClineProvider
 	public async evictCurrentTask(): Promise<void> {
 		const current = this.getCurrentTask()
 		const storedHistory = current ? this.taskHistoryStore.get(current.taskId) : undefined
-		// The user can open the task again.
-		const hasRemote = current?.messageQueueService?.messages.some(({ remote }) => remote)
-		if (current && hasRemote) this.taskRegistry.keepRemoteMessages(current)
 		await this.removeClineFromStack()
 		if (storedHistory?.status === "active" && storedHistory.parentTaskId) {
 			await this.markDelegatedChildInterrupted({
