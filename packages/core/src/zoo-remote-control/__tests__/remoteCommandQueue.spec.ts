@@ -183,6 +183,9 @@ describe("RemoteCommandQueue", () => {
 				// It still hears which task an earlier command of its own session opens.
 				queue.arrive(open("x")).replacing()("z")
 				expect(again.openTaskId).toBe("z")
+				// So does its delivery in the session after that.
+				queue.reset()
+				expect(queue.arrivalOf(command, queue.arrive(open("z"))).openTaskId).toBe("z")
 			},
 		)
 

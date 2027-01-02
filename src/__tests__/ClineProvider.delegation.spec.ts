@@ -256,7 +256,10 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			const parentTask = { ...makeParentTask(), messageQueueService: new MessageQueueService() }
 			const restored = { taskId: "parent-1", messageQueueService: new MessageQueueService() }
 			const steps: string[] = []
-			const clearPendingActionIfMatching = vi.fn(async () => void steps.push("clear the action"))
+			const clearPendingActionIfMatching = vi.fn(async () => {
+				steps.push("clear the action")
+				return parentHistoryItem
+			})
 			const createTaskWithHistoryItem = vi.fn(async (_item: HistoryItem, _options: { beforeReplace(): void }) => {
 				steps.push("reopen the parent")
 				open(provider, restored)
@@ -352,6 +355,23 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			vi.mocked(provider.getCurrentTask).mockReturnValue(open as Task | undefined)
 			if (reopened) expect(() => options.beforeReplace()).not.toThrow()
 			else expect(() => options.beforeReplace()).toThrow(TaskSupersededError)
+		})
+
+		it.each([
+			{ parent: "another window completed", status: "completed", kept: "create-action", reopened: false },
+			{ parent: "has a newer request", status: "active", kept: "newer-action", reopened: true },
+		])("reopens a parent that $parent: $reopened", async ({ status, kept, reopened }) => {
+			const stored = { ...parentHistoryItem, status, pendingAction: { kind: "create_subtask", actionId: kept } }
+			const { provider, createTaskWithHistoryItem, delegate } = setUp({
+				getTaskWithId: vi.fn().mockResolvedValue({ historyItem: stored }),
+				taskHistoryStore: makeStoreStub({
+					get: vi.fn().mockReturnValue({ ...stored, pendingAction: { actionId: "create-action" } }),
+					clearPendingActionIfMatching: vi.fn().mockResolvedValue(stored),
+				}),
+			})
+			await expect(delegate("create-action")).rejects.toBe(creationError)
+			expect(createTaskWithHistoryItem).toHaveBeenCalledTimes(reopened ? 1 : 0)
+			if (!reopened) expect(provider.log).toHaveBeenCalledWith(expect.stringContaining("request is still stored"))
 		})
 
 		it("leaves the parent closed when its request cannot be cleared, and still reports the first error", async () => {

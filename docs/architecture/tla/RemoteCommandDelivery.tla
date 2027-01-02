@@ -38,7 +38,9 @@
 \* that away. Review thread 5119320040: added 1. 5119717981, the target was taken at the first try and not at the
 \* arrival: added `seen` and TargetAtBegin. 5119992226, a redelivery in a later session went by its own arrival when the
 \* first delivery never had its turn: added LastArrival. That one was real.
-\* Totals: covered 0, added 11, gap 2.
+\* 5120135949 and 5120135956, one finding: the record of the first arrival has to follow a start that replaced its task,
+\* also over two later sessions. That needs two commands: a gap here, and remoteCommandQueue.spec.ts tests it.
+\* Totals: covered 0, added 11, gap 3.
 \* Out of scope: a start or resume may go on when that task was closed, or reopened as a copy with the same ID.
 \* executeRemoteCommand.spec.ts tests both, and remoteCommandQueue.spec.ts tests the record of each arrival.
 EXTENDS Naturals

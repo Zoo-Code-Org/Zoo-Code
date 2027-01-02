@@ -5071,9 +5071,10 @@ export class ClineProvider
 				throw new TaskSupersededError()
 		}
 		try {
-			if (actionId) await this.taskHistoryStore.clearPendingActionIfMatching(id, actionId)
-			const { historyItem } = await this.getTaskWithId(id)
-			await this.createTaskWithHistoryItem(historyItem, { beforeReplace })
+			const stored = actionId && (await this.taskHistoryStore.clearPendingActionIfMatching(id, actionId))
+			// A parent that another window completed keeps its action.
+			if (stored && stored.pendingAction?.actionId === actionId) throw new Error("its request is still stored")
+			await this.createTaskWithHistoryItem((await this.getTaskWithId(id)).historyItem, { beforeReplace })
 		} catch (error) {
 			this.log(`[delegateParentAndOpenChild] Failed to reopen parent ${id}: ${error}`)
 		}

@@ -41,9 +41,10 @@ export class RemoteCommandQueue {
 	arrivalOf({ commandId, type }: ZooRemoteCommand, batch: ZooRemoteCommandArrival): ZooRemoteCommandArrival {
 		if (type !== "start_task" && type !== "resume_task") return batch
 		const first = this.firstArrivals.get(commandId)
-		if (first) return this.track(first.openTaskId, 1)
-		this.firstArrivals.set(commandId, batch)
-		return batch
+		const arrival = first ? this.track(first.openTaskId, 1) : batch
+		// A later session goes on from here: a start that runs before then can replace the task this one may close.
+		this.firstArrivals.set(commandId, arrival)
+		return arrival
 	}
 
 	private track(openTaskId: string | undefined, commandCount: number): ZooRemoteCommandArrival {
