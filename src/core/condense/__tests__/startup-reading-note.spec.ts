@@ -1,3 +1,4 @@
+import * as foldedContext from "../foldedFileContext"
 import Anthropic from "@anthropic-ai/sdk"
 import * as fs from "fs"
 import * as fileSystem from "fs/promises"
@@ -12,6 +13,8 @@ import { convertToOpenAiMessages } from "../../../api/transform/openai-format"
 import { convertAnthropicMessageToGemini } from "../../../api/transform/gemini-format"
 import { convertToVsCodeLmMessages } from "../../../api/transform/vscode-lm-format"
 import { manageContext } from "../../context-management"
+import { formatEnvironmentBlock } from "../../environment/environmentSnapshots"
+import { projectEnvironmentHistory } from "../../task/projectEnvironmentHistory"
 import { readApiMessages, saveApiMessages, type ApiMessage } from "../../task-persistence/apiMessages"
 import { getEffectiveApiHistory, STARTUP_READING_NOTE, summarizeConversation } from "../index"
 
@@ -118,16 +121,18 @@ describe("startup-reading note", () => {
 			const readWorkspaceFile = vi.spyOn(vscode.workspace.fs, "readFile")
 			const executeCommand = vi.spyOn(vscode.commands, "executeCommand")
 			const provider = createProvider()
+			const collect = vi.fn(async () => [environmentDetails])
 			const result = await summarizeConversation({
 				messages: initialHistory(),
 				apiHandler: provider.apiHandler,
 				systemPrompt: "Current mode instructions require reading rules and an applicable skill",
 				taskId: "startup-reading",
 				isAutomaticTrigger,
-				environmentDetails,
+				environmentDetails: collect,
 				cwd: "/workspace",
 			})
 			expect(result.error).toBeUndefined()
+			expect(collect).toHaveBeenCalledTimes(isAutomaticTrigger ? 1 : 0)
 			expect(STARTUP_READING_NOTE).toBe(expectedNote)
 			const summary = getEffectiveApiHistory(result.messages)[0]
 			const content = summary.content as Anthropic.Messages.TextBlockParam[]
@@ -140,8 +145,12 @@ describe("startup-reading note", () => {
 			expect(result.summary).toBe(summaryText)
 			expect(provider.countTokens).toHaveBeenCalledWith([
 				{ type: "text", text: "Current mode instructions require reading rules and an applicable skill" },
-				...content,
+				...content.filter((block) => block.text !== environmentDetails),
 			])
+			expect(provider.countTokens).toHaveBeenCalledTimes(isAutomaticTrigger ? 2 : 1)
+			if (isAutomaticTrigger)
+				expect(provider.countTokens).toHaveBeenLastCalledWith([{ type: "text", text: environmentDetails }])
+			expect(result.newContextTokens).toBe(isAutomaticTrigger ? 200 : 100)
 			for (const reader of [readFile, readFileCallback, readFileSync, readWorkspaceFile, executeCommand]) {
 				expect(reader).not.toHaveBeenCalled()
 			}
@@ -149,6 +158,129 @@ describe("startup-reading note", () => {
 			expect(provider.createMessage.mock.calls[0][2]).toBeUndefined()
 		},
 	)
+
+	it("waits for the provider to finish before reading terminal observations", async () => {
+		const provider = createProvider()
+		const collect = vi.fn(async () => [environmentDetails])
+		let finish!: () => void
+		const pending = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		const waiting = vi.fn()
+		provider.createMessage.mockImplementationOnce(() =>
+			(async function* () {
+				yield { type: "text" as const, text: summaryText }
+				waiting()
+				await pending
+			})(),
+		)
+		const result = summarizeConversation({
+			isAutomaticTrigger: true,
+			messages: initialHistory(),
+			apiHandler: provider.apiHandler,
+			systemPrompt: "system",
+			taskId: "pending-summary",
+			environmentDetails: collect,
+		})
+		try {
+			await vi.waitFor(() => expect(waiting).toHaveBeenCalledOnce())
+			expect(collect).not.toHaveBeenCalled()
+		} finally {
+			finish()
+		}
+		expect((await result).summary).toContain(summaryText)
+		expect(collect).toHaveBeenCalledOnce()
+	})
+
+	it.each([true, false])("preserves a consumed observation when counting succeeds=%s", async (success) => {
+		const provider = createProvider()
+		provider.countTokens.mockResolvedValueOnce(41).mockResolvedValueOnce(7)
+		if (success) provider.countTokens.mockResolvedValueOnce(5)
+		else provider.countTokens.mockRejectedValueOnce(new Error("tokenizer unavailable"))
+		const collect = vi.fn(async () => [" ", environmentDetails, "second block"])
+		const result = await summarizeConversation({
+			messages: initialHistory(),
+			apiHandler: provider.apiHandler,
+			systemPrompt: "system",
+			taskId: "live-count",
+			isAutomaticTrigger: true,
+			environmentDetails: collect,
+			metadata: {
+				taskId: "live-count",
+				tools: [{ type: "function", function: { name: "read_file", parameters: { type: "object" } } }],
+			},
+		})
+		expect(collect).toHaveBeenCalledOnce()
+		const extra = [
+			{ type: "text", text: environmentDetails },
+			{ type: "text", text: "second block" },
+		]
+		expect(provider.countTokens).toHaveBeenCalledTimes(3)
+		expect(provider.countTokens).toHaveBeenLastCalledWith(extra)
+		expect(result.messages.at(-1)?.content.slice(-3)).toEqual([...extra, noteBlock])
+		expect(result.newContextTokens).toBe(
+			48 + (success ? 5 : Buffer.byteLength(environmentDetails + "second block")),
+		)
+	})
+
+	it.each([1, 2])("leaves observations unread when token count %i fails", async (failure) => {
+		const provider = createProvider()
+		const collect = vi.fn(async () => [environmentDetails])
+		if (failure === 2) provider.countTokens.mockResolvedValueOnce(100)
+		provider.countTokens.mockRejectedValueOnce(new Error("count failed"))
+		await expect(
+			summarizeConversation({
+				messages: initialHistory(),
+				apiHandler: provider.apiHandler,
+				systemPrompt: "system",
+				taskId: "late-observations",
+				isAutomaticTrigger: true,
+				environmentDetails: collect,
+				metadata: {
+					taskId: "late-observations",
+					tools: [{ type: "function", function: { name: "read_file", parameters: { type: "object" } } }],
+				},
+			}),
+		).rejects.toThrow("count failed")
+		expect(provider.countTokens).toHaveBeenCalledTimes(failure)
+		expect(collect).not.toHaveBeenCalled()
+	})
+
+	it("projects old snapshots out of the summary request and keeps generated snapshots replaceable", async () => {
+		const text = (text: string) => ({ type: "text" as const, text })
+		const oldState = formatEnvironmentBlock("current_environment", "old mode")
+		const recentState = formatEnvironmentBlock("current_environment", "recent mode")
+		const freshState = formatEnvironmentBlock("current_environment", "state after summary")
+		const workspace = formatEnvironmentBlock("workspace_snapshot", "workspace files")
+		const observations = formatEnvironmentBlock("environment_observations", "unique output")
+		const messages: ApiMessage[] = [
+			{ role: "user", content: [text("First request"), text(oldState), text(observations)] },
+			{ role: "assistant", content: "Progress" },
+			{ role: "user", content: [text("Next step"), text(recentState)] },
+		]
+		const provider = createProvider()
+
+		const result = await summarizeConversation({
+			messages,
+			apiHandler: provider.apiHandler,
+			systemPrompt: "instructions",
+			taskId: "environment-state",
+			isAutomaticTrigger: true,
+			environmentDetails: [recentState, workspace],
+		})
+
+		expect(result.error).toBeUndefined()
+		const request = JSON.stringify(provider.createMessage.mock.calls[0][1])
+		expect(request).not.toContain("old mode")
+		expect(request).toContain("recent mode")
+		expect(request).toContain("unique output")
+		expect(messages[0].content).toContainEqual(text(oldState))
+		const summary = getEffectiveApiHistory(result.messages)[0]
+		expect(summary.content).toEqual(expect.arrayContaining([text(recentState), text(workspace)]))
+		const projected = projectEnvironmentHistory([summary, { role: "user", content: [text(freshState)] }])
+		expect(projected[0].content).not.toContainEqual(text(recentState))
+		expect(projected[0].content).toContainEqual(text(workspace))
+	})
 
 	it("creates the note without file reads or tool execution", async () => {
 		const readFile = vi.mocked(fileSystem.readFile)
@@ -160,6 +292,9 @@ describe("startup-reading note", () => {
 	})
 
 	it.each(["failed", "empty", "skipped"])("%s condensation adds no note", async (outcome) => {
+		const fold = vi
+			.spyOn(foldedContext, "generateFoldedFileContext")
+			.mockResolvedValue({ content: "", sections: [], filesProcessed: 0, filesSkipped: 1, characterCount: 0 })
 		const provider = createProvider(outcome === "empty" ? " \n " : summaryText)
 		if (outcome === "failed") {
 			provider.createMessage.mockImplementation(() =>
@@ -170,12 +305,20 @@ describe("startup-reading note", () => {
 			)
 		}
 		const messages = outcome === "skipped" ? initialHistory().slice(0, 1) : initialHistory()
+		const collect = vi.fn(async () => [environmentDetails])
 		const result = await summarizeConversation({
+			isAutomaticTrigger: true,
 			messages,
+			filesReadByRoo: ["sample.ts"],
+			cwd: process.cwd(),
 			apiHandler: provider.apiHandler,
 			systemPrompt: "Current mode instructions",
 			taskId: "startup-reading",
+			environmentDetails: collect,
 		})
+		expect(fold).not.toHaveBeenCalled()
+		fold.mockRestore()
+		expect(collect).not.toHaveBeenCalled()
 		expect(result.messages).toEqual(messages)
 		expect(result.error).toBeTruthy()
 		expect(result.summary).toBe("")

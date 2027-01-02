@@ -13,7 +13,13 @@ import { TerminalRegistry } from "../TerminalRegistry"
 const PAGER = process.platform === "win32" ? "" : "cat"
 
 vi.mock("execa", () => ({
-	execa: vi.fn(),
+	execa: vi.fn(() => (_strings: TemplateStringsArray, command: string) => ({
+		pid: undefined,
+		iterable: async function* () {
+			yield command === "test" ? "output\n" : command + "\n"
+		},
+	})),
+	ExecaError: class extends Error {},
 }))
 
 describe("TerminalRegistry", () => {
@@ -140,6 +146,91 @@ describe("TerminalRegistry", () => {
 	})
 
 	describe("getOrCreateTerminal", () => {
+		it.each(["same", "other"])("does not reuse a running shell for %s", async (taskId) => {
+			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "same", "vscode")
+			first.busy = false
+			first.running = true
+			expect(await TerminalRegistry.getOrCreateTerminal("/test/path", taskId, "vscode")).not.toBe(first)
+			first.running = false
+			expect(await TerminalRegistry.getOrCreateTerminal("/test/path", "same", "vscode")).toBe(first)
+		})
+
+		it.each([true, false])("keeps queued output with its task during transfer (released=%s)", async (released) => {
+			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "owner", "vscode")
+			if (!(first instanceof Terminal)) throw new Error("Expected a VS Code terminal")
+			const pending = vi.spyOn(first, "getProcessesWithOutput").mockReturnValue([new TerminalProcess(first)])
+			if (released) TerminalRegistry.releaseTerminalsForTask("owner")
+			const other = await TerminalRegistry.getOrCreateTerminal("/test/path", "successor", "vscode")
+			expect(other).not.toBe(first)
+			expect(TerminalRegistry.getBackgroundTerminals(false, "successor")).not.toContain(first)
+			expect(TerminalRegistry.getBackgroundTerminals(false, "owner").includes(first)).toBe(released)
+			pending.mockReturnValue([])
+			expect(await TerminalRegistry.getOrCreateTerminal("/test/path", "third", "vscode")).toBe(first)
+		})
+
+		it("keeps a detached command readable across reuse until its summary is saved", async () => {
+			const terminal = await TerminalRegistry.getOrCreateTerminal("/test/path", "reuse", "execa")
+			if (!(terminal instanceof ExecaTerminal)) throw new Error("Expected an Execa terminal")
+			const done = vi.fn()
+			const command = terminal.runCommand("test", {
+				onLine: vi.fn(),
+				onCompleted: done,
+				onShellExecutionStarted: vi.fn(),
+				onShellExecutionComplete: vi.fn(),
+			})
+			command.continue()
+			await vi.waitFor(() => expect(done).toHaveBeenCalledOnce())
+			const commits: Array<() => void> = []
+			expect(terminal.getUnretrievedOutput(commits)).toBe("output\n")
+			const later = terminal.runCommand("later", {
+				onLine: vi.fn(),
+				onCompleted: vi.fn(),
+				onShellExecutionStarted: vi.fn(),
+				onShellExecutionComplete: vi.fn(),
+			})
+			await later
+			expect(terminal.getProcessesWithOutput()).toEqual([command])
+			for (const commit of commits) commit()
+			expect(terminal.getProcessesWithOutput()).toEqual([])
+			expect(terminal.getUnretrievedOutput()).toBe("")
+		})
+		it("retains recent unread terminals without closing user tabs or evicting the live owner", async () => {
+			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "live", "vscode")
+			if (!(first instanceof Terminal)) throw new Error("Expected a VS Code terminal")
+			vi.spyOn(first, "getProcessesWithOutput").mockReturnValue([new TerminalProcess(first)])
+			const active = ["busy", "running"].map((flag) => {
+				const terminal = TerminalRegistry.createTerminal("/test/path", "vscode") as Terminal
+				terminal.taskId = flag
+				const capture = new TerminalProcess(terminal)
+				vi.spyOn(capture, "hasUnretrievedOutput").mockReturnValue(true)
+				terminal.completedProcesses.push(capture)
+				terminal.busy = flag === "busy"
+				terminal.running = flag === "running"
+				TerminalRegistry.releaseTerminalsForTask(flag)
+				return terminal
+			})
+			const count = TerminalRegistry["maxIdleCaptures"]
+			const retired = []
+			for (let i = 0; i < count + 1; i++) {
+				const owner = String(i)
+				const terminal = await TerminalRegistry.getOrCreateTerminal("/test/path", owner, "vscode")
+				if (!(terminal instanceof Terminal)) throw new Error("Expected a VS Code terminal")
+				const capture = new TerminalProcess(terminal)
+				vi.spyOn(capture, "hasUnretrievedOutput").mockReturnValue(true)
+				terminal.completedProcesses.push(capture)
+				retired.push(terminal)
+				TerminalRegistry.releaseTerminalsForTask(owner)
+			}
+			expect(TerminalRegistry.getTerminals(false, "live")).toContain(first)
+			expect(TerminalRegistry.getBackgroundTerminals(true)).toContain(active[0])
+			expect(TerminalRegistry.getBackgroundTerminals(false)).toEqual([active[1], ...retired])
+			expect(TerminalRegistry.getBackgroundTerminals(false, String(count))).toEqual([retired[0], retired.at(-1)])
+			expect(retired[0].terminal.dispose).not.toHaveBeenCalled()
+			expect(retired[0].getProcessesWithOutput()).toEqual([])
+			expect(await TerminalRegistry.getOrCreateTerminal("/test/path", "next", "vscode")).toBe(retired[0])
+			expect(active[0].getProcessesWithOutput()).toHaveLength(1)
+			expect(active[1].getProcessesWithOutput()).toHaveLength(1)
+		})
 		it("reuses an idle VS Code terminal when the selected profile is unchanged", async () => {
 			const first = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
 			const second = await TerminalRegistry.getOrCreateTerminal("/test/path", "task", "vscode")
@@ -181,6 +272,62 @@ describe("TerminalRegistry", () => {
 
 			expect(second).not.toBe(first)
 			expect(mockCreateTerminal).toHaveBeenCalledTimes(2)
+		})
+
+		it("reads completed commands in order exactly once when the same task reuses Execa", async () => {
+			const terminal = await TerminalRegistry.getOrCreateTerminal("/test/path", "owner", "execa")
+			if (!(terminal instanceof ExecaTerminal)) throw new Error("Expected an Execa terminal")
+			for (const name of ["first", "second", "third"]) {
+				const done = vi.fn()
+				const command = terminal.runCommand(name, {
+					onLine: vi.fn(),
+					onCompleted: done,
+					onShellExecutionStarted: vi.fn(),
+					onShellExecutionComplete: vi.fn(),
+				})
+				command.continue()
+				await command
+				await vi.waitFor(() => expect(done).toHaveBeenCalledExactlyOnceWith(name + "\n", command))
+				expect(await TerminalRegistry.getOrCreateTerminal("/test/path", "owner", "execa")).toBe(terminal)
+			}
+			const commits: Array<() => void> = []
+			const observed = terminal.getUnretrievedOutput(commits)
+			expect(observed).toBe("first\nsecond\nthird\n")
+			expect(terminal.getUnretrievedOutput([])).toBe(observed)
+			expect(terminal.getLastCommand()).toBe("third")
+			for (const commit of commits) commit()
+			expect(terminal.getUnretrievedOutput()).toBe("")
+		})
+
+		it("reuses a finished Execa process and bounds the released capture queue", async () => {
+			const limit = TerminalRegistry["maxIdleCaptures"]
+			const released = []
+			for (let i = 0; i <= limit; i++) {
+				const owner = "execa-" + i
+				const terminal = await TerminalRegistry.getOrCreateTerminal("/test/path", owner, "execa")
+				if (!(terminal instanceof ExecaTerminal)) throw new Error("Expected an Execa terminal")
+				const done = vi.fn()
+				const command = terminal.runCommand("test", {
+					onLine: vi.fn(),
+					onCompleted: done,
+					onShellExecutionStarted: vi.fn(),
+					onShellExecutionComplete: vi.fn(),
+				})
+				expect(terminal.running).toBe(true)
+				command.continue()
+				await command
+				await vi.waitFor(() => expect(done).toHaveBeenCalledExactlyOnceWith("output\n", command))
+				expect(terminal.running).toBe(false)
+				expect(terminal.busy).toBe(false)
+				expect(await TerminalRegistry.getOrCreateTerminal("/test/path", owner, "execa")).toBe(terminal)
+				expect(command.hasUnretrievedOutput()).toBe(true)
+				released.push(terminal)
+				TerminalRegistry.releaseTerminalsForTask(owner)
+			}
+			const held = TerminalRegistry.getBackgroundTerminals(false)
+			expect(held).toHaveLength(limit)
+			expect(held).not.toContain(released[0])
+			expect(held).toContain(released.at(-1))
 		})
 
 		it("continues to reuse Execa terminals when the VS Code profile changes", async () => {

@@ -135,7 +135,21 @@ export abstract class BaseTerminalProcess extends EventEmitter<RooTerminalProces
 	 * The final line may lack a carriage return if the program didn't send one.
 	 * @returns The unretrieved output
 	 */
-	abstract getUnretrievedOutput(): string
+	abstract getUnretrievedOutput(onCommit?: Array<() => void>): string
+
+	/** A summary can be discarded while the provider counts tokens. Only acknowledge its own prefix. */
+	protected noteRetrieved(length: number, onCommit?: Array<() => void>) {
+		if (!onCommit) {
+			this.lastRetrievedIndex += length
+			return
+		}
+		const offset = this.lastRetrievedIndex
+		const prefix = this.fullOutput.slice(offset, offset + length)
+		onCommit.push(() => {
+			if (this.lastRetrievedIndex === offset && this.fullOutput.startsWith(prefix, offset))
+				this.lastRetrievedIndex += length
+		})
+	}
 
 	/**
 	 * Clears the internal output buffer when all content has been retrieved.

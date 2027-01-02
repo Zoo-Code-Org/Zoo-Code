@@ -86,7 +86,7 @@ vi.mock("vscode", () => {
 })
 
 vi.mock("../../environment/getEnvironmentDetails", () => ({
-	getEnvironmentDetails: vi.fn().mockResolvedValue(""),
+	getEnvironmentDetails: vi.fn().mockResolvedValue([]),
 }))
 
 vi.mock("../../ignore/RooIgnoreController")

@@ -1,6 +1,7 @@
 // npx vitest run integrations/terminal/__tests__/ExecaTerminalProcess.spec.ts
 
 const mockPid = 12345
+let mockOutput: string
 
 vitest.mock("execa", () => {
 	const mockKill = vitest.fn()
@@ -9,7 +10,7 @@ vitest.mock("execa", () => {
 			pid: mockPid,
 			iterable: (_opts: Record<string, unknown>) =>
 				(async function* () {
-					yield "test output\n"
+					yield mockOutput
 				})(),
 			kill: mockKill,
 		})
@@ -38,6 +39,7 @@ describe("ExecaTerminalProcess", () => {
 
 	beforeEach(() => {
 		originalEnv = { ...process.env }
+		mockOutput = "test output\n"
 		BaseTerminal.setExecaShellPath(undefined)
 		mockTerminal = {
 			provider: "execa",
@@ -62,6 +64,43 @@ describe("ExecaTerminalProcess", () => {
 		clearAllMocks()
 	})
 
+	it("emits the unterminated tail before completion through run", async () => {
+		mockTerminal.process = terminalProcess
+		mockTerminal.busy = true
+		mockOutput = "tail"
+		const line = vi.fn()
+		terminalProcess.on("line", line)
+		terminalProcess.on("completed", () => expect(line).toHaveBeenCalledExactlyOnceWith("tail"))
+		await terminalProcess.run("echo test")
+		expect(line).toHaveBeenCalledExactlyOnceWith("tail")
+		expect(terminalProcess.hasUnretrievedOutput()).toBe(false)
+	})
+
+	it("keeps an uncommitted observation and acknowledges only the collected prefix", () => {
+		terminalProcess["fullOutput"] = "observed\n"
+		const discarded: Array<() => void> = []
+		expect(terminalProcess.getUnretrievedOutput(discarded)).toBe("observed\n")
+		expect(terminalProcess.hasUnretrievedOutput()).toBe(true)
+		const accepted: Array<() => void> = []
+		expect(terminalProcess.getUnretrievedOutput(accepted)).toBe("observed\n")
+		terminalProcess["fullOutput"] += "later\n"
+		for (const acknowledge of accepted) acknowledge()
+		expect(terminalProcess.getUnretrievedOutput()).toBe("later\n")
+		expect(terminalProcess.hasUnretrievedOutput()).toBe(false)
+	})
+
+	it("retains a final partial line while running and drains it exactly once when idle", () => {
+		mockTerminal.process = terminalProcess
+		mockTerminal.busy = true
+		terminalProcess["fullOutput"] = "line\nunterminated"
+		expect(terminalProcess.getUnretrievedOutput()).toBe("line\n")
+		expect(terminalProcess.hasUnretrievedOutput()).toBe(true)
+		expect(terminalProcess.getUnretrievedOutput()).toBe("")
+		mockTerminal.process = new ExecaTerminalProcess(mockTerminal)
+		expect(terminalProcess.getUnretrievedOutput()).toBe("unterminated")
+		expect(terminalProcess.hasUnretrievedOutput()).toBe(false)
+		expect(terminalProcess.getUnretrievedOutput()).toBe("")
+	})
 	describe("UTF-8 encoding fix", () => {
 		/**
 		 * Clears the locale variables so the assertion does not depend on the locale of the
@@ -170,6 +209,18 @@ describe("ExecaTerminalProcess", () => {
 			terminalProcess.on("completed", spy)
 			await terminalProcess.run("echo test")
 			expect(spy).toHaveBeenCalledWith("test output\n")
+		})
+
+		it("does not clear another execution's stream when its predecessor finishes", async () => {
+			mockTerminal.process = terminalProcess
+			const running = terminalProcess.run("echo test")
+			expect(mockTerminal.setActiveStream).toHaveBeenCalledWith(expect.any(Object), mockPid)
+			mockTerminal.process = new ExecaTerminalProcess(mockTerminal)
+			mockTerminal.running = mockTerminal.busy = true
+			await running
+			expect(mockTerminal.setActiveStream).toHaveBeenCalledOnce()
+			expect(mockTerminal.running).toBe(true)
+			expect(mockTerminal.busy).toBe(true)
 		})
 
 		it("should set and clear active stream", async () => {

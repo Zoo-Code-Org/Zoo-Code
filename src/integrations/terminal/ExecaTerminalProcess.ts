@@ -21,7 +21,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		this.terminalRef = new WeakRef(terminal)
 
 		this.once("completed", () => {
-			this.terminal.busy = false
+			if (!this.terminal.process || this.terminal.process === this) this.terminal.busy = false
 		})
 	}
 
@@ -149,8 +149,12 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			this.subprocess = undefined
 		}
 
-		this.terminal.setActiveStream(undefined)
-		this.emitRemainingBufferIfListening()
+		// Execa has no VS Code shell-end event. Return only this command's slot to the registry.
+		if (!this.terminal.process || this.terminal.process === this) {
+			this.terminal.setActiveStream(undefined)
+			this.terminal.running = false
+		}
+		this.emitRemainingBufferIfListening(true)
 		this.stopHotTimer()
 		this.emit("completed", this.fullOutput)
 		this.emit("continue")
@@ -227,8 +231,15 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		return this.lastRetrievedIndex < this.fullOutput.length
 	}
 
-	public override getUnretrievedOutput() {
+	public override getUnretrievedOutput(onCommit?: Array<() => void>) {
 		const output = this.fullOutput.slice(this.lastRetrievedIndex)
+		// The final fragment may never receive another newline. A later process can
+		// already own the busy flag while this one is in the completed queue.
+		const terminal = this.terminalRef.deref()
+		if (!terminal?.busy || terminal.process !== this) {
+			this.noteRetrieved(output.length, onCommit)
+			return output
+		}
 		let index = output.lastIndexOf("\n")
 
 		if (index === -1) {
@@ -236,7 +247,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		}
 
 		index++
-		this.lastRetrievedIndex += index
+		this.noteRetrieved(index, onCommit)
 
 		// console.log(
 		// 	`[ExecaTerminalProcess#getUnretrievedOutput] fullOutput.length=${this.fullOutput.length} lastRetrievedIndex=${this.lastRetrievedIndex}`,
@@ -246,12 +257,14 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		return output.slice(0, index)
 	}
 
-	private emitRemainingBufferIfListening() {
+	private emitRemainingBufferIfListening(completed = false) {
 		if (!this.isListening) {
 			return
 		}
 
-		const output = this.getUnretrievedOutput()
+		// Once the stream ends, no further newline can arrive.
+		const output = completed ? this.fullOutput.slice(this.lastRetrievedIndex) : this.getUnretrievedOutput()
+		if (completed) this.lastRetrievedIndex = this.fullOutput.length
 
 		if (output !== "") {
 			this.emit("line", output)

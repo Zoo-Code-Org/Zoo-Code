@@ -6,6 +6,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { t } from "../../i18n"
 import { ApiHandler, ApiHandlerCreateMessageMetadata } from "../../api"
 import { ApiMessage } from "../task-persistence/apiMessages"
+import { projectEnvironmentHistory } from "../task/projectEnvironmentHistory"
 import { StreamStopError } from "../../api/providers/utils/stream-stop-error"
 import { maybeRemoveImageBlocks } from "../../api/transform/image-cleaning"
 import { findLast } from "../../shared/array"
@@ -308,7 +309,7 @@ export type SummarizeConversationOptions = {
 	isAutomaticTrigger?: boolean
 	customCondensingPrompt?: string
 	metadata?: ApiHandlerCreateMessageMetadata
-	environmentDetails?: string
+	environmentDetails?: readonly string[] | (() => Promise<readonly string[]>)
 	filesReadByRoo?: string[]
 	cwd?: string
 	rooIgnoreController?: RooIgnoreController
@@ -385,7 +386,7 @@ export async function summarizeConversation(options: SummarizeConversationOption
 
 	// Inject synthetic tool_results for orphan tool_calls to prevent API rejections
 	// (e.g., when user triggers condense after receiving attempt_completion but before responding)
-	const messagesWithToolResults = injectSyntheticToolResults(messagesToSummarize)
+	const messagesWithToolResults = injectSyntheticToolResults(projectEnvironmentHistory(messagesToSummarize))
 
 	// Transform tool_use and tool_result blocks to text representations.
 	// This is necessary because some providers (like Bedrock via LiteLLM) require the `tools` parameter
@@ -522,14 +523,11 @@ ${commandBlocks}
 		}
 	}
 
-	// Add environment details as a separate text block if provided AND this is an automatic trigger.
-	// For manual condensing, fresh environment details will be injected on the next turn.
-	// For automatic condensing, the API request is already in progress so we need them in the summary.
-	if (isAutomaticTrigger && environmentDetails?.trim()) {
-		summaryContent.push({
-			type: "text",
-			text: environmentDetails,
-		})
+	// Pre-collected blocks can be counted exactly without draining any live output.
+	if (isAutomaticTrigger && typeof environmentDetails !== "function") {
+		for (const text of environmentDetails ?? []) {
+			if (text.trim()) summaryContent.push({ type: "text", text })
+		}
 	}
 
 	summaryContent.push({ type: "text", text: STARTUP_READING_NOTE })
@@ -591,7 +589,22 @@ ${commandBlocks}
 		toolTokens = await apiHandler.countTokens([{ text: toolsText, type: "text" }])
 	}
 
-	const newContextTokens = messageTokens + toolTokens
+	let newContextTokens = messageTokens + toolTokens
+	// Finish fallible provider work before draining single-use terminal and file notices.
+	if (isAutomaticTrigger && typeof environmentDetails === "function") {
+		const blocks = (await environmentDetails())
+			.filter((text) => text.trim())
+			.map((text) => ({ type: "text" as const, text }))
+		if (blocks.length) {
+			summaryContent.splice(summaryContent.length - 1, 0, ...blocks)
+			try {
+				newContextTokens += await apiHandler.countTokens(blocks)
+			} catch {
+				// These observations cannot be collected again. Keep them even if the tokenizer fails.
+				for (const block of blocks) newContextTokens += Buffer.byteLength(block.text, "utf8")
+			}
+		}
+	}
 	return { messages: newMessages, summary, cost, newContextTokens, condenseId }
 }
 

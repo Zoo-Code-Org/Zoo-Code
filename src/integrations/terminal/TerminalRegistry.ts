@@ -19,6 +19,14 @@ import { ShellIntegrationManager } from "./ShellIntegrationManager"
 
 export class TerminalRegistry {
 	private static terminals: RooTerminal[] = []
+	// Releasing a terminal clears its scheduling owner, not the owner of unread output.
+	private static readonly releasedOwner = new WeakMap<RooTerminal, { taskId: string; order: number }>()
+	private static releaseOrder = 0
+	private static readonly maxIdleCaptures = 8
+
+	private static hasPendingOutput(terminal: RooTerminal) {
+		return terminal.process?.hasUnretrievedOutput() || terminal.getProcessesWithOutput().length > 0
+	}
 	private static nextTerminalId = 1
 	private static disposables: vscode.Disposable[] = []
 	private static isInitialized = false
@@ -228,7 +236,7 @@ export class TerminalRegistry {
 		// matching directory.
 		if (taskId) {
 			terminal = terminals.find((t) => {
-				if (t.busy || t.taskId !== taskId || t.provider !== provider || t.reuseKey !== reuseKey) {
+				if (t.busy || t.running || t.taskId !== taskId || t.provider !== provider || t.reuseKey !== reuseKey) {
 					return false
 				}
 
@@ -245,7 +253,7 @@ export class TerminalRegistry {
 		// Second priority: Find any available terminal with matching directory.
 		if (!terminal) {
 			terminal = terminals.find((t) => {
-				if (t.busy || t.provider !== provider || t.reuseKey !== reuseKey) {
+				if (t.busy || t.running || t.provider !== provider || t.reuseKey !== reuseKey) {
 					return false
 				}
 
@@ -255,7 +263,9 @@ export class TerminalRegistry {
 					return false
 				}
 
-				return arePathsEqual(vscode.Uri.file(cwd).fsPath, terminalCwd)
+				if (!arePathsEqual(vscode.Uri.file(cwd).fsPath, terminalCwd)) return false
+				const owner = t.taskId ?? this.releasedOwner.get(t)?.taskId
+				return owner === taskId || !this.hasPendingOutput(t)
 			})
 		}
 
@@ -264,6 +274,7 @@ export class TerminalRegistry {
 			terminal = this.createTerminal(cwd, provider)
 		}
 
+		this.releasedOwner.delete(terminal)
 		terminal.taskId = taskId
 
 		return terminal
@@ -275,8 +286,8 @@ export class TerminalRegistry {
 	 * @param id The terminal ID
 	 * @returns The unretrieved output as a string, or empty string if terminal not found
 	 */
-	public static getUnretrievedOutput(id: number): string {
-		return this.getTerminalById(id)?.getUnretrievedOutput() ?? ""
+	public static getUnretrievedOutput(id: number, onCommit?: Array<() => void>): string {
+		return this.getTerminalById(id)?.getUnretrievedOutput(onCommit) ?? ""
 	}
 
 	/**
@@ -319,13 +330,15 @@ export class TerminalRegistry {
 	 * @param busy Whether to get busy or non-busy terminals
 	 * @returns Array of Terminal objects
 	 */
-	public static getBackgroundTerminals(busy?: boolean): RooTerminal[] {
+	public static getBackgroundTerminals(busy?: boolean, reader?: string): RooTerminal[] {
 		return this.getAllTerminals().filter((t) => {
 			// Only get background terminals (taskId undefined).
 			if (t.taskId !== undefined) {
 				return false
 			}
 
+			const owner = this.releasedOwner.get(t)?.taskId
+			if (reader !== undefined && owner !== undefined && owner !== reader) return false
 			// If busy is undefined, return all background terminals.
 			if (busy === undefined) {
 				return t.getProcessesWithOutput().length > 0 || t.process?.hasUnretrievedOutput()
@@ -383,6 +396,7 @@ export class TerminalRegistry {
 					}
 				}
 
+				this.releasedOwner.set(terminal, { taskId, order: ++this.releaseOrder })
 				terminal.taskId = undefined
 			}
 		})
@@ -390,6 +404,30 @@ export class TerminalRegistry {
 
 	private static getAllTerminals(): RooTerminal[] {
 		this.terminals = this.terminals.filter((t) => !t.isClosed())
+		// Keep a small window for recently switched tasks. Retire only idle collectors,
+		// never a running command or a user-owned VS Code terminal tab.
+		const held = this.terminals.filter(
+			(t) =>
+				!t.busy &&
+				!t.running &&
+				t.taskId === undefined &&
+				this.releasedOwner.has(t) &&
+				this.hasPendingOutput(t),
+		)
+		if (held.length > this.maxIdleCaptures) {
+			held.sort((a, b) => (this.releasedOwner.get(b)?.order ?? 0) - (this.releasedOwner.get(a)?.order ?? 0))
+			for (const old of held.slice(this.maxIdleCaptures)) {
+				if (old instanceof Terminal) {
+					// The editor tab can still be used interactively. Drop only the expired
+					// capture and keep its registry entry for reuse and close handling.
+					old.completedProcesses.length = 0
+					old.process = undefined
+					this.releasedOwner.delete(old)
+				} else {
+					this.removeTerminal(old.id)
+				}
+			}
+		}
 		return this.terminals
 	}
 

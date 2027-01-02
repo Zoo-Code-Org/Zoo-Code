@@ -467,8 +467,6 @@ export class TerminalProcess extends BaseTerminalProcess {
 				)
 			}
 
-			this.terminal.activeShellExecution = undefined
-
 			this.cleanupScriptFile()
 
 			this.isHot = false
@@ -489,6 +487,15 @@ export class TerminalProcess extends BaseTerminalProcess {
 			// command is finished, we still want to consider it 'hot' in case
 			// so that api request stalls to let diagnostics catch up").
 			this.stopHotTimer()
+			// A D marker can precede the shell event. Retire only our own stream before reuse.
+			// The stream has ended here, so completion is proven even when the
+			// shell event never arrives; clear `running` so the terminal stays reusable.
+			if (this.terminal.process === this) {
+				this.terminal.activeShellExecution = undefined
+				if (sawEndMarker && this.hasUnretrievedOutput()) this.terminal.completedProcesses.unshift(this)
+				this.terminal.process = undefined
+				this.terminal.running = false
+			}
 			this.emit("completed", this.stripCursorSequences(this.removeVSCodeShellIntegration(this.fullOutput)))
 			this.emit("continue")
 		} catch (error) {
@@ -694,7 +701,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 		return this.lastRetrievedIndex < this.fullOutput.length
 	}
 
-	public override getUnretrievedOutput(): string {
+	public override getUnretrievedOutput(onCommit?: Array<() => void>): string {
 		// Get raw unretrieved output
 		let outputToProcess = this.fullOutput.slice(this.lastRetrievedIndex)
 
@@ -733,7 +740,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 		}
 
 		// Update index and slice output
-		this.lastRetrievedIndex += endIndex
+		this.noteRetrieved(endIndex, onCommit)
 		outputToProcess = outputToProcess.slice(0, endIndex)
 
 		// Clean and return output

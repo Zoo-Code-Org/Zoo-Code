@@ -1,3 +1,4 @@
+import { usesOpenRouterPromptCache } from "./utils/prompt-cache"
 import { Anthropic } from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 import { z } from "zod"
@@ -8,7 +9,6 @@ import {
 	openRouterDefaultModelId,
 	openRouterDefaultModelInfo,
 	OPENROUTER_DEFAULT_PROVIDER_NAME,
-	OPEN_ROUTER_PROMPT_CACHING_MODELS,
 	DEEP_SEEK_DEFAULT_TEMPERATURE,
 	providerIdentifiers,
 } from "@roo-code/types"
@@ -59,20 +59,6 @@ type OpenRouterChatCompletionParams = OpenAI.Chat.ChatCompletionCreateParams & {
 	// prompt-cache affinity across consecutive requests of one task.
 	session_id?: string
 }
-
-// Normalized copy of the static prompt-caching allowlist for the fallback
-// lookup (#2502). Aliases are stripped of their leading `~` and dots in
-// version numbers are replaced with hyphens, so a request id and an allowlist
-// entry match regardless of which spelling each side uses (e.g.
-// `anthropic/claude-3.5-sonnet` vs `anthropic/claude-3-5-sonnet`). Built once
-// at module load; the resolved ModelInfo remains the primary authority.
-function normalizePromptCacheId(id: string): string {
-	return id.replace(/^~/, "").replace(/\./g, "-")
-}
-
-const OPEN_ROUTER_PROMPT_CACHING_MODELS_NORMALIZED = new Set(
-	Array.from(OPEN_ROUTER_PROMPT_CACHING_MODELS, normalizePromptCacheId),
-)
 
 // Zod schema for OpenRouter error response structure (for caught exceptions)
 const OpenRouterErrorResponseSchema = z.object({
@@ -350,10 +336,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		// (#2502). The fallback compares the normalized id (dots and `~`
 		// aliases folded) against the normalized allowlist, so both dot and
 		// hyphen spellings of a version number match in either direction.
-		if (
-			model.info.supportsPromptCache === true ||
-			OPEN_ROUTER_PROMPT_CACHING_MODELS_NORMALIZED.has(normalizePromptCacheId(modelId))
-		) {
+		if (usesOpenRouterPromptCache(model.info, modelId)) {
 			// OpenRouter aliases can be prefixed with `~` (e.g.
 			// `~google/gemini-*-latest`), so the provider prefix must be read
 			// after stripping it, or these ids would fall through to the

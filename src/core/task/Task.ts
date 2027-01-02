@@ -66,6 +66,11 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 // api
 import { ApiHandler, ApiHandlerCreateMessageMetadata, buildApiHandler } from "../../api"
+import {
+	usesBedrockPromptCache,
+	usesLiteLlmPromptCache,
+	usesOpenRouterPromptCache,
+} from "../../api/providers/utils/prompt-cache"
 import { disposeApiHandler } from "../../api/dispose-api-handler"
 import { ApiStream, ApiStreamUsageChunk, GroundingSource } from "../../api/transform/stream"
 import { maybeRemoveImageBlocks } from "../../api/transform/image-cleaning"
@@ -153,6 +158,8 @@ import { validateAndFixToolResultIds } from "./validateToolResultIds"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
 import { hoistToolResultsToFront } from "./hoistToolResultsToFront"
 import { prepareApiConversationMessage } from "./apiConversationHistory"
+import { getEnvironmentSnapshotKind } from "../environment/environmentSnapshots"
+import { projectEnvironmentHistory } from "./projectEnvironmentHistory"
 import { waitForThoughtSignatureDrain } from "./thoughtSignatureDrain"
 import { detachOnAbort } from "../../api/providers/utils/abort-signal"
 import { getApiRequestTimeout } from "../../api/providers/utils/timeout-config"
@@ -1658,9 +1665,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	/** Replaces the entire API conversation history and persists the new state. */
 	async overwriteApiConversationHistory(newHistory: ApiMessage[], persist = true) {
 		this.hydrateApiConversationHistory(newHistory)
-		if (persist) {
-			await this.saveApiConversationHistory(false)
-		}
+		return persist ? this.saveApiConversationHistory(false) : undefined
 	}
 
 	/**
@@ -2948,9 +2953,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					}
 				: {}),
 		}
-		// Generate environment details to include in the condensed summary
-		const environmentDetails = await getEnvironmentDetails(this, true)
-
 		const filesReadByRoo = await this.getFilesReadByRooSafely("condenseContext")
 
 		// A cancellation landing while the summarization inputs are gathered must
@@ -2974,7 +2976,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			isAutomaticTrigger: false,
 			customCondensingPrompt,
 			metadata,
-			environmentDetails,
 			filesReadByRoo,
 			cwd: this.cwd,
 			rooIgnoreController: this.rooIgnoreController,
@@ -4119,31 +4120,19 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// Add environment details to the existing last user message (which contains the tool_result)
 		// This avoids creating a new user message which would cause consecutive user messages
-		const environmentDetails = await getEnvironmentDetails(this, true)
-		let lastUserMsgIndex = -1
-		for (let i = this.apiConversationHistory.length - 1; i >= 0; i--) {
-			if (this.apiConversationHistory[i].role === "user") {
-				lastUserMsgIndex = i
-				break
-			}
-		}
-		if (lastUserMsgIndex >= 0) {
-			const lastUserMsg = this.apiConversationHistory[lastUserMsgIndex]
-			if (Array.isArray(lastUserMsg.content)) {
-				// Remove any existing environment_details blocks before adding fresh ones
-				const contentWithoutEnvDetails = lastUserMsg.content.filter(
-					(block: Anthropic.Messages.ContentBlockParam) => {
-						if (block.type === "text" && typeof block.text === "string") {
-							const isEnvironmentDetailsBlock =
-								block.text.trim().startsWith("<environment_details>") &&
-								block.text.trim().endsWith("</environment_details>")
-							return !isEnvironmentDetailsBlock
-						}
-						return true
-					},
-				)
-				// Add fresh environment details
-				lastUserMsg.content = [...contentWithoutEnvDetails, { type: "text" as const, text: environmentDetails }]
+		if (this.apiConversationHistory.some((message) => message.role === "user")) {
+			const environmentBlocks = await getEnvironmentDetails(this, true)
+			const lastUserMsg = findLast(this.apiConversationHistory, (message) => message.role === "user")
+			if (lastUserMsg) {
+				const content = Array.isArray(lastUserMsg.content) ? lastUserMsg.content : []
+				if (typeof lastUserMsg.content === "string" && lastUserMsg.content) {
+					content.push({ type: "text", text: lastUserMsg.content })
+				}
+				// The request projection supersedes snapshots while preserving saved observations.
+				lastUserMsg.content = [
+					...content,
+					...environmentBlocks.map((text) => ({ type: "text" as const, text })),
+				]
 			}
 		}
 
@@ -4325,28 +4314,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				currentUserContent.push(...(await currentItem.pendingContent))
 			}
 
-			const environmentDetails = await getEnvironmentDetails(this, currentIncludeFileDetails)
-
-			// Remove any existing environment_details blocks before adding fresh ones.
-			// This prevents duplicate environment details when resuming tasks,
-			// where the old user message content may already contain environment details from the previous session.
-			// We check for both opening and closing tags to ensure we're matching complete environment detail blocks,
-			// not just mentions of the tag in regular content.
-			const contentWithoutEnvDetails = currentUserContent.filter((block) => {
-				if (block.type === "text" && typeof block.text === "string") {
-					// Check if this text block is a complete environment_details block
-					// by verifying it starts with the opening tag and ends with the closing tag
-					const isEnvironmentDetailsBlock =
-						block.text.trim().startsWith("<environment_details>") &&
-						block.text.trim().endsWith("</environment_details>")
-					return !isEnvironmentDetailsBlock
-				}
-				return true
-			})
-
-			// Add environment details as its own text block, separate from tool
-			// results.
-			const finalUserContent = [...contentWithoutEnvDetails, { type: "text" as const, text: environmentDetails }]
 			// Retries reuse the saved turn. Empty content can resume a turn already in history.
 			const isEmptyUserContent = currentUserContent.length === 0
 			const shouldAddUserMessage = shouldAddUserMessageToHistory({
@@ -4354,7 +4321,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				isEmptyUserContent,
 			})
 			if (shouldAddUserMessage && !currentItem.userTurnSaved) {
-				await this.addToApiConversationHistory({ role: "user", content: finalUserContent })
+				const environmentBlocks = await getEnvironmentDetails(this, currentIncludeFileDetails)
+				await this.addToApiConversationHistory({
+					role: "user",
+					content: [
+						...currentUserContent.filter(
+							(block) => block.type !== "text" || !getEnvironmentSnapshotKind(block.text),
+						),
+						...environmentBlocks.map((text) => ({ type: "text" as const, text })),
+					],
+				})
 				this.recordMessageCount("user")
 			}
 
@@ -5791,6 +5767,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return this.api.getModel().info
 	}
 
+	// The live observations belong to this summary only after it is installed and saved.
+	private async replaceManagedHistory(result: ContextManagementResult, onSummarySaved: Array<() => void>) {
+		const saving = this.overwriteApiConversationHistory(result.messages)
+		const installed = this.apiConversationHistory
+		const saved = await saving
+		if (this.abort || this.abandoned || this.apiConversationHistory !== installed) return false
+		if (result.summary && saved) for (const commit of onSummarySaved) commit()
+		return true
+	}
+
 	/**
 	 * Report a manageContext result to the webview. Shared by the automatic and emergency
 	 * condense paths so both emit the same events: a surfaced error, and a condense event
@@ -5921,7 +5907,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			}
 
 			// Generate environment details to include in the condensed summary
-			const environmentDetails = await getEnvironmentDetails(this, true)
+			const onSummarySaved: Array<() => void> = []
+			const environmentDetails = () =>
+				this.abort || this.abandoned ? Promise.resolve([]) : getEnvironmentDetails(this, true, onSummarySaved)
 			const filesReadByRoo = await this.getFilesReadByRooSafely("handleContextWindowExceededError")
 
 			// Pending refresh: read errors are tolerated here too; the refresh request reports them.
@@ -5959,7 +5947,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				this.onContextCondensed()
 			}
 			if (truncateResult.messages !== this.apiConversationHistory) {
-				await this.overwriteApiConversationHistory(truncateResult.messages)
+				if (!(await this.replaceManagedHistory(truncateResult, onSummarySaved))) return
 			}
 			await this.reportContextManagementResult(truncateResult)
 		} finally {
@@ -6196,9 +6184,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				// Only generate environment details when context management will actually run.
 				// getEnvironmentDetails(this, true) triggers a recursive workspace listing which
 				// adds overhead - avoid this for the common case where context is below threshold.
-				const contextMgmtEnvironmentDetails = contextManagementWillRun
-					? await getEnvironmentDetails(this, true)
-					: undefined
+				const onSummarySaved: Array<() => void> = []
+				const contextMgmtEnvironmentDetails =
+					contextManagementWillRun && autoCondenseContext
+						? () =>
+								this.abort || this.abandoned
+									? Promise.resolve([])
+									: getEnvironmentDetails(this, true, onSummarySaved)
+						: undefined
 
 				// Get files read by Roo for code folding - only when context management will run
 				const contextMgmtFilesReadByRoo =
@@ -6234,7 +6227,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 					this.onContextCondensed()
 				}
 				if (truncateResult.messages !== this.apiConversationHistory) {
-					await this.overwriteApiConversationHistory(truncateResult.messages)
+					if (!(await this.replaceManagedHistory(truncateResult, onSummarySaved))) return
 				}
 				await this.reportContextManagementResult(truncateResult)
 				if (truncateResult.summary) {
@@ -6269,7 +6262,26 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const messagesSinceLastSummary = getMessagesSinceLastSummary(effectiveHistory)
 		// For API only: merge consecutive user messages (excludes summary messages per
 		// mergeConsecutiveApiMessages implementation) without mutating stored history.
-		const mergedForApi = mergeConsecutiveApiMessages(messagesSinceLastSummary, { roles: ["user"] })
+		// Cached requests must keep the prefix sent on the preceding turn. Removing an
+		// old snapshot can also remove a text block used for a provider cache breakpoint.
+		let preservesPromptCache = requestModelInfo.supportsPromptCache === true
+		switch (apiConfiguration.apiProvider) {
+			case providerIdentifiers.bedrock:
+				preservesPromptCache =
+					usesBedrockPromptCache(requestModelInfo, apiConfiguration.awsUsePromptCache) &&
+					requestModelInfo.cachableFields?.includes("messages") === true
+				break
+			case providerIdentifiers.litellm:
+				preservesPromptCache = usesLiteLlmPromptCache(requestModelInfo, apiConfiguration.litellmUsePromptCache)
+				break
+			case providerIdentifiers.openrouter:
+				preservesPromptCache = usesOpenRouterPromptCache(requestModelInfo, this.api.getModel().id)
+				break
+		}
+		const projectedHistory = preservesPromptCache
+			? messagesSinceLastSummary
+			: projectEnvironmentHistory(messagesSinceLastSummary)
+		const mergedForApi = mergeConsecutiveApiMessages(projectedHistory, { roles: ["user"] })
 		const messagesWithoutImages = maybeRemoveImageBlocks(mergedForApi, this.api)
 		const cleanConversationHistory = this.buildCleanConversationHistory(
 			messagesWithoutImages as ApiMessage[],

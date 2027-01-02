@@ -226,7 +226,7 @@ describe("stream stop retry (issue 2769)", () => {
 	})
 
 	beforeEach(async () => {
-		vi.mocked(getEnvironmentDetails).mockResolvedValue("")
+		vi.mocked(getEnvironmentDetails).mockResolvedValue([])
 		if (!TelemetryService.hasInstance()) {
 			TelemetryService.createInstance([])
 		}
