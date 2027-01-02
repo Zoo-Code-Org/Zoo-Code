@@ -16,7 +16,6 @@ import { ApiHandlerOptions, GetModelsOptions } from "../../shared/api"
 import { clearZooCodeToken, getZooCodeBaseUrl, resolveZooGatewaySessionToken } from "../../services/zoo-code-auth"
 import { Package } from "../../shared/package"
 import { t } from "../../i18n"
-import { ZooGatewaySessionChangedError } from "../../utils/errors"
 
 import { ApiStream } from "../transform/stream"
 import { convertToOpenAiMessages } from "../transform/openai-format"
@@ -31,6 +30,8 @@ import type {
 } from "../index"
 import { NOT_PROVIDED } from "./constants"
 import { RouterProvider } from "./router-provider"
+import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { withReasoningHistory } from "./utils/reasoning-history"
 import { getConfiguredZooServiceBaseUrl, getZooGatewayModels } from "./fetchers/zoo-gateway"
 import {
 	bridgeExternalAbortSignal,
@@ -46,7 +47,6 @@ import {
 	toSdkTimeoutMs,
 } from "./utils/abort-signal"
 import { createTimeoutError } from "./utils/request-timeout"
-import { acquireZooPassRequestSlot } from "./utils/zoo-pass-request-slot"
 
 // Zoo Gateway and Zoo Pass share sign-in, request shape and streaming; they differ in endpoint,
 // the settings field that holds the model, and the name shown in errors.
@@ -254,6 +254,10 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		this.service = service
 	}
 
+	override getModel() {
+		return withReasoningHistory(super.getModel())
+	}
+
 	override getModelCacheScope(): ModelCacheScope {
 		return { urlScoped: true, keyScoped: true, authScoped: true }
 	}
@@ -296,12 +300,6 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 							? { Authorization: `Bearer ${currentToken}` }
 							: {},
 				}
-	}
-
-	private verifyRequestSession(requestToken: string): void {
-		if (this.getCatalogApiKey() !== requestToken) {
-			throw new ZooGatewaySessionChangedError("The Zoo Pass session changed while the request was waiting.")
-		}
 	}
 
 	/** Shows the user what to do about an API error. A cancel is not an API error, so it throws an AbortError. */
@@ -375,8 +373,8 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 				parallel_tool_calls: metadata?.parallelToolCalls ?? true,
 			}
 
-			const zooPass = this.service.providerId === providerIdentifiers.zooPass
-			const idleController = zooPass ? new AbortController() : undefined
+			const idleController =
+				this.service.providerId === providerIdentifiers.zooPass ? new AbortController() : undefined
 			const signal = idleController ? mergeAbortSignals(idleController.signal, callerSignal) : callerSignal
 			let idleTimer: ReturnType<typeof setTimeout> | undefined
 			const resetIdleTimer = () => {
@@ -387,38 +385,20 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 					this.timeoutMs,
 				)
 			}
-			const requiresSlot = zooPass && Boolean(requestToken)
-			const queueSignal = requiresSlot
-				? mergeAbortSignalAndTimeout(metadata?.abortSignal, this.timeoutMs)
-				: undefined
 			try {
-				const release = requiresSlot ? await acquireZooPassRequestSlot(queueSignal) : undefined
-				let detachCancellation: (() => void) | undefined
 				try {
-					throwIfAborted(signal)
-					if (zooPass && requestToken) this.verifyRequestSession(requestToken)
-					const pendingCompletion = this.client.chat.completions.create(body, {
-						headers: requestHeaders,
-						...(signal && { signal }),
-					})
-					const completion = release
-						? await pendingCompletion
-						: await settleOnAbort(pendingCompletion, signal, this.service.name)
+					// The SDK does not observe the signal while it sleeps between retries.
+					const completion = await settleOnAbort(
+						this.client.chat.completions.create(body, {
+							headers: requestHeaders,
+							...(signal && { signal }),
+						}),
+						signal,
+						this.service.name,
+					)
 					resetIdleTimer()
 
-					const iterator = completion[Symbol.asyncIterator]()
-					if (signal && release) {
-						// A consumer can stop pulling after cancellation. Close the SDK iterator even then.
-						const close = () => {
-							clearTimeout(idleTimer)
-							void Promise.resolve(iterator.return?.()).then(release, release)
-						}
-						signal.addEventListener("abort", close, { once: true })
-						detachCancellation = () => signal.removeEventListener("abort", close)
-						if (signal.aborted) close()
-					}
-
-					for await (const chunk of { [Symbol.asyncIterator]: () => iterator }) {
+					for await (const chunk of completion) {
 						signal?.throwIfAborted()
 						resetIdleTimer()
 						// Once the gateway starts streaming the HTTP status is already 200, so it
@@ -429,6 +409,13 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 						}
 
 						const delta = chunk.choices[0]?.delta
+						// The task keeps this text only for models that need it back. A condense request
+						// sends all kept reasoning, and other models can reject reasoning they did not sign.
+						const reasoning = info.preserveReasoning ? extractReasoningFromDelta(delta) : undefined
+						if (reasoning) {
+							yield { type: "reasoning", text: reasoning }
+						}
+
 						if (delta?.content) {
 							yield {
 								type: "text",
@@ -466,13 +453,9 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 					signal?.throwIfAborted()
 				} finally {
 					clearTimeout(idleTimer)
-					detachCancellation?.()
-					release?.()
 				}
 			} catch (error) {
 				if (idleController?.signal.aborted) throw idleController.signal.reason
-				if (isTimeoutAbort(queueSignal) && error === queueSignal?.reason) throw error
-				if (error instanceof ZooGatewaySessionChangedError) throw error
 				await this.reportApiError(error, requestToken, signal)
 				throw error
 			}
@@ -488,10 +471,11 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		const { signal: bridgedCallerSignal, dispose: removeExternalAbortListener } = bridgeExternalAbortSignal(
 			options?.abortSignal,
 		)
+		const zooPass = this.service.providerId === providerIdentifiers.zooPass
+		// The SDK timeout ends at the response headers, so a stalled body needs its own deadline.
 		const requestAbortSignal = mergeAbortSignalAndTimeout(
 			bridgedCallerSignal,
-			options?.timeoutMs ??
-				(this.service.providerId === providerIdentifiers.zooPass ? this.timeoutMs : undefined),
+			options?.timeoutMs ?? (zooPass ? this.timeoutMs : undefined),
 		)
 
 		try {
@@ -533,29 +517,14 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 
 			let response: OpenAI.Chat.ChatCompletion
 			try {
-				const release =
-					this.service.providerId === providerIdentifiers.zooPass && requestToken
-						? await acquireZooPassRequestSlot(requestAbortSignal)
-						: undefined
-				const pendingCompletion = (async () => {
-					try {
-						throwIfAborted(requestAbortSignal)
-						if (release && requestToken) this.verifyRequestSession(requestToken)
-						return await this.client.chat.completions.create(requestOptions, createOptions)
-					} finally {
-						release?.()
-					}
-				})()
+				const pendingCompletion = this.client.chat.completions.create(requestOptions, createOptions)
 				// Race the completion against the signal: the SDK does not observe the signal while it
 				// sleeps between retries, so awaiting the SDK call alone can outlive the cancel.
 				response = requestAbortSignal
 					? await rejectOnAbort(pendingCompletion, requestAbortSignal, this.service.name)
 					: await pendingCompletion
 			} catch (error) {
-				if (error instanceof ZooGatewaySessionChangedError) throw error
-				if (this.service.providerId === providerIdentifiers.zooPass && isTimeoutAbort(requestAbortSignal)) {
-					requestAbortSignal?.throwIfAborted()
-				}
+				if (zooPass && isTimeoutAbort(requestAbortSignal)) requestAbortSignal?.throwIfAborted()
 				await this.reportApiError(error, requestToken, requestAbortSignal)
 				if (error instanceof Error) {
 					throw new Error(`${this.service.name} completion error: ${error.message}`)
