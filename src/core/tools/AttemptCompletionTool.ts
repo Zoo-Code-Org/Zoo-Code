@@ -313,7 +313,10 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 								// the provider write once; the clear and restore are not atomic.
 								try {
 									await provider.setPendingTaskAction(task.taskId, stagedPendingAction)
-								} catch {
+								} catch (error) {
+									provider.log(
+										`[AttemptCompletionTool] Failed to restore staged finish_subtask action for task ${task.taskId}; retrying once: ${error instanceof Error ? error.message : String(error)}`,
+									)
 									await provider.setPendingTaskAction(task.taskId, stagedPendingAction)
 								}
 								task.setPendingTaskAction(stagedPendingAction)
@@ -388,6 +391,9 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		if (didReopen === false) {
 			if (pendingActionId) {
 				await provider.clearPendingTaskAction(task.taskId, pendingActionId)
+				if (task["pendingAction"]?.actionId === pendingActionId) {
+					task["pendingAction"] = undefined
+				}
 			}
 			return "continue"
 		}
