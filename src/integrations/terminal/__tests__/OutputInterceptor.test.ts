@@ -1,7 +1,8 @@
 import * as fs from "fs"
 import * as path from "path"
-import type { Mock } from "vitest"
-import { vi, describe, it, expect, beforeEach, afterEach } from "vitest"
+import * as os from "node:os"
+import { Writable } from "node:stream"
+import { vi, describe, it, expect, beforeEach, afterEach, type MockInstance } from "vitest"
 
 import { clearAllMocks, restoreGlobals } from "../../../test-utils/reset"
 import { OutputInterceptor } from "../OutputInterceptor"
@@ -13,6 +14,7 @@ vi.mock("fs", () => ({
 		mkdirSync: vi.fn(),
 		createWriteStream: vi.fn(),
 		promises: {
+			rename: vi.fn(),
 			readdir: vi.fn(),
 			unlink: vi.fn(),
 		},
@@ -21,15 +23,16 @@ vi.mock("fs", () => ({
 	mkdirSync: vi.fn(),
 	createWriteStream: vi.fn(),
 	promises: {
+		rename: vi.fn(),
+		link: vi.fn(),
 		readdir: vi.fn(),
 		unlink: vi.fn(),
 	},
 }))
 
 describe("OutputInterceptor", () => {
-	// WriteStream double provides write()/end(callback)/on() mocks.
-	type MockWriteStream = fs.WriteStream & { write: Mock; end: Mock; on: Mock }
-	let mockWriteStream: MockWriteStream
+	let writeSpy: MockInstance<Writable["write"]>
+	let endSpy: MockInstance<Writable["end"]>
 	let storageDir: string
 
 	beforeEach(() => {
@@ -37,18 +40,12 @@ describe("OutputInterceptor", () => {
 
 		storageDir = path.normalize("/tmp/test-storage")
 
-		// Setup mock write stream with callback support for end()
-		mockWriteStream = {
-			write: vi.fn(),
-			end: vi.fn((callback?: () => void) => {
-				// Immediately call the callback to simulate stream flush completing
-				if (callback) callback()
-			}),
-			on: vi.fn(),
-		} as unknown as MockWriteStream
-
+		const stream = new Writable({ write: (_data, _encoding, callback) => callback() })
+		writeSpy = vi.spyOn(stream, "write")
+		endSpy = vi.spyOn(stream, "end")
 		vi.mocked(fs.existsSync).mockReturnValue(true)
-		vi.mocked(fs.createWriteStream).mockReturnValue(mockWriteStream)
+		// Match Node's writable-stream behavior without allocating a file for each buffer test.
+		vi.mocked(fs.createWriteStream).mockReturnValue(stream as fs.WriteStream)
 	})
 
 	afterEach(() => {
@@ -97,8 +94,8 @@ describe("OutputInterceptor", () => {
 
 			interceptor.write(chunk) // 6KB - should trigger spill
 			expect(interceptor.hasSpilledToDisk()).toBe(true)
-			expect(fs.createWriteStream).toHaveBeenCalledWith(path.join(storageDir, "cmd-12345.txt"))
-			expect(mockWriteStream.write).toHaveBeenCalled()
+			expect(fs.createWriteStream).toHaveBeenCalledWith(path.join(storageDir, "cmd-12345.txt"), { flags: "wx" })
+			expect(writeSpy).toHaveBeenCalled()
 		})
 
 		it("should truncate preview after spilling to disk using head/tail split", async () => {
@@ -140,13 +137,13 @@ describe("OutputInterceptor", () => {
 			expect(interceptor.hasSpilledToDisk()).toBe(true)
 
 			// Clear mock to track next write
-			mockWriteStream.write.mockClear()
+			writeSpy.mockClear()
 
 			// Write another chunk - should go directly to disk
 			const nextChunk = "y".repeat(1000)
 			interceptor.write(nextChunk)
 
-			expect(mockWriteStream.write).toHaveBeenCalledWith(nextChunk)
+			expect(writeSpy).toHaveBeenCalledWith(nextChunk)
 		})
 	})
 
@@ -221,7 +218,7 @@ describe("OutputInterceptor", () => {
 			// Trigger spill (must exceed 5KB = 5120 bytes)
 			interceptor.write("x".repeat(6000))
 
-			expect(fs.mkdirSync).toHaveBeenCalledWith(storageDir, { recursive: true })
+			expect(fs.mkdirSync).toHaveBeenCalledWith(storageDir)
 		})
 
 		it("should create artifact file with correct naming pattern", () => {
@@ -237,7 +234,9 @@ describe("OutputInterceptor", () => {
 			// Trigger spill (must exceed 5KB = 5120 bytes)
 			interceptor.write("x".repeat(6000))
 
-			expect(fs.createWriteStream).toHaveBeenCalledWith(path.join(storageDir, `cmd-${executionId}.txt`))
+			expect(fs.createWriteStream).toHaveBeenCalledWith(path.join(storageDir, `cmd-${executionId}.txt`), {
+				flags: "wx",
+			})
 		})
 
 		it("should write head and tail buffers to artifact when spilling", () => {
@@ -254,7 +253,7 @@ describe("OutputInterceptor", () => {
 
 			// The write stream should receive the head buffer content first
 			// (spillToDisk writes head + tail that existed at spill time)
-			expect(mockWriteStream.write).toHaveBeenCalled()
+			expect(writeSpy).toHaveBeenCalled()
 			// Verify that we're writing to disk
 			expect(interceptor.hasSpilledToDisk()).toBe(true)
 		})
@@ -272,6 +271,283 @@ describe("OutputInterceptor", () => {
 			const expectedPath = path.join(storageDir, `cmd-${executionId}.txt`)
 			expect(interceptor.getArtifactPath()).toBe(expectedPath)
 		})
+	})
+
+	it("keeps complete UTF-8 characters and accurate omission counts at both preview edges", async () => {
+		const interceptor = new OutputInterceptor({
+			executionId: "12345",
+			taskId: "task-1",
+			command: "test",
+			storageDir,
+			previewSize: "small",
+		})
+		const emoji = String.fromCodePoint(0x1f642)
+		const head = "a".repeat(2559)
+		const tail = "b".repeat(2557)
+		const dropped = emoji + "middle" + emoji
+		interceptor.write(head + dropped + tail)
+		interceptor.write("z")
+		const result = await interceptor.finalize()
+		expect(result.preview).toBe(head + "\n[..." + Buffer.byteLength(dropped) + " bytes omitted...]\n" + tail + "z")
+		expect(result.totalBytes).toBe(Buffer.byteLength(head + dropped + tail + "z"))
+	})
+
+	it("evicts complete UTF-8 characters when an incremental write rolls the preview tail", async () => {
+		const interceptor = new OutputInterceptor({
+			executionId: "12345",
+			taskId: "task-1",
+			command: "test",
+			storageDir,
+			previewSize: "small",
+		})
+		const head = "a".repeat(2560)
+		const tail = "b".repeat(2556)
+		interceptor.write(head + String.fromCodePoint(0x1f642) + tail)
+		interceptor.write("z")
+		const result = await interceptor.finalize()
+		expect(result.preview).toBe(head + "\n[...4 bytes omitted...]\n" + tail + "z")
+	})
+
+	it.each([false, true, "failed", "replaced", "locked", "unknown", "busy", "retryRename", "ownerChanged"] as const)(
+		"closes the staged capture before recovery (discard: %s)",
+		async (discard) => {
+			const realFs = await vi.importActual<typeof fs>("fs")
+			const folder = await realFs.promises.mkdtemp(path.join(os.tmpdir(), "zoo-command-interrupted-"))
+			try {
+				vi.mocked(fs.promises.rename).mockReset()
+				vi.mocked(fs.promises.link).mockReset()
+				const interceptor = new OutputInterceptor({
+					executionId: "123",
+					taskId: "task",
+					command: "test",
+					storageDir: folder,
+					stageOutput: true,
+					previewSize: "small",
+				})
+				vi.mocked(fs.existsSync).mockReturnValueOnce(true)
+				if (discard === "failed") vi.mocked(fs.promises.rename).mockRejectedValueOnce(new Error("denied"))
+				else if (discard === "locked" || discard === "retryRename" || discard === "ownerChanged") {
+					vi.mocked(fs.promises.rename).mockRejectedValueOnce(
+						Object.assign(new Error("busy"), { code: "EBUSY" }),
+					)
+					if (discard === "locked") {
+						vi.mocked(fs.promises.link).mockImplementationOnce(realFs.promises.link)
+						vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
+					} else {
+						vi.mocked(fs.promises.link).mockRejectedValueOnce(
+							Object.assign(new Error("unsupported"), { code: "EPERM" }),
+						)
+						if (discard === "retryRename")
+							vi.mocked(fs.promises.rename).mockImplementationOnce(realFs.promises.rename)
+					}
+				} else if (discard && discard !== "unknown" && discard !== "busy")
+					vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
+				else vi.mocked(fs.promises.rename).mockImplementationOnce(realFs.promises.rename)
+				vi.mocked(fs.createWriteStream).mockImplementationOnce(realFs.createWriteStream)
+				const output = "z".repeat(60000)
+				interceptor.write(output)
+				let confirm!: (owned: boolean) => void
+				const ownership = new Promise<boolean>((resolve) => {
+					confirm = resolve
+				})
+				const check = vi.fn(() => ownership)
+				const retry = vi
+					.fn<() => Promise<boolean | undefined>>()
+					.mockResolvedValueOnce(undefined)
+					.mockResolvedValueOnce(true)
+				const ownerCheck = vi
+					.fn<() => Promise<boolean>>()
+					.mockResolvedValueOnce(true)
+					.mockResolvedValueOnce(true)
+					.mockResolvedValueOnce(discard !== "ownerChanged")
+				const capture = interceptor.finalize(
+					discard === true,
+					discard === "retryRename" || discard === "ownerChanged"
+						? ownerCheck
+						: discard === "busy"
+							? retry
+							: discard === "unknown"
+								? async () => undefined
+								: discard === "replaced"
+									? check
+									: undefined,
+				)
+				if (discard === "replaced") {
+					try {
+						await vi.waitFor(() => expect(check).toHaveBeenCalledOnce())
+						expect((await realFs.promises.readdir(folder)).some((file) => file.endsWith(".ready"))).toBe(
+							false,
+						)
+					} finally {
+						confirm(false)
+					}
+				}
+				const result = await capture
+				if (discard === "ownerChanged") {
+					expect(ownerCheck).toHaveBeenCalledTimes(3)
+					expect(result.artifactPath).toBeNull()
+					const entries = await realFs.promises.readdir(folder)
+					expect(entries).toHaveLength(1)
+					expect(entries[0]).toMatch(/\.partial$/)
+					expect(await realFs.promises.readFile(path.join(folder, entries[0]), "utf8")).toBe(output)
+				} else if (discard === "unknown") {
+					expect(result.artifactPath).toBeNull()
+					expect(interceptor.getArtifactPath()).toBeNull()
+					const files = await realFs.promises.readdir(folder)
+					expect(files).toHaveLength(1)
+					expect(files[0]).toMatch(/\.partial$/)
+					expect(await realFs.promises.readFile(path.join(folder, files[0]), "utf8")).toBe(output)
+					expect((await interceptor.finalize()).artifactPath).toBeNull()
+					vi.mocked(fs.promises.rename).mockImplementationOnce(realFs.promises.rename)
+					const recheck = vi.fn(async () => true)
+					const retried = await interceptor.finalize(false, recheck)
+					expect(recheck).toHaveBeenCalledOnce()
+					expect(retried.artifactPath).toMatch(/\.ready$/)
+					expect(await realFs.promises.readFile(retried.artifactPath!, "utf8")).toBe(output)
+				} else if (discard === "failed") {
+					expect(result.artifactPath).toBeNull()
+					expect(result.truncated).toBe(true)
+					expect(interceptor.getArtifactPath()).toBeNull()
+				} else if (discard && discard !== "locked" && discard !== "busy" && discard !== "retryRename") {
+					expect(result.artifactPath).toBeNull()
+					expect(await realFs.promises.readdir(folder)).toEqual([])
+				} else {
+					if (discard === "busy") expect(retry).toHaveBeenCalledTimes(2)
+					if (discard === "retryRename") expect(ownerCheck).toHaveBeenCalledTimes(3)
+					expect(result.artifactPath).toMatch(/\.ready$/)
+					expect((await interceptor.finalize()).artifactPath).toBe(result.artifactPath)
+					expect(interceptor.getArtifactPath()).toEqual(result.artifactPath)
+					expect(await realFs.promises.readFile(result.artifactPath!, "utf8")).toBe(output)
+					expect(await realFs.promises.readdir(folder)).toEqual([path.basename(result.artifactPath!)])
+				}
+			} finally {
+				await realFs.promises.rm(folder, { recursive: true, force: true })
+			}
+		},
+	)
+
+	it("leaves an existing legacy artifact alone when an execution ID repeats", async () => {
+		const realFs = await vi.importActual<typeof fs>("fs")
+		const folder = await realFs.promises.mkdtemp(path.join(os.tmpdir(), "zoo-output-duplicate-"))
+		const original = path.join(folder, "cmd-321.txt")
+		const error = vi.spyOn(console, "warn").mockImplementation(() => {})
+		try {
+			await realFs.promises.writeFile(original, "earlier result")
+			const interceptor = new OutputInterceptor({
+				executionId: "321",
+				taskId: "task",
+				command: "test",
+				storageDir: folder,
+				previewSize: "small",
+			})
+			vi.mocked(fs.existsSync).mockReturnValueOnce(true)
+			vi.mocked(fs.createWriteStream).mockImplementationOnce(realFs.createWriteStream)
+			interceptor.write("b".repeat(60000))
+			const result = await interceptor.finalize()
+			expect(result.artifactPath).toBeNull()
+			expect(result.truncated).toBe(true)
+			expect(await realFs.promises.readFile(original, "utf8")).toBe("earlier result")
+		} finally {
+			error.mockRestore()
+			await realFs.promises.rm(folder, { recursive: true, force: true })
+		}
+	})
+	it("keeps the preview without recreating a deleted task directory on the first spill", async () => {
+		const realFs = await vi.importActual<typeof fs>("fs")
+		const base = await realFs.promises.mkdtemp(path.join(os.tmpdir(), "zoo-output-late-"))
+		const task = path.join(base, "deleted")
+		const interceptor = new OutputInterceptor({
+			executionId: "123",
+			taskId: "task",
+			command: "test",
+			storageDir: path.join(task, "command-output"),
+			previewSize: "small",
+		})
+		vi.mocked(fs.existsSync).mockReturnValueOnce(false)
+		vi.mocked(fs.mkdirSync).mockImplementationOnce((directory, options) => realFs.mkdirSync(directory, options))
+		try {
+			interceptor.write("late".repeat(10_000))
+			await expect(interceptor.finalize()).resolves.toMatchObject({ artifactPath: null, totalBytes: 40_000 })
+			await expect(realFs.promises.stat(task)).rejects.toMatchObject({ code: "ENOENT" })
+		} finally {
+			await realFs.promises.rm(base, { recursive: true, force: true })
+		}
+	})
+
+	it("ignores late output after finalization without starting a spill stream", async () => {
+		const interceptor = new OutputInterceptor({
+			executionId: "123",
+			taskId: "task",
+			command: "test",
+			storageDir,
+			previewSize: "small",
+		})
+		interceptor.write("first")
+		const result = await interceptor.finalize()
+		interceptor.write("late".repeat(10_000))
+
+		expect(await interceptor.finalize()).toEqual(result)
+		expect(fs.createWriteStream).not.toHaveBeenCalled()
+	})
+
+	describe("failed artifact writes", () => {
+		it.each(["create directory", "open stream", "write stream"] as const)(
+			"keeps the preview when it cannot %s before command completion",
+			async (operation) => {
+				const realFs = await vi.importActual<typeof fs>("fs")
+				const directory = await realFs.promises.mkdtemp(path.join(os.tmpdir(), "zoo-output-spill-"))
+				try {
+					const blocker = path.join(directory, "not-a-directory")
+					await realFs.promises.writeFile(blocker, "keep this file")
+					const outputDir =
+						operation === "create directory"
+							? path.join(blocker, "output")
+							: operation === "write stream"
+								? directory
+								: blocker
+					const interceptor = new OutputInterceptor({
+						executionId: "12345",
+						taskId: "task-1",
+						command: "test",
+						storageDir: outputDir,
+						previewSize: "small",
+					})
+					let closed: Promise<void> | undefined
+					if (operation === "create directory") {
+						vi.mocked(fs.existsSync).mockReturnValueOnce(false)
+						vi.mocked(fs.mkdirSync).mockImplementationOnce((directory, options) =>
+							realFs.mkdirSync(directory, options),
+						)
+					} else {
+						vi.mocked(fs.createWriteStream).mockImplementationOnce((file) => {
+							const stream = realFs.createWriteStream(file)
+							closed = new Promise<void>((resolve) => stream.once("close", resolve))
+							if (operation === "write stream") {
+								vi.mocked(fs.promises.unlink).mockImplementationOnce(realFs.promises.unlink)
+								stream.once("open", () => stream.destroy(new Error("Disk became unavailable")))
+							}
+							return stream
+						})
+					}
+					const output = "head " + "a".repeat(6000)
+					expect(() => interceptor.write(output)).not.toThrow()
+					await closed
+					interceptor.write(" final line")
+					const result = await interceptor.finalize()
+					expect(result).toMatchObject({
+						truncated: true,
+						artifactPath: null,
+						totalBytes: Buffer.byteLength(output + " final line"),
+					})
+					expect(result.preview).toContain("head ")
+					expect(result.preview.endsWith(" final line")).toBe(true)
+					expect(await realFs.promises.readFile(blocker, "utf8")).toBe("keep this file")
+					expect(await realFs.promises.readdir(directory)).toEqual(["not-a-directory"])
+				} finally {
+					await realFs.promises.rm(directory, { recursive: true, force: true })
+				}
+			},
+		)
 	})
 
 	describe("finalize() method", () => {
@@ -330,7 +606,7 @@ describe("OutputInterceptor", () => {
 			interceptor.write("x".repeat(6000))
 			await interceptor.finalize()
 
-			expect(mockWriteStream.end).toHaveBeenCalled()
+			expect(endSpy).toHaveBeenCalled()
 		})
 
 		it("should include correct metadata (artifactId, size, truncated flag)", async () => {

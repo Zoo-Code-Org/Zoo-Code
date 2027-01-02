@@ -62,6 +62,18 @@ describe("ExecaTerminalProcess", () => {
 		clearAllMocks()
 	})
 
+	it("delivers buffered complete lines once before detaching the listener", () => {
+		const line = vitest.fn()
+		terminalProcess.on("line", line)
+		terminalProcess["isListening"] = true
+		terminalProcess["fullOutput"] = "already sent\npending\npartial"
+		terminalProcess["lastRetrievedIndex"] = "already sent\n".length
+		terminalProcess.continue()
+		expect(terminalProcess.listeners("line")).not.toContain(line)
+		terminalProcess.continue()
+		expect(line).toHaveBeenCalledExactlyOnceWith("pending\n")
+		expect(terminalProcess["lastRetrievedIndex"]).toBe("already sent\npending\n".length)
+	})
 	describe("UTF-8 encoding fix", () => {
 		/**
 		 * Clears the locale variables so the assertion does not depend on the locale of the

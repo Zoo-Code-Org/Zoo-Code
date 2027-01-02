@@ -1,30 +1,45 @@
 import path from "node:path"
+import os from "node:os"
+import * as fs from "node:fs/promises"
+
+import { ExecaTerminal } from "../../../integrations/terminal/ExecaTerminal"
+import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistry"
+import { executeCommandInTerminal } from "../../tools/ExecuteCommandTool"
 
 import { type ProviderSettings, RooCodeEventName } from "@roo-code/types"
 
 import { Task } from "../Task"
 import { ObservationRegistry } from "../observationRegistry"
 import { ClineProvider } from "../../webview/ClineProvider"
+import { flushArtifactRegistrations, registerCommandOutput } from "../../task-persistence/commandOutputArtifacts"
 import { OutputInterceptor } from "../../../integrations/terminal/OutputInterceptor"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 import { getTaskDirectoryPath } from "../../../utils/storage"
 
 // Mock dependencies
+// The test runs a real command. Process-tree discovery is covered separately.
+vi.mock("ps-tree", () => ({
+	default: (_pid: number, callback: (error: Error | null, children: []) => void) => callback(null, []),
+}))
 vi.mock("../../webview/ClineProvider")
 vi.mock("../../../integrations/terminal/TerminalRegistry", () => ({
 	TerminalRegistry: {
 		releaseTerminalsForTask: vi.fn(),
+		getOrCreateTerminal: vi.fn(),
 	},
 }))
 // Keep disposal tests independent of the real filesystem and output interceptor.
 vi.mock("../../../utils/storage", () => ({
 	getTaskDirectoryPath: vi.fn().mockResolvedValue("/test/path/tasks/test-task"),
 }))
-vi.mock("../../../integrations/terminal/OutputInterceptor", () => ({
-	OutputInterceptor: {
-		cleanup: vi.fn().mockResolvedValue(undefined),
-	},
-}))
+vi.mock("../../task-persistence/commandOutputArtifacts", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../task-persistence/commandOutputArtifacts")>()
+	return {
+		...actual,
+		registerCommandOutput: vi.fn(actual.registerCommandOutput),
+		flushArtifactRegistrations: vi.fn().mockResolvedValue(undefined),
+	}
+})
 vi.mock("../../ignore/RooIgnoreController")
 vi.mock("../../protect/RooProtectedController")
 vi.mock("../../context-tracking/FileContextTracker")
@@ -51,11 +66,20 @@ describe("Task dispose method", () => {
 		context: { globalStorageUri: { fsPath: string } }
 		getState: ReturnType<typeof vi.fn>
 		log: ReturnType<typeof vi.fn>
+		postMessageToWebview: ReturnType<typeof vi.fn>
 		flushPostStateToWebviewThrottled: ReturnType<typeof vi.fn>
 	}
 	let mockApiConfiguration: ProviderSettings
 	let task: Task
 	let skipCleanup: boolean
+
+	test("retains saved artifacts when a task is disposed", async () => {
+		const deletion = vi.spyOn(OutputInterceptor, "cleanup").mockResolvedValue(undefined)
+		await task.dispose()
+		expect(flushArtifactRegistrations).toHaveBeenCalled()
+		expect(deletion).not.toHaveBeenCalled()
+		deletion.mockRestore()
+	})
 
 	beforeEach(() => {
 		// Reset all mocks
@@ -69,6 +93,7 @@ describe("Task dispose method", () => {
 			},
 			getState: vi.fn().mockResolvedValue({ mode: "code" }),
 			log: vi.fn(),
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 			flushPostStateToWebviewThrottled: vi.fn().mockResolvedValue(undefined),
 		}
 
@@ -92,7 +117,39 @@ describe("Task dispose method", () => {
 		}
 	})
 
-	test("should expose completion of deferred command output cleanup", async () => {
+	test("registers a real command's output once and keeps it readable after disposal", async () => {
+		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "zoo-command-dispose-"))
+		const terminal = new ExecaTerminal(1, directory)
+		vi.mocked(TerminalRegistry.getOrCreateTerminal).mockResolvedValueOnce(terminal)
+		vi.mocked(getTaskDirectoryPath).mockResolvedValueOnce(directory).mockResolvedValueOnce(directory)
+		vi.spyOn(task, "say").mockResolvedValue(undefined)
+		const script = "process.stdout.write('first' + 'x'.repeat(120000) + 'last')"
+		const outputDir = path.join(directory, "command-output")
+		try {
+			const [, response] = await executeCommandInTerminal(task, {
+				executionId: "123",
+				command: '"' + process.execPath + '" -e "' + script + '"',
+				customCwd: directory,
+				terminalShellIntegrationDisabled: true,
+				toolCallId: "long-output",
+			})
+			expect(response).toContain("Artifact ID: output-1")
+			expect(registerCommandOutput).toHaveBeenCalledExactlyOnceWith(outputDir, {
+				file: path.join(outputDir, "cmd-123." + process.pid + ".ready"),
+				move: true,
+			})
+			expect(await fs.readdir(outputDir)).toEqual(["output-1.txt"])
+			await task.dispose()
+			skipCleanup = true
+			expect(await fs.readFile(path.join(outputDir, "output-1.txt"), "utf8")).toBe(
+				"first" + "x".repeat(120_000) + "last",
+			)
+		} finally {
+			await fs.rm(directory, { recursive: true, force: true })
+		}
+	})
+
+	test("should expose completion of deferred command output registration drain", async () => {
 		let resolveTaskDirectory: (taskDirectory: string) => void
 		vi.mocked(getTaskDirectoryPath).mockReturnValueOnce(
 			new Promise((resolve) => {
@@ -108,12 +165,12 @@ describe("Task dispose method", () => {
 		await Promise.resolve()
 
 		expect(disposalComplete).toBe(false)
-		expect(OutputInterceptor.cleanup).not.toHaveBeenCalled()
+		expect(flushArtifactRegistrations).not.toHaveBeenCalled()
 
 		resolveTaskDirectory!("/test/path/tasks/test-task")
 		await disposal
 
-		expect(OutputInterceptor.cleanup).toHaveBeenCalledWith(
+		expect(flushArtifactRegistrations).toHaveBeenCalledWith(
 			path.join("/test/path/tasks/test-task", "command-output"),
 		)
 		expect(disposalComplete).toBe(true)
@@ -186,12 +243,9 @@ describe("Task dispose method", () => {
 		expect(task.dispose()).toBe(disposal)
 	})
 
-	test("should report command output cleanup failures before disposal completes", async () => {
+	test("reports directory lookup failures even after the task has disposed", async () => {
 		const cleanupError = new Error("cleanup failed")
-		let disposalComplete = false
-		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {
-			expect(disposalComplete).toBe(false)
-		})
+		const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 		let rejectTaskDirectory!: (error: Error) => void
 		vi.mocked(getTaskDirectoryPath).mockReturnValueOnce(
 			new Promise((_, reject) => {
@@ -200,21 +254,17 @@ describe("Task dispose method", () => {
 		)
 
 		const disposal = task.dispose()
-		void disposal.then(() => {
-			disposalComplete = true
-		})
+		await disposal
 		rejectTaskDirectory(cleanupError)
 		await vi.waitFor(() => expect(consoleErrorSpy).toHaveBeenCalled())
 
-		expect(consoleErrorSpy).toHaveBeenCalledWith("Error cleaning up command output artifacts:", cleanupError)
-		await disposal
-		expect(disposalComplete).toBe(true)
+		expect(consoleErrorSpy).toHaveBeenCalledWith("Error flushing command output references:", cleanupError)
 		consoleErrorSpy.mockRestore()
 	})
 
-	test("should wait for deferred output cleanup and memoize repeated disposal", async () => {
+	test("finishes disposal independently of another producer while retaining a shared disposal promise", async () => {
 		let resolveCleanup!: () => void
-		vi.mocked(OutputInterceptor.cleanup).mockReturnValueOnce(
+		vi.mocked(flushArtifactRegistrations).mockReturnValueOnce(
 			new Promise((resolve) => {
 				resolveCleanup = resolve
 			}),
@@ -227,21 +277,20 @@ describe("Task dispose method", () => {
 		void firstDisposal.then(() => {
 			disposalComplete = true
 		})
-		await vi.waitFor(() => expect(OutputInterceptor.cleanup).toHaveBeenCalledOnce())
+		await vi.waitFor(() => expect(flushArtifactRegistrations).toHaveBeenCalledOnce())
 
 		expect(secondDisposal).toBe(firstDisposal)
-		expect(disposalComplete).toBe(false)
+		await firstDisposal
+		expect(disposalComplete).toBe(true)
 		expect(removeAllListenersSpy).toHaveBeenCalledOnce()
 
 		resolveCleanup()
-		await firstDisposal
-		expect(disposalComplete).toBe(true)
 	})
 
 	test("should await diff reversion during abort without waiting for output cleanup", async () => {
 		let resolveCleanup!: () => void
 		let resolveReversion!: () => void
-		vi.mocked(OutputInterceptor.cleanup).mockReturnValueOnce(
+		vi.mocked(flushArtifactRegistrations).mockReturnValueOnce(
 			new Promise((resolve) => {
 				resolveCleanup = resolve
 			}),
@@ -263,17 +312,8 @@ describe("Task dispose method", () => {
 		resolveReversion()
 		await abort
 		expect(saveMessages).toHaveBeenCalledOnce()
-
-		let disposalComplete = false
-		void task.dispose().then(() => {
-			disposalComplete = true
-		})
-		await Promise.resolve()
-		expect(disposalComplete).toBe(false)
-
-		resolveCleanup()
 		await task.dispose()
-		expect(disposalComplete).toBe(true)
+		resolveCleanup()
 	})
 
 	test("should expose completion of deferred diff reversion", async () => {
@@ -286,7 +326,7 @@ describe("Task dispose method", () => {
 		const revertChangesSpy = vi.spyOn(task.diffViewProvider, "revertChanges").mockReturnValue(reversion)
 
 		const disposal = task.dispose()
-		await vi.waitFor(() => expect(OutputInterceptor.cleanup).toHaveBeenCalled())
+		await vi.waitFor(() => expect(flushArtifactRegistrations).toHaveBeenCalled())
 		let disposalComplete = false
 		void disposal.then(() => {
 			disposalComplete = true

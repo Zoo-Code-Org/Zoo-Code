@@ -6,8 +6,14 @@ import * as vscode from "vscode"
 
 import delay from "delay"
 
-import { CommandExecutionStatus, DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE, PersistedCommandOutput } from "@roo-code/types"
+import {
+	CommandExecutionStatus,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+	PersistedCommandOutput,
+	TERMINAL_PREVIEW_BYTES,
+} from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
+import { registerCommandOutput, releaseClosedCapture } from "../task-persistence/commandOutputArtifacts"
 
 import { buildAutoDenyReason, checkAutoApproval } from "../auto-approval"
 import { BLANKET_DENY_AUTO_DENY_KINDS, isBlanketDenyEngaged, Task } from "../task/Task"
@@ -27,6 +33,7 @@ import {
 } from "../../integrations/terminal/types"
 import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../integrations/terminal/Terminal"
+import { truncateOutput } from "../../integrations/misc/extract-text"
 import { OutputInterceptor } from "../../integrations/terminal/OutputInterceptor"
 import { Package } from "../../shared/package"
 import { t } from "../../i18n"
@@ -466,7 +473,10 @@ export async function executeCommandInTerminal(
 	}
 
 	let runInBackground = false
+	let detached = false
 	let completed = false
+	let completionStarted = false
+	let receivedSnapshot = false
 	let result: string = ""
 	let persistedResult: PersistedCommandOutput | undefined
 	let exitDetails: ExitCodeDetails | undefined
@@ -485,25 +495,52 @@ export async function executeCommandInTerminal(
 	// Get global storage path for persisted output artifacts
 	const globalStoragePath = provider?.context?.globalStorageUri?.fsPath
 	let interceptor: OutputInterceptor | undefined
+	let ownsCapture: () => Promise<boolean | undefined> = async () => undefined
+	// The configured preview limit also bounds a completed snapshot handed back while
+	// publication is still pending, so it is tracked independently of the interceptor.
+	let previewBytes = TERMINAL_PREVIEW_BYTES[DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE]
 
 	// Create OutputInterceptor if we have storage available
 	if (globalStoragePath) {
 		const taskDir = await getTaskDirectoryPath(globalStoragePath, task.taskId)
+		// Task IDs survive export/import. A different extension host can remove the
+		// original directory without setting this Task's abort flag.
+		const identity = async () => {
+			const stat = await fs.stat(taskDir, { bigint: true })
+			// Linux may substitute ctime for an unavailable birth time. The first
+			// spill changes ctime when it creates the output subdirectory.
+			return [stat.dev, stat.ino, globalThis.process.platform === "linux" ? undefined : stat.birthtimeNs].join(
+				":",
+			)
+		}
+		const initial = await identity().catch(() => undefined)
+		ownsCapture = async () => {
+			if (initial === undefined) return undefined
+			try {
+				return (await identity()) === initial
+			} catch (error) {
+				return error instanceof Error && "code" in error && error.code === "ENOENT" ? false : undefined
+			}
+		}
 		const storageDir = path.join(taskDir, "command-output")
 		const providerState = await provider?.getState()
 		const terminalOutputPreviewSize =
 			providerState?.terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE
+		previewBytes = TERMINAL_PREVIEW_BYTES[terminalOutputPreviewSize]
 
 		interceptor = new OutputInterceptor({
 			executionId,
 			taskId: task.taskId,
 			command,
 			storageDir,
+			stageOutput: true,
 			previewSize: terminalOutputPreviewSize,
 		})
 	}
 
 	let accumulatedOutput = ""
+	let interceptedChars = 0
+	let skippedOutput = false
 	// Bound accumulated output buffer size to prevent unbounded memory growth for long-running commands.
 	// The interceptor preserves full output; this buffer is only for UI display (100KB limit).
 	const maxAccumulatedOutputSize = 100_000
@@ -565,6 +602,10 @@ export async function executeCommandInTerminal(
 
 	const callbacks: RooTerminalCallbacks = {
 		onLine: async (lines: string) => {
+			if (task.abort) {
+				if (lines.length > 0) skippedOutput = true
+				return
+			}
 			accumulatedOutput += lines
 
 			// Trim accumulated output to prevent unbounded memory growth
@@ -574,6 +615,7 @@ export async function executeCommandInTerminal(
 
 			// Write to interceptor for persisted output
 			interceptor?.write(lines)
+			interceptedChars += lines.length
 
 			// Continue sending compressed output to webview for UI display (unchanged behavior)
 			const compressedOutput = Terminal.compressTerminalOutput(accumulatedOutput)
@@ -583,38 +625,105 @@ export async function executeCommandInTerminal(
 			schedulePartialCommandOutputUpdate()
 		},
 		onCompleted: async (output: string | undefined) => {
+			completionStarted = true
+			const detachedBeforeCompletion = detached || runInBackground
 			clearTimeout(pendingCommandOutputEmitTimer)
 			pendingCommandOutputEmitTimer = undefined
 
+			receivedSnapshot = output !== undefined
+			result = Terminal.compressTerminalOutput(output ?? "")
+			if (result !== latestCompressedOutput) {
+				latestCompressedOutput = result
+				postCommandExecutionStatus(provider, { executionId, status: "output", output: result })
+			}
+
+			let replaced = false
 			try {
 				// Finalize interceptor and get persisted result.
 				// We await finalize() to ensure the artifact file is fully flushed
 				// before we advertise the artifact_id to the LLM.
 				if (interceptor) {
-					persistedResult = await interceptor.finalize()
+					// Disposal alone keeps the history. Only discard when the owner disappeared.
+					// Never wait for filesystem recovery before handing off the terminal snapshot.
+					const verifyClosed = async () => {
+						const owned = await ownsCapture()
+						if (owned !== undefined) return owned
+						await new Promise<void>((resolve) => setTimeout(resolve, 100))
+						return ownsCapture()
+					}
+					const owned = (await ownsCapture()) ?? (await ownsCapture())
+					if (owned === false) {
+						replaced = true
+						await interceptor.finalize(true)
+						return
+					}
+					// Both terminals detach line listeners at the background transition. Append
+					// a missing suffix if the terminal's final snapshot agrees with the captured tail.
+					const hasSuffix = output !== undefined && output.length > interceptedChars
+					const agrees =
+						output === undefined ||
+						output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length)
+					// Foreground snapshots can normalize escape sequences. Only demand a matching
+					// prefix if the listener actually missed output or detached.
+					const mismatch = skippedOutput ? !hasSuffix || !agrees : detachedBeforeCompletion && !agrees
+					if (hasSuffix && agrees) interceptor.write(output.slice(interceptedChars))
+					persistedResult = await interceptor.finalize(mismatch, verifyClosed)
+					if (mismatch) persistedResult.artifactPath = null
+					if (persistedResult.artifactPath) {
+						const file = persistedResult.artifactPath
+						// A short delayed retry handles transient errors, but never retries a known replacement.
+						const verified = (await ownsCapture()) ?? (await verifyClosed())
+						if (verified === false) {
+							replaced = true
+							persistedResult.artifactPath = null
+							return
+						}
+						if (verified !== true) {
+							// Unknown ownership is retryable, not a confirmed replacement.
+							// Release the closed capture so a later list can recover it.
+							if (!releaseClosedCapture(file)) persistedResult.artifactPath = null
+							return
+						}
+						const directory = path.dirname(file)
+						try {
+							persistedResult.artifactId = await registerCommandOutput(directory, { file, move: true })
+							persistedResult.artifactPath = path.join(directory, persistedResult.artifactId + ".txt")
+						} catch (error) {
+							// The closed .ready file is itself a durable fallback. Never copy into
+							// a visible legacy path: interrupted copies must not masquerade as complete.
+							console.warn("[ExecuteCommandTool] Could not assign a short output ID:", error)
+							// A failed registration is terminal. Make its fallback discoverable even
+							// while this host is still active.
+							const fallback = file.replace(/\.ready$/, ".fallback")
+							if (fallback !== file) {
+								try {
+									await fs.rename(file, fallback).catch(async () => {
+										// Windows may allow linking a file held open without delete sharing.
+										await fs.link(file, fallback)
+										await fs
+											.unlink(file)
+											.catch((error) => console.warn("Could not remove staged output", error))
+									})
+									persistedResult.artifactPath = fallback
+								} catch (renameError) {
+									// The closed staging name is already a supported ID. Release it for
+									// discovery only after publication has irreversibly failed.
+									if (!releaseClosedCapture(file)) persistedResult.artifactPath = null
+									console.warn("Capture could not be published", renameError)
+								}
+							}
+						}
+					}
 				}
 			} catch (error) {
 				console.error("[ExecuteCommandTool] interceptor.finalize() failed:", error)
+			} finally {
+				// A deleted owner can return early. Unblock the tool even when no result is published.
+				completed = true
+				resolveOnCompleted?.()
+				// The chat row does not require a file. The queue preserves partial/final order.
+				if (!replaced && !task.abort) void queueCommandOutputMessage(result, false, true)
 			}
-
-			// Continue using compressed output for UI display
-			result = Terminal.compressTerminalOutput(output ?? "")
-			latestCompressedOutput = result
-			completed = true
-
-			// Unblock the main code path: persistedResult, result, and completed are
-			// all set now. Resolve before draining the UI say chain so that a stalled
-			// or slow webview update cannot prevent the tool result from being returned.
-			resolveOnCompleted?.()
-
-			// Preserve order: wait for queued partial updates, then emit the final
-			// non-partial command_output update. Fire-and-forget from the main path —
-			// errors here are UI-only and must not surface to the tool result.
-			commandOutputSayChain
-				.then(() => queueCommandOutputMessage(result, false, true))
-				.catch((error) => {
-					console.error("[ExecuteCommandTool] Failed to flush final command_output:", error)
-				})
 		},
 		onShellExecutionStarted: (pid: number | undefined) => {
 			const status: CommandExecutionStatus = { executionId, status: "started", pid, command }
@@ -646,6 +755,10 @@ export async function executeCommandInTerminal(
 	}
 
 	const process = terminal.runCommand(command, callbacks)
+	// A manual Continue detaches the line listener too, without firing the agent timeout.
+	void process.once?.("continue", () => {
+		detached = true
+	})
 	task.terminalProcesses.set(toolCallId, process)
 
 	// Dual-timeout logic:
@@ -656,6 +769,9 @@ export async function executeCommandInTerminal(
 	let agentTimeoutId: NodeJS.Timeout | undefined
 	let userTimeoutId: NodeJS.Timeout | undefined
 	let isUserTimedOut = false
+	// Publishing the optional short name must not hold the task past the agent deadline.
+	// With no agent timeout, the default budget starts only after the process settles.
+	const agentDeadline = agentTimeout > 0 ? Date.now() + agentTimeout : undefined
 
 	try {
 		const racers: Promise<void>[] = [process]
@@ -718,16 +834,27 @@ export async function executeCommandInTerminal(
 	// grouping command_output messages despite any gaps anyways).
 	await delay(50)
 
-	// Wait for onCompleted callback to finish. onCompleted is async and sets
-	// `completed` and `persistedResult`; we must not read them until it resolves.
-	// Skip when returning a background result: the command is still running and
-	// onCompleted will fire later — awaiting it here would block until real completion,
-	// defeating the purpose of the agent-timeout background transition.
-	if (!runInBackground) {
-		await onCompletedPromise
+	// A manual Continue returns without waiting. Normal completion also emits
+	// "continue", so the completion flag separates the two cases.
+	// The agent deadline also releases a command whose storage is still pending.
+	if (!runInBackground && !completed && !(detached && !completionStarted)) {
+		let timeout: NodeJS.Timeout | undefined
+		try {
+			await Promise.race([
+				onCompletedPromise,
+				new Promise<void>((resolve) => {
+					timeout = setTimeout(
+						resolve,
+						Math.max(0, Math.min(10000, (agentDeadline ?? Date.now() + 10000) - Date.now())),
+					)
+				}),
+			])
+		} finally {
+			clearTimeout(timeout)
+		}
 	}
 
-	if (completed || exitDetails) {
+	if (completed) {
 		const currentWorkingDir = terminal.getCurrentWorkingDirectory().toPosix()
 
 		// Use persisted output format when output was truncated and spilled to disk
@@ -749,12 +876,23 @@ export async function executeCommandInTerminal(
 			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}`,
 		]
 	} else {
+		// A completed snapshot is still bounded by the configured preview size.
+		// The compressor applies chat display limits, not terminalOutputPreviewSize.
+		// A completed snapshot is still bounded by the configured preview size.
+		// The compressor applies chat display limits, not terminalOutputPreviewSize.
+		const preview = receivedSnapshot
+			? truncateOutput(result, undefined, previewBytes)
+			: interceptor?.getPreview() || latestCompressedOutput
 		return [
 			false,
 			[
-				`Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
-				result.length > 0 ? `Here's the output so far:\n${result}\n` : "\n",
-				"You will be updated on the terminal status and new output in the future.",
+				receivedSnapshot || exitDetails
+					? (exitDetails ? formatExitStatus(exitDetails) : "Command finished.") + " Output is being saved."
+					: `Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
+				preview.length > 0 ? `Here's the output so far:\n${preview}\n` : "\n",
+				receivedSnapshot || exitDetails
+					? "Use read_command_output to list saved output once available."
+					: "You will be updated on the terminal status and new output in the future.",
 			].join("\n"),
 		]
 	}
@@ -798,17 +936,18 @@ function formatPersistedOutput(
 ): string {
 	const exitStatus = formatExitStatus(exitDetails)
 	const sizeStr = formatBytes(result.totalBytes)
-	const artifactId = result.artifactPath ? path.basename(result.artifactPath) : ""
+	const artifactId = result.artifactId ?? (result.artifactPath ? path.basename(result.artifactPath) : "")
 
 	return [
 		`Command executed in '${workingDir}'. ${exitStatus}`,
 		"",
-		`Output (${sizeStr}) persisted. Artifact ID: ${artifactId}`,
+		artifactId
+			? `Output (${sizeStr}) persisted. Artifact ID: ${artifactId}`
+			: `Output (${sizeStr}) could not be published as a readable artifact.`,
 		"",
 		"Preview:",
 		result.preview,
-		"",
-		"Use read_command_output tool to view full output if needed.",
+		...(artifactId ? ["", "Use read_command_output tool to view full output if needed."] : []),
 	].join("\n")
 }
 
