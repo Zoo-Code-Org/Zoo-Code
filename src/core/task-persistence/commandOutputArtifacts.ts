@@ -140,9 +140,9 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 				})
 				.map(async (file) => {
 					try {
-						const stats = await fs.stat(path.join(outputDir, file))
+						const stats = await fs.stat(path.join(outputDir, file), { bigint: true })
 						if (!stats.isFile()) return undefined
-						return { file, modified: stats.mtimeMs, dev: stats.dev, ino: stats.ino }
+						return { file, modified: stats.mtimeNs, dev: stats.dev, ino: stats.ino }
 					} catch (error) {
 						if (getErrorCode(error) !== "ENOENT") throw error
 						return undefined
@@ -151,7 +151,13 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 		)
 		const visible = artifacts
 			.filter((artifact) => artifact !== undefined)
-			.sort((a, b) => a.modified - b.modified || a.file.localeCompare(b.file, "en", { numeric: true }))
+			.sort((a, b) =>
+				a.modified < b.modified
+					? -1
+					: a.modified > b.modified
+						? 1
+						: a.file.localeCompare(b.file, "en", { numeric: true }),
+			)
 		// One physical output must appear once. A legacy name that is a hard
 		// link to a short, fallback, or recovery name is the same output.
 		// Prefer the short reference when both names exist.
@@ -163,7 +169,13 @@ export async function listCommandOutputs(outputDir: string): Promise<string[]> {
 				byIdentity.set(identity, artifact)
 		}
 		return [...byIdentity.values()]
-			.sort((a, b) => a.modified - b.modified || a.file.localeCompare(b.file, "en", { numeric: true }))
+			.sort((a, b) =>
+				a.modified < b.modified
+					? -1
+					: a.modified > b.modified
+						? 1
+						: a.file.localeCompare(b.file, "en", { numeric: true }),
+			)
 			.map(({ file }) => (shortName.test(file) ? file.slice(0, -4) : file))
 	} catch (error) {
 		if (getErrorCode(error) === "ENOENT") return []

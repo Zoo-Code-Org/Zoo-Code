@@ -82,6 +82,24 @@ describe("task command output references", () => {
 			probe.mockRestore()
 		}
 	})
+	it("distinguishes distinct 64-bit inode values that collide numerically", async () => {
+		await fs.writeFile(path.join(directory, "output-1.txt"), "first")
+		await fs.writeFile(path.join(directory, "output-2.txt"), "second")
+		const realStat = await vi
+			.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+			.then((m) => m.stat)
+		const stat = vi.spyOn(fs, "stat").mockImplementation(async (file) => {
+			const stats = await realStat(file as string)
+			const ino = file === path.join(directory, "output-1.txt") ? 9007199254740992n : 9007199254740993n
+			return { ...stats, dev: 1n, ino, mtimeNs: 1n, isFile: () => true } as never
+		})
+		try {
+			expect(await listCommandOutputs(directory)).toEqual(["output-1", "output-2"])
+		} finally {
+			stat.mockRestore()
+		}
+	})
+
 	it("lists a hard-linked legacy name only once when it duplicates a short reference", async () => {
 		const short = path.join(directory, "output-1.txt")
 		await fs.writeFile(short, "complete")
