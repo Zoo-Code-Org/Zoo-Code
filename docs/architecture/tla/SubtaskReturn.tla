@@ -7,8 +7,9 @@
 \* reopenParentFromDelegation. Notification follows persistence and tool result.
 \* Invariants: no awaited child completes alone; stale parent status cannot defer
 \* a standalone write; denied returns stay open; retries follow the listener;
-\* completed children hold no durable action; cancelled cleanup keeps the return
-\* intent; invalid children never write parent results. Failure oracles retain
+\* completed children hold no durable action; staged cancellation keeps the
+\* return intent; settled cancellation stays settled; invalid children never
+\* write parent results. Failure oracles retain
 \* success, denial, and an approved skip. Recovery follows AttemptReturn ->
 \* AcceptCompletion -> ListenerObserve -> PromptAgain -> AttemptReturn.
 \* Modes: Guarded passes. Poison removes both guards; PoisonListener removes the
@@ -17,21 +18,19 @@
 \* completed on cancel; SkipChildValidation skips child validation;
 \* RecoveryWitness rejects NoRecoveredReturn to keep recovery live.
 \* PromptAgain changes state and must remain for skip recovery.
-\* Review ratchet, PR 2856: rounds 1-4 added the listener action, parent-status
-\* coverage, approved skip, ordered recovery, and child eligibility before parent
-\* writes. Thread: https://github.com/Zoo-Code-Org/Zoo-Code/pull/2856#discussion_r4835107354
-\* Totals: 0 covered, 4 added, 4 gap (production-chain test quality, review size,
-\* retry-gate execution, and no model claim).
-\* Historical costs on Java 21 / TLC: five configs 74 states 4.01 seconds;
-\* refactor 4.20 seconds; six configs 91 states 4.46 seconds; round 4 Guarded
-\* 103 states; cleanup 103 states and 116 focused tests. Token cost unmeasured.
-\* Replay base bd5307d4 (AttemptCompletionTool and ClineProvider): old code failed
-\* five tests; listener-only removal one; status removal three; denial two;
-\* lookup-error or missing-parent permission one each. Property tests:
-\* taskLifecycle.spec.ts, attemptCompletionTool.spec.ts, subtask-return.integration.spec.ts.
-\* Read failures are skip oracles. File commit phases, content, scheduler
-\* admission, and liveness are outside this model. Model checks do not prove
-\* that production code implements the model.
+\* PR 2856 ratchet rounds 1-4: added listener action, parent-status coverage,
+\* approved skip, ordered recovery, child eligibility. Thread:
+\* https://github.com/Zoo-Code-Org/Zoo-Code/pull/2856#discussion_r4835107354
+\* Totals: 0 covered, 4 added, 4 gap (chain test quality, review size, retry-gate
+\* execution, no model claim).
+\* Historical costs (Java 21/TLC): 5 configs 74 states 4.01 s; refactor 4.20 s;
+\* 6 configs 91 states 4.46 s; round 4 Guarded 103 states; cleanup 116 focused
+\* tests. Token cost unmeasured. Replay base bd5307d4: old code failed 5 tests;
+\* listener removal 1; status removal 3; denial 2; lookup/missing-parent
+\* permission 1 each. Property tests: taskLifecycle.spec.ts,
+\* attemptCompletionTool.spec.ts, subtask-return.integration.spec.ts. Read
+\* failures are skip oracles. File commits, content, scheduler admission, and
+\* liveness are outside this model; model checks do not prove the code.
 
 \* PR 3238 round 2: staged finish_subtask intent, local cleanup, cancellation
 \* during cleanup. Sources: AttemptCompletionTool.execute staging, gate refresh,
@@ -51,33 +50,36 @@
 \* on NoRecoveredReturn. Cost: nine TLC runs, about 11 seconds. Finding:
 \* ListenerObserve missed a new variable in UNCHANGED. Pre-push round: confirmed
 \* detachment clears the parent view; TypeOK asserts delegated implies awaiting.
-\* PR 3238 round 3: review findings added AnswerFeedback durable-result clear,
-\* reopenFailed split from unreadable parent, acceptance read oracle with
-\* guarded listener deferral, and CancelCleanup re-stage with
-\* CancelledKeepsReturnIntent. Sources: AttemptCompletionTool.execute,
-\* delegateToParent, parentStillAwaitingChild; ClineProvider.onTaskCompleted.
-\* Expected before the run: Guarded passes; RetainOnAccept fails
-\* NoDurableUnreplayable through clearing; IgnoreCancellation fails
-\* CancelledStaysIncomplete (NoDurableUnreplayable also possible); IgnoreDenial
-\* fails DeniedReturnStaysOpen; IgnoreParentStatus fails ListenerOutcome; Poison
-\* and PoisonListener fail NoPoisonedCompletion; RecoveryWitness fails
-\* NoRecoveredReturn; SkipChildValidation fails NoInvalidChildWrite.
-\* Result after the run: Guarded passes with 400 generated and 217 distinct
-\* states; CancelledKeepsReturnIntent holds there and fails when a sabotage
-\* clears the action on cancel. RetainOnAccept fails NoDurableUnreplayable
-\* with completed and staged (344/206). IgnoreCancellation fails
-\* NoPoisonedCompletion first with cancelled, completed, staged and awaiting
-\* parent (264/154); that state also violates CancelledStaysIncomplete and
-\* NoDurableUnreplayable, each confirmed in a solo run. IgnoreDenial fails
-\* DeniedReturnStaysOpen (130/105); IgnoreParentStatus fails ListenerOutcome
-\* (36/36); Poison and PoisonListener fail NoPoisonedCompletion (24/24);
-\* RecoveryWitness fails NoRecoveredReturn (389/217); SkipChildValidation
-\* fails NoInvalidChildWrite (143/111). Cost: nine TLC runs, about 12
-\* seconds; solo and sabotage checks about 7 seconds. No new model or
-\* runtime defect beyond the review findings. AnswerFeedback clears after
-\* the durable tool_result save; the old result is not replayed.
-\* Prior knowledge: the fix and CodeRabbit threads were read before the run.
-\* Ratchet PR 3238 round 3: 0 covered, 4 added, 2 gap (the round-2 gaps remain).
+\* PR 3238 round 3 citations: review 6587356575, inline thread
+\* PRRT_kwDOSK-bwM7LPwiH (AnswerFeedback), minor review-body comments (failed
+\* reopen, acceptance oracle), pre-merge Persistence check (late-cancel
+\* re-stage). Sources: AttemptCompletionTool.execute, delegateToParent,
+\* parentStillAwaitingChild; ClineProvider.onTaskCompleted; Task durable save.
+\* Expected: Guarded passes; RetainOnAccept fails NoDurableUnreplayable;
+\* IgnoreCancellation fails CancelledStaysIncomplete; IgnoreDenial
+\* DeniedReturnStaysOpen; IgnoreParentStatus ListenerOutcome; Poison and
+\* PoisonListener NoPoisonedCompletion; RecoveryWitness NoRecoveredReturn;
+\* SkipChildValidation NoInvalidChildWrite.
+\* Pre-push follow-up: one bounded provider restore retry replaces atomicity;
+\* the retry is abstracted as success, so a persistent dual-write failure after
+\* the clear can lose the action outside the model. Clearing keeps the pending
+\* state; CancelCleanup yields cancelled (staged kept) or cancelledSettled
+\* (settled none); CompleteCleanup clears except RetainOnAccept.
+\* Result: Guarded passes 436 generated / 253 distinct; reachable cancelled
+\* (staged) and cancelledSettled (none) probes; clear-on-cancel sabotage fails
+\* CancelledKeepsReturnIntent (273/172). RetainOnAccept fails
+\* NoDurableUnreplayable (344/210); IgnoreCancellation reports NoPoisonedCompletion
+\* first at cancelledSettled, completed, pending none, awaiting parent
+\* (264/168), which also violates CancelledStaysIncomplete; solo
+\* NoDurableUnreplayable fails at cancelled, completed, staged (273/172).
+\* IgnoreDenial DeniedReturnStaysOpen (130/105); IgnoreParentStatus
+\* ListenerOutcome (36/36); Poison/PoisonListener NoPoisonedCompletion (24/24);
+\* RecoveryWitness NoRecoveredReturn (425/253); SkipChildValidation
+\* NoInvalidChildWrite (143/112). Cost: nine TLC runs, about 13 s; solo,
+\* probe, and sabotage checks about 11 s. Prior knowledge: fix and CodeRabbit
+\* threads were read before the run. No new model or runtime defect beyond
+\* review. AnswerFeedback clears after durable tool_result save; old result is
+\* not replayed. Ratchet PR 3238 round 3: 0 covered, 4 added, 2 gap.
 EXTENDS Naturals
 
 CONSTANTS Mode
@@ -193,11 +195,9 @@ AcceptCompletion ==
                                     /\ UNCHANGED listenerObserved
                                ELSE UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved, pendingAction>>
                \/ /\ phase' = "clearing"
-                  \* The read oracle can miss an awaiting parent, so local
-                  \* acceptance clears the action except in RetainOnAccept.
-                  /\ IF Mode = "RetainOnAccept" THEN UNCHANGED pendingAction
-                     ELSE pendingAction' = "none"
-                  /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
+                  \* The read oracle can miss an awaiting parent; cleanup keeps
+                  \* the pending state until CompleteCleanup settles it.
+                  /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved, pendingAction>>
 
 \* PR 2856 round 3: only the completed listener permits a later model attempt.
 PromptAgain ==
@@ -224,21 +224,22 @@ AnswerFeedback ==
     /\ pendingAction' = "none"
     /\ UNCHANGED <<parentAwaiting, parentStatus, childStatus, listenerObserved>>
 
-\* The acceptance cleanup waits for persistence and clears the staged action.
-\* Cancellation here re-stages the identical action and returns without
-\* acceptance or the public completion.
+\* Acceptance cleanup waits for persistence. Cancellation keeps a staged action
+\* as the restored return intent (cancelled) and a settled action as none
+\* (cancelledSettled). IgnoreCancellation completes the child anyway.
 CancelCleanup ==
     /\ phase = "clearing"
-    /\ phase' = "cancelled"
-    /\ pendingAction' = "staged"
+    /\ phase' = IF pendingAction = "staged" THEN "cancelled" ELSE "cancelledSettled"
+    /\ UNCHANGED pendingAction
     /\ IF Mode = "IgnoreCancellation" THEN childStatus' = "completed"
        ELSE UNCHANGED childStatus
     /\ UNCHANGED <<parentAwaiting, parentStatus, listenerObserved>>
 
-\* Cleanup finished: record acceptance, emit the public completion. The
-\* guarded provider listener defers the durable write while the parent still
-\* awaits (ClineProvider.onTaskCompleted), so the child becomes retryable.
-\* Poison removes that guard and writes completed in place.
+\* Cleanup finished: record acceptance, emit the public completion, and clear
+\* the staged action except in RetainOnAccept. The guarded provider listener
+\* defers the durable write while the parent still awaits
+\* (ClineProvider.onTaskCompleted), so the child becomes retryable. Poison
+\* removes that guard and writes completed in place.
 CompleteCleanup ==
     /\ phase = "clearing"
     /\ IF Mode = "Poison" \/ ~ParentStillAwaitsChild
@@ -246,7 +247,8 @@ CompleteCleanup ==
                /\ childStatus' = "completed"
           ELSE /\ phase' = "completionPending"
                /\ UNCHANGED childStatus
-    /\ UNCHANGED <<parentAwaiting, parentStatus, pendingAction, listenerObserved>>
+    /\ pendingAction' = IF Mode = "RetainOnAccept" THEN pendingAction ELSE "none"
+    /\ UNCHANGED <<parentAwaiting, parentStatus, listenerObserved>>
 
 NoInvalidChildWrite == phase # "invalidChildWrite"
 
@@ -261,7 +263,7 @@ TypeOK == /\ parentAwaiting \in {"child", "none"}
           /\ childStatus \in {"active", "interrupted", "completed", "delegated"}
           /\ phase \in {"running", "retrying", "askUser", "handedOff", "closed", "denied",
                         "completionPending", "retryable", "returnedAfterRetry", "rejectedChild",
-                        "invalidChildWrite", "clearing", "cancelled"}
+                        "invalidChildWrite", "clearing", "cancelled", "cancelledSettled"}
           /\ listenerObserved \in BOOLEAN
           /\ pendingAction \in {"none", "staged"}
           /\ childStatus = "delegated" => ParentStillAwaitsChild
@@ -287,7 +289,7 @@ NoDurableUnreplayable == childStatus = "completed" => pendingAction = "none"
 
 \* Failure: cancellation during the acceptance cleanup still emits the
 \* public completion.
-CancelledStaysIncomplete == phase = "cancelled" => childStatus # "completed"
+CancelledStaysIncomplete == phase \in {"cancelled", "cancelledSettled"} => childStatus # "completed"
 
 \* Failure: cancellation during the acceptance cleanup loses the staged return
 \* intent instead of re-staging it for a later replay.

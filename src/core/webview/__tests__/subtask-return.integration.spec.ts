@@ -335,7 +335,7 @@ describe("subtask return production contract (#2677)", () => {
 		).toBe(false)
 	})
 
-	it("re-stages the persisted finish action when cancellation lands during local-accept cleanup", async () => {
+	it("re-stages the persisted finish action on late cancellation and replays it once after parent repair", async () => {
 		const completed = vi.fn()
 		const delegated = vi.fn()
 		provider.on(RooCodeEventName.TaskCompleted, completed)
@@ -383,6 +383,95 @@ describe("subtask return production contract (#2677)", () => {
 		expect(savedChild.pendingAction).toEqual(stagedAction)
 		expect(child["pendingAction"]).toEqual(stagedAction)
 		expect(await readTaskMessages({ taskId: "parent", globalStoragePath: storage })).toEqual([])
+
+		await provider["taskHistoryStore"].upsert(
+			history("parent", {
+				workspace: storage,
+				status: "delegated",
+				awaitingChildId: "child",
+				delegatedToId: "child",
+				childIds: ["child"],
+			}),
+		)
+		const reopen = vi.spyOn(provider, "reopenParentFromDelegation")
+		const replayTask = new Task({
+			provider,
+			apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+			historyItem: savedChild,
+			startTask: false,
+			enableCheckpoints: false,
+			workspacePath: storage,
+			onCreated: provider["taskCreationCallback"],
+		})
+		child = replayTask
+		await provider.addClineToStack(replayTask)
+		const replaying = replayTask.run()
+		await vi.waitFor(
+			() => {
+				const asks = replayTask.clineMessages.filter(
+					(message) => message.type === "ask" && message.ask === "tool" && message.partial !== true,
+				)
+				expect(asks).toHaveLength(1)
+				expect(asks[0]?.text).toBe(stagedAction?.approvalText)
+			},
+			{ timeout: 5_000 },
+		)
+		replayTask.approveAsk()
+		expect(await replaying).toBeUndefined()
+		await vi.waitFor(() => expect(delegated).toHaveBeenCalledTimes(1))
+
+		expect(completed).not.toHaveBeenCalled()
+		expect(reopen).toHaveBeenCalledExactlyOnceWith({
+			parentTaskId: "parent",
+			childTaskId: "child",
+			completionResultSummary: "9",
+			pendingActionId: "finish-child",
+		})
+		const replayed = savedCompletion(storage)
+		expect(replayed.child.status).toBe("completed")
+		expect(replayed.child.pendingAction).toBeUndefined()
+		expect(replayed.parent).toMatchObject({ status: "active", completedByChildId: "child" })
+		expect(replayed.parent.awaitingChildId).toBeUndefined()
+		expect(await readTaskMessages({ taskId: "parent", globalStoragePath: storage })).toEqual([
+			expect.objectContaining({ say: "subtask_result", text: "9", childTaskId: "child" }),
+		])
+		const parentApiMessages = await readApiMessages({ taskId: "parent", globalStoragePath: storage })
+		const resultMessages = parentApiMessages.filter(
+			(message) =>
+				message.role === "user" &&
+				Array.isArray(message.content) &&
+				message.content.some(
+					(block) =>
+						block.type === "tool_result" && block.content === "Subtask child completed.\n\nResult:\n9",
+				),
+		)
+		expect(resultMessages).toHaveLength(1)
+		await vi.waitFor(() => expect(parent?.resumeAfterDelegation).toHaveBeenCalledTimes(1))
+
+		await expect(
+			provider.reopenParentFromDelegation({
+				parentTaskId: "parent",
+				childTaskId: "child",
+				completionResultSummary: "9",
+				pendingActionId: "finish-child",
+			}),
+		).resolves.toBe(false)
+		expect(reopen).toHaveBeenCalledTimes(2)
+		expect(await readTaskMessages({ taskId: "parent", globalStoragePath: storage })).toHaveLength(1)
+		const parentApiAfterDuplicate = await readApiMessages({ taskId: "parent", globalStoragePath: storage })
+		expect(
+			parentApiAfterDuplicate.filter(
+				(message) =>
+					message.role === "user" &&
+					Array.isArray(message.content) &&
+					message.content.some(
+						(block) =>
+							block.type === "tool_result" && block.content === "Subtask child completed.\n\nResult:\n9",
+					),
+			),
+		).toHaveLength(1)
+		expect(delegated).toHaveBeenCalledTimes(1)
+		expect(completed).not.toHaveBeenCalled()
 	})
 
 	it("recovers a transient parent read failure at acceptance retry and returns the result once", async () => {

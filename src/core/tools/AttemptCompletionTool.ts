@@ -309,8 +309,13 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 							await this.clearStagedPendingAction(task, provider, stagedPendingAction)
 							if (task.abort || task.abandoned) {
 								// Cancellation landed while the clear was in flight: restore the
-								// identical return intent so a later revisit can replay it.
-								await provider.setPendingTaskAction(task.taskId, stagedPendingAction)
+								// identical return intent so a later revisit can replay it. Retry
+								// the provider write once; the clear and restore are not atomic.
+								try {
+									await provider.setPendingTaskAction(task.taskId, stagedPendingAction)
+								} catch {
+									await provider.setPendingTaskAction(task.taskId, stagedPendingAction)
+								}
 								task.setPendingTaskAction(stagedPendingAction)
 								return
 							}
