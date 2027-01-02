@@ -46,7 +46,10 @@ export function parseProcessSnapshot(
 	// Windows retains a creator PID even after that PID is reused. Check every link.
 	if (platform !== "win32" || shellStart === undefined) return entries
 	return entries.filter(({ pid, parentPid }) => {
-		const parent = parentPid === rootPid ? shellStart : starts.get(parentPid)
+		// Prefer the root's own CreationDate from the same snapshot: both use the
+		// wall clock, so a backward clock step between shellStart and child
+		// creation cannot make a genuine child look older than its parent.
+		const parent = parentPid === rootPid ? (starts.get(rootPid) ?? shellStart) : starts.get(parentPid)
 		const child = starts.get(pid)
 		return parent !== undefined && child !== undefined && child >= parent
 	})

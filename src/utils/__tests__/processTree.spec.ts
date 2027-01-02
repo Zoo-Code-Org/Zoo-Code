@@ -57,6 +57,25 @@ describe("bounded process snapshots", () => {
 		])
 		expect(mocks.execFile.mock.calls[0][1].at(-1)).toContain("CreationDate")
 	})
+	it("keeps a child created after a backward wall-clock step by using the root's snapshot CreationDate", async () => {
+		mocks.execFile.mockImplementation((_file, _args, _options, callback) =>
+			callback(
+				null,
+				JSON.stringify([
+					{ ProcessId: 10, ParentProcessId: 1, Started: 90 },
+					{ ProcessId: 20, ParentProcessId: 10, Started: 95 },
+					{ ProcessId: 30, ParentProcessId: 20, Started: 105 },
+					{ ProcessId: 40, ParentProcessId: 10, Started: 89 },
+				]),
+			),
+		)
+		// shellStart was recorded before the clock stepped back, so 95 < 100.
+		await expect(getChildProcesses(10, "win32", 100)).resolves.toEqual([
+			{ pid: 20, parentPid: 10 },
+			{ pid: 30, parentPid: 20 },
+		])
+	})
+
 	it.each(["10 20\n", "1 10\n10 20\n"])("rejects missing or foreign shell ancestry (%j)", async (table) => {
 		mocks.execFile.mockImplementation((_file, _args, _options, callback) => callback(null, table))
 		await expect(getChildProcesses(10, "linux")).resolves.toEqual([])
