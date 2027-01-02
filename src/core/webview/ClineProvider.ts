@@ -2706,6 +2706,19 @@ export class ClineProvider
 		}
 	}
 
+	/**
+	 * Re-reads one task record from disk, bypassing the in-memory cache.
+	 * Returns undefined when the record is missing or cannot be read.
+	 */
+	public async refreshTaskHistoryItem(id: string): Promise<HistoryItem | undefined> {
+		if (!isValidTaskStorageId(id)) {
+			return undefined
+		}
+
+		await this.taskHistoryStore.invalidate(id)
+		return this.taskHistoryStore.get(id)
+	}
+
 	async getTaskWithAggregatedCosts(taskId: string): Promise<{
 		historyItem: HistoryItem
 		aggregatedCosts: AggregatedCosts

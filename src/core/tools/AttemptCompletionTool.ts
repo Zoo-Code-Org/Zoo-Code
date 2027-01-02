@@ -17,6 +17,8 @@ interface AttemptCompletionParams {
 	command?: string
 }
 
+type FinishSubtaskAction = Extract<PendingTaskAction, { kind: "finish_subtask" }>
+
 export interface AttemptCompletionCallbacks extends ToolCallbacks {
 	askFinishSubTaskApproval: (completionAskTs?: number) => Promise<boolean>
 	toolDescription: () => string
@@ -28,6 +30,7 @@ export interface AttemptCompletionCallbacks extends ToolCallbacks {
 interface DelegationProvider {
 	log(message: string): void
 	getTaskWithId(id: string): Promise<{ historyItem: HistoryItem }>
+	refreshTaskHistoryItem(id: string): Promise<HistoryItem | undefined>
 	setPendingTaskAction(taskId: string, pendingAction: PendingTaskAction): Promise<void>
 	clearPendingTaskAction(taskId: string, actionId: string): Promise<boolean>
 	emitDelegatedTaskCompleted(
@@ -103,6 +106,9 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 			// fallthrough flush from double-reporting when delegation falls through to
 			// "continue" instead of returning.
 			let hasFlushedTelemetry = false
+			// Hoisted so the completion-ask retry can pass the same staged finish_subtask
+			// action back to delegateToParent while it is still live.
+			let stagedPendingAction: FinishSubtaskAction | undefined
 
 			// Check for subtask using parentTaskId (metadata-driven delegation)
 			if (task.parentTaskId) {
@@ -122,23 +128,35 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 							// without injecting another tool_result to the parent
 							isStaleHistoryReplay = true
 						} else if (status === "active" || status === "interrupted") {
+							const pendingActionId = toolCallId ? sanitizeToolUseId(toolCallId) : undefined
+							if (pendingActionId) {
+								const pendingAction: FinishSubtaskAction = {
+									kind: "finish_subtask",
+									actionId: pendingActionId,
+									...(assistantMessageId && { assistantMessageId }),
+									approvalText: JSON.stringify({ tool: "finishTask" }),
+									parentTaskId: task.parentTaskId,
+									result,
+								}
+								// Stage the return intent before the parent gate so a transient
+								// gate miss or a failed parent read still has a replayable action.
+								// Confirmed detachment and local completion acceptance settle it.
+								await provider.setPendingTaskAction(task.taskId, pendingAction)
+								task.setPendingTaskAction(pendingAction)
+								stagedPendingAction = pendingAction
+							}
+
 							historyLookupTaskId = task.parentTaskId
-							const { historyItem: parentHistory } = await provider.getTaskWithId(task.parentTaskId)
+							let parentHistory: HistoryItem | undefined = (
+								await provider.getTaskWithId(task.parentTaskId)
+							).historyItem
+							if (!parentAwaitsChild(parentHistory, task.taskId)) {
+								// A cached parent read can be stale. One authoritative disk reread
+								// separates that from a genuinely detached parent.
+								parentHistory = await provider.refreshTaskHistoryItem(task.parentTaskId)
+							}
 
 							if (parentAwaitsChild(parentHistory, task.taskId)) {
-								const pendingActionId = toolCallId ? sanitizeToolUseId(toolCallId) : undefined
-								if (pendingActionId) {
-									const pendingAction: PendingTaskAction = {
-										kind: "finish_subtask",
-										actionId: pendingActionId,
-										...(assistantMessageId && { assistantMessageId }),
-										approvalText: JSON.stringify({ tool: "finishTask" }),
-										parentTaskId: task.parentTaskId,
-										result,
-									}
-									await provider.setPendingTaskAction(task.taskId, pendingAction)
-									task.setPendingTaskAction(pendingAction)
-								}
 								// Known not to be a stale history replay (status was "active", not
 								// "completed"), so flush telemetry before the delegation call, which
 								// may return early below. hasFlushedTelemetry prevents the shared
@@ -164,7 +182,17 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 									pushToolResult,
 								)
 								if (delegation !== "continue") return
+								if (pendingActionId) {
+									// The failed reopen already cleared the staged action.
+									stagedPendingAction = undefined
+								}
 							} else {
+								if (parentHistory && stagedPendingAction) {
+									// A defined refreshed parent record confirms detachment; do
+									// not leave the freshly staged action behind.
+									await this.clearStagedPendingAction(task, provider, stagedPendingAction)
+									stagedPendingAction = undefined
+								}
 								// Parent already detached, such as when the user cancelled this child.
 								// Fall through to the normal completion ask flow.
 								const msg =
@@ -227,11 +255,22 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 					const provider = task.providerRef.deref() as DelegationProvider | undefined
 
 					if (provider && (await this.parentStillAwaitingChild(task, provider))) {
+						const livePendingAction = task["pendingAction"]
+						// Retry with the staged action only while the live in-memory action
+						// still targets this parent. Otherwise keep the legacy undefined id.
+						const retryPendingActionId =
+							stagedPendingAction &&
+							livePendingAction?.actionId === stagedPendingAction.actionId &&
+							livePendingAction?.kind === "finish_subtask" &&
+							livePendingAction.parentTaskId === task.parentTaskId &&
+							stagedPendingAction.parentTaskId === task.parentTaskId
+								? stagedPendingAction.actionId
+								: undefined
 						const delegation = await this.delegateToParent(
 							task,
 							result,
 							provider,
-							undefined,
+							retryPendingActionId,
 							askFinishSubTaskApproval,
 							pushToolResult,
 							askTs,
@@ -242,6 +281,9 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 						}
 						// "continue": the reopen found the parent detached after all.
 						// Fall through to the plain acknowledgment below.
+						if (retryPendingActionId) {
+							stagedPendingAction = undefined
+						}
 					}
 				}
 				// A completed history record suppresses duplicate public events. The
@@ -257,6 +299,32 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 
 				try {
 					if (!(await task.waitForCurrentAssistantMessagePersistence())) return
+					if (task.abort || task.abandoned) {
+						return
+					}
+					if (stagedPendingAction) {
+						const provider = task.providerRef.deref() as DelegationProvider | undefined
+						if (provider) {
+							// Explicit local acceptance settles the staged return intent.
+							await this.clearStagedPendingAction(task, provider, stagedPendingAction)
+							if (task.abort || task.abandoned) {
+								// Cancellation landed while the clear was in flight: restore the
+								// identical return intent so a later revisit can replay it. Retry
+								// the provider write once; the clear and restore are not atomic.
+								try {
+									await provider.setPendingTaskAction(task.taskId, stagedPendingAction)
+								} catch (error) {
+									provider.log(
+										`[AttemptCompletionTool] Failed to restore staged finish_subtask action for task ${task.taskId}; retrying once: ${error instanceof Error ? error.message : String(error)}`,
+									)
+									await provider.setPendingTaskAction(task.taskId, stagedPendingAction)
+								}
+								task.setPendingTaskAction(stagedPendingAction)
+								return
+							}
+							stagedPendingAction = undefined
+						}
+					}
 					if (askTs !== undefined && !task.abort && !task.abandoned) {
 						task.markCompletionAccepted(askTs)
 					}
@@ -323,6 +391,9 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		if (didReopen === false) {
 			if (pendingActionId) {
 				await provider.clearPendingTaskAction(task.taskId, pendingActionId)
+				if (task["pendingAction"]?.actionId === pendingActionId) {
+					task["pendingAction"] = undefined
+				}
 			}
 			return "continue"
 		}
@@ -335,18 +406,44 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 
 	/**
 	 * Re-reads the delegation gate before a retried handoff: the parent record
-	 * must still await this child. A read failure counts as "not awaiting", so
-	 * the caller keeps the plain acknowledgment path (#2677).
+	 * must still await this child. When the cached read fails or misses, one
+	 * authoritative disk reread guards against a transient stale cache. A read
+	 * failure still counts as "not awaiting", so the caller keeps the plain
+	 * acknowledgment path (#2677).
 	 */
 	private async parentStillAwaitingChild(task: Task, provider: DelegationProvider): Promise<boolean> {
 		if (!task.parentTaskId) {
 			return false
 		}
+		let parentHistory: HistoryItem | undefined
 		try {
-			const { historyItem: parentHistory } = await provider.getTaskWithId(task.parentTaskId)
-			return parentAwaitsChild(parentHistory, task.taskId)
+			parentHistory = (await provider.getTaskWithId(task.parentTaskId)).historyItem
 		} catch {
-			return false
+			parentHistory = undefined
+		}
+		if (!parentHistory) {
+			try {
+				parentHistory = await provider.refreshTaskHistoryItem(task.parentTaskId)
+			} catch {
+				return false
+			}
+		}
+		return parentAwaitsChild(parentHistory, task.taskId)
+	}
+
+	/**
+	 * Clears a finish_subtask action staged by this call from the provider store
+	 * and the live task. Task exposes no public pending-action reset, so the
+	 * in-memory marker clears after the store clear call completes.
+	 */
+	private async clearStagedPendingAction(
+		task: Task,
+		provider: DelegationProvider,
+		pendingAction: FinishSubtaskAction,
+	): Promise<void> {
+		await provider.clearPendingTaskAction(task.taskId, pendingAction.actionId)
+		if (task["pendingAction"]?.actionId === pendingAction.actionId) {
+			task["pendingAction"] = undefined
 		}
 	}
 
