@@ -425,7 +425,8 @@ export class ProviderSettingsManager {
 	 * otherwise generates a new one (for creation scenarios).
 	 * When ifAbsent is set, return the existing profile ID without updating that profile.
 	 * When over is set to the object of an earlier save, replace only what that save stored. If the profile has changed
-	 * since or is gone, nothing is saved and the ID is empty.
+	 * since or is gone, nothing is saved and the ID is empty. Known limit: like every save here, this locks only this
+	 * window. SecretStorage cannot compare and set, so a save in another window between the read and the write is lost.
 	 */
 	public async saveConfig(
 		name: string,

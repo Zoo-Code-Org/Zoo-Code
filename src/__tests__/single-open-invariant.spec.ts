@@ -619,6 +619,59 @@ describe("Single-open-task invariant", () => {
 		})
 
 		it.each([
+			{ name: "its own profile", item: { apiConfigName: "saved" }, saved: "blocked", activates: false },
+			{ name: "the profile of its mode", item: { mode: "code" }, saved: "blocked", activates: false },
+			{ name: "its own profile, still allowed", item: { apiConfigName: "saved" }, saved: "ok", activates: true },
+			{ name: "the profile of its mode, still allowed", item: { mode: "code" }, saved: "ok", activates: true },
+		])(
+			"checks the policy again right before a remote resume activates $name",
+			async ({ item, saved, activates }) => {
+				const { provider, registry } = makeProvider()
+				const policy: OrganizationAllowList = {
+					allowAll: false,
+					providers: { [providerIdentifiers.zooGateway]: { allowAll: false, models: ["ok"] } },
+				}
+				vi.spyOn(CloudService, "hasInstance").mockReturnValue(true)
+				// Only the policy is read here. A real CloudService needs an account.
+				vi.spyOn(CloudService, "instance", "get").mockReturnValue({
+					getAllowList: () => policy,
+				} as unknown as CloudService)
+				let zooGatewayModelId = "ok"
+				const setProviderSettings = vi.fn()
+				const profile = () => ({
+					id: "p",
+					name: "saved",
+					apiProvider: providerIdentifiers.zooGateway,
+					zooGatewayModelId,
+				})
+				Object.assign(provider, {
+					contextProxy: { getValue: vi.fn(), setValue: vi.fn(), setProviderSettings },
+					providerProfileMutationQueue: Promise.resolve(),
+					evictCurrentTask: vi.fn(async () => {
+						registry.remove("open")
+						zooGatewayModelId = saved
+					}),
+					assertConfigurationAllowed: vi.fn(),
+					getHistoryTaskProfile: async () => profile(),
+					getModeConfigId: async () => "p",
+					useProfile: vi.fn(),
+					providerSettingsManager: {
+						activateProfile: async () => profile(),
+						getProfile: async () => profile(),
+						listConfig: async () => [profile()],
+					},
+				})
+				const resumed = await privateClineProvider.createTaskWithHistoryItem.call(
+					provider,
+					{ ...historyItem, mode: undefined, ...item },
+					{ beforeReplace, onlyProvider: providerIdentifiers.zooGateway },
+				)
+				expect(setProviderSettings).toHaveBeenCalledTimes(activates ? 1 : 0)
+				expect(registry.getAll()).toEqual([resumed])
+			},
+		)
+
+		it.each([
 			{ profile: "its own profile", apiConfigName: "saved", checked: "saved" },
 			{ profile: "the profile in use, when its own is gone", apiConfigName: "gone", checked: undefined },
 		])("keeps the open task when the organization blocks $profile", async ({ apiConfigName, checked }) => {

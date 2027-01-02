@@ -1617,6 +1617,7 @@ export class ClineProvider
 			const beforeApply = (profile?: ProviderSettings) => {
 				assertOnProvider(profile?.apiProvider, options?.onlyProvider)
 				if (profile && !profile.apiProvider) throw new Error("it has no provider")
+				if (profile && options?.onlyProvider) assertProfileAllowed(profile)
 				assertStillWanted(!!profile)
 			}
 			const base = { persistModeConfig: false, ...persistence, expectedCurrentTaskId: historyItem.id }
@@ -2090,8 +2091,7 @@ export class ClineProvider
 		targetTask: Task | null | undefined = this.getCurrentTask(),
 		guard?: QueuedChangeGuard,
 	) {
-		if (guard)
-			return this.enqueueProviderProfileMutation((signal) => this.guardSwitch(newMode, guard, signal, targetTask))
+		if (guard) return this.enqueueProviderProfileMutation((s) => this.guardSwitch(newMode, guard, s, targetTask))
 		return this.enqueueProviderProfileMutation((signal) =>
 			this.handleModeSwitchUnlocked(newMode, targetTask, signal),
 		)
@@ -4554,10 +4554,12 @@ export class ClineProvider
 		return settings
 	}
 
-	/** Checks the settings a new task would get from `configuration`, before any of them are saved. */
+	/**
+	 * Checks the settings a new task would get from `configuration`, before any of them are saved. A named profile is
+	 * activated last and replaces every provider setting.
+	 */
 	public async assertConfigurationAllowed(configuration: RooCodeSettings = {}, handoff?: DelegatedChildContext) {
 		const { organizationAllowList: policy } = await this.getState({ includeTaskHistory: false })
-		// A named profile is activated last and replaces every provider setting.
 		const requested = configuration.currentApiConfigName
 			? await this.providerSettingsManager.getProfile({ name: configuration.currentApiConfigName })
 			: { ...this.contextProxy.getValues(), ...configuration }

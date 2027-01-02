@@ -2,8 +2,8 @@
 \* Subsystem: executeRemoteCommand in packages/core/src/zoo-remote-control/executeRemoteCommand.ts.
 \* Source: one remote command that the server delivers twice, because its result can get lost.
 \* Sinks: the callbacks of ZooRemoteCommandHost, submitMessage of the open task, and ackCommand.
-\* Modeled: a message that switches the mode first, a switch or stop, a start or resume ("replace"),
-\* and the end of the session.
+\* Modeled: a message that switches the mode first, a mode or model switch that names no
+\* task, a stop or named switch ("stop"), a start or resume ("replace"), and the end of the session.
 \* Between all steps the user can open another task, answer the ask, or end the session and start a new one.
 \* Oracle: the host. It can fail before it changes something, or after it.
 \* Abstraction: a reopened copy of a task is another task here, because each has its own instanceId.
@@ -19,9 +19,9 @@
 \* An action lands when the host reports that it is complete. A change that began and then failed did not land.
 \* Variants: RemoteCommandDeliveryMC.tla has the guards and actions that each config weakens.
 \* Expected before the run: nothing new in the code, because the spec was written after the reviews of #3149.
-\* FOUND: the design passes all 7 invariants over 13236 distinct states. Each variant fails: ForgetFirstTry,
-\* ReplaceAny, TargetAtBegin and LastArrival (OnlyFirstTask), ForgetResult, ForgetFailure, ForgetEnd and NoWait
-\* (AtMostOnce),
+\* FOUND: the design passes all 7 invariants over 15872 distinct states. Each variant fails: ForgetFirstTry,
+\* ReplaceAny, TargetAtBegin, SwitchAtBegin and LastArrival (OnlyFirstTask), ForgetResult, ForgetFailure, ForgetEnd
+\* and NoWait (AtMostOnce),
 \* NoSessionCheck (NoLateEffect), TextFirst (ModeBeforeText), AwaitAfterCheck (NoStrayText), DoubleResult and
 \* DoubleEnd (OneResult).
 \* The first OnlyFirstTask compared only the touched tasks with each other. ForgetFirstTry passed it, so the
@@ -29,7 +29,7 @@
 \* Replay: DoubleResult and ForgetEnd were real, and executeRemoteCommand.spec.ts has a test for each. Reviews found
 \* both, not TLC. The other variants were fixed before.
 \* Property test: "$type delivered twice" in executeRemoteCommand.spec.ts checks the same invariants on the code.
-\* Cost: 25 s for 14 TLC runs.
+\* Cost: 23 s for 15 TLC runs.
 \* Review of #3149: threads 5119124879, 5119179403, 5119239238, 5119355952 and the note on a refused ack: added 5.
 \* Gap 2: 5119355943 needs two commands, and the caller runs them one at a time. 5119179398 is a rule for the host,
 \* which is an oracle here.
@@ -42,7 +42,9 @@
 \* 5120135949 and 5120135956, one finding: the record of the first arrival has to follow a start that replaced its task,
 \* also over two later sessions. That needs two commands: a gap here, and remoteCommandQueue.spec.ts tests it.
 \* 5120503665, about this spec: the result of an ended session was not counted. Added `Hears` and DoubleEnd.
-\* Totals: covered 0, added 12, gap 3.
+\* 5121824020, about this spec: a switch that names no task was bound at its first try, and the code binds it at its
+\* arrival. Split "switch" from "stop", and added SwitchAtBegin.
+\* Totals: covered 0, added 13, gap 3.
 \* Out of scope: a start or resume may go on when that task was closed, or reopened as a copy with the same ID.
 \* executeRemoteCommand.spec.ts tests both, and remoteCommandQueue.spec.ts tests the record of each arrival.
 EXTENDS Naturals
@@ -50,7 +52,7 @@ VARIABLES kind, open, ask, epoch, record, first, meant, pc, born, seen, changes,
 vars == <<kind, open, ask, epoch, record, first, meant, pc, born, seen, changes, texts, touched, late, stray, landed, told, lied>>
 
 Deliveries == {1, 2}
-Kinds == {"message", "switch", "replace", "end"}
+Kinds == {"message", "switch", "stop", "replace", "end"}
 \* A start or resume closes the open task, so it is bound to the one it may close. The end of a session is for no task.
 Bound == kind # "end"
 Live(d) == born[d] = epoch
@@ -61,8 +63,10 @@ Kept == {"acked", "failed"}
 
 \* ---- The guards, which the MC module can weaken ----
 \* A start or resume is for the task that was open when it first arrived. It can wait for other commands after that,
-\* and its session can end before its turn.
-Target(d) == IF kind = "replace" THEN seen[1] ELSE open
+\* and its session can end before its turn. A switch that names no task is for the one that was open when the delivery
+\* of its first try arrived. The others name their task, which is open when they begin.
+Meant(d) == CASE kind = "replace" -> seen[1] [] kind = "switch" -> seen[d] [] OTHER -> open
+Target(d) == Meant(d)
 \* A refused command may be tried again, and the record keeps what was open at its first try.
 AfterRefusal == "unfinished"
 \* A command that began a change may not run again, so its result is kept.
@@ -135,7 +139,7 @@ Begin(d) ==
              /\ UNCHANGED <<Rest, record, first, Effects>>
              /\ Tell(d, record, 1)
         ELSE /\ first' = (IF record = "none" THEN Target(d) ELSE first)
-             /\ meant' = (IF meant = 0 THEN (IF kind = "replace" THEN seen[1] ELSE open) ELSE meant)
+             /\ meant' = (IF meant = 0 THEN Meant(d) ELSE meant)
              /\ record' = "running" /\ pc' = [pc EXCEPT ![d] = "preparing"]
              /\ UNCHANGED <<kind, open, ask, epoch, born, seen, Effects, told, lied>>
 
