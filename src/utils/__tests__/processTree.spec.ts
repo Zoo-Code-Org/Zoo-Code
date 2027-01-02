@@ -76,6 +76,26 @@ describe("bounded process snapshots", () => {
 		])
 	})
 
+	it("keeps genuine grandchildren created after a backward clock step and drops stale-creator subtrees", async () => {
+		mocks.execFile.mockImplementation((_file, _args, _options, callback) =>
+			callback(
+				null,
+				JSON.stringify([
+					{ ProcessId: 10, ParentProcessId: 1, Started: 90 },
+					{ ProcessId: 20, ParentProcessId: 10, Started: 95 },
+					{ ProcessId: 30, ParentProcessId: 20, Started: 85 },
+					{ ProcessId: 40, ParentProcessId: 30, Started: 95 },
+					{ ProcessId: 50, ParentProcessId: 20, Started: 86 },
+					{ ProcessId: 60, ParentProcessId: 50, Started: 120 },
+				]),
+			),
+		)
+		// The clock stepped back after shellStart (100) and after the root's
+		// CreationDate (90). PID 30/50 started before the root baseline, so
+		// they are stale creators; their later descendants must not leak in.
+		await expect(getChildProcesses(10, "win32", 100)).resolves.toEqual([{ pid: 20, parentPid: 10 }])
+	})
+
 	it.each(["10 20\n", "1 10\n10 20\n"])("rejects missing or foreign shell ancestry (%j)", async (table) => {
 		mocks.execFile.mockImplementation((_file, _args, _options, callback) => callback(null, table))
 		await expect(getChildProcesses(10, "linux")).resolves.toEqual([])

@@ -43,16 +43,38 @@ export function parseProcessSnapshot(
 			starts.set(pid, value.Started)
 		return [{ pid, parentPid }]
 	})
-	// Windows retains a creator PID even after that PID is reused. Check every link.
-	if (platform !== "win32" || shellStart === undefined) return entries
-	return entries.filter(({ pid, parentPid }) => {
-		// Prefer the root's own CreationDate from the same snapshot: both use the
-		// wall clock, so a backward clock step between shellStart and child
-		// creation cannot make a genuine child look older than its parent.
-		const parent = parentPid === rootPid ? (starts.get(rootPid) ?? shellStart) : starts.get(parentPid)
-		const child = starts.get(pid)
-		return parent !== undefined && child !== undefined && child >= parent
-	})
+	// Windows retains a creator PID even after that PID is reused. Validate
+	// the ancestry transitively: each child must start at or after its
+	// parent's CreationDate, and the root link uses the root's own
+	// CreationDate from the same snapshot rather than shellStart. Both use
+	// the wall clock, so a backward clock step between shellStart and a
+	// descendant's creation cannot make a genuine descendant look older
+	// than its parent. A stale creator from a previous incarnation of a
+	// reused PID starts before its parent, so it (and its subtree) is
+	// dropped.
+	if (platform !== "win32" || shellStart === undefined || rootPid === undefined) return entries
+	const rootStarted = starts.get(rootPid) ?? shellStart
+	const byParent = new Map<number, ProcessTreeEntry[]>()
+	for (const entry of entries) {
+		const siblings = byParent.get(entry.parentPid) ?? []
+		siblings.push(entry)
+		byParent.set(entry.parentPid, siblings)
+	}
+	const accepted = new Set<number>([rootPid])
+	const result: ProcessTreeEntry[] = []
+	const queue = [rootPid]
+	for (let index = 0; index < queue.length; index++) {
+		for (const child of byParent.get(queue[index]) ?? []) {
+			if (accepted.has(child.pid)) continue
+			const started = starts.get(child.pid)
+			const parentStarted = queue[index] === rootPid ? rootStarted : starts.get(queue[index])
+			if (started === undefined || parentStarted === undefined || started < parentStarted) continue
+			accepted.add(child.pid)
+			result.push(child)
+			queue.push(child.pid)
+		}
+	}
+	return result
 }
 
 /** A snapshot is not necessarily sorted by ancestry; also tolerate cycles and duplicate rows. */
