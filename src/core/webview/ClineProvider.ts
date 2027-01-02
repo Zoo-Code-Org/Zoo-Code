@@ -2121,8 +2121,7 @@ export class ClineProvider
 		if (!keepProfile) assertAllowed(profile)
 		if (signal.aborted || guard.ended?.()) return
 		guard.beforeApply?.()
-		const openTaskId = guard.expectedCurrentTaskId
-		const task = target && this.getCurrentTask()
+		const [task, openTaskId] = [target && this.getCurrentTask(), guard.expectedCurrentTaskId]
 		return this.handleModeSwitchUnlocked(newMode, task, signal, keepProfile, openTaskId, assertAllowed)
 	}
 
@@ -2142,8 +2141,8 @@ export class ClineProvider
 	}
 
 	/** Stops a change that was asked for from outside the chat when the user opened another task meanwhile. */
-	private assertTaskStillOpen(expectedTaskId: string | null | undefined) {
-		if (!isExpectedTask(this.getCurrentTask(), expectedTaskId)) throw new TaskSupersededError()
+	private assertTaskStillOpen(expectedId: string | null | undefined, signal?: AbortSignal) {
+		if (signal?.aborted || !isExpectedTask(this.getCurrentTask(), expectedId)) throw new TaskSupersededError()
 	}
 
 	private async handleModeSwitchUnlocked(
@@ -2155,6 +2154,7 @@ export class ClineProvider
 		assertAllowed?: (profile?: ProviderSettings) => void,
 	): Promise<void> {
 		const task = targetTask
+		this.assertTaskStillOpen(expectedCurrentTaskId)
 
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
@@ -2166,19 +2166,19 @@ export class ClineProvider
 
 				if (taskHistoryItem) {
 					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
-					if (signal?.aborted || !isExpectedTask(this.getCurrentTask(), expectedCurrentTaskId))
-						throw new TaskSupersededError()
+					this.assertTaskStillOpen(expectedCurrentTaskId, signal)
 				}
+				await this.updateGlobalState("mode", newMode)
 				this.modeSwitches.settle(task.taskId)
-
-				// Only now: a switch that is refused or not stored must not be reported.
-				task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 
 				// Only update the task's mode after successful persistence. The task can have been restored
 				// as a new instance meanwhile, which read the earlier mode.
 				for (const instance of new Set([task, this.getCurrentTask()])) {
 					if (instance?.taskId === task.taskId) (instance as any)._taskMode = newMode
 				}
+
+				// Only now: a switch that is refused or not stored must not be reported.
+				task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 				this.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 			} catch (error) {
 				// If persistence fails, log the error but don't update the in-memory state.
@@ -2192,10 +2192,7 @@ export class ClineProvider
 				await undoSwitch(this.taskHistoryStore).then(() => this.broadcastTaskHistoryUpdate())
 				throw error
 			}
-		}
-
-		this.assertTaskStillOpen(expectedCurrentTaskId)
-		await this.updateGlobalState("mode", newMode)
+		} else await this.updateGlobalState("mode", newMode)
 
 		this.emit(RooCodeEventName.ModeChanged, newMode)
 

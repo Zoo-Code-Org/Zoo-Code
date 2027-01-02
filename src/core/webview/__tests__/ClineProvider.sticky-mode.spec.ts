@@ -849,6 +849,28 @@ describe("ClineProvider - Sticky Mode", () => {
 			expect(onTaskModeSwitched).not.toHaveBeenCalled()
 		})
 
+		it("puts the task's earlier mode back when the mode of the IDE cannot be saved", async () => {
+			const task = new Task({ provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } })
+			await provider.addClineToStack(task)
+			const usage = { number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 }
+			await seedTaskHistory([{ id: task.taskId, ts: 1, task: "Task", ...usage, mode: "ask" }])
+			const storedMode = () => provider.taskHistoryStore.get(task.taskId)?.mode
+			vi.mocked(mockContext.globalState.update).mockImplementationOnce(async (key) => {
+				expect([key, storedMode()]).toEqual(["mode", "architect"])
+				throw new Error("disk full")
+			})
+			const onTaskModeSwitched = vi.fn()
+			provider.on(RooCodeEventName.TaskModeSwitched, onTaskModeSwitched)
+
+			await expect(provider.handleModeSwitch("architect")).rejects.toThrow("disk full")
+			expect(storedMode()).toBe("ask")
+			expect(task["_taskMode"]).not.toBe("architect")
+			expect(onTaskModeSwitched).not.toHaveBeenCalled()
+
+			await provider.handleModeSwitch("architect")
+			expect([storedMode(), task["_taskMode"]]).toEqual(["architect", "architect"])
+		})
+
 		it("should update task's taskMode property when switching modes", async () => {
 			// Create a mock task with initial mode
 			const mockTask = {
@@ -1493,16 +1515,13 @@ describe("ClineProvider - Sticky Mode", () => {
 			vi.mocked(mockContext.globalState.update).mockClear()
 
 			// The handleModeSwitch method doesn't catch errors from emit, so it will throw
-			// The error is thrown before the task's mode is updated
+			// The switch is complete by then, because it is announced only once it is stored.
 			await expect(provider.handleModeSwitch("architect")).rejects.toThrow("Emit failed")
 
-			// Since the error is thrown before updating the task's _taskMode,
-			// neither the task mode nor global state are updated
 			const modeCalls = vi.mocked(mockContext.globalState.update).mock.calls.filter((call) => call[0] === "mode")
-			expect(modeCalls.length).toBe(0)
-
-			// The task's mode should NOT have been updated since the error occurred first
-			expect(mockTask._taskMode).toBe("code")
+			expect(modeCalls).toEqual([["mode", "architect"]])
+			expect(provider.updateTaskHistory).toHaveBeenCalledWith(expect.objectContaining({ mode: "architect" }))
+			expect(mockTask._taskMode).toBe("architect")
 
 			consoleErrorSpy.mockRestore()
 		})
