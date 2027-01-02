@@ -862,6 +862,7 @@ describe("executeCommand", () => {
 				mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
 				const busy = Object.assign(new Error("busy"), { code: "EBUSY" })
 				const interrupt = () => vitest.mocked(fs.stat).mockRejectedValueOnce(busy).mockRejectedValueOnce(busy)
+				const write = vitest.spyOn(OutputInterceptor.prototype, "write")
 				vitest
 					.spyOn(OutputInterceptor.prototype, "finalize")
 					.mockImplementationOnce(async (_discard, verify) => {
@@ -893,6 +894,10 @@ describe("executeCommand", () => {
 					expect(registerCommandOutput).not.toHaveBeenCalled()
 					expect(answer).not.toContain("Artifact ID:")
 				} else {
+					expect(write).toHaveBeenCalledOnce()
+					expect(write.mock.invocationCallOrder[0]).toBeLessThan(
+						vitest.mocked(OutputInterceptor.prototype.finalize).mock.invocationCallOrder[0],
+					)
 					expect(registerCommandOutput).toHaveBeenCalledOnce()
 					expect(answer).toContain("Artifact ID: output-7")
 				}
