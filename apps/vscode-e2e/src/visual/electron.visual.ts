@@ -162,11 +162,11 @@ for (const { modelId, expectsReselect } of [
 	})
 }
 
-test("releases the Zoo Pass request slot when the webview stops a stalled task", async ({
+test("closes the Zoo Pass connection when the webview stops a stalled task", async ({
 	browserName: _browserName,
 }, testInfo) => {
-	const stalledPrompt = "Zoo Pass slot smoke: stall the first task"
-	const nextPrompt = "Zoo Pass slot smoke: complete the next task"
+	const stalledPrompt = "Zoo Pass stop smoke: stall the first task"
+	const nextPrompt = "Zoo Pass stop smoke: complete the next task"
 	const result = "The next Zoo Pass task completed."
 	let stalled = false
 	let disconnected = false
@@ -196,7 +196,7 @@ test("releases the Zoo Pass request slot when the webview stops a stalled task",
 			}
 			const toolCall = {
 				index: 0,
-				id: "slot_smoke_complete",
+				id: "stop_smoke_complete",
 				type: "function",
 				function: {
 					name: "attempt_completion",
@@ -219,7 +219,7 @@ test("releases the Zoo Pass request slot when the webview stops a stalled task",
 		const running = await startScene(
 			vscodeExecutablePath,
 			{
-				name: "zoo-pass-request-slot",
+				name: "zoo-pass-stop",
 				scene: "chat",
 				themeId: "Default Dark Modern",
 				landmark: stalledPrompt,

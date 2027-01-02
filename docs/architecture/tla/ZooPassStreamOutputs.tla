@@ -8,7 +8,6 @@ EXTENDS Naturals
 \* Expectation: a check only at chunk entry misses an abort between outputs.
 \* One chunk represents text, two tool fragments, and usage.
 \* PR #3212 review ratchet: 0 covered, 1 added, 1 gap.
-\* The model does not represent queue error reasons. Provider tests check those reasons.
 \* Result and cost: 10 base states, one TLC worker, two configs in about one second.
 \* The fault violates NoOutputAfterAbort. All three production boundary tests replay it.
 
