@@ -31,6 +31,8 @@ import type {
 } from "../index"
 import { NOT_PROVIDED } from "./constants"
 import { RouterProvider } from "./router-provider"
+import { extractReasoningFromDelta } from "./utils/extract-reasoning"
+import { withReasoningHistory } from "./utils/reasoning-history"
 import { getConfiguredZooServiceBaseUrl, getZooGatewayModels } from "./fetchers/zoo-gateway"
 import {
 	bridgeExternalAbortSignal,
@@ -254,6 +256,10 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 		this.service = service
 	}
 
+	override getModel() {
+		return withReasoningHistory(super.getModel())
+	}
+
 	override getModelCacheScope(): ModelCacheScope {
 		return { urlScoped: true, keyScoped: true, authScoped: true }
 	}
@@ -429,6 +435,13 @@ export class ZooGatewayHandler extends RouterProvider implements SingleCompletio
 						}
 
 						const delta = chunk.choices[0]?.delta
+						// The task keeps this text only for models that need it back. A condense request
+						// sends all kept reasoning, and other models can reject reasoning they did not sign.
+						const reasoning = info.preserveReasoning ? extractReasoningFromDelta(delta) : undefined
+						if (reasoning) {
+							yield { type: "reasoning", text: reasoning }
+						}
+
 						if (delta?.content) {
 							yield {
 								type: "text",

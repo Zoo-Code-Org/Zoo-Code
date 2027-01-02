@@ -5587,10 +5587,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							// Synthetic assistant message recording the failure -- increment
 							// messageCounts.assistant to match, same as the normal
 							// assistant-message-saved path.
-							await this.addToApiConversationHistory({
-								role: "assistant",
-								content: [{ type: "text", text: "Failure: I did not provide a response." }],
-							})
+							// Keep the reasoning: some models reject a later request without it.
+							await this.addToApiConversationHistory(
+								{
+									role: "assistant",
+									content: [{ type: "text", text: "Failure: I did not provide a response." }],
+								},
+								reasoningMessage || undefined,
+								{ api: requestApi, apiConfiguration: requestApiConfiguration },
+							)
 							this.recordMessageCount("assistant")
 							return false
 						}
