@@ -497,6 +497,125 @@ describe("ExecaTerminalProcess", () => {
 		})
 	})
 
+	describe("termination reporting during abort", () => {
+		it("reports the signal of a subprocess result that rejects with an ExecaError", async () => {
+			Object.defineProperty(process, "platform", { value: "win32" })
+			let finishOutput!: () => void
+			streamControl.wait = new Promise<void>((resolve) => {
+				finishOutput = resolve
+			})
+			streamControl.result = Promise.reject(
+				Object.assign(new ExecaError(), {
+					message: "subprocess result rejected",
+					exitCode: undefined,
+					signal: "SIGKILL",
+				}),
+			)
+			const exit = vi.fn()
+			terminalProcess.on("shell_execution_complete", exit)
+			const running = terminalProcess.run("long command")
+			terminalProcess.abort()
+			try {
+				await running
+				expect(exit).toHaveBeenCalledExactlyOnceWith({ exitCode: undefined, signalName: "SIGKILL" })
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+			} finally {
+				finishOutput()
+				await running
+			}
+		})
+
+		it("reports an unknown subprocess failure without an exit code", async () => {
+			Object.defineProperty(process, "platform", { value: "win32" })
+			let finishOutput!: () => void
+			streamControl.wait = new Promise<void>((resolve) => {
+				finishOutput = resolve
+			})
+			streamControl.result = Promise.reject(new Error("subprocess result unavailable"))
+			const exit = vi.fn()
+			terminalProcess.on("shell_execution_complete", exit)
+			const running = terminalProcess.run("long command")
+			terminalProcess.abort()
+			try {
+				await running
+				expect(exit).toHaveBeenCalledExactlyOnceWith({ exitCode: undefined })
+				expect(streamControl.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL")
+			} finally {
+				finishOutput()
+				await running
+			}
+		})
+
+		it("reports the signal carried by an iterator failure", async () => {
+			streamControl.iteratorError = Object.assign(new ExecaError(), {
+				message: "iterator failed",
+				exitCode: undefined,
+				signal: "SIGTERM",
+			})
+			const exit = vi.fn()
+			terminalProcess.on("shell_execution_complete", exit)
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await terminalProcess.run("failed command")
+				expect(exit).toHaveBeenCalledExactlyOnceWith({ exitCode: undefined, signalName: "SIGTERM" })
+				expect(streamControl.kill).not.toHaveBeenCalled()
+			} finally {
+				log.mockRestore()
+			}
+		})
+
+		it("reports exit code 1 for a non-Execa iterator failure", async () => {
+			streamControl.iteratorError = new Error("iterator failed")
+			const exit = vi.fn()
+			terminalProcess.on("shell_execution_complete", exit)
+			const log = vi.spyOn(console, "error").mockImplementation(() => {})
+			try {
+				await terminalProcess.run("failed command")
+				expect(exit).toHaveBeenCalledExactlyOnceWith({ exitCode: 1 })
+				expect(streamControl.kill).not.toHaveBeenCalled()
+			} finally {
+				log.mockRestore()
+			}
+		})
+
+		it("signals nothing on Unix when the lookup fails after the shell exited", async () => {
+			Object.defineProperty(process, "platform", { value: "linux" })
+			let finishOutput!: () => void
+			streamControl.wait = new Promise<void>((resolve) => {
+				finishOutput = resolve
+			})
+			let rejectLookup!: (error: Error) => void
+			vi.mocked(getChildProcesses).mockReturnValueOnce(
+				new Promise((_resolve, reject) => {
+					rejectLookup = reject
+				}),
+			)
+			const kill = vi.spyOn(process, "kill").mockReturnValue(true)
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+			const completed = vi.fn()
+			terminalProcess.on("completed", completed)
+			const running = terminalProcess.run("long command")
+			try {
+				terminalProcess.abort()
+				expect(getChildProcesses).toHaveBeenCalledExactlyOnceWith(mockPid)
+				streamControl.exitCode = 0
+				rejectLookup(new Error("process table unavailable"))
+				await running
+				// The exited shell is not re-looked-up and never signalled by its old PID.
+				expect(getChildProcesses).toHaveBeenCalledOnce()
+				expect(streamControl.kill).not.toHaveBeenCalled()
+				expect(kill).not.toHaveBeenCalled()
+				expect(warn).toHaveBeenCalledOnce()
+				expect(completed).toHaveBeenCalledOnce()
+			} finally {
+				finishOutput()
+				await running
+				kill.mockRestore()
+				warn.mockRestore()
+			}
+		})
+	})
+
 	describe("trimRetrievedOutput", () => {
 		it("clears buffer when all output has been retrieved", () => {
 			// Set up a scenario where all output has been retrieved
