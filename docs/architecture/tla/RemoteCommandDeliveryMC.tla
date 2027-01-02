@@ -15,6 +15,8 @@ AnyCanFail == TRUE
 ReplaceAny == kind \in {"message", "switch"}
 \* It closes the task that is open when its turn comes.
 TargetAtBegin(d) == open
+\* A redelivery goes by its own arrival.
+LastArrival(d) == IF kind = "replace" THEN seen[d] ELSE open
 NoWait == FALSE
 NoSessionCheck(d) == TRUE
 DoubleResult(rejected) == IF rejected THEN 2 ELSE 1

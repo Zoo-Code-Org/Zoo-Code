@@ -169,6 +169,35 @@ describe("RemoteCommandQueue", () => {
 			expect(arrivals.map((arrival) => arrival.openTaskId)).toEqual(["a", "a", "a", "a", undefined, "x"])
 		})
 
+		it.each(["start_task", "resume_task"] as const)(
+			"keeps a %s that is delivered again in a later session to what was open at first",
+			(type) => {
+				const command = { commandId: "again", type }
+				const first = queue.arrive(open("x"))
+				expect(queue.arrivalOf(command, first)).toBe(first)
+				queue.reset()
+				add("slow", "message", deferred().promise)
+				const batch = queue.arrive(open("y"))
+				const again = queue.arrivalOf(command, batch)
+				expect([again.openTaskId, batch.openTaskId]).toEqual(["x", "y"])
+				// It still hears which task an earlier command of its own session opens.
+				queue.arrive(open("x")).replacing()("z")
+				expect(again.openTaskId).toBe("z")
+			},
+		)
+
+		it("remembers that no task was open at first, and lets other commands go by their own batch", () => {
+			const start = { commandId: "start", type: "start_task" } as const
+			const mode = { commandId: "mode", type: "switch_mode" } as const
+			const first = queue.arrive(undefined)
+			queue.arrivalOf(start, first)
+			queue.arrivalOf(mode, first)
+			queue.reset()
+			const batch = queue.arrive(open("y"))
+			expect(queue.arrivalOf(start, batch).openTaskId).toBeUndefined()
+			expect(queue.arrivalOf(mode, batch)).toBe(batch)
+		})
+
 		it("forgets the batches of an ended session, and those whose commands have all run", async () => {
 			const slow = deferred()
 			add("slow", "start_task", slow.promise)

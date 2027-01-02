@@ -19,15 +19,16 @@
 \* An action lands when the host reports that it is complete. A change that began and then failed did not land.
 \* Variants: RemoteCommandDeliveryMC.tla has the guards and actions that each config weakens.
 \* Expected before the run: nothing new in the code, because the spec was written after the reviews of #3149.
-\* FOUND: the design passes all 7 invariants over 5460 distinct states. Each variant fails: ForgetFirstTry and
-\* ReplaceAny and TargetAtBegin (OnlyFirstTask), ForgetResult, ForgetFailure, ForgetEnd and NoWait (AtMostOnce),
+\* FOUND: the design passes all 7 invariants over 13236 distinct states. Each variant fails: ForgetFirstTry,
+\* ReplaceAny, TargetAtBegin and LastArrival (OnlyFirstTask), ForgetResult, ForgetFailure, ForgetEnd and NoWait
+\* (AtMostOnce),
 \* NoSessionCheck (NoLateEffect), TextFirst (ModeBeforeText), AwaitAfterCheck (NoStrayText), DoubleResult (OneResult).
 \* The first OnlyFirstTask compared only the touched tasks with each other. ForgetFirstTry passed it, so the
 \* invariant was vacuous. `meant` fixed that.
 \* Replay: DoubleResult and ForgetEnd were real, and executeRemoteCommand.spec.ts has a test for each. Reviews found
 \* both, not TLC. The other variants were fixed before.
 \* Property test: "$type delivered twice" in executeRemoteCommand.spec.ts checks the same invariants on the code.
-\* Cost: 17 s for 11 TLC runs.
+\* Cost: 24 s for 13 TLC runs.
 \* Review of #3149: threads 5119124879, 5119179403, 5119239238, 5119355952 and the note on a refused ack: added 5.
 \* Gap 2: 5119355943 needs two commands, and the caller runs them one at a time. 5119179398 is a rule for the host,
 \* which is an oracle here.
@@ -35,8 +36,9 @@
 \* 5119656385: the variants moved to the MC module. An end that fails after the session ended: added ForgetEnd.
 \* #2014 adds the task that was open when the command arrived, so a start or resume is bound too. ReplaceAny takes
 \* that away. Review thread 5119320040: added 1. 5119717981, the target was taken at the first try and not at the
-\* arrival: added `seen` and TargetAtBegin.
-\* Totals: covered 0, added 10, gap 2.
+\* arrival: added `seen` and TargetAtBegin. 5119992226, a redelivery in a later session went by its own arrival when the
+\* first delivery never had its turn: added LastArrival. That one was real.
+\* Totals: covered 0, added 11, gap 2.
 \* Out of scope: a start or resume may go on when that task was closed, or reopened as a copy with the same ID.
 \* executeRemoteCommand.spec.ts tests both, and remoteCommandQueue.spec.ts tests the record of each arrival.
 EXTENDS Naturals
@@ -54,8 +56,9 @@ Live(d) == born[d] = epoch
 Kept == {"acked", "failed"}
 
 \* ---- The guards, which the MC module can weaken ----
-\* A start or resume is for the task that was open when it arrived. It can wait for other commands after that.
-Target(d) == IF kind = "replace" THEN seen[d] ELSE open
+\* A start or resume is for the task that was open when it first arrived. It can wait for other commands after that,
+\* and its session can end before its turn.
+Target(d) == IF kind = "replace" THEN seen[1] ELSE open
 \* A refused command may be tried again, and the record keeps what was open at its first try.
 AfterRefusal == "unfinished"
 \* A command that began a change may not run again, so its result is kept.
@@ -125,7 +128,7 @@ Begin(d) ==
              /\ UNCHANGED <<Rest, record, first, Effects>>
              /\ Tell(d, record, 1)
         ELSE /\ first' = (IF record = "none" THEN Target(d) ELSE first)
-             /\ meant' = (IF meant = 0 THEN (IF kind = "replace" THEN seen[d] ELSE open) ELSE meant)
+             /\ meant' = (IF meant = 0 THEN (IF kind = "replace" THEN seen[1] ELSE open) ELSE meant)
              /\ record' = "running" /\ pc' = [pc EXCEPT ![d] = "preparing"]
              /\ UNCHANGED <<kind, open, ask, epoch, born, seen, Effects, told, lied>>
 

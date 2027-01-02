@@ -73,12 +73,28 @@ describe("TaskRegistry", () => {
 				(text) => queue.addMessage(text, undefined, undefined, { remote: true })!.id,
 			)
 			queue.commitEdit(saved!, queue.beginEdit(saved!)!, "new a")
-			queue.beginEdit(unsaved!)
+			const token = queue.beginEdit(unsaved!)!
 			r.keepRemoteMessages("a", queue.messages)
 			queue.dispose()
 			const reopened = makeOpenTask("a")
 			open(r, reopened)
 			expect(texts(reopened)).toEqual(["new a"])
+			// A save after that fails as the newest edit, so the editor gets its text back as a draft.
+			expect(queue.commitEdit(unsaved!, token, "new b")).toBe(false)
+			expect(queue.isNewestEdit(unsaved!, token)).toBe(true)
+		})
+
+		it("take an edit that is saved after they were kept, but before the queue closed", () => {
+			const r = new TaskRegistry()
+			const queue = new MessageQueueService()
+			const { id } = queue.addMessage("old", undefined, undefined, { remote: true })!
+			const token = queue.beginEdit(id)!
+			r.keepRemoteMessages("a", queue.messages)
+			expect(queue.commitEdit(id, token, "new")).toBe(true)
+			queue.dispose()
+			const reopened = makeOpenTask("a")
+			open(r, reopened)
+			expect(texts(reopened)).toEqual(["new"])
 		})
 
 		it("can go to the task that takes over, and then not to the one they were for", () => {

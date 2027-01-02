@@ -601,6 +601,29 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 			})
 
+			test("leaves the profile that the user picks in another panel while the change is being saved", async () => {
+				await provider.contextProxy.setValue("currentApiConfigName", "test-config")
+				const assertSameProfile = () => {
+					const inUse = provider.contextProxy.getValue("currentApiConfigName")
+					if (inUse !== "test-config") throw new Error("Another profile is in use now")
+				}
+				const saveConfig = vi.mocked(provider["providerSettingsManager"].saveConfig)
+				saveConfig.mockImplementationOnce(async () => {
+					await provider.contextProxy.setValue("currentApiConfigName", "picked")
+					return "test-id"
+				})
+				const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
+
+				await expect(update(null, assertSameProfile)).rejects.toThrow("Another profile is in use now")
+
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("picked")
+				expect(setProviderSettings).not.toHaveBeenCalled()
+				expect(saveConfig).toHaveBeenCalledTimes(2)
+				expect(saveConfig.mock.calls[1][1]).toMatchObject({ openRouterModelId: "openai/gpt-4" })
+				expect(saveConfig.mock.calls[1][2]).toEqual({ over: saveConfig.mock.calls[0][1] })
+				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+			})
+
 			test("gives no notice when the saved profile is undone but the profile list cannot be read", async () => {
 				const manager = provider["providerSettingsManager"]
 				vi.mocked(manager.saveConfig).mockImplementationOnce(async () => {

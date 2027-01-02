@@ -2102,6 +2102,41 @@ describe("ZooRemoteControlBridge", () => {
 		},
 	)
 
+	it.each([
+		{ openNow: "task-1", result: "acked" },
+		{ openNow: "task-2", result: "task_mismatch" },
+	])(
+		"a start that its own session never got to may close only the task from then, with $openNow open",
+		async (row) => {
+			useLiveTask()
+			api.cancelCurrentTask.mockImplementation(() => new Promise(() => {}))
+			const closes = vi.fn()
+			provider.createTask.mockImplementation(async (...args: unknown[]) => {
+				;(args[3] as { beforeReplace: () => void }).beforeReplace()
+				closes()
+				return useLiveTask({ taskId: "started" })
+			})
+			const start = { commandId: "s", type: "start_task", payload: { text: "go" } }
+			const deliver = (commands: object[]) =>
+				client.getCommands.mockResolvedValueOnce({ ok: true, status: 200, body: { commands } })
+			const bridge = await activateEligibleBridge()
+			deliver([{ commandId: "stop", type: "cancel_task", taskId: "task-1" }, start])
+			await vi.advanceTimersByTimeAsync(2_000)
+			expect(provider.createTask).not.toHaveBeenCalled()
+
+			await bridge.setSessionActive(false)
+			useLiveTask({ taskId: row.openNow })
+			await bridge.setSessionActive(true, row.openNow)
+			deliver([start])
+			await vi.advanceTimersByTimeAsync(2_000)
+
+			expect(closes).toHaveBeenCalledTimes(row.result === "acked" ? 1 : 0)
+			const acks = client.ackCommand.mock.calls.filter(([ack]) => ack.commandId === "s")
+			expect(acks.map(([ack]) => ack.errorCode ?? ack.status)).toEqual([row.result])
+			bridge.dispose()
+		},
+	)
+
 	it("shows the chat as it is when a resume fails after the open task closed", async () => {
 		useLiveTask()
 		api.resumeTask.mockRejectedValueOnce(new Error("The remote session ended"))

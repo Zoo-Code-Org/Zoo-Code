@@ -2158,8 +2158,7 @@ export class ClineProvider
 
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
-			const modeBefore = this.getTaskHistoryItem(task.taskId)?.mode
-			const undoSwitch = this.modeSwitches.begin(task.taskId, newMode, modeBefore)
+			const undoSwitch = this.modeSwitches.begin(task.taskId, newMode, this.getTaskHistoryItem(task.taskId)?.mode)
 
 			try {
 				// Update the task history with the new mode first.
@@ -2190,8 +2189,7 @@ export class ClineProvider
 				// Optionally, we could emit an event to notify about the failure.
 				// This ensures the in-memory state remains consistent with persisted state.
 				// The task must not have the mode of a refused or failed switch when the user opens it again.
-				await undoSwitch(this.taskHistoryStore)
-				await this.broadcastTaskHistoryUpdate()
+				await undoSwitch(this.taskHistoryStore).then(() => this.broadcastTaskHistoryUpdate())
 				throw error
 			}
 		}
@@ -2372,8 +2370,8 @@ export class ClineProvider
 	 * so a stale webview snapshot cannot overwrite newer profile settings.
 	 * A `null` patch value clears the key. Resolves false when the update failed;
 	 * the user has already been shown why.
-	 * Rejects without a notice when `guard.beforeApply` throws. A change that is refused after it was saved was never
-	 * activated, so only the saved profile is put back.
+	 * Rejects without a notice when `guard` refuses, which is checked before the save and again before the activation.
+	 * A change that is refused after it was saved was never activated, so only the saved profile is put back.
 	 */
 	async updateProfileModel(
 		name: string,
@@ -2386,6 +2384,12 @@ export class ClineProvider
 		// a timeout while the change still waits for its turn.
 		let [refused, reported] = [false, false]
 		const openTaskId = guard?.expectedCurrentTaskId
+		const assertWanted = () => {
+			refused = true
+			this.assertTaskStillOpen(openTaskId)
+			guard?.beforeApply?.()
+			refused = false
+		}
 
 		try {
 			await this.enqueueProviderProfileMutation(
@@ -2447,19 +2451,17 @@ export class ClineProvider
 
 					if (signal.aborted || reported) return
 
-					refused = true
-					guard?.beforeApply?.()
-					refused = false
-					const previous = stored as ProviderSettings
+					assertWanted()
+					const save = (settings: ProviderSettings) =>
+						this.persistProviderProfile(name, settings, true, signal, openTaskId, assertWanted)
 					try {
-						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal, openTaskId)
+						await save(merged as ProviderSettings)
 					} catch (persistError) {
-						refused = persistError instanceof TaskSupersededError
 						// Saving and activating are separate writes. Put the previous profile back so
 						// storage, context settings, and the task do not disagree about the model.
 						try {
-							if (refused) await this.providerSettingsManager.saveConfig(name, previous, { over: merged })
-							else await this.persistProviderProfile(name, previous, true, signal, openTaskId)
+							if (refused) await this.providerSettingsManager.saveConfig(name, stored, { over: merged })
+							else await save(stored)
 						} catch (restoreError) {
 							partialState = true
 							this.log(
@@ -2475,10 +2477,8 @@ export class ClineProvider
 			return true
 		} catch (error) {
 			reported = true
-			if (refused) {
-				if (partialState) vscode.window.showErrorMessage(t("common:errors.update_profile_model_partial"))
-				throw error
-			}
+			if (refused && partialState) vscode.window.showErrorMessage(t("common:errors.update_profile_model_partial"))
+			if (refused) throw error
 			this.log(`Error update profile model: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`)
 
 			vscode.window.showErrorMessage(
@@ -2498,6 +2498,7 @@ export class ClineProvider
 		activate: boolean,
 		signal: AbortSignal,
 		expectedCurrentTaskId?: string | null,
+		beforeActivate?: () => void,
 	): Promise<string | undefined> {
 		// TODO: Do we need to be calling `activateProfile`? It's not
 		// clear to me what the source of truth should be; in some cases
@@ -2525,7 +2526,7 @@ export class ClineProvider
 			// I left the original implementation in just to be safe.
 			// `allSettled` so a caller that rolls back after a failure never races a write still in flight.
 			const listApiConfig = await this.providerSettingsManager.listConfig()
-			this.assertTaskStillOpen(expectedCurrentTaskId)
+			beforeActivate?.()
 			const activationResults = await Promise.allSettled([
 				this.updateGlobalState("listApiConfigMeta", listApiConfig),
 				this.updateGlobalState("currentApiConfigName", name),
