@@ -140,6 +140,11 @@ export async function getEnvironmentDetails(
 	details += `<model>${modelId}</model>\n`
 
 	let workspaceSnapshot: string | undefined
+	const roots = vscode.workspace.workspaceFolders?.map(({ uri }) => uri.fsPath) ?? []
+	if (roots.length > 1 || (roots.length === 1 && path.relative(cline.cwd, roots[0]))) {
+		const paths = process.platform === "win32" ? roots.map((root) => root.toPosix()) : roots
+		details += "\n\n# Open Workspace Folders\n" + paths.join("\n")
+	}
 	if (includeFileDetails) {
 		let workspaceDetails = `\n\n# Current Workspace Directory (${cline.cwd.toPosix()}) Files\n`
 		const isDesktop = arePathsEqual(cline.cwd, path.join(os.homedir(), "Desktop"))

@@ -31,6 +31,7 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 
 	const {
 		autoApprovalEnabled,
+		alwaysAllowCrossModeSubtasks,
 		setAutoApprovalEnabled,
 		setAlwaysAllowReadOnly,
 		setAlwaysAllowWrite,
@@ -115,6 +116,18 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 		[],
 	)
 
+	const handleOpenCrossModeSettings = () => {
+		setOpen(false)
+		window.postMessage(
+			{
+				type: "action",
+				action: "settingsButtonClicked",
+				values: { section: "autoApprove", settingId: "auto-approve-subtasks-cross-mode" },
+			},
+			"/",
+		)
+	}
+
 	// Handle the main auto-approval toggle
 	const handleAutoApprovalToggle = React.useCallback(() => {
 		const newValue = !(autoApprovalEnabled ?? false)
@@ -134,6 +147,8 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 	}, [toggles])
 
 	const { effectiveAutoApprovalEnabled } = useAutoApprovalState(toggles, autoApprovalEnabled)
+	const crossModeAutoApproved =
+		effectiveAutoApprovalEnabled && toggles.alwaysAllowSubtasks === true && alwaysAllowCrossModeSubtasks === true
 
 	const tooltipText =
 		!effectiveAutoApprovalEnabled || enabledCount === 0
@@ -225,6 +240,20 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 								</StandardTooltip>
 							)
 						})}
+					</div>
+
+					<div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pb-3 text-xs">
+						<span role="status">
+							{crossModeAutoApproved
+								? t("chat:autoApprove.crossModeApproved")
+								: t("chat:autoApprove.crossModeAsk")}
+						</span>
+						<button
+							type="button"
+							className="text-vscode-textLink-foreground underline focus-visible:outline focus-visible:outline-vscode-focusBorder"
+							onClick={handleOpenCrossModeSettings}>
+							{t("chat:autoApprove.crossModeSettings")}
+						</button>
 					</div>
 
 					{/* Bottom bar with Select All/None buttons */}

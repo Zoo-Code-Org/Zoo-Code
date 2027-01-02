@@ -493,6 +493,24 @@ describe("empty-response history persistence (issue 2691)", () => {
 		expect(task.messageCounts).toEqual({ user: 1, assistant: 1 })
 	})
 
+	it("keeps the reasoning of a declined empty response", async () => {
+		const task = await createTaskWithSavedToolUse({ autoApprovalEnabled: false })
+		vi.spyOn(task, "attemptApiRequest").mockImplementation(() =>
+			asyncStreamFrom<ApiStreamChunk>([{ type: "reasoning", text: "I must read the file." }]),
+		)
+
+		expect(await runWithRetryResponse(task, "noButtonClicked")).toBe(false)
+
+		const disk = await readDiskHistory(task)
+		expect(disk.at(-1)).toMatchObject({
+			role: "assistant",
+			content: [
+				{ type: "reasoning", text: "I must read the file." },
+				{ type: "text", text: "Failure: I did not provide a response." },
+			],
+		})
+	})
+
 	it("keeps one result turn when the user confirms an explicit retry", async () => {
 		const task = await createTaskWithSavedToolUse({ autoApprovalEnabled: false })
 

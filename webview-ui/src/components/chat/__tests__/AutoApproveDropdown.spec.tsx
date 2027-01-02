@@ -1,13 +1,20 @@
 import { fireEvent, render, screen } from "@/utils/test-utils"
-import { describe, expect, test, vi } from "vitest"
+import { beforeEach, describe, expect, test, vi } from "vitest"
 
+import { vscode } from "@/utils/vscode"
 import { AutoApproveDropdown } from "../AutoApproveDropdown"
 
 vi.mock("@/utils/vscode", () => ({ vscode: { postMessage: vi.fn() } }))
 
+const approvalState = vi.hoisted(() => ({
+	autoApprovalEnabled: false,
+	alwaysAllowSubtasks: false,
+	alwaysAllowCrossModeSubtasks: false,
+}))
+
 vi.mock("@/context/ExtensionStateContext", () => ({
 	useExtensionState: () => ({
-		autoApprovalEnabled: false,
+		...approvalState,
 		setAutoApprovalEnabled: vi.fn(),
 		setAlwaysAllowReadOnly: vi.fn(),
 		setAlwaysAllowWrite: vi.fn(),
@@ -30,13 +37,9 @@ vi.mock("@/hooks/useAutoApprovalToggles", () => ({
 		alwaysAllowExecute: false,
 		alwaysAllowMcp: false,
 		alwaysAllowModeSwitch: false,
-		alwaysAllowSubtasks: false,
+		alwaysAllowSubtasks: approvalState.alwaysAllowSubtasks,
 		alwaysAllowFollowupQuestions: false,
 	}),
-}))
-
-vi.mock("@/hooks/useAutoApprovalState", () => ({
-	useAutoApprovalState: () => ({ effectiveAutoApprovalEnabled: false }),
 }))
 
 vi.mock("@/components/ui/hooks/useRooPortal", () => ({
@@ -44,6 +47,74 @@ vi.mock("@/components/ui/hooks/useRooPortal", () => ({
 }))
 
 describe("AutoApproveDropdown", () => {
+	beforeEach(() => {
+		Object.assign(approvalState, {
+			autoApprovalEnabled: false,
+			alwaysAllowSubtasks: false,
+			alwaysAllowCrossModeSubtasks: false,
+		})
+	})
+
+	test.each([
+		[true, true, true, "chat:autoApprove.crossModeApproved"],
+		[false, true, true, "chat:autoApprove.crossModeAsk"],
+		[true, false, true, "chat:autoApprove.crossModeAsk"],
+		[true, true, false, "chat:autoApprove.crossModeAsk"],
+	])(
+		"shows the cross-mode outcome with Auto-approve %s, Subtasks %s, and override %s",
+		(master, subtasks, override, message) => {
+			Object.assign(approvalState, {
+				autoApprovalEnabled: master,
+				alwaysAllowSubtasks: subtasks,
+				alwaysAllowCrossModeSubtasks: override,
+			})
+			render(<AutoApproveDropdown />)
+
+			fireEvent.click(screen.getByTestId("auto-approve-dropdown-trigger"))
+
+			expect(screen.getByRole("status")).toHaveTextContent(message)
+		},
+	)
+
+	test("opens the cross-mode subtask setting from the chat menu", () => {
+		const postMessage = vi.spyOn(window, "postMessage")
+		try {
+			render(<AutoApproveDropdown />)
+			fireEvent.click(screen.getByTestId("auto-approve-dropdown-trigger"))
+			fireEvent.click(screen.getByRole("button", { name: "chat:autoApprove.crossModeSettings" }))
+			expect(screen.queryByRole("status")).not.toBeInTheDocument()
+
+			expect(postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "action",
+					action: "settingsButtonClicked",
+					values: { section: "autoApprove", settingId: "auto-approve-subtasks-cross-mode" },
+				}),
+				"/",
+			)
+		} finally {
+			postMessage.mockRestore()
+		}
+	})
+
+	test("keeps cross-mode approval separate when enabling all chat categories", () => {
+		approvalState.autoApprovalEnabled = true
+		vi.mocked(vscode.postMessage).mockClear()
+		render(<AutoApproveDropdown />)
+		fireEvent.click(screen.getByTestId("auto-approve-dropdown-trigger"))
+		fireEvent.click(screen.getByRole("button", { name: "chat:autoApprove.selectAll" }))
+
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "updateSettings",
+			updatedSettings: { alwaysAllowSubtasks: true },
+		})
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(
+			expect.objectContaining({
+				updatedSettings: expect.objectContaining({ alwaysAllowCrossModeSubtasks: true }),
+			}),
+		)
+	})
+
 	test("enables the trigger by default", () => {
 		render(<AutoApproveDropdown />)
 

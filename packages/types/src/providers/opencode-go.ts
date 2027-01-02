@@ -46,7 +46,7 @@ export const OPENCODE_GO_DEFAULT_TEMPERATURE = 0
  *
  * `supportsPromptCache` has two distinct meanings depending on the wire format:
  *
- *   - Anthropic-format models (Qwen/MiniMax): `true` enables client-side
+ *   - Models that use Anthropic Messages: `true` enables client-side
  *     `cache_control` breakpoint injection in the handler's `/v1/messages`
  *     path. The gateway then reports `cache_creation_input_tokens` /
  *     `cache_read_input_tokens`, which are priced via `cacheWritesPrice` /
@@ -137,6 +137,39 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"GLM-5.2 is Zhipu's flagship model with a 1M context window, 128k max output, and dual thinking-effort modes (High/Max). It delivers top-tier long-context reasoning, coding, and agentic performance. Available via the Opencode Go plan.",
 	},
+	"glm-5.4": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1,
+		inputPrice: 1.4,
+		outputPrice: 4.4,
+		cacheReadsPrice: 0.26,
+		description:
+			"GLM-5.4 is Zhipu's flagship Loop Transformer coding and agent model with a 1M context window, 128k max output, multimodal input, and always-on reasoning with configurable effort (Low/High/Max). Available via the Opencode Go plan.",
+	},
+	"glm-5.3-fast": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: false,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1,
+		// Go-exclusive high-throughput endpoint: 2x the GLM-5.3 rates.
+		inputPrice: 2.8,
+		outputPrice: 8.8,
+		cacheReadsPrice: 0.52,
+		description:
+			"GLM-5.3 Fast serves Zhipu's flagship GLM-5.3 checkpoint on a high-throughput endpoint for latency-sensitive agent workloads, with a 1M context window and configurable reasoning effort (Low/High/Max). Available via the Opencode Go plan.",
+	},
 
 	// --- Moonshot Kimi ---
 	"kimi-k3": {
@@ -155,6 +188,59 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.3,
 		description:
 			"Kimi K3 is Moonshot AI's flagship model with 2.8 trillion parameters, a 1M context window, and always-on reasoning with configurable effort (low/high/max). Available via the Opencode Go plan.",
+	},
+	"kimi-k3.1-pro": {
+		maxTokens: 131_072, // Default output cap. Go supports up to 1,048,576.
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		inputPrice: 2.0,
+		outputPrice: 10.0,
+		cacheWritesPrice: 2.0,
+		cacheReadsPrice: 0.2,
+		description:
+			"Kimi K3.1 Pro is Moonshot AI's multimodal model with a 1M context window and adjustable reasoning effort. Available via the OpenCode Go plan.",
+	},
+	"kimi-k3.1-pro-fast": {
+		maxTokens: 131_072, // Default max_completion_tokens (configurable up to 1,048,576)
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "high", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		// Go-exclusive high-throughput endpoint: 2x the Kimi K3.1 Pro rates.
+		inputPrice: 4.0,
+		outputPrice: 20.0,
+		cacheWritesPrice: 4.0,
+		cacheWritesPrice1h: 8.0,
+		cacheReadsPrice: 0.4,
+		description:
+			"Kimi K3.1 Pro Fast serves Moonshot AI's K3.1 Pro flagship on a high-throughput endpoint for latency-sensitive agent workloads, with native visual understanding, a 1M context window, and always-on reasoning (low/high/max). Available via the Opencode Go plan.",
+	},
+	"kimi-k3.2-flash": {
+		maxTokens: 131_072, // Default max_completion_tokens (configurable up to 1,048,576)
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"], // Always reasons; default "max"
+		reasoningEffort: "max",
+		preserveReasoning: true,
+		defaultTemperature: 1.0,
+		inputPrice: 0.3,
+		outputPrice: 1.2,
+		cacheWritesPrice: 0.3,
+		cacheWritesPrice1h: 0.6,
+		cacheReadsPrice: 0.006,
+		description:
+			"Kimi K3.2 Flash is Kimi's first Flash model, built for speed and cost efficiency on high-volume, latency-sensitive workloads, with a 1M context window and native image and video input. Thinking is always enabled with configurable reasoning effort (low/medium/high/xhigh/max, default max). Available via the Opencode Go plan.",
 	},
 	"kimi-k2.5": {
 		maxTokens: 16_384,
@@ -211,6 +297,19 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.006,
 		description:
 			"LongCat 2.0 is Meituan's long-context reasoning and coding model with a 1M context window. Available via the Opencode Go plan.",
+	},
+	"longcat-2.5": {
+		maxTokens: 262_144,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		preserveReasoning: true,
+		inputPrice: 0.3,
+		outputPrice: 1.2,
+		cacheReadsPrice: 0.006,
+		description:
+			"LongCat 2.5 is Meituan's long-context reasoning and coding model with a 1M context window and multimodal input. This model is hosted in China and requires the Global region in workspace privacy settings. Available via the Opencode Go plan.",
 	},
 
 	// --- Xiaomi MiMo ---
@@ -355,6 +454,41 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.06,
 		description:
 			"MiniMax M3, a frontier multimodal coding model with a 1M context window, agentic reasoning, and tool use. Available via the Opencode Go plan.",
+	},
+	"minimax-m4": {
+		maxTokens: 262_144,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsTemperature: false,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		preserveReasoning: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		reasoningEffort: "max",
+		inputPrice: 0.8,
+		outputPrice: 3.1,
+		cacheReadsPrice: 0.05,
+		description:
+			"MiniMax M4, MiniMax's flagship coding model with native multimodal (image and video) input, a 1M context window, and always-on interleaved thinking, built for long-horizon agent and coding tasks. Available via the Opencode Go plan.",
+	},
+	"minimax-m3.1-flash": {
+		maxTokens: 524_288,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		includedTools: ["search_and_replace"],
+		excludedTools: ["apply_diff"],
+		preserveReasoning: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		reasoningEffort: "max",
+		inputPrice: 0.15,
+		outputPrice: 0.6,
+		cacheReadsPrice: 0.015,
+		description:
+			"MiniMax M3.1 Flash, MiniMax's cost-efficient frontier multimodal coding model with a 1M context window, image and video input, and always-on thinking. Available via the Opencode Go plan.",
 	},
 
 	// --- Alibaba Qwen ---
@@ -608,6 +742,38 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 			"Hunyuan 3 Preview is Tencent's preview reasoning and coding model with a 256k context window. Available via the Opencode Go plan.",
 	},
 
+	// --- Tencent Hunyuan (GA) ---
+	hy4: {
+		maxTokens: 65_536,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["none", "high"],
+		reasoningEffort: "high",
+		preserveReasoning: true,
+		inputPrice: 0.834,
+		outputPrice: 2.501,
+		cacheReadsPrice: 0.042,
+		description:
+			"Hunyuan 4 is Tencent's long-context reasoning and coding model with a 1M context window and multimodal input. Thinking can be disabled for simple tasks (None/High). Available via the Opencode Go plan.",
+	},
+	"hy4-flash": {
+		maxTokens: 65_536,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["none", "high"],
+		reasoningEffort: "high",
+		preserveReasoning: true,
+		inputPrice: 0.07,
+		outputPrice: 0.281,
+		cacheReadsPrice: 0.003,
+		description:
+			"Hunyuan 4.1 Flash is Tencent's cost-efficient, high-throughput Hunyuan model with a 1M context window and multimodal input. Thinking can be disabled for simple tasks (None/High). Available via the Opencode Go plan.",
+	},
+
 	// --- Omen ---
 	"omen-alpha": {
 		maxTokens: 128_000,
@@ -624,6 +790,49 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		cacheReadsPrice: 0.04,
 		description:
 			"Omen Alpha is a multimodal reasoning model for coding workflows. Available via the Opencode Go plan.",
+	},
+
+	// --- StepFun ---
+	"step-5": {
+		maxTokens: 65_536,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		reasoningEffort: "high",
+		preserveReasoning: true,
+		inputPrice: 1.0,
+		outputPrice: 2.7,
+		cacheReadsPrice: 0.1,
+		description:
+			"Step 5 is StepFun's multimodal reasoning and coding model with a 1M context window and configurable reasoning effort. Available via the Opencode Go plan.",
+	},
+
+	// --- Anthropic ---
+	"claude-haiku-5-5": {
+		maxTokens: 128_000,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		inputPrice: 0.1,
+		outputPrice: 0.5,
+		cacheWritesPrice: 0.125,
+		cacheReadsPrice: 0.01,
+		longContextPricing: {
+			thresholdTokens: 100_000,
+			inputPriceMultiplier: 5,
+			outputPriceMultiplier: 5,
+			cacheWritesPriceMultiplier: 5,
+			cacheReadsPriceMultiplier: 5,
+		},
+		// Haiku 5.5 uses the same adaptive-thinking / binary-toggle convention as
+		// the direct Anthropic provider path; sampling parameters must be omitted.
+		supportsReasoningBudget: true,
+		supportsReasoningBinary: true,
+		supportsTemperature: false,
+		description:
+			"Claude Haiku 5.5 is the fastest, most efficient Claude 5.5 model, built for high-volume, latency-sensitive coding and agent work. Available via the Opencode Go plan.",
 	},
 
 	// --- OpenAI Responses ---
@@ -750,25 +959,121 @@ export const opencodeGoModels: Record<string, ModelInfo> = {
 		description:
 			"Muse Spark 1.2 Contributor is Meta's multimodal coding model with a 1M context window. Available via the Opencode Go plan.",
 	},
+	"grok-4.7": {
+		maxTokens: 500_000,
+		contextWindow: 500_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		// Temperature support has not been probe-verified on the Go Responses
+		// route, so it stays opt-out until verified (Zoo-Code-Org/Zoo-Code#2055).
+		supportsTemperature: false,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
+		reasoningEffort: "high",
+		inputPrice: 2.0,
+		outputPrice: 6.0,
+		cacheReadsPrice: 0.5,
+		longContextPricing: {
+			thresholdTokens: 200_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+		},
+		description:
+			"Grok 4.7 is xAI's multimodal reasoning and agent model with a 500k context window and configurable reasoning effort (low/medium/high/xhigh). Requests with more than 200,000 prompt tokens bill at 2x rates. Available via the Opencode Go plan.",
+	},
+	"muse-ember-1.1": {
+		maxTokens: 270_000,
+		contextWindow: 1_048_576,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		// Temperature support has not been probe-verified on the Go Responses
+		// route, so it stays opt-out until verified (Zoo-Code-Org/Zoo-Code#2055).
+		supportsTemperature: false,
+		supportsReasoningEffort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+		reasoningEffort: "medium",
+		inputPrice: 0.07,
+		outputPrice: 0.35,
+		cacheReadsPrice: 0.002,
+		description:
+			"Muse Ember 1.1 is Meta's multimodal reasoning model for coding and agentic workflows with a 1M context window. Availability follows Meta's Geographic Use Policy. Available via the Opencode Go plan.",
+	},
+	"subq-savant-1.5": {
+		maxTokens: 4_194_304,
+		contextWindow: 4_194_304,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		// Temperature support has not been probe-verified on the Go Responses
+		// route, so it stays opt-out until verified (Zoo-Code-Org/Zoo-Code#2055).
+		supportsTemperature: false,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "high",
+		preserveReasoning: true,
+		inputPrice: 0.1,
+		outputPrice: 0.5,
+		cacheReadsPrice: 0.01,
+		description:
+			"SubQ Savant 1.5 is a frontier reasoning model with a 4M context window for large-repository analysis and long-horizon agent tasks. Content flagged for safety review may be retained longer. Available via the Opencode Go plan.",
+	},
+	"subq-savant-1.4": {
+		maxTokens: 4_194_304,
+		contextWindow: 4_194_304,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		// Temperature support has not been probe-verified on the Go Responses
+		// route, so it stays opt-out until verified (Zoo-Code-Org/Zoo-Code#2055).
+		supportsTemperature: false,
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "high",
+		preserveReasoning: true,
+		inputPrice: 0.1,
+		outputPrice: 0.5,
+		cacheReadsPrice: 0.01,
+		description:
+			"SubQ Savant 1.4 is a frontier reasoning model with a 4M context window for large-repository analysis and long-horizon agent tasks. Content flagged for safety review may be retained longer. Available via the Opencode Go plan.",
+	},
+
+	// --- Contributor models ---
+	"beam-contributor": {
+		maxTokens: 131_072,
+		contextWindow: 1_048_576,
+		supportsImages: false,
+		supportsPromptCache: true,
+		supportsMaxTokens: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		preserveReasoning: true,
+		isFree: true,
+		inputPrice: 0,
+		outputPrice: 0,
+		cacheReadsPrice: 0,
+		description:
+			"Beam Contributor provides free access in exchange for permission to use your prompts and completions to train Reflection AI models. Available via the Opencode Go plan.",
+	},
+	"iceman-contributor-free": {
+		maxTokens: 131_072,
+		contextWindow: 1_048_576,
+		supportsImages: false,
+		supportsPromptCache: false,
+		supportsMaxTokens: true,
+		isFree: true,
+		inputPrice: 0,
+		outputPrice: 0,
+		cacheReadsPrice: 0,
+		description:
+			"Iceman Contributor Free is a free tier offered for a limited time in exchange for permission to use prompts and completions to improve the model. Requests train on your data and are not zero-data-retention. Available via the Opencode Go plan.",
+	},
 }
 
 /**
- * OpenCode Go models that are only reachable via the Anthropic Messages wire
- * format (`/v1/messages`), not the OpenAI-compatible chat completions format
- * (`/v1/chat/completions` — referred to by the gateway as "oa-compat").
- *
- * The Go gateway maps every model to exactly one wire format (see the model
- * table at https://opencode.ai/docs/go). Models listed here use
- * `@ai-sdk/anthropic`; every other curated model uses
- * `@ai-sdk/openai-compatible`. Sending an Anthropic-format model to the
- * OpenAI chat completions endpoint is rejected with:
- *
- *   401 Model <id> is not supported for format oa-compat
- *
- * This is the set that drives format routing in the handler — keep it in sync
- * with the Go model table.
+ * Zoo Code sends these Go models to Anthropic Messages (`/v1/messages`).
+ * See https://opencode.ai/docs/console/go/#endpoints for gateway formats.
  */
 export const OPENCODE_GO_ANTHROPIC_FORMAT_MODELS = new Set<string>([
+	// --- Anthropic ---
+	"claude-haiku-5-5",
 	// --- Alibaba Qwen ---
 	"qwen4-max",
 	"qwen3.8-max",
@@ -804,9 +1109,14 @@ export const OPENCODE_GO_RESPONSES_FORMAT_MODELS = new Set<string>([
 	"gpt-6-luna",
 	// --- xAI ---
 	"grok-4.6",
+	"grok-4.7",
 	// --- Meta ---
 	"muse-spark-1.3-contributor",
 	"muse-spark-1.2-contributor",
+	"muse-ember-1.1",
+	// --- SubQ ---
+	"subq-savant-1.4",
+	"subq-savant-1.5",
 ])
 
 /**

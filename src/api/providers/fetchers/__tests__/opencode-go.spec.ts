@@ -298,6 +298,24 @@ describe("Opencode Go Fetchers", () => {
 				"muse-spark-1.3-contributor",
 				"muse-spark-1.2-contributor",
 				"omen-alpha",
+				"glm-5.4",
+				"glm-5.3-fast",
+				"kimi-k3.1-pro",
+				"kimi-k3.1-pro-fast",
+				"kimi-k3.2-flash",
+				"minimax-m4",
+				"minimax-m3.1-flash",
+				"claude-haiku-5-5",
+				"longcat-2.5",
+				"hy4",
+				"hy4-flash",
+				"step-5",
+				"grok-4.7",
+				"muse-ember-1.1",
+				"subq-savant-1.4",
+				"subq-savant-1.5",
+				"beam-contributor",
+				"iceman-contributor-free",
 			]
 			expect(Object.keys(opencodeGoModels).sort()).toEqual([...modelIds].sort())
 
@@ -412,6 +430,19 @@ describe("Opencode Go Fetchers", () => {
 			expect(info.inputPrice).toBe(1.4)
 			expect(info.outputPrice).toBe(4.4)
 			expect(info.cacheReadsPrice).toBe(0.26)
+		})
+
+		it.each([
+			["kimi-k3.1-pro", 2, 10, 0.2],
+			["kimi-k3.1-pro-fast", 4, 20, 0.4],
+		])("resolves the rates for %s from its ID", (id, inputPrice, outputPrice, cacheReadsPrice) => {
+			expect(parseOpencodeGoModel({ id })).toMatchObject({
+				inputPrice,
+				outputPrice,
+				cacheReadsPrice,
+				supportsImages: true,
+				reasoningEffort: "max",
+			})
 		})
 
 		it("falls back to defaults for an unknown model with no cache pricing", () => {

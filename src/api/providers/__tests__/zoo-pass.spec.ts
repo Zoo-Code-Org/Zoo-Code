@@ -35,13 +35,11 @@ import * as vscode from "vscode"
 
 import { providerIdentifiers, zooPassDefaultModelId } from "@roo-code/types"
 
-import { ZooGatewaySessionChangedError } from "../../../utils/errors"
 import { clearZooCodeToken } from "../../../services/zoo-code-auth"
 import { clearAllMocks } from "../../../test-utils/reset"
 import { collectStream, sseResponse } from "../../../test-utils/stream"
 import { classifyGatewayApiError, isZooPassSubscriptionError, ZooGatewayHandler } from "../zoo-gateway"
 import { ZooPassHandler } from "../zoo-pass"
-import * as requestSlot from "../utils/zoo-pass-request-slot"
 
 describe("ZooPassHandler", () => {
 	beforeEach(() => {
@@ -89,31 +87,19 @@ describe("ZooPassHandler", () => {
 		expect(headers.has("X-Foreign")).toBe(false)
 	})
 
-	it.each(["return", "abort"] as const)("releases an active stream slot on %s", async (finish) => {
+	it("sends a second request while the first is open and leaves the order to the server", async () => {
 		getZooGatewayModels.mockResolvedValue({})
 		const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
 			const body: { stream?: boolean } = JSON.parse(String(init?.body))
-			if (body.stream === false) {
-				return Response.json({ choices: [{ message: { content: "Title" } }] })
-			}
-			return sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n')
+			return body.stream === false
+				? Response.json({ choices: [{ message: { content: "Title" } }] })
+				: sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n')
 		})
-		const controller = new AbortController()
 		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
-		const titleHandler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
-		const stream = handler.createMessage("prompt", [], { taskId: "test-task", abortSignal: controller.signal })
-		await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "answer" } })
-		const title = titleHandler.completePrompt("title")
+		const stream = handler.createMessage("prompt", [])
 		try {
-			await expect.poll(() => getZooGatewayModels.mock.calls.length).toBe(2)
-			expect(fetch).toHaveBeenCalledTimes(1)
-			if (finish === "abort") {
-				controller.abort()
-				await expect(stream.next()).rejects.toMatchObject({ name: "AbortError" })
-			} else {
-				await stream.return(undefined)
-			}
-			await expect(title).resolves.toBe("Title")
+			await expect(stream.next()).resolves.toMatchObject({ value: { type: "text", text: "answer" } })
+			await expect(handler.completePrompt("title")).resolves.toBe("Title")
 			expect(fetch).toHaveBeenCalledTimes(2)
 		} finally {
 			await stream.return(undefined)
@@ -158,160 +144,37 @@ describe("ZooPassHandler", () => {
 		}
 	})
 
-	it.each(["stream", "completion"] as const)("reports a queued %s deadline as a timeout", async (kind) => {
+	it.each([
+		{ source: "the configured timeout", configured: 1, options: undefined },
+		{ source: "the caller timeout", configured: 600, options: { timeoutMs: 250 } },
+	])("ends a completion with a stalled body at $source", async ({ configured, options }) => {
 		getZooGatewayModels.mockResolvedValue({})
-		const acquire = vi.spyOn(requestSlot, "acquireZooPassRequestSlot")
-		const fetch = vi
-			.spyOn(globalThis, "fetch")
-			.mockImplementation(async () =>
-				sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n'),
-			)
-		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
-		const owner = handler.createMessage("owner", [])
-		await owner.next()
-		try {
-			const queued =
-				kind === "stream"
-					? collectStream(
-							handler.createMessage("queued", [], {
-								taskId: "test-task",
-								abortSignal: AbortSignal.timeout(100),
-							}),
-						)
-					: handler.completePrompt("queued", { timeoutMs: 100 })
-			void queued.catch(() => {})
-			await expect.poll(() => acquire.mock.calls.length).toBe(2)
-			await expect(queued).rejects.toMatchObject({ name: "TimeoutError" })
-			expect(fetch).toHaveBeenCalledTimes(1)
-		} finally {
-			await owner.return(undefined)
-		}
-		await expect(collectStream(handler.createMessage("next", []))).resolves.toHaveLength(1)
-	})
-
-	it("cancels a queued request without sending it or blocking the next request", async () => {
-		getZooGatewayModels.mockResolvedValue({})
-		const acquire = vi.spyOn(requestSlot, "acquireZooPassRequestSlot")
-		const fetch = vi
-			.spyOn(globalThis, "fetch")
-			.mockImplementation(async () =>
-				sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n'),
-			)
-		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
-		const stream = handler.createMessage("prompt", [])
-		await stream.next()
-		try {
-			const controller = new AbortController()
-			const queued = collectStream(
-				handler.createMessage("queued", [], { taskId: "test-task", abortSignal: controller.signal }),
-			)
-			void queued.catch(() => {})
-			await expect.poll(() => acquire.mock.calls.length).toBe(2)
-			controller.abort()
-			await expect(queued).rejects.toMatchObject({ name: "AbortError" })
-			expect(fetch).toHaveBeenCalledTimes(1)
-		} finally {
-			await stream.return(undefined)
-		}
-		await expect(collectStream(handler.createMessage("next", []))).resolves.toHaveLength(1)
-		expect(fetch).toHaveBeenCalledTimes(2)
-	})
-
-	it.each(["stream", "completion", "cancelled completion"] as const)(
-		"does not send a queued %s after cancellation or a session change",
-		async (kind) => {
-			getZooGatewayModels.mockResolvedValue({})
-			const acquire = vi.spyOn(requestSlot, "acquireZooPassRequestSlot")
-			const fetch = vi
-				.spyOn(globalThis, "fetch")
-				.mockImplementation(async () =>
-					sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n'),
-				)
-			const handler = new ZooPassHandler({ zooSessionToken: "old-token" })
-			const controller = new AbortController()
-			const owner = handler.createMessage("owner", [])
-			await owner.next()
-			const queued =
-				kind === "stream"
-					? collectStream(handler.createMessage("queued", [], { taskId: "test-task" }))
-					: handler.completePrompt("queued", { abortSignal: controller.signal })
-			void queued.catch(() => {})
-			try {
-				await expect.poll(() => acquire.mock.calls.length).toBe(2)
-				if (kind === "cancelled completion") {
-					controller.abort()
-					await expect(queued).rejects.toMatchObject({ name: "AbortError" })
-				} else {
-					resolveSession.mockReturnValue("new-token")
-					const current = collectStream(handler.createMessage("current", []))
-					void current.catch(() => {})
-					await expect.poll(() => acquire.mock.calls.length).toBe(3)
-					expect(fetch).toHaveBeenCalledTimes(1)
-					await owner.return(undefined)
-					await expect(queued).rejects.toBeInstanceOf(ZooGatewaySessionChangedError)
-					await expect(current).resolves.toHaveLength(1)
-					expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get("authorization")).toBe("Bearer new-token")
-				}
-				expect(fetch).toHaveBeenCalledTimes(kind === "cancelled completion" ? 1 : 2)
-			} finally {
-				controller.abort()
-				await owner.return(undefined)
-			}
-			await expect(collectStream(handler.createMessage("next", []))).resolves.toHaveLength(1)
-		},
-	)
-
-	it("releases the slot when a completion fails with HTTP 429", async () => {
-		getZooGatewayModels.mockResolvedValue({})
-		const fetch = vi
-			.spyOn(globalThis, "fetch")
-			.mockImplementation(async () =>
-				sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n'),
-			)
-		fetch.mockResolvedValueOnce(
-			Response.json(
-				{ error: { message: "concurrency limit exceeded" } },
-				{ status: 429, headers: { "x-should-retry": "false" } },
-			),
-		)
-		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
-		await expect(handler.completePrompt("title")).rejects.toThrow("429")
-		await expect(collectStream(handler.createMessage("next", []))).resolves.toHaveLength(1)
-		expect(fetch).toHaveBeenCalledTimes(2)
-	})
-
-	it("keeps the completion slot until the transport settles after abort", async () => {
-		getZooGatewayModels.mockResolvedValue({})
-		const acquire = vi.spyOn(requestSlot, "acquireZooPassRequestSlot")
-		let settle!: (response: Response) => void
-		const pending = new Promise<Response>((resolve) => {
-			settle = resolve
+		const config = vscode.workspace.getConfiguration()
+		vi.spyOn(vscode.workspace, "getConfiguration").mockReturnValue({
+			...config,
+			get: vi.fn().mockImplementation((key, fallback) => (key === "apiRequestTimeout" ? configured : fallback)),
 		})
-		const fetch = vi
-			.spyOn(globalThis, "fetch")
-			.mockImplementation(async () =>
-				sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n'),
+		const events: string[] = []
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+			const onAbort = (controller: ReadableStreamDefaultController) => {
+				events.push("connection aborted")
+				controller.error(init?.signal?.reason)
+			}
+			const body = new ReadableStream(
+				{
+					start: (controller) =>
+						init?.signal?.addEventListener("abort", () => onAbort(controller), { once: true }),
+					pull: () => void events.push("body read"),
+				},
+				// Without a buffer, the stream asks for data only when the SDK reads the body.
+				{ highWaterMark: 0 },
 			)
-		fetch.mockReturnValueOnce(pending)
+			return new Response(body, { headers: { "content-type": "application/json" } })
+		})
 		const handler = new ZooPassHandler({ zooSessionToken: "zoo_ext_test_token" })
-		const controller = new AbortController()
-		const title = handler.completePrompt("title", { abortSignal: controller.signal })
-		void title.catch(() => {})
-		try {
-			await expect.poll(() => fetch.mock.calls.length).toBe(1)
-			const stream = collectStream(handler.createMessage("next", []))
-			void stream.catch(() => {})
-			await expect.poll(() => acquire.mock.calls.length).toBe(2)
-			controller.abort()
-			await expect(title).rejects.toMatchObject({ name: "AbortError" })
-			expect(fetch).toHaveBeenCalledTimes(1)
-			settle(Response.json({ choices: [{ message: { content: "Title" } }] }))
-			await expect(stream).resolves.toHaveLength(1)
-			expect(fetch).toHaveBeenCalledTimes(2)
-		} finally {
-			controller.abort()
-			settle(Response.json({ choices: [] }))
-		}
+
+		await expect(handler.completePrompt("prompt", options)).rejects.toMatchObject({ name: "TimeoutError" })
+		expect(events).toEqual(["body read", "connection aborted"])
 	})
 
 	it.each([false, true])("uses an inactivity timeout when chunks continue: %s", async (continues) => {

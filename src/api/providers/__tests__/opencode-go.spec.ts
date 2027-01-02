@@ -38,10 +38,13 @@ vitest.mock("../fetchers/modelCache", () => ({
 			// Use the native registry entry so capability flags (reasoning
 			// effort, preserveReasoning, prompt cache) are exercised.
 			"glm-5.1": { ...opencodeGoModels["glm-5.1"] },
+			"minimax-m4": { ...opencodeGoModels["minimax-m4"] },
+			"minimax-m3.1-flash": { ...opencodeGoModels["minimax-m3.1-flash"] },
 			// Anthropic-format model used to exercise the /v1/messages path.
 			"qwen3.7-max": { ...opencodeGoModels["qwen3.7-max"] },
 			"qwen3.8-max": { ...opencodeGoModels["qwen3.8-max"] },
 			"qwen4-max": { ...opencodeGoModels["qwen4-max"] },
+			"claude-haiku-5-5": { ...opencodeGoModels["claude-haiku-5-5"] },
 			// Responses-format models (Zoo-Code-Org/Zoo-Code#1431 and issue #1979).
 			"gpt-5.6-luna": { ...opencodeGoModels["gpt-5.6-luna"] },
 			"gpt-6-luna": { ...opencodeGoModels["gpt-6-luna"] },
@@ -53,9 +56,12 @@ vitest.mock("../fetchers/modelCache", () => ({
 	refreshModels: vitest.fn().mockImplementation(function () {
 		return Promise.resolve({
 			"glm-5.1": { ...opencodeGoModels["glm-5.1"] },
+			"minimax-m4": { ...opencodeGoModels["minimax-m4"] },
+			"minimax-m3.1-flash": { ...opencodeGoModels["minimax-m3.1-flash"] },
 			"qwen3.7-max": { ...opencodeGoModels["qwen3.7-max"] },
 			"qwen3.8-max": { ...opencodeGoModels["qwen3.8-max"] },
 			"qwen4-max": { ...opencodeGoModels["qwen4-max"] },
+			"claude-haiku-5-5": { ...opencodeGoModels["claude-haiku-5-5"] },
 			"gpt-5.6-luna": { ...opencodeGoModels["gpt-5.6-luna"] },
 			"gpt-6-luna": { ...opencodeGoModels["gpt-6-luna"] },
 			"grok-4.6": { ...opencodeGoModels["grok-4.6"] },
@@ -98,6 +104,36 @@ describe("OpencodeGoHandler", () => {
 		mockCreate.mockClear()
 		mockAnthropicCreate.mockClear()
 		mockResponsesCreate.mockClear()
+	})
+
+	describe.each(["stream", "completion"] as const)("Chat Completions temperature (%s)", (path) => {
+		it.each([
+			{ modelId: "minimax-m4", supportsTemperature: false },
+			{ modelId: "minimax-m3.1-flash", supportsTemperature: true },
+		])("honors the temperature capability of $modelId", async ({ modelId, supportsTemperature }) => {
+			const handler = new OpencodeGoHandler({
+				...mockOptions,
+				opencodeGoModelId: modelId,
+				modelTemperature: 0.7,
+			})
+
+			if (path === "stream") {
+				mockCreate.mockResolvedValue(asyncStreamFrom([]))
+				await collectStream(handler.createMessage("system", [{ role: "user", content: "ping" }]))
+			} else {
+				mockCreate.mockResolvedValue({ choices: [{ message: { content: "ok" } }] })
+				await handler.completePrompt("ping")
+			}
+
+			expect(mockCreate).toHaveBeenCalledTimes(1)
+			const [body] = mockCreate.mock.calls[0]
+			expect(body).toMatchObject({ model: modelId, stream: path === "stream" })
+			if (supportsTemperature) {
+				expect(body).toHaveProperty("temperature", 0.7)
+			} else {
+				expect(body).not.toHaveProperty("temperature")
+			}
+		})
 	})
 
 	it("initializes the OpenAI client with the Opencode Go base URL and key", () => {
@@ -684,6 +720,86 @@ describe("OpencodeGoHandler", () => {
 			// qwen3.7-max advertises supportsPromptCache, so the system prompt
 			// gets an ephemeral cache_control breakpoint.
 			expect(callArgs.system[0].cache_control).toEqual({ type: "ephemeral" })
+		})
+
+		it.each([
+			{ modelId: "claude-haiku-5-5", enabled: true, summary: true },
+			{ modelId: "claude-haiku-5-5", enabled: false, summary: false },
+			{ modelId: "claude-haiku-5-5", enabled: undefined, summary: false },
+			{ modelId: "qwen3.7-max", enabled: true, summary: false },
+		])(
+			"requests visible thinking only for Claude with reasoning enabled ($modelId, $enabled)",
+			async ({ modelId, enabled, summary }) => {
+				mockAnthropicCreate.mockResolvedValue(asyncStreamFrom([]))
+				const handler = new OpencodeGoHandler({
+					...anthropicOptions,
+					opencodeGoModelId: modelId,
+					enableReasoningEffort: enabled,
+				})
+
+				await collectStream(handler.createMessage("system", [{ role: "user", content: "ping" }]))
+				const request: unknown = mockAnthropicCreate.mock.calls[0][0]
+				if (summary) {
+					expect(request).toMatchObject({ thinking: { type: "adaptive", display: "summarized" } })
+				} else {
+					expect(request).not.toHaveProperty("thinking")
+				}
+				if (modelId === "claude-haiku-5-5") {
+					expect(request).not.toHaveProperty("temperature")
+				} else {
+					expect(request).toHaveProperty("temperature", expect.any(Number))
+				}
+			},
+		)
+
+		it.each([
+			[99_997, 1, 1, 1],
+			[99_998, 1, 1, 1],
+			[99_999, 1, 1, 5],
+			[100_000, 1, 0, 5],
+			[100_000, 0, 1, 5],
+			[100_001, 0, 0, 5],
+		])(
+			"prices Haiku usage with %i input, %i cache writes and %i cache reads at %ix",
+			async (input, write, read, multiplier) => {
+				mockAnthropicCreate.mockResolvedValueOnce(
+					asyncStreamFrom([
+						{
+							type: "message_start",
+							message: {
+								usage: {
+									input_tokens: input,
+									cache_creation_input_tokens: write,
+									cache_read_input_tokens: read,
+								},
+							},
+						},
+						{ type: "message_delta", usage: { output_tokens: 5 } },
+					]),
+				)
+				const handler = new OpencodeGoHandler({ ...anthropicOptions, opencodeGoModelId: "claude-haiku-5-5" })
+				const chunks = await collectStream(handler.createMessage("system", [{ role: "user", content: "Hi" }]))
+				const usage = chunks.find((chunk) => chunk.type === "usage" && chunk.totalCost !== undefined)
+				expect(usage?.type === "usage" && usage.totalCost).toBeCloseTo(
+					((input * 0.1 + write * 0.125 + read * 0.01 + 5 * 0.5) * multiplier) / 1_000_000,
+					10,
+				)
+			},
+		)
+
+		it("omits Haiku sampling and summaries on text-only completion", async () => {
+			mockAnthropicCreate.mockResolvedValue({ content: [{ type: "text", text: "ok" }] })
+			const handler = new OpencodeGoHandler({
+				...anthropicOptions,
+				opencodeGoModelId: "claude-haiku-5-5",
+				enableReasoningEffort: true,
+				modelTemperature: 0.5,
+			})
+
+			expect(await handler.completePrompt("ping")).toBe("ok")
+			const request: unknown = mockAnthropicCreate.mock.calls[0][0]
+			expect(request).not.toHaveProperty("temperature")
+			expect(request).not.toHaveProperty("thinking")
 		})
 
 		it("completePrompt uses the Anthropic messages endpoint and returns text content", async () => {

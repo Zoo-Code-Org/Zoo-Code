@@ -1,6 +1,6 @@
 // Tests request overlap with a gateway that allows one in-flight request.
 // Most cases replace the API handler and use a test-local title listener.
-// The HTTP cases use the real Zoo Pass handler, request slot, and provider title listener.
+// The HTTP cases use the real Zoo Pass handler and provider title listener.
 // They use stubbed HTTP responses and extension host APIs.
 
 import * as fsp from "fs/promises"
@@ -23,7 +23,6 @@ import { TelemetryService } from "@roo-code/telemetry"
 
 import { buildApiHandler, type ApiHandlerCreateMessageMetadata, type ModelCacheScope } from "../../../api"
 import type { ApiStreamChunk } from "../../../api/transform/stream"
-import * as requestSlot from "../../../api/providers/utils/zoo-pass-request-slot"
 import { ZooPassHandler } from "../../../api/providers/zoo-pass"
 import { Task } from "../Task"
 import { ClineProvider } from "../../webview/ClineProvider"
@@ -658,7 +657,7 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 	})
 	describe("Zoo Pass HTTP overlap", () => {
 		it.each([false, true])(
-			"waits for the title request with auto-condense set to %s",
+			"waits for the server while a title request runs, with auto-condense set to %s",
 			async (autoCondenseContext) => {
 				mockApiConfig = {
 					apiProvider: providerIdentifiers.zooPass,
@@ -669,7 +668,6 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 				) {
 					return this.getModel()
 				})
-				const acquire = vi.spyOn(requestSlot, "acquireZooPassRequestSlot")
 				let releaseTitle!: () => void
 				const titleHold = new Promise<void>((resolve) => {
 					releaseTitle = resolve
@@ -690,14 +688,9 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 							choices: [{ message: { content: "Parser tests" }, finish_reason: "stop" }],
 						})
 					}
-					if (titleActive) {
-						requests.push("overlap")
-						return Response.json(
-							{ error: { message: "concurrency limit exceeded" } },
-							{ status: 429, headers: { "retry-after-ms": "1" } },
-						)
-					}
 					requests.push("stream")
+					// The server holds a request until the one before it ends.
+					await titleHold
 					return sseResponse('data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n')
 				})
 
@@ -727,8 +720,8 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 					await waitForGateway(() => titleActive)
 					const run = collectAttempt(task)
 					void run.catch(() => {})
-					await waitForGateway(() => acquire.mock.calls.length >= 2)
-					expect(requests).toEqual(["title"])
+					await waitForGateway(() => requests.length === 2)
+					expect(titleActive).toBe(true)
 
 					releaseTitle()
 					expect(await run).toContainEqual({ type: "text", text: "answer" })
@@ -740,42 +733,33 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 				}
 			},
 		)
-		it("cancels a queued manual condense even after the task replaces its request controller", async () => {
+		it("cancels a manual condense even after the task replaces its request controller", async () => {
 			mockApiConfig = { apiProvider: providerIdentifiers.zooPass, zooSessionToken: "zoo_ext_test_token" }
 			vi.spyOn(ZooPassHandler.prototype, "fetchModel").mockImplementation(async function (this: ZooPassHandler) {
 				return this.getModel()
 			})
-			const acquire = vi.spyOn(requestSlot, "acquireZooPassRequestSlot")
-			let releaseTitle!: () => void
-			const held = new Promise<void>((resolve) => {
-				releaseTitle = resolve
-			})
-			const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
-				await held
-				return Response.json({ choices: [{ message: { content: "Parser tests" } }] })
+			let connectionSignal: AbortSignal | null | undefined
+			const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+				connectionSignal = init?.signal
+				return new Promise<Response>((_resolve, reject) => {
+					connectionSignal?.addEventListener("abort", () => reject(connectionSignal?.reason), { once: true })
+				})
 			})
 			const task = await createTask()
 			task.apiConversationHistory = historyWithTurns(6)
 			task.currentRequestAbortController = new AbortController()
-			const title = new ZooPassHandler(mockApiConfig).completePrompt("title")
-			void title.catch(() => {})
-			try {
-				await waitForGateway(() => fetch.mock.calls.length === 1)
-				const condense = task.condenseContext()
-				void condense.catch(() => {})
-				await waitForGateway(() => acquire.mock.calls.length === 2)
-				task.currentRequestAbortController = new AbortController()
-				task.cancelCurrentRequest()
-				await condense
-				expect(fetch).toHaveBeenCalledTimes(1)
-			} finally {
-				releaseTitle()
-				await title
-			}
+			const condense = task.condenseContext()
+			void condense.catch(() => {})
+			await waitForGateway(() => fetch.mock.calls.length === 1)
+			task.currentRequestAbortController = new AbortController()
+			task.cancelCurrentRequest()
+			await condense
+			expect(connectionSignal?.aborted).toBe(true)
+			expect(fetch).toHaveBeenCalledTimes(1)
 		})
 
 		it.each(["cancel", "timeout"] as const)(
-			"releases the slot when a stalled task drain ends by %s",
+			"closes the connection when a stalled task drain ends by %s",
 			async (finish) => {
 				mockApiConfig = { apiProvider: providerIdentifiers.zooPass, zooSessionToken: "zoo_ext_test_token" }
 				vi.spyOn(ZooPassHandler.prototype, "fetchModel").mockImplementation(async function (
@@ -786,10 +770,6 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 				const streamAborted = vi.fn()
 				let reads = 0
 				vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-					const body: { stream?: boolean } = JSON.parse(String(init?.body))
-					if (!body.stream) {
-						return Response.json({ choices: [{ message: { content: "Parser tests" } }] })
-					}
 					task.didRejectTool = true
 					const encoder = new TextEncoder()
 					const stream = new ReadableStream({
@@ -817,12 +797,10 @@ describe("Single-slot request overlap (condense and title summarizer)", () => {
 				void run.catch(() => {})
 				try {
 					await waitForGateway(() => reads > 0)
-					const title = new ZooPassHandler(mockApiConfig).completePrompt("title", {
-						timeoutMs: finish === "cancel" ? 2000 : 7500,
-					})
-					void title.catch(() => {})
 					if (finish === "cancel") task.cancelCurrentRequest()
-					await expect(title).resolves.toBe("Parser tests")
+					await pWaitFor(() => streamAborted.mock.calls.length > 0, {
+						timeout: finish === "cancel" ? 2000 : 7500,
+					})
 					expect(streamAborted).toHaveBeenCalledOnce()
 				} finally {
 					await task.abortTask()

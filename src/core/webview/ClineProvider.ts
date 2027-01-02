@@ -3082,6 +3082,7 @@ export class ClineProvider
 			alwaysAllowMcp,
 			alwaysAllowModeSwitch,
 			alwaysAllowSubtasks,
+			alwaysAllowCrossModeSubtasks,
 			allowedMaxRequests,
 			allowedMaxCost,
 			autoCondenseContext,
@@ -3252,6 +3253,7 @@ export class ClineProvider
 			alwaysAllowMcp: alwaysAllowMcp ?? false,
 			alwaysAllowModeSwitch: alwaysAllowModeSwitch ?? false,
 			alwaysAllowSubtasks: alwaysAllowSubtasks ?? false,
+			alwaysAllowCrossModeSubtasks: alwaysAllowCrossModeSubtasks ?? false,
 			allowedMaxRequests,
 			allowedMaxCost,
 			autoCondenseContext: autoCondenseContext ?? true,
@@ -3523,6 +3525,7 @@ export class ClineProvider
 			alwaysAllowMcp: this.contextProxy.getValue("alwaysAllowMcp") ?? false,
 			alwaysAllowModeSwitch: this.contextProxy.getValue("alwaysAllowModeSwitch") ?? false,
 			alwaysAllowSubtasks: this.contextProxy.getValue("alwaysAllowSubtasks") ?? false,
+			alwaysAllowCrossModeSubtasks: this.contextProxy.getValue("alwaysAllowCrossModeSubtasks") ?? false,
 			alwaysAllowFollowupQuestions: this.contextProxy.getValue("alwaysAllowFollowupQuestions") ?? false,
 			followupAutoApproveTimeoutMs: this.contextProxy.getValue("followupAutoApproveTimeoutMs") ?? 60000,
 		}
@@ -3563,6 +3566,7 @@ export class ClineProvider
 			alwaysAllowMcp: approvalPolicy.alwaysAllowMcp,
 			alwaysAllowModeSwitch: approvalPolicy.alwaysAllowModeSwitch,
 			alwaysAllowSubtasks: approvalPolicy.alwaysAllowSubtasks,
+			alwaysAllowCrossModeSubtasks: approvalPolicy.alwaysAllowCrossModeSubtasks,
 			alwaysAllowFollowupQuestions: approvalPolicy.alwaysAllowFollowupQuestions,
 			followupAutoApproveTimeoutMs: approvalPolicy.followupAutoApproveTimeoutMs,
 			diagnosticsEnabled: stateValues.diagnosticsEnabled ?? true,
@@ -4514,17 +4518,6 @@ export class ClineProvider
 			return
 		}
 
-		// Final race check before rehydrate to avoid duplicate rehydration
-		{
-			const currentAfterCheck = this.getCurrentTask()
-			if (currentAfterCheck && currentAfterCheck.instanceId !== originalInstanceId) {
-				this.log(
-					`[cancelTask] Skipping rehydrate after final check: current instance ${currentAfterCheck.instanceId} != original ${originalInstanceId}`,
-				)
-				return
-			}
-		}
-
 		if (!historyItem) {
 			return
 		}
@@ -4588,6 +4581,13 @@ export class ClineProvider
 					}`,
 				)
 			}
+		}
+
+		// A New Task action can clear the current task while the abort or the status write above is pending.
+		// A restore after that would put the stopped task back over the empty chat.
+		if (this.getCurrentTask()?.instanceId !== originalInstanceId) {
+			this.log(`[cancelTask] Skipping rehydrate: task ${task.taskId}.${originalInstanceId} is no longer current`)
+			return
 		}
 
 		// Clears task again, so we need to abortTask manually above.

@@ -109,6 +109,38 @@ export const openAiNativeModels = {
 		],
 		description: "GPT-6.2 Astra for complex software engineering and professional work",
 	},
+	// The native handler requires streaming and function calling.
+	// GPT-6.2 Cyber lacks both in the OpenAI model comparison.
+	// https://developers.openai.com/api/docs/models/compare?model=gpt-6.2-cyber
+	// https://developers.openai.com/api/docs/models/gpt-6-cyber
+	"gpt-6-cyber": {
+		// OpenAI lists reasoning token support. These effort levels follow the GPT-6 family.
+		maxTokens: 128_000,
+		contextWindow: 1_050_000,
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		requiredReasoningEffort: true,
+		reasoningEffort: "medium",
+		supportsTemperature: false,
+		longContextPricing: {
+			thresholdTokens: 272_000,
+			inputPriceMultiplier: 2,
+			outputPriceMultiplier: 1.5,
+			cacheWritesPriceMultiplier: 2,
+			cacheReadsPriceMultiplier: 2,
+			appliesToServiceTiers: ["default"],
+		},
+		supportsImages: true,
+		inputPrice: 20,
+		outputPrice: 100,
+		cacheWritesPrice: 25,
+		cacheWritesPrice12h: 50,
+		cacheReadsPrice: 2,
+		description:
+			"GPT-6 Cyber: Investigate a vulnerability, reproduce it in an authorized test environment, or verify a fix. Requires Daybreak Red.",
+	},
 	// https://developers.openai.com/api/docs/models/gpt-6.1-terra
 	"gpt-6.1-terra": {
 		maxTokens: 128000,
@@ -627,6 +659,20 @@ export const openAiNativeModels = {
 		tiers: [{ name: "priority", contextWindow: 400000, inputPrice: 3.5, outputPrice: 28.0, cacheReadsPrice: 0.35 }],
 		description:
 			"GPT-5.3 Codex: Our most intelligent coding model optimized for long-horizon, agentic coding tasks",
+	},
+	"chat-latest": {
+		maxTokens: 128_000,
+		contextWindow: 400_000,
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsTemperature: false,
+		inputPrice: 5.0,
+		outputPrice: 30.0,
+		cacheReadsPrice: 0.5,
+		description:
+			"Chat Latest is the latest Instant model used in ChatGPT. The underlying snapshot updates regularly.",
 	},
 	"gpt-5.2-chat-latest": {
 		maxTokens: 16_384,

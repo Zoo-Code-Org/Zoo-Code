@@ -180,8 +180,8 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 		// Task accumulator and the webview as a negative count.
 		const cacheWrite12hTokens = Math.max(0, Math.min(writes12hFromDetails, cacheWriteTokens))
 
-		// Resolve effective tier: prefer actual tier from response; otherwise requested tier
-		const effectiveTier = this.lastServiceTier || this.options.openAiNativeServiceTier || undefined
+		// Use the tier from the response or the tier sent in the request.
+		const effectiveTier = this.lastServiceTier ?? this.getAllowedServiceTier(model)
 		const effectiveInfo = this.applyServiceTierPricing(model.info, effectiveTier)
 
 		// Pass total input tokens directly to calculateApiCostOpenAI

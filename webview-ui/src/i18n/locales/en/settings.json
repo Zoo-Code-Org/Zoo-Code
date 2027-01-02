@@ -388,7 +388,12 @@
 		},
 		"subtasks": {
 			"label": "Subtasks",
-			"description": "Allow creation and completion of subtasks without requiring approval"
+			"description": "Auto-approve creation of subtasks in the current mode and completion of subtasks",
+			"crossMode": {
+				"label": "Auto-approve subtasks in other modes",
+				"description": "Allow Zoo to create subtasks in other modes without approval. Turn off Mode to require approval for direct mode switches while keeping these subtasks auto-approved.",
+				"requiresSubtasks": "Turn on Subtasks to use this option."
+			}
 		},
 		"followupQuestions": {
 			"label": "Question",
@@ -632,6 +637,11 @@
 		"awsRegion": "AWS Region",
 		"awsCrossRegion": "Use geographic cross-region inference",
 		"awsGlobalInference": "Use global inference (worldwide routing)",
+		"awsInferenceRoutingHint": {
+			"govcloudArn": "Select a verified GovCloud inference profile with the custom ARN option.",
+			"enableInference": "This model requires an inference profile. Enable “{{geographicOption}}” or “{{globalOption}}”.",
+			"enableGlobal": "Enable “{{globalOption}}” if your data residency policy permits it."
+		},
 		"awsCrossRegionDescription": "AWS processes requests in the regions of one geography, for example Europe for eu-west-3. With neither routing option, Zoo Code adds no prefix: a model ID without a prefix is processed only in the selected region. Some models, including Claude Sonnet 4.5, require geographic or global inference.",
 		"awsGlobalInferenceDescription": "AWS can process requests in any commercial AWS region worldwide. This option has priority over geographic inference.",
 		"awsRequestModelId": "Sent to AWS:",
