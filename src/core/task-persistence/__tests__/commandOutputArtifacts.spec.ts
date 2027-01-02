@@ -88,13 +88,23 @@ describe("task command output references", () => {
 		const realStat = await vi
 			.importActual<typeof import("node:fs/promises")>("node:fs/promises")
 			.then((m) => m.stat)
-		const stat = vi.spyOn(fs, "stat").mockImplementation(async (file) => {
+		const stat = vi.spyOn(fs, "stat").mockImplementation(async (file, options) => {
 			const stats = await realStat(file as string)
-			const ino = file === path.join(directory, "output-1.txt") ? 9007199254740992n : 9007199254740993n
-			return { ...stats, dev: 1n, ino, mtimeNs: 1n, isFile: () => true } as never
+			const bigintIno = file === path.join(directory, "output-1.txt") ? 9007199254740992n : 9007199254740993n
+			// Numeric stats round both values to the same number, so a missing
+			// `{ bigint: true }` option must collapse the two identities.
+			return {
+				...stats,
+				dev: options?.bigint ? 1n : 1,
+				ino: options?.bigint ? bigintIno : Number(bigintIno),
+				mtimeNs: options?.bigint ? 1n : 1,
+				isFile: () => true,
+			} as never
 		})
 		try {
 			expect(await listCommandOutputs(directory)).toEqual(["output-1", "output-2"])
+			expect(stat).toHaveBeenCalledTimes(2)
+			for (const call of stat.mock.calls) expect(call[1]).toEqual({ bigint: true })
 		} finally {
 			stat.mockRestore()
 		}
