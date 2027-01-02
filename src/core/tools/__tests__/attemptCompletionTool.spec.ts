@@ -2010,11 +2010,95 @@ describe("attemptCompletionTool", () => {
 				expect(mockTask.emit).toHaveBeenCalledExactlyOnceWith(RooCodeEventName.TaskCompleted, "child-1", {}, {})
 			})
 
-			it("does not record or emit completion when cancellation occurs while the staged action clear is pending", async () => {
+			it.each(["abort", "abandoned"] as const)(
+				"does not clear the staged pending action when %s is already set before the acceptance cleanup",
+				async (cancellation) => {
+					let resolvePersistence!: (ready: boolean) => void
+					const persistence = new Promise<boolean>((resolve) => {
+						resolvePersistence = resolve
+					})
+					const mockProvider = {
+						log: vi.fn(),
+						getTaskWithId: vi.fn().mockImplementation((id: string) => {
+							if (id === "child-1") return Promise.resolve({ historyItem: { id, status: "active" } })
+							if (id === "parent-1") {
+								return Promise.resolve({
+									historyItem: { id, status: "active", awaitingChildId: undefined },
+								})
+							}
+							throw new Error(`unexpected task id ${id}`)
+						}),
+						refreshTaskHistoryItem: vi.fn().mockResolvedValue(undefined),
+						setPendingTaskAction: vi.fn().mockResolvedValue(undefined),
+						clearPendingTaskAction: vi.fn().mockResolvedValue(true),
+						reopenParentFromDelegation: vi.fn().mockResolvedValue(true),
+						emitDelegatedTaskCompleted: vi.fn(),
+					}
+					Object.assign(mockTask, {
+						taskId: "child-1",
+						parentTaskId: "parent-1",
+						providerRef: { deref: () => mockProvider },
+						currentAssistantMessageId: "completion-turn",
+						markCompletionAccepted: vi.fn(),
+						waitForCurrentAssistantMessagePersistence: vi.fn(() => persistence),
+					})
+					mockTask.ask = vi.fn().mockResolvedValue({ response: "yesButtonClicked", askTs: 49 })
+
+					const handling = attemptCompletionTool.handle(
+						mockTask as Task,
+						{
+							type: "tool_use",
+							name: "attempt_completion",
+							partial: false,
+							params: { result: "9" },
+							nativeArgs: { result: "9" },
+						},
+						{
+							askApproval: mockAskApproval,
+							handleError: mockHandleError,
+							pushToolResult: mockPushToolResult,
+							toolDescription: mockToolDescription,
+							askFinishSubTaskApproval: mockAskFinishSubTaskApproval,
+							toolCallId: "call-cancel-before-clear",
+						},
+					)
+
+					await vi.waitFor(() =>
+						expect(mockTask.waitForCurrentAssistantMessagePersistence).toHaveBeenCalled(),
+					)
+					Object.assign(mockTask, { [cancellation]: true })
+					resolvePersistence(true)
+					await handling
+
+					const pendingAction: PendingTaskAction = {
+						kind: "finish_subtask",
+						actionId: "call-cancel-before-clear",
+						assistantMessageId: "completion-turn",
+						approvalText: JSON.stringify({ tool: "finishTask" }),
+						parentTaskId: "parent-1",
+						result: "9",
+					}
+					expect(mockHandleError).not.toHaveBeenCalled()
+					expect(mockProvider.setPendingTaskAction).toHaveBeenCalledExactlyOnceWith("child-1", pendingAction)
+					expect(mockProvider.clearPendingTaskAction).not.toHaveBeenCalled()
+					expect(vi.mocked(mockTask.setPendingTaskAction!)).toHaveBeenCalledExactlyOnceWith(pendingAction)
+					expect((mockTask as Task)["pendingAction"]).toEqual(pendingAction)
+					expect(mockTask.markCompletionAccepted).not.toHaveBeenCalled()
+					expect(mockTask.emit).not.toHaveBeenCalledWith(
+						RooCodeEventName.TaskCompleted,
+						expect.anything(),
+						expect.anything(),
+						expect.anything(),
+					)
+				},
+			)
+
+			it("keeps the staged finish_subtask action durable and does not complete the child when cancellation lands during a pending clear", async () => {
 				let resolveClear!: (cleared: boolean) => void
 				const clearPending = new Promise<boolean>((resolve) => {
 					resolveClear = resolve
 				})
+				let durablePendingAction: PendingTaskAction | undefined
 				const mockProvider = {
 					log: vi.fn(),
 					getTaskWithId: vi.fn().mockImplementation((id: string) => {
@@ -2027,8 +2111,13 @@ describe("attemptCompletionTool", () => {
 						throw new Error(`unexpected task id ${id}`)
 					}),
 					refreshTaskHistoryItem: vi.fn().mockResolvedValue(undefined),
-					setPendingTaskAction: vi.fn().mockResolvedValue(undefined),
-					clearPendingTaskAction: vi.fn(() => clearPending),
+					setPendingTaskAction: vi.fn(async (_taskId: string, pendingAction: PendingTaskAction) => {
+						durablePendingAction = pendingAction
+					}),
+					clearPendingTaskAction: vi.fn((_taskId: string, _actionId: string) => {
+						durablePendingAction = undefined
+						return clearPending
+					}),
 					reopenParentFromDelegation: vi.fn().mockResolvedValue(true),
 					emitDelegatedTaskCompleted: vi.fn(),
 				}
@@ -2065,7 +2154,32 @@ describe("attemptCompletionTool", () => {
 				resolveClear(true)
 				await handling
 
-				expect((mockTask as Task)["pendingAction"]).toBeUndefined()
+				const stagedAction: PendingTaskAction = {
+					kind: "finish_subtask",
+					actionId: "call-cancel-during-clear",
+					assistantMessageId: "completion-turn",
+					approvalText: JSON.stringify({ tool: "finishTask" }),
+					parentTaskId: "parent-1",
+					result: "9",
+				}
+				expect(mockHandleError).not.toHaveBeenCalled()
+				expect(mockProvider.clearPendingTaskAction).toHaveBeenCalledExactlyOnceWith(
+					"child-1",
+					"call-cancel-during-clear",
+				)
+				expect(mockProvider.setPendingTaskAction).toHaveBeenCalledTimes(2)
+				const [stagedProviderCall, restagedProviderCall] = mockProvider.setPendingTaskAction.mock.calls
+				expect(stagedProviderCall).toEqual(["child-1", stagedAction])
+				expect(restagedProviderCall[0]).toBe("child-1")
+				expect(restagedProviderCall[1]).toBe(stagedProviderCall[1])
+				expect(mockProvider.clearPendingTaskAction.mock.invocationCallOrder[0]).toBeLessThan(
+					mockProvider.setPendingTaskAction.mock.invocationCallOrder[1],
+				)
+				expect(durablePendingAction).toBe(stagedProviderCall[1])
+				expect(vi.mocked(mockTask.setPendingTaskAction!)).toHaveBeenCalledTimes(2)
+				const [stagedTaskCall, restagedTaskCall] = vi.mocked(mockTask.setPendingTaskAction!).mock.calls
+				expect(restagedTaskCall[0]).toBe(stagedTaskCall[0])
+				expect((mockTask as Task)["pendingAction"]).toBe(stagedTaskCall[0])
 				expect(mockTask.markCompletionAccepted).not.toHaveBeenCalled()
 				expect(mockTask.emit).not.toHaveBeenCalledWith(
 					RooCodeEventName.TaskCompleted,

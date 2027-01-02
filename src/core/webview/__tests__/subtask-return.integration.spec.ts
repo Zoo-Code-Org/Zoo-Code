@@ -335,6 +335,56 @@ describe("subtask return production contract (#2677)", () => {
 		).toBe(false)
 	})
 
+	it("re-stages the persisted finish action when cancellation lands during local-accept cleanup", async () => {
+		const completed = vi.fn()
+		const delegated = vi.fn()
+		provider.on(RooCodeEventName.TaskCompleted, completed)
+		provider.on(RooCodeEventName.TaskDelegationCompleted, delegated)
+		await provider["taskHistoryStore"].delete("parent")
+		const readChild = () =>
+			historyItemSchema.parse(
+				JSON.parse(readFileSync(path.join(storage, "tasks", "child", GlobalFileNames.historyItem), "utf8")),
+			)
+		const originalClear = provider.clearPendingTaskAction.bind(provider)
+		let releaseClear!: () => void
+		const pausedClear = new Promise<void>((resolve) => {
+			releaseClear = resolve
+		})
+		let markClearEntered!: () => void
+		const clearEntered = new Promise<void>((resolve) => {
+			markClearEntered = resolve
+		})
+		const clear = vi.spyOn(provider, "clearPendingTaskAction").mockImplementation(async (taskId, actionId) => {
+			const cleared = await originalClear(taskId, actionId)
+			markClearEntered()
+			await pausedClear
+			return cleared
+		})
+
+		const presenting = presentAssistantMessage(child, {}).then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+		await waitForAsk(child, 1, "completion_result")
+		const stagedAction = readChild().pendingAction
+		expect(stagedAction?.actionId).toBe("finish-child")
+		child.approveAsk()
+		await clearEntered
+		expect(clear).toHaveBeenCalledExactlyOnceWith("child", "finish-child")
+		expect(readChild().pendingAction).toBeUndefined()
+		child.requestAbort(false)
+		releaseClear()
+		expect(await presenting).toBeUndefined()
+
+		expect(completed).not.toHaveBeenCalled()
+		expect(delegated).not.toHaveBeenCalled()
+		const savedChild = readChild()
+		expect(savedChild.status).toBe("active")
+		expect(savedChild.pendingAction).toEqual(stagedAction)
+		expect(child["pendingAction"]).toEqual(stagedAction)
+		expect(await readTaskMessages({ taskId: "parent", globalStoragePath: storage })).toEqual([])
+	})
+
 	it("recovers a transient parent read failure at acceptance retry and returns the result once", async () => {
 		const completed = vi.fn()
 		const delegated = vi.fn()

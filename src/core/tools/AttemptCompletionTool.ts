@@ -299,16 +299,23 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 
 				try {
 					if (!(await task.waitForCurrentAssistantMessagePersistence())) return
+					if (task.abort || task.abandoned) {
+						return
+					}
 					if (stagedPendingAction) {
 						const provider = task.providerRef.deref() as DelegationProvider | undefined
 						if (provider) {
 							// Explicit local acceptance settles the staged return intent.
 							await this.clearStagedPendingAction(task, provider, stagedPendingAction)
+							if (task.abort || task.abandoned) {
+								// Cancellation landed while the clear was in flight: restore the
+								// identical return intent so a later revisit can replay it.
+								await provider.setPendingTaskAction(task.taskId, stagedPendingAction)
+								task.setPendingTaskAction(stagedPendingAction)
+								return
+							}
 							stagedPendingAction = undefined
 						}
-					}
-					if (task.abort || task.abandoned) {
-						return
 					}
 					if (askTs !== undefined && !task.abort && !task.abandoned) {
 						task.markCompletionAccepted(askTs)
