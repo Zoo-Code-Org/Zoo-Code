@@ -169,6 +169,32 @@ describe("RemoteCommandQueue", () => {
 			expect(arrivals.map((arrival) => arrival.openTaskId)).toEqual(["a", "a", "a", "a", undefined, "x"])
 		})
 
+		it("keeps a batch that arrived after the new task closed out of it, also when the next session replaces a task", () => {
+			add("slow", "start_task", deferred().promise)
+			const first = queue.arrive(open("x"))
+			const report = first.replacing()
+			queue.onTaskOpened()
+			const afterItClosed = queue.arrive(undefined)
+			queue.reset()
+			const reportNext = queue.arrive(open("y")).replacing()
+			report("a")
+			expect([first, afterItClosed].map((arrival) => arrival.openTaskId)).toEqual(["a", undefined])
+			reportNext("b")
+			expect([first, afterItClosed].map((arrival) => arrival.openTaskId)).toEqual(["a", undefined])
+		})
+
+		it("changes what a command keeps only for the replacements that had begun by then", () => {
+			add("slow", "resume_task", deferred().promise)
+			const report = queue.arrive(open("x")).replacing()
+			const batch = queue.arrive(open("x"))
+			const kept = batch.keep()
+			expect(kept.openTaskId).toBe("x")
+			report("a")
+			expect([batch.openTaskId, kept.openTaskId]).toEqual(["a", "a"])
+			batch.replacing()("b")
+			expect([batch.openTaskId, kept.openTaskId]).toEqual(["b", "a"])
+		})
+
 		it.each(["start_task", "resume_task"] as const)(
 			"keeps a %s that is delivered again in a later session to what was open at first",
 			(type) => {

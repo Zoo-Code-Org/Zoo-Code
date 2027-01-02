@@ -6,7 +6,11 @@ const STOP_COMMANDS: ReadonlySet<string> = new Set(["cancel_task", "end_remote_s
 export const STOP_COMMAND_MAX_WAIT_MS = 1_000
 
 /** The task that was open when a batch arrived, or the one that replaced it since. */
-type OpenTask = { openTaskId: string | undefined }
+type OpenTask = {
+	openTaskId: string | undefined
+	/** What its commands that failed at their first try go by. Only replacements up to number `until` change one. */
+	readonly kept: Array<{ openTaskId: string | undefined; readonly until: number }>
+}
 type Arrival = ZooRemoteCommandArrival & { readonly open: OpenTask }
 
 /** Runs commands in the order they arrive. The server can deliver one again while it waits or runs. */
@@ -17,8 +21,10 @@ export class RemoteCommandQueue {
 	private readonly runningIds = new Set<string>()
 	/** The open task of every batch with a command that can still wait. */
 	private arrivals: OpenTask[] = []
-	/** Those of them that arrived before the start or resume that runs now opened its task. */
-	private beforeOpening: ReadonlySet<object> | undefined
+	/** Of every start or resume that closed a task and has not opened its own yet: what to do when that one opens. */
+	private readonly opening = new Set<() => void>()
+	/** How many starts and resumes have closed the open task so far. */
+	private replacements = 0
 
 	/** What was open when each start or resume first arrived. Kept across sessions, like the handled commands. */
 	private readonly firstArrivals = new Map<string, OpenTask>()
@@ -35,7 +41,7 @@ export class RemoteCommandQueue {
 	/** Records which task is open for the batch of commands that arrives now. An empty batch needs no record. */
 	arrive(openTask: { taskId: string } | undefined, commandCount = 1): Arrival {
 		if (this.waitingIds.size === 0 && this.runningIds.size === 0) this.arrivals = []
-		return this.track({ openTaskId: openTask?.taskId }, commandCount)
+		return this.track({ openTaskId: openTask?.taskId, kept: [] }, commandCount)
 	}
 
 	/**
@@ -58,15 +64,27 @@ export class RemoteCommandQueue {
 			get openTaskId() {
 				return open.openTaskId
 			},
+			keep: () => {
+				const kept = { openTaskId: open.openTaskId, until: this.replacements }
+				open.kept.push(kept)
+				return kept
+			},
 			replacing: () => {
 				const replacedId = open.openTaskId
-				this.beforeOpening = undefined
+				const number = ++this.replacements
+				// The user can close the new task, or go back to the replaced one, before the start or resume ends.
+				// A batch that arrives after that was meant for what is open then. Each replacement has its own list,
+				// because one of an ended session can still run when the next session's starts.
+				let beforeOpening: OpenTask[] | undefined
+				const onOpened = () => void (beforeOpening = [...arrivals])
+				this.opening.add(onOpened)
 				return (taskId: string) => {
-					for (const other of arrivals) {
-						// The user can close the new task, or go back to the replaced one, before the start or resume ends.
-						// A batch that arrives after that was meant for what is open then.
-						if (this.beforeOpening && !this.beforeOpening.has(other)) continue
-						if (other.openTaskId === replacedId || other.openTaskId === undefined) other.openTaskId = taskId
+					this.opening.delete(onOpened)
+					for (const other of beforeOpening ?? arrivals) {
+						for (const target of [other, ...other.kept.filter(({ until }) => number <= until)]) {
+							if (target.openTaskId === replacedId || target.openTaskId === undefined)
+								target.openTaskId = taskId
+						}
 					}
 				}
 			},
@@ -77,7 +95,8 @@ export class RemoteCommandQueue {
 
 	/** Call this whenever a task opens. The first one after a start or resume closed the open task is the new task. */
 	readonly onTaskOpened = (): void => {
-		this.beforeOpening ??= new Set(this.arrivals)
+		for (const onOpened of this.opening) onOpened()
+		this.opening.clear()
 	}
 
 	enqueue(command: ZooRemoteCommand, isCurrent: () => boolean, execute: () => Promise<void>): void {

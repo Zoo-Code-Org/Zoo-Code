@@ -1075,8 +1075,21 @@ describe("executeRemoteCommand", () => {
 				openedByBatch: "b",
 				replaced: [],
 			},
-		])("$name", async ({ first, second, openedByBatch, replaced }) => {
+			{
+				name: "closes the task that an earlier command was still opening at the first try",
+				first: a,
+				second: b,
+				openedEarlier: "b",
+				replaced: ["b1"],
+			},
+		])("$name", async ({ first, second, openedByBatch, openedEarlier, replaced }) => {
 			const queue = new RemoteCommandQueue(vi.fn())
+			queue.enqueue(
+				{ commandId: "earlier", type: "message" },
+				() => true,
+				() => new Promise(() => {}),
+			)
+			const reportEarlier = openedEarlier ? queue.arrive(first).replacing() : undefined
 			let open = first
 			let failing = true
 			const closed: Array<string | undefined> = []
@@ -1105,6 +1118,7 @@ describe("executeRemoteCommand", () => {
 			const arrival = queue.arrive(open)
 			await executeRemoteCommand({ ...shared, arrival })
 			if (openedByBatch) arrival.replacing()(openedByBatch)
+			if (openedEarlier) reportEarlier?.(openedEarlier)
 			open = second
 			failing = false
 			await executeRemoteCommand({ ...shared, arrival: queue.arrive(open) })

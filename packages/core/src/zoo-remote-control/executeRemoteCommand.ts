@@ -260,6 +260,11 @@ type UnfinishedTry = { instanceId: string | undefined; arrival: Pick<ZooRemoteCo
 export type ZooRemoteCommandArrival = {
 	readonly openTaskId: string | undefined
 	/**
+	 * What the later tries of a command go by: this record as it is now, which only a start or resume that already
+	 * closed a task still changes. A later command of the same batch does not.
+	 */
+	keep: () => { readonly openTaskId: string | undefined }
+	/**
 	 * A start or resume calls this just before it closes the open task, and the result with the task it opened, so
 	 * that a later command can replace that one.
 	 */
@@ -337,8 +342,7 @@ export async function executeRemoteCommand(
 	const keepToFirstTry = (open: ZooRemoteCommandHostTask | undefined) => {
 		unfinishedTry ??= {
 			instanceId: open?.instanceId,
-			// A copy, because a later command of the same batch changes the record when it opens a task.
-			arrival: { openTaskId: options.arrival ? options.arrival.openTaskId : open?.taskId },
+			arrival: options.arrival?.keep() ?? { openTaskId: open?.taskId },
 		}
 		// A start or resume may go on when that task was reopened or closed: it only must not close another one.
 		if (!NOT_FOR_OPEN_TASK.has(command.type) && unfinishedTry.instanceId !== open?.instanceId) {
@@ -361,14 +365,14 @@ export async function executeRemoteCommand(
 		}
 		claim()
 	}
-	const beforeReplacing = (openTaskId: string | undefined) => () => {
+	const beforeReplacing = (arrival: UnfinishedTry["arrival"]) => () => {
 		assertSessionOn()
 		if (currentTaskIsPrivate(host)) {
 			throw new CommandRefusedError("task_not_consented", "A task that is not shared is open")
 		}
 		// Only the task that was open when the command arrived may be closed for it.
 		const open = host.getCurrentTask()?.taskId
-		if (!claimed && open && open !== openTaskId) {
+		if (!claimed && open && open !== arrival.openTaskId) {
 			throw new CommandRefusedError("task_mismatch", "Another task was opened")
 		}
 		if (command.type === "resume_task" && command.taskId && !host.isTaskConsented(command.taskId)) {
@@ -379,10 +383,10 @@ export async function executeRemoteCommand(
 
 	/** `replace` resolves with the task it opened. The user can have opened yet another one by then. */
 	const replaceOpenTask = async (
-		{ openTaskId }: UnfinishedTry["arrival"],
+		arrival: UnfinishedTry["arrival"],
 		replace: (beforeReplace: () => void) => Promise<string>,
 	) => {
-		const assertMayReplace = beforeReplacing(openTaskId)
+		const assertMayReplace = beforeReplacing(arrival)
 		let replacedBy: ((taskId: string) => void) | undefined
 		const openedTaskId = await replace(() => {
 			assertMayReplace()

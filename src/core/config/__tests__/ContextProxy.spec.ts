@@ -653,8 +653,13 @@ describe("ContextProxy", () => {
 			},
 		)
 
-		it.each([{ later: undefined }, { later: "ymd" }, { later: "dmy" }])(
-			"takes a failed value back out of the Memento when asked to, but not a later write ($later)",
+		it.each<{ name: string; later?: { value: "ymd" | "dmy" | undefined } }>([
+			{ name: "no later write" },
+			{ name: "a later write of the same value", later: { value: "ymd" } },
+			{ name: "a later write of another value", later: { value: "dmy" } },
+			{ name: "a later write that clears it", later: { value: undefined } },
+		])(
+			"takes a failed value back out of the Memento when asked to, but not a later write: $name",
 			async ({ later }) => {
 				const memento = new Map<string, unknown>([["dateFormat", "auto"]])
 				mockGlobalState.get.mockImplementation((key: string) => memento.get(key))
@@ -671,12 +676,13 @@ describe("ContextProxy", () => {
 				const failing = expect(
 					proxy.updateGlobalState("dateFormat", "ymd", { undoOnFailure: true }),
 				).rejects.toThrow("storage unavailable")
-				if (later) await proxy.updateGlobalState("dateFormat", later as "ymd" | "dmy")
+				if (later) await proxy.updateGlobalState("dateFormat", later.value)
 				fail()
 				await failing
 
-				expect(proxy.getGlobalState("dateFormat")).toBe(later ?? "auto")
-				expect(memento.get("dateFormat")).toBe(later ?? "auto")
+				const expected = later ? later.value : "auto"
+				expect(proxy.getGlobalState("dateFormat")).toBe(expected)
+				expect(memento.get("dateFormat")).toBe(expected)
 			},
 		)
 
