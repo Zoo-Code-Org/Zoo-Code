@@ -12,6 +12,7 @@ import { ExecaTerminal } from "../../../integrations/terminal/ExecaTerminal"
 import type { RooTerminalCallbacks } from "../../../integrations/terminal/types"
 import { OutputInterceptor } from "../../../integrations/terminal/OutputInterceptor"
 import { registerCommandOutput } from "../../task-persistence/commandOutputArtifacts"
+import type { PersistedCommandOutput } from "@roo-code/types"
 
 vitest.mock("../../../utils/storage", () => ({
 	getTaskDirectoryPath: vitest.fn().mockResolvedValue("/storage/tasks/test-task"),
@@ -242,6 +243,60 @@ describe("executeCommand", () => {
 			})
 			expect(registerCommandOutput).not.toHaveBeenCalled()
 			expect(result).toContain(`Artifact ID: ${path.basename(file)}`)
+		})
+		it("returns the final snapshot while publication is still pending", async () => {
+			vitest.useFakeTimers()
+			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((text) => text)
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			// The interceptor still holds the pre-completion preview while publication
+			// is pending, so it must not stand in for the completion snapshot.
+			vitest.spyOn(OutputInterceptor.prototype, "getPreview").mockReturnValue("prefix")
+			let resolveProcess!: () => void
+			const pending = Object.assign(
+				new Promise<void>((resolve) => {
+					resolveProcess = resolve
+				}),
+				{ continue: vitest.fn(), abort: vitest.fn() },
+			)
+			let finish!: RooTerminalCallbacks["onCompleted"]
+			let resolveFinalize!: (value: PersistedCommandOutput) => void
+			vitest.spyOn(OutputInterceptor.prototype, "finalize").mockReturnValueOnce(
+				new Promise<PersistedCommandOutput>((resolve) => {
+					resolveFinalize = resolve
+				}),
+			)
+			mockTerminal.runCommand.mockImplementation((_command: string, events: RooTerminalCallbacks) => {
+				finish = events.onCompleted
+				return pending
+			})
+			let settled = false
+			const execution = executeCommandInTerminal(mockTask, {
+				executionId: "123",
+				toolCallId: "pending-publication",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+				agentTimeout: 500,
+			}).then((result) => {
+				settled = true
+				return result
+			})
+			// Let the tool reach runCommand so the completion callback is captured.
+			await vitest.advanceTimersByTimeAsync(0)
+			expect(finish).toBeTypeOf("function")
+			// The shell settles and completion starts, but finalization stays pending
+			// past the bounded storage wait.
+			resolveProcess()
+			const finishing = Promise.resolve(finish("prefix\nFINAL RESULT", mockProcess))
+			await vitest.advanceTimersByTimeAsync(501)
+			expect(settled).toBe(true)
+			const [, answer] = await execution
+			expect(answer).toContain("FINAL RESULT")
+			expect(answer).toContain("Output is being saved")
+			expect(answer).not.toContain("Command executed in terminal within working directory")
+			expect(registerCommandOutput).not.toHaveBeenCalled()
+			resolveFinalize({ preview: "preview", totalBytes: 0, truncated: false, artifactPath: null })
+			await finishing
+			resolveProcess()
 		})
 		it("starts the default publication budget after the process settles", async () => {
 			vitest.useFakeTimers()
