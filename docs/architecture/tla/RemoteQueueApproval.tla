@@ -15,7 +15,7 @@
 \* Late (ask() puts what waits in front of a reply when it reads the reply),
 \* Drain (a file edit takes a remote message when no prompt waits).
 \* Result: "Any" fails OnlyDecided. "Hold" fails Delivered when the task asks only for approvals.
-\* "Behind", "First", "Late" and "Drain" fail NothingLost. The rule holds. "First" needs four messages to fail.
+\* "Behind", "First", "Late" and "Drain" fail NothingLost. The rule holds. "First" needs three messages to fail.
 \* Replays on the real Task: "Any" approved the command, "Drain" lost the message, and "Behind" gave the agent the
 \* reply first. "Late" gave it a message that came after the reply first. "First" gave it the reply before a message
 \* that waited behind a local one. Task.remote-control.spec.ts keeps all five.
@@ -30,8 +30,9 @@
 \* decision, so it reaches the agent before the local message, which was sent first and stays queued. Reply leaves this
 \* out, because NothingLost would call it a wrong order.
 \* Task.remote-control.spec.ts and remoteHostTask.spec.ts test them.
-\* Findings about this file: 4 (each decision took the message; the settings were in this file; a reply was one step,
-\* which hid the time between its arrival and its reading; three messages were too few to show "First").
+\* Findings about this file: 5 (each decision took the message; the settings were in this file; a reply was one step,
+\* which hid the time between its arrival and its reading; three messages were too few to show "First" then; a remote
+\* reply could not come before a local message that was still being checked, thread 5119717985).
 \* Not modeled: blanket deny and protected prompts, which refuse more messages, and the drain of a local message.
 \* Configs: RemoteQueueApproval.cfg must pass. Must fail: .Any, .Hold (Delivered),
 \* .Behind, .First, .Late and .Drain (NothingLost).
@@ -100,9 +101,10 @@ DecidePlain == /\ Decide("none")
                /\ queue' = Kept(PlainTakes)
                /\ UNCHANGED <<sent, answer>>
 
-\* A decision with feedback, or a typed reply, is stored. A message that can answer the prompt does so first, and
-\* the chat box queues a typed reply behind a local message. Feedback does not wait there: see the fifth gap.
-Reply(source) == /\ Decide("answered") /\ sent < MaxMessages /\ ~MayAnswer
+\* A decision with feedback, or a typed reply, is stored. The chat box queues a typed reply behind a local message.
+\* Feedback does not wait there: see the fifth gap. A remote reply can come before Drain: while a local message is
+\* checked against the command policy, the first answer wins.
+Reply(source) == /\ Decide("answered") /\ sent < MaxMessages
                  /\ source = "local" => \A i \in 1..Len(queue) : queue[i].source # "local"
                  /\ sent' = sent + 1
                  /\ answer' = Append(Taken(ReplyTakes), [id |-> sent + 1, source |-> source])

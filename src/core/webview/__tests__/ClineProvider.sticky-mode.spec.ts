@@ -595,9 +595,12 @@ describe("ClineProvider - Sticky Mode", () => {
 			{ later: undefined, stored: "ask" },
 			{ later: "debug", stored: "debug" },
 			{ later: "architect", stored: "architect" },
+			{ later: "debug", stored: "ask", fails: "before" },
+			{ later: "debug", stored: "ask", fails: "after" },
+			{ later: "architect", stored: "ask", fails: "after" },
 		])(
-			"a switch that timed out while it was saved does not undo a later one to $later",
-			async ({ later, stored }) => {
+			"a switch that timed out while it was saved leaves $stored when the later one is $later (fails: $fails)",
+			async ({ later, stored, fails }) => {
 				const options = { provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } }
 				const task = new Task(options)
 				await provider.addClineToStack(task)
@@ -631,18 +634,38 @@ describe("ClineProvider - Sticky Mode", () => {
 					vi.useRealTimers()
 				}
 				await provider.handleModeSwitch("code", new Task({ ...options, taskId: "other" }))
-				if (later) await provider.handleModeSwitch(later, undefined, guard)
-				finishSave()
-				await vi.waitFor(() =>
-					expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
-						expect.stringContaining("mutation errored after cancellation"),
-					),
-				)
+				const finishRefused = async () => {
+					finishSave()
+					await vi.waitFor(() =>
+						expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(
+							expect.stringContaining("mutation errored after cancellation"),
+						),
+					)
+				}
+				if (fails && later) {
+					let failSave!: (error: Error) => void
+					const laterSave = new Promise<never>((_resolve, reject) => (failSave = reject))
+					const saves = vi.mocked(provider.updateTaskHistory).mockReturnValueOnce(laterSave).mock.calls
+					const savesBefore = saves.length
+					const failed = expect(provider.handleModeSwitch(later, undefined, guard)).rejects.toThrow(
+						"disk full",
+					)
+					await vi.waitFor(() => expect(saves.length).toBe(savesBefore + 1))
+					if (fails === "after") await finishRefused()
+					expect(provider.taskHistoryStore.get(task.taskId)?.mode).toBe("architect")
+					failSave(new Error("disk full"))
+					await failed
+					if (fails === "before") await finishRefused()
+				} else {
+					if (later) await provider.handleModeSwitch(later, undefined, guard)
+					await finishRefused()
+				}
 
+				const applied = fails ? undefined : later
 				expect(provider.taskHistoryStore.get(task.taskId)?.mode).toBe(stored)
-				expect(task["_taskMode"]).toBe(later)
-				expect(provider.contextProxy.getValue("mode")).toBe(later ?? "code")
-				expect(modes()).toEqual(later ? [later] : [])
+				expect(task["_taskMode"]).toBe(applied)
+				expect(provider.contextProxy.getValue("mode")).toBe(applied ?? "code")
+				expect(modes()).toEqual(applied ? [applied] : [])
 			},
 		)
 

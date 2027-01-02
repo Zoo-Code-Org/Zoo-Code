@@ -119,6 +119,7 @@ import {
 	isZooRemoteControlSessionActive,
 	isZooRemoteControlTaskConsented,
 	OpenedTaskFailedError,
+	TaskModeSwitches,
 	wasDeletedFrom,
 } from "@roo-code/core"
 import { MarketplaceManager } from "../../services/marketplace"
@@ -400,7 +401,7 @@ export class ClineProvider
 	public static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
 	private providerProfileMutationQueue = Promise.resolve()
 	private historyTaskCreationQueue = Promise.resolve()
-	private readonly lastSwitch: Record<string, object> = {}
+	private readonly modeSwitches = new TaskModeSwitches()
 
 	private runDelegationTransition<T>(parentTaskId: string, fn: () => Promise<T>): Promise<T> {
 		return runDelegationTransition(ClineProvider.delegationTransitionLocks, parentTaskId, fn)
@@ -2157,7 +2158,8 @@ export class ClineProvider
 
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
-			const thisSwitch = (this.lastSwitch[task.taskId] = {})
+			const modeBefore = this.getTaskHistoryItem(task.taskId)?.mode
+			const undoSwitch = this.modeSwitches.begin(task.taskId, newMode, modeBefore)
 
 			try {
 				// Update the task history with the new mode first.
@@ -2165,20 +2167,10 @@ export class ClineProvider
 
 				if (taskHistoryItem) {
 					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
-					if (signal?.aborted || !isExpectedTask(this.getCurrentTask(), expectedCurrentTaskId)) {
-						// The switch is refused, so the task must not have the new mode when the user opens it again.
-						// Never an upsert: that would bring back a task the user deleted meanwhile.
-						// A mode that was stored since stays, also the same one from a later switch.
-						const undo = (h: HistoryItem) => (h.mode === newMode ? { ...h, mode: taskHistoryItem.mode } : h)
-						if (this.lastSwitch[task.taskId] === thisSwitch && this.taskHistoryStore.get(task.taskId))
-							await this.taskHistoryStore
-								.atomicReadAndUpdate(task.taskId, undo)
-								.catch((e) => Promise.reject(new Error(`The refused task keeps '${newMode}': ${e}`)))
-						this.recentTasksCache = undefined
-						await this.broadcastTaskHistoryUpdate()
+					if (signal?.aborted || !isExpectedTask(this.getCurrentTask(), expectedCurrentTaskId))
 						throw new TaskSupersededError()
-					}
 				}
+				this.modeSwitches.settle(task.taskId)
 
 				// Only now: a switch that is refused or not stored must not be reported.
 				task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
@@ -2197,6 +2189,9 @@ export class ClineProvider
 
 				// Optionally, we could emit an event to notify about the failure.
 				// This ensures the in-memory state remains consistent with persisted state.
+				// The task must not have the mode of a refused or failed switch when the user opens it again.
+				await undoSwitch(this.taskHistoryStore)
+				await this.broadcastTaskHistoryUpdate()
 				throw error
 			}
 		}

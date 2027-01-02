@@ -13,6 +13,8 @@ ForgetEnd(result) == IF result = "failed" /\ kind = "end" THEN "unfinished" ELSE
 AnyCanFail == TRUE
 \* A start or resume closes whichever task is open.
 ReplaceAny == kind \in {"message", "switch"}
+\* It closes the task that is open when its turn comes.
+TargetAtBegin(d) == open
 NoWait == FALSE
 NoSessionCheck(d) == TRUE
 DoubleResult(rejected) == IF rejected THEN 2 ELSE 1

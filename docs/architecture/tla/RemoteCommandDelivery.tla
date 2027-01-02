@@ -8,7 +8,7 @@
 \* Oracle: the host. It can fail before it changes something, or after it.
 \* Abstraction: a reopened copy of a task is another task here, because each has its own instanceId.
 \* Failure 1: a redelivery changes something, or sends the text, a second time.
-\* Failure 2: a redelivery reaches another task than the one that was open at the first try.
+\* Failure 2: a command reaches another task than the one it was for at the first try.
 \* Failure 3: the command changes something after its session ended.
 \* Failure 4: the text goes out before the mode is on.
 \* Failure 5: the text goes to a task that is not open any more, or answers another ask.
@@ -20,7 +20,7 @@
 \* Variants: RemoteCommandDeliveryMC.tla has the guards and actions that each config weakens.
 \* Expected before the run: nothing new in the code, because the spec was written after the reviews of #3149.
 \* FOUND: the design passes all 7 invariants over 5460 distinct states. Each variant fails: ForgetFirstTry and
-\* ReplaceAny (OnlyFirstTask), ForgetResult, ForgetFailure, ForgetEnd and NoWait (AtMostOnce),
+\* ReplaceAny and TargetAtBegin (OnlyFirstTask), ForgetResult, ForgetFailure, ForgetEnd and NoWait (AtMostOnce),
 \* NoSessionCheck (NoLateEffect), TextFirst (ModeBeforeText), AwaitAfterCheck (NoStrayText), DoubleResult (OneResult).
 \* The first OnlyFirstTask compared only the touched tasks with each other. ForgetFirstTry passed it, so the
 \* invariant was vacuous. `meant` fixed that.
@@ -34,24 +34,28 @@
 \* Findings about this spec: 5119595181, a switch or start could not fail after it began. Added ForgetFailure.
 \* 5119656385: the variants moved to the MC module. An end that fails after the session ended: added ForgetEnd.
 \* #2014 adds the task that was open when the command arrived, so a start or resume is bound too. ReplaceAny takes
-\* that away. Review thread 5119320040: added 1.
-\* Totals: covered 0, added 9, gap 2.
+\* that away. Review thread 5119320040: added 1. 5119717981, the target was taken at the first try and not at the
+\* arrival: added `seen` and TargetAtBegin.
+\* Totals: covered 0, added 10, gap 2.
 \* Out of scope: a start or resume may go on when that task was closed, or reopened as a copy with the same ID.
 \* executeRemoteCommand.spec.ts tests both, and remoteCommandQueue.spec.ts tests the record of each arrival.
 EXTENDS Naturals
-VARIABLES kind, open, ask, epoch, record, first, meant, pc, born, changes, texts, touched, late, stray, landed, told, lied
-vars == <<kind, open, ask, epoch, record, first, meant, pc, born, changes, texts, touched, late, stray, landed, told, lied>>
+VARIABLES kind, open, ask, epoch, record, first, meant, pc, born, seen, changes, texts, touched, late, stray, landed, told, lied
+vars == <<kind, open, ask, epoch, record, first, meant, pc, born, seen, changes, texts, touched, late, stray, landed, told, lied>>
 
 Deliveries == {1, 2}
 Kinds == {"message", "switch", "replace", "end"}
 \* A start or resume closes the open task, so it is bound to the one it may close. The end of a session is for no task.
 Bound == kind # "end"
 Live(d) == born[d] = epoch
-\* `meant` is what was open at the first try. `first` is what the code remembers of it.
+\* `seen` is what was open when a delivery arrived. `meant` is the task that the first try is for, and `first` is
+\* what the code remembers of it.
 \* `record` is the entry in handledCommands: "none", "running", "unfinished", "acked" or "failed".
 Kept == {"acked", "failed"}
 
 \* ---- The guards, which the MC module can weaken ----
+\* A start or resume is for the task that was open when it arrived. It can wait for other commands after that.
+Target(d) == IF kind = "replace" THEN seen[d] ELSE open
 \* A refused command may be tried again, and the record keeps what was open at its first try.
 AfterRefusal == "unfinished"
 \* A command that began a change may not run again, so its result is kept.
@@ -70,17 +74,18 @@ Init ==
     /\ open = 1 /\ ask = 1 /\ epoch = 1
     /\ record = "none" /\ first = 0 /\ meant = 0
     /\ pc = [d \in Deliveries |-> "new"] /\ born = [d \in Deliveries |-> 0]
+    /\ seen = [d \in Deliveries |-> 0]
     /\ changes = 0 /\ texts = 0 /\ touched = {}
     /\ late = FALSE /\ stray = FALSE /\ landed = FALSE
     /\ told = [d \in Deliveries |-> 0] /\ lied = FALSE
 
 \* ---- What the user does ----
 OpenTask == open < 3 /\ open' = open + 1
-    /\ UNCHANGED <<kind, ask, epoch, record, first, meant, pc, born, changes, texts, touched, late, stray, landed, told, lied>>
+    /\ UNCHANGED <<kind, ask, epoch, record, first, meant, pc, born, seen, changes, texts, touched, late, stray, landed, told, lied>>
 AnswerAsk == ask = 1 /\ ask' = 2
-    /\ UNCHANGED <<kind, open, epoch, record, first, meant, pc, born, changes, texts, touched, late, stray, landed, told, lied>>
+    /\ UNCHANGED <<kind, open, epoch, record, first, meant, pc, born, seen, changes, texts, touched, late, stray, landed, told, lied>>
 NextSession == epoch = 1 /\ epoch' = 2
-    /\ UNCHANGED <<kind, open, ask, record, first, meant, pc, born, changes, texts, touched, late, stray, landed, told, lied>>
+    /\ UNCHANGED <<kind, open, ask, record, first, meant, pc, born, seen, changes, texts, touched, late, stray, landed, told, lied>>
 
 \* ---- Results ----
 \* Only a live session hears one of the `n` results.
@@ -88,7 +93,7 @@ Tell(d, result, n) ==
     /\ told' = [told EXCEPT ![d] = IF Live(d) THEN @ + n ELSE @]
     /\ lied' = (lied \/ (Live(d) /\ (result = "acked") # landed'))
 
-Rest == <<kind, open, ask, epoch, born, meant>>
+Rest == <<kind, open, ask, epoch, born, seen, meant>>
 Effects == <<changes, texts, touched, late, stray, landed>>
 
 \* Nothing was changed, so a later delivery may try again, for the same task.
@@ -107,7 +112,8 @@ Settle(d, result) ==
 \* It arrives in the session that is on, waits for the one before it, and repeats a result that is final.
 Arrive(d) ==
     /\ pc[d] = "new" /\ (d = 1 \/ pc[1] # "new")
-    /\ born' = [born EXCEPT ![d] = epoch] /\ pc' = [pc EXCEPT ![d] = "waiting"]
+    /\ born' = [born EXCEPT ![d] = epoch] /\ seen' = [seen EXCEPT ![d] = open]
+    /\ pc' = [pc EXCEPT ![d] = "waiting"]
     /\ UNCHANGED <<kind, open, ask, epoch, record, first, meant, Effects, told, lied>>
 
 Begin(d) ==
@@ -118,10 +124,10 @@ Begin(d) ==
         THEN /\ pc' = [pc EXCEPT ![d] = "done"]
              /\ UNCHANGED <<Rest, record, first, Effects>>
              /\ Tell(d, record, 1)
-        ELSE /\ first' = (IF record = "none" THEN open ELSE first)
-             /\ meant' = (IF meant = 0 THEN open ELSE meant)
+        ELSE /\ first' = (IF record = "none" THEN Target(d) ELSE first)
+             /\ meant' = (IF meant = 0 THEN (IF kind = "replace" THEN seen[d] ELSE open) ELSE meant)
              /\ record' = "running" /\ pc' = [pc EXCEPT ![d] = "preparing"]
-             /\ UNCHANGED <<kind, open, ask, epoch, born, Effects, told, lied>>
+             /\ UNCHANGED <<kind, open, ask, epoch, born, seen, Effects, told, lied>>
 
 \* The guard that the host calls right before it changes something.
 MayChange(d) == InItsSession(d) /\ (Bound => open = first)
@@ -143,7 +149,7 @@ Change(d) ==
     /\ epoch' = (IF kind = "end" THEN epoch + 1 ELSE epoch)
     /\ late' = (late \/ ~Live(d))
     /\ pc' = [pc EXCEPT ![d] = "changed"]
-    /\ UNCHANGED <<kind, ask, record, first, meant, born, texts, stray, landed, told, lied>>
+    /\ UNCHANGED <<kind, ask, record, first, meant, born, seen, texts, stray, landed, told, lied>>
 
 \* The host began the change, and now it completes or fails. A message goes out only after that: its checks and
 \* the send are one step, because no `await` is between them.
