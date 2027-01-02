@@ -51,7 +51,6 @@ Zoo Code parteix de la base creada per Roo Code i continua ampliant-la amb:
 
 - 🤖 Nous models: Claude Opus 5.6 i Sonnet 5.6 ara a Amazon Bedrock i Vertex AI, GPT-6 Cyber a OpenAI Native, Kimi K3.1 Pro i K3.2 Flash, MiMo V2.6 amb un model de codi Qwen per defecte, 17 models nous al catàleg d'OpenCode Go, dues previsualitzacions de Mistral 5 i GLM-5.3-FlashX-Legal.
 - 🎛️ Zoo Pass: un pla mensual, ús il·limitat dels models inclosos. Inicia la sessió amb Zoo Code per utilitzar-lo. Cancel·lar una tasca ara atura les seves peticions, Zoo Pass executa una petició alhora i el teu model desat es manté seleccionat.. Inicia la sessió amb Zoo Code per utilitzar-lo. Cancel·lar una tasca ara atura les seves peticions, Zoo Pass executa una petició alhora i el teu model desat es manté seleccionat. https://www.zoocode.dev/dashboard/zoo-pass
-- 🧩 També en aquesta versió: Zoo Code mostra al model totes les arrels de workspace obertes, una New Task just després d'aturar manté el xat buit i el servei de Zoo Pass manté ordenades les peticions en cua.
 - 🛡️ Seguretat i errors honests: l'emmagatzematge de tasques, apply_patch, la indexació de codi, les regles de projecte i els workspaces amb enllaços simbòlics resisteixen escapes de rutes, el formatat XLSX es manté dins de límits acotats, les credencials en línia de Vertex es limiten a comptes de servei, les aturades per filtres de contingut mostren la seva causa i la telemetria és estrictament opcional.
 
 ## Què pot fer Zoo Code per TU?

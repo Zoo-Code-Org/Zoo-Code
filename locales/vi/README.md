@@ -50,7 +50,6 @@ Zoo Code phát triển trên nền tảng do Roo Code tạo ra và tiếp tục 
 
 - 🤖 Mô hình mới: Claude Opus 5.6 và Sonnet 5.6 giờ có mặt trên Amazon Bedrock và Vertex AI, GPT-6 Cyber trên OpenAI Native, Kimi K3.1 Pro và K3.2 Flash, MiMo V2.6 với mô hình coder Qwen làm mặc định, 17 mô hình mới trong danh mục OpenCode Go, hai bản xem trước Mistral 5 và GLM-5.3-FlashX-Legal.
 - 🎛️ Zoo Pass: một gói hàng tháng, sử dụng không giới hạn các mô hình đi kèm. Đăng nhập bằng Zoo Code để sử dụng. Hủy một tác vụ giờ cũng dừng các yêu cầu của nó, Zoo Pass chạy mỗi lần một yêu cầu và mô hình đã lưu của bạn vẫn được giữ chọn.. Đăng nhập bằng Zoo Code để sử dụng. Hủy một tác vụ giờ cũng dừng các yêu cầu của nó, Zoo Pass chạy mỗi lần một yêu cầu và mô hình đã lưu của bạn vẫn được giữ chọn. https://www.zoocode.dev/dashboard/zoo-pass
-- 🧩 Cũng trong bản phát hành này: Zoo Code hiển thị cho mô hình mọi gốc workspace đang mở, New Task ngay sau Stop giữ nguyên khung chat trống và dịch vụ Zoo Pass sắp xếp các yêu cầu trong hàng đợi.
 - 🛡️ Bảo mật và lỗi trung thực: kho lưu trữ tác vụ, apply_patch, đánh chỉ mục mã, quy tắc dự án và workspace có liên kết biểu tượng chống thoát đường dẫn, định dạng XLSX giữ trong giới hạn nhất định, thông tin đăng nhập Vertex nội tuyến chỉ giới hạn cho tài khoản dịch vụ, điểm dừng do bộ lọc nội dung hiển thị nguyên nhân và telemetry hoàn toàn là opt-in.
 
 ## Zoo Code có thể làm gì cho BẠN?
