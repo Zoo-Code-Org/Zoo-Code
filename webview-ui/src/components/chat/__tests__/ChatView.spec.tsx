@@ -1829,11 +1829,12 @@ describe("ChatView - Follow-up Suggestions", () => {
 			const now = Date.now()
 			const { ts, ...withoutTs } = question(now - 1000, "Only choice")
 			const messages = [{ type: "say" as const, say: "task" as const, ts: now - 2000, text: "Initial task" }]
-			const open = askTs ? { ts, ...withoutTs } : withoutTs
-			mockPostMessage({ mode: "ask", customModes: [], clineMessages: [...messages, open as ClineMessage] })
+			// A row can come without its time, which the type does not allow.
+			const open = (askTs ? { ts, ...withoutTs } : withoutTs) as ReturnType<typeof question>
+			mockPostMessage({ mode: "ask", customModes: [], clineMessages: [...messages, open] })
 			await waitFor(() => getByRole("button", { name: "Only choice" }))
 			const request = { type: "say" as const, say: "api_req_started" as const, ts: now, text: "{}" }
-			const clineMessages = [...messages, open as ClineMessage, request]
+			const clineMessages = [...messages, open, request]
 			await dispatchExtensionMessage({
 				type: "state",
 				state: makeExtensionState({ mode: "ask", customModes: [], clineMessages }),
