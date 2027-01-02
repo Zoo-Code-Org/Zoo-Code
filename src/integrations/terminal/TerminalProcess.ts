@@ -488,13 +488,13 @@ export class TerminalProcess extends BaseTerminalProcess {
 			// so that api request stalls to let diagnostics catch up").
 			this.stopHotTimer()
 			// A D marker can precede the shell event. Retire only our own stream before reuse.
+			// The stream has ended here, so completion is proven even when the
+			// shell event never arrives; clear `running` so the terminal stays reusable.
 			if (this.terminal.process === this) {
 				this.terminal.activeShellExecution = undefined
-				if (sawEndMarker) {
-					if (this.hasUnretrievedOutput()) this.terminal.completedProcesses.unshift(this)
-					this.terminal.process = undefined
-					this.terminal.running = false
-				}
+				if (sawEndMarker && this.hasUnretrievedOutput()) this.terminal.completedProcesses.unshift(this)
+				this.terminal.process = undefined
+				this.terminal.running = false
 			}
 			this.emit("completed", this.stripCursorSequences(this.removeVSCodeShellIntegration(this.fullOutput)))
 			this.emit("continue")
