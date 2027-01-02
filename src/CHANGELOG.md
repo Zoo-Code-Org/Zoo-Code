@@ -2,10 +2,10 @@
 
 ## [3.106.0]
 
-- **New models:** Add Claude Opus 5.6 and Sonnet 5.6 to Amazon Bedrock and Google Vertex AI, GPT-6 Cyber to OpenAI Native, Kimi K3.1 Pro and K3.2 Flash, MiMo V2.6 with a Qwen coder-model default, 17 new OpenCode Go catalog models, two Mistral 5 previews, and GLM-5.3-FlashX-Legal.
+- **New models:** Add Claude Opus 5.6 and Sonnet 5.6 to Amazon Bedrock and Google Vertex AI, GPT-6 Cyber to OpenAI Native, Kimi K3.1 Pro and K3.2 Flash, MiMo V2.6, coder-model as the Qwen Code default, 17 new OpenCode Go catalog models, two Mistral 5 previews, and GLM-5.3-FlashX-Legal.
 - **New features:** Add a cross-mode subtasks auto-approve option, and land the first part of the Zoo remote control protocol: message and command schemas, the HTTP client, and opt-in availability checks for signed-in Zoo Gateway users.
 - **Zoo Gateway and Zoo Pass reliability:** Canceling a task now stops Zoo Gateway and Zoo Pass requests. The Zoo Pass service puts your requests in order, and your saved model stays selected when the catalog does not list it.
-- **Security hardening:** Task storage, apply_patch deletes, code indexing, project mode rules, and symlinked workspaces now resist path escapes. XLSX formatting stays within bounded limits. Inline Vertex credentials are limited to service accounts, and the stored Zoo Gateway URL is gone.
+- **Security hardening:** Task storage, apply_patch deletes, code indexing, and project mode rules now resist path escapes. Symlinked workspaces now enforce .rooignore rules. XLSX formatting stays within bounded limits. Inline Vertex credentials are limited to service accounts, and the stored Zoo Gateway URL is gone.
 - **Honest failures:** Content-filter stops show their stop reason and save usage before the retry prompt. Terminated streams show available causes. Task history survives storage and locking failures. Telemetry is strictly opt-in.
 
 ### New Features
@@ -19,7 +19,7 @@
 - Add Claude Opus 5.6 and Sonnet 5.6 to Amazon Bedrock and Google Vertex AI, with Bedrock global inference profiles and the same Anthropic list pricing as the existing 5.5 partner entries (PR #3215 by @app/zoomote)
 - Add Claude Fable 5.2 and Claude Mythos 5.2 to Amazon Bedrock and Google Vertex AI, with global inference profiles, adaptive thinking on Bedrock, and the Vertex thinking binding beta header (PR #3143 by @app/zoomote)
 - Add Kimi K3.2 Flash to Moonshot and Kimi Code. It is Kimi's first Flash model with a 1M-token window and flat pricing across the window (PR #3213 by @app/zoomote)
-- Add MiMo V2.6 Pro, Flash, and Pro Ultraspeed to the Xiaomi MiMo provider with V2.6 Pro as the new default, and make the Qwen Code `coder-model` alias the default. Apply the documented December Gemini price change for gemini-4-carbon and deprecate gemini-4-argon on the Gemini API (PR #3219 by @app/zoomote)
+- Add MiMo V2.6 Pro, Flash, and Pro Ultraspeed to the Xiaomi MiMo provider with V2.6 Pro as the new default, remove MiMo V2.5 Pro and V2.5 and move saved selections to V2.6, and make the Qwen Code `coder-model` alias the default. Apply the December price changes for gemini-3.8-flash, gemini-4-carbon, and gemini-4-argon on the Gemini API and Vertex AI, and deprecate gemini-4-argon on the Gemini API (PR #3219 by @app/zoomote)
 - Add 17 missing models to the OpenCode Go catalog, including GLM-5.4, Kimi K3.2 Flash, MiniMax-M4, Claude Haiku 5.5, and Grok 4.7, and add the generic `chat-latest` model to the OpenAI catalog (PR #3220 by @app/zoomote)
 - Add GPT-6 Cyber to the OpenAI Native catalog with a 1,050,000-token context window, and use the request tier for cost accounting when a response omits it (PR #3234 by @app/zoomote)
 
@@ -31,7 +31,7 @@
 - Fix: Stop Zoo Gateway and Zoo Pass requests when you cancel a task, so a stopped condense no longer delays the next Zoo Pass request (PR #3214 by @JamesRobert20)
 - Keep Condense available in both task header states, and give main requests, condense, and title generation one Zoo Pass slot per extension host, so queued requests no longer collide (PR #3212 by @app/zoomote)
 - Fix: Let the Zoo Pass service put requests in order for each account, so ordering covers requests from every VS Code window and computer and the extension-side request slot is gone (PR #3237 by @JamesRobert20)
-- Add the standard Kimi K3.1 Pro tier to OpenCode Go, and correct its Haiku 5.5 and Qwen long-context pricing so costs above the token thresholds bill at the published rates (PR #3229 by @app/zoomote)
+- Add the standard Kimi K3.1 Pro tier to OpenCode Go, and correct its Haiku 5.5 and Qwen long-context pricing so Zoo Code calculates costs above the token thresholds at the published rates (PR #3229 by @app/zoomote)
 - Fix: Honor MiniMax request settings on OpenCode Go. Zoo Code sends the maximum output size and reasoning effort for M4 and M3.1 Flash, omits the unsupported temperature for M4, and updates the international GLM-5 prices (PR #3232 by @app/zoomote)
 - Fix: Send earlier reasoning back to Beam models, so reflection/beam tasks keep working from the second message on Zoo Gateway and Vercel AI Gateway (#3218 by @JamesRobert20, PR #3217 by @JamesRobert20)
 
@@ -63,7 +63,7 @@
 
 ### Internal and Tooling
 
-- Read task abandonment from the run-state kernel, so an abort sent before abandon no longer marks a task abandoned (#1798 by @edelauna, PR #3172 by @edelauna)
+- Read task abandonment from the run-state kernel, so an abandon request sent before an abort no longer marks the task abandoned (#1798 by @edelauna, PR #3172 by @edelauna)
 - Read task initialization from the run-state phase, so webview waiters stay correct through completion (PR #3173 by @edelauna)
 - Route task stream, ask, and turn writes through the run-state kernel, with task-local ask IDs that stop an older ask from settling a newer approval (#1804 by @edelauna, PR #3183 by @edelauna)
 - Fix: Resolve package bin entries for Stryker and vitest spawns and fail loudly on a dead launch, so the Windows mutation gate no longer reports a green pass that never ran (#2715 by @easonLiangWorldedtech, PR #2894 by @gh311)
