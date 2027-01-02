@@ -49,9 +49,11 @@ Zoo Code baut auf dem von Roo Code geschaffenen Fundament auf und erweitert es f
 
 ## Neu in Zoo Code v3.106.0
 
-- 🤖 Neue Modelle: Claude Opus 5.6 und Sonnet 5.6 jetzt auf Amazon Bedrock und Vertex AI, GPT-6 Cyber bei OpenAI Native, Kimi K3.1 Pro und K3.2 Flash, MiMo V2.6 mit Qwen coder-model als Standard, 17 neue Modelle im OpenCode Go-Katalog, zwei Mistral 5 Vorschauen und GLM-5.3-FlashX-Legal.
-- 🎛️ Zoo Pass: ein Monatsplan, unbegrenzte Nutzung der enthaltenen Modelle. Melde dich mit Zoo Code an, um ihn zu nutzen. Ein Abbruch stoppt jetzt die Anfragen, Zoo Pass führt eine Anfrage nach der anderen aus und dein gespeichertes Modell bleibt ausgewählt.. Melde dich mit Zoo Code an, um es zu nutzen. Ein Abbruch stoppt jetzt die Anfragen, Zoo Pass führt eine Anfrage nach der anderen aus und dein gespeichertes Modell bleibt ausgewählt. https://www.zoocode.dev/dashboard/zoo-pass
-- 🛡️ Sicherheit und ehrliche Fehler: Taskspeicher, apply_patch, Code-Indexierung, Projektregeln und Workspaces mit Symlinks wehren Pfadfluchten ab, XLSX-Formatierung bleibt in festen Grenzen, inline Vertex-Zugangsdaten sind auf Service Accounts beschränkt, Content-Filter-Stops zeigen ihre Ursache und Telemetrie ist strikt Opt-in.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Unbegrenzter Zugriff auf enthaltene Modelle mit einem Monatsabo, eine Anfrage nach der anderen. Melde dich mit Zoo Code an, um loszulegen.
+- 🤖 **Neue Modelle** — Claude Opus 5.6 und Sonnet 5.6 auf Amazon Bedrock und Vertex AI, GPT-6 Cyber bei OpenAI Native, dazu neue Modelle von Kimi, MiMo, Mistral, GLM und 17 neue Einträge bei OpenCode Go.
+- 🛡️ **Sicherheit und Zuverlässigkeit** — Stärkere Workspace-Schutzmechanismen, sichererer Umgang mit Zugangsdaten, verständlichere Fehler bei Content-Filter-Stops und strikt Opt-in-Telemetrie. Ein Abbruch stoppt jetzt die Anfragen, und dein gespeichertes Modell bleibt ausgewählt.
+
+**[Vollständige Versionshinweise ansehen →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Was kann Zoo Code für DICH tun?
 

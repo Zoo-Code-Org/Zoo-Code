@@ -47,9 +47,11 @@ Zoo Code는 Roo Code가 만든 기반 위에서 다음 기능을 더하며 계�
 
 ## Zoo Code v3.106.0의 새로운 기능
 
-- 🤖 새 모델: Amazon Bedrock과 Vertex AI에서 Claude Opus 5.6 및 Sonnet 5.6 추가, OpenAI Native에서 GPT-6 Cyber, Kimi K3.1 Pro와 K3.2 Flash, Qwen coder-model 기본값을 갖춘 MiMo V2.6, OpenCode Go 카탈로그에 17개 신규 모델, Mistral 5 프리뷰 2종, GLM-5.3-FlashX-Legal.
-- 🎛️ Zoo Pass: 월간 플랜 하나로 포함된 모델 무제한 사용. Zoo Code로 로그인하여 사용하세요. 작업을 취소하면 이제 요청도 중단되고, Zoo Pass는 한 번에 하나의 요청을 처리하며, 저장한 모델이 선택된 상태로 유지됩니다.. Zoo Code로 로그인하여 사용하세요. 작업을 취소하면 이제 요청도 중단되고, Zoo Pass는 한 번에 하나의 요청을 처리하며, 저장한 모델이 선택된 상태로 유지됩니다. https://www.zoocode.dev/dashboard/zoo-pass
-- 🛡️ 보안과 정확한 오류: 작업 저장소, apply_patch, 코드 인덱싱, 프로젝트 규칙, 심볼릭 링크된 워크스페이스가 경로 탈출을 막고, XLSX 서식은 정해진 한도 안에서 처리되며, 인라인 Vertex 자격 증명은 서비스 계정으로 제한되고, 콘텐츠 필터 중단은 원인을 표시하며, 원격 측정은 완전한 옵트인 방식입니다.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — 월간 구독 하나로 포함된 모델을 무제한 이용하고, 요청은 한 번에 하나씩 처리됩니다. Zoo Code로 로그인하여 시작하세요.
+- 🤖 **새 모델** — Amazon Bedrock과 Vertex AI에서 Claude Opus 5.6 및 Sonnet 5.6, OpenAI Native에서 GPT-6 Cyber, Kimi, MiMo, Mistral, GLM의 새 모델, OpenCode Go에 17개 모델 추가.
+- 🛡️ **보안과 안정성** — 강화된 워크스페이스 보호, 더 안전한 자격 증명 처리, 더 명확한 콘텐츠 필터 오류, 완전한 옵트인 원격 측정. 작업을 취소하면 이제 요청도 중단되고, 저장한 모델이 선택된 상태로 유지됩니다.
+
+**[전체 릴리스 노트 보기 →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Zoo Code가 당신을 위해 무엇을 할 수 있을까요?
 

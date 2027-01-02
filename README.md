@@ -48,9 +48,11 @@ Zoo Code builds on the foundation created by Roo Code and continues to expand it
 
 ## What is new in Zoo Code v3.106.0
 
-- 🤖 New models: Claude Opus 5.6 and Sonnet 5.6 now on Amazon Bedrock and Vertex AI, GPT-6 Cyber on OpenAI Native, Kimi K3.1 Pro and K3.2 Flash, MiMo V2.6 with a Qwen coder-model default, 17 new OpenCode Go catalog models, two Mistral 5 previews, and GLM-5.3-FlashX-Legal.
-- 🎛️ Zoo Pass: one monthly plan, unlimited use of the included models. Sign in with Zoo Code to use it. Canceling a task now stops its requests, Zoo Pass runs one request at a time, and your saved model stays selected. https://www.zoocode.dev/dashboard/zoo-pass
-- 🛡️ Security and honest errors: task storage, apply_patch, code indexing, project rules, and symlinked workspaces resist path escapes, XLSX formatting stays within bounded limits, inline Vertex credentials are limited to service accounts, content-filter stops show their cause, and telemetry is strictly opt-in.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Get unlimited access to included models with one monthly subscription, one request at a time. Sign in with Zoo Code to get started.
+- 🤖 **New models** — Claude Opus 5.6 and Sonnet 5.6 on Amazon Bedrock and Vertex AI, GPT-6 Cyber on OpenAI Native, plus new models from Kimi, MiMo, Mistral, GLM, and 17 additions to OpenCode Go.
+- 🛡️ **Security & reliability** — Stronger workspace protections, safer credential handling, clearer content-filter errors, and strictly opt-in telemetry. Canceling a task now stops its requests, and your saved model stays selected.
+
+**[View full release notes →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 <details>
   <summary>🌐 Available languages</summary>

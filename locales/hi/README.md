@@ -48,9 +48,11 @@ Zoo Code, Roo Code की बनाई नींव पर आगे बढ़�
 
 ## Zoo Code v3.106.0 में नया क्या है
 
-- 🤖 नए मॉडल: Claude Opus 5.6 और Sonnet 5.6 अब Amazon Bedrock और Vertex AI पर, GPT-6 Cyber OpenAI Native पर, Kimi K3.1 Pro और K3.2 Flash, Qwen coder-model डिफ़ॉल्ट के साथ MiMo V2.6, OpenCode Go कैटलॉग में 17 नए मॉडल, दो Mistral 5 प्रीव्यू, और GLM-5.3-FlashX-Legal।
-- 🎛️ Zoo Pass: एक मासिक प्लान, शामिल मॉडल का असीमित उपयोग। इसका उपयोग करने के लिए Zoo Code से साइन इन करें। टास्क रद्द करने पर अब उसके रिक्वेस्ट रुक जाते हैं, Zoo Pass एक समय में एक रिक्वेस्ट चलाता है, और तुम्हारा सेव किया हुआ मॉडल चयनित रहता है।। इसका उपयोग करने के लिए Zoo Code से साइन इन करें। टास्क रद्द करने पर अब उसके रिक्वेस्ट रुक जाते हैं, Zoo Pass एक समय में एक रिक्वेस्ट चलाता है, और तुम्हारा सेव किया हुआ मॉडल चयनित रहता है। https://www.zoocode.dev/dashboard/zoo-pass
-- 🛡️ सुरक्षा और ईमानदार त्रुटियाँ: टास्क स्टोरेज, apply_patch, कोड इंडेक्सिंग, प्रोजेक्ट नियम और symlink वाले workspace पाथ एस्केप का प्रतिरोध करते हैं, XLSX फ़ॉर्मेटिंग सीमाओं के भीतर रहती है, inline Vertex क्रेडेंशियल सेवा खातों तक सीमित हैं, content-filter स्टॉप अपना कारण दिखाते हैं, और टेलीमेट्री पूरी तरह opt-in है।
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — एक मासिक सदस्यता के साथ शामिल मॉडल तक असीमित पहुँच, एक समय में एक रिक्वेस्ट। शुरू करने के लिए Zoo Code से साइन इन करें।
+- 🤖 **नए मॉडल** — Amazon Bedrock और Vertex AI पर Claude Opus 5.6 और Sonnet 5.6, OpenAI Native पर GPT-6 Cyber, साथ ही Kimi, MiMo, Mistral, GLM के नए मॉडल और OpenCode Go में 17 जोड़।
+- 🛡️ **सुरक्षा और विश्वसनीयता** — मज़बूत workspace सुरक्षा, सुरक्षित क्रेडेंशियल हैंडलिंग, स्पष्ट content-filter त्रुटियाँ, और पूरी तरह opt-in टेलीमेट्री। टास्क रद्द करने पर अब उसके रिक्वेस्ट रुक जाते हैं, और तुम्हारा सेव किया हुआ मॉडल चयनित रहता है।
+
+**[पूरी रिलीज़ नोट्स देखें →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Zoo Code आपके लिए क्या कर सकता है?
 

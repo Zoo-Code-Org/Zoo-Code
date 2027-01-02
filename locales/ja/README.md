@@ -48,9 +48,11 @@ Zoo Code は Roo Code が築いた基盤を引き継ぎ、次の機能で拡張�
 
 ## Zoo Code v3.106.0 の新機能
 
-- 🤖 新モデル：Amazon Bedrock と Vertex AI で Claude Opus 5.6 と Sonnet 5.6 を追加、OpenAI Native で GPT-6 Cyber、Kimi K3.1 Pro と K3.2 Flash、Qwen の coder-model を既定にした MiMo V2.6、OpenCode Go カタログに 17 の新モデル、Mistral 5 プレビュー 2 種、GLM-5.3-FlashX-Legal。
-- 🎛️ Zoo Pass：月額プラン 1 つで、含まれるモデルを無制限に利用。Zoo Code でサインインして利用できます。タスクをキャンセルするとリクエストも停止し、Zoo Pass は一度に 1 件のリクエストを実行し、保存したモデルが選択されたままになります。 https://www.zoocode.dev/dashboard/zoo-pass
-- 🛡️ セキュリティと正確なエラー表示：タスクストレージ、apply_patch、コードインデックス、プロジェクトルール、シンボリックリンクされたワークスペースがパス脱出を防御し、XLSX整形は上限内に収まり、インライン Vertex 認証情報はサービスアカウントに限定され、コンテンツフィルターによる停止は原因を表示し、テレメトリーは完全にオプトイン制です。
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — 月額サブスクリプション 1 つで、含まれるモデルを無制限に利用できます。リクエストは一度に 1 件ずつ処理されます。Zoo Code でサインインして始めましょう。
+- 🤖 **新モデル** — Amazon Bedrock と Vertex AI で Claude Opus 5.6 と Sonnet 5.6 を追加、OpenAI Native で GPT-6 Cyber、Kimi、MiMo、Mistral、GLM の新モデル、OpenCode Go に 17 モデルを追加。
+- 🛡️ **セキュリティと信頼性** — ワークスペース保護の強化、より安全な認証情報の取り扱い、わかりやすいコンテンツフィルターのエラー表示、完全なオプトイン制のテレメトリー。タスクをキャンセルするとリクエストも停止し、保存したモデルが選択されたままになります。
+
+**[完全なリリースノートを見る →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Zoo Codeがあなたのためにできること
 

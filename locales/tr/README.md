@@ -49,9 +49,11 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 
 ## Zoo Code v3.106.0'daki yenilikler
 
-- 🤖 Yeni modeller: Claude Opus 5.6 ve Sonnet 5.6 artık Amazon Bedrock ve Vertex AI'de, GPT-6 Cyber OpenAI Native'de, Kimi K3.1 Pro ve K3.2 Flash, Qwen coder-model varsayılanıyla MiMo V2.6, OpenCode Go kataloğunda 17 yeni model, iki Mistral 5 önizlemesi ve GLM-5.3-FlashX-Legal.
-- 🎛️ Zoo Pass: tek aylık plan, dahil edilen modellerde sınırsız kullanım. Kullanmak için Zoo Code ile oturum açın. Bir görevi iptal etmek artık isteklerini de durduruyor, Zoo Pass aynı anda tek istek çalıştırıyor ve kaydedilen modelin seçimi korunuyor.. Kullanmak için Zoo Code ile oturum açın. Bir görevi iptal etmek artık isteklerini de durduruyor, Zoo Pass aynı anda tek istek çalıştırıyor ve kaydedilen modelin seçimi korunuyor. https://www.zoocode.dev/dashboard/zoo-pass
-- 🛡️ Güvenlik ve dürüst hatalar: görev depolama, apply_patch, kod indeksleme, proje kuralları ve symlink'li workspaces yol kaçışlarına karşı korunuyor, XLSX biçimlendirme belirlenen sınırlar içinde kalıyor, satır içi Vertex kimlik bilgileri hizmet hesaplarıyla sınırlı, içerik filtresi duruşları nedenini gösteriyor ve telemetri tamamen opt-in.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Aylık tek abonelikle dahil modellere sınırsız erişim, aynı anda tek istek. Başlamak için Zoo Code ile oturum açın.
+- 🤖 **Yeni modeller** — Amazon Bedrock ve Vertex AI'de Claude Opus 5.6 ve Sonnet 5.6, OpenAI Native'de GPT-6 Cyber, ayrıca Kimi, MiMo, Mistral, GLM'den yeni modeller ve OpenCode Go'ya 17 ekleme.
+- 🛡️ **Güvenlik ve güvenilirlik** — Daha güçlü workspace koruması, daha güvenli kimlik bilgisi yönetimi, daha anlaşılır içerik filtresi hataları ve tamamen opt-in telemetri. Bir görevi iptal etmek artık isteklerini de durduruyor ve kaydedilen modelin seçimi korunuyor.
+
+**[Tam sürüm notlarını görüntüle →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?
 

@@ -49,9 +49,11 @@ O Zoo Code aproveita a base criada pelo Roo Code e continua ampliando-a com:
 
 ## Novidades do Zoo Code v3.106.0
 
-- 🤖 Novos modelos: Claude Opus 5.6 e Sonnet 5.6 agora no Amazon Bedrock e Vertex AI, GPT-6 Cyber no OpenAI Native, Kimi K3.1 Pro e K3.2 Flash, MiMo V2.6 com um modelo de código Qwen padrão, 17 novos modelos no catálogo do OpenCode Go, duas prévias do Mistral 5 e GLM-5.3-FlashX-Legal.
-- 🎛️ Zoo Pass: um plano mensal, uso ilimitado dos modelos incluídos. Entre com o Zoo Code para usá-lo. Cancelar uma tarefa agora interrompe as solicitudes dela, o Zoo Pass executa uma solicitação por vez e seu modelo salvo permanece selecionado.. Entre com o Zoo Code para usá-lo. Cancelar uma tarefa agora interrompe as solicitudes dela, o Zoo Pass executa uma solicitação por vez e seu modelo salvo permanece selecionado. https://www.zoocode.dev/dashboard/zoo-pass
-- 🛡️ Segurança e erros honestos: o armazenamento de tarefas, o apply_patch, a indexação de código, as regras de projeto e os workspaces com links simbólicos resistem a escapes de caminho, a formatação XLSX permanece dentro de limites definidos, credenciais inline do Vertex são restritas a contas de serviço, paradas por filtro de conteúdo mostram a causa e a telemetria é estritamente opt-in.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Acesso ilimitado aos modelos incluídos com uma assinatura mensal, uma solicitação por vez. Entre com o Zoo Code para começar.
+- 🤖 **Novos modelos** — Claude Opus 5.6 e Sonnet 5.6 no Amazon Bedrock e Vertex AI, GPT-6 Cyber no OpenAI Native, além de novos modelos da Kimi, MiMo, Mistral, GLM e 17 adições ao OpenCode Go.
+- 🛡️ **Segurança e confiabilidade** — Proteções de workspace mais fortes, tratamento de credenciais mais seguro, erros de filtro de conteúdo mais claros e telemetria estritamente opt-in. Cancelar uma tarefa agora interrompe as solicitudes dela, e seu modelo salvo permanece selecionado.
+
+**[Ver as notas de versão completas →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## O que o Zoo Code pode fazer por VOCÊ?
 

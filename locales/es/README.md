@@ -49,9 +49,11 @@ Zoo Code parte de los cimientos creados por Roo Code y continúa ampliándolos c
 
 ## Novedades de Zoo Code v3.106.0
 
-- 🤖 Nuevos modelos: Claude Opus 5.6 y Sonnet 5.6 ahora en Amazon Bedrock y Vertex AI, GPT-6 Cyber en OpenAI Native, Kimi K3.1 Pro y K3.2 Flash, MiMo V2.6 con un modelo de código Qwen por defecto, 17 nuevos modelos en el catálogo de OpenCode Go, dos vistas previas de Mistral 5 y GLM-5.3-FlashX-Legal.
-- 🎛️ Zoo Pass: un plan mensual, uso ilimitado de los modelos incluidos. Inicia sesión con Zoo Code para usarlo. Cancelar una tarea ahora detiene sus solicitudes, Zoo Pass ejecuta una solicitud a la vez y tu modelo guardado permanece seleccionado.. Inicia sesión con Zoo Code para usarlo. Cancelar una tarea ahora detiene sus solicitudes, Zoo Pass ejecuta una solicitud a la vez y tu modelo guardado permanece seleccionado. https://www.zoocode.dev/dashboard/zoo-pass
-- 🛡️ Seguridad y errores honestos: el almacenamiento de tareas, apply_patch, la indexación de código, las reglas de proyecto y los workspaces con enlaces simbólicos resisten los escapes de rutas, el formato XLSX permanece dentro de límites definidos, las credenciales en línea de Vertex se limitan a cuentas de servicio, las paradas por filtro de contenido muestran su causa y la telemetría solo se activa con tu consentimiento.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Acceso ilimitado a los modelos incluidos con una suscripción mensual, una solicitud a la vez. Inicia sesión con Zoo Code para empezar.
+- 🤖 **Nuevos modelos** — Claude Opus 5.6 y Sonnet 5.6 en Amazon Bedrock y Vertex AI, GPT-6 Cyber en OpenAI Native, más nuevos modelos de Kimi, MiMo, Mistral, GLM y 17 adiciones a OpenCode Go.
+- 🛡️ **Seguridad y fiabilidad** — Protecciones de workspace más fuertes, manejo de credenciales más seguro, errores de filtro de contenido más claros y telemetría estrictamente opcional. Cancelar una tarea ahora detiene sus solicitudes y tu modelo guardado permanece seleccionado.
+
+**[Ver las notas de la versión completas →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## ¿Qué puede hacer Zoo Code por TI?
 

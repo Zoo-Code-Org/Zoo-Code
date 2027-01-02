@@ -48,9 +48,11 @@ Zoo Code phát triển trên nền tảng do Roo Code tạo ra và tiếp tục 
 
 ## Điểm mới trong Zoo Code v3.106.0
 
-- 🤖 Mô hình mới: Claude Opus 5.6 và Sonnet 5.6 giờ có mặt trên Amazon Bedrock và Vertex AI, GPT-6 Cyber trên OpenAI Native, Kimi K3.1 Pro và K3.2 Flash, MiMo V2.6 với mô hình coder Qwen làm mặc định, 17 mô hình mới trong danh mục OpenCode Go, hai bản xem trước Mistral 5 và GLM-5.3-FlashX-Legal.
-- 🎛️ Zoo Pass: một gói hàng tháng, sử dụng không giới hạn các mô hình đi kèm. Đăng nhập bằng Zoo Code để sử dụng. Hủy một tác vụ giờ cũng dừng các yêu cầu của nó, Zoo Pass chạy mỗi lần một yêu cầu và mô hình đã lưu của bạn vẫn được giữ chọn.. Đăng nhập bằng Zoo Code để sử dụng. Hủy một tác vụ giờ cũng dừng các yêu cầu của nó, Zoo Pass chạy mỗi lần một yêu cầu và mô hình đã lưu của bạn vẫn được giữ chọn. https://www.zoocode.dev/dashboard/zoo-pass
-- 🛡️ Bảo mật và lỗi trung thực: kho lưu trữ tác vụ, apply_patch, đánh chỉ mục mã, quy tắc dự án và workspace có liên kết biểu tượng chống thoát đường dẫn, định dạng XLSX giữ trong giới hạn nhất định, thông tin đăng nhập Vertex nội tuyến chỉ giới hạn cho tài khoản dịch vụ, điểm dừng do bộ lọc nội dung hiển thị nguyên nhân và telemetry hoàn toàn là opt-in.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Truy cập không giới hạn vào các mô hình đi kèm với một gói đăng ký hàng tháng, mỗi lần một yêu cầu. Đăng nhập bằng Zoo Code để bắt đầu.
+- 🤖 **Mô hình mới** — Claude Opus 5.6 và Sonnet 5.6 trên Amazon Bedrock và Vertex AI, GPT-6 Cyber trên OpenAI Native, cùng các mô hình mới từ Kimi, MiMo, Mistral, GLM và 17 bổ sung vào OpenCode Go.
+- 🛡️ **Bảo mật và độ tin cậy** — Bảo vệ workspace mạnh hơn, xử lý thông tin đăng nhập an toàn hơn, lỗi bộ lọc nội dung rõ ràng hơn và telemetry hoàn toàn opt-in. Hủy một tác vụ giờ cũng dừng các yêu cầu của nó, và mô hình đã lưu của bạn vẫn được giữ chọn.
+
+**[Xem ghi chú phát hành đầy đủ →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Zoo Code có thể làm gì cho BẠN?
 

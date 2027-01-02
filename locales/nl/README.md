@@ -49,9 +49,11 @@ Zoo Code bouwt voort op het fundament van Roo Code en breidt dit verder uit met:
 
 ## Nieuw in Zoo Code v3.106.0
 
-- 🤖 Nieuwe modellen: Claude Opus 5.6 en Sonnet 5.6 nu op Amazon Bedrock en Vertex AI, GPT-6 Cyber op OpenAI Native, Kimi K3.1 Pro en K3.2 Flash, MiMo V2.6 met een Qwen coder-model als standaard, 17 nieuwe modellen in de OpenCode Go-catalogus, twee Mistral 5-previews en GLM-5.3-FlashX-Legal.
-- 🎛️ Zoo Pass: één maandabonnement, onbeperkt gebruik van de inbegrepen modellen. Meld je aan met Zoo Code om het te gebruiken. Annuleren van een taak stopt nu ook de verzoeken, Zoo Pass voert één verzoek tegelijk uit en je opgeslagen model blijft geselecteerd.. Meld je aan met Zoo Code om het te gebruiken. Annuleren van een taak stopt nu ook de verzoeken, Zoo Pass voert één verzoek tegelijk uit en je opgeslagen model blijft geselecteerd. https://www.zoocode.dev/dashboard/zoo-pass
-- 🛡️ Beveiliging en eerlijke fouten: taakopslag, apply_patch, code-indexering, projectregels en workspaces met symlinks weren pad-escapes, XLSX-opmaak blijft binnen vaste grenzen, inline Vertex-referenties zijn beperkt tot serviceaccounts, contentfilter-stops tonen hun oorzaak en telemetrie is strikt opt-in.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Onbeperkte toegang tot de inbegrepen modellen met één maandabonnement, één verzoek tegelijk. Meld je aan met Zoo Code om te beginnen.
+- 🤖 **Nieuwe modellen** — Claude Opus 5.6 en Sonnet 5.6 op Amazon Bedrock en Vertex AI, GPT-6 Cyber op OpenAI Native, plus nieuwe modellen van Kimi, MiMo, Mistral, GLM en 17 toevoegingen aan OpenCode Go.
+- 🛡️ **Beveiliging en betrouwbaarheid** — Sterkere workspace-beveiliging, veiliger omgaan met referenties, duidelijkere contentfilter-fouten en strikt opt-in telemetrie. Annuleren van een taak stopt nu ook de verzoeken, en je opgeslagen model blijft geselecteerd.
+
+**[Bekijk de volledige release notes →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Wat kan Zoo Code voor JOU doen?
 

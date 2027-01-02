@@ -45,9 +45,11 @@ Zoo Code 基于 Roo Code 打下的基础持续扩展，新增了：
 
 ## Zoo Code v3.106.0 新增内容
 
-- 🤖 新模型：Claude Opus 5.6 和 Sonnet 5.6 现已登陆 Amazon Bedrock 与 Vertex AI，OpenAI Native 新增 GPT-6 Cyber，Kimi K3.1 Pro 与 K3.2 Flash，MiMo V2.6 采用 Qwen coder-model 默认模型，OpenCode Go 目录新增 17 个模型，Mistral 5 预览版两款，以及 GLM-5.3-FlashX-Legal。
-- 🎛️ Zoo Pass：一份月度套餐，无限使用其中包含的模型。使用 Zoo Code 登录即可开始。取消任务现在会停止其请求，Zoo Pass 一次只运行一个请求，你保存的模型保持选中。 https://www.zoocode.dev/dashboard/zoo-pass
-- 🛡️ 安全与如实的错误提示：任务存储、apply_patch、代码索引、项目规则和符号链接 workspace 可抵御路径逃逸，XLSX 格式化保持在限定范围内，内联 Vertex 凭据仅限服务账号，内容过滤停止会显示原因，遥测严格需要选择加入。
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — 一份月度订阅，无限使用其中包含的模型，一次只处理一个请求。使用 Zoo Code 登录即可开始。
+- 🤖 **新模型** — Amazon Bedrock 与 Vertex AI 新增 Claude Opus 5.6 和 Sonnet 5.6，OpenAI Native 新增 GPT-6 Cyber，另有 Kimi、MiMo、Mistral、GLM 的新模型，以及 OpenCode Go 的 17 个新增模型。
+- 🛡️ **安全与可靠** — 更强的 workspace 保护、更安全的凭据处理、更清晰的内容过滤错误提示，以及严格需要选择加入的遥测。取消任务现在会停止其请求，你保存的模型保持选中。
+
+**[查看完整发布说明 →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Zoo Code 能为您做什么？
 
