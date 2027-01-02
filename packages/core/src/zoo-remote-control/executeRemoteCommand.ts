@@ -422,6 +422,10 @@ export async function executeRemoteCommand(
 						await failCommand(client, host, epoch, command.commandId, "empty_message")
 						return
 					}
+					if (command.payload.mode === "") {
+						await failCommand(client, host, epoch, command.commandId, "missing_mode")
+						return
+					}
 					const bound = bindMessageTask(host, command, open)
 					if ("errorCode" in bound) {
 						await failCommand(client, host, epoch, command.commandId, bound.errorCode)
@@ -595,7 +599,10 @@ export async function executeRemoteCommand(
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await host.endRemoteSession()
+					await host.endRemoteSession().catch((error) => {
+						// Once the session has ended it did what was asked. A second try would end the next session.
+						if (host.isLifecycleCurrent(epoch)) throw error
+					})
 					applied = true
 					// Ending the session invalidates this epoch, so the shared ack below would be skipped.
 					await client.ackCommand({ commandId: command.commandId, status: "acked" })
