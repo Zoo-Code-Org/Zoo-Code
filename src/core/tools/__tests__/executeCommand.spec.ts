@@ -807,13 +807,22 @@ describe("executeCommand", () => {
 					vitest.mocked(fs.stat).mockRejectedValueOnce(busy).mockRejectedValueOnce(busy)
 				} else vitest.mocked(fs.stat).mockResolvedValueOnce({ ino: 99, isDirectory: () => true } as Stats)
 				write.mockClear()
-				await finish("prefix" + "z".repeat(200000), mockProcess)
-				if (aborted === "unknown") expect(write).toHaveBeenCalledExactlyOnceWith("z".repeat(200000))
+				const suffix = "z".repeat(200000)
+				await finish("prefix" + suffix, mockProcess)
+				if (aborted === "unknown") expect(write).toHaveBeenCalledExactlyOnceWith(suffix)
 				else expect(write).not.toHaveBeenCalled()
 				if (aborted === "unknown") {
 					const finalize = vitest.mocked(OutputInterceptor.prototype.finalize)
 					expect(finalize).toHaveBeenCalledExactlyOnceWith(false, expect.any(Function))
 					expect(write.mock.invocationCallOrder[0]).toBeLessThan(finalize.mock.invocationCallOrder[0])
+					// The call order alone cannot prove the suffix reached the capture:
+					// OutputInterceptor.write() drops chunks that arrive after finalize(),
+					// so a suffix written too late would still satisfy the order check.
+					// Assert what the real finalization captured instead.
+					const persisted = (await finalize.mock.results[0]?.value) as PersistedCommandOutput | undefined
+					expect(persisted?.totalBytes).toBe(200_006)
+					expect(persisted?.preview).toContain(suffix.slice(suffix.length - 1_000))
+					expect(persisted?.preview).toContain("bytes omitted")
 					vitest.mocked(fs.stat).mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "EBUSY" }))
 					const checking = finalize.mock.calls[0][1]?.()
 					await vitest.advanceTimersByTimeAsync(100)
