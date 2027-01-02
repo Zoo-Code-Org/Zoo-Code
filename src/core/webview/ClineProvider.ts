@@ -49,6 +49,7 @@ import {
 	type CloudUserInfo,
 	type CloudOrganizationMembership,
 	type CreateTaskOptions,
+	type TaskEvents,
 	type TokenUsage,
 	type ToolUsage,
 	type ExtensionMessage,
@@ -112,6 +113,12 @@ import WorkspaceTracker from "../../integrations/workspace/WorkspaceTracker"
 
 import { McpHub } from "../../services/mcp/McpHub"
 import { McpServerManager } from "../../services/mcp/McpServerManager"
+import {
+	getZooRemoteControlAvailable,
+	isZooRemoteControlSessionActive,
+	isZooRemoteControlTaskConsented,
+	wasDeletedFrom,
+} from "@roo-code/core"
 import { MarketplaceManager } from "../../services/marketplace"
 import { ShadowCheckpointService } from "../../services/checkpoints/ShadowCheckpointService"
 import { CodeIndexManagerRegistry } from "../../services/code-index/code-index-manager-registry"
@@ -596,6 +603,10 @@ export class ClineProvider
 			const onTaskUnpaused = (taskId: string) => this.emit(RooCodeEventName.TaskUnpaused, taskId)
 			const onTaskSpawned = (taskId: string) => this.emit(RooCodeEventName.TaskSpawned, taskId)
 			const onTaskUserMessage = (taskId: string) => this.emit(RooCodeEventName.TaskUserMessage, taskId)
+			const onMessage = (event: TaskEvents[RooCodeEventName.Message][0]) =>
+				// A closed task can still report a message that the user deleted from it before leaving.
+				wasDeletedFrom(instance, { taskId: instance.taskId, ...event }) ||
+				this.emit(RooCodeEventName.Message, { taskId: instance.taskId, ...event })
 			const onTaskTokenUsageUpdated = (taskId: string, tokenUsage: TokenUsage, toolUsage: ToolUsage) => {
 				this.taskTitleService.onTokenUsageUpdated(taskId, tokenUsage)
 				this.emit(RooCodeEventName.TaskTokenUsageUpdated, taskId, tokenUsage, toolUsage)
@@ -616,6 +627,7 @@ export class ClineProvider
 			instance.on(RooCodeEventName.TaskSpawned, onTaskSpawned)
 			instance.on(RooCodeEventName.TaskUserMessage, onTaskUserMessage)
 			instance.on(RooCodeEventName.TaskTokenUsageUpdated, onTaskTokenUsageUpdated)
+			instance.on(RooCodeEventName.Message, onMessage)
 
 			// Store the cleanup functions for later removal.
 			this.taskEventListeners.set(instance, [
@@ -633,6 +645,7 @@ export class ClineProvider
 				() => instance.off(RooCodeEventName.TaskUnpaused, onTaskUnpaused),
 				() => instance.off(RooCodeEventName.TaskSpawned, onTaskSpawned),
 				() => instance.off(RooCodeEventName.TaskTokenUsageUpdated, onTaskTokenUsageUpdated),
+				() => instance.off(RooCodeEventName.Message, onMessage),
 				() => this.taskTitleService.forget(instance.taskId),
 			])
 		}
@@ -2013,6 +2026,7 @@ export class ClineProvider
 
 				// Only update the task's mode after successful persistence.
 				;(task as any)._taskMode = newMode
+				this.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 			} catch (error) {
 				// If persistence fails, log the error but don't update the in-memory state.
 				this.log(
@@ -3411,6 +3425,12 @@ export class ClineProvider
 				}
 			})(),
 			...zooCodeState,
+			remoteControlEnabled: isZooRemoteControlTaskConsented(currentTask?.taskId),
+			remoteControlSessionActive: isZooRemoteControlSessionActive(),
+			// Of the selected profile, which the session depends on. The open task can run on another one. Read after the
+			// awaits above, because the user can select another profile during them.
+			remoteControlNeedsGateway: this.contextProxy.getValue("apiProvider") !== providerIdentifiers.zooGateway,
+			remoteControlAvailable: getZooRemoteControlAvailable(),
 			platform: process.platform,
 			arch: process.arch,
 			debug: vscode.workspace.getConfiguration(Package.name).get<boolean>("debug", false),

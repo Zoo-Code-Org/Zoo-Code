@@ -45,6 +45,80 @@ export function resolveRemoteMessageAction(
 	return partial ? "updated" : "created"
 }
 
+/** The event that tells the dashboard what a task is doing now. */
+export function currentStatusEventType(
+	task: { abort: boolean; taskStatus: TaskStatus; clineMessages: ClineMessage[]; runState: { phase: string } },
+	isAnswered: (message: ClineMessage) => boolean,
+) {
+	// It can stay open like this, for example after a checkpoint could not be restored.
+	if (task.abort) return "task_aborted"
+	if (task.taskStatus !== TaskStatus.Running) return `task_${task.taskStatus}` as const
+	// Set once the accepted result is saved, and until a new turn starts. Condensing the context starts none.
+	if (task.runState.phase === "completed") return "task_completed"
+	// A task counts as running for a moment after it presents its result, and again once that is answered.
+	const last = task.clineMessages.at(-1)
+	if (last?.ask !== "completion_result" || last.partial) return "task_active"
+	return isAnswered(last) ? "task_active" : "task_idle"
+}
+
+/**
+ * A completion is announced after the history is saved. By then a reopened copy of the task can have taken its
+ * place and even be running again. Only the task that finished is marked as completed. A closed task also reports
+ * late that it stopped, and a reopened copy has not.
+ */
+export function isOutdatedEnd(
+	{ type, taskId }: { type: ZooRemoteEvent["type"]; taskId: string },
+	open: { taskId: string; abort: boolean; runState: { phase: string } } | undefined,
+) {
+	if (open?.taskId !== taskId) return false
+	return type === "task_aborted" ? !open.abort : type === "task_completed" && open.runState.phase !== "completed"
+}
+
+/** Whether the user deleted this message while its event was on the way. Unknown for a task that is not open. */
+export function wasDeletedFrom(
+	task: { taskId: string; clineMessages: ClineMessage[] } | undefined,
+	{ taskId, message }: { taskId: string; message: ClineMessage },
+) {
+	if (task?.taskId !== taskId || !Array.isArray(task.clineMessages)) return false
+	const key = remoteMessageKey(taskId, message)
+	return !task.clineMessages.some((current) => remoteMessageKey(taskId, current) === key)
+}
+
+/** Drops this task's queued messages that the user has deleted since. */
+export function withoutDeletedMessages(
+	events: ZooRemoteEvent[],
+	task: { taskId: string; clineMessages: ClineMessage[] },
+) {
+	return events.filter(({ taskId, message }) => !message || !wasDeletedFrom(task, { taskId, message }))
+}
+
+/**
+ * Drops queued messages that a stored snapshot already holds in a newer version. The answered mark of a
+ * message in the snapshot stays queued, because only an event carries it.
+ */
+export function withoutEventsInSnapshot(
+	events: ZooRemoteEvent[],
+	snapshotTaskId: string,
+	lastCoveredSeq: number,
+	snapshot: { messageId?: string; ts: number }[],
+) {
+	const inSnapshot = new Set(snapshot.map((message) => remoteMessageKey(snapshotTaskId, message)))
+	return events.filter(
+		({ taskId, seq, message }) =>
+			!message ||
+			taskId !== snapshotTaskId ||
+			(seq ?? 0) > lastCoveredSeq ||
+			(message.isAnswered === true && inSnapshot.has(remoteMessageKey(taskId, message))),
+	)
+}
+
+/** Drops the queued statuses of a task up to `lastSeq`. */
+export function withoutStatusesUpTo(events: ZooRemoteEvent[], statusTaskId: string, lastSeq: number) {
+	return events.filter(
+		({ taskId, type, seq }) => taskId !== statusTaskId || !type.startsWith("task_") || (seq ?? 0) > lastSeq,
+	)
+}
+
 /**
  * Keep failed batch ahead of newer events, and at most `max` of them. The oldest go first, except the last
  * status of each task: a later snapshot brings back messages, but not that a task has finished.
@@ -115,6 +189,8 @@ export function chunkRemoteEvents<T>(events: T[], maxChars: number, maxCount = 2
 	return chunks
 }
 
+import { TaskStatus, type ClineMessage } from "@roo-code/types"
+
 import {
 	zooRemoteCommandIdSchema,
 	zooRemoteCommandSchema,
@@ -157,17 +233,21 @@ export function partitionRemoteCommands(data: unknown): ZooRemoteCommandsRespons
 	return { commands, invalidCommandIds }
 }
 
-/** Timestamp of the ask `lastMessageTs` still points at, even if a later say was appended. */
+/**
+ * Timestamp of the ask `lastMessageTs` still points at, even if a later say was appended.
+ * An ask that auto-approval decided is shown as answered before its answer is set, so it never waits.
+ */
 export function blockingAskTimestamp(
-	messages: ReadonlyArray<{ ts?: number; type?: string; partial?: boolean }>,
+	messages: ReadonlyArray<{ ts?: number; type?: string; partial?: boolean; isAnswered?: boolean }>,
 	lastMessageTs: number | undefined,
 	settled: boolean,
 ): number | undefined {
 	if (settled || typeof lastMessageTs !== "number") return undefined
-	// A say can share the ask's millisecond, so match the ask itself.
-	const blocking = messages.find((message) => message.ts === lastMessageTs && message.type === "ask")
-	if (!blocking || blocking.partial === true) return undefined
-	return lastMessageTs
+	// A say or an earlier, answered ask can share the ask's millisecond, so match the open ask itself.
+	const isOpen = messages.some(
+		({ ts, type, partial, isAnswered }) => ts === lastMessageTs && type === "ask" && !partial && !isAnswered,
+	)
+	return isOpen ? lastMessageTs : undefined
 }
 
 export function generateZooRemoteInstanceId(now: number, sessionId: string | undefined) {
@@ -187,4 +267,13 @@ export function classifyRemoteControlHttpResult(result: { ok: boolean; status?: 
 		return "unavailable"
 	}
 	return result.ok ? "success" : "failed"
+}
+
+/** The mode of a task that may still be loading it: until then its getter throws. */
+export function readTaskMode(task: { readonly taskMode: string } | undefined): string | undefined {
+	try {
+		return task?.taskMode
+	} catch {
+		return undefined
+	}
 }

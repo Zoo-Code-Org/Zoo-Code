@@ -22,6 +22,7 @@ const defaultInitialState: InitialState = {
 	shouldShowAnnouncement: false,
 	telemetrySetting: "enabled",
 	apiConfiguration: { apiProvider: providerIdentifiers.anthropic },
+	remoteControlNeedsGateway: true,
 	currentApiConfigName: "Default",
 	listApiConfigMeta: [{ id: "default", name: "Default", modelId: "claude-sonnet" }],
 	pinnedApiConfigs: {},

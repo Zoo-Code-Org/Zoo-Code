@@ -15,6 +15,26 @@ let _cachedUserName: string | undefined = undefined
 let _cachedUserEmail: string | undefined = undefined
 let _cachedUserImage: string | undefined = undefined
 
+const tokenChangeListeners = new Set<() => void>()
+
+/** Runs after the cached session token changes, so listeners read the new value. */
+export function onZooCodeTokenChanged(listener: () => void): vscode.Disposable {
+	tokenChangeListeners.add(listener)
+	return { dispose: () => tokenChangeListeners.delete(listener) }
+}
+
+function setCachedToken(token: string | undefined): void {
+	if (_cachedToken === token) return
+	_cachedToken = token
+	for (const listener of tokenChangeListeners) {
+		try {
+			listener()
+		} catch (error) {
+			console.warn("[Zoo Code] Session change listener failed", error)
+		}
+	}
+}
+
 export async function initZooCodeAuth(context: vscode.ExtensionContext): Promise<void> {
 	if (!context.secrets) {
 		// Secret storage unavailable (e.g. test environment without secrets mock).
@@ -24,7 +44,7 @@ export async function initZooCodeAuth(context: vscode.ExtensionContext): Promise
 	secretStorage = context.secrets
 
 	// Pre-load the token and user info into memory on init so ZooCodeHandler can access them synchronously
-	_cachedToken = await secretStorage.get(ZOO_CODE_TOKEN_KEY)
+	setCachedToken(await secretStorage.get(ZOO_CODE_TOKEN_KEY))
 	_cachedUserName = await secretStorage.get(ZOO_CODE_USER_NAME_KEY)
 	_cachedUserEmail = await secretStorage.get(ZOO_CODE_USER_EMAIL_KEY)
 	_cachedUserImage = await secretStorage.get(ZOO_CODE_USER_IMAGE_KEY)
@@ -44,7 +64,7 @@ export async function initZooCodeAuth(context: vscode.ExtensionContext): Promise
 	context.secrets.onDidChange((e) => {
 		if (e.key === ZOO_CODE_TOKEN_KEY) {
 			void queueTokenMutation(async () => {
-				_cachedToken = await secretStorage?.get(ZOO_CODE_TOKEN_KEY)
+				setCachedToken(await secretStorage?.get(ZOO_CODE_TOKEN_KEY))
 			}).catch(() => console.warn("[Zoo Code] Could not read the updated session"))
 		}
 		if (e.key === ZOO_CODE_USER_NAME_KEY) {
@@ -110,7 +130,7 @@ export function setZooCodeToken(token: string): Promise<void> {
 	return queueTokenMutation(async () => {
 		if (!secretStorage) return
 		await secretStorage.store(ZOO_CODE_TOKEN_KEY, token)
-		_cachedToken = token
+		setCachedToken(token)
 	})
 }
 
@@ -159,7 +179,7 @@ export async function clearZooCodeUserInfo(): Promise<void> {
 export function clearZooCodeToken(expectedToken?: string | null, profileToken?: string): Promise<boolean> {
 	return queueTokenMutation(async () => {
 		const storedToken = secretStorage ? await secretStorage.get(ZOO_CODE_TOKEN_KEY) : _cachedToken
-		_cachedToken = storedToken
+		setCachedToken(storedToken)
 		const currentToken = (storedToken ?? profileToken) || null
 		if (expectedToken !== undefined && currentToken !== expectedToken) {
 			console.info("[Zoo Code] Session changed before cleanup")
@@ -167,7 +187,7 @@ export function clearZooCodeToken(expectedToken?: string | null, profileToken?: 
 		}
 
 		await secretStorage?.store(ZOO_CODE_TOKEN_KEY, "")
-		_cachedToken = ""
+		setCachedToken("")
 		console.info("[Zoo Code] Session cleared")
 		return true
 	})

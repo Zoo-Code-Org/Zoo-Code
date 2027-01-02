@@ -72,6 +72,8 @@ export type TaskProviderEvents = {
 	[RooCodeEventName.TaskDelegationResumed]: [parentTaskId: string, childTaskId: string]
 
 	[RooCodeEventName.TaskUserMessage]: [taskId: string]
+	[RooCodeEventName.Message]: [{ taskId: string; action: "created" | "updated"; message: ClineMessage }]
+	[RooCodeEventName.TaskModeSwitched]: [taskId: string, mode: string]
 
 	[RooCodeEventName.TaskTokenUsageUpdated]: [taskId: string, tokenUsage: TokenUsage, toolUsage: ToolUsage]
 

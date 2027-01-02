@@ -18,6 +18,8 @@ import debounce from "lodash.debounce"
 import delay from "delay"
 import pWaitFor from "p-wait-for"
 import { serializeError } from "serialize-error"
+import { blockingAskTimestamp } from "@roo-code/core"
+
 import { Package } from "../../shared/package"
 
 import {
@@ -2621,7 +2623,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				...(type === "completion_result" && { askTs: askId }),
 				autoDenyDetail: this.pendingAutoDenyDetail,
 			}
-			this.askResponse = undefined
+			// Keep askResponse set so hasPendingAsk stays false until the next ask clears it.
 			this.askResponseText = undefined
 			this.askResponseImages = undefined
 			this.askResponseSegments = undefined
@@ -2721,6 +2723,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	public denyAsk({ text, images }: { text?: string; images?: string[] } = {}) {
 		this.handleWebviewAskResponse("noButtonClicked", text, images)
+	}
+
+	/** True while `ask()` is blocked waiting for a response, from the moment the ask is shown. */
+	public hasPendingAsk(): boolean {
+		// A superseded ask can share its millisecond with the new timestamp, but it no longer owns the wait.
+		const settled = this.askResponse !== undefined || this.abort || this.activeBlockingAskId === undefined
+		return blockingAskTimestamp(this.clineMessages, this.lastMessageTs, settled) !== undefined
 	}
 
 	public supersedePendingAsk(): void {

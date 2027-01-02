@@ -31,6 +31,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { defaultModeSlug } from "../../../shared/modes"
 import { joinSegments } from "../../../shared/mentionSegments"
 import type { MentionSegment } from "@roo-code/types"
+import { setZooRemoteControlAvailable, setZooRemoteControlConsentedTasks } from "@roo-code/core"
 import { experimentDefault } from "../../../shared/experiments"
 import { setTtsEnabled } from "../../../utils/tts"
 import { makeUri, makeWorkspaceConfiguration } from "../../../test-utils/vscode"
@@ -1418,6 +1419,106 @@ describe("ClineProvider", () => {
 		const state = await provider.getStateToPostToWebview()
 
 		expect(state.execaShellPath).toBe("/bin/zsh")
+	})
+
+	describe("getStateToPostToWebview remote control fields", () => {
+		afterEach(() => {
+			setZooRemoteControlConsentedTasks(new Set())
+			setZooRemoteControlAvailable(false)
+		})
+
+		test.each([
+			{
+				name: "the current task is shared and Zoo can be reached",
+				consented: ["task-1"],
+				available: true,
+				currentTaskId: "task-1" as string | undefined,
+				expected: {
+					remoteControlEnabled: true,
+					remoteControlSessionActive: true,
+					remoteControlAvailable: true,
+				},
+			},
+			{
+				name: "another task is shared and Zoo cannot be reached",
+				consented: ["other-task"],
+				available: false,
+				currentTaskId: "task-1",
+				expected: {
+					remoteControlEnabled: false,
+					remoteControlSessionActive: true,
+					remoteControlAvailable: false,
+				},
+			},
+			{
+				name: "a task is shared but there is no current task",
+				consented: ["task-1"],
+				available: true,
+				currentTaskId: undefined,
+				expected: {
+					remoteControlEnabled: false,
+					remoteControlSessionActive: true,
+					remoteControlAvailable: true,
+				},
+			},
+			{
+				name: "nothing is shared",
+				consented: [],
+				available: false,
+				currentTaskId: "task-1",
+				expected: {
+					remoteControlEnabled: false,
+					remoteControlSessionActive: false,
+					remoteControlAvailable: false,
+				},
+			},
+		])("reports remote control when $name", async ({ consented, available, currentTaskId, expected }) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			setZooRemoteControlConsentedTasks(new Set(consented))
+			setZooRemoteControlAvailable(available)
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(
+				currentTaskId === undefined ? undefined : ({ taskId: currentTaskId } as never),
+			)
+
+			const state = await provider.getStateToPostToWebview()
+
+			expect({
+				remoteControlEnabled: state.remoteControlEnabled,
+				remoteControlSessionActive: state.remoteControlSessionActive,
+				remoteControlAvailable: state.remoteControlAvailable,
+			}).toEqual(expected)
+		})
+	})
+
+	test.each([
+		{ selected: providerIdentifiers.zooGateway, ofTask: providerIdentifiers.anthropic, needsGateway: false },
+		{ selected: providerIdentifiers.anthropic, ofTask: providerIdentifiers.zooGateway, needsGateway: true },
+	])(
+		"a remote session depends on the selected profile ($selected), not on the one of the open task ($ofTask)",
+		async ({ selected, ofTask, needsGateway }) => {
+			await provider.resolveWebviewView(mockWebviewView)
+			await provider.contextProxy.setValue("apiProvider", selected)
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue({
+				taskId: "task-1",
+				apiConfiguration: { apiProvider: ofTask },
+			} as never)
+			const state = await provider.getStateToPostToWebview()
+			expect(state.apiConfiguration.apiProvider).toBe(ofTask)
+			expect(state.remoteControlNeedsGateway).toBe(needsGateway)
+		},
+	)
+
+	test("a slow state push reports the profile selected by then, so that it cannot take back a newer one", async () => {
+		await provider.resolveWebviewView(mockWebviewView)
+		await provider.contextProxy.setValue("apiProvider", providerIdentifiers.anthropic)
+		const getState = provider.getState.bind(provider)
+		vi.spyOn(provider, "getState").mockImplementationOnce(async () => {
+			const state = await getState()
+			await provider.contextProxy.setValue("apiProvider", providerIdentifiers.zooGateway)
+			return state
+		})
+		const state = await provider.getStateToPostToWebview()
+		expect(state.remoteControlNeedsGateway).toBe(false)
 	})
 
 	test("getStateToPostToWebview returns an empty string when execaShellPath is unset", async () => {

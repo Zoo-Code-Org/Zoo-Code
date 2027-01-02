@@ -1,11 +1,203 @@
 import { describe, expect, it } from "vitest"
 
+import { TaskStatus, type ClineMessage } from "@roo-code/types"
+
+import type { ZooRemoteEvent } from "../types.js"
+import {
+	currentStatusEventType,
+	isOutdatedEnd,
+	wasDeletedFrom,
+	withoutDeletedMessages,
+	withoutEventsInSnapshot,
+	withoutStatusesUpTo,
+} from "../bridgeHelpers.js"
+
+describe("currentStatusEventType", () => {
+	const said: ClineMessage = { ts: 1, type: "say", say: "text" }
+	const result: ClineMessage = { ts: 2, type: "ask", ask: "completion_result" }
+
+	it.each([
+		["task_active", TaskStatus.Running, [said], false],
+		["task_active", TaskStatus.Running, [], false],
+		["task_active", TaskStatus.Running, [result, said], true],
+		["task_active", TaskStatus.Running, [{ ...result, partial: true }], false],
+		["task_idle", TaskStatus.Running, [said, result], false],
+		["task_active", TaskStatus.Running, [said, result], true],
+		["task_idle", TaskStatus.Running, [said, said, result], false],
+		["task_active", TaskStatus.Running, [said, said, result], true],
+		["task_idle", TaskStatus.Idle, [said, result], false],
+		["task_interactive", TaskStatus.Interactive, [said], false],
+		["task_resumable", TaskStatus.Resumable, [said], false],
+	])(
+		"is %s for a task that is %s with the messages %j, answered: %s",
+		(type, taskStatus, clineMessages, answered) => {
+			expect(
+				currentStatusEventType(
+					{ abort: false, taskStatus, clineMessages, runState: { phase: "running" } },
+					() => answered,
+				),
+			).toBe(type)
+		},
+	)
+
+	it.each([
+		["task_completed", [said, result], true],
+		// This window has no mark when the result was accepted before it started.
+		["task_completed", [said, result], false],
+		// Condensing the context adds a message without starting a new turn.
+		["task_completed", [result, said], true],
+	])(
+		"is %s for a task whose result was accepted, with the messages %j, answered: %s",
+		(type, clineMessages, answered) => {
+			const task = {
+				abort: false,
+				taskStatus: TaskStatus.Running,
+				clineMessages,
+				runState: { phase: "completed" },
+			}
+			expect(currentStatusEventType(task, () => answered)).toBe(type)
+		},
+	)
+
+	it.each([
+		[TaskStatus.Running, "running"],
+		[TaskStatus.Interactive, "running"],
+		[TaskStatus.Running, "completed"],
+	])("is task_aborted for a stopped task that is still open, whose last status was %s, %s", (taskStatus, phase) => {
+		const task = { abort: true, taskStatus, clineMessages: [said], runState: { phase } }
+		expect(currentStatusEventType(task, () => false)).toBe("task_aborted")
+	})
+})
+
+describe("isOutdatedEnd", () => {
+	const completed = { type: "task_completed", taskId: "t1" } as const
+	const aborted = { type: "task_aborted", taskId: "t1" } as const
+	const open = (taskId: string, phase: string, abort = false) => ({ taskId, abort, runState: { phase } })
+
+	it.each([
+		["a task finished and a reopened copy is open", completed, open("t1", "running"), true],
+		["a task finished and is open", completed, open("t1", "completed"), false],
+		["a task finished and another is open", completed, open("t2", "running"), false],
+		["a task finished and none is open", completed, undefined, false],
+		["a task stopped and a reopened copy is open", aborted, open("t1", "running"), true],
+		["a task stopped and is still open", aborted, open("t1", "running", true), false],
+		["a task stopped and another is open", aborted, open("t2", "running"), false],
+		["a task stopped and none is open", aborted, undefined, false],
+		["it is another event", { type: "task_resumable", taskId: "t1" } as const, open("t1", "running"), false],
+	])("when %s", (_case, event, open, outdated) => {
+		expect(isOutdatedEnd(event, open)).toBe(outdated)
+	})
+})
+
+describe("wasDeletedFrom", () => {
+	const message = (ts: number, messageId?: string): ClineMessage => ({ ts, type: "say", say: "text", messageId })
+	const task = { taskId: "t1", clineMessages: [message(1), message(2, "a")] }
+
+	it.each([
+		["a message that is still there", task, "t1", message(1), false],
+		["a message with an ID that is still there", task, "t1", message(2, "a"), false],
+		["a message that is gone", task, "t1", message(3), true],
+		["another message with the same timestamp", task, "t1", message(2, "b"), true],
+		["a message of a task that is not the open one", task, "t2", message(3), false],
+		["a message when no task is open", undefined, "t1", message(3), false],
+	])("knows about %s", (_case, open, taskId, message, deleted) => {
+		expect(wasDeletedFrom(open, { taskId, message })).toBe(deleted)
+	})
+})
+
+describe("withoutStatusesUpTo", () => {
+	it("drops only the task's own statuses, up to the given number", () => {
+		const event = (seq: number, type: ZooRemoteEvent["type"], taskId = "t1") => ({
+			seq,
+			type,
+			taskId,
+			timestamp: seq,
+		})
+		const kept = [
+			event(1, "message"),
+			event(1, "mode_switched"),
+			event(2, "task_idle", "t2"),
+			event(3, "task_active"),
+		]
+		const dropped = [event(1, "task_idle"), event(2, "task_aborted")]
+		expect(withoutStatusesUpTo([...dropped, ...kept] as ZooRemoteEvent[], "t1", 2)).toEqual(kept)
+	})
+})
+
+describe("withoutDeletedMessages", () => {
+	it("drops only the task's messages that the user deleted", () => {
+		const event = (seq: number, ts?: number, taskId = "t1") =>
+			({
+				type: ts === undefined ? "task_idle" : "message",
+				taskId,
+				seq,
+				timestamp: seq,
+				...(ts === undefined ? {} : { message: { ts, type: "say" } }),
+			}) as ZooRemoteEvent
+		const [kept, deleted, otherTask, status, keptUpdate] = [
+			event(1, 10),
+			event(2, 20),
+			event(3, 20, "t2"),
+			event(4),
+			event(5, 10),
+		]
+		const task = { taskId: "t1", clineMessages: [{ ts: 10, type: "say" }] as ClineMessage[] }
+		expect(withoutDeletedMessages([kept, deleted, otherTask, status, keptUpdate], task)).toEqual([
+			kept,
+			otherTask,
+			status,
+			keptUpdate,
+		])
+	})
+})
+
+describe("withoutEventsInSnapshot", () => {
+	const event = (seq: number, ts: number | undefined, taskId = "t1", isAnswered?: boolean) =>
+		({
+			type: ts === undefined ? "task_idle" : "message",
+			taskId,
+			seq,
+			timestamp: seq,
+			...(ts === undefined ? {} : { message: { ts, type: "ask", ...(isAnswered ? { isAnswered } : {}) } }),
+		}) as ZooRemoteEvent
+
+	it("drops only older versions of the task's messages, and keeps an answered mark the snapshot needs", () => {
+		const older = event(1, 10)
+		const answered = event(2, 10, "t1", true)
+		const answeredButDeleted = event(3, 99, "t1", true)
+		const status = event(4, undefined)
+		const otherTask = event(5, 10, "t2")
+		const lastCovered = event(6, 10)
+		const newer = event(7, 10)
+
+		const kept = withoutEventsInSnapshot(
+			[older, answered, answeredButDeleted, status, otherTask, lastCovered, newer],
+			"t1",
+			6,
+			[{ ts: 10 }],
+		)
+		expect(kept).toEqual([answered, status, otherTask, newer])
+	})
+
+	it("tells messages with the same timestamp apart by their ID", () => {
+		const answered = (seq: number, messageId: string) => {
+			const { message, ...rest } = event(seq, 42, "t1", true)
+			return { ...rest, message: { ...message, messageId } } as ZooRemoteEvent
+		}
+		const kept = withoutEventsInSnapshot([answered(1, "a"), answered(2, "b")], "t1", 2, [
+			{ messageId: "b", ts: 42 },
+		])
+		expect(kept).toEqual([answered(2, "b")])
+	})
+})
+
 import {
 	classifyRemoteControlHttpResult,
 	generateZooRemoteInstanceId,
 	isRemoteAuthBlockedStatus,
 	isRemoteNotFoundStatus,
 	partialFlushDecision,
+	readTaskMode,
 	remoteMessageKey,
 	requeueRemoteEventsKeepingNewest,
 	resolveRemoteMessageAction,
@@ -16,7 +208,6 @@ import {
 	chunkRemoteEvents,
 	workspaceNicknameFromFsPath,
 } from "../bridgeHelpers.js"
-import type { ZooRemoteEvent } from "../types.js"
 
 describe("bridgeHelpers", () => {
 	it("keeps valid commands when one entry in the batch is invalid", () => {
@@ -76,6 +267,9 @@ describe("bridgeHelpers", () => {
 			),
 		).toBe(42)
 		expect(blockingAskTimestamp([{ ts: 42, type: "ask", partial: true }], 42, false)).toBeUndefined()
+		const answered = { ts: 42, type: "ask", isAnswered: true }
+		expect(blockingAskTimestamp([answered], 42, false)).toBeUndefined()
+		expect(blockingAskTimestamp([answered, { ts: 42, type: "ask" }], 42, false)).toBe(42)
 		expect(blockingAskTimestamp(messages, 50, false)).toBeUndefined()
 	})
 
@@ -207,6 +401,17 @@ describe("bridgeHelpers", () => {
 		expect(chunkRemoteEvents([event, other], 2 * size + 3)).toEqual([[event, other]])
 		expect(chunkRemoteEvents([event, other], 2 * size + 2)).toEqual([[event], [other]])
 		expect(chunkRemoteEvents([event, other, third], 2 * size + 3)).toEqual([[event, other], [third]])
+	})
+
+	it("reads no mode from a task that is still loading it", () => {
+		const loading = {
+			get taskMode(): string {
+				throw new Error("Task mode accessed before initialization")
+			},
+		}
+		expect(readTaskMode(loading)).toBeUndefined()
+		expect(readTaskMode(undefined)).toBeUndefined()
+		expect(readTaskMode({ taskMode: "ask" })).toBe("ask")
 	})
 
 	it("normalizes instance ids", () => {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import {
 	getZooRemoteControlAvailable,
+	isZooRemoteControlSessionActive,
 	isZooRemoteControlTaskConsented,
 	setZooRemoteControlAvailable,
 	setZooRemoteControlConsentedTasks,
@@ -35,6 +36,14 @@ describe("availability", () => {
 
 		setZooRemoteControlConsentedTasks([])
 		expect(isZooRemoteControlTaskConsented("t3")).toBe(false)
+	})
+
+	it("has an active session while any task is shared", () => {
+		expect(isZooRemoteControlSessionActive()).toBe(false)
+		setZooRemoteControlConsentedTasks(["t1"])
+		expect(isZooRemoteControlSessionActive()).toBe(true)
+		setZooRemoteControlConsentedTasks([])
+		expect(isZooRemoteControlSessionActive()).toBe(false)
 	})
 
 	it("keeps its own copy of the shared tasks", () => {

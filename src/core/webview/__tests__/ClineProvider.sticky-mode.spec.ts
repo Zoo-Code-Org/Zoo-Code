@@ -7,7 +7,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
 import { ContextProxy } from "../../config/ContextProxy"
 import { Task } from "../../task/Task"
-import type { HistoryItem } from "@roo-code/types"
+import { RooCodeEventName, type HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
 vi.mock("vscode", () => ({
@@ -368,8 +368,13 @@ describe("ClineProvider - Sticky Mode", () => {
 			// Add task to provider stack
 			await provider.addClineToStack(mockTask)
 
+			const onTaskModeSwitched = vi.fn()
+			provider.on(RooCodeEventName.TaskModeSwitched, onTaskModeSwitched)
+
 			// Switch mode
 			await provider.handleModeSwitch("architect")
+
+			expect(onTaskModeSwitched).toHaveBeenCalledExactlyOnceWith(taskId, "architect")
 
 			// Verify mode was updated in global state
 			expect(mockContext.globalState.update).toHaveBeenCalledWith("mode", "architect")
@@ -381,6 +386,21 @@ describe("ClineProvider - Sticky Mode", () => {
 					mode: "architect",
 				}),
 			)
+		})
+
+		it("does not report a mode switch that could not be saved", async () => {
+			const task = new Task({ provider, apiConfiguration: { apiProvider: providerIdentifiers.openrouter } })
+			await provider.addClineToStack(task)
+			const { taskId } = task
+			await seedTaskHistory([
+				{ id: taskId, ts: 1, task: "Test task", number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 },
+			])
+			vi.spyOn(provider, "updateTaskHistory").mockRejectedValue(new Error("disk full"))
+			const onTaskModeSwitched = vi.fn()
+			provider.on(RooCodeEventName.TaskModeSwitched, onTaskModeSwitched)
+
+			await expect(provider.handleModeSwitch("architect")).rejects.toThrow("disk full")
+			expect(onTaskModeSwitched).not.toHaveBeenCalled()
 		})
 
 		it("should update task's taskMode property when switching modes", async () => {

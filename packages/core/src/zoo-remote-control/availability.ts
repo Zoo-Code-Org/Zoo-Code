@@ -15,6 +15,11 @@ export function setZooRemoteControlConsentedTasks(taskIds: Iterable<string>): vo
 	consentedTaskIds = new Set(taskIds)
 }
 
+/** Whether any task of this window is shared, also one that is not open now. */
+export function isZooRemoteControlSessionActive(): boolean {
+	return consentedTaskIds.size > 0
+}
+
 export function isZooRemoteControlTaskConsented(taskId: string | undefined): boolean {
 	return typeof taskId === "string" && taskId.length > 0 && consentedTaskIds.has(taskId)
 }
