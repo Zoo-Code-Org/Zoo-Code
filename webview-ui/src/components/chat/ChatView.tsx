@@ -1099,6 +1099,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			}
 
 			if (everVisibleMessagesTsRef.current.has(message.ts)) {
+				// A wait row was visible while it was last; once a newer row arrives
+				// it must be hidden again so it does not split grouped reads.
+				if (
+					(message.say === "api_req_rate_limit_wait" || message.say === "api_req_retry_delayed") &&
+					message !== modifiedMessages.at(-1)
+				) {
+					return false
+				}
 				const alwaysHiddenOnceProcessedAsk: ClineAsk[] = [
 					"api_req_failed",
 					"resume_task",

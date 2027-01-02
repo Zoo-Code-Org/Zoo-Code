@@ -561,6 +561,28 @@ describe("ChatView - Tool Batching Tests", () => {
 		},
 	)
 
+	it("hides a rate-limit wait once it is no longer last and groups the reads", async () => {
+		renderChatView()
+		const text = JSON.stringify({ tool: "readCommandOutput", totalBytes: 12 })
+		const messages = [
+			{ type: "say", say: "task", ts: 1, text: "Initial task" },
+			{ type: "say", say: "tool", ts: 2, text },
+			{ type: "say", say: "api_req_rate_limit_wait", ts: 3, partial: true, text: JSON.stringify({ seconds: 3 }) },
+		]
+		mockPostMessage({ clineMessages: messages })
+		await waitFor(() => expect(mockVirtuosoState.lastData.map((row) => row.ts)).toEqual([2, 3]))
+		mockPostMessage({ clineMessages: [...messages, { type: "say", say: "tool", ts: 4, text }] })
+		await waitFor(() => {
+			const reads = mockVirtuosoState.lastData.filter((row) => row.say === "tool")
+			expect(mockVirtuosoState.lastData.map((row) => row.ts)).toEqual([2])
+			expect(JSON.parse(reads[0].text ?? "{}").tool).toBe("readCommandOutput")
+			expect(JSON.parse(reads[0].text ?? "{}").batchCommandOutputReads).toEqual([
+				{ totalBytes: 12 },
+				{ totalBytes: 12 },
+			])
+		})
+	})
+
 	it.each(["user_cancelled", "streaming_failed"] as const)(
 		"keeps a %s API request visible between output reads when it has no message",
 		async (cancelReason) => {
