@@ -506,6 +506,47 @@ describe("executeRemoteCommand", () => {
 		await expect(handledCommands.get("e1")).resolves.toEqual({ commandId: "e1", status: "acked" })
 	})
 
+	it("never ends the next session when the host fails after it ended this one", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: false, status: 0 })
+		let session = 1
+		const endRemoteSession = vi.fn(async () => {
+			session++
+			throw new Error("cleanup failed")
+		})
+		const delivery = {
+			command: { commandId: "c1", type: "end_remote_session" as const },
+			client: { ackCommand },
+			host: makeHost({ endRemoteSession, isLifecycleCurrent: (epoch) => epoch === session }),
+			handledCommands: new Map() as ZooRemoteHandledCommands,
+		}
+
+		await executeRemoteCommand({ ...delivery, epoch: 1 })
+		await executeRemoteCommand({ ...delivery, epoch: 2 })
+
+		expect(endRemoteSession).toHaveBeenCalledTimes(1)
+		expect(ackCommand.mock.calls).toEqual(Array(2).fill([{ commandId: "c1", status: "acked" }]))
+	})
+
+	it("tries again to end a session that the host could not end", async () => {
+		const ackCommand = vi.fn().mockResolvedValue({ ok: false, status: 0 })
+		const endRemoteSession = vi.fn().mockRejectedValueOnce(new Error("busy")).mockResolvedValue(undefined)
+		const delivery = {
+			command: { commandId: "c1", type: "end_remote_session" as const },
+			epoch: 1,
+			client: { ackCommand },
+			host: makeHost({ endRemoteSession }),
+			handledCommands: new Map() as ZooRemoteHandledCommands,
+		}
+
+		await executeRemoteCommand(delivery)
+		await executeRemoteCommand(delivery)
+
+		expect(ackCommand.mock.calls).toEqual([
+			[{ commandId: "c1", status: "failed", errorCode: "execution_failed", message: "busy" }],
+			[{ commandId: "c1", status: "acked" }],
+		])
+	})
+
 	it("does not ack end_remote_session when the host rejects", async () => {
 		const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
 
@@ -1281,6 +1322,23 @@ describe("executeRemoteCommand", () => {
 					results: () => ackCommand.mock.calls.map(([ack]) => ack),
 				}
 			}
+
+			it("refuses an empty mode and sends nothing", async () => {
+				const { log, host } = setup()
+				const ackCommand = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+
+				await executeRemoteCommand({
+					command: { commandId: "c", type, taskId: "t1", payload: { text: "hi", mode: "", askTs: 42 } },
+					epoch: 1,
+					client: { ackCommand },
+					host,
+				})
+
+				expect(log).toEqual([])
+				expect(ackCommand.mock.calls).toEqual([
+					[{ commandId: "c", status: "failed", errorCode: "missing_mode" }],
+				])
+			})
 
 			it("sends the text only once the mode is on", async () => {
 				const { log, host, switchMode, deliver, results } = setup()
