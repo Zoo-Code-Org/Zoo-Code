@@ -8,7 +8,6 @@ import { v7 as uuidv7 } from "uuid"
 import EventEmitter from "events"
 
 import { AskIgnoredError } from "./AskIgnoredError"
-import { ZooGatewaySessionChangedError } from "../../utils/errors"
 import { InvalidRequestyUrlError } from "../../shared/utils/requesty"
 import { snapshotHistory } from "../task-persistence/historySnapshot"
 import { RateLimitClock, createRateLimitClock } from "./RateLimitClock"
@@ -4989,7 +4988,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							onTimeout: (error) => requestAbortController?.abort(error),
 						})
 					} else if (requestApi instanceof ZooPassHandler && requestAbortController) {
-						// Keep the controller while the drain holds the session request slot.
+						// A stalled drain keeps its connection open. Close it so the next request can start.
 						const deadline = setTimeout(
 							() => requestAbortController.abort(),
 							DEFAULT_USAGE_COLLECTION_TIMEOUT_MS,
@@ -5587,10 +5586,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 							// Synthetic assistant message recording the failure -- increment
 							// messageCounts.assistant to match, same as the normal
 							// assistant-message-saved path.
-							await this.addToApiConversationHistory({
-								role: "assistant",
-								content: [{ type: "text", text: "Failure: I did not provide a response." }],
-							})
+							// Keep the reasoning: some models reject a later request without it.
+							await this.addToApiConversationHistory(
+								{
+									role: "assistant",
+									content: [{ type: "text", text: "Failure: I did not provide a response." }],
+								},
+								reasoningMessage || undefined,
+								{ api: requestApi, apiConfiguration: requestApiConfiguration },
+							)
 							this.recordMessageCount("assistant")
 							return false
 						}
@@ -6437,7 +6441,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			if (
 				autoApprovalEnabled &&
 				!(error instanceof InvalidRequestyUrlError) &&
-				!(error instanceof ZooGatewaySessionChangedError) &&
 				!isZooPassSubscriptionError(error)
 			) {
 				// Apply shared exponential backoff and countdown UX

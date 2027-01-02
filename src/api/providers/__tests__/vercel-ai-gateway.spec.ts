@@ -16,7 +16,11 @@ import { VercelAiGatewayHandler } from "../vercel-ai-gateway"
 import { makeApiHandlerOptions } from "../../../test-utils/api"
 import { asyncStreamFrom, collectStream } from "../../../test-utils/stream"
 import { clearAllMocks } from "../../../test-utils/reset"
-import { vercelAiGatewayDefaultModelId, VERCEL_AI_GATEWAY_DEFAULT_TEMPERATURE } from "@roo-code/types"
+import {
+	vercelAiGatewayDefaultModelId,
+	vercelAiGatewayDefaultModelInfo,
+	VERCEL_AI_GATEWAY_DEFAULT_TEMPERATURE,
+} from "@roo-code/types"
 
 // Mock dependencies
 vitest.mock("openai")
@@ -549,6 +553,82 @@ describe("VercelAiGatewayHandler", () => {
 				cacheWriteTokens: 2,
 				cacheReadTokens: 3,
 				totalCost: 0.005,
+			})
+		})
+
+		describe("models that need earlier reasoning", () => {
+			const beam = "reflection/beam-contributor"
+			// Task keeps this block in its history. The Anthropic types have no such block,
+			// so the history needs the assertion below.
+			const reasoningBlock = { type: "reasoning", text: "I must read the file." } satisfies {
+				type: "reasoning"
+				text: string
+			}
+			const history: Anthropic.Messages.MessageParam[] = [
+				{ role: "user", content: "Read a.txt" },
+				{
+					role: "assistant",
+					content: [
+						reasoningBlock as unknown as Anthropic.Messages.TextBlockParam,
+						{ type: "tool_use", id: "call_1", name: "read_file", input: { path: "a.txt" } },
+					],
+				},
+				{ role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: "hello" }] },
+			]
+
+			const info = { maxTokens: 8192, contextWindow: 262144, supportsPromptCache: false }
+
+			async function run(modelId: string, catalog: Record<string, typeof info>) {
+				const { getModels, refreshModels } = await import("../fetchers/modelCache")
+				vitest.mocked(getModels).mockResolvedValueOnce(catalog)
+				// A queued result that a listed model does not use must not reach the next test.
+				vitest.mocked(refreshModels).mockReset().mockResolvedValueOnce(catalog)
+				mockCreate.mockImplementation(async () =>
+					asyncStreamFrom([
+						{ choices: [{ delta: { reasoning: "Thinking", reasoning_content: "Thinking" } }] },
+						{ choices: [{ delta: { content: "Done" } }] },
+					]),
+				)
+				const handler = new VercelAiGatewayHandler({ ...mockOptions, vercelAiGatewayModelId: modelId })
+				const chunks = await collectStream(handler.createMessage("system", history))
+				return { chunks, messages: mockCreate.mock.calls[0][0].messages, model: handler.getModel() }
+			}
+
+			it.each<{ name: string; modelId: string; catalog: Record<string, typeof info>; contextWindow: number }>([
+				{
+					name: "the catalog lists the model",
+					modelId: beam,
+					catalog: { [beam]: info },
+					contextWindow: info.contextWindow,
+				},
+				{
+					name: "the catalog fetch fails",
+					modelId: "reflection/beam",
+					catalog: {},
+					contextWindow: vercelAiGatewayDefaultModelInfo.contextWindow,
+				},
+			])("sends earlier reasoning back and yields new reasoning when $name", async (testCase) => {
+				const { chunks, messages, model } = await run(testCase.modelId, testCase.catalog)
+
+				// Task reads this flag to decide if it sends the stored reasoning.
+				expect(model.info).toMatchObject({ contextWindow: testCase.contextWindow, preserveReasoning: true })
+				expect(chunks).toEqual([
+					{ type: "reasoning", text: "Thinking" },
+					{ type: "text", text: "Done" },
+				])
+				const assistants = messages.filter((message: { role: string }) => message.role === "assistant")
+				expect(assistants).toEqual([
+					expect.objectContaining({
+						reasoning_content: "I must read the file.",
+						tool_calls: expect.any(Array),
+					}),
+				])
+			})
+
+			it("does not yield reasoning for other models", async () => {
+				const { chunks } = await run("anthropic/claude-sonnet-4.5", { "anthropic/claude-sonnet-4.5": info })
+
+				expect(chunks).toEqual([{ type: "text", text: "Done" }])
 			})
 		})
 
