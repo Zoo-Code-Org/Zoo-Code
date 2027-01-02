@@ -144,6 +144,21 @@ export class OpenedTaskFailedError extends Error {
 	}
 }
 
+/** The task was not opened, or a change for it was not made, because the user opened another one meanwhile. */
+export class TaskSupersededError extends Error {
+	constructor() {
+		super("Another task was opened")
+	}
+}
+
+/** The switch to a mode may not use the profile of that mode. */
+export class ModeProfileRefusedError extends Error {}
+
+/** `expectedTaskId` undefined accepts any task; null accepts none. */
+export function isExpectedTask(task: { taskId: string } | undefined, expectedTaskId: string | null | undefined) {
+	return expectedTaskId === undefined || (task?.taskId ?? null) === expectedTaskId
+}
+
 class CommandRefusedError extends Error {
 	constructor(
 		readonly errorCode: string,

@@ -12,7 +12,7 @@ import { MessageQueueService } from "../core/message-queue/MessageQueueService"
 import type { Task } from "../core/task/Task"
 import { TaskScheduler } from "../core/task/TaskScheduler"
 import { LifecycleTransitionError } from "../core/task-persistence"
-import { TaskSupersededError } from "../utils/errors"
+import { TaskSupersededError } from "@roo-code/core"
 import { makeProviderStub } from "./helpers/provider-stub"
 
 const parentHistoryItem: HistoryItem = {

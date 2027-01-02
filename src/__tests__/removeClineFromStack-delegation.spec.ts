@@ -270,6 +270,52 @@ describe("ClineProvider failed history restoration cleanup", () => {
 	})
 })
 
+describe("ClineProvider.evictCurrentTask() — remote messages", () => {
+	it.each([
+		{ outcome: "gives the task its remote messages when the user opens it again, once", stopped: false },
+		{ outcome: "drops them when the task was stopped", stopped: true },
+	])("$outcome", async ({ stopped }) => {
+		// Supplies only the members of Task that the registry and the eviction use. A real one needs a provider and
+		// storage. Closing it disposes the queue, as in a real one.
+		const makeTask = (taskId: string, abort = false) => {
+			const messageQueueService = new MessageQueueService()
+			const task = { taskId, abort, emit: vi.fn(), messageQueueService, abortTask: async () => {} }
+			task.abortTask = async () => {
+				task.abort = true
+				messageQueueService.dispose()
+			}
+			return task as unknown as Task
+		}
+		const taskRegistry = new TaskRegistry()
+		const provider = makeProviderStub({
+			taskRegistry,
+			taskEventListeners: new Map(),
+			taskHistoryStore: { get: () => undefined },
+			getCurrentTask: () => taskRegistry.current,
+		})
+		const open = (task: Task) => {
+			taskRegistry.push(task)
+			taskRegistry.deliverRemoteMessages(task.taskId, task)
+			return task.messageQueueService.messages.map(({ text }) => text)
+		}
+		const first = makeTask("a", stopped)
+		open(first)
+		first.messageQueueService.addMessage("from the IDE")
+		first.messageQueueService.addMessage("from the dashboard", undefined, undefined, { remote: true })
+
+		await privateClineProvider.evictCurrentTask.call(provider)
+		expect(open(makeTask("b"))).toEqual([])
+		await privateClineProvider.evictCurrentTask.call(provider)
+		expect([...taskRegistry.undelivered.keys()]).toEqual(stopped ? [] : ["a"])
+
+		const reopened = makeTask("a")
+		expect(open(reopened)).toEqual(stopped ? [] : ["from the dashboard"])
+		reopened.messageQueueService.dequeueMessage()
+		await privateClineProvider.evictCurrentTask.call(provider)
+		expect(open(makeTask("a"))).toEqual([])
+	})
+})
+
 describe("ClineProvider.markDelegatedChildInterrupted() — live eviction path", () => {
 	it("marks an active delegated child interrupted and leaves parent delegated", async () => {
 		const childTaskId = "child-1"

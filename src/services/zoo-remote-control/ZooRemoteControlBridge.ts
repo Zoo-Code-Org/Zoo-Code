@@ -604,18 +604,17 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	 */
 	private async switchModel(modelId: string, openTaskId: string | undefined, beforeApply: () => void): Promise<void> {
 		// Without a task, or before the task has its own profile, the selected one applies.
+		const { provider } = this
 		const readProfileName = () =>
-			this.provider.getCurrentTask()?.taskApiConfigName ??
-			this.provider.contextProxy.getValue("currentApiConfigName") ??
-			"default"
+			provider.getCurrentTask()?.taskApiConfigName ?? provider.contextProxy.getValue("currentApiConfigName")
 		const profileName = readProfileName()
 		const assertSameProfile = () => {
 			if (readProfileName() !== profileName) throw new Error("Another profile is in use now")
 			beforeApply()
 		}
 		const guard = { expectedCurrentTaskId: openTaskId ?? null, beforeApply: assertSameProfile }
-		const patch = gatewayModelPatch(modelId)
-		const updated = await this.provider.updateProfileModel(profileName, zooGateway, patch, guard)
+		const change = [zooGateway, gatewayModelPatch(modelId), guard] as const
+		const updated = await provider.updateProfileModel(profileName ?? "default", ...change)
 		if (!updated) throw new Error("The model could not be changed on the current profile")
 		await this.publishPresence(true)
 	}
@@ -789,11 +788,6 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 	}
 
 	/** Keeps to one provider: another would end the session, and the user may be away from the IDE. */
-	private switchMode(mode: string, openTaskId: string | undefined, beforeApply: () => void): Promise<void> {
-		const guard = { expectedCurrentTaskId: openTaskId ?? null, beforeApply, onlyProvider: zooGateway }
-		return this.provider.handleModeSwitch(mode, undefined, guard)
-	}
-
 	private async executeCommand(delivery: ZooRemoteCommandDelivery): Promise<void> {
 		await executeRemoteCommand({
 			...delivery,
@@ -803,7 +797,10 @@ export class ZooRemoteControlBridge implements vscode.Disposable {
 				isLifecycleCurrent: (value) => this.isLifecycleCurrent(value),
 				isEligible: () => this.evaluateEligible(),
 				isTaskConsented: (taskId) => this.consentedTaskIds.has(taskId),
-				handleModeSwitch: (mode, openTaskId, beforeApply) => this.switchMode(mode, openTaskId, beforeApply),
+				handleModeSwitch: (mode, openTaskId, beforeApply) => {
+					const guard = { expectedCurrentTaskId: openTaskId ?? null, beforeApply, onlyProvider: zooGateway }
+					return this.provider.handleModeSwitch(mode, undefined, guard)
+				},
 				switchModel: (modelId, openTaskId, beforeApply) => this.switchModel(modelId, openTaskId, beforeApply),
 				getCurrentTask: () => toRemoteHostTask(this.provider.getCurrentTask()),
 				cancelCurrentTask: (beforeStop) => this.api.cancelCurrentTask(beforeStop),

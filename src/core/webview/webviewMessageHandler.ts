@@ -36,7 +36,7 @@ import {
 } from "@roo-code/types"
 import { handleRequestProviderInfo } from "./providerInfoHandler"
 import { CloudService } from "@roo-code/cloud"
-import { isStaleAskResponse, isZooRemoteControlTaskConsented } from "@roo-code/core"
+import { isStaleAskResponse, isZooRemoteControlTaskConsented, TaskSupersededError } from "@roo-code/core"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { type ApiMessage } from "../task-persistence/apiMessages"
@@ -123,7 +123,6 @@ import { GetModelsOptions } from "../../shared/api"
 import { generateSystemPrompt } from "./generateSystemPrompt"
 import { resolveDefaultSaveUri, saveLastExportPath } from "../../utils/export"
 import { getCommand } from "../../utils/commands"
-import { TaskSupersededError } from "../../utils/errors"
 import { normalizeLMStudioBaseUrl } from "../../api/providers/utils/lmstudio"
 import { getLMStudioModels, getLMStudioModelAliases } from "../../api/providers/fetchers/lmstudio"
 

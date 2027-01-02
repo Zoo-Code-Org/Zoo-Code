@@ -855,8 +855,13 @@ describe("ClineProvider - Sticky Mode", () => {
 			const usage = { number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 }
 			await seedTaskHistory([{ id: task.taskId, ts: 1, task: "Task", ...usage, mode: "ask" }])
 			const storedMode = () => provider.taskHistoryStore.get(task.taskId)?.mode
-			vi.mocked(mockContext.globalState.update).mockImplementationOnce(async (key) => {
+			const update = vi.mocked(mockContext.globalState.update)
+			const save = update.getMockImplementation()!
+			await provider.contextProxy.setValue("mode", "ask")
+			// VS Code keeps the value in memory although it could not store it.
+			update.mockImplementationOnce(async (key, value) => {
 				expect([key, storedMode()]).toEqual(["mode", "architect"])
+				await save(key, value)
 				throw new Error("disk full")
 			})
 			const onTaskModeSwitched = vi.fn()
@@ -864,6 +869,8 @@ describe("ClineProvider - Sticky Mode", () => {
 
 			await expect(provider.handleModeSwitch("architect")).rejects.toThrow("disk full")
 			expect(storedMode()).toBe("ask")
+			expect(provider.contextProxy.getValue("mode")).toBe("ask")
+			expect(mockContext.globalState.get("mode")).toBe("ask")
 			expect(task["_taskMode"]).not.toBe("architect")
 			expect(onTaskModeSwitched).not.toHaveBeenCalled()
 

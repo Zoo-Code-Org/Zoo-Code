@@ -10,7 +10,7 @@ import { TaskRegistry } from "../../task/TaskRegistry"
 import { ContextProxy } from "../../config/ContextProxy"
 import type { ProviderSettings, HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
-import { TaskSupersededError } from "../../../utils/errors"
+import { TaskSupersededError } from "@roo-code/core"
 
 type MockTask = Omit<Partial<Task>, "abandoned" | "abortReason"> &
 	Pick<Task, "taskId" | "instanceId"> & {

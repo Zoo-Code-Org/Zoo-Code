@@ -653,6 +653,48 @@ describe("ContextProxy", () => {
 			},
 		)
 
+		it.each([{ later: undefined }, { later: "ymd" }, { later: "dmy" }])(
+			"takes a failed value back out of the Memento when asked to, but not a later write ($later)",
+			async ({ later }) => {
+				const memento = new Map<string, unknown>([["dateFormat", "auto"]])
+				mockGlobalState.get.mockImplementation((key: string) => memento.get(key))
+				let fail!: () => void
+				mockGlobalState.update.mockImplementation(async (key: string, value: unknown) => {
+					memento.set(key, value)
+				})
+				await proxy.initialize()
+				mockGlobalState.update.mockImplementationOnce((key: string, value: unknown) => {
+					memento.set(key, value)
+					return new Promise((_resolve, reject) => (fail = () => reject(new Error("storage unavailable"))))
+				})
+
+				const failing = expect(
+					proxy.updateGlobalState("dateFormat", "ymd", { undoOnFailure: true }),
+				).rejects.toThrow("storage unavailable")
+				if (later) await proxy.updateGlobalState("dateFormat", later as "ymd" | "dmy")
+				fail()
+				await failing
+
+				expect(proxy.getGlobalState("dateFormat")).toBe(later ?? "auto")
+				expect(memento.get("dateFormat")).toBe(later ?? "auto")
+			},
+		)
+
+		it("reports the first error when the earlier value cannot be written either", async () => {
+			const memento = new Map<string, unknown>([["dateFormat", "auto"]])
+			mockGlobalState.get.mockImplementation((key: string) => memento.get(key))
+			await proxy.initialize()
+			mockGlobalState.update.mockImplementation(async (key: string, value: unknown) => {
+				memento.set(key, value)
+				throw new Error(`cannot store ${value}`)
+			})
+
+			await expect(proxy.updateGlobalState("dateFormat", "ymd", { undoOnFailure: true })).rejects.toThrow(
+				"cannot store ymd",
+			)
+			expect(proxy.getGlobalState("dateFormat")).toBe("auto")
+		})
+
 		it("does not let an older failed write replace the value of a newer write of the same key that is still being stored", async () => {
 			const storage = new Map<string, unknown>([["dateFormat", "auto"]])
 			mockGlobalState.get.mockImplementation((key: string) => storage.get(key))

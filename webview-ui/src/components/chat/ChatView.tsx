@@ -1506,9 +1506,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				return
 			}
 
-			// The dashboard can have answered this question, and a choice for it must not answer the prompt that came next.
+			// The dashboard can have answered this question. A choice for it must not answer the prompt that came next, or
+			// wait in the queue for one while the agent works.
 			const openAskTs = clineAskRef.current && findLast(messagesRef.current, ({ type }) => type === "ask")?.ts
-			const isForEarlierAsk = askTs !== undefined && openAskTs !== undefined && askTs !== openAskTs
+			const isForEarlierAsk = !openAskTs || askTs !== openAskTs
 			const toDraft = event?.shiftKey || isForEarlierAsk
 
 			// Mark that user has responded if this is a manual click (not auto-approval)

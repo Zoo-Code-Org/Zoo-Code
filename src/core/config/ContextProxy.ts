@@ -466,7 +466,12 @@ export class ContextProxy {
 	/** How many writes of each secret were started. Unlike the owners, it is not cleared when a write is over. */
 	private readonly secretWriteCount = new Map<string, number>()
 
-	updateGlobalState<K extends GlobalStateKey>(key: K, value: GlobalState[K]) {
+	/**
+	 * With `undoOnFailure`, a failed write also takes the value back out of the Memento, which can keep it in memory.
+	 * The Memento changes its memory at once, so the cache then reads the earlier value. That second write can fail like
+	 * the first one, whose error the caller gets.
+	 */
+	updateGlobalState<K extends GlobalStateKey>(key: K, value: GlobalState[K], { undoOnFailure = false } = {}) {
 		if (isPassThroughStateKey(key)) {
 			return this.originalContext.globalState.update(key, value)
 		}
@@ -478,6 +483,7 @@ export class ContextProxy {
 		// The entry of the key is removed when the write is over (if it is still the latest), so the map only holds the
 		// writes that are in flight. An update that throws at once is turned into a rejection, so it is handled the same.
 		const owner = {}
+		const earlier = this.stateCache[key]
 		this.stateWriteOwner.set(key, owner)
 		this.stateCache[key] = value
 		const release = () => {
@@ -486,6 +492,7 @@ export class ContextProxy {
 		return (async () => this.originalContext.globalState.update(key, value))().then(release, (error: unknown) => {
 			try {
 				if (this.stateWriteOwner.get(key) === owner) {
+					if (undoOnFailure) this.originalContext.globalState.update(key, earlier).then(undefined, () => {})
 					this.stateCache[key] = this.originalContext.globalState.get<GlobalState[K]>(key)
 				}
 			} finally {

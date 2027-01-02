@@ -16,7 +16,7 @@ import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 import { ContextProxy } from "../core/config/ContextProxy"
 import { makeClineProviderFactory } from "../test-utils/provider"
 import { makeExtensionContext } from "../test-utils/vscode"
-import { TaskSupersededError } from "../utils/errors"
+import { TaskSupersededError } from "@roo-code/core"
 
 type PrivateClineProviderMethods = {
 	createTask: (

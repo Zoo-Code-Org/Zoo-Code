@@ -115,11 +115,14 @@ import { McpServerManager } from "../../services/mcp/McpServerManager"
 import {
 	assertOnProvider,
 	getZooRemoteControlAvailable,
+	isExpectedTask,
 	isOnProvider,
 	isZooRemoteControlSessionActive,
 	isZooRemoteControlTaskConsented,
+	ModeProfileRefusedError,
 	OpenedTaskFailedError,
 	TaskModeSwitches,
+	TaskSupersededError,
 	wasDeletedFrom,
 } from "@roo-code/core"
 import { MarketplaceManager } from "../../services/marketplace"
@@ -137,7 +140,7 @@ import {
 import { setTtsEnabled, setTtsSpeed } from "../../utils/tts"
 import { getWorkspaceGitInfo } from "../../utils/git"
 import { getWorkspacePath } from "../../utils/path"
-import { OrganizationAllowListViolationError, TaskSupersededError } from "../../utils/errors"
+import { OrganizationAllowListViolationError } from "../../utils/errors"
 import { isValidTaskStorageId } from "../../utils/taskStoragePath"
 
 import { getPanel, setPanel } from "../../activate/registerCommands"
@@ -268,15 +271,8 @@ type TaskRebuildOptions = {
 
 type UseProfileOptions = Omit<TaskRebuildOptions, "forceRebuild"> & { persistTaskHistory?: boolean }
 
-class ModeProfileRefusedError extends Error {}
-
 /** After these, a mode switch goes on with the profile in use. */
 const MODE_PROFILE_REFUSALS = [OrganizationAllowListViolationError, ModeProfileRefusedError, TaskSupersededError]
-
-/** `expectedTaskId` undefined accepts any task; null accepts none. */
-function isExpectedTask(task: Task | undefined, expectedTaskId: string | null | undefined): boolean {
-	return expectedTaskId === undefined || (task?.taskId ?? null) === expectedTaskId
-}
 
 // Keys a model-selector patch may touch: model IDs plus settings reset on model change.
 const PROFILE_MODEL_ID_PATCH_KEYS: ReadonlySet<string> = new Set(modelIdKeys)
@@ -912,6 +908,10 @@ export class ClineProvider
 	public async evictCurrentTask(): Promise<void> {
 		const current = this.getCurrentTask()
 		const storedHistory = current ? this.taskHistoryStore.get(current.taskId) : undefined
+		// The user can open the task again. Stop has aborted the task by now, and drops its messages on purpose.
+		const queued = current?.abort ? undefined : current?.messageQueueService?.messages
+		if (current && queued?.some(({ remote }) => remote))
+			this.taskRegistry.keepRemoteMessages(current.taskId, queued)
 		await this.removeClineFromStack()
 		if (storedHistory?.status === "active" && storedHistory.parentTaskId) {
 			await this.markDelegatedChildInterrupted({
@@ -2168,7 +2168,8 @@ export class ClineProvider
 					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
 					this.assertTaskStillOpen(expectedCurrentTaskId, signal)
 				}
-				await this.updateGlobalState("mode", newMode)
+				// The task goes back to its earlier mode when this fails, and the IDE with it.
+				await this.contextProxy.updateGlobalState("mode", newMode, { undoOnFailure: true })
 				// It timed out while it was saved, and a later switch is complete.
 				if (!change.settle()) throw new TaskSupersededError()
 

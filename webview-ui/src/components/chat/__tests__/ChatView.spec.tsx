@@ -1821,6 +1821,36 @@ describe("ChatView - Follow-up Suggestions", () => {
 			},
 		)
 
+		it.each([
+			{ sent: "with", askTs: true },
+			{ sent: "without", askTs: false },
+		])("goes to the draft while the agent works, $sent the time of its question", async ({ askTs }) => {
+			const { getByRole, getByTestId } = renderChatView()
+			const now = Date.now()
+			const { ts, ...withoutTs } = question(now - 1000, "Only choice")
+			const messages = [{ type: "say" as const, say: "task" as const, ts: now - 2000, text: "Initial task" }]
+			const open = askTs ? { ts, ...withoutTs } : withoutTs
+			mockPostMessage({ mode: "ask", customModes: [], clineMessages: [...messages, open as ClineMessage] })
+			await waitFor(() => getByRole("button", { name: "Only choice" }))
+			const request = { type: "say" as const, say: "api_req_started" as const, ts: now, text: "{}" }
+			const clineMessages = [...messages, open as ClineMessage, request]
+			await dispatchExtensionMessage({
+				type: "state",
+				state: makeExtensionState({ mode: "ask", customModes: [], clineMessages }),
+			})
+			vscodePostMessageMock.cleanup()
+
+			await act(async () => {
+				fireEvent.click(getByRole("button", { name: "Only choice" }))
+			})
+
+			const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+			expect(input.value).toBe("Only choice")
+			for (const type of ["askResponse", "queueMessage", "mode"]) {
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type }))
+			}
+		})
+
 		it("does not stop a choice for the open question", async () => {
 			const { getByRole, now } = await openTwoQuestions()
 			await act(async () => {
