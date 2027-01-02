@@ -139,7 +139,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		currentTaskIdRef.current = currentTaskId
 	}, [currentTaskId])
 
-	useEffect(() => {
+	// Before the messages are on screen, so that a click on one of them reads the same list.
+	useLayoutEffect(() => {
 		messagesRef.current = messages
 	}, [messages])
 
@@ -1507,9 +1508,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			}
 
 			// The dashboard can have answered this question. A choice for it must not answer the prompt that came next, or
-			// wait in the queue for one while the agent works.
-			const openAskTs = clineAskRef.current && findLast(messagesRef.current, ({ type }) => type === "ask")?.ts
-			const isForEarlierAsk = !openAskTs || askTs !== openAskTs
+			// wait in the queue for one while the agent works. The messages tell which one is open, because `clineAsk`
+			// is set only after the question is on screen.
+			const latest = findLast(messagesRef.current, ({ type, say }) => type === "ask" || say === "api_req_started")
+			const isForEarlierAsk = latest?.type !== "ask" || askTs === undefined || askTs !== latest.ts
 			const toDraft = event?.shiftKey || isForEarlierAsk
 
 			// Mark that user has responded if this is a manual click (not auto-approval)

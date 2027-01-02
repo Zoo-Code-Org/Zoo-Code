@@ -1852,6 +1852,29 @@ describe("ChatView - Follow-up Suggestions", () => {
 			}
 		})
 
+		it("sends a choice that is clicked as soon as its question shows", async () => {
+			const { queryByRole } = renderChatView()
+			const now = Date.now()
+			const clicked = new Promise<void>((resolve) => {
+				new MutationObserver((_changes, observer) => {
+					const choice = queryByRole("button", { name: "Only choice" })
+					if (!choice) return
+					observer.disconnect()
+					vscodePostMessageMock.cleanup()
+					fireEvent.click(choice)
+					resolve()
+				}).observe(document.body, { childList: true, subtree: true })
+			})
+			const task = { type: "say" as const, say: "task" as const, ts: now - 1000, text: "Initial task" }
+			mockPostMessage({ mode: "ask", customModes: [], clineMessages: [task, question(now, "Only choice")] })
+			await clicked
+
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "mode", text: "code" })
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "askResponse", askTs: now, text: "Only choice" }),
+			)
+		})
+
 		it("does not stop a choice for the open question", async () => {
 			const { getByRole, now } = await openTwoQuestions()
 			await act(async () => {
