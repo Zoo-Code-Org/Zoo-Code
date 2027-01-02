@@ -5584,7 +5584,6 @@ export class ClineProvider
 			//    overwrite a "completed" status set later.
 			const current = this.getCurrentTask()
 			if (current?.taskId === childTaskId) {
-				// Under the child's ID until it has closed, so a Stop or deletion meanwhile drops them.
 				this.taskRegistry.keepRemoteMessages(current)
 				await this.removeClineFromStack()
 			}

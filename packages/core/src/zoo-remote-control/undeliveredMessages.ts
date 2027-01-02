@@ -12,7 +12,10 @@ export class UndeliveredMessages<Message extends { remote?: boolean }> extends M
 		this.set(taskId, new Set(this.get(taskId)).add(queued))
 	}
 
-	/** Gives what is still kept for one task to another that takes over from it. */
+	/**
+	 * Gives what is still kept for one task to another that takes over from it. Keep the messages of a task that closes
+	 * under its own ID until it has closed: a Stop or a deletion meanwhile then drops them.
+	 */
 	passOn(fromTaskId: string, toTaskId: string): void {
 		for (const queued of this.get(fromTaskId) ?? []) this.keep(toTaskId, queued)
 		this.delete(fromTaskId)
