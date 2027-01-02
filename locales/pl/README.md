@@ -45,11 +45,13 @@ Zoo Code rozwija fundament stworzony przez Roo Code i stale rozszerza go o:
 - **Bardziej niezawodne workflow terminala i edycji** — poprawki przedwczesnego kończenia poleceń terminala, race condition stanu zadań, zarządzania kontekstem, edycji diff i użycia narzędzi właściwych dla providerów.
 - **Większą kontrolę nad workspace** — zarządzanie regułami, ograniczenia MCP dla poszczególnych trybów, kontrolę ścieżek multi-root, opcje reasoning modeli i akcje przeglądu zmian po ukończeniu.
 
-## Nowości w Zoo Code v3.104.0
+## Nowości w Zoo Code v3.106.0
 
-- 🤖 Nowe modele: Dodano Gemini Helium u dostawców Gemini i Vertex AI, DeepSeek V4.1 Flash 1214 oraz Claude Mythos 5.2 z Qwen4 Max u OpenCode Go.
-- 🧹 Usunięte funkcje: Zoo Code usuwa interfejs wiersza poleceń, eksperyment narzędzi niestandardowych, wbudowane proxy debugowania, automatyczny import ustawień przy uruchamianiu i lokalny hot reload webview.
-- 🛡️ Poprawki bezpieczeństwa i niezawodności: Parametry MCP marketplace, wyszukiwanie commitów Git i zamiana tekstu na mowę w Linuksie są teraz odporne na wstrzyknięcia. Zoo Code zachowuje przeplatane dane wyjściowe poleceń i MCP oraz zachowuje zgodność z punktami końcowymi Databricks.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Nielimitowany dostęp do dołączonych modeli w ramach jednej subskrypcji miesięcznej, jedno żądanie naraz. Zaloguj się przez Zoo Code, aby rozpocząć.
+- 🤖 **Nowe modele** — Claude Opus 5.6 i Sonnet 5.6 w Amazon Bedrock i Vertex AI, GPT-6 Cyber w OpenAI Native, a także nowe modele Kimi, MiMo, Mistral, GLM i 17 pozycji dodanych do OpenCode Go.
+- 🛡️ **Bezpieczeństwo i niezawodność** — Silniejsza ochrona workspace, bezpieczniejsza obsługa danych logowania, czytelniejsze błędy filtra treści i ściśle opt-in telemetria. Anulowanie zadania zatrzymuje teraz jego żądania, a zapisany model pozostaje wybrany.
+
+**[Zobacz pełne informacje o wydaniu →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Co Zoo Code może zrobić dla CIEBIE?
 

@@ -47,11 +47,13 @@ Zoo Code bouwt voort op het fundament van Roo Code en breidt dit verder uit met:
 - **Betrouwbaardere terminal- en bewerkingsworkflows** — oplossingen voor voortijdige terminalvoltooiing, race conditions in taakstatussen, contextbeheer, diff-bewerking en providerspecifiek toolgebruik.
 - **Meer controle over je workspace** — regelbeheer, MCP-beperkingen per modus, padbeheer voor multi-root-workspaces, reasoning-opties voor modellen en acties om wijzigingen bij voltooiing te beoordelen.
 
-## Nieuw in Zoo Code v3.104.0
+## Nieuw in Zoo Code v3.106.0
 
-- 🤖 Nieuwe modellen: Gemini Helium is nieuw bij de providers Gemini en Vertex AI, DeepSeek V4.1 Flash 1214 is nieuw, en Claude Mythos 5.2 met Qwen4 Max is nieuw bij OpenCode Go.
-- 🧹 Verwijderde functies: Zoo Code verwijdert de opdrachtregelinterface, het experiment met aangepaste tools, de ingebouwde debug-proxy, het automatisch importeren van instellingen bij het opstarten en de lokale webview-hot-reload.
-- 🛡️ Beveiligings- en betrouwbaarheidsfixes: Marketplace-MCP-parameters, het zoeken naar Git-commits en tekst-naar-spraak op Linux zijn nu bestand tegen injectie. Zoo Code bewaart interleaved opdracht- en MCP-uitvoer en houdt Databricks-endpoints compatibel.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Onbeperkte toegang tot de inbegrepen modellen met één maandabonnement, één verzoek tegelijk. Meld je aan met Zoo Code om te beginnen.
+- 🤖 **Nieuwe modellen** — Claude Opus 5.6 en Sonnet 5.6 op Amazon Bedrock en Vertex AI, GPT-6 Cyber op OpenAI Native, plus nieuwe modellen van Kimi, MiMo, Mistral, GLM en 17 toevoegingen aan OpenCode Go.
+- 🛡️ **Beveiliging en betrouwbaarheid** — Sterkere workspace-beveiliging, veiliger omgaan met referenties, duidelijkere contentfilter-fouten en strikt opt-in telemetrie. Annuleren van een taak stopt nu ook de verzoeken, en je opgeslagen model blijft geselecteerd.
+
+**[Bekijk de volledige release notes →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Wat kan Zoo Code voor JOU doen?
 

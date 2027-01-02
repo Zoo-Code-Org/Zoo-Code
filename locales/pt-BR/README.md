@@ -47,11 +47,13 @@ O Zoo Code aproveita a base criada pelo Roo Code e continua ampliando-a com:
 - **Workflows de terminal e edição mais confiáveis** — correções para encerramento prematuro do terminal, race conditions no estado das tarefas, gerenciamento de contexto, edição de diff e uso de ferramentas específicas de cada provider.
 - **Mais controle sobre seu workspace** — gerenciamento de regras, restrições de MCP por modo, controles de caminhos multi-root, opções de reasoning dos modelos e ações para revisar alterações ao concluir uma tarefa.
 
-## Novidades do Zoo Code v3.104.0
+## Novidades do Zoo Code v3.106.0
 
-- 🤖 Novos modelos: Adicionados Gemini Helium nos provedores Gemini e Vertex AI, DeepSeek V4.1 Flash 1214, e Claude Mythos 5.2 com Qwen4 Max no OpenCode Go.
-- 🧹 Remoções importantes: O Zoo Code remove a interface de linha de comando, o experimento de ferramentas personalizadas, o proxy de depuração integrado, a importação automática de configurações na inicialização e o hot reload do webview local.
-- 🛡️ Correções de segurança e confiabilidade: Os parâmetros MCP do marketplace, a busca de commits do Git e a conversão de texto em voz no Linux agora resistem a injeção. O Zoo Code preserva a saída intercalada de comandos e MCP e mantém a compatibilidade com endpoints do Databricks.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Acesso ilimitado aos modelos incluídos com uma assinatura mensal, uma solicitação por vez. Entre com o Zoo Code para começar.
+- 🤖 **Novos modelos** — Claude Opus 5.6 e Sonnet 5.6 no Amazon Bedrock e Vertex AI, GPT-6 Cyber no OpenAI Native, além de novos modelos da Kimi, MiMo, Mistral, GLM e 17 adições ao OpenCode Go.
+- 🛡️ **Segurança e confiabilidade** — Proteções de workspace mais fortes, tratamento de credenciais mais seguro, erros de filtro de conteúdo mais claros e telemetria estritamente opt-in. Cancelar uma tarefa agora interrompe as solicitudes dela, e seu modelo salvo permanece selecionado.
+
+**[Ver as notas de versão completas →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## O que o Zoo Code pode fazer por VOCÊ?
 

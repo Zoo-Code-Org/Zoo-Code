@@ -46,11 +46,13 @@ Zoo Code dikembangkan di atas fondasi yang dibuat oleh Roo Code dan terus memper
 - **Workflow terminal dan pengeditan yang lebih andal** — perbaikan untuk terminal yang selesai terlalu dini, race condition status task, pengelolaan konteks, pengeditan diff, dan penggunaan tool khusus provider.
 - **Kontrol lebih besar atas workspace kamu** — pengelolaan rules, pembatasan MCP per mode, kontrol path multi-root, opsi reasoning model, dan tindakan untuk meninjau perubahan saat selesai.
 
-## Yang baru di Zoo Code v3.104.0
+## Yang baru di Zoo Code v3.106.0
 
-- 🤖 Model baru: Menambahkan Gemini Helium pada penyedia Gemini dan Vertex AI, DeepSeek V4.1 Flash 1214, serta Claude Mythos 5.2 dengan Qwen4 Max di OpenCode Go.
-- 🧹 Penghapusan besar: Zoo Code menghapus antarmuka baris perintah, eksperimen tool kustom, proxy debug bawaan, impor pengaturan otomatis saat mulai, dan hot reload webview lokal.
-- 🛡️ Perbaikan keamanan dan keandalan: Parameter MCP marketplace, pencarian commit Git, dan text-to-speech Linux kini tahan terhadap injeksi. Zoo Code menjaga output perintah dan MCP yang saling berselang serta menjaga kompatibilitas endpoint Databricks.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Akses tanpa batas ke model yang disertakan dengan satu langganan bulanan, satu permintaan pada satu waktu. Masuk dengan Zoo Code untuk memulai.
+- 🤖 **Model baru** — Claude Opus 5.6 dan Sonnet 5.6 di Amazon Bedrock dan Vertex AI, GPT-6 Cyber di OpenAI Native, ditambah model baru dari Kimi, MiMo, Mistral, GLM, dan 17 penambahan di OpenCode Go.
+- 🛡️ **Keamanan dan keandalan** — Perlindungan workspace yang lebih kuat, penanganan kredensial yang lebih aman, error filter konten yang lebih jelas, dan telemetri sepenuhnya opt-in. Membatalkan tugas kini menghentikan permintaannya, dan model tersimpan kamu tetap terpilih.
+
+**[Lihat catatan rilis lengkap →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Apa yang Bisa Zoo Code Lakukan Untuk ANDA?
 

@@ -46,11 +46,13 @@ Zoo Code, Roo Code की बनाई नींव पर आगे बढ़�
 - **ज़्यादा भरोसेमंद terminal और editing workflows** — terminal के समय से पहले पूरा होने, task-state race conditions, context management, diff editing और provider-specific tool use से जुड़ी समस्याओं के fixes।
 - **अपने workspace पर ज़्यादा control** — rules management, हर mode के लिए MCP restrictions, multi-root path controls, model reasoning options और completion changes की review actions।
 
-## Zoo Code v3.104.0 में नया क्या है
+## Zoo Code v3.106.0 में नया क्या है
 
-- 🤖 नए मॉडल: Gemini और Vertex AI प्रदाताओं पर Gemini Helium, DeepSeek V4.1 Flash 1214, और OpenCode Go पर Qwen4 Max के साथ Claude Mythos 5.2 जोड़े गए हैं।
-- 🧹 महत्वपूर्ण हटाए गए फ़ीचर: Zoo Code कमांड-लाइन इंटरफ़ेस, कस्टम टूल प्रयोग, बिल्ट-इन डिबग प्रॉक्सी, स्टार्टअप पर सेटिंग्स का स्वतः इंपोर्ट, और लोकल webview हॉट रीलोड हटाता है।
-- 🛡️ सुरक्षा और विश्वसनीयता सुधार: Marketplace MCP पैरामीटर, Git कमिट खोज, और Linux टेक्स्ट-टू-स्पीच अब इंजेक्शन का प्रतिरोध करते हैं। Zoo Code बिचौलिक आदेश और MCP आउटपुट सुरक्षित रखता है और Databricks एंडपॉइंट के अनुकूल रहता है।
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — एक मासिक सदस्यता के साथ शामिल मॉडल तक असीमित पहुँच, एक समय में एक रिक्वेस्ट। शुरू करने के लिए Zoo Code से साइन इन करें।
+- 🤖 **नए मॉडल** — Amazon Bedrock और Vertex AI पर Claude Opus 5.6 और Sonnet 5.6, OpenAI Native पर GPT-6 Cyber, साथ ही Kimi, MiMo, Mistral, GLM के नए मॉडल और OpenCode Go में 17 जोड़।
+- 🛡️ **सुरक्षा और विश्वसनीयता** — मज़बूत workspace सुरक्षा, सुरक्षित क्रेडेंशियल हैंडलिंग, स्पष्ट content-filter त्रुटियाँ, और पूरी तरह opt-in टेलीमेट्री। टास्क रद्द करने पर अब उसके रिक्वेस्ट रुक जाते हैं, और तुम्हारा सेव किया हुआ मॉडल चयनित रहता है।
+
+**[पूरी रिलीज़ नोट्स देखें →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Zoo Code आपके लिए क्या कर सकता है?
 

@@ -45,11 +45,13 @@ Zoo Code는 Roo Code가 만든 기반 위에서 다음 기능을 더하며 계�
 - **더 안정적인 터미널 및 편집 워크플로우** — 터미널 조기 완료, 작업 상태 경합, 컨텍스트 관리, diff 편집, 프로바이더별 도구 사용 문제를 수정.
 - **워크스페이스를 더 세밀하게 제어** — 규칙 관리, 모드별 MCP 제한, 멀티 루트 경로 제어, 모델 reasoning 옵션, 완료 시 변경 사항 검토 작업을 제공.
 
-## Zoo Code v3.104.0의 새로운 기능
+## Zoo Code v3.106.0의 새로운 기능
 
-- 🤖 새 모델: Gemini 및 Vertex AI 제공업체에 Gemini Helium과 DeepSeek V4.1 Flash 1214를 추가하고, OpenCode Go에 Qwen4 Max와 함께 Claude Mythos 5.2를 추가했습니다.
-- 🧹 기능 제거: Zoo Code에서 명령줄 인터페이스, 사용자 지정 도구 실험, 내장 디버그 프록시, 시작 시 설정 자동 가져오기, 로컬 webview 핫 리로드를 제거했습니다.
-- 🛡️ 보안 및 안정성 수정: Marketplace MCP 매개변수, Git 커밋 검색, Linux 텍스트 음성 변환이 이제 삽입 공격을 방어합니다. Zoo Code는 명령과 MCP 출력이 섞여도 보존하며 Databricks 엔드포인트와의 호환성을 유지합니다.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — 월간 구독 하나로 포함된 모델을 무제한 이용하고, 요청은 한 번에 하나씩 처리됩니다. Zoo Code로 로그인하여 시작하세요.
+- 🤖 **새 모델** — Amazon Bedrock과 Vertex AI에서 Claude Opus 5.6 및 Sonnet 5.6, OpenAI Native에서 GPT-6 Cyber, Kimi, MiMo, Mistral, GLM의 새 모델, OpenCode Go에 17개 모델 추가.
+- 🛡️ **보안과 안정성** — 강화된 워크스페이스 보호, 더 안전한 자격 증명 처리, 더 명확한 콘텐츠 필터 오류, 완전한 옵트인 원격 측정. 작업을 취소하면 이제 요청도 중단되고, 저장한 모델이 선택된 상태로 유지됩니다.
+
+**[전체 릴리스 노트 보기 →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Zoo Code가 당신을 위해 무엇을 할 수 있을까요?
 

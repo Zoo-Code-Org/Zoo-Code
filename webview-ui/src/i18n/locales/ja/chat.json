@@ -332,11 +332,12 @@
 		"title": "Zoo Code {{version}} リリース",
 		"support": "<githubLink>GitHub</githubLink>でスターを付けて Zoo Code を応援してください。",
 		"release": {
-			"heading": "Zoo Code v3.104.0 の新機能",
-			"highlight0": "🤖 モデル：Gemini と Vertex AI プロバイダーで Gemini Helium と DeepSeek V4.1 Flash 1214 を追加し、OpenCode Go で Qwen4 Max と合わせて Claude Mythos 5.2 を追加しました。",
+			"heading": "Zoo Code v3.106.0 の新機能",
+			"highlight0": "🤖 新モデル：Amazon Bedrock と Vertex AI で Claude Opus 5.6 と Sonnet 5.6 を追加、OpenAI Native で GPT-6 Cyber、Kimi K3.1 Pro と K3.2 Flash、MiMo V2.6、Qwen Code の既定を coder-model に変更、OpenCode Go カタログに 17 の新モデル、Mistral 5 プレビュー 2 種、GLM-5.3-FlashX-Legal。",
 			"highlight0Url": "https://docs.zoocode.dev/",
-			"highlight1": "🧹 機能削除：Zoo Code からコマンドラインインターフェイス、カスタムツールの実験、組み込みデバッグプロキシ、起動時の設定自動インポート、ローカル webview のホットリロードを削除しました。",
-			"highlight2": "🛡️ セキュリティと信頼性の修正：マーケットプレイスの MCP パラメーター、Git コミット検索、Linux のテキスト読み上げがインジェクションに耐えるようになりました。コマンドと MCP の出力が入り混じっても保持され、Databricks エンドポイントとの互換性を保ちます。"
+			"highlight1": "🎛️ Zoo Pass：月額プラン 1 つで、含まれるモデルを無制限に利用。Zoo Code でサインインして利用できます。タスクをキャンセルするとリクエストも停止し、Zoo Pass は一度に 1 件のリクエストを実行し、保存したモデルが選択されたままになります。",
+			"highlight1Url": "https://www.zoocode.dev/dashboard/zoo-pass",
+			"highlight2": "🛡️ セキュリティと正確なエラー表示：タスクストレージ、apply_patch の削除、コードインデックス、プロジェクトのモードルールがパス脱出を防御し、シンボリックリンクされたワークスペースで .rooignore ルールが適用され、XLSX整形は上限内に収まり、インライン Vertex 認証情報はサービスアカウントに限定され、コンテンツフィルターによる停止は原因を表示し、テレメトリーは完全にオプトイン制です。"
 		}
 	},
 	"costs": {

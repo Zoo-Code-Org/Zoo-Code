@@ -47,11 +47,13 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 - **Daha güvenilir terminal ve düzenleme iş akışları** — terminalin erken tamamlanması, görev durumu yarış koşulları, bağlam yönetimi, diff düzenleme ve sağlayıcıya özel araç kullanımı için düzeltmeler.
 - **Çalışma alanın üzerinde daha fazla kontrol** — kural yönetimi, mod başına MCP kısıtlamaları, çok köklü yol denetimleri, model reasoning seçenekleri ve tamamlanan değişiklikleri inceleme eylemleri.
 
-## Zoo Code v3.104.0'deki yenilikler
+## Zoo Code v3.106.0'daki yenilikler
 
-- 🤖 Yeni modeller: Gemini ve Vertex AI sağlayıcılarına Gemini Helium, DeepSeek V4.1 Flash 1214; OpenCode Go'ya da Qwen4 Max ile birlikte Claude Mythos 5.2 eklendi.
-- 🧹 Kaldırılan özellikler: Zoo Code; komut satırı arayüzünü, özel araç deneyini, yerleşik hata ayıklama proxy'sini, başlangıçta ayarların otomatik içe aktarılmasını ve yerel webview hot reload özelliğini kaldırır.
-- 🛡️ Güvenlik ve güvenilirlik düzeltmeleri: Marketplace MCP parametreleri, Git commit araması ve Linux metin okuma artık enjeksiyona karşı dirençli. Zoo Code, komut ve MCP çıktılarının iç içe geçmiş halini korur ve Databricks uç noktalarıyla uyumluluğu sürdürür.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Aylık tek abonelikle dahil modellere sınırsız erişim, aynı anda tek istek. Başlamak için Zoo Code ile oturum açın.
+- 🤖 **Yeni modeller** — Amazon Bedrock ve Vertex AI'de Claude Opus 5.6 ve Sonnet 5.6, OpenAI Native'de GPT-6 Cyber, ayrıca Kimi, MiMo, Mistral, GLM'den yeni modeller ve OpenCode Go'ya 17 ekleme.
+- 🛡️ **Güvenlik ve güvenilirlik** — Daha güçlü workspace koruması, daha güvenli kimlik bilgisi yönetimi, daha anlaşılır içerik filtresi hataları ve tamamen opt-in telemetri. Bir görevi iptal etmek artık isteklerini de durduruyor ve kaydedilen modelin seçimi korunuyor.
+
+**[Tam sürüm notlarını görüntüle →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?
 

@@ -47,11 +47,13 @@ Zoo Code parteix de la base creada per Roo Code i continua ampliant-la amb:
 - **Fluxos de terminal i edició més fiables** — correccions per a la finalització prematura del terminal, les condicions de cursa en l'estat de les tasques, la gestió del context, l'edició de diff i l'ús d'eines específiques de cada proveïdor.
 - **Més control sobre el teu espai de treball** — gestió de regles, restriccions MCP per mode, controls de rutes multiarrel, opcions de raonament dels models i accions per revisar els canvis en completar una tasca.
 
-## Novetats de Zoo Code v3.104.0
+## Novetats de Zoo Code v3.106.0
 
-- 🤖 Nous models: Afegeix Gemini Helium als proveïdors Gemini i Vertex AI, DeepSeek V4.1 Flash 1214, i Claude Mythos 5.2 amb Qwen4 Max a OpenCode Go.
-- 🧹 Eliminacions importants: Zoo Code elimina la interfície de línia d'ordres, l'experiment d'eines personalitzades, el servidor intermediari de depuració integrat, la importació automàtica d'ajustos en iniciar i la recàrrega en calent del webview local.
-- 🛡️ Correccions de seguretat i fiabilitat: Els paràmetres MCP del marketplace, la cerca de commits de Git i la text-to-speech de Linux ara resisteixen la injecció. Zoo Code preserva la sortida intercalada d'ordres i MCP i manté la compatibilitat dels endpoints de Databricks.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Accés il·limitat als models inclosos amb una subscripció mensual, una petició alhora. Inicia la sessió amb Zoo Code per començar.
+- 🤖 **Nous models** — Claude Opus 5.6 i Sonnet 5.6 a Amazon Bedrock i Vertex AI, GPT-6 Cyber a OpenAI Native, més models nous de Kimi, MiMo, Mistral, GLM i 17 addicions a OpenCode Go.
+- 🛡️ **Seguretat i fiabilitat** — Proteccions de workspace més fortes, gestió de credencials més segura, errors de filtre de contingut més clars i telemetria estrictament opcional. Cancel·lar una tasca ara atura les seves peticions i el teu model desat es manté seleccionat.
+
+**[Consulta les notes de la versió completa →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Què pot fer Zoo Code per TU?
 

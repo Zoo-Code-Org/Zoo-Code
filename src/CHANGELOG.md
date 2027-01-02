@@ -1,5 +1,77 @@
 # Zoo Code Changelog
 
+## [3.106.0]
+
+- **New models:** Add Claude Opus 5.6 and Sonnet 5.6 to Amazon Bedrock and Google Vertex AI, GPT-6 Cyber to OpenAI Native, Kimi K3.1 Pro and K3.2 Flash, MiMo V2.6, coder-model as the Qwen Code default, 17 new OpenCode Go catalog models, two Mistral 5 previews, and GLM-5.3-FlashX-Legal.
+- **New features:** Add a cross-mode subtasks auto-approve option, and land the first part of the Zoo remote control protocol: message and command schemas, the HTTP client, and opt-in availability checks for signed-in Zoo Gateway users.
+- **Zoo Gateway and Zoo Pass reliability:** Canceling a task now stops Zoo Gateway and Zoo Pass requests. The Zoo Pass service puts your requests in order, and your saved model stays selected when the catalog does not list it.
+- **Security hardening:** Task storage, apply_patch deletes, code indexing, and project mode rules now resist path escapes. Symlinked workspaces now enforce .rooignore rules. XLSX formatting stays within bounded limits. Inline Vertex credentials are limited to service accounts, and the stored Zoo Gateway URL is gone.
+- **Honest failures:** Content-filter stops show their stop reason and save usage before the retry prompt. Terminated streams show available causes. Task history survives storage and locking failures. Telemetry is strictly opt-in.
+
+### New Features
+
+- Add a cross-mode subtasks auto-approve option. With Auto-approve and Subtasks on, Zoo Code can run cross-mode `new_task` delegation without a prompt, while Mode auto-approve keeps governing `switch_mode` asks. The option is off by default (#3196 by @app/zoomote, PR #3231 by @app/zoomote)
+- Define the remote control message and command schemas, add the HTTP client that the extension uses to talk to Zoo, and gate availability on the Zoo Gateway provider, sign-in, and an explicit opt-in. This is part 1 of 4 of the remote control stack (PR #3148 by @JamesRobert20)
+
+### New Models
+
+- Add Claude Opus 5.6 and Claude Sonnet 5.6, Mistral 5 previews with published cached-input pricing, and GLM-5.3-FlashX-Legal to the provider catalogs. Sonnet 5.6 always thinks adaptively, and the new Claude models join the prompt-caching path (PR #3166 by @app/zoomote)
+- Add Claude Opus 5.6 and Sonnet 5.6 to Amazon Bedrock and Google Vertex AI, with Bedrock global inference profiles and the same Anthropic list pricing as the existing 5.5 partner entries (PR #3215 by @app/zoomote)
+- Add Claude Fable 5.2 and Claude Mythos 5.2 to Amazon Bedrock and Google Vertex AI, with global inference profiles, adaptive thinking on Bedrock, and the Vertex thinking binding beta header (PR #3143 by @app/zoomote)
+- Add Kimi K3.2 Flash to Moonshot and Kimi Code. It is Kimi's first Flash model with a 1M-token window and flat pricing across the window (PR #3213 by @app/zoomote)
+- Add MiMo V2.6 Pro, Flash, and Pro Ultraspeed to the Xiaomi MiMo provider with V2.6 Pro as the new default, remove MiMo V2.5 Pro and V2.5 and move saved selections to V2.6, and make the Qwen Code `coder-model` alias the default. Apply the December price changes for gemini-3.8-flash, gemini-4-carbon, and gemini-4-argon on the Gemini API and Vertex AI, and deprecate gemini-4-argon on the Gemini API (PR #3219 by @app/zoomote)
+- Add 17 missing models to the OpenCode Go catalog, including GLM-5.4, Kimi K3.2 Flash, MiniMax-M4, Claude Haiku 5.5, and Grok 4.7, and add the generic `chat-latest` model to the OpenAI catalog (PR #3220 by @app/zoomote)
+- Add GPT-6 Cyber to the OpenAI Native catalog with a 1,050,000-token context window, and use the request tier for cost accounting when a response omits it (PR #3234 by @app/zoomote)
+
+### Provider Changes
+
+- Replace the LM Studio SDK with plain HTTP model discovery and loading. Zoo Code tries the native v1, native v0, and OpenAI-compatible lists in order, keeps saved aliases, and asks you to reselect a saved model that the catalog cannot resolve (PR #2170 by @app/renovate)
+- Fix: Use Claude Sonnet 4.5 as the Zoo Gateway default now that Sonnet 4 left the catalog, and keep a configured model that the catalog no longer lists visible in the picker and settings (#2490 by @myk1yt, PR #3187 by @JamesRobert20)
+- Fix: Keep the saved Zoo Pass model visible in the picker and settings when the pass catalog does not list it, instead of silently showing a different model (PR #3190 by @JamesRobert20)
+- Fix: Stop Zoo Gateway and Zoo Pass requests when you cancel a task, so a stopped condense no longer delays the next Zoo Pass request (PR #3214 by @JamesRobert20)
+- Keep Condense available in both task header states, and give main requests, condense, and title generation one Zoo Pass slot per extension host, so queued requests no longer collide (PR #3212 by @app/zoomote)
+- Fix: Let the Zoo Pass service put requests in order for each account, so ordering covers requests from every VS Code window and computer and the extension-side request slot is gone (PR #3237 by @JamesRobert20)
+- Add the standard Kimi K3.1 Pro tier to OpenCode Go, and correct its Haiku 5.5 and Qwen long-context pricing so Zoo Code calculates costs above the token thresholds at the published rates (PR #3229 by @app/zoomote)
+- Fix: Honor MiniMax request settings on OpenCode Go. Zoo Code sends the maximum output size and reasoning effort for M4 and M3.1 Flash, omits the unsupported temperature for M4, and updates the international GLM-5 prices (PR #3232 by @app/zoomote)
+- Fix: Send earlier reasoning back to Beam models, so reflection/beam tasks keep working from the second message on Zoo Gateway and Vercel AI Gateway (#3218 by @JamesRobert20, PR #3217 by @JamesRobert20)
+
+### Security and Hardening
+
+- Fix: Prevent path traversal in task storage. Task IDs must be valid directory names on all supported platforms, and task creation, history lookup, scans, migration, and deletion reject invalid IDs (PR #3053 by @app/coderabbitai)
+- Fix: Check the resolved directory entry before apply_patch deletes a file, and ask for approval when the requested path, the resolved path, or a protected file rule requires it (PR #3046 by @app/coderabbitai)
+- Fix: Keep code indexing reads inside the workspace. One shared reader skips paths outside the workspace, symlinks below the root, non-regular files, and oversized files, and checks the opened file identity before reading (PR #3043 by @app/coderabbitai)
+- Fix: Enforce .rooignore rules in symlinked workspaces by checking the requested path, the physical workspace name, and the resolved file target through realpath (PR #2996 by @app/coderabbitai)
+- Fix: Keep project mode rule reads and exports inside the workspace, validate fallback .roomodes entries against the mode schema, and refuse project imports while .roo points outside the workspace (PR #2994 by @app/coderabbitai)
+- Fix: Restrict inline Vertex credentials to valid service accounts. Zoo Code accepts a valid RSA signing key with a service account email, rejects other credential types, and falls back to the configured key file (PR #2992 by @app/coderabbitai)
+- Remove the stored Zoo Gateway URL. Gateway and Zoo Pass discovery and chat now use the configured sign-in server and fixed service paths, so a stale or imported URL cannot select a request destination (PR #3000 by @app/coderabbitai)
+- Limit XLSX formatting work and output. Formatting stops at 50,000 rows per sheet, 250,000 scanned columns, and 1,048,576 returned characters, keeps complete rows, and shows a notice when a limit is reached (PR #3034 by @app/coderabbitai)
+
+### Reliability and Fixes
+
+- Fix: Show content-filter and refusal stops with their stop reason, save the available tokens, cache usage, and cost before the retry prompt, and resend only on an explicit approval, even when auto-approval is on (#2769 by @edelauna, PR #2771 by @app/zoomote)
+- Fix: Hoist tool_result blocks to the front of replayed user turns, so Anthropic no longer rejects resumed tasks whose history contains split tool results with a 400 error (#1259 by @nh2, PR #2886 by @gh311)
+- Fix: Show available causes of terminated API streams and keep the original exception, instead of showing only the word terminated (#2735 by @cartridgebasic, PR #2736 by @cartridgebasic)
+- Fix: Preserve task history through storage and locking failures by queueing same-process writers per canonical file path and giving concurrent hosts more time for large writes (PR #2742 by @cartridgebasic)
+- Fix: List all open workspace roots in the task's environment details, so the model can see work in other open folders while relative paths still resolve from the task's working directory (PR #2753 by @cartridgebasic)
+- Fix: Make telemetry strictly opt-in. The unset consent state no longer sends events in the extension or the webview, and the About checkbox starts clear (#3184 by @edelauna, PR #3185 by @app/zoomote)
+- Fix: Keep the empty chat when you start a New Task right after Stop, instead of the stopped task reappearing over it (#3252 by @JamesRobert20, PR #3253 by @JamesRobert20)
+- Fix: Persist the terminal output preview size. The stored value now reaches the execute-command tool and the settings page instead of always falling back to medium (#3055 by @ru-wang, PR #3161 by @ru-wang)
+- Fix: Remove the model tips from the model picker hint, so the picker no longer recommends a possibly unavailable model or a "free" search (#643 by @awschmeder, PR #3189 by @JamesRobert20)
+- Fix: Try OpenID Connect discovery for MCP OAuth issuers whose authorization server metadata is not at the MCP well-known path, which unblocks Keycloak and similar setups (#3194 by @PavelLupanov, PR #3199 by @nabeelbaghoor)
+- Fix: Spawn DCG with an explicit --agent zoo, so agent auto-detection can no longer consume the 3-second budget and fail guarded commands as timeouts (#2400 by @nymanyim, PR #2877 by @gh311)
+- Collapse the duplicate phase-less timeout error into the single phase-aware definition, so Friendli model discovery deadlines report the correct phase (PR #2627 by @easonLiangWorldedtech)
+
+### Internal and Tooling
+
+- Read task abandonment from the run-state kernel, so an abandon request sent before an abort no longer marks the task abandoned (#1798 by @edelauna, PR #3172 by @edelauna)
+- Read task initialization from the run-state phase, so webview waiters stay correct through completion (PR #3173 by @edelauna)
+- Route task stream, ask, and turn writes through the run-state kernel, with task-local ask IDs that stop an older ask from settling a newer approval (#1804 by @edelauna, PR #3183 by @edelauna)
+- Fix: Resolve package bin entries for Stryker and vitest spawns and fail loudly on a dead launch, so the Windows mutation gate no longer reports a green pass that never ran (#2715 by @easonLiangWorldedtech, PR #2894 by @gh311)
+- Fix: Wait for the Save As picker value in the worktree draft E2E test, so the suite no longer races VS Code's asynchronous filename update (#3150 by @edelauna, PR #3151 by @app/zoomote)
+- Reduce Windows CI test lane time by trimming heavy import trees, the webview pretest bundle, and Turbo cache churn (PR #3171 by @app/zoomote)
+- Add the Requesty cancellation TLA+ specification with its model configurations (PR #3165 by @easonLiangWorldedtech)
+- Add the abort bridge carrier TLA+ specification (PR #2960 by @easonLiangWorldedtech)
+
 ## [3.104.1]
 
 The v3.104.0 release notes announced Zoo Pass, but the v3.104.0 build went out without its code. This patch release ships the Zoo Pass provider and its follow-up provider-order and pill fix. No other code changed in this patch.

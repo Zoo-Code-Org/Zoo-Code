@@ -46,11 +46,13 @@ Zoo Code は Roo Code が築いた基盤を引き継ぎ、次の機能で拡張�
 - **より信頼性の高いターミナルと編集ワークフロー** — ターミナルの早期完了、タスク状態の競合、コンテキスト管理、diff 編集、プロバイダー固有のツール利用に関する問題を修正。
 - **ワークスペースをより細かく制御** — ルール管理、モードごとの MCP 制限、マルチルートのパス制御、モデルの reasoning オプション、完了時の変更レビュー操作を追加。
 
-## Zoo Code v3.104.0 の新機能
+## Zoo Code v3.106.0 の新機能
 
-- 🤖 モデル：Gemini と Vertex AI プロバイダーで Gemini Helium と DeepSeek V4.1 Flash 1214 を追加し、OpenCode Go で Qwen4 Max と合わせて Claude Mythos 5.2 を追加しました。
-- 🧹 機能削除：Zoo Code からコマンドラインインターフェイス、カスタムツールの実験、組み込みデバッグプロキシ、起動時の設定自動インポート、ローカル webview のホットリロードを削除しました。
-- 🛡️ セキュリティと信頼性の修正：マーケットプレイスの MCP パラメーター、Git コミット検索、Linux のテキスト読み上げがインジェクションに耐えるようになりました。コマンドと MCP の出力が入り混じっても保持され、Databricks エンドポイントとの互換性を保ちます。
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — 月額サブスクリプション 1 つで、含まれるモデルを無制限に利用できます。リクエストは一度に 1 件ずつ処理されます。Zoo Code でサインインして始めましょう。
+- 🤖 **新モデル** — Amazon Bedrock と Vertex AI で Claude Opus 5.6 と Sonnet 5.6 を追加、OpenAI Native で GPT-6 Cyber、Kimi、MiMo、Mistral、GLM の新モデル、OpenCode Go に 17 モデルを追加。
+- 🛡️ **セキュリティと信頼性** — ワークスペース保護の強化、より安全な認証情報の取り扱い、わかりやすいコンテンツフィルターのエラー表示、完全なオプトイン制のテレメトリー。タスクをキャンセルするとリクエストも停止し、保存したモデルが選択されたままになります。
+
+**[完全なリリースノートを見る →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Zoo Codeがあなたのためにできること
 

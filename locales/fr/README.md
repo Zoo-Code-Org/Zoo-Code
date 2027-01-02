@@ -47,11 +47,13 @@ Zoo Code s'appuie sur les fondations créées par Roo Code et continue de les en
 - **Des workflows de terminal et d'édition plus fiables** — correctifs pour les fins prématurées de commandes dans le terminal, les conditions de concurrence liées à l'état des tâches, la gestion du contexte, l'édition de diff et l'utilisation d'outils propres aux providers.
 - **Davantage de contrôle sur ton espace de travail** — gestion des règles, restrictions MCP par mode, contrôle des chemins multi-root, options de raisonnement des modèles et actions de vérification des modifications à la fin d'une tâche.
 
-## Nouveautés de Zoo Code v3.104.0
+## Nouveautés de Zoo Code v3.106.0
 
-- 🤖 Nouveaux modèles : Ajout de Gemini Helium sur les fournisseurs Gemini et Vertex AI, de DeepSeek V4.1 Flash 1214, et de Claude Mythos 5.2 avec Qwen4 Max sur OpenCode Go.
-- 🧹 Suppressions majeures : Zoo Code supprime l'interface en ligne de commande, l'expérimentation des outils personnalisés, le proxy de débogage intégré, l'importation automatique des paramètres au démarrage et le rechargement à chaud du webview local.
-- 🛡️ Correctifs de sécurité et de fiabilité : Les paramètres MCP du marketplace, la recherche de commits Git et la synthèse vocale sous Linux résistent désormais à l'injection. Zoo Code préserve la sortie entrelacée des commandes et des outils MCP et garde la compatibilité des endpoints Databricks.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Accès illimité aux modèles inclus avec un abonnement mensuel, une requête à la fois. Connecte-toi avec Zoo Code pour commencer.
+- 🤖 **Nouveaux modèles** — Claude Opus 5.6 et Sonnet 5.6 sur Amazon Bedrock et Vertex AI, GPT-6 Cyber sur OpenAI Native, plus de nouveaux modèles Kimi, MiMo, Mistral, GLM et 17 ajouts à OpenCode Go.
+- 🛡️ **Sécurité et fiabilité** — Protections de workspace renforcées, gestion des identifiants plus sûre, erreurs de filtre de contenu plus claires et télémétrie strictement opt-in. Annuler une tâche arrête maintenant ses requêtes et ton modèle enregistré reste sélectionné.
+
+**[Voir les notes de version complètes →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## Que peut faire Zoo Code pour VOUS ?
 

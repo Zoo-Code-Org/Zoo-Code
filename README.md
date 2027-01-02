@@ -46,11 +46,13 @@ Zoo Code builds on the foundation created by Roo Code and continues to expand it
 - **More dependable terminal and editing workflows** — fixes for premature terminal completion, task-state races, context management, diff editing, and provider-specific tool use.
 - **More control over your workspace** — rules management, per-mode MCP restrictions, multi-root path controls, model reasoning options, and completion change review actions.
 
-## What is new in Zoo Code v3.104.0
+## What is new in Zoo Code v3.106.0
 
-- 🤖 New models: Add Gemini Helium on the Gemini and Vertex AI providers, DeepSeek V4.1 Flash 1214, and Claude Mythos 5.2 with Qwen4 Max on OpenCode Go.
-- 🧹 Breaking removals: Zoo Code removes the command-line interface, the custom tools experiment, the built-in debug proxy, automatic settings import at startup, and localhost webview hot reload.
-- 🛡️ Security and reliability fixes: Marketplace MCP parameters, Git commit search, and Linux text-to-speech now resist injection. Zoo Code preserves interleaved command and MCP output and keeps Databricks endpoints compatible.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Get unlimited access to included models with one monthly subscription, one request at a time. Sign in with Zoo Code to get started.
+- 🤖 **New models** — Claude Opus 5.6 and Sonnet 5.6 on Amazon Bedrock and Vertex AI, GPT-6 Cyber on OpenAI Native, plus new models from Kimi, MiMo, Mistral, GLM, and 17 additions to OpenCode Go.
+- 🛡️ **Security & reliability** — Stronger workspace protections, safer credential handling, clearer content-filter errors, and strictly opt-in telemetry. Canceling a task now stops its requests, and your saved model stays selected.
+
+**[View full release notes →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 <details>
   <summary>🌐 Available languages</summary>

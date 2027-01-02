@@ -47,11 +47,13 @@ Zoo Code parte de los cimientos creados por Roo Code y continúa ampliándolos c
 - **Flujos de terminal y edición más fiables** — correcciones para la finalización prematura del terminal, las condiciones de carrera del estado de las tareas, la gestión del contexto, la edición de diff y el uso de herramientas específicas de cada proveedor.
 - **Más control sobre tu espacio de trabajo** — gestión de reglas, restricciones de MCP por modo, controles de rutas multirraíz, opciones de razonamiento de modelos y acciones para revisar los cambios al completar una tarea.
 
-## Novedades de Zoo Code v3.104.0
+## Novedades de Zoo Code v3.106.0
 
-- 🤖 Nuevos modelos: Se añaden Gemini Helium en los proveedores Gemini y Vertex AI, DeepSeek V4.1 Flash 1214, y Claude Mythos 5.2 con Qwen4 Max en OpenCode Go.
-- 🧹 Eliminaciones importantes: Zoo Code elimina la interfaz de línea de comandos, el experimento de herramientas personalizadas, el proxy de depuración integrado, la importación automática de ajustes al inicio y la recarga en caliente del webview local.
-- 🛡️ Correcciones de seguridad y fiabilidad: Los parámetros MCP del marketplace, la búsqueda de commits de Git y la síntesis de voz en Linux ahora resisten la inyección. Zoo Code conserva la salida intercalada de comandos y MCP y mantiene la compatibilidad con los endpoints de Databricks.
+- 🎛️ **[Zoo Pass](https://www.zoocode.dev/dashboard/zoo-pass)** — Acceso ilimitado a los modelos incluidos con una suscripción mensual, una solicitud a la vez. Inicia sesión con Zoo Code para empezar.
+- 🤖 **Nuevos modelos** — Claude Opus 5.6 y Sonnet 5.6 en Amazon Bedrock y Vertex AI, GPT-6 Cyber en OpenAI Native, más nuevos modelos de Kimi, MiMo, Mistral, GLM y 17 adiciones a OpenCode Go.
+- 🛡️ **Seguridad y fiabilidad** — Protecciones de workspace más fuertes, manejo de credenciales más seguro, errores de filtro de contenido más claros y telemetría estrictamente opcional. Cancelar una tarea ahora detiene sus solicitudes y tu modelo guardado permanece seleccionado.
+
+**[Ver las notas de la versión completas →](https://github.com/Zoo-Code-Org/Zoo-Code/blob/main/CHANGELOG.md)**
 
 ## ¿Qué puede hacer Zoo Code por TI?
 
