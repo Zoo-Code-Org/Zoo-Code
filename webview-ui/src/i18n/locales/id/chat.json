@@ -362,11 +362,11 @@
 		"support": "Dukung Zoo Code dengan memberi kami bintang di <githubLink>GitHub</githubLink>.",
 		"release": {
 			"heading": "Yang baru di Zoo Code v3.106.0",
-			"highlight0": "🤖 Model baru: Claude Opus 5.6 dan Sonnet 5.6 kini di Amazon Bedrock dan Vertex AI, GPT-6 Cyber di OpenAI Native, Kimi K3.1 Pro dan K3.2 Flash, MiMo V2.6 dengan default coder-model Qwen, 17 model baru di katalog OpenCode Go, dua pratinjau Mistral 5, dan GLM-5.3-FlashX-Legal.",
+			"highlight0": "🤖 Model baru: Claude Opus 5.6 dan Sonnet 5.6 kini di Amazon Bedrock dan Vertex AI, GPT-6 Cyber di OpenAI Native, Kimi K3.1 Pro dan K3.2 Flash, MiMo V2.6, coder-model sebagai default Qwen Code, 17 model baru di katalog OpenCode Go, dua pratinjau Mistral 5, dan GLM-5.3-FlashX-Legal.",
 			"highlight0Url": "https://docs.zoocode.dev/",
 			"highlight1": "🎛️ Zoo Pass: satu paket bulanan, penggunaan tanpa batas untuk model yang disertakan. Masuk dengan Zoo Code untuk memakainya. Membatalkan tugas kini menghentikan permintaannya, Zoo Pass menjalankan satu permintaan pada satu waktu, dan model tersimpan kamu tetap terpilih.",
 			"highlight1Url": "https://www.zoocode.dev/dashboard/zoo-pass",
-			"highlight2": "🛡️ Keamanan dan error yang jujur: penyimpanan tugas, apply_patch, pengindeksan kode, aturan proyek, dan workspace dengan symlink tahan terhadap path escape, format XLSX tetap dalam batas yang ditentukan, kredensial Vertex inline dibatasi pada service account, hentian filter konten menunjukkan penyebabnya, dan telemetri sepenuhnya opt-in."
+			"highlight2": "🛡️ Keamanan dan error yang jujur: penyimpanan tugas, penghapusan apply_patch, pengindeksan kode, dan aturan proyek per mode tahan terhadap path escape, workspace dengan symlink menerapkan aturan .rooignore, format XLSX tetap dalam batas yang ditentukan, kredensial Vertex inline dibatasi pada service account, hentian filter konten menunjukkan penyebabnya, dan telemetri sepenuhnya opt-in."
 		}
 	},
 	"reasoning": {
