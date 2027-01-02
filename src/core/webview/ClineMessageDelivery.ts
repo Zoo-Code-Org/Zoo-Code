@@ -20,6 +20,9 @@ export class ClineMessageDelivery {
 
 	resetTranscript() {
 		this.previous = undefined
+		this.lastStateSeq = -1
+		this.lastSeq = -1
+		this.lastHistorySeq = -1
 	}
 
 	prepare(

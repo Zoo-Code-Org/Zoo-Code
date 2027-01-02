@@ -126,6 +126,16 @@ describe("incremental transcript delivery", () => {
 		},
 	)
 
+	it("resetTranscript clears sequence state so a new renderer can hydrate with a lower sequence", () => {
+		const delivery = new ClineMessageDelivery()
+		const state = { currentTaskId: "task", clineMessagesSeq: 4, clineMessages: [message(1)] }
+		expect(delivery.prepare(state)?.state?.clineMessages).toEqual(state.clineMessages)
+		delivery.resetTranscript()
+		expect(
+			delivery.prepare({ ...state, clineMessagesSeq: 1, clineMessages: [message(2)] })?.state?.clineMessages,
+		).toEqual([message(2)])
+	})
+
 	it("fully syncs on task switches, shrinking history and explicit recovery", () => {
 		const delivery = new ClineMessageDelivery()
 		const state = { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [message(1), message(2)] }
