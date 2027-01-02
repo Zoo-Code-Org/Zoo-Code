@@ -680,7 +680,71 @@ describe("ContextProxy", () => {
 			},
 		)
 
-		it("reports the first error when the earlier value cannot be written either", async () => {
+		it.each([
+			{ when: "both fail", olderStored: false, expected: "auto" },
+			{ when: "the older one was stored", olderStored: true, expected: "ymd" },
+		])(
+			"goes back to the last stored value after overlapping writes when $when",
+			async ({ olderStored, expected }) => {
+				const memento = new Map<string, unknown>([["dateFormat", "auto"]])
+				mockGlobalState.get.mockImplementation((key: string) => memento.get(key))
+				await proxy.initialize()
+				const ends: Array<(stored: boolean) => void> = []
+				const pending = (key: string, value: unknown) => {
+					memento.set(key, value)
+					return new Promise<void>((resolve, reject) =>
+						ends.push((stored) => (stored ? resolve() : reject(new Error("storage unavailable")))),
+					)
+				}
+				mockGlobalState.update
+					.mockImplementationOnce(pending)
+					.mockImplementationOnce(pending)
+					.mockImplementation(async (key: string, value: unknown) => void memento.set(key, value))
+
+				const older = proxy.updateGlobalState("dateFormat", "ymd", { undoOnFailure: true })
+				const newer = proxy.updateGlobalState("dateFormat", "dmy", { undoOnFailure: true })
+				const outcomes = Promise.allSettled([older, newer])
+				ends[0](olderStored)
+				await Promise.allSettled([older])
+				expect(proxy.getGlobalState("dateFormat")).toBe("dmy")
+				ends[1](false)
+
+				expect((await outcomes).map(({ status }) => status)).toEqual([
+					olderStored ? "fulfilled" : "rejected",
+					"rejected",
+				])
+				expect(proxy.getGlobalState("dateFormat")).toBe(expected)
+				expect(memento.get("dateFormat")).toBe(expected)
+			},
+		)
+
+		it("reports a failure only once the earlier value is stored again", async () => {
+			const memento = new Map<string, unknown>([["dateFormat", "auto"]])
+			mockGlobalState.get.mockImplementation((key: string) => memento.get(key))
+			await proxy.initialize()
+			let endUndo!: () => void
+			mockGlobalState.update
+				.mockImplementationOnce(async () => {
+					throw new Error("storage unavailable")
+				})
+				.mockImplementationOnce(() => new Promise<void>((resolve) => (endUndo = resolve)))
+			const reported = vi.fn()
+
+			const write = proxy
+				.updateGlobalState("dateFormat", "ymd", { undoOnFailure: true })
+				.then(undefined, reported)
+			await vi.waitFor(() => expect(endUndo).toBeDefined())
+			await new Promise((resolve) => setImmediate(resolve))
+			expect(reported).not.toHaveBeenCalled()
+			// The undo is still being stored, but everything that reads the mode has the earlier value.
+			expect(proxy.getGlobalState("dateFormat")).toBe("auto")
+			endUndo()
+			await write
+			expect(reported).toHaveBeenCalledWith(new Error("storage unavailable"))
+		})
+
+		it("logs an earlier value that cannot be written either, and reports the first error", async () => {
+			const logged = vi.spyOn(console, "error").mockImplementation(() => {})
 			const memento = new Map<string, unknown>([["dateFormat", "auto"]])
 			mockGlobalState.get.mockImplementation((key: string) => memento.get(key))
 			await proxy.initialize()
@@ -693,6 +757,8 @@ describe("ContextProxy", () => {
 				"cannot store ymd",
 			)
 			expect(proxy.getGlobalState("dateFormat")).toBe("auto")
+			expect(logged).toHaveBeenCalledWith(expect.stringMatching(/dateFormat.*cannot store auto/))
+			logged.mockRestore()
 		})
 
 		it("does not let an older failed write replace the value of a newer write of the same key that is still being stored", async () => {

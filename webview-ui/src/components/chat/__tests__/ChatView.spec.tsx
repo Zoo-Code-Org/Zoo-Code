@@ -1852,6 +1852,32 @@ describe("ChatView - Follow-up Suggestions", () => {
 			}
 		})
 
+		it("goes to the draft as soon as the question is answered, before the agent goes on", async () => {
+			const { getByRole, getByTestId } = renderChatView()
+			const now = Date.now()
+			const task = { type: "say" as const, say: "task" as const, ts: now - 2000, text: "Initial task" }
+			const open = question(now - 1000, "Only choice")
+			mockPostMessage({ mode: "ask", customModes: [], clineMessages: [task, open] })
+			await waitFor(() => getByRole("button", { name: "Only choice" }))
+			const answer = { type: "say" as const, say: "user_feedback" as const, ts: now, text: "from the dashboard" }
+			const clineMessages = [task, { ...open, isAnswered: true }, answer]
+			await dispatchExtensionMessage({
+				type: "state",
+				state: makeExtensionState({ mode: "ask", customModes: [], clineMessages }),
+			})
+			vscodePostMessageMock.cleanup()
+
+			await act(async () => {
+				fireEvent.click(getByRole("button", { name: "Only choice" }))
+			})
+
+			const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+			expect(input.value).toBe("Only choice")
+			for (const type of ["askResponse", "queueMessage", "mode"]) {
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type }))
+			}
+		})
+
 		it("sends a choice that is clicked as soon as its question shows", async () => {
 			const { queryByRole } = renderChatView()
 			const now = Date.now()

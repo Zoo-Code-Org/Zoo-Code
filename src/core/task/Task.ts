@@ -2646,7 +2646,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			const result = {
 				response: this.askResponse!,
 				text: this.askResponseText,
-				// An image no model takes would make every tool result that holds it throw.
 				images: (this.askResponseImages as string[] | undefined)?.filter(canSendImage),
 				segments: this.askResponseSegments,
 				queuedMessageId,

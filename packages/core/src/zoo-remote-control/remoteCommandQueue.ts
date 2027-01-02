@@ -5,6 +5,10 @@ const STOP_COMMANDS: ReadonlySet<string> = new Set(["cancel_task", "end_remote_s
 /** Commands that stop something wait for the ones before them only this long, so a slow one cannot hold them up. */
 export const STOP_COMMAND_MAX_WAIT_MS = 1_000
 
+/** The task that was open when a batch arrived, or the one that replaced it since. */
+type OpenTask = { openTaskId: string | undefined }
+type Arrival = ZooRemoteCommandArrival & { readonly open: OpenTask }
+
 /** Runs commands in the order they arrive. The server can deliver one again while it waits or runs. */
 export class RemoteCommandQueue {
 	/** Settles once every command received so far has run; the next one waits for it. */
@@ -12,12 +16,12 @@ export class RemoteCommandQueue {
 	private waitingIds = new Set<string>()
 	private readonly runningIds = new Set<string>()
 	/** The open task of every batch with a command that can still wait. */
-	private arrivals: Array<{ openTaskId: string | undefined }> = []
+	private arrivals: OpenTask[] = []
 	/** Those of them that arrived before the start or resume that runs now opened its task. */
 	private beforeOpening: ReadonlySet<object> | undefined
 
 	/** What was open when each start or resume first arrived. Kept across sessions, like the handled commands. */
-	private readonly firstArrivals = new Map<string, Pick<ZooRemoteCommandArrival, "openTaskId">>()
+	private readonly firstArrivals = new Map<string, OpenTask>()
 
 	constructor(private readonly log: (message: string) => void) {}
 
@@ -29,30 +33,33 @@ export class RemoteCommandQueue {
 	}
 
 	/** Records which task is open for the batch of commands that arrives now. An empty batch needs no record. */
-	arrive(openTask: { taskId: string } | undefined, commandCount = 1): ZooRemoteCommandArrival {
+	arrive(openTask: { taskId: string } | undefined, commandCount = 1): Arrival {
 		if (this.waitingIds.size === 0 && this.runningIds.size === 0) this.arrivals = []
-		return this.track(openTask?.taskId, commandCount)
+		return this.track({ openTaskId: openTask?.taskId }, commandCount)
 	}
 
 	/**
 	 * The arrival that a command goes by. A start or resume closes a task, and the server can deliver it again in a later
 	 * session when its own one ended before its turn. It may then still only close what was open when it first arrived.
 	 */
-	arrivalOf({ commandId, type }: ZooRemoteCommand, batch: ZooRemoteCommandArrival): ZooRemoteCommandArrival {
+	arrivalOf({ commandId, type }: ZooRemoteCommand, batch: Arrival): Arrival {
 		if (type !== "start_task" && type !== "resume_task") return batch
 		const first = this.firstArrivals.get(commandId)
-		const arrival = first ? this.track(first.openTaskId, 1) : batch
-		// A later session goes on from here: a start that runs before then can replace the task this one may close.
-		this.firstArrivals.set(commandId, arrival)
-		return arrival
+		// The same record, not a copy: a start of the earlier session can still run, and tells it what it opened.
+		if (first) return this.track(first, 1)
+		this.firstArrivals.set(commandId, batch.open)
+		return batch
 	}
 
-	private track(openTaskId: string | undefined, commandCount: number): ZooRemoteCommandArrival {
+	private track(open: OpenTask, commandCount: number): Arrival {
 		const { arrivals } = this
 		const arrival = {
-			openTaskId,
+			open,
+			get openTaskId() {
+				return open.openTaskId
+			},
 			replacing: () => {
-				const replacedId = arrival.openTaskId
+				const replacedId = open.openTaskId
 				this.beforeOpening = undefined
 				return (taskId: string) => {
 					for (const other of arrivals) {
@@ -64,7 +71,7 @@ export class RemoteCommandQueue {
 				}
 			},
 		}
-		if (commandCount > 0) arrivals.push(arrival)
+		if (commandCount > 0) arrivals.push(open)
 		return arrival
 	}
 

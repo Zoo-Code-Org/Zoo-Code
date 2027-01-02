@@ -189,6 +189,19 @@ describe("RemoteCommandQueue", () => {
 			},
 		)
 
+		it("tells a start that was delivered again which task a start of the ended session opened", () => {
+			const command = { commandId: "again", type: "start_task" } as const
+			add("slow", "start_task", deferred().promise)
+			const opened = queue.arrive(open("x")).replacing()
+			queue.arrivalOf(command, queue.arrive(open("x")))
+			queue.onTaskOpened()
+			queue.reset()
+			const batch = queue.arrive(open("z"))
+			const again = queue.arrivalOf(command, batch)
+			opened("z")
+			expect(again.openTaskId).toBe("z")
+		})
+
 		it("remembers that no task was open at first, and lets other commands go by their own batch", () => {
 			const start = { commandId: "start", type: "start_task" } as const
 			const mode = { commandId: "mode", type: "switch_mode" } as const

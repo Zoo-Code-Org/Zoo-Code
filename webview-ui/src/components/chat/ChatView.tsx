@@ -1511,7 +1511,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			// wait in the queue for one while the agent works. The messages tell which one is open, because `clineAsk`
 			// is set only after the question is on screen.
 			const latest = findLast(messagesRef.current, ({ type, say }) => type === "ask" || say === "api_req_started")
-			const isForEarlierAsk = latest?.type !== "ask" || askTs === undefined || askTs !== latest.ts
+			const isOpen = latest?.type === "ask" && !latest.isAnswered
+			const isForEarlierAsk = !isOpen || askTs === undefined || askTs !== latest.ts
 			const toDraft = event?.shiftKey || isForEarlierAsk
 
 			// Mark that user has responded if this is a manual click (not auto-approval)

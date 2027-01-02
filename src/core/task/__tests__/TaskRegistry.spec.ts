@@ -27,7 +27,7 @@ describe("TaskRegistry", () => {
 			const queue = new MessageQueueService()
 			queue.addMessage("typed in the IDE")
 			sent.forEach((text) => queue.addMessage(text, undefined, undefined, { remote: true }))
-			registry.keepRemoteMessages(taskId, queue.messages)
+			registry.undelivered.keep(taskId, queue.messages)
 		}
 
 		/** What the provider does: it hands over the messages once the setup of the task is done. */
@@ -74,7 +74,7 @@ describe("TaskRegistry", () => {
 			)
 			queue.commitEdit(saved!, queue.beginEdit(saved!)!, "new a")
 			const token = queue.beginEdit(unsaved!)!
-			r.keepRemoteMessages("a", queue.messages)
+			r.undelivered.keep("a", queue.messages)
 			queue.dispose()
 			const reopened = makeOpenTask("a")
 			open(r, reopened)
@@ -89,12 +89,27 @@ describe("TaskRegistry", () => {
 			const queue = new MessageQueueService()
 			const { id } = queue.addMessage("old", undefined, undefined, { remote: true })!
 			const token = queue.beginEdit(id)!
-			r.keepRemoteMessages("a", queue.messages)
+			r.undelivered.keep("a", queue.messages)
 			expect(queue.commitEdit(id, token, "new")).toBe(true)
 			queue.dispose()
 			const reopened = makeOpenTask("a")
 			open(r, reopened)
 			expect(texts(reopened)).toEqual(["new"])
+		})
+
+		it("give the editor its text back when the task opens again before the old queue closed", () => {
+			const r = new TaskRegistry()
+			const queue = new MessageQueueService()
+			const { id } = queue.addMessage("old", undefined, undefined, { remote: true })!
+			queue.addMessage("other", undefined, undefined, { remote: true })
+			const token = queue.beginEdit(id)!
+			r.undelivered.keep("a", queue.messages)
+			const reopened = makeOpenTask("a")
+			open(r, reopened)
+			expect(texts(reopened)).toEqual(["other"])
+			// Saved in the old queue, nobody would read it.
+			expect(queue.commitEdit(id, token, "new")).toBe(false)
+			expect(queue.isNewestEdit(id, token)).toBe(true)
 		})
 
 		it("can go to the task that takes over, and then not to the one they were for", () => {

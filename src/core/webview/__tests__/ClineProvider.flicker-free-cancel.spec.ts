@@ -1099,8 +1099,8 @@ describe("ClineProvider flicker-free cancel", () => {
 		seedRegistry(provider, mockTask1)
 		const registry = provider["taskRegistry"]
 		const message = { id: "m", timestamp: 1, text: "from the dashboard", remote: true }
-		registry.keepRemoteMessages(mockTask1.taskId, [message])
-		registry.keepRemoteMessages("another-task", [message])
+		registry.undelivered.keep(mockTask1.taskId, [message])
+		registry.undelivered.keep("another-task", [message])
 		Object.assign(mockTask1, {
 			cancelCurrentRequest: vi.fn(),
 			abortTask: vi.fn().mockResolvedValue(undefined),

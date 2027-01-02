@@ -167,6 +167,53 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 	})
 
 	it.each([
+		{ when: "before the parent closes", early: true },
+		{ when: "while the parent closes", early: false },
+	])("drops the remote messages when the user stops the parent $when", async ({ early }) => {
+		const parentTask = { ...makeParentTask(), abort: false, messageQueueService: new MessageQueueService() }
+		const child = {
+			taskId: "child-1",
+			run: vi.fn().mockResolvedValue(undefined),
+			messageQueueService: new MessageQueueService(),
+		}
+		// What Stop does to the parent once it has read its history.
+		const stop = () => {
+			parentTask.abort = true
+			provider["taskRegistry"].undelivered.delete("parent-1")
+		}
+		parentTask.flushPendingToolResultsToHistory.mockImplementation(async () => {
+			parentTask.messageQueueService.addMessage("from the dashboard", undefined, undefined, { remote: true })
+			if (early) stop()
+			return true
+		})
+		const provider: ClineProvider = makeProviderStub({
+			taskScheduler: new TaskScheduler(),
+			emit: vi.fn(),
+			getCurrentTask: vi.fn(() => parentTask),
+			removeClineFromStack: vi.fn(async () => {
+				if (!early) stop()
+			}),
+			createTask: vi.fn(async () => {
+				provider["taskRegistry"].push(asTask(child))
+				return asTask(child)
+			}),
+			log: vi.fn(),
+			isViewLaunched: false,
+			taskHistoryStore: makeStoreStub({ atomicReadAndUpdate: vi.fn() }),
+		})
+
+		await ClineProvider.prototype.delegateParentAndOpenChild.call(provider, {
+			parentTaskId: "parent-1",
+			message: "Do something",
+			initialTodos: [],
+			mode: "code",
+		})
+
+		expect(child.messageQueueService.messages).toEqual([])
+		expect(provider["taskRegistry"].undelivered.has("parent-1")).toBe(false)
+	})
+
+	it.each([
 		["when the delegation fails", true],
 		["the next time it opens, when the delegation fails and it cannot be restored", false],
 	])("gives the parent its remote messages back %s", async (_when, reopens) => {
@@ -224,7 +271,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		})
 		const closed = new MessageQueueService()
 		closed.addMessage("from the dashboard", undefined, undefined, { remote: true })
-		provider["taskRegistry"].keepRemoteMessages("parent-1", closed.messages)
+		provider["taskRegistry"].undelivered.keep("parent-1", closed.messages)
 
 		await expect(ClineProvider.prototype.addClineToStack.call(provider, asTask(failed), true)).rejects.toThrow(
 			"the settings cannot be read",
@@ -243,7 +290,7 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 		const provider = makeProviderStub({ getState: vi.fn().mockResolvedValue({ mode: "code" }) })
 		const closed = new MessageQueueService()
 		closed.addMessage("from the dashboard", undefined, undefined, { remote: true })
-		provider["taskRegistry"].keepRemoteMessages("parent-1", closed.messages)
+		provider["taskRegistry"].undelivered.keep("parent-1", closed.messages)
 
 		await ClineProvider.prototype.addClineToStack.call(provider, asTask(task), true)
 		expect(task.messageQueueService.messages).toMatchObject([{ text: "from the dashboard", remote: true }])

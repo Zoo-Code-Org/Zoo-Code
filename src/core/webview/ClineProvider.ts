@@ -872,8 +872,8 @@ export class ClineProvider
 	}
 
 	private async cleanupFailedHistoryTask(task: Task, error: unknown): Promise<void> {
-		// It can fail before it reads any message, so the next try gets the remote ones. Stop drops them on purpose.
-		if (!task.abort) this.taskRegistry.keepRemoteMessages(task.taskId, task.messageQueueService.messages)
+		// It can fail before it reads any message, so the next try gets the remote ones.
+		this.taskRegistry.keepRemoteMessages(task)
 
 		if (!(error instanceof PendingActionSettlementError)) {
 			return
@@ -908,10 +908,9 @@ export class ClineProvider
 	public async evictCurrentTask(): Promise<void> {
 		const current = this.getCurrentTask()
 		const storedHistory = current ? this.taskHistoryStore.get(current.taskId) : undefined
-		// The user can open the task again. Stop has aborted the task by now, and drops its messages on purpose.
-		const queued = current?.abort ? undefined : current?.messageQueueService?.messages
-		if (current && queued?.some(({ remote }) => remote))
-			this.taskRegistry.keepRemoteMessages(current.taskId, queued)
+		// The user can open the task again.
+		const hasRemote = current?.messageQueueService?.messages.some(({ remote }) => remote)
+		if (current && hasRemote) this.taskRegistry.keepRemoteMessages(current)
 		await this.removeClineFromStack()
 		if (storedHistory?.status === "active" && storedHistory.parentTaskId) {
 			await this.markDelegatedChildInterrupted({
@@ -1756,10 +1755,8 @@ export class ClineProvider
 			}
 
 			if (oldTask) {
-				// The dashboard can resume a busy task, and its queued remote messages already count as delivered. Stop has
-				// aborted the task by now, and drops them on purpose.
-				if (!oldTask.abort)
-					this.taskRegistry.keepRemoteMessages(oldTask.taskId, oldTask.messageQueueService?.messages)
+				// The dashboard can resume a busy task, and its queued remote messages already count as delivered.
+				this.taskRegistry.keepRemoteMessages(oldTask)
 				// Abort the old task to stop running processes and mark as abandoned
 				try {
 					await oldTask.abortTask(true)
@@ -5061,9 +5058,8 @@ export class ClineProvider
 		// Not over a task the user opened meanwhile. A child that failed to start is not in the history yet, unlike an
 		// earlier child of the same parent.
 		const beforeReplace = () => {
-			const open = this.getCurrentTask()
-			if (open && (open.parentTaskId !== id || this.taskHistoryStore.get(open.taskId)))
-				throw new TaskSupersededError()
+			const { taskId, parentTaskId } = this.getCurrentTask() ?? {}
+			if (taskId && (parentTaskId !== id || this.taskHistoryStore.get(taskId))) throw new TaskSupersededError()
 		}
 		try {
 			const stored = actionId && (await this.taskHistoryStore.clearPendingActionIfMatching(id, actionId))
@@ -5188,8 +5184,8 @@ export class ClineProvider
 			)
 		}
 
-		// Disposing the parent replaces its queue, so this list keeps what arrives until then.
-		const queuedForParent = parent.messageQueueService?.messages
+		// Kept before the parent closes, so a Stop meanwhile drops it. The list still takes what arrives until then.
+		this.taskRegistry.keepRemoteMessages(parent)
 
 		// 3) Enforce single-open invariant by closing/disposing the parent first
 		//    This ensures we never have >1 tasks open at any time during delegation.
@@ -5204,7 +5200,6 @@ export class ClineProvider
 			)
 			// Non-fatal: proceed with child creation even if parent cleanup had issues
 		}
-		this.taskRegistry.keepRemoteMessages(parentTaskId, queuedForParent)
 
 		// 4) Bind the child directly to the delegating task's local provider
 		// context. Delegation never mutates shared profile/global state.
@@ -5588,11 +5583,11 @@ export class ClineProvider
 			//    the historyItem with initialStatus (typically "active"), which would
 			//    overwrite a "completed" status set later.
 			const current = this.getCurrentTask()
-			const queuedForChild = current?.taskId === childTaskId ? current.messageQueueService?.messages : undefined
+			const queued = current?.taskId === childTaskId ? current.messageQueueService?.messages : undefined
 			if (current?.taskId === childTaskId) {
 				await this.removeClineFromStack()
 			}
-			this.taskRegistry.keepRemoteMessages(parentTaskId, queuedForChild)
+			if (current?.abortReason !== "user_cancelled") this.taskRegistry.undelivered.keep(parentTaskId, queued)
 
 			// 3+5) Atomically mark child completed and parent active in one lock acquisition.
 			//      No intermediate state is ever persisted — no sentinel needed.

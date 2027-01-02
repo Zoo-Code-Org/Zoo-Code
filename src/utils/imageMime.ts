@@ -17,5 +17,5 @@ export function isSupportedImageMimeType(
 	)
 }
 
-/** Whether a model takes this image. Formatting any other for one throws. */
+/** Whether a model takes this image. Any other would make every tool result that holds it throw. */
 export const canSendImage = (dataUrl: string) => isSupportedImageMimeType(getImageMimeType(dataUrl))

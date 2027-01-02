@@ -1315,7 +1315,7 @@ describe("ClineProvider Task History Synchronization", () => {
 			vi.spyOn(ShadowCheckpointService, "deleteTask").mockResolvedValue(undefined)
 			const registry = provider["taskRegistry"]
 			const message = { id: "m", timestamp: 1, text: "from the dashboard", remote: true }
-			for (const id of ["parent", "child", "other"]) registry.keepRemoteMessages(id, [message])
+			for (const id of ["parent", "child", "other"]) registry.undelivered.keep(id, [message])
 
 			await remove()
 
