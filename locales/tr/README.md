@@ -51,6 +51,7 @@ Zoo Code, Roo Code'un oluşturduğu temel üzerine inşa ediliyor ve bu temeli �
 
 - 🤖 Yeni modeller: Claude Opus 5.6 ve Sonnet 5.6 artık Amazon Bedrock ve Vertex AI'de, GPT-6 Cyber OpenAI Native'de, Kimi K3.1 Pro ve K3.2 Flash, Qwen coder-model varsayılanıyla MiMo V2.6, OpenCode Go kataloğunda 17 yeni model, iki Mistral 5 önizlemesi ve GLM-5.3-FlashX-Legal.
 - 🎛️ Zoo Pass: tek aylık plan, dahil edilen modellerde sınırsız kullanım. Kullanmak için Zoo Code ile oturum açın. Bir görevi iptal etmek artık isteklerini de durduruyor, Zoo Pass aynı anda tek istek çalıştırıyor ve kaydedilen modelin seçimi korunuyor.. Kullanmak için Zoo Code ile oturum açın. Bir görevi iptal etmek artık isteklerini de durduruyor, Zoo Pass aynı anda tek istek çalıştırıyor ve kaydedilen modelin seçimi korunuyor. https://www.zoocode.dev/dashboard/zoo-pass
+- 🧩 Bu sürümde ayrıca: Zoo Code modelle tüm açık workspace köklerini paylaşıyor, Stop'tan hemen sonra gelen New Task boş sohbeti koruyor ve Zoo Pass hizmeti kuyruktaki istekleri sıralıyor.
 - 🛡️ Güvenlik ve dürüst hatalar: görev depolama, apply_patch, kod indeksleme, proje kuralları ve symlink'li workspaces yol kaçışlarına karşı korunuyor, XLSX biçimlendirme belirlenen sınırlar içinde kalıyor, satır içi Vertex kimlik bilgileri hizmet hesaplarıyla sınırlı, içerik filtresi duruşları nedenini gösteriyor ve telemetri tamamen opt-in.
 
 ## Zoo Code SİZİN İçin Ne Yapabilir?

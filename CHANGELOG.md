@@ -4,7 +4,7 @@
 
 - **New models:** Add Claude Opus 5.6 and Sonnet 5.6 to Amazon Bedrock and Google Vertex AI, GPT-6 Cyber to OpenAI Native, Kimi K3.1 Pro and K3.2 Flash, MiMo V2.6 with a Qwen coder-model default, 17 new OpenCode Go catalog models, two Mistral 5 previews, and GLM-5.3-FlashX-Legal.
 - **New features:** Add a cross-mode subtasks auto-approve option, and land the first part of the Zoo remote control protocol: message and command schemas, the HTTP client, and opt-in availability checks for signed-in Zoo Gateway users.
-- **Zoo Gateway and Zoo Pass reliability:** Canceling a task now stops Zoo Gateway and Zoo Pass requests. Zoo Pass runs one request at a time, and your saved model stays selected when the catalog does not list it.
+- **Zoo Gateway and Zoo Pass reliability:** Canceling a task now stops Zoo Gateway and Zoo Pass requests. The Zoo Pass service puts your requests in order, and your saved model stays selected when the catalog does not list it.
 - **Security hardening:** Task storage, apply_patch deletes, code indexing, project mode rules, and symlinked workspaces now resist path escapes. XLSX formatting stays within bounded limits. Inline Vertex credentials are limited to service accounts, and the stored Zoo Gateway URL is gone.
 - **Honest failures:** Content-filter stops show their stop reason and save usage before the retry prompt. Terminated streams show available causes. Task history survives storage and locking failures. Telemetry is strictly opt-in.
 
@@ -30,8 +30,10 @@
 - Fix: Keep the saved Zoo Pass model visible in the picker and settings when the pass catalog does not list it, instead of silently showing a different model (PR #3190 by @JamesRobert20)
 - Fix: Stop Zoo Gateway and Zoo Pass requests when you cancel a task, so a stopped condense no longer delays the next Zoo Pass request (PR #3214 by @JamesRobert20)
 - Keep Condense available in both task header states, and give main requests, condense, and title generation one Zoo Pass slot per extension host, so queued requests no longer collide (PR #3212 by @app/zoomote)
+- Fix: Let the Zoo Pass service put requests in order for each account, so ordering covers requests from every VS Code window and computer and the extension-side request slot is gone (PR #3237 by @JamesRobert20)
 - Add the standard Kimi K3.1 Pro tier to OpenCode Go, and correct its Haiku 5.5 and Qwen long-context pricing so costs above the token thresholds bill at the published rates (PR #3229 by @app/zoomote)
 - Fix: Honor MiniMax request settings on OpenCode Go. Zoo Code sends the maximum output size and reasoning effort for M4 and M3.1 Flash, omits the unsupported temperature for M4, and updates the international GLM-5 prices (PR #3232 by @app/zoomote)
+- Fix: Send earlier reasoning back to Beam models, so reflection/beam tasks keep working from the second message on Zoo Gateway and Vercel AI Gateway (#3218 by @JamesRobert20, PR #3217 by @JamesRobert20)
 
 ### Security and Hardening
 
@@ -50,7 +52,9 @@
 - Fix: Hoist tool_result blocks to the front of replayed user turns, so Anthropic no longer rejects resumed tasks whose history contains split tool results with a 400 error (#1259 by @nh2, PR #2886 by @gh311)
 - Fix: Show available causes of terminated API streams and keep the original exception, instead of showing only the word terminated (#2735 by @cartridgebasic, PR #2736 by @cartridgebasic)
 - Fix: Preserve task history through storage and locking failures by queueing same-process writers per canonical file path and giving concurrent hosts more time for large writes (PR #2742 by @cartridgebasic)
+- Fix: List all open workspace roots in the task's environment details, so the model can see work in other open folders while relative paths still resolve from the task's working directory (PR #2753 by @cartridgebasic)
 - Fix: Make telemetry strictly opt-in. The unset consent state no longer sends events in the extension or the webview, and the About checkbox starts clear (#3184 by @edelauna, PR #3185 by @app/zoomote)
+- Fix: Keep the empty chat when you start a New Task right after Stop, instead of the stopped task reappearing over it (#3252 by @JamesRobert20, PR #3253 by @JamesRobert20)
 - Fix: Persist the terminal output preview size. The stored value now reaches the execute-command tool and the settings page instead of always falling back to medium (#3055 by @ru-wang, PR #3161 by @ru-wang)
 - Fix: Remove the model tips from the model picker hint, so the picker no longer recommends a possibly unavailable model or a "free" search (#643 by @awschmeder, PR #3189 by @JamesRobert20)
 - Fix: Try OpenID Connect discovery for MCP OAuth issuers whose authorization server metadata is not at the MCP well-known path, which unblocks Keycloak and similar setups (#3194 by @PavelLupanov, PR #3199 by @nabeelbaghoor)
@@ -66,6 +70,7 @@
 - Fix: Wait for the Save As picker value in the worktree draft E2E test, so the suite no longer races VS Code's asynchronous filename update (#3150 by @edelauna, PR #3151 by @app/zoomote)
 - Reduce Windows CI test lane time by trimming heavy import trees, the webview pretest bundle, and Turbo cache churn (PR #3171 by @app/zoomote)
 - Add the Requesty cancellation TLA+ specification with its model configurations (PR #3165 by @easonLiangWorldedtech)
+- Add the abort bridge carrier TLA+ specification (PR #2960 by @easonLiangWorldedtech)
 
 ## [3.104.1]
 
