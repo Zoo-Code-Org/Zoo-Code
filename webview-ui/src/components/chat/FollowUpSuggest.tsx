@@ -15,7 +15,7 @@ interface FollowUpSuggestProps {
 	suggestions?: SuggestionItem[]
 	onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent) => void
 	ts: number
-	onCancelAutoApproval?: () => void
+	onCancelAutoApproval?: (messageTs: number) => void
 	isAnswered?: boolean
 	isFollowUpAutoApprovalPaused?: boolean
 }
@@ -28,7 +28,15 @@ export const FollowUpSuggest = ({
 	isAnswered = false,
 	isFollowUpAutoApprovalPaused = false,
 }: FollowUpSuggestProps) => {
-	const { autoApprovalEnabled, alwaysAllowFollowupQuestions, followupAutoApproveTimeoutMs } = useExtensionState()
+	const {
+		interruptedFollowUp,
+		currentTaskId,
+		clineMessagesSyncNeeded,
+		autoApprovalEnabled,
+		alwaysAllowFollowupQuestions,
+		followupAutoApproveTimeoutMs,
+	} = useExtensionState()
+	const interrupted = interruptedFollowUp?.ts === ts && interruptedFollowUp.taskId === currentTaskId
 	const [countdown, setCountdown] = useState<number | null>(null)
 	const [suggestionSelected, setSuggestionSelected] = useState(false)
 	const { t } = useAppTranslation()
@@ -45,13 +53,17 @@ export const FollowUpSuggest = ({
 	useEffect(() => {
 		// Only start countdown if auto-approval is enabled for follow-up questions and no suggestion has been selected
 		// Also stop countdown if the question has been answered or auto-approval is paused (user is typing)
+		// The host cancels its own timer once repair begins. Only a new question can re-arm it.
+
 		if (
+			!interrupted &&
 			autoApprovalEnabled &&
 			alwaysAllowFollowupQuestions &&
 			visibleSuggestions.length > 0 &&
 			!suggestionSelected &&
 			!isAnswered &&
-			!isFollowUpAutoApprovalPaused
+			!isFollowUpAutoApprovalPaused &&
+			!clineMessagesSyncNeeded
 		) {
 			// Start with the configured timeout in seconds
 			const timeoutMs =
@@ -78,12 +90,14 @@ export const FollowUpSuggest = ({
 				clearInterval(intervalId)
 				// Notify parent component that this component is unmounting
 				// so it can clear any related timeouts
-				onCancelAutoApproval?.()
+				onCancelAutoApproval?.(ts)
 			}
 		} else {
 			setCountdown(null)
 		}
 	}, [
+		ts,
+		interrupted,
 		autoApprovalEnabled,
 		alwaysAllowFollowupQuestions,
 		visibleSuggestions,
@@ -92,22 +106,24 @@ export const FollowUpSuggest = ({
 		onCancelAutoApproval,
 		isAnswered,
 		isFollowUpAutoApprovalPaused,
+		clineMessagesSyncNeeded,
 	])
 	const handleSuggestionClick = useCallback(
 		(suggestion: SuggestionItem, event: React.MouseEvent) => {
+			if (clineMessagesSyncNeeded) return
 			// Mark a suggestion as selected if it's not a shift-click (which just copies to input)
 			if (!event.shiftKey) {
 				setSuggestionSelected(true)
 				// Also notify parent component to cancel auto-approval timeout
 				// This prevents race conditions between visual countdown and actual timeout
-				onCancelAutoApproval?.()
+				onCancelAutoApproval?.(ts)
 			}
 
 			// Pass the suggestion object to the parent component
 			// The parent component will handle mode switching if needed
 			onSuggestionClick?.(suggestion, event)
 		},
-		[onSuggestionClick, onCancelAutoApproval],
+		[onSuggestionClick, onCancelAutoApproval, ts, clineMessagesSyncNeeded],
 	)
 
 	// Don't render if there are no visible suggestions or no click handler.
@@ -124,6 +140,7 @@ export const FollowUpSuggest = ({
 				return (
 					<div key={`${suggestion.answer}-${ts}`} className="w-full relative group">
 						<Button
+							disabled={clineMessagesSyncNeeded}
 							variant="outline"
 							className={cn(
 								"text-left whitespace-normal break-words w-full h-auto px-3 py-2 justify-start pr-8 rounded-xl",
@@ -149,20 +166,22 @@ export const FollowUpSuggest = ({
 								{suggestionMode}
 							</div>
 						)}
-						<StandardTooltip content={t("chat:followUpSuggest.copyToInput")}>
-							<div
-								className="absolute cursor-pointer top-1.5 right-1.5 opacity-0 group-hover:opacity-100 transition-opacity bg-vscode-input-background px-0.5 rounded"
-								onClick={(e) => {
-									e.stopPropagation()
-									// Cancel the auto-approve timer when edit button is clicked
-									setSuggestionSelected(true)
-									onCancelAutoApproval?.()
-									// Simulate shift-click by directly calling the handler with shiftKey=true.
-									onSuggestionClick?.(suggestion, { ...e, shiftKey: true })
-								}}>
-								<ClipboardCopy className="w-4" />
-							</div>
-						</StandardTooltip>
+						{!clineMessagesSyncNeeded && (
+							<StandardTooltip content={t("chat:followUpSuggest.copyToInput")}>
+								<div
+									className="absolute cursor-pointer top-1.5 right-1.5 opacity-0 group-hover:opacity-100 transition-opacity bg-vscode-input-background px-0.5 rounded"
+									onClick={(e) => {
+										e.stopPropagation()
+										// Cancel the auto-approve timer when edit button is clicked
+										setSuggestionSelected(true)
+										onCancelAutoApproval?.(ts)
+										// Simulate shift-click by directly calling the handler with shiftKey=true.
+										onSuggestionClick?.(suggestion, { ...e, shiftKey: true })
+									}}>
+									<ClipboardCopy className="w-4" />
+								</div>
+							</StandardTooltip>
+						)}
 					</div>
 				)
 			})}

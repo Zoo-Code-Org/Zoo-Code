@@ -118,6 +118,7 @@ const hydrateState = (clineMessages: ClineMessage[]) => {
 			type: "state",
 			state: {
 				version: "1.0.0",
+				currentTaskId: "active",
 				clineMessages,
 				taskHistory: [],
 				shouldShowAnnouncement: false,
@@ -207,6 +208,41 @@ describe("ChatView approval button behavior", () => {
 		] as const
 		const queued = () => vi.mocked(vscode.postMessage).mock.calls.find(([m]) => m.type === "queueMessage")?.[0]
 
+		it.each([streaming(), askMessages("command_output")].map((history) => ({ history })))(
+			"retains the draft through queue and direct submission during recovery ($history.1.type)",
+			async ({ history }) => {
+				const ref = React.createRef<ChatViewRef>()
+				renderWithExtensionState(<ChatView ref={ref} {...defaultProps} />)
+				await act(async () => hydrateState(history))
+				const input = await screen.findByRole("textbox")
+				fireEvent.input(input, { target: { value: "pending" } })
+				const enqueue = history.at(-1)?.ask
+					? undefined
+					: await screen.findByRole("button", { name: "chat:enqueueMessage" })
+				act(() => {
+					window.dispatchEvent(
+						new MessageEvent("message", {
+							data: {
+								type: "state",
+								state: { currentTaskId: "active", clineMessagesSeq: 3 },
+								clineMessagesDelta: {
+									taskId: "active",
+									baseSeq: 2,
+									baseLength: 1,
+									length: 1,
+									updates: [],
+								},
+							},
+						}),
+					)
+				})
+				expect(vscode.postMessage).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+				if (enqueue) fireEvent.click(enqueue)
+				act(() => ref.current?.acceptInput())
+				expect(input).toHaveValue("pending")
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "queueMessage" }))
+			},
+		)
 		it.each(fills)("the enqueue button sends $label text with its source", async ({ fill, value, source }) => {
 			renderChatView()
 			await act(async () => hydrateState(streaming()))
@@ -308,6 +344,120 @@ describe("ChatView approval button behavior", () => {
 				images: [...selected, first],
 			}),
 		)
+	})
+
+	it("drops expired invokes and does not turn a hydration stop into a denial", async () => {
+		renderChatView()
+		await act(async () => hydrateState(commandAsk()))
+		const deny = await screen.findByText(DENY_BUTTON_LABEL)
+		const send = (data: object) =>
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", { data: { type: "invoke", invoke: "secondaryButtonClick", ...data } }),
+				)
+			})
+		send({ requestId: "old", invokeExpiresAt: Date.now() })
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ requestId: "old" }))
+		send({ requestId: "kill", terminalStopOnly: true })
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "chatInvokeResult",
+			requestId: "kill",
+			transcriptSyncNeeded: true,
+		})
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+		expect(deny.closest("button")).toBeEnabled()
+	})
+	it.each([
+		[false, false],
+		[false, true],
+		[true, false],
+		[true, true],
+	] as const)(
+		"keeps a targeted command stop available while repairing the transcript (API=%s, streaming=%s)",
+		async (api, streaming) => {
+			renderChatView()
+			await act(async () => hydrateState(askMessages("command_output")))
+			const killButton = () => screen.getByRole("button", { name: "chat:killCommand.title" })
+			await screen.findByRole("button", { name: "chat:killCommand.title" })
+			if (streaming) {
+				await act(async () =>
+					hydrateState([
+						...askMessages("command_output"),
+						{ ts: 3, type: "say", say: "command_output", partial: true, text: "streaming" },
+					]),
+				)
+				await waitFor(() => expect(killButton()).toBeEnabled())
+			}
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: {
+							type: "state",
+							state: { currentTaskId: "active", clineMessagesSeq: 3 },
+							clineMessagesDelta: { taskId: "active", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
+						},
+					}),
+				)
+			})
+			expect(screen.getByText("chat:proceedWhileRunning.title").closest("button")).toBeDisabled()
+			expect(killButton()).toBeEnabled()
+			if (api) {
+				act(() => {
+					window.dispatchEvent(
+						new MessageEvent("message", {
+							data: { type: "invoke", invoke: "secondaryButtonClick", requestId: "stop" },
+						}),
+					)
+				})
+				expect(vscode.postMessage).toHaveBeenCalledWith({
+					type: "chatInvokeResult",
+					requestId: "stop",
+					taskId: "active",
+					messageTs: streaming ? 3 : 2,
+					terminalOperation: "abort",
+				})
+				expect(killButton()).toBeEnabled()
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(
+					expect.objectContaining({ type: "terminalOperation" }),
+				)
+				return
+			}
+			fireEvent.click(killButton())
+			expect(vscode.postMessage).toHaveBeenCalledWith({
+				type: "terminalOperation",
+				terminalOperation: "abort",
+				taskId: "active",
+				messageTs: streaming ? 3 : 2,
+			})
+		},
+	)
+	it("blocks a stale approval until the transcript is synchronized", async () => {
+		renderChatView()
+		await act(async () => hydrateState(commandAsk()))
+		const button = await screen.findByText(RUN_BUTTON_LABEL)
+		const receive = (data: object) => {
+			act(() => {
+				window.dispatchEvent(new MessageEvent("message", { data }))
+			})
+		}
+		receive({
+			type: "state",
+			state: { currentTaskId: "next", clineMessagesSeq: 3 },
+			clineMessagesDelta: { taskId: "next", baseSeq: 2, baseLength: 1, length: 1, updates: [] },
+		})
+		expect(button.closest("button")).toBeDisabled()
+		receive({ type: "invoke", invoke: "primaryButtonClick", requestId: "blocked" })
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "chatInvokeResult",
+			requestId: "blocked",
+			transcriptSyncNeeded: true,
+		})
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+		receive({
+			type: "clineMessagesSync",
+			state: { currentTaskId: "next", clineMessagesSeq: 4, clineMessages: commandAsk() },
+		})
+		expect(screen.getByText(RUN_BUTTON_LABEL).closest("button")).toBeEnabled()
 	})
 
 	it("appends generated context to the current draft before approving from the extension", async () => {

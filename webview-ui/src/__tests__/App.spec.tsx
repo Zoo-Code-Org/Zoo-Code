@@ -611,9 +611,14 @@ describe("App", () => {
 			render(<AppWithProviders />)
 
 			const postMessageMock = vi.mocked(vscode.postMessage)
-			expect(postMessageMock).toHaveBeenCalledWith(
-				expect.objectContaining({ type: "webviewHeartbeat", timestamp: expect.any(Number) }),
-			)
+			expect(
+				postMessageMock.mock.calls
+					.map(([message]) => message)
+					.filter(({ type }) => type === "webviewDidLaunch" || type === "webviewHeartbeat"),
+			).toEqual([
+				{ type: "webviewDidLaunch", supportsClineMessagesDelta: true },
+				{ type: "webviewHeartbeat", timestamp: expect.any(Number) },
+			])
 			const callsAfterMount = postMessageMock.mock.calls.length
 
 			vi.advanceTimersByTime(30_000)

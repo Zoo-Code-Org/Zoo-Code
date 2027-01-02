@@ -1743,6 +1743,42 @@ describe("ChatView - Follow-up Suggestions", () => {
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
 	})
 
+	it("leaves the follow-up and mode untouched until the transcript recovers", async () => {
+		const { findByTestId } = renderChatView()
+		const clineMessages: ClineMessage[] = [
+			{ type: "say", say: "task", ts: 1, text: "Initial task" },
+			{
+				type: "ask",
+				ask: "followup",
+				ts: 2,
+				text: JSON.stringify({ question: "Pick one?", suggest: [{ answer: "Continue", mode: "code" }] }),
+				partial: false,
+			},
+		]
+		mockPostMessage({ mode: "ask", customModes: [], currentTaskId: "a", clineMessagesSeq: 1, clineMessages })
+		const choice = await findByTestId("followup-suggestion")
+		await dispatchExtensionMessage({
+			type: "state",
+			state: { currentTaskId: "a", clineMessagesSeq: 3 },
+			clineMessagesDelta: { taskId: "a", baseSeq: 2, baseLength: 2, length: 2, updates: [] },
+		})
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "requestClineMessagesSync" })
+		vscodePostMessageMock.cleanup()
+		fireEvent.click(choice)
+		expect(choice.closest("[data-answered]")).toHaveAttribute("data-answered", "false")
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+		await dispatchExtensionMessage({
+			type: "clineMessagesSync",
+			state: { currentTaskId: "a", clineMessagesSeq: 4, clineMessages },
+		})
+		fireEvent.click(await findByTestId("followup-suggestion"))
+		await waitFor(() =>
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "askResponse", text: "Continue" }),
+			),
+		)
+	})
 	it("ignores a blank or missing suggestion answer instead of crashing (issue #1226)", async () => {
 		const { getAllByTestId } = renderChatView()
 

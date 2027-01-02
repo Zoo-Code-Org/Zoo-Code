@@ -1,3 +1,5 @@
+import { isLiveCommandRow } from "../../shared/WebviewMessage"
+import { findLast } from "../../shared/array"
 import { safeWriteJson, SKIP_JSON_WRITE } from "../../utils/safeWriteJson"
 import * as path from "path"
 import * as os from "os"
@@ -624,17 +626,22 @@ export const webviewMessageHandler = async (
 	}
 
 	switch (message.type) {
+		case "requestClineMessagesSync":
+			await provider.postClineMessagesSync(message.needsInitialState)
+			break
 		case "themeFixtureProbeResponse":
 			if (process.env.ROO_CODE_THEME_FIXTURE_PROBE === "1" && message.requestId && message.themeFixture) {
 				provider.resolveWebviewThemeFixtureProbe(message.requestId, message.themeFixture)
 			}
 			break
 		case "webviewDidLaunch":
-			// Load custom modes first
-			const customModes = await provider.customModesManager.getCustomModes()
-			await updateGlobalState("customModes", customModes)
-
-			await provider.postStateToWebview()
+			const rendererEpoch = provider.beginWebviewTranscriptSession(message.supportsClineMessagesDelta === true)
+			try {
+				const customModes = await provider.customModesManager.getCustomModes()
+				await updateGlobalState("customModes", customModes)
+			} finally {
+				await provider.hydrateWebviewTranscript(rendererEpoch)
+			}
 			void provider.workspaceTracker
 				?.initializeFilePaths()
 				.catch((err) => provider.log(`Workspace initialization error: ${err}`)) // Don't await.
@@ -1259,9 +1266,27 @@ export const webviewMessageHandler = async (
 			break
 		}
 
+		case "chatInvokeResult":
+			// The invoking view's temporary listener consumes the acknowledgement.
+			break
 		case "terminalOperation":
-			if (message.terminalOperation) {
-				await provider.getCurrentTask()?.handleTerminalOperation(message.terminalOperation)
+			{
+				const owner = provider.getCurrentTask()
+				if (message.messageTs !== undefined) {
+					const ask = owner?.clineMessages.at(-1)
+					if (
+						!owner ||
+						owner.taskId !== message.taskId ||
+						ask?.ts !== message.messageTs ||
+						!isLiveCommandRow(ask) ||
+						owner.terminalProcesses.size === 0 ||
+						message.terminalOperation !== "abort"
+					)
+						break
+				}
+				if (message.terminalOperation) {
+					await owner?.handleTerminalOperation(message.terminalOperation)
+				}
 			}
 			break
 		case "clearTask":
@@ -2297,10 +2322,24 @@ export const webviewMessageHandler = async (
 		case "cancelTask":
 			await provider.cancelTask()
 			break
-		case "cancelAutoApproval":
-			// Cancel any pending auto-approval timeout for the current task
-			provider.getCurrentTask()?.cancelAutoApprovalTimeout()
+		case "cancelAutoApproval": {
+			const task = provider.getCurrentTask()
+			if (!task) break
+			if (message.messageTs !== undefined) {
+				const prompt = findLast(task.clineMessages, (row) => row.type === "ask")
+				if (
+					!message.taskId ||
+					task.taskId !== message.taskId ||
+					prompt?.ts !== message.messageTs ||
+					prompt.partial ||
+					prompt.ask !== "followup" ||
+					prompt.isAnswered
+				)
+					break
+			}
+			task.cancelAutoApprovalTimeout()
 			break
+		}
 		case "openCustomModesSettings": {
 			const customModesFilePath = await provider.customModesManager.getCustomModesFilePath()
 

@@ -159,6 +159,11 @@ const mockClineProvider = {
 	},
 	log: vi.fn(),
 	postStateToWebview: vi.fn(),
+	postClineMessagesSync: vi.fn(),
+	beginWebviewTranscriptSession: vi.fn(),
+	hydrateWebviewTranscript: vi.fn(async function (this: ClineProvider) {
+		await this.postStateToWebview()
+	}),
 	postStateToWebviewWithoutClineMessages: vi.fn(),
 	resolveWebviewThemeFixtureProbe: vi.fn(),
 	getCurrentTask: vi.fn(),
@@ -757,6 +762,109 @@ describe("webviewMessageHandler - Copilot authentication", () => {
 			type: "githubCopilotModels",
 			error: "Model access denied",
 		})
+	})
+})
+
+describe("webviewMessageHandler - transcript recovery", () => {
+	it("only cancels the command still owned by the visible prompt", async () => {
+		const task = {
+			taskId: "a",
+			clineMessages: [{ type: "ask", ask: "command_output", ts: 7, isAnswered: false }],
+			terminalProcesses: new Map([
+				["command", {}],
+				["command2", {}],
+			]),
+			handleTerminalOperation: vi.fn(),
+		}
+		const provider = Object.assign({}, mockClineProvider, { getCurrentTask: () => task })
+		const abort = { type: "terminalOperation", terminalOperation: "abort", messageTs: 7, taskId: "a" } as const
+		await webviewMessageHandler(provider, { ...abort, terminalOperation: "continue" })
+		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
+		await webviewMessageHandler(provider, { ...abort, taskId: "other" })
+		await webviewMessageHandler(provider, { ...abort, messageTs: 8 })
+		task.clineMessages[0].isAnswered = true
+		await webviewMessageHandler(provider, abort)
+		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
+		task.clineMessages[0].isAnswered = false
+		task.terminalProcesses.clear()
+		await webviewMessageHandler(provider, abort)
+		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
+		task.terminalProcesses.set("running", {})
+		await webviewMessageHandler(provider, abort)
+		expect(task.handleTerminalOperation).toHaveBeenCalledExactlyOnceWith("abort")
+		task.handleTerminalOperation.mockClear()
+		Object.assign(task.clineMessages[0], { type: "say", ask: undefined, say: "command_output", partial: false })
+		await webviewMessageHandler(provider, abort)
+		Object.assign(task.clineMessages[0], { partial: true })
+		await webviewMessageHandler(provider, { ...abort, messageTs: 6 })
+		expect(task.handleTerminalOperation).not.toHaveBeenCalled()
+		await webviewMessageHandler(provider, abort)
+		expect(task.handleTerminalOperation).toHaveBeenCalledExactlyOnceWith("abort")
+	})
+	it.each([undefined, false, true])("negotiates transcript deltas when launch advertises %s", async (capability) => {
+		const provider = Object.assign({}, mockClineProvider, {
+			customModesManager: { getCustomModes: vi.fn().mockResolvedValue([]) },
+			beginWebviewTranscriptSession: vi.fn<ClineProvider["beginWebviewTranscriptSession"]>().mockReturnValue(17),
+			hydrateWebviewTranscript: vi.fn<ClineProvider["hydrateWebviewTranscript"]>(),
+			postMessageToWebview: vi.fn<ClineProvider["postMessageToWebview"]>(),
+			getMcpHub: vi.fn().mockReturnValue(undefined),
+			providerSettingsManager: { listConfig: vi.fn().mockResolvedValue(undefined) },
+		})
+		await webviewMessageHandler(provider, {
+			type: "webviewDidLaunch",
+			...(capability === undefined ? {} : { supportsClineMessagesDelta: capability }),
+		})
+
+		expect(provider.beginWebviewTranscriptSession).toHaveBeenCalledExactlyOnceWith(capability === true)
+		expect(provider.beginWebviewTranscriptSession).toHaveBeenCalledBefore(provider.hydrateWebviewTranscript)
+		expect(provider.hydrateWebviewTranscript).toHaveBeenCalledExactlyOnceWith(17)
+	})
+
+	it.each([
+		["old", 7, 0, {}],
+		["current", 6, 0, {}],
+		["current", 7, 0, { partial: true }],
+		["current", 7, 0, { isAnswered: true }],
+		["current", 7, 0, { ask: "command" }],
+		["current", 7, 1, {}],
+	] as const)(
+		"limits timer cleanup to task %s and prompt %i (expected %i, overrides %j)",
+		async (taskId, messageTs, count, overrides) => {
+			const cancelAutoApprovalTimeout = vi.fn()
+			const task = {
+				taskId: "current",
+				clineMessages: [
+					{ ts: 7, type: "ask" as const, ask: "followup" as const, ...overrides },
+					{ ts: 8, type: "say" as const, say: "text" as const },
+				],
+				cancelAutoApprovalTimeout,
+			}
+			vi.mocked(mockClineProvider.getCurrentTask, { partial: true }).mockReturnValueOnce(task)
+			await webviewMessageHandler(mockClineProvider, { type: "cancelAutoApproval", taskId, messageTs })
+			expect(cancelAutoApprovalTimeout).toHaveBeenCalledTimes(count)
+		},
+	)
+
+	it("requests a full snapshot when the webview cannot apply an update", async () => {
+		const post = vi.mocked(mockClineProvider.postClineMessagesSync)
+		post.mockClear()
+		let release!: () => void
+		post.mockReturnValueOnce(
+			new Promise<void>((resolve) => {
+				release = resolve
+			}),
+		)
+		const completed = vi.fn()
+		const request = webviewMessageHandler(mockClineProvider, { type: "requestClineMessagesSync" }).then(completed)
+		try {
+			expect(post).toHaveBeenCalledExactlyOnceWith(undefined)
+			await Promise.resolve()
+			expect(completed).not.toHaveBeenCalled()
+		} finally {
+			release()
+			await request
+		}
+		expect(completed).toHaveBeenCalledOnce()
 	})
 })
 

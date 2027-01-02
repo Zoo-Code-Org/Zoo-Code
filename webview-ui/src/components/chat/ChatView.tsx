@@ -1,3 +1,4 @@
+import { isLiveCommandRow } from "../../../../src/shared/WebviewMessage"
 import React, {
 	forwardRef,
 	useCallback,
@@ -106,6 +107,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const {
 		clineMessages: messages,
+		clineMessagesSyncNeeded = false,
 		currentTaskId,
 		currentTaskItem,
 		currentTaskTodos,
@@ -198,7 +200,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		startWait: startManualCondenseWait,
 		finishWait: finishManualCondenseWait,
 	} = useManualCondenseWait(currentTaskId)
-	const sendingDisabled = baseSendingDisabled || manualCondenseTaskId !== undefined
+	const sendingDisabled = clineMessagesSyncNeeded || baseSendingDisabled || manualCondenseTaskId !== undefined
 	const [selectedImages, setSelectedImages] = useState<string[]>([])
 
 	// We need to hold on to the ask because useEffect > lastMessage will always
@@ -206,7 +208,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// handleMessage is called, the last message might not be the ask anymore
 	// (it could be a say that followed).
 	const [clineAsk, setClineAsk] = useState<ClineAsk | undefined>(undefined)
-	const [enableButtons, setEnableButtons] = useState<boolean>(false)
+	const [buttonsEnabled, setEnableButtons] = useState<boolean>(false)
+	const enableButtons = buttonsEnabled && !clineMessagesSyncNeeded
 	// Translation keys rather than labels, so an open prompt follows a UI language change.
 	const [primaryButtonKey, setPrimaryButtonKey] = useState<string | undefined>(undefined)
 	const [secondaryButtonKey, setSecondaryButtonKey] = useState<string | undefined>(undefined)
@@ -698,6 +701,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	 */
 	const handleSendMessage = useEventCallback(
 		(text: string, images: string[], segmentsOverride?: MentionSegment[]) => {
+			if (clineMessagesSyncNeeded) return
 			text = text.trim()
 			const segments = segmentsOverride ? trimSegments(segmentsOverride) : segmentsFor(text)
 
@@ -846,11 +850,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	// Handle enqueue button click from textarea
 	const handleEnqueueCurrentMessage = useCallback(() => {
+		if (clineMessagesSyncNeeded) return
 		const text = inputValue.trim()
 		if (text || selectedImages.length > 0) {
 			postDraft({ type: "queueMessage" }, text, selectedImages)
 		}
-	}, [inputValue, selectedImages, postDraft])
+	}, [inputValue, selectedImages, postDraft, clineMessagesSyncNeeded])
 
 	// Resets the approval button UI to its hidden/disabled state. Shared by the
 	// manual click handlers and by the backend-driven clearApprovalButtons
@@ -868,6 +873,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// after which buttons are shown and we then send an askResponse to the
 	// extension.
 	const handlePrimaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
+		if (clineMessagesSyncNeeded) return
 		// Mark that user has responded
 		userRespondedRef.current = true
 
@@ -920,7 +926,19 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		clearApprovalButtons()
 	})
 
+	const canKillDuringSync =
+		buttonsEnabled && clineAsk === "command_output" && currentTaskId && lastMessage && isLiveCommandRow(lastMessage)
 	const handleSecondaryButtonClick = useEventCallback((text?: string, images?: string[]) => {
+		if (clineMessagesSyncNeeded) {
+			if (canKillDuringSync)
+				vscode.postMessage({
+					type: "terminalOperation",
+					terminalOperation: "abort",
+					taskId: currentTaskId,
+					messageTs: lastMessage.ts,
+				})
+			return
+		}
 		// Mark that user has responded
 		userRespondedRef.current = true
 
@@ -989,6 +1007,40 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					}
 					break
 				case "invoke":
+					if (message.invokeExpiresAt !== undefined && Date.now() >= message.invokeExpiresAt) return
+					if (message.requestId) {
+						if (
+							message.invoke === "secondaryButtonClick" &&
+							isStreaming &&
+							currentTaskId &&
+							!canKillDuringSync
+						) {
+							vscode.postMessage({
+								type: "chatInvokeResult",
+								requestId: message.requestId,
+								cancelStreaming: true,
+								taskId: currentTaskId,
+							})
+							return
+						}
+						if (message.invoke === "secondaryButtonClick" && canKillDuringSync) {
+							vscode.postMessage({
+								type: "chatInvokeResult",
+								requestId: message.requestId,
+								terminalOperation: "abort",
+								taskId: currentTaskId,
+								messageTs: lastMessage.ts,
+							})
+							// Keep Kill available if the host rejects a late reply.
+							return
+						}
+						vscode.postMessage({
+							type: "chatInvokeResult",
+							requestId: message.requestId,
+							transcriptSyncNeeded: clineMessagesSyncNeeded || !!message.terminalStopOnly,
+						})
+						if (clineMessagesSyncNeeded || message.terminalStopOnly) return
+					}
 					switch (message.invoke!) {
 						case "newChat":
 							handleChatReset()
@@ -1040,6 +1092,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			// not using its value but its reference.
 		},
 		[
+			canKillDuringSync,
+			currentTaskId,
+			isStreaming,
+			lastMessage,
+			clineMessagesSyncNeeded,
 			finishManualCondenseWait,
 			isHidden,
 			sendingDisabled,
@@ -1488,6 +1545,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const handleSuggestionClickInRow = useCallback(
 		(suggestion: SuggestionItem, event?: React.MouseEvent) => {
+			if (clineMessagesSyncNeeded) return
 			// The model may emit suggestions with missing or blank answers (issue #1226).
 			// Ignore them instead of pushing an undefined value into the input, which
 			// would crash the text area (inputValue.trim on undefined).
@@ -1540,19 +1598,34 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				segmentsRef.current = preservedSegments
 			}
 		},
-		[handleSendMessage, setInputValue, switchToMode, alwaysAllowModeSwitch, clineAsk, markFollowUpAsAnswered],
+		[
+			clineMessagesSyncNeeded,
+			handleSendMessage,
+			setInputValue,
+			switchToMode,
+			alwaysAllowModeSwitch,
+			clineAsk,
+			markFollowUpAsAnswered,
+		],
 	)
 
-	const handleBatchFileResponse = useCallback((response: { [key: string]: boolean }) => {
-		// Handle batch file response, e.g., for file uploads
-		vscode.postMessage({ type: "askResponse", askResponse: "objectResponse", text: JSON.stringify(response) })
-	}, [])
+	const handleBatchFileResponse = useCallback(
+		(response: { [key: string]: boolean }) => {
+			if (clineMessagesSyncNeeded) return
+			// Handle batch file response, e.g., for file uploads
+			vscode.postMessage({ type: "askResponse", askResponse: "objectResponse", text: JSON.stringify(response) })
+		},
+		[clineMessagesSyncNeeded],
+	)
 
 	// Cancel backend auto-approval timeout when FollowUpSuggest's countdown effect cleans up.
 	// This is called when auto-approve is toggled off, a suggestion is clicked, or the component unmounts.
-	const handleFollowUpUnmount = useCallback(() => {
-		vscode.postMessage({ type: "cancelAutoApproval" })
-	}, [])
+	const handleFollowUpUnmount = useCallback(
+		(messageTs: number) => {
+			if (currentTaskId) vscode.postMessage({ type: "cancelAutoApproval", taskId: currentTaskId, messageTs })
+		},
+		[currentTaskId],
+	)
 
 	const handleScrollToBottomAndResetCheckpointCursor = useCallback(() => {
 		checkpointJumpCursorRef.current = null
@@ -1687,6 +1760,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	useImperativeHandle(ref, () => ({
 		acceptInput: () => {
+			if (clineMessagesSyncNeeded) return
 			const hasInput = inputValue.trim() || selectedImages.length > 0
 
 			// Special case: during command_output, queue the message instead of
@@ -1896,7 +1970,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 											}>
 											<Button
 												variant="secondary"
-												disabled={!enableButtons}
+												disabled={!enableButtons && !canKillDuringSync}
 												className="min-w-0 flex-1 ml-[6px]"
 												onClick={() => handleSecondaryButtonClick(inputValue, selectedImages)}>
 												<span className="min-w-0 truncate">{secondaryButtonText}</span>

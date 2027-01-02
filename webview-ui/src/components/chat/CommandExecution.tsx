@@ -47,6 +47,7 @@ interface CommandExecutionProps {
 export const CommandExecution = ({ executionId, text, icon, title, isDenied = false }: CommandExecutionProps) => {
 	const { t } = useAppTranslation()
 	const {
+		clineMessagesSyncNeeded,
 		terminalShellIntegrationDisabled = false,
 		collapseCommandOutputByDefault = DEFAULT_COLLAPSE_COMMAND_OUTPUT_BY_DEFAULT,
 		destructiveCommandGuardEnabled = false,
@@ -227,6 +228,8 @@ export const CommandExecution = ({ executionId, text, icon, title, isDenied = fa
 								)}
 								<StandardTooltip content={t("chat:commandExecution.abort")}>
 									<Button
+										disabled={clineMessagesSyncNeeded}
+										aria-label={t("chat:commandExecution.abort")}
 										variant="ghost"
 										size="icon"
 										onClick={() =>

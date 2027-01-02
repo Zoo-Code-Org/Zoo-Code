@@ -56,10 +56,19 @@ export interface ProviderInfoResultMap {
  * ExtensionMessage
  * Extension -> Webview | CLI
  */
+export interface ClineMessagesDelta {
+	taskId: string
+	baseSeq: number
+	baseLength: number
+	length: number
+	updates: { index: number; message: ClineMessage }[]
+}
+
 export interface ExtensionMessage {
 	type:
 		| "action"
 		| "state"
+		| "clineMessagesSync"
 		| "taskHistoryUpdated"
 		| "taskHistoryItemUpdated"
 		| "selectedImages"
@@ -170,6 +179,8 @@ export interface ExtensionMessage {
 	 * The webview is responsible for merging.
 	 */
 	state?: Partial<ExtensionState>
+	clineMessagesDelta?: ClineMessagesDelta
+	clineMessageTaskId?: string
 	images?: string[]
 	filePaths?: string[]
 	openedTabs?: Array<{
@@ -206,6 +217,9 @@ export interface ExtensionMessage {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	values?: Record<string, any>
 	requestId?: string
+	/** Do not execute queued UI actions after the API caller has timed out. */
+	invokeExpiresAt?: number
+	terminalStopOnly?: boolean
 	themeFixture?: WebviewThemeFixture
 	diagnostics?: WebviewDiagnosticsSnapshot
 	promptText?: string
@@ -595,9 +609,11 @@ export interface WebviewMessage {
 		| "customInstructions"
 		| "webviewDidLaunch"
 		| "webviewHeartbeat"
+		| "requestClineMessagesSync"
 		| "webviewDidFocus"
 		| "newTask"
 		| "askResponse"
+		| "chatInvokeResult"
 		| "terminalOperation"
 		| "clearTask"
 		| "didShowAnnouncement"
@@ -777,6 +793,8 @@ export interface WebviewMessage {
 		| "diagnosticsResponse"
 	text?: string
 	taskId?: string
+	supportsClineMessagesDelta?: boolean
+	needsInitialState?: boolean
 	editedMessageContent?: string
 	tab?: "settings" | "history" | "mcp" | "modes" | "chat" | "marketplace" | "cloud"
 	disabled?: boolean
@@ -823,6 +841,8 @@ export interface WebviewMessage {
 	themeFixture?: WebviewThemeFixture
 	diagnostics?: WebviewDiagnosticsSnapshot
 	ids?: string[]
+	transcriptSyncNeeded?: boolean
+	cancelStreaming?: boolean
 	terminalOperation?: "continue" | "abort"
 	messageTs?: number
 	timestamp?: number // For webviewHeartbeat

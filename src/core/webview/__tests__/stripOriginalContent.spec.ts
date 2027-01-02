@@ -248,6 +248,45 @@ describe("findOriginalContent", () => {
 })
 
 describe("omitOriginalContentFromExtensionMessage", () => {
+	it("strips pre-edit file bodies from incremental transcript updates", () => {
+		const original = toolAsk({ tool: "appliedDiff", path: "a.ts", originalContent: bigOriginal })
+		const text: ClineMessage = { ts: 2, type: "say", say: "text", text: "ordinary text" }
+		const message: ExtensionMessage = {
+			type: "state",
+			state: { currentTaskId: "task", clineMessagesSeq: 2 },
+			clineMessagesDelta: {
+				taskId: "task",
+				baseSeq: 1,
+				baseLength: 0,
+				length: 2,
+				updates: [
+					{ index: 0, message: original },
+					{ index: 1, message: text },
+				],
+			},
+		}
+
+		const result = omitOriginalContentFromExtensionMessage(message)
+		const delivered = result.clineMessagesDelta?.updates[0].message
+		expect(JSON.parse(delivered?.text ?? "{}")).toMatchObject({ originalContentLength: bigOriginal.length })
+		expect(JSON.parse(delivered?.text ?? "{}")).not.toHaveProperty("originalContent")
+		expect(result.clineMessagesDelta?.updates).toEqual([
+			{
+				index: 0,
+				message: {
+					...original,
+					text: JSON.stringify({
+						tool: "appliedDiff",
+						path: "a.ts",
+						originalContentLength: bigOriginal.length,
+					}),
+				},
+			},
+			{ index: 1, message: text },
+		])
+		expect(JSON.parse(original.text ?? "{}").originalContent).toBe(bigOriginal)
+	})
+
 	it("applies to the chat messages inside a state message without touching other state", () => {
 		const message = {
 			type: "state",

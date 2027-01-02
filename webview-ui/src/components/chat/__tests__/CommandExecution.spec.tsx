@@ -57,11 +57,18 @@ const mockExtensionState = {
 }
 
 // The status dot renders a tooltip once its label resolves, so the wrapper supplies a TooltipProvider.
-const ExtensionStateWrapper = ({ children }: { children: React.ReactNode }) => (
-	<ExtensionStateContext.Provider value={mockExtensionState as any}>
-		<TooltipProvider>{children}</TooltipProvider>
-	</ExtensionStateContext.Provider>
-)
+const ExtensionStateWrapper = ({ children, syncing = false }: { children: React.ReactNode; syncing?: boolean }) => {
+	// These tests supply the subset of extension state that CommandExecution consumes.
+	const state: Partial<React.ContextType<typeof ExtensionStateContext>> = {
+		...mockExtensionState,
+		clineMessagesSyncNeeded: syncing,
+	}
+	return (
+		<ExtensionStateContext.Provider value={state as React.ContextType<typeof ExtensionStateContext>}>
+			<TooltipProvider>{children}</TooltipProvider>
+		</ExtensionStateContext.Provider>
+	)
+}
 
 describe("CommandExecution", () => {
 	beforeEach(() => {
@@ -657,6 +664,18 @@ Output:
 	})
 
 	describe("running status indicator", () => {
+		it("disables an old command's unscoped abort while the transcript is stale", async () => {
+			render(
+				<ExtensionStateWrapper syncing>
+					<CommandExecution executionId="old" text="previous" />
+				</ExtensionStateWrapper>,
+			)
+			await act(async () => {
+				sendStatusMessage("old", { status: "started", command: "previous", pid: 73 })
+			})
+			expect(document.querySelector(".animate-pulse")).toBeInTheDocument()
+			expect(screen.getByRole("button", { name: "chat:commandExecution.abort" })).toBeDisabled()
+		})
 		it("should show the pulsing dot when status is started", async () => {
 			render(
 				<ExtensionStateWrapper>
