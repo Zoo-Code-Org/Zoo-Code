@@ -3164,7 +3164,7 @@ export class ClineProvider
 									await pending.catch(() => undefined)
 									continue
 								}
-								this.clineMessageDelivery.resetTranscript()
+								this.clineMessageDelivery.resetTranscriptForRecovery()
 								this.awaitingTranscriptHydration = true
 								this.retryTranscriptHydration = true
 								break

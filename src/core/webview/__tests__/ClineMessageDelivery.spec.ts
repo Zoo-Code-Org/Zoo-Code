@@ -136,6 +136,19 @@ describe("incremental transcript delivery", () => {
 		).toEqual([message(2)])
 	})
 
+	it("same-renderer recovery keeps sequence guards so a stale post cannot pass", () => {
+		const delivery = new ClineMessageDelivery()
+		const state = { currentTaskId: "task", clineMessagesSeq: 4, clineMessages: [message(1)] }
+		expect(delivery.prepare(state)?.state?.clineMessages).toEqual(state.clineMessages)
+		delivery.resetTranscriptForRecovery()
+		// Older in-flight read (seq 3) must be rejected, not mistaken for success.
+		expect(delivery.prepare({ ...state, clineMessagesSeq: 3, clineMessages: [message(2)] })).toBeUndefined()
+		// Newer post still delivers a full snapshot.
+		expect(
+			delivery.prepare({ ...state, clineMessagesSeq: 5, clineMessages: [message(3)] })?.state?.clineMessages,
+		).toEqual([message(3)])
+	})
+
 	it("fully syncs on task switches, shrinking history and explicit recovery", () => {
 		const delivery = new ClineMessageDelivery()
 		const state = { currentTaskId: "a", clineMessagesSeq: 1, clineMessages: [message(1), message(2)] }

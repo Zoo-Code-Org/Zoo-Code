@@ -25,6 +25,13 @@ export class ClineMessageDelivery {
 		this.lastHistorySeq = -1
 	}
 
+	// Same-renderer recovery: drop the fingerprint baseline so the next post
+	// is a full snapshot, but keep sequence guards so an older in-flight read
+	// cannot pass them and be mistaken for a successful delivery.
+	resetTranscriptForRecovery() {
+		this.previous = undefined
+	}
+
 	prepare(
 		state: Pick<ExtensionState, "clineMessages"> & Partial<ExtensionState>,
 		forceFull = false,
