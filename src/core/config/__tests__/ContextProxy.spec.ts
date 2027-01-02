@@ -2,7 +2,7 @@
 
 import * as vscode from "vscode"
 
-import { GLOBAL_STATE_KEYS, SECRET_STATE_KEYS, GLOBAL_SECRET_KEYS } from "@roo-code/types"
+import { GLOBAL_STATE_KEYS, SECRET_STATE_KEYS, GLOBAL_SECRET_KEYS, type RooCodeSettings } from "@roo-code/types"
 
 import { clearAllMocks } from "../../../test-utils/reset"
 import { makeExtensionContext, makeUri } from "../../../test-utils/vscode"
@@ -653,6 +653,120 @@ describe("ContextProxy", () => {
 			},
 		)
 
+		it.each<{ name: string; later?: { value: "ymd" | "dmy" | undefined } }>([
+			{ name: "no later write" },
+			{ name: "a later write of the same value", later: { value: "ymd" } },
+			{ name: "a later write of another value", later: { value: "dmy" } },
+			{ name: "a later write that clears it", later: { value: undefined } },
+		])(
+			"takes a failed value back out of the Memento when asked to, but not a later write: $name",
+			async ({ later }) => {
+				const memento = new Map<string, unknown>([["dateFormat", "auto"]])
+				mockGlobalState.get.mockImplementation((key: string) => memento.get(key))
+				let fail!: () => void
+				mockGlobalState.update.mockImplementation(async (key: string, value: unknown) => {
+					memento.set(key, value)
+				})
+				await proxy.initialize()
+				mockGlobalState.update.mockImplementationOnce((key: string, value: unknown) => {
+					memento.set(key, value)
+					return new Promise((_resolve, reject) => (fail = () => reject(new Error("storage unavailable"))))
+				})
+
+				const failing = expect(
+					proxy.updateGlobalState("dateFormat", "ymd", { undoOnFailure: true }),
+				).rejects.toThrow("storage unavailable")
+				if (later) await proxy.updateGlobalState("dateFormat", later.value)
+				fail()
+				await failing
+
+				const expected = later ? later.value : "auto"
+				expect(proxy.getGlobalState("dateFormat")).toBe(expected)
+				expect(memento.get("dateFormat")).toBe(expected)
+			},
+		)
+
+		it.each([
+			{ when: "both fail", olderStored: false, expected: "auto" },
+			{ when: "the older one was stored", olderStored: true, expected: "ymd" },
+		])(
+			"goes back to the last stored value after overlapping writes when $when",
+			async ({ olderStored, expected }) => {
+				const memento = new Map<string, unknown>([["dateFormat", "auto"]])
+				mockGlobalState.get.mockImplementation((key: string) => memento.get(key))
+				await proxy.initialize()
+				const ends: Array<(stored: boolean) => void> = []
+				const pending = (key: string, value: unknown) => {
+					memento.set(key, value)
+					return new Promise<void>((resolve, reject) =>
+						ends.push((stored) => (stored ? resolve() : reject(new Error("storage unavailable")))),
+					)
+				}
+				mockGlobalState.update
+					.mockImplementationOnce(pending)
+					.mockImplementationOnce(pending)
+					.mockImplementation(async (key: string, value: unknown) => void memento.set(key, value))
+
+				const older = proxy.updateGlobalState("dateFormat", "ymd", { undoOnFailure: true })
+				const newer = proxy.updateGlobalState("dateFormat", "dmy", { undoOnFailure: true })
+				const outcomes = Promise.allSettled([older, newer])
+				ends[0](olderStored)
+				await Promise.allSettled([older])
+				expect(proxy.getGlobalState("dateFormat")).toBe("dmy")
+				ends[1](false)
+
+				expect((await outcomes).map(({ status }) => status)).toEqual([
+					olderStored ? "fulfilled" : "rejected",
+					"rejected",
+				])
+				expect(proxy.getGlobalState("dateFormat")).toBe(expected)
+				expect(memento.get("dateFormat")).toBe(expected)
+			},
+		)
+
+		it("reports a failure only once the earlier value is stored again", async () => {
+			const memento = new Map<string, unknown>([["dateFormat", "auto"]])
+			mockGlobalState.get.mockImplementation((key: string) => memento.get(key))
+			await proxy.initialize()
+			let endUndo!: () => void
+			mockGlobalState.update
+				.mockImplementationOnce(async () => {
+					throw new Error("storage unavailable")
+				})
+				.mockImplementationOnce(() => new Promise<void>((resolve) => (endUndo = resolve)))
+			const reported = vi.fn()
+
+			const write = proxy
+				.updateGlobalState("dateFormat", "ymd", { undoOnFailure: true })
+				.then(undefined, reported)
+			await vi.waitFor(() => expect(endUndo).toBeDefined())
+			await new Promise((resolve) => setImmediate(resolve))
+			expect(reported).not.toHaveBeenCalled()
+			// The undo is still being stored, but everything that reads the mode has the earlier value.
+			expect(proxy.getGlobalState("dateFormat")).toBe("auto")
+			endUndo()
+			await write
+			expect(reported).toHaveBeenCalledWith(new Error("storage unavailable"))
+		})
+
+		it("logs an earlier value that cannot be written either, and reports the first error", async () => {
+			const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+			const memento = new Map<string, unknown>([["dateFormat", "auto"]])
+			mockGlobalState.get.mockImplementation((key: string) => memento.get(key))
+			await proxy.initialize()
+			mockGlobalState.update.mockImplementation(async (key: string, value: unknown) => {
+				memento.set(key, value)
+				throw new Error(`cannot store ${value}`)
+			})
+
+			await expect(proxy.updateGlobalState("dateFormat", "ymd", { undoOnFailure: true })).rejects.toThrow(
+				"cannot store ymd",
+			)
+			expect(proxy.getGlobalState("dateFormat")).toBe("auto")
+			expect(logged).toHaveBeenCalledWith(expect.stringMatching(/dateFormat.*cannot store auto/))
+			logged.mockRestore()
+		})
+
 		it("does not let an older failed write replace the value of a newer write of the same key that is still being stored", async () => {
 			const storage = new Map<string, unknown>([["dateFormat", "auto"]])
 			mockGlobalState.get.mockImplementation((key: string) => storage.get(key))
@@ -1093,6 +1207,16 @@ describe("ContextProxy", () => {
 			expect(settings.apiProvider).toBeUndefined()
 			// Other settings should still be present
 			expect(settings.apiModelId).toBe("some-model")
+		})
+
+		it("reads the given values instead of the stored ones, and sanitizes them too", async () => {
+			await proxy.setValues({ apiProvider: providerIdentifiers.anthropic, apiModelId: "stored" })
+			// The types rule out a provider that no longer exists, but stored settings can still name one.
+			const given = { apiProvider: "invalid-removed-provider", apiModelId: "given" } as unknown as RooCodeSettings
+			const settings = proxy.getProviderSettings(given)
+			expect(settings.apiProvider).toBeUndefined()
+			expect(settings.apiModelId).toBe("given")
+			expect(proxy.getProviderSettings().apiModelId).toBe("stored")
 		})
 
 		it("should preserve retired apiProvider and provider fields", async () => {

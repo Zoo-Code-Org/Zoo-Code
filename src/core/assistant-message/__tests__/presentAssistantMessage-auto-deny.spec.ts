@@ -457,6 +457,42 @@ describe("presentAssistantMessage - automatic (policy) denials", () => {
 		expect(mockTask.say).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
 	})
 
+	it.each(["yesButtonClicked", "noButtonClicked"])("keeps an image sent alone with an MCP %s", async (response) => {
+		mockTask.assistantMessageContent = [
+			{
+				type: "mcp_tool_use",
+				id: "call_mcp",
+				name: "mcp_my_server_do_thing",
+				serverName: "my_server",
+				toolName: "do_thing",
+				arguments: {},
+				partial: false,
+			},
+		]
+		mockTask.providerRef = {
+			deref: () => ({
+				getState: vi.fn().mockResolvedValue({ mode: "code", customModes: [] }),
+				getMcpHub: () => ({ findServerNameBySanitizedName: () => undefined }),
+			}),
+		}
+		type Callbacks = {
+			askApproval: (t: string, m?: string) => Promise<boolean>
+			pushToolResult: (r: string) => void
+		}
+		useMcpToolHandle.mockImplementation(
+			async (_task: unknown, _block: unknown, { askApproval, pushToolResult }: Callbacks) => {
+				if (await askApproval("use_mcp_server", "{}")) pushToolResult("done")
+			},
+		)
+		const images = ["data:image/png;base64,iVBORw0KGgo="]
+		mockTask.ask.mockResolvedValueOnce({ response, images })
+
+		await presentAssistantMessage(asTask(mockTask), baseSnapshot)
+
+		expect(mockTask.say).toHaveBeenCalledExactlyOnceWith("user_feedback", "", images)
+		expect(JSON.stringify(mockTask.userMessageContent)).toContain("iVBORw0KGgo=")
+	})
+
 	it("keeps the legacy user-rejection behavior when the rejection carries no autoDenyDetail", async () => {
 		mockTask.assistantMessageContent = [executeCommandBlock, listFilesBlock]
 

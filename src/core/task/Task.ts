@@ -18,7 +18,7 @@ import debounce from "lodash.debounce"
 import delay from "delay"
 import pWaitFor from "p-wait-for"
 import { serializeError } from "serialize-error"
-import { blockingAskTimestamp } from "@roo-code/core"
+import { blockingAsk } from "@roo-code/core"
 
 import { Package } from "../../shared/package"
 
@@ -49,6 +49,7 @@ import {
 	getApiProtocol,
 	getModelId,
 	isRetiredProvider,
+	isButtonOnlyAsk,
 	isIdleAsk,
 	isInteractiveAsk,
 	isResumableAsk,
@@ -101,6 +102,7 @@ import { calculateApiCostAnthropic, calculateApiCostOpenAI } from "../../shared/
 import { getWorkspacePath } from "../../utils/path"
 import { sanitizeToolUseId } from "../../utils/tool-id"
 import { getTaskDirectoryPath } from "../../utils/storage"
+import { canSendImage } from "../../utils/imageMime"
 
 // prompts
 import { formatResponse } from "../prompts/responses"
@@ -145,7 +147,7 @@ import {
 	checkpointRestore,
 	checkpointDiff,
 } from "../checkpoints"
-import { joinSegments, normalizeSegments, trimSegments } from "../../shared/mentionSegments"
+import { generatedSegments, joinSegments, normalizeSegments, trimSegments } from "../../shared/mentionSegments"
 import { expandUserMentions, wrapUserMessage } from "../mentions/processUserContentMentions"
 import { getMessagesSinceLastSummary, summarizeConversation, getEffectiveApiHistory } from "../condense"
 import { MessageQueueService } from "../message-queue/MessageQueueService"
@@ -509,6 +511,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	// Ask
 	private askResponse?: ClineAskResponse
+	private sentBeforeAnswer?: QueuedMessage[]
 	private askResponseText?: string
 	private askResponseImages?: string[]
 	private askResponseSegments?: MentionSegment[]
@@ -1381,6 +1384,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	private handleQueuedAskResponse(message: QueuedMessage, resolution: QueuedAskResolution): string | undefined {
 		this.handleWebviewAskResponse(resolution.response, message.text, message.images, message.segments)
+		// It was sent before the ones behind it.
+		this.sentBeforeAnswer = []
 		if (resolution.requiresDurableAck) {
 			return message.id
 		}
@@ -1514,8 +1519,27 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	 * flipping those would re-enable interactive prompt timers whenever a claim
 	 * is outstanding.
 	 */
-	private mayDrainQueuedMessageForAsk(): boolean {
-		return !this.blanketDeniedCommandThisTurn && this.messageQueueService.hasUnclaimed()
+	private mayDrainQueuedMessageForAsk(needsButton: boolean): boolean {
+		if (this.blanketDeniedCommandThisTurn || !this.messageQueueService.hasUnclaimed()) return false
+		return !(needsButton && this.messageQueueService.nextUnclaimed()?.remote)
+	}
+
+	/**
+	 * Sends the remote messages that were waiting when the answer to an ask arrived along with that answer. They
+	 * could not decide the ask themselves, and were sent first, so they go before the text of the answer.
+	 */
+	private addWaitingMessages(): void {
+		const { askResponseText: text = "", askResponseImages: images = [], askResponseSegments: segments } = this
+		const isAuto = !text && images.length === 0 && (this.pendingAutoDenyDetail || this.blanketDeniedCommandThisTurn)
+		// An object response is data, such as the permissions for a batch of files.
+		if (isAuto || this.askResponse === "objectResponse") return
+		const waiting = this.messageQueueService.takeRemote(this.sentBeforeAnswer)
+		if (waiting.length === 0) return
+		const all = [...waiting, { text, images, segments }]
+		const parts = all.flatMap((m) => [...generatedSegments("\n\n"), ...normalizeSegments(m.text, m.segments)])
+		this.askResponseSegments = trimSegments(parts)
+		this.askResponseText = joinSegments(this.askResponseSegments)
+		this.askResponseImages = all.flatMap((m) => m.images ?? [])
 	}
 
 	/**
@@ -2131,6 +2155,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// has to see and stalling a hands-free session. Leaving the message
 		// unclaimed lets the policy decision stand and keeps the message queued.
 		const queueMayAnswerThisAsk = !(blanketDenyEngaged && type === "command")
+		const isApprovalAsk = queuedResponseForAsk(type, text)?.response === "yesButtonClicked"
+		const needsButton = isApprovalAsk || isButtonOnlyAsk(type)
 		// A queued message must not short-circuit protected asks (e.g.
 		// DCG-blocked commands): claiming one here skips checkAutoApproval, and
 		// the drain below would auto-approve what protection intentionally
@@ -2140,7 +2166,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			type === "command_output" ||
 			isProtected ||
 			!queueMayAnswerThisAsk ||
-			!this.mayDrainQueuedMessageForAsk()
+			!this.mayDrainQueuedMessageForAsk(needsButton)
 				? undefined
 				: this.messageQueueService.claimNextMessage()
 		const queuedAskResolution = queuedMessage ? queuedResponseForAsk(type, text) : undefined
@@ -2475,8 +2501,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				queuedMessageId = this.handleQueuedAskResponse(queuedMessage, queuedAskResolution)
 			}
 		} else if (shouldDrainQueuedMessageForAsk && isMessageQueued) {
-			// The claim gate (per-turn latch, or blanket deny engaged for a command
-			// ask) left the queued message untouched. If the policy still leaves the
+			// The claim gate (per-turn latch, blanket deny engaged for a command ask,
+			// or a remote message at an approval ask) left the queued message untouched. If the policy still leaves the
 			// prompt pending, the non-empty queue keeps `isStatusMutable` false, so
 			// the interactive arm must run from here — the same reason a release
 			// re-arms. For an auto-answered ask the arm's pending check declines.
@@ -2555,7 +2581,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 						shouldDrainQueuedMessageForAsk &&
 						!isProtected &&
 						!queuedCommandPolicyCheck &&
-						this.mayDrainQueuedMessageForAsk()
+						this.mayDrainQueuedMessageForAsk(needsButton)
 					) {
 						const message = this.messageQueueService.claimNextMessage()
 						const resolution = message ? queuedResponseForAsk(type, text) : undefined
@@ -2614,10 +2640,13 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				throw new AskIgnoredError("superseded")
 			}
 
+			// Only when the agent reads the text of this answer. Otherwise the messages stay queued.
+			if (isApprovalAsk || (this.askResponse === "messageResponse" && !needsButton)) this.addWaitingMessages()
+
 			const result = {
 				response: this.askResponse!,
 				text: this.askResponseText,
-				images: this.askResponseImages,
+				images: (this.askResponseImages as string[] | undefined)?.filter(canSendImage),
 				segments: this.askResponseSegments,
 				queuedMessageId,
 				...(type === "completion_result" && { askTs: askId }),
@@ -2662,6 +2691,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.askResponseText = text
 		this.askResponseImages = images
 		this.askResponseSegments = segments
+		this.sentBeforeAnswer = this.messageQueueService.remoteSentBeforeAnswer()
 
 		// Create a checkpoint whenever the user sends a message.
 		// Use allowEmpty=true to ensure a checkpoint is recorded even if there are no file changes.
@@ -2725,11 +2755,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.handleWebviewAskResponse("noButtonClicked", text, images)
 	}
 
-	/** True while `ask()` is blocked waiting for a response, from the moment the ask is shown. */
+	/**
+	 * True while `ask()` is blocked waiting for a webview/remote response. False once a queued message is
+	 * about to answer the ask, because it would overwrite any other answer. For a command it is only being
+	 * checked against the settings, and gives way to an answer that arrives meanwhile.
+	 */
 	public hasPendingAsk(): boolean {
 		// A superseded ask can share its millisecond with the new timestamp, but it no longer owns the wait.
 		const settled = this.askResponse !== undefined || this.abort || this.activeBlockingAskId === undefined
-		return blockingAskTimestamp(this.clineMessages, this.lastMessageTs, settled) !== undefined
+		const waiting = blockingAsk(this.clineMessages, this.lastMessageTs, settled)
+		return !!waiting && (waiting.ask === "command" || !this.messageQueueService.isAnsweringAsk())
 	}
 
 	public supersedePendingAsk(): void {
@@ -4174,7 +4209,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const provider = this.providerRef.deref()
 		const state = provider ? await provider.getState() : undefined
 
-		const { content, mode } = await expandUserMentions({
+		const { content, mode, isRemote } = await expandUserMentions({
 			segments: wrapUserMessage(normalizeSegments(text, segments)),
 			cwd: this.cwd,
 			fileContextTracker: this.fileContextTracker,
@@ -4191,7 +4226,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// Switch mode if specified in a slash command's frontmatter
 		if (mode && provider && getModeBySlug(mode, state?.customModes)) {
-			await provider.handleModeSwitch(mode, null)
+			// The switch can wait for its turn, and a restored task has the same ID.
+			const ended = () => this.abort || this.abandoned
+			const guard = { expectedCurrentTaskId: this.taskId, onlyProvider: this.apiConfiguration.apiProvider, ended }
+			// Limited like a mode switch from the dashboard. The message still arrives when the switch is refused.
+			if (isRemote) await provider.handleModeSwitch(mode, null, guard).catch((e) => console.warn("Mode kept:", e))
+			else await provider.handleModeSwitch(mode, null)
 		}
 
 		return content

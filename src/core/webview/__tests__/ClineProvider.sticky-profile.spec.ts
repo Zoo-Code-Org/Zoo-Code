@@ -8,6 +8,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { ClineProvider } from "../ClineProvider"
 import type { Task } from "../../task/Task"
 import { ContextProxy } from "../../config/ContextProxy"
+import { defaultModeSlug, getModeBySlug } from "../../../shared/modes"
 import type { HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
 
@@ -415,6 +416,7 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 		it.each([
 			{ expectedCurrentTaskId: "test-task-id", applies: true },
 			{ expectedCurrentTaskId: "other-task-id", applies: false },
+			{ expectedCurrentTaskId: null, applies: false },
 		])(
 			"expectedCurrentTaskId $expectedCurrentTaskId rebuilds and sticky-writes the current task: $applies",
 			async ({ expectedCurrentTaskId, applies }) => {
@@ -615,8 +617,120 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			// Verify provider profile was restored via activateProviderProfile (restore-only: don't persist mode config)
 			expect(activateProviderProfileSpy).toHaveBeenCalledWith(
 				{ name: "saved-profile" },
-				{ persistModeConfig: false, persistTaskHistory: false, expectedCurrentTaskId: historyItem.id },
+				{
+					persistModeConfig: false,
+					persistTaskHistory: false,
+					expectedCurrentTaskId: historyItem.id,
+					beforeApply: expect.any(Function),
+				},
 			)
+		})
+
+		it("keeps the open copy of a task on the settings in use when a remote resume fails after changing them", async () => {
+			const updateApiConfiguration = vi.fn()
+			// Supplies only the members that profile activation touches on the current task.
+			const open = { taskId: "h", updateApiConfiguration, emit: vi.fn() } as unknown as Task
+			vi.spyOn(provider, "getCurrentTask").mockReturnValue(open)
+			const saved = {
+				id: "saved-id",
+				name: "saved",
+				apiProvider: providerIdentifiers.anthropic,
+				apiModelId: "new",
+			}
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([saved])
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockResolvedValue(saved)
+			const profileInUse = () => provider.contextProxy.getValue("currentApiConfigName")
+			await provider.contextProxy.setValue("currentApiConfigName", "kept")
+			const getState = provider.getState.bind(provider)
+			let restored = false
+			const activate = provider.activateProviderProfile.bind(provider)
+			vi.spyOn(provider, "activateProviderProfile").mockImplementation(async (...args) => {
+				await activate(...args)
+				restored = true
+			})
+			vi.spyOn(provider, "getState").mockImplementation(async (...args) => {
+				if (restored) throw new Error("the settings cannot be read")
+				return getState(...args)
+			})
+			const item = { id: "h", number: 1, ts: 1, task: "Test", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+
+			await expect(
+				provider.createTaskWithHistoryItem({ ...item, apiConfigName: "saved" }, { beforeReplace: () => {} }),
+			).rejects.toThrow("the settings cannot be read")
+
+			expect(profileInUse()).toBe("saved")
+			expect(updateApiConfiguration).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ apiModelId: "new" }),
+			)
+		})
+
+		it("leaves the open copy of a task on its own settings when the user opens another while it is resumed", async () => {
+			const historyItem = { number: 1, ts: 1, task: "Test", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+			const updateApiConfiguration = vi.fn()
+			const setTaskApiConfigName = vi.fn()
+			// Supply only the members that profile activation touches on the current task.
+			const open = { taskId: "h", updateApiConfiguration, setTaskApiConfigName, emit: vi.fn() } as unknown as Task
+			const newer = { ...open, taskId: "newer" } as Task
+			const saved = { id: "saved-id", name: "saved", apiProvider: providerIdentifiers.anthropic }
+			const kept = { id: "kept-id", name: "kept", apiProvider: providerIdentifiers.openrouter }
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([saved, kept])
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue(saved)
+			vi.spyOn(provider.providerSettingsManager, "activateProfile").mockImplementation(async (profile) =>
+				"name" in profile && profile.name === "saved" ? saved : kept,
+			)
+			const profileInUse = () => provider.contextProxy.getValue("currentApiConfigName")
+			await provider.contextProxy.setValue("currentApiConfigName", "kept")
+			vi.spyOn(provider, "getCurrentTask").mockImplementation(() => (profileInUse() === "saved" ? newer : open))
+
+			await expect(
+				provider.createTaskWithHistoryItem(
+					{ ...historyItem, id: "h", apiConfigName: "saved" },
+					{ beforeReplace: () => {} },
+				),
+			).rejects.toThrow("Another task was opened")
+
+			expect(profileInUse()).toBe("saved")
+			expect(updateApiConfiguration).not.toHaveBeenCalled()
+			expect(setTaskApiConfigName).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			{ name: "its own profile", item: { apiConfigName: "own", mode: "code" }, uses: "own" },
+			{ name: "a deleted profile", item: { apiConfigName: "gone", mode: "code" }, uses: undefined },
+			{ name: "its mode's profile", item: { mode: "architect" }, uses: "mode" },
+			{ name: "a deleted mode, so the default mode's", item: { mode: "gone" }, uses: "default" },
+			{
+				name: "its mode's profile while profiles are locked",
+				item: { mode: "architect" },
+				locked: true,
+				uses: undefined,
+			},
+			{ name: "no mode or profile", item: {}, uses: undefined },
+		])("names the provider that reopening a task switches to: $name", async ({ item, locked, uses }) => {
+			const apiProviders = {
+				own: providerIdentifiers.openrouter,
+				mode: providerIdentifiers.anthropic,
+				default: providerIdentifiers.zooGateway,
+			}
+			const profiles = Object.entries(apiProviders).map(([name, apiProvider]) => ({
+				id: name,
+				name,
+				apiProvider,
+			}))
+			provider["initialModeConfigIds"] = Promise.resolve({ architect: "mode", [defaultModeSlug]: "default" })
+			vi.spyOn(provider.context.workspaceState, "get").mockImplementation((key) =>
+				key === "lockApiConfigAcrossModes" ? Boolean(locked) : undefined,
+			)
+			vi.spyOn(provider.customModesManager, "getCustomModes").mockResolvedValue([])
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue(profiles)
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockImplementation(async (params) =>
+				profiles.find(({ name }) => "name" in params && name === params.name)!,
+			)
+			if (item.mode === "gone") vi.mocked(getModeBySlug).mockReturnValueOnce(undefined)
+			const base = { id: "h", number: 1, ts: 1, task: "Test", tokensIn: 0, tokensOut: 0, totalCost: 0 }
+			const result = await provider["getHistoryTaskProfile"]({ ...base, ...item })
+			expect(result?.apiProvider).toBe(uses && apiProviders[uses as keyof typeof apiProviders])
+			expect(result?.name).toBe(uses)
 		})
 
 		it("should not restore an empty task apiConfigName profile from history", async () => {
@@ -679,7 +793,11 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 
 			expect(activateProviderProfileSpy).toHaveBeenCalledWith(
 				{ name: "mode-profile" },
-				{ persistModeConfig: false, expectedCurrentTaskId: historyItem.id },
+				{
+					persistModeConfig: false,
+					expectedCurrentTaskId: historyItem.id,
+					beforeApply: expect.any(Function),
+				},
 			)
 		})
 

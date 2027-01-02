@@ -1037,6 +1037,8 @@ describe("webviewMessageHandler - image mentions", () => {
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
+			hasPendingAsk: () => true,
+			lastMessageTs: 1,
 			handleWebviewAskResponse: mockHandleWebviewAskResponse,
 		} as any)
 
@@ -6803,7 +6805,7 @@ describe("updateProfileModel", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		updateProfileModel = vi.fn<ClineProvider["updateProfileModel"]>().mockResolvedValue(undefined)
+		updateProfileModel = vi.fn<ClineProvider["updateProfileModel"]>().mockResolvedValue(true)
 		mockClineProvider.updateProfileModel = updateProfileModel
 	})
 

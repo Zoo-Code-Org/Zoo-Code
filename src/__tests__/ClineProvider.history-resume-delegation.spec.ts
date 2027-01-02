@@ -56,6 +56,7 @@ vi.mock("../core/task-persistence", async (importOriginal) => {
 import { ClineProvider } from "../core/webview/ClineProvider"
 import { readTaskMessages } from "../core/task-persistence/taskMessages"
 import { readApiMessages, saveApiMessages, saveTaskMessages } from "../core/task-persistence"
+import { MessageQueueService } from "../core/message-queue/MessageQueueService"
 import { makeProviderStub } from "./helpers/provider-stub"
 import type { ToolUse } from "../shared/tools"
 import type { AttemptCompletionCallbacks } from "../core/tools/AttemptCompletionTool"
@@ -733,6 +734,77 @@ describe("History resume delegation - parent metadata transitions", () => {
 			expect(injectedBlock.text).toContain("Subtask c-no-tool completed")
 		}
 	})
+
+	it.each([
+		["at once", true, false],
+		["once, after the first try fails to save the result", false, false],
+		["but not when the user stops or deletes the child while it closes", true, true],
+	])(
+		"gives the parent the remote messages that reached the child while it was finishing, %s",
+		async (_when, saves, dropped) => {
+			const child = {
+				taskId: "child-1",
+				messageQueueService: new MessageQueueService(),
+			}
+			const parent = {
+				taskId: "parent-1",
+				messageQueueService: new MessageQueueService(),
+				resumeAfterDelegation: vi.fn(async () => parent.messageQueueService.messages.map(({ text }) => text)),
+				// The parent is open by now, so a message can reach it before those of the child are passed on.
+				overwriteClineMessages: vi.fn(async () => {
+					parent.messageQueueService.addMessage("third", undefined, undefined, { remote: true })
+				}),
+				overwriteApiConversationHistory: vi.fn().mockResolvedValue(undefined),
+			}
+			const parentItem = { id: "parent-1", status: "delegated", awaitingChildId: "child-1", childIds: [], ts: 1 }
+			let currentTask: object | undefined = child
+			const taskHistoryStore = makeTaskHistoryStoreStub({ id: "child-1", status: "active" }, parentItem)
+			if (!saves) taskHistoryStore.atomicUpdatePair.mockRejectedValueOnce(new Error("disk full"))
+			const provider: ClineProvider = makeProviderStub({
+				contextProxy: { globalStorageUri: { fsPath: "/tmp" } },
+				getTaskWithId: vi.fn().mockResolvedValue({ historyItem: parentItem }),
+				emit: vi.fn(),
+				getCurrentTask: vi.fn(() => currentTask),
+				removeClineFromStack: vi.fn(async () => {
+					child.messageQueueService.addMessage("second", undefined, undefined, { remote: true })
+					child.messageQueueService.dispose()
+					// As cancelTaskInternal, deleteTaskWithId and deleteTaskFromState do.
+					if (dropped) provider["taskRegistry"].undelivered.delete("child-1")
+					currentTask = undefined
+				}),
+				createTaskWithHistoryItem: vi.fn(async () => {
+					// The restore reads only taskId, abort, messageQueueService and the members above. A real Task
+					// starts work when it is built, so no typed one can stand in.
+					const opened = parent as unknown as Task
+					provider["taskRegistry"].push(opened)
+					provider["taskRegistry"].deliverRemoteMessages("parent-1", opened)
+					return (currentTask = parent)
+				}),
+				taskHistoryStore,
+			})
+			vi.mocked(readTaskMessages).mockImplementationOnce(async () => {
+				child.messageQueueService.addMessage("first", undefined, undefined, { remote: true })
+				child.messageQueueService.addMessage("typed in the IDE")
+				return []
+			})
+			vi.mocked(readApiMessages).mockResolvedValue([])
+
+			const finish = () =>
+				ClineProvider.prototype.reopenParentFromDelegation.call(provider, {
+					parentTaskId: "parent-1",
+					childTaskId: "child-1",
+					completionResultSummary: "Done",
+				})
+			if (!saves) await expect(finish()).rejects.toThrow("disk full")
+			await finish()
+			await vi.waitFor(() => expect(parent.resumeAfterDelegation).toHaveBeenCalledOnce())
+
+			await expect(parent.resumeAfterDelegation.mock.results[0].value).resolves.toEqual(
+				dropped ? ["third"] : ["first", "second", "third"],
+			)
+			expect(parent.messageQueueService.messages.every(({ remote }) => remote)).toBe(true)
+		},
+	)
 
 	it("reopenParentFromDelegation sets skipPrevResponseIdOnce via resumeAfterDelegation", async () => {
 		const parentInstance = {

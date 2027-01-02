@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from "react"
-import { render, screen, act } from "@testing-library/react"
+import { render, screen, act, fireEvent } from "@testing-library/react"
 import { TooltipProvider } from "@radix-ui/react-tooltip"
 import type { SuggestionItem } from "@roo-code/types"
 
@@ -780,6 +780,19 @@ describe("FollowUpSuggest", () => {
 			// No countdown started, so unmounting must not cancel a backend timeout.
 			expect(mockOnCancelAutoApproval).not.toHaveBeenCalled()
 		})
+	})
+
+	it("names its question with a choice, also when the choice is copied to the input", () => {
+		const { container } = renderWithTestProviders(
+			<FollowUpSuggest suggestions={[{ answer: "First" }]} onSuggestionClick={mockOnSuggestionClick} ts={123} />,
+			defaultTestState,
+		)
+		fireEvent.click(screen.getByRole("button", { name: "First" }))
+		fireEvent.click(container.querySelector(".lucide-clipboard-copy")!)
+		expect(mockOnSuggestionClick.mock.calls.map(([, event, ts]) => [event.shiftKey, ts])).toEqual([
+			[false, 123],
+			[true, 123],
+		])
 	})
 
 	describe("stale visible-suggestions memo (issue #1226)", () => {

@@ -27,12 +27,13 @@ import {
 	type MentionSegment,
 } from "@roo-code/types"
 
+import { OpenedTaskFailedError } from "@roo-code/core"
 import { IpcServer } from "@roo-code/ipc"
 import { userSegments } from "../shared/mentionSegments"
 
 import { Package } from "../shared/package"
 import type { Mode } from "../shared/modes"
-import type { ClineProvider } from "../core/webview/ClineProvider"
+import type { ClineProvider, HistoryTaskOptions } from "../core/webview/ClineProvider"
 import type { ClineProviderFactory } from "../core/webview/ClineProviderFactory"
 import { withoutInvalidDisplaySettings } from "../core/config/displaySettings"
 import { readTaskMessages, TaskMessagesReadError } from "../core/task-persistence/taskMessages"
@@ -225,6 +226,10 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		},
 		startOptions?: { focusSidebar?: boolean },
 	) {
+		// First, because closing the editors also closes a task that runs in an editor chat. A refused
+		// start must leave the open task running. Every provider reads the same saved settings.
+		await this.sidebarProvider.assertConfigurationAllowed(configuration)
+
 		let provider: ClineProvider
 
 		if (newTab) {
@@ -268,12 +273,14 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		return task.taskId
 	}
 
-	public async resumeTask(taskId: string): Promise<void> {
+	public async resumeTask(taskId: string, options?: HistoryTaskOptions): Promise<void> {
 		await vscode.commands.executeCommand(`${Package.name}.SidebarProvider.focus`)
 		await this.waitForWebviewLaunch(5_000)
 
 		const { historyItem } = await this.sidebarProvider.getTaskWithId(taskId)
-		await this.sidebarProvider.createTaskWithHistoryItem(historyItem)
+		const task = await this.sidebarProvider.createTaskWithHistoryItem(historyItem, options)
+		// Only a remote session passes options. It must not report a task that was stopped or closed before it ran.
+		if (options && (task.abort || task.abandoned)) throw new OpenedTaskFailedError(taskId)
 
 		if (this.sidebarProvider.viewLaunched) {
 			await this.sidebarProvider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
@@ -393,8 +400,9 @@ export class API extends EventEmitter<RooCodeEvents> implements RooCodeAPI {
 		await this.sidebarProvider.postStateToWebview()
 	}
 
-	public async cancelCurrentTask() {
-		await this.sidebarProvider.cancelTask()
+	/** `beforeStop` runs right before the task begins to stop; an error before that leaves it running. */
+	public async cancelCurrentTask(beforeStop?: () => void) {
+		await this.sidebarProvider.cancelTask(beforeStop)
 	}
 
 	public async abandonSubtask(childTaskId: string): Promise<boolean> {

@@ -38,8 +38,9 @@ vi.mock("../../../utils/fs", () => ({
 	fileExistsAtPath: vi.fn().mockResolvedValue(true),
 }))
 
-vi.mock("../../prompts/responses", () => ({
+vi.mock("../../prompts/responses", async (importOriginal) => ({
 	formatResponse: {
+		...(await importOriginal<typeof import("../../prompts/responses")>()).formatResponse,
 		toolError: vi.fn((msg) => `Error: ${msg}`),
 		rooIgnoreError: vi.fn((path) => `Access denied: ${path}`),
 		createPrettyPatch: vi.fn(() => "mock-diff"),
@@ -609,6 +610,93 @@ describe("editFileTool", () => {
 			const askCalls = mockTask.ask.mock.calls
 			const hasFinalToolAsk = askCalls.some((call: any[]) => call[0] === "tool" && call[2] === false)
 			expect(hasFinalToolAsk).toBe(true)
+		})
+
+		it.each(["yesButtonClicked", "noButtonClicked"])(
+			"gives the agent what the user wrote with a failed edit's prompt (%s)",
+			async (response) => {
+				const image = "data:image/png;base64,AAAA"
+				const segments = [{ text: "also check b.ts", user: true }]
+				mockTask.userMessageContent = []
+				mockTask.userInputContent = vi.fn(async (text: string) => [{ type: "text", text }])
+				await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+				await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+				mockTask.ask.mockResolvedValue({ response, text: "also check b.ts", images: [image], segments })
+
+				const result = await executeEditFileTool({ old_string: "NonExistent" })
+
+				expect(result).toContain("No match found")
+				expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "also check b.ts", [image])
+				expect(mockTask.userInputContent).toHaveBeenCalledWith("also check b.ts", segments)
+				expect(mockTask.userMessageContent).toEqual([
+					{ type: "text", text: "also check b.ts" },
+					{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+				])
+			},
+		)
+
+		it.each([undefined, ""])(
+			"gives the agent images sent without text (%j) with a failed edit's prompt",
+			async (text) => {
+				const image = "data:image/png;base64,AAAA"
+				mockTask.userMessageContent = []
+				mockTask.userInputContent = vi.fn()
+				await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+				await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+				mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text, images: [image] })
+
+				await executeEditFileTool({ old_string: "NonExistent" })
+
+				expect(mockTask.say).toHaveBeenCalledWith("user_feedback", text, [image])
+				expect(mockTask.userInputContent).not.toHaveBeenCalled()
+				expect(mockTask.userMessageContent).toEqual([
+					{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+				])
+			},
+		)
+
+		it("keeps a failed edit's own result when what the user wrote with its prompt cannot be prepared", async () => {
+			const unprepared = new Error("the mode is not allowed")
+			const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+			mockTask.userMessageContent = []
+			mockTask.userInputContent = vi.fn().mockRejectedValue(unprepared)
+			await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+			await executeEditFileTool({ old_string: "NonExistent" }, { isPartial: true })
+			mockTask.ask.mockClear()
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "/deploy now" })
+
+			const result = await executeEditFileTool({ old_string: "NonExistent" })
+
+			expect(mockTask.ask).toHaveBeenCalledTimes(1)
+			expect(result).toContain("No match found")
+			expect(mockTask.consecutiveMistakeCountForEditFile.get(testFilePath)).toBe(1)
+			expect(mockHandleError).not.toHaveBeenCalled()
+			expect(mockTask.userMessageContent).toEqual([
+				{ type: "text", text: "<user_message>\n/deploy now\n</user_message>" },
+			])
+			expect(consoleError).toHaveBeenCalledWith(unprepared)
+			consoleError.mockRestore()
+		})
+
+		it("still reports an unexpected error when passing on what the user wrote with its prompt fails", async () => {
+			const unsaved = new Error("the message cannot be saved")
+			const unexpected = new Error("disk full")
+			const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+			mockTask.say.mockImplementation(async (type: string) => {
+				if (type === "user_feedback") throw unsaved
+			})
+			await executeEditFileTool({}, { isPartial: true })
+			await executeEditFileTool({}, { isPartial: true })
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "/deploy" })
+			mockAskApproval.mockRejectedValue(unexpected)
+
+			await executeEditFileTool()
+
+			expect(consoleError).toHaveBeenCalledWith(unsaved)
+			expect(mockHandleError).toHaveBeenCalledExactlyOnceWith("edit_file", unexpected)
+			expect(mockTask.diffViewProvider.reset).toHaveBeenCalled()
+			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
+			consoleError.mockRestore()
 		})
 
 		it("finalizes a partial tool preview row on no-op success (no changes needed)", async () => {

@@ -247,21 +247,20 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			const relPath = filePath || "unknown"
 			const errorMsg = error instanceof Error ? error.message : String(error)
 
+			// A file the user refused stays refused, or what they wrote with it would be lost. An image that no model
+			// takes would fail again below, and the task would wait for a result forever.
 			updateFileResult(relPath, {
 				status: "error",
 				error: `Error reading file: ${errorMsg}`,
 				nativeContent: `File: ${relPath}\nError: ${errorMsg}`,
+				...(fileResults[0].status === "denied" && fileResults[0]),
+				imageDataUrl: undefined,
 			})
 
 			await task.say("error", `Error reading file ${relPath}: ${errorMsg}`)
 			task.didToolFailInCurrentTurn = true
 
-			const errorResult = fileResults
-				.filter((r) => r.nativeContent)
-				.map((r) => r.nativeContent)
-				.join("\n\n---\n\n")
-
-			pushToolResult(errorResult || `Error: ${errorMsg}`)
+			this.buildAndPushResult(task, fileResults, pushToolResult)
 		}
 	}
 
@@ -583,21 +582,17 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		const fileImageUrls = fileResults.filter((r) => r.imageDataUrl).map((r) => r.imageDataUrl as string)
 
 		let statusMessage = ""
-		let feedbackImages: string[] = []
 
-		const deniedWithFeedback = fileResults.find((r) => r.status === "denied" && r.feedbackText)
+		// An answer can hold only images. The approved one counts also when its read then failed.
+		const hasFeedback = (r: FileResult) => Boolean(r.feedbackText || r.feedbackImages?.length)
+		const denied = fileResults.find((r) => r.status === "denied" && hasFeedback(r))
+		const answer = denied ?? (task.didRejectTool ? undefined : fileResults.find(hasFeedback))
+		const { feedbackText, feedbackImages = [] } = answer ?? {}
 
-		if (deniedWithFeedback?.feedbackText) {
-			statusMessage = formatResponse.toolDeniedWithFeedback(deniedWithFeedback.feedbackText)
-			feedbackImages = deniedWithFeedback.feedbackImages || []
+		if (feedbackText) {
+			statusMessage = formatResponse[denied ? "toolDeniedWithFeedback" : "toolApprovedWithFeedback"](feedbackText)
 		} else if (task.didRejectTool) {
 			statusMessage = formatResponse.toolDenied()
-		} else {
-			const approvedWithFeedback = fileResults.find((r) => r.status === "approved" && r.feedbackText)
-			if (approvedWithFeedback?.feedbackText) {
-				statusMessage = formatResponse.toolApprovedWithFeedback(approvedWithFeedback.feedbackText)
-				feedbackImages = approvedWithFeedback.feedbackImages || []
-			}
 		}
 
 		const allImages = [...feedbackImages, ...fileImageUrls]
@@ -685,6 +680,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 
 		// Process each file sequentially (legacy behavior)
 		const results: string[] = []
+		const feedbackImages: string[] = []
 
 		for (const entry of fileEntries) {
 			const relPath = entry.path
@@ -721,14 +717,18 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				fileTargets: [fileTarget],
 			})
 
-			if (response !== "yesButtonClicked") {
-				if (text) await task.say("user_feedback", text, images)
+			const approved = response === "yesButtonClicked"
+			if (text) {
+				await task.say("user_feedback", text, images)
+				results.push(formatResponse[approved ? "toolApprovedWithFeedback" : "toolDeniedWithFeedback"](text))
+			}
+			feedbackImages.push(...(images ?? []))
+
+			if (!approved) {
 				markToolRejected(task, toolCallId)
 				results.push(`File: ${relPath}\nStatus: Denied by user`)
 				continue
 			}
-
-			if (text) await task.say("user_feedback", text, images)
 
 			try {
 				// Check if the path is a directory
@@ -816,7 +816,9 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		}
 
 		// Push combined results
-		pushToolResult(results.join("\n\n---\n\n"))
+		// The model can have changed while an approval waited.
+		const imagesToInclude = task.api.getModel().info.supportsImages ? feedbackImages : undefined
+		pushToolResult(formatResponse.toolResult(results.join("\n\n---\n\n"), imagesToInclude))
 	}
 }
 

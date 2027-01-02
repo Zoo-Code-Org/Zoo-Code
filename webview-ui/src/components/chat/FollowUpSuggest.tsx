@@ -13,7 +13,7 @@ const COUNTDOWN_INTERVAL_MS = 1000
 
 interface FollowUpSuggestProps {
 	suggestions?: SuggestionItem[]
-	onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent) => void
+	onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent, askTs?: number) => void
 	ts: number
 	onCancelAutoApproval?: () => void
 	isAnswered?: boolean
@@ -105,9 +105,9 @@ export const FollowUpSuggest = ({
 
 			// Pass the suggestion object to the parent component
 			// The parent component will handle mode switching if needed
-			onSuggestionClick?.(suggestion, event)
+			onSuggestionClick?.(suggestion, event, ts)
 		},
-		[onSuggestionClick, onCancelAutoApproval],
+		[onSuggestionClick, onCancelAutoApproval, ts],
 	)
 
 	// Don't render if there are no visible suggestions or no click handler.
@@ -158,7 +158,7 @@ export const FollowUpSuggest = ({
 									setSuggestionSelected(true)
 									onCancelAutoApproval?.()
 									// Simulate shift-click by directly calling the handler with shiftKey=true.
-									onSuggestionClick?.(suggestion, { ...e, shiftKey: true })
+									onSuggestionClick?.(suggestion, { ...e, shiftKey: true }, ts)
 								}}>
 								<ClipboardCopy className="w-4" />
 							</div>

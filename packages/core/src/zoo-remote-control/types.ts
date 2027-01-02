@@ -55,6 +55,8 @@ export type ZooRemoteCommand = z.infer<typeof zooRemoteCommandSchema>
 export type ZooRemoteCommandsResponse = {
 	commands: ZooRemoteCommand[]
 	invalidCommandIds: string[]
+	/** How soon the server asks to be polled again. */
+	nextPollMs?: number
 }
 
 export const zooRemoteEventTypeSchema = z.enum([

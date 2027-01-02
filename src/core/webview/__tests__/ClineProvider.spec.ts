@@ -31,7 +31,7 @@ import { TelemetryService } from "@roo-code/telemetry"
 import { defaultModeSlug } from "../../../shared/modes"
 import { joinSegments } from "../../../shared/mentionSegments"
 import type { MentionSegment } from "@roo-code/types"
-import { setZooRemoteControlAvailable, setZooRemoteControlConsentedTasks } from "@roo-code/core"
+import { OpenedTaskFailedError, setZooRemoteControlAvailable, setZooRemoteControlConsentedTasks } from "@roo-code/core"
 import { experimentDefault } from "../../../shared/experiments"
 import { setTtsEnabled } from "../../../utils/tts"
 import { makeUri, makeWorkspaceConfiguration } from "../../../test-utils/vscode"
@@ -4495,6 +4495,18 @@ describe("ClineProvider", () => {
 
 		// verify current cline instance is the last one added
 		expect(provider.getCurrentTask()).toBe(mockCline2)
+	})
+
+	test("addClineToStack names the task that it left open when its setup fails, and keeps the reason", async () => {
+		const task = new Task(defaultTaskOptions)
+		Object.defineProperty(task, "taskId", { value: "opened-task", writable: true })
+		vi.spyOn(provider, "getState").mockRejectedValueOnce(new Error("the state cannot be read"))
+
+		const error = await provider.addClineToStack(task).catch((e) => e)
+
+		expect(error).toBeInstanceOf(OpenedTaskFailedError)
+		expect(error).toMatchObject({ openedTaskId: "opened-task", message: "the state cannot be read" })
+		expect(provider.getCurrentTask()).toBe(task)
 	})
 
 	test("getState returns correct initial state", async () => {

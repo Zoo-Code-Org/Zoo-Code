@@ -12,6 +12,7 @@ import {
 
 const user = (text: string): MentionSegment => ({ text, source: "user" })
 const gen = (text: string): MentionSegment => ({ text, source: "generated" })
+const remote = (text: string): MentionSegment => ({ text, source: "remote" })
 
 describe("mentionSegments", () => {
 	describe("normalizeSegments", () => {
@@ -61,6 +62,40 @@ describe("mentionSegments", () => {
 
 		it("marks replaced generated text as user", () => {
 			expect(applyEdit([gen("abc")], "abc", "aZc")).toEqual([gen("a"), user("Z"), gen("c")])
+		})
+
+		it("keeps what was sent remotely remote around an edit", () => {
+			expect(applyEdit([{ text: "see @/a.ts", source: "remote" }], "see @/a.ts", "see @/a.ts now")).toEqual([
+				{ text: "see @/a.ts", source: "remote" },
+				{ text: " now", source: "user" },
+			])
+		})
+
+		it.each([
+			{ edit: "a letter in a mention", from: "see @/a.ts", to: "see @/ab.ts", expected: [remote("see @/ab.ts")] },
+			{ edit: "an equal letter", from: "see @/a.ts", to: "see @/aa.ts", expected: [remote("see @/aa.ts")] },
+			{ edit: "an escaped space", from: "@/my.ts", to: "@/my\\ .ts", expected: [remote("@/my\\ .ts")] },
+			{
+				edit: "a word",
+				from: "see @/a.ts",
+				to: "see all @/a.ts",
+				expected: [remote("see"), gen(" "), user("all"), gen(" "), remote("@/a.ts")],
+			},
+		])("makes a word that is partly remote remote as a whole after adding $edit", ({ from, to, expected }) => {
+			expect(applyEdit([remote(from)], from, to)).toEqual(expected)
+		})
+
+		it.each([
+			{
+				edit: "typing in it",
+				before: [remote("@/a"), gen("b")],
+				to: "@/aXb",
+				expected: [gen("@/aXb")],
+			},
+			{ edit: "deleting the space before it", before: [remote("see @/a"), gen(" b")], to: "see @/ab" },
+		])("does not open any part of a word that holds generated text after $edit", ({ before, to, expected }) => {
+			const from = before.map(({ text }) => text).join("")
+			expect(applyEdit(before, from, to)).toEqual(expected ?? [remote("see "), gen("@/ab")])
 		})
 
 		it("keeps all user text user", () => {

@@ -6,7 +6,10 @@ import { providerIdentifiers, RooCodeEventName, TaskStatus, zooGatewayDefaultMod
 import {
 	getZooRemoteControlAvailable,
 	isZooRemoteControlTaskConsented,
+	OpenedTaskFailedError,
+	remoteSegments,
 	type ZooRemoteControlClient,
+	ZooRemoteServerWait,
 } from "@roo-code/core"
 
 import { ZooRemoteControlBridge } from "../ZooRemoteControlBridge"
@@ -54,13 +57,16 @@ describe("ZooRemoteControlBridge", () => {
 		sendMessage: ReturnType<typeof vi.fn>
 		cancelCurrentTask: ReturnType<typeof vi.fn>
 		resumeTask: ReturnType<typeof vi.fn>
-		startNewTask: ReturnType<typeof vi.fn>
 	}
 	let provider: EventEmitter & {
-		contextProxy: { getProviderSettings: ReturnType<typeof vi.fn> }
+		contextProxy: { getProviderSettings: ReturnType<typeof vi.fn>; getValue: ReturnType<typeof vi.fn> }
 		getCurrentTask: ReturnType<typeof vi.fn>
 		handleModeSwitch: ReturnType<typeof vi.fn>
+		updateProfileModel?: ReturnType<typeof vi.fn>
 		postStateToWebview: ReturnType<typeof vi.fn>
+		createTask: ReturnType<typeof vi.fn>
+		evictCurrentTask: ReturnType<typeof vi.fn>
+		postMessageToWebview: ReturnType<typeof vi.fn>
 	}
 	let client: {
 		postPresence: ReturnType<typeof vi.fn>
@@ -89,16 +95,19 @@ describe("ZooRemoteControlBridge", () => {
 			sendMessage: vi.fn().mockResolvedValue(undefined),
 			cancelCurrentTask: vi.fn().mockResolvedValue(undefined),
 			resumeTask: vi.fn().mockResolvedValue(undefined),
-			startNewTask: vi.fn().mockResolvedValue("task-1"),
 		})
 
 		provider = Object.assign(new EventEmitter(), {
 			contextProxy: {
 				getProviderSettings: vi.fn(() => ({ apiProvider: providerIdentifiers.openrouter })),
+				getValue: vi.fn(),
 			},
 			getCurrentTask: vi.fn(() => undefined),
 			handleModeSwitch: vi.fn().mockResolvedValue(undefined),
 			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+			createTask: vi.fn().mockResolvedValue({ taskId: "task-1" }),
+			evictCurrentTask: vi.fn().mockResolvedValue(undefined),
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 		})
 
 		client = {
@@ -177,8 +186,8 @@ describe("ZooRemoteControlBridge", () => {
 			abort: false,
 			runState: { phase: "running" },
 			hasPendingAsk: () => options?.pendingAskTs !== undefined,
-			approveAsk: vi.fn(),
-			denyAsk: vi.fn(),
+			apiConfiguration: { apiProvider: providerIdentifiers.zooGateway },
+			handleWebviewAskResponse: vi.fn(),
 			submitUserMessage: api.sendMessage,
 			messageQueueService: { addMessage: queueMessage },
 		}
@@ -296,6 +305,545 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("switches the model on the current profile and reports the new model", async () => {
+		sessionActive = true
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.zooGateway,
+		})
+		const task = useLiveTask()
+		let modelId = "zai/glm-5"
+		const updateProfileModel = vi.fn(async (...args: unknown[]) => {
+			// The provider calls the guard before it saves, so an unchanged profile must pass it.
+			;(args[3] as { beforeApply: () => void }).beforeApply()
+			modelId = (args[2] as { zooGatewayModelId: string }).zooGatewayModelId
+			Object.assign(task.apiConfiguration, { zooGatewayModelId: modelId })
+			return true
+		})
+		Object.assign(provider, {
+			getState: vi.fn(async () => ({
+				currentApiConfigName: "default",
+				mode: "code",
+				customModes: [],
+				apiConfiguration: { zooGatewayModelId: modelId },
+			})),
+			updateProfileModel,
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "cmd-model", type: "switch_model", payload: { modelId: "zai/glm-5.1" } }] },
+		})
+
+		const bridge = createBridge()
+		await vi.advanceTimersByTimeAsync(0)
+		client.postPresence.mockClear()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(updateProfileModel).toHaveBeenCalledWith(
+			"default",
+			providerIdentifiers.zooGateway,
+			{
+				zooGatewayModelId: "zai/glm-5.1",
+				reasoningEffort: null,
+				modelMaxTokens: null,
+				modelMaxThinkingTokens: null,
+			},
+			{ expectedCurrentTaskId: "task-1", beforeApply: expect.any(Function) },
+		)
+		expect(client.postPresence).toHaveBeenCalledWith(expect.objectContaining({ modelId: "zai/glm-5.1" }))
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "cmd-model", status: "acked" })
+		bridge.dispose()
+	})
+
+	it.each([
+		["the open task's own profile", { taskApiConfigName: "task-profile" }, "task-profile", "task-1"],
+		["the selected profile when no task is open", undefined, "selected-profile", null],
+	])("switches the model on %s", async (_name, ownProfile, profile, expectedTaskId) => {
+		const task = Object.assign(useLiveTask(), ownProfile)
+		const updateProfileModel = vi.fn().mockResolvedValue(true)
+		provider.contextProxy.getValue.mockReturnValue("selected-profile")
+		Object.assign(provider, {
+			getState: vi.fn(async () => ({ currentApiConfigName: "selected-profile", customModes: [] })),
+			updateProfileModel,
+		})
+		const bridge = await activateEligibleBridge()
+		provider.getCurrentTask.mockReturnValue(ownProfile ? task : undefined)
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "m", type: "switch_model", payload: { modelId: "zai/glm-5.1" } }] },
+		})
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(updateProfileModel).toHaveBeenCalledExactlyOnceWith(
+			profile,
+			providerIdentifiers.zooGateway,
+			expect.objectContaining({ zooGatewayModelId: "zai/glm-5.1" }),
+			{ expectedCurrentTaskId: expectedTaskId, beforeApply: expect.any(Function) },
+		)
+		bridge.dispose()
+	})
+
+	it("does not bring back the earlier profile when the user picks another while a model switch waits", async () => {
+		const task = Object.assign(useLiveTask(), { taskApiConfigName: "first-profile" })
+		const saved = vi.fn()
+		Object.assign(provider, {
+			getState: vi.fn(async () => ({ currentApiConfigName: "first-profile", customModes: [] })),
+			updateProfileModel: vi.fn(async (...args: unknown[]) => {
+				task.taskApiConfigName = "picked-in-the-ide"
+				;(args[3] as { beforeApply: () => void }).beforeApply()
+				saved()
+				return true
+			}),
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "m", type: "switch_model", payload: { modelId: "zai/glm-5.1" } }] },
+		})
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(saved).not.toHaveBeenCalled()
+		expect(client.ackCommand).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ commandId: "m", status: "failed", message: "Another profile is in use now" }),
+		)
+		bridge.dispose()
+	})
+
+	it("keeps the profile picked in the IDE while a model switch waits with no task open", async () => {
+		useLiveTask()
+		let selected = "first-profile"
+		const saved = vi.fn()
+		provider.contextProxy.getValue.mockImplementation(() => selected)
+		Object.assign(provider, {
+			getState: vi.fn(async () => ({ currentApiConfigName: selected, customModes: [] })),
+			updateProfileModel: vi.fn(async (...args: unknown[]) => {
+				selected = "picked-in-the-ide"
+				;(args[3] as { beforeApply: () => void }).beforeApply()
+				saved()
+				return true
+			}),
+		})
+		const bridge = await activateEligibleBridge()
+		provider.getCurrentTask.mockReturnValue(undefined)
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "m", type: "switch_model", payload: { modelId: "zai/glm-5.1" } }] },
+		})
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(saved).not.toHaveBeenCalled()
+		expect(client.ackCommand).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ commandId: "m", status: "failed" }),
+		)
+		bridge.dispose()
+	})
+
+	it.each([
+		["terminal_operation", { terminalOperation: "abort", askTs: 7 }],
+		["cancel_task", undefined],
+		["end_remote_session", undefined],
+	] as const)("carries out %s while a slow mode switch holds up the other commands", async (type, payload) => {
+		const task = Object.assign(useLiveTask(), {
+			clineMessages: [{ ts: 7, type: "ask", ask: "command" }],
+			terminalProcesses: new Map([["call", {}]]),
+			handleTerminalOperation: vi.fn().mockResolvedValue(undefined),
+		})
+		provider.handleModeSwitch.mockReturnValue(new Promise(() => {}))
+		const bridge = await activateEligibleBridge()
+		client.getCommands
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: {
+					commands: [
+						{ commandId: "slow", type: "switch_mode", payload: { mode: "code" } },
+						{ commandId: "waits", type: "message", taskId: "task-1", payload: { text: "hi" } },
+					],
+				},
+			})
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: {
+					commands: [
+						{ commandId: "waits", type: "message", taskId: "task-1", payload: { text: "hi" } },
+						{ commandId: "stop", type, payload, taskId: "task-1" },
+					],
+				},
+			})
+		await vi.advanceTimersByTimeAsync(5_000)
+
+		const stopped = {
+			terminal_operation: () => expect(task.handleTerminalOperation).toHaveBeenCalledExactlyOnceWith("abort"),
+			cancel_task: () => expect(api.cancelCurrentTask).toHaveBeenCalledTimes(1),
+			end_remote_session: () => expect(bridge.isSessionActive()).toBe(false),
+		}
+		stopped[type]()
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "stop", status: "acked" })
+		// The message sent after the mode switch still waits for it.
+		expect(queueMessage).not.toHaveBeenCalled()
+		bridge.dispose()
+	})
+
+	it("runs commands in the order they were sent when nothing holds them up", async () => {
+		useLiveTask()
+		const order: string[] = []
+		provider.handleModeSwitch.mockImplementation(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 200))
+			order.push("mode")
+		})
+		api.cancelCurrentTask.mockImplementation(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 200))
+			order.push("cancel")
+		})
+		api.resumeTask.mockImplementation(async () => void order.push("resume"))
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [
+					{ commandId: "m", type: "switch_mode", payload: { mode: "code" } },
+					{ commandId: "c", type: "cancel_task", taskId: "task-1" },
+					{ commandId: "r", type: "resume_task", taskId: "task-1" },
+				],
+			},
+		})
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(3_000)
+
+		expect(order).toEqual(["mode", "cancel", "resume"])
+		bridge.dispose()
+	})
+
+	it.each([
+		{ first: "cancel_task", next: { type: "start_task", payload: { text: "new work" } } },
+		{ first: "cancel_task", next: { type: "resume_task", taskId: "task-1" } },
+		{ first: "resume_task", next: { type: "cancel_task", taskId: "task-1" } },
+	])(
+		"applies $next.type sent right after $first, which reopens the task as a new instance",
+		async ({ first, next }) => {
+			useLiveTask()
+			const done: string[] = []
+			api.cancelCurrentTask.mockImplementation(async (beforeStop: () => void) => {
+				beforeStop()
+				done.push("cancel_task")
+				useLiveTask()
+			})
+			api.resumeTask.mockImplementation(async (_taskId: string, options: { beforeReplace: () => void }) => {
+				options.beforeReplace()
+				done.push("resume_task")
+				useLiveTask()
+			})
+			provider.createTask.mockImplementation(async (...args: unknown[]) => {
+				;(args[3] as { beforeReplace: () => void }).beforeReplace()
+				done.push("start_task")
+				return { taskId: "task-9" }
+			})
+			client.getCommands.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: {
+					commands: [
+						{ commandId: "first", type: first, taskId: "task-1" },
+						{ commandId: "next", ...next },
+					],
+				},
+			})
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(3_000)
+
+			expect(done).toEqual([first, next.type])
+			expect(client.ackCommand.mock.calls).toEqual([
+				[{ commandId: "first", status: "acked" }],
+				[{ commandId: "next", status: "acked" }],
+			])
+			bridge.dispose()
+		},
+	)
+
+	it("applies a mode to the next task when the user closed the resumed one before the resume was done", async () => {
+		useLiveTask()
+		api.resumeTask.mockImplementation(async (_taskId: string, options: { beforeReplace: () => void }) => {
+			options.beforeReplace()
+			useLiveTask()
+			provider.emit(RooCodeEventName.TaskFocused, "task-1")
+			await new Promise((resolve) => setTimeout(resolve, 1_000))
+			provider.getCurrentTask.mockReturnValue(undefined)
+			await new Promise((resolve) => setTimeout(resolve, 5_000))
+		})
+		const bridge = await activateEligibleBridge()
+		for (const command of [
+			{ commandId: "r", type: "resume_task", taskId: "task-1" },
+			{ commandId: "m", type: "switch_mode", payload: { mode: "code" } },
+		]) {
+			client.getCommands.mockResolvedValueOnce({ ok: true, status: 200, body: { commands: [command] } })
+		}
+		await vi.advanceTimersByTimeAsync(10_000)
+
+		expect(client.ackCommand.mock.calls).toEqual([
+			[{ commandId: "r", status: "acked" }],
+			[{ commandId: "m", status: "acked" }],
+		])
+		expect(provider.handleModeSwitch).toHaveBeenCalledWith(
+			"code",
+			undefined,
+			expect.objectContaining({ expectedCurrentTaskId: null }),
+		)
+		bridge.dispose()
+		expect(provider.listenerCount(RooCodeEventName.TaskFocused)).toBe(0)
+	})
+
+	it("lets a start replace the task of an earlier start that was still opening when it arrived", async () => {
+		useLiveTask()
+		let count = 0
+		provider.createTask.mockImplementation(async (...args: unknown[]) => {
+			await new Promise((resolve) => setTimeout(resolve, 5_000))
+			;(args[3] as { beforeReplace: () => void }).beforeReplace()
+			return useLiveTask({ taskId: `started-${(count += 1)}` })
+		})
+		for (const commandId of ["a", "b"]) {
+			client.getCommands.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: { commands: [{ commandId, type: "start_task", payload: { text: commandId } }] },
+			})
+		}
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(4_500)
+		// Both have arrived, in separate polls, and the first task has not opened yet.
+		expect(client.getCommands.mock.calls.length).toBeGreaterThan(1)
+		expect(count).toBe(0)
+		await vi.advanceTimersByTimeAsync(10_000)
+
+		expect(client.ackCommand.mock.calls).toEqual([
+			[{ commandId: "a", status: "acked" }],
+			[{ commandId: "b", status: "acked" }],
+		])
+		bridge.dispose()
+	})
+
+	it("resets the chat before a task started from the dashboard runs, so its first question keeps its buttons", async () => {
+		useLiveTask()
+		const order: string[] = []
+		provider.postMessageToWebview.mockImplementation(async (message: { invoke?: string; action?: string }) => {
+			order.push(message.invoke ?? message.action ?? "")
+		})
+		provider.createTask.mockImplementation(async (...args: unknown[]) => {
+			const task = { taskId: "task-9" }
+			provider.getCurrentTask.mockReturnValue(task)
+			await (args[3] as { beforeRun: (task: unknown) => Promise<void> }).beforeRun(task)
+			order.push("task runs")
+			return task
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "s", type: "start_task", payload: { text: "go" } }] },
+		})
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(order).toEqual(["chatButtonClicked", "newChat", "task runs"])
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "s", status: "acked" })
+
+		// The task is already open when the chat is reset, so a failed reset must not keep it from running.
+		order.length = 0
+		provider.postMessageToWebview.mockRejectedValue(new Error("webview gone"))
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "s2", type: "start_task", payload: { text: "go" } }] },
+		})
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(order).toEqual(["task runs"])
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "s2", status: "acked" })
+		bridge.dispose()
+	})
+
+	it.each([
+		{ opens: "before the reset", sent: [] },
+		{ opens: "during the reset", sent: ["chatButtonClicked"] },
+	])("leaves the chat of a task the user opens $opens alone", async ({ sent }) => {
+		useLiveTask()
+		const started = { taskId: "task-9", abandoned: false }
+		const openNewer = () => {
+			started.abandoned = true
+			provider.getCurrentTask.mockReturnValue({ taskId: "newer", clineMessages: [] })
+		}
+		const order: string[] = []
+		provider.postMessageToWebview.mockImplementation(async (message: { invoke?: string; action?: string }) => {
+			order.push(message.invoke ?? message.action ?? "")
+			openNewer()
+		})
+		provider.createTask.mockImplementation(async (...args: unknown[]) => {
+			provider.getCurrentTask.mockReturnValue(started)
+			if (sent.length === 0) openNewer()
+			await (args[3] as { beforeRun: (task: unknown) => Promise<void> }).beforeRun(started)
+			return started
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "s", type: "start_task", payload: { text: "go" } }] },
+		})
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(provider.createTask).toHaveBeenCalledTimes(1)
+		expect(order).toEqual(sent)
+		bridge.dispose()
+	})
+
+	it.each([
+		["start_task", { text: "go" }, () => provider.createTask],
+		["resume_task", undefined, () => api.resumeTask],
+	] as const)(
+		"does not close a shared task that opens while a %s waits behind a slow command",
+		async (type, payload, change) => {
+			useLiveTask()
+			let finishSlow!: () => void
+			provider.handleModeSwitch.mockImplementationOnce(
+				() => new Promise<void>((resolve) => (finishSlow = resolve)),
+			)
+			const applied = vi.fn()
+			change().mockImplementation(async (...args: unknown[]) => {
+				// The provider's own tests cover that it makes this call before it closes anything.
+				;(args[args.length - 1] as { beforeReplace: () => void }).beforeReplace()
+				applied()
+			})
+			client.getCommands.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: {
+					commands: [
+						{ commandId: "slow", type: "switch_mode", payload: { mode: "architect" } },
+						{ commandId: "waits", type, payload, taskId: "task-1" },
+					],
+				},
+			})
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(2_000)
+			provider.emit(RooCodeEventName.TaskDelegated, "task-1", "task-2")
+			useLiveTask({ taskId: "task-2" })
+			finishSlow()
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(change()).toHaveBeenCalledTimes(1)
+			expect(applied).not.toHaveBeenCalled()
+			expect(client.ackCommand).toHaveBeenCalledWith(
+				expect.objectContaining({ commandId: "waits", status: "failed", errorCode: "task_mismatch" }),
+			)
+			bridge.dispose()
+		},
+	)
+
+	it("reports a failed model switch to the dashboard instead of acking it", async () => {
+		sessionActive = true
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.zooGateway,
+		})
+		useLiveTask()
+		Object.assign(provider, {
+			getState: vi.fn().mockResolvedValue({ currentApiConfigName: "default", customModes: [] }),
+			updateProfileModel: vi.fn().mockResolvedValue(false),
+		})
+		client.getCommands.mockResolvedValue({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "cmd-model", type: "switch_model", payload: { modelId: "zai/glm-5.1" } }] },
+		})
+
+		const bridge = createBridge()
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(client.ackCommand).toHaveBeenCalledWith(
+			expect.objectContaining({ commandId: "cmd-model", status: "failed", errorCode: "execution_failed" }),
+		)
+		expect(client.ackCommand).not.toHaveBeenCalledWith({ commandId: "cmd-model", status: "acked" })
+		bridge.dispose()
+	})
+
+	it.each([
+		["start_task", { text: "go" }, () => provider.createTask],
+		["resume_task", undefined, () => api.resumeTask],
+		["switch_mode", { mode: "architect" }, () => provider.handleModeSwitch],
+		["switch_model", { modelId: "zai/glm-5.1" }, () => provider.updateProfileModel!],
+	] as const)("refuses a %s that gets its turn after the user ended the session", async (type, payload, change) => {
+		useLiveTask()
+		Object.assign(provider, {
+			getState: vi.fn(async () => ({ currentApiConfigName: "default", customModes: [] })),
+			updateProfileModel: vi.fn(),
+		})
+		let takeTurn!: () => void
+		const turn = new Promise<void>((resolve) => (takeTurn = resolve))
+		const applied = vi.fn()
+		change().mockImplementation(async (...args: unknown[]) => {
+			await turn
+			// The provider's own tests cover that it makes this call before it changes anything.
+			const last = args[args.length - 1] as
+				(() => void) | { beforeReplace?: () => void; beforeApply?: () => void }
+			const check = typeof last === "function" ? last : (last.beforeReplace ?? last.beforeApply)
+			check!()
+			applied()
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "late", type, payload, taskId: "task-1" }] },
+		})
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(change()).toHaveBeenCalledTimes(1)
+
+		await bridge.setSessionActive(false)
+		takeTurn()
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(applied).not.toHaveBeenCalled()
+		expect(client.ackCommand).not.toHaveBeenCalledWith({ commandId: "late", status: "acked" })
+		bridge.dispose()
+	})
+
+	it("does not share a task whose remote start finishes after the session ended", async () => {
+		sessionActive = true
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.zooGateway,
+		})
+		useLiveTask()
+		let finishStart: (taskId: string) => void = () => {}
+		provider.createTask.mockImplementation(
+			() =>
+				new Promise<{ taskId: string }>((resolve) => {
+					finishStart = (taskId) => resolve({ taskId })
+				}),
+		)
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "cmd-start", type: "start_task", payload: { text: "go" } }] },
+		})
+
+		const bridge = createBridge()
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(provider.createTask).toHaveBeenCalledTimes(1)
+
+		await bridge.setSessionActive(false)
+		finishStart("task-2")
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(bridge.isSessionActive()).toBe(false)
+		expect(isZooRemoteControlTaskConsented("task-2")).toBe(false)
+		bridge.dispose()
+	})
+
 	it("uploads no events once the user is no longer eligible", async () => {
 		sessionActive = true
 		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
@@ -312,6 +860,44 @@ describe("ZooRemoteControlBridge", () => {
 		await vi.advanceTimersByTimeAsync(2_000)
 
 		expect(client.postEvents).not.toHaveBeenCalled()
+		bridge.dispose()
+	})
+
+	it("executes a remote message command and acks success", async () => {
+		sessionActive = true
+		vi.mocked(getCachedZooCodeToken).mockReturnValue("zoo_ext_token")
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.zooGateway,
+		})
+		useLiveTask()
+		client.getCommands.mockResolvedValue({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [
+					{
+						commandId: "cmd-1",
+						type: "message",
+						taskId: "task-1",
+						payload: { text: "hello from remote" },
+					},
+				],
+			},
+		})
+
+		const bridge = createBridge()
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		// Nothing is waiting for an answer, so the message is queued like one typed while the agent works.
+		expect(queueMessage).toHaveBeenCalledWith(
+			"hello from remote",
+			undefined,
+			[{ text: "hello from remote", source: "remote" }],
+			{ remote: true },
+		)
+		expect(api.sendMessage).not.toHaveBeenCalled()
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "cmd-1", status: "acked" })
 		bridge.dispose()
 	})
 
@@ -587,6 +1173,265 @@ describe("ZooRemoteControlBridge", () => {
 		return bridge
 	}
 
+	it("approves an ask on the current task, and refuses a second answer to the same ask", async () => {
+		const task = useLiveTask({ pendingAskTs: 42 })
+		task.handleWebviewAskResponse.mockImplementation(() => (task.hasPendingAsk = () => false))
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [
+					{ commandId: "a1", type: "approve_ask", taskId: "task-1", payload: { text: "ok", askTs: 42 } },
+					{ commandId: "d1", type: "deny_ask", taskId: "task-1", payload: { text: "no", askTs: 42 } },
+				],
+			},
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(task.handleWebviewAskResponse.mock.calls).toEqual([["yesButtonClicked", "ok", [], remoteSegments("ok")]])
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "a1", status: "acked" })
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "d1",
+			status: "failed",
+			errorCode: "no_pending_ask",
+		})
+		bridge.dispose()
+	})
+
+	it("denies an ask on the current task", async () => {
+		const task = useLiveTask({ pendingAskTs: 42 })
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [{ commandId: "d1", type: "deny_ask", taskId: "task-1", payload: { text: "no", askTs: 42 } }],
+			},
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(task.handleWebviewAskResponse).toHaveBeenCalledWith("noButtonClicked", "no", [], remoteSegments("no"))
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "d1", status: "acked" })
+		bridge.dispose()
+	})
+
+	it("fails ask commands that do not name a task", async () => {
+		provider.getCurrentTask.mockReturnValue(undefined)
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [
+					{ commandId: "a1", type: "approve_ask" },
+					{ commandId: "d1", type: "deny_ask" },
+				],
+			},
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "a1",
+			status: "failed",
+			errorCode: "missing_task_id",
+		})
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "d1",
+			status: "failed",
+			errorCode: "missing_task_id",
+		})
+		bridge.dispose()
+	})
+
+	it("rejects commands when eligibility is lost mid-flight", async () => {
+		client.getCommands.mockImplementation(async () => {
+			provider.contextProxy.getProviderSettings.mockReturnValue({
+				apiProvider: providerIdentifiers.openrouter,
+			})
+			return {
+				ok: true,
+				status: 200,
+				body: { commands: [{ commandId: "m1", type: "message", payload: { text: "late" } }] },
+			}
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "m1",
+			status: "failed",
+			errorCode: "not_eligible",
+		})
+		bridge.dispose()
+	})
+
+	it("cancels, resumes, starts, and switches mode from remote commands", async () => {
+		useLiveTask()
+		provider.handleModeSwitch = vi.fn().mockResolvedValue(undefined)
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [
+					{ commandId: "c1", type: "cancel_task", taskId: "task-1" },
+					{ commandId: "r1", type: "resume_task", taskId: "task-1" },
+					{ commandId: "s1", type: "start_task", payload: { text: "new work" } },
+					{ commandId: "m1", type: "switch_mode", payload: { mode: "code" } },
+				],
+			},
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(api.cancelCurrentTask).toHaveBeenCalled()
+		expect(api.resumeTask).toHaveBeenCalledWith("task-1", {
+			beforeReplace: expect.any(Function),
+			onlyProvider: providerIdentifiers.zooGateway,
+		})
+		// The chat box's start: no relaxed mistake or repetition limits, and the chat view resets.
+		// createTask closes the current task itself, once it knows the new one is allowed.
+		expect(provider.evictCurrentTask).not.toHaveBeenCalled()
+		expect(provider.createTask).toHaveBeenCalledWith("new work", undefined, undefined, {
+			segments: remoteSegments("new work"),
+			beforeReplace: expect.any(Function),
+			beforeRun: expect.any(Function),
+		})
+		expect(provider.handleModeSwitch).toHaveBeenCalledWith("code", undefined, {
+			expectedCurrentTaskId: "task-1",
+			beforeApply: expect.any(Function),
+			onlyProvider: providerIdentifiers.zooGateway,
+		})
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "c1", status: "acked" })
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "r1", status: "acked" })
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "s1", status: "acked" })
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "m1", status: "acked" })
+		bridge.dispose()
+	})
+
+	it("fails resume_task when taskId is missing", async () => {
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "r1", type: "resume_task" }] },
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "r1",
+			status: "failed",
+			errorCode: "missing_task_id",
+		})
+		bridge.dispose()
+	})
+
+	it("does not start a task again when the command is delivered in a later session", async () => {
+		useLiveTask()
+		const start = { commandId: "again", type: "start_task", payload: { text: "go" } }
+		const delivery = { ok: true, status: 200, body: { commands: [start] } }
+		client.ackCommand.mockResolvedValue({ ok: false, status: 0 })
+		client.getCommands.mockResolvedValueOnce(delivery)
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(provider.createTask).toHaveBeenCalledTimes(1)
+
+		await bridge.setSessionActive(false)
+		await bridge.setSessionActive(true, "task-1")
+		client.ackCommand.mockClear()
+		client.getCommands.mockResolvedValueOnce(delivery)
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(provider.createTask).toHaveBeenCalledTimes(1)
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "again", status: "acked" })
+		bridge.dispose()
+	})
+
+	it("refreshes the chat when a remote start fails, because the previous task may already be closed", async () => {
+		useLiveTask()
+		provider.createTask.mockRejectedValue(new Error("could not create"))
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "bad-start", type: "start_task", payload: { text: "go" } }] },
+		})
+		const bridge = await activateEligibleBridge()
+		// The dashboard must still get the reason for the failed start, not the refresh error.
+		provider.postStateToWebview.mockClear().mockRejectedValue(new Error("disk error"))
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(provider.postStateToWebview).toHaveBeenCalledTimes(1)
+		expect(client.ackCommand).toHaveBeenCalledWith(
+			expect.objectContaining({
+				commandId: "bad-start",
+				status: "failed",
+				errorCode: "execution_failed",
+				message: "could not create",
+			}),
+		)
+		bridge.dispose()
+	})
+
+	it("acks duplicate start_task commandIds without starting another task", async () => {
+		client.getCommands
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: {
+					commands: [{ commandId: "dup-start", type: "start_task", payload: { text: "first" } }],
+				},
+			})
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: {
+					commands: [{ commandId: "dup-start", type: "start_task", payload: { text: "again" } }],
+				},
+			})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(provider.createTask).toHaveBeenCalledTimes(1)
+		expect(provider.createTask).toHaveBeenCalledWith("first", undefined, undefined, {
+			segments: remoteSegments("first"),
+			beforeReplace: expect.any(Function),
+			beforeRun: expect.any(Function),
+		})
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "dup-start", status: "acked" })
+		bridge.dispose()
+	})
+
+	it("acks execution_failed when a command throws", async () => {
+		useLiveTask()
+		queueMessage.mockImplementationOnce(() => {
+			throw new Error("boom")
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "m1", type: "message", taskId: "task-1", payload: { text: "x" } }] },
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "m1",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "boom",
+		})
+		bridge.dispose()
+	})
+
 	it("emits lifecycle events while active", async () => {
 		const bridge = await activateEligibleBridge()
 
@@ -634,6 +1479,187 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("ignores command poll responses that are not ok", async () => {
+		client.getCommands.mockResolvedValue({ ok: false, status: 500 })
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.ackCommand).not.toHaveBeenCalled()
+		bridge.dispose()
+	})
+
+	it("sends message commands to the local API", async () => {
+		useLiveTask()
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [{ commandId: "m1", type: "message", taskId: "task-1", payload: { text: "hello" } }],
+			},
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(queueMessage).toHaveBeenCalledWith("hello", undefined, [{ text: "hello", source: "remote" }], {
+			remote: true,
+		})
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "m1", status: "acked" })
+		bridge.dispose()
+	})
+
+	it("answers follow-ups and can switch mode from the payload", async () => {
+		const task = useLiveTask({ pendingAskTs: 42 })
+		const order: string[] = []
+		api.sendMessage.mockImplementationOnce(async () => {
+			order.push("answer")
+			task.hasPendingAsk = () => false
+		})
+		provider.handleModeSwitch = vi.fn(async () => {
+			order.push("mode")
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [
+					{
+						commandId: "f1",
+						type: "answer_followup",
+						taskId: "task-1",
+						payload: { text: "option a", mode: "architect", askTs: 42 },
+					},
+				],
+			},
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(api.sendMessage).toHaveBeenCalledWith("option a", undefined, undefined, undefined, [
+			{ text: "option a", source: "remote" },
+		])
+		expect(provider.handleModeSwitch).toHaveBeenCalledWith("architect", undefined, {
+			expectedCurrentTaskId: "task-1",
+			beforeApply: expect.any(Function),
+			onlyProvider: providerIdentifiers.zooGateway,
+		})
+		expect(order).toEqual(["mode", "answer"])
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "f1", status: "acked" })
+		bridge.dispose()
+	})
+
+	it("fails switch_mode when mode is missing", async () => {
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "m1", type: "switch_mode", payload: {} }] },
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "m1",
+			status: "failed",
+			errorCode: "missing_mode",
+		})
+		bridge.dispose()
+	})
+
+	it("ends the session and its consent when a command poll is refused for the account", async () => {
+		const bridge = await activateEligibleBridge()
+		client.getCommands.mockResolvedValueOnce({ ok: false, status: 403 })
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(bridge.isActive()).toBe(false)
+		expect(bridge.isSessionActive()).toBe(false)
+		expect(isZooRemoteControlTaskConsented("task-1")).toBe(false)
+		bridge.dispose()
+	})
+
+	it("polls as far apart as the server asks, up to 10 s, and every 2 s when it does not say", async () => {
+		const pollsWithin = async (ms: number) => {
+			client.getCommands.mockClear()
+			await vi.advanceTimersByTimeAsync(ms)
+			return client.getCommands.mock.calls.length
+		}
+		const serve = (nextPollMs?: number) =>
+			client.getCommands.mockResolvedValue({ ok: true, status: 200, body: { commands: [], nextPollMs } })
+		serve()
+		const bridge = await activateEligibleBridge()
+		expect(await pollsWithin(12_000)).toBe(6)
+
+		serve(6_000)
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(await pollsWithin(12_000)).toBe(2)
+
+		// The first poll that says otherwise takes effect at once.
+		serve(2_000)
+		await vi.advanceTimersByTimeAsync(6_000)
+		expect(await pollsWithin(12_000)).toBe(6)
+
+		serve(3_600_000)
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(await pollsWithin(20_000)).toBe(2)
+
+		// So does sharing another task, without ending the session first.
+		serve()
+		useLiveTask({ taskId: "task-2" })
+		void bridge.setSessionActive(true, "task-2").catch(() => {})
+		await vi.advanceTimersByTimeAsync(0)
+		expect(await pollsWithin(2_000)).toBe(1)
+
+		// A new session starts at the normal pace.
+		serve(3_600_000)
+		await vi.advanceTimersByTimeAsync(2_000)
+		await bridge.setSessionActive(false)
+		serve()
+		useLiveTask()
+		void bridge.setSessionActive(true, "task-1").catch(() => {})
+		await vi.advanceTimersByTimeAsync(0)
+		expect(await pollsWithin(2_000)).toBe(1)
+		bridge.dispose()
+	})
+
+	it("polls for a new session at once while a poll of the ended one is still waiting", async () => {
+		const bridge = await activateEligibleBridge()
+		const settle: (() => void)[] = []
+		client.getCommands.mockClear()
+		client.getCommands.mockImplementation(
+			() =>
+				new Promise((resolve) => settle.push(() => resolve({ ok: true, status: 200, body: { commands: [] } }))),
+		)
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(1)
+
+		await bridge.setSessionActive(false)
+		useLiveTask()
+		void bridge.setSessionActive(true, "task-1").catch(() => {})
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(2)
+
+		// The late answer to the ended session does not let a second poll of the new one start beside the first.
+		settle[0]()
+		await vi.advanceTimersByTimeAsync(4_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(2)
+		settle[1]()
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(3)
+		bridge.dispose()
+	})
+
+	it("polls commands again only after the retry wait once the server fails", async () => {
+		const bridge = await activateEligibleBridge()
+		client.getCommands.mockClear()
+		client.getCommands.mockResolvedValue({ ok: false, status: 503 })
+		// Polls tick every 2s and skip ticks inside the wait (1s, 2s, 4s, 8s): 2, 4, 6, 10, then 18s.
+		await vi.advanceTimersByTimeAsync(17_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(4)
+		await vi.advanceTimersByTimeAsync(1_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(5)
+		expect(bridge.isActive()).toBe(true)
+		bridge.dispose()
+	})
+
 	it("ends the session and its consent when presence is refused for the account", async () => {
 		const bridge = await activateEligibleBridge()
 		client.postPresence.mockResolvedValueOnce({ ok: false, status: 401 })
@@ -657,6 +1683,49 @@ describe("ZooRemoteControlBridge", () => {
 		expect(client.postEvents).not.toHaveBeenCalled()
 		await vi.advanceTimersByTimeAsync(1_100)
 		expect(sentEvents()).toEqual([expect.objectContaining({ type: "task_idle", taskId: "task-1" })])
+		bridge.dispose()
+	})
+
+	it("marks the bridge unavailable on command 404 and recovers after backoff", async () => {
+		const bridge = await activateEligibleBridge()
+		client.getCommands.mockResolvedValueOnce({ ok: false, status: 404 })
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		client.getCommands.mockClear()
+		client.postPresence.mockClear()
+		await vi.advanceTimersByTimeAsync(15_000)
+		expect(client.postPresence).not.toHaveBeenCalled()
+
+		await vi.advanceTimersByTimeAsync(50_000)
+		client.postPresence.mockResolvedValue({ ok: true, status: 200 })
+		client.getCommands.mockResolvedValue({ ok: true, status: 200, body: { commands: [] } })
+		await vi.advanceTimersByTimeAsync(15_000)
+		expect(client.postPresence).toHaveBeenCalled()
+		bridge.dispose()
+	})
+
+	it("keeps a pause when a command poll sent before it succeeds late", async () => {
+		const bridge = await activateEligibleBridge()
+		let finish!: (result: { ok: boolean; status: number; body: { commands: [] } }) => void
+		client.getCommands.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+		await vi.advanceTimersByTimeAsync(2_000)
+		client.postPresence.mockResolvedValueOnce({ ok: false, status: 404 })
+		await vi.advanceTimersByTimeAsync(13_000)
+		client.getCommands.mockClear()
+
+		finish({ ok: true, status: 200, body: { commands: [] } })
+		await vi.advanceTimersByTimeAsync(58_000)
+		expect(client.getCommands).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(4_000)
+		expect(client.getCommands).toHaveBeenCalled()
+		bridge.dispose()
+	})
+
+	it("deactivates when command polling returns 403", async () => {
+		const bridge = await activateEligibleBridge()
+		client.getCommands.mockResolvedValueOnce({ ok: false, status: 403 })
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(bridge.isActive()).toBe(false)
 		bridge.dispose()
 	})
 
@@ -873,6 +1942,296 @@ describe("ZooRemoteControlBridge", () => {
 		bridge.dispose()
 	})
 
+	it("deactivates during command poll when eligibility is lost before fetch", async () => {
+		const bridge = await activateEligibleBridge()
+		provider.contextProxy.getProviderSettings.mockReturnValue({
+			apiProvider: providerIdentifiers.openrouter,
+		})
+		client.getCommands.mockClear()
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(bridge.isActive()).toBe(false)
+		expect(client.getCommands).not.toHaveBeenCalled()
+		bridge.dispose()
+	})
+
+	it("ignores command poll results after dispose", async () => {
+		let resolveCommands: (value: {
+			ok: boolean
+			status: number
+			body: { commands: Array<{ commandId: string; type: string; payload?: { text?: string } }> }
+		}) => void = () => {}
+		client.getCommands.mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveCommands = resolve
+				}),
+		)
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(1)
+
+		bridge.dispose()
+		resolveCommands({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [{ commandId: "late-1", type: "message", payload: { text: "too late" } }],
+			},
+		})
+		await Promise.resolve()
+		await Promise.resolve()
+
+		expect(api.sendMessage).not.toHaveBeenCalled()
+		expect(client.ackCommand).not.toHaveBeenCalled()
+	})
+
+	it("does not start overlapping command polls while one is in flight", async () => {
+		let resolveCommands: (value: { ok: boolean; status: number; body: { commands: [] } }) => void = () => {}
+		client.getCommands.mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveCommands = resolve
+				}),
+		)
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(1)
+
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(1)
+
+		resolveCommands({ ok: true, status: 200, body: { commands: [] } })
+		await Promise.resolve()
+		await Promise.resolve()
+
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.getCommands).toHaveBeenCalledTimes(2)
+		bridge.dispose()
+	})
+
+	it("acks invalid commands from the poll and still runs the valid ones", async () => {
+		useLiveTask()
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [{ commandId: "good", type: "message", taskId: "task-1", payload: { text: "hi" } }],
+				invalidCommandIds: ["bad"],
+			},
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "bad",
+			status: "failed",
+			errorCode: "invalid_command",
+		})
+		expect(queueMessage).toHaveBeenCalledWith("hi", undefined, [{ text: "hi", source: "remote" }], { remote: true })
+		bridge.dispose()
+	})
+
+	it("does not act on a poll whose session ends while its result is recorded", async () => {
+		useLiveTask()
+		const bridge = await activateEligibleBridge()
+		const record = vi.spyOn(ZooRemoteServerWait.prototype, "record")
+		client.getCommands.mockImplementationOnce(async () => {
+			record.mockImplementationOnce(() => {
+				void bridge.shutdown()
+				return "success"
+			})
+			return { ok: true, status: 200, body: { commands: [], invalidCommandIds: ["bad"] } }
+		})
+		await vi.advanceTimersByTimeAsync(2_000)
+		record.mockRestore()
+
+		expect(client.getCommands).toHaveBeenCalledTimes(1)
+		expect(bridge.isActive()).toBe(false)
+		expect(client.ackCommand).not.toHaveBeenCalled()
+	})
+
+	it("applies a Stop that arrives with an invalid command, without waiting for the answer about that one", async () => {
+		useLiveTask()
+		client.ackCommand.mockImplementation(({ commandId }: { commandId: string }) =>
+			commandId === "bad" ? new Promise(() => {}) : Promise.resolve({ ok: true, status: 200 }),
+		)
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: {
+				commands: [{ commandId: "stop", type: "cancel_task", taskId: "task-1" }],
+				invalidCommandIds: ["bad"],
+			},
+		})
+
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(api.cancelCurrentTask).toHaveBeenCalledTimes(1)
+		expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "stop", status: "acked" })
+		bridge.dispose()
+	})
+
+	it.each(["ended first", "shared again at once"])(
+		"runs the next session's commands when one of the last session never finishes (%s)",
+		async (order) => {
+			useLiveTask()
+			api.cancelCurrentTask.mockImplementation(() => new Promise(() => {}))
+			const message = { commandId: "m", type: "message", taskId: "task-1", payload: { text: "hi" } }
+			const deliver = (commands: object[]) =>
+				client.getCommands.mockResolvedValueOnce({ ok: true, status: 200, body: { commands } })
+			const bridge = await activateEligibleBridge()
+			deliver([{ commandId: "stop", type: "cancel_task", taskId: "task-1" }, message])
+			await vi.advanceTimersByTimeAsync(2_000)
+			expect(api.cancelCurrentTask).toHaveBeenCalledTimes(1)
+			expect(queueMessage).not.toHaveBeenCalled()
+
+			const ended = bridge.setSessionActive(false)
+			if (order === "ended first") await ended
+			await bridge.setSessionActive(true, "task-1")
+			// The server delivers the message again, because the last session never got to it.
+			deliver([message])
+			await vi.advanceTimersByTimeAsync(2_000)
+
+			expect(queueMessage).toHaveBeenCalledTimes(1)
+			expect(client.ackCommand).toHaveBeenCalledWith({ commandId: "m", status: "acked" })
+			bridge.dispose()
+		},
+	)
+
+	it.each([
+		{ openNow: "task-1", result: "acked" },
+		{ openNow: "task-2", result: "task_mismatch" },
+	])(
+		"a start that its own session never got to may close only the task from then, with $openNow open",
+		async (row) => {
+			useLiveTask()
+			api.cancelCurrentTask.mockImplementation(() => new Promise(() => {}))
+			const closes = vi.fn()
+			provider.createTask.mockImplementation(async (...args: unknown[]) => {
+				;(args[3] as { beforeReplace: () => void }).beforeReplace()
+				closes()
+				return useLiveTask({ taskId: "started" })
+			})
+			const start = { commandId: "s", type: "start_task", payload: { text: "go" } }
+			const deliver = (commands: object[]) =>
+				client.getCommands.mockResolvedValueOnce({ ok: true, status: 200, body: { commands } })
+			const bridge = await activateEligibleBridge()
+			deliver([{ commandId: "stop", type: "cancel_task", taskId: "task-1" }, start])
+			await vi.advanceTimersByTimeAsync(2_000)
+			expect(provider.createTask).not.toHaveBeenCalled()
+
+			await bridge.setSessionActive(false)
+			useLiveTask({ taskId: row.openNow })
+			await bridge.setSessionActive(true, row.openNow)
+			deliver([start])
+			await vi.advanceTimersByTimeAsync(2_000)
+
+			expect(closes).toHaveBeenCalledTimes(row.result === "acked" ? 1 : 0)
+			const acks = client.ackCommand.mock.calls.filter(([ack]) => ack.commandId === "s")
+			expect(acks.map(([ack]) => ack.errorCode ?? ack.status)).toEqual([row.result])
+			bridge.dispose()
+		},
+	)
+
+	it("shows the chat as it is when a resume fails after the open task closed", async () => {
+		useLiveTask()
+		api.resumeTask.mockRejectedValueOnce(new Error("The remote session ended"))
+		const bridge = await activateEligibleBridge()
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "r", type: "resume_task", taskId: "task-1" }] },
+		})
+		provider.postStateToWebview.mockClear()
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(provider.postStateToWebview).toHaveBeenCalledTimes(1)
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "r",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "The remote session ended",
+		})
+		bridge.dispose()
+	})
+
+	it("runs the next start after one whose task the user closed before it ran", async () => {
+		useLiveTask()
+		// The provider's own tests cover that it makes this call before it closes anything.
+		type StartOptions = { beforeReplace: () => void }
+		provider.createTask.mockImplementationOnce(async (...args: unknown[]) => {
+			;(args[3] as StartOptions).beforeReplace()
+			return Object.assign(useLiveTask({ taskId: "task-2" }), { abort: true })
+		})
+		provider.createTask.mockImplementationOnce(async (...args: unknown[]) => {
+			;(args[3] as StartOptions).beforeReplace()
+			return useLiveTask({ taskId: "task-3" })
+		})
+		const bridge = await activateEligibleBridge()
+		const commands = ["closed", "next"].map((commandId) => ({
+			commandId,
+			type: "start_task",
+			payload: { text: commandId },
+		}))
+		client.getCommands.mockResolvedValueOnce({ ok: true, status: 200, body: { commands } })
+		// This shares the task that the first start opens, so only the order of the starts can refuse the second one.
+		provider.emit(RooCodeEventName.TaskDelegated, "task-1", "task-2")
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.ackCommand.mock.calls.map(([ack]) => [ack.commandId, ack.errorCode ?? ack.status])).toEqual([
+			["closed", "execution_failed"],
+			["next", "acked"],
+		])
+		bridge.dispose()
+	})
+
+	it("reports a resume as failed when the user stopped the task before it was ready", async () => {
+		useLiveTask()
+		api.resumeTask.mockRejectedValueOnce(new OpenedTaskFailedError("task-1"))
+		const bridge = await activateEligibleBridge()
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "r", type: "resume_task", taskId: "task-1" }] },
+		})
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(client.ackCommand).toHaveBeenCalledWith({
+			commandId: "r",
+			status: "failed",
+			errorCode: "execution_failed",
+			message: "The task was stopped before it ran",
+		})
+		bridge.dispose()
+	})
+
+	it("does not stop the task when the session ends while the Stop is being prepared", async () => {
+		useLiveTask()
+		let prepared!: () => void
+		const stopped = vi.fn()
+		api.cancelCurrentTask.mockImplementation(async (beforeStop: () => void) => {
+			await new Promise<void>((resolve) => (prepared = resolve))
+			beforeStop()
+			stopped()
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "stop", type: "cancel_task", taskId: "task-1" }] },
+		})
+		const bridge = await activateEligibleBridge()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		await bridge.setSessionActive(false)
+		prepared()
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(api.cancelCurrentTask).toHaveBeenCalledTimes(1)
+		expect(stopped).not.toHaveBeenCalled()
+		bridge.dispose()
+	})
+
 	function sentEvents() {
 		return client.postEvents.mock.calls.flatMap(
 			(call) => call[1] as { type: string; taskId: string; action?: string; message?: Record<string, unknown> }[],
@@ -1045,6 +2404,67 @@ describe("ZooRemoteControlBridge", () => {
 		expect(sentEvents()).toHaveLength(60)
 		bridge.dispose()
 	})
+
+	it("brings a task started from the dashboard into the session", async () => {
+		useLiveTask({ taskId: "task-1" })
+		provider.createTask.mockImplementation(async () => {
+			provider.getCurrentTask.mockReturnValue({
+				taskId: "task-new",
+				clineMessages: [{ ts: 1, type: "say", say: "text", text: "new work" }],
+			})
+			return { taskId: "task-new" }
+		})
+		client.getCommands.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			body: { commands: [{ commandId: "s1", type: "start_task", payload: { text: "new work" } }] },
+		})
+
+		const bridge = await activateEligibleBridge()
+		client.postSnapshot.mockClear()
+		await vi.advanceTimersByTimeAsync(2_000)
+
+		expect(client.postSnapshot).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-new" }))
+		expect(client.postPresence).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: "task-new" }))
+		provider.emit(RooCodeEventName.TaskIdle, "task-new")
+		await vi.advanceTimersByTimeAsync(100)
+		expect(sentEvents()).toContainEqual(expect.objectContaining({ type: "task_idle", taskId: "task-new" }))
+		bridge.dispose()
+	})
+
+	it.each(["abort", "abandoned"])(
+		"does not share a task started from the dashboard that the user closes while the chat is reset (%s)",
+		async (closed) => {
+			useLiveTask()
+			// The new task is already open while the chat is reset, so the user can close it there.
+			const task: { taskId: string; abort?: boolean; abandoned?: boolean } = { taskId: "task-new" }
+			provider.postMessageToWebview.mockImplementation(async ({ invoke }: { invoke?: string }) => {
+				if (invoke === "newChat") Object.assign(task, { [closed]: true })
+			})
+			provider.createTask.mockImplementation(async (...args: unknown[]) => {
+				provider.getCurrentTask.mockReturnValue(task)
+				await (args[3] as { beforeRun: (task: unknown) => Promise<void> }).beforeRun(task)
+				return task
+			})
+			client.getCommands.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				body: { commands: [{ commandId: "s1", type: "start_task", payload: { text: "new work" } }] },
+			})
+			const bridge = await activateEligibleBridge()
+			await vi.advanceTimersByTimeAsync(2_000)
+
+			expect(provider.createTask).toHaveBeenCalledTimes(1)
+			expect(task).toEqual({ taskId: "task-new", [closed]: true })
+			expect(isZooRemoteControlTaskConsented("task-new")).toBe(false)
+			expect(isZooRemoteControlTaskConsented("task-1")).toBe(true)
+			expect(client.ackCommand).toHaveBeenCalledTimes(1)
+			expect(client.ackCommand).toHaveBeenCalledWith(
+				expect.objectContaining({ commandId: "s1", status: "failed", errorCode: "execution_failed" }),
+			)
+			bridge.dispose()
+		},
+	)
 
 	it("follows subtasks of the task the user opted in", async () => {
 		useLiveTask({ taskId: "task-1" })

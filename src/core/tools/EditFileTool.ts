@@ -147,6 +147,8 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 		let relPathForErrorHandling: string | undefined
 		let operationPreviewForErrorHandling: string | undefined
 
+		// Once it is answered, an error must not ask again. Text sent with the answer must still reach the agent. Text
+		// that cannot be prepared arrives as it was written, or the failed edit would lose its own result.
 		const finalizePartialToolAskIfNeeded = async (relPath: string): Promise<void> => {
 			if (!this.didSendPartialToolAsk) {
 				return
@@ -167,7 +169,14 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 			}
 
 			// Finalize the existing partial tool ask row so the UI doesn't get stuck in a spinner state.
-			await task.ask("tool", JSON.stringify(sharedMessageProps), false).catch(() => {})
+			const answer = await task.ask("tool", JSON.stringify(sharedMessageProps), false).catch(() => undefined)
+			this.didSendPartialToolAsk = false
+			if (!answer?.text && !answer?.images?.length) return
+			await task.say("user_feedback", answer.text, answer.images)
+			const asWritten = { type: "text" as const, text: `<user_message>\n${answer.text}\n</user_message>` }
+			const expand = (text: string) => task.userInputContent(text, answer.segments).catch((e) => console.error(e))
+			const content = answer.text ? ((await expand(answer.text)) ?? [asWritten]) : []
+			task.userMessageContent.push(...content, ...formatResponse.imageBlocks(answer.images))
 		}
 
 		const recordFailureForPathAndMaybeEscalate = async (relPath: string, formattedError: string): Promise<void> => {
@@ -470,7 +479,8 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 			task.processQueuedMessages()
 		} catch (error) {
 			if (relPathForErrorHandling) {
-				await finalizePartialToolAskIfNeeded(relPathForErrorHandling)
+				// The agent must still get a result, for the error that came first.
+				await finalizePartialToolAskIfNeeded(relPathForErrorHandling).catch((e) => console.error(e))
 			}
 			await handleError("edit_file", error as Error)
 			await task.diffViewProvider.reset()

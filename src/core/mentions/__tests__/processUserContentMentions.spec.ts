@@ -1,11 +1,13 @@
 import type { MentionSegment } from "@roo-code/types"
 import { expandUserMentions, wrapUserMessage } from "../processUserContentMentions"
 import { parseMentions } from "../index"
+import { applyEdit } from "../../../shared/mentionSegments"
 import { FileContextTracker } from "../../context-tracking/FileContextTracker"
 
 vi.mock("../index", () => ({ parseMentions: vi.fn() }))
 
 const user = (text: string): MentionSegment => ({ text, source: "user" })
+const remote = (text: string): MentionSegment => ({ text, source: "remote" })
 const gen = (text: string): MentionSegment => ({ text, source: "generated" })
 
 describe("expandUserMentions authorization", () => {
@@ -34,6 +36,7 @@ describe("expandUserMentions authorization", () => {
 			50,
 			undefined,
 			"code",
+			false,
 		)
 		expect(result).toEqual({
 			content: [
@@ -42,7 +45,26 @@ describe("expandUserMentions authorization", () => {
 				{ type: "text", text: "command help" },
 			],
 			mode: "code",
+			isRemote: false,
 		})
+	})
+
+	it("expands remote input within the workspace, and reports whose command sets the mode", async () => {
+		const workspaceOnly = () => vi.mocked(parseMentions).mock.calls.map((call) => call[9])
+
+		const sentRemotely = await expand([remote("@/allowed")])
+		expect(sentRemotely.content[0]).toEqual({ type: "text", text: "parsed: @/allowed" })
+		expect(sentRemotely.isRemote).toBe(true)
+		expect(workspaceOnly()).toEqual([true])
+
+		const typedFirst = await expand([user("/typed"), remote("/sent")])
+		expect(typedFirst.isRemote).toBe(false)
+		expect(workspaceOnly()).toEqual([true, false, true])
+	})
+
+	it("reads no other file when an edit joins a remote mention and generated text", async () => {
+		await expand(applyEdit([remote("see @/a"), gen(" b")], "see @/a b", "see @/ab"))
+		expect(vi.mocked(parseMentions).mock.calls.map(([text]) => text)).toEqual(["see "])
 	})
 
 	it("expands only the user segments of a support prompt", async () => {
@@ -70,7 +92,7 @@ describe("expandUserMentions authorization", () => {
 	])("does not expand $label segments", async ({ segments, text }) => {
 		const result = await expand(segments)
 		expect(parseMentions).not.toHaveBeenCalled()
-		expect(result).toEqual({ content: [{ type: "text", text }], mode: undefined })
+		expect(result).toEqual({ content: [{ type: "text", text }], mode: undefined, isRemote: false })
 	})
 
 	it("wraps segments in tags that stay generated", async () => {
@@ -102,6 +124,7 @@ describe("expandUserMentions authorization", () => {
 			flags.maxDiagnosticMessages,
 			undefined,
 			flags.currentMode,
+			false,
 		)
 	})
 

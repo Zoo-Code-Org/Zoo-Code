@@ -62,6 +62,7 @@ function buildApi(createTaskImpl?: () => Promise<{ taskId: string }>, postStateT
 		postStateToWebview: postStateToWebviewImpl
 			? vi.fn().mockImplementation(postStateToWebviewImpl)
 			: vi.fn().mockResolvedValue(undefined),
+		assertConfigurationAllowed: vi.fn().mockResolvedValue(undefined),
 		evictCurrentTask: vi.fn().mockResolvedValue(undefined),
 		postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 		removeClineFromStack: vi.fn().mockResolvedValue(undefined),

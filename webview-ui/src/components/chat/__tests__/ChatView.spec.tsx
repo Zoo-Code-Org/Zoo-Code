@@ -63,7 +63,7 @@ vi.mock("../ChatRow", () => ({
 		onJumpToPreviousCheckpoint,
 	}: {
 		message: ClineMessage
-		onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent) => void
+		onSuggestionClick?: (suggestion: SuggestionItem, event?: React.MouseEvent, askTs?: number) => void
 		isFollowUpAnswered?: boolean
 		onJumpToPreviousCheckpoint: () => void
 	}) {
@@ -79,7 +79,7 @@ vi.mock("../ChatRow", () => ({
 								key={suggestion.answer}
 								type="button"
 								data-testid="followup-suggestion"
-								onClick={(event) => onSuggestionClick?.(suggestion, event)}>
+								onClick={(event) => onSuggestionClick?.(suggestion, event, message.ts)}>
 								{suggestion.answer}
 							</button>
 						))}
@@ -1492,6 +1492,73 @@ describe("ChatView - Message Queueing Tests", () => {
 		)
 	})
 
+	it.each([
+		["answers the prompt when only a remote message waits", [true], ["askResponse"]],
+		["is queued behind a message from the IDE", [undefined], ["queueMessage"]],
+		["is queued when a message from the IDE waits behind a remote one", [true, undefined], ["queueMessage"]],
+		["is queued when a message from the IDE waits before a remote one", [undefined, true], ["queueMessage"]],
+	])("text typed at a command prompt %s", async (_name, queue, sent) => {
+		const { getByTestId } = renderChatView()
+		const now = Date.now()
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: now - 2000, text: "Initial task" },
+				{ type: "ask", ask: "command", ts: now, text: "rm -rf data", partial: false },
+			],
+			messageQueue: queue.map((remote, index) => ({
+				timestamp: now,
+				id: `msg${index}`,
+				text: "queued earlier",
+				images: [],
+				remote,
+			})),
+		})
+		await waitFor(() => expect(getByTestId("queued-messages")).toBeInTheDocument())
+		vscodePostMessageMock.cleanup()
+		const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "no, stop" } })
+			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+		})
+
+		const sentTypes = () =>
+			vi
+				.mocked(vscode.postMessage)
+				.mock.calls.map(([message]) => message)
+				.filter(({ text }) => text === "no, stop")
+				.map(({ type }) => type)
+		await waitFor(() => expect(sentTypes()).toEqual(sent))
+		if (sent[0] === "askResponse") {
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ askResponse: "messageResponse", askTs: now, text: "no, stop" }),
+			)
+		}
+	})
+
+	it("queues text typed while a remote message waits and no prompt is open", async () => {
+		const { getByTestId } = renderChatView()
+		const now = Date.now()
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: now - 2000, text: "Initial task" },
+				{ type: "say", say: "text", ts: now, text: "between two steps", partial: false },
+			],
+			messageQueue: [{ timestamp: now, id: "msg1", text: "queued earlier", images: [], remote: true }],
+		})
+		await waitFor(() => expect(getByTestId("queued-messages")).toBeInTheDocument())
+		vscodePostMessageMock.cleanup()
+		const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "one more thing" } })
+			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+		})
+
+		const sent = vi.mocked(vscode.postMessage).mock.calls.filter(([{ text }]) => text === "one more thing")
+		expect(sent.map(([{ type }]) => type)).toEqual(["queueMessage"])
+	})
+
 	it("queues messages during command_output state instead of losing them", async () => {
 		const { getByTestId } = renderChatView()
 
@@ -1662,6 +1729,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 		expect(vscode.postMessage).toHaveBeenCalledWith({
 			type: "askResponse",
 			askResponse: "messageResponse",
+			askTs: expect.any(Number),
 			text: "Use code mode",
 			images: [],
 			segments: [{ text: "Use code mode", source: "generated" }],
@@ -1713,6 +1781,143 @@ describe("ChatView - Follow-up Suggestions", () => {
 		})
 	})
 
+	describe("a choice for a question that the dashboard has answered", () => {
+		const question = (ts: number, answer: string) => ({
+			type: "ask" as const,
+			ask: "followup" as const,
+			ts,
+			text: JSON.stringify({ question: "Next?", suggest: [{ answer, mode: "code" }] }),
+			partial: false,
+		})
+		const openTwoQuestions = async () => {
+			const view = renderChatView()
+			const now = Date.now()
+			mockPostMessage({
+				mode: "ask",
+				customModes: [],
+				clineMessages: [
+					{ type: "say", say: "task", ts: now - 3000, text: "Initial task" },
+					question(now - 2000, "First choice"),
+					{ type: "say", say: "user_feedback", ts: now - 1000, text: "from the dashboard" },
+					question(now, "Second choice"),
+				],
+			})
+			const choice = await waitFor(() => view.getByRole("button", { name: "First choice" }))
+			// The rows can show before the effect that registers the open question has run.
+			await act(async () => {})
+			const input = view.getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+			vscodePostMessageMock.cleanup()
+			return { ...view, choice, input, now }
+		}
+
+		it.each([{ shiftKey: false }, { shiftKey: true }])(
+			"goes to the draft and answers nothing (shift: $shiftKey)",
+			async ({ shiftKey }) => {
+				const { choice, input, getAllByTestId } = await openTwoQuestions()
+				const answered = () => getAllByTestId("chat-row").map((row) => row.getAttribute("data-answered"))
+				const before = answered()
+				await act(async () => {
+					fireEvent.click(choice, { shiftKey })
+				})
+				expect(input.value).toBe("First choice")
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "askResponse" }))
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mode" }))
+				expect(answered()).toEqual(before)
+			},
+		)
+
+		it.each([
+			{ sent: "with", askTs: true },
+			{ sent: "without", askTs: false },
+		])("goes to the draft while the agent works, $sent the time of its question", async ({ askTs }) => {
+			const { getByRole, getByTestId } = renderChatView()
+			const now = Date.now()
+			const { ts, ...withoutTs } = question(now - 1000, "Only choice")
+			const messages = [{ type: "say" as const, say: "task" as const, ts: now - 2000, text: "Initial task" }]
+			// A row can come without its time, which the type does not allow.
+			const open = (askTs ? { ts, ...withoutTs } : withoutTs) as ReturnType<typeof question>
+			mockPostMessage({ mode: "ask", customModes: [], clineMessages: [...messages, open] })
+			await waitFor(() => getByRole("button", { name: "Only choice" }))
+			const request = { type: "say" as const, say: "api_req_started" as const, ts: now, text: "{}" }
+			const clineMessages = [...messages, open, request]
+			await dispatchExtensionMessage({
+				type: "state",
+				state: makeExtensionState({ mode: "ask", customModes: [], clineMessages }),
+			})
+			vscodePostMessageMock.cleanup()
+
+			await act(async () => {
+				fireEvent.click(getByRole("button", { name: "Only choice" }))
+			})
+
+			const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+			expect(input.value).toBe("Only choice")
+			for (const type of ["askResponse", "queueMessage", "mode"]) {
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type }))
+			}
+		})
+
+		it("goes to the draft as soon as the question is answered, before the agent goes on", async () => {
+			const { getByRole, getByTestId } = renderChatView()
+			const now = Date.now()
+			const task = { type: "say" as const, say: "task" as const, ts: now - 2000, text: "Initial task" }
+			const open = question(now - 1000, "Only choice")
+			mockPostMessage({ mode: "ask", customModes: [], clineMessages: [task, open] })
+			await waitFor(() => getByRole("button", { name: "Only choice" }))
+			const answer = { type: "say" as const, say: "user_feedback" as const, ts: now, text: "from the dashboard" }
+			const clineMessages = [task, { ...open, isAnswered: true }, answer]
+			await dispatchExtensionMessage({
+				type: "state",
+				state: makeExtensionState({ mode: "ask", customModes: [], clineMessages }),
+			})
+			vscodePostMessageMock.cleanup()
+
+			await act(async () => {
+				fireEvent.click(getByRole("button", { name: "Only choice" }))
+			})
+
+			const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+			expect(input.value).toBe("Only choice")
+			for (const type of ["askResponse", "queueMessage", "mode"]) {
+				expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type }))
+			}
+		})
+
+		it("sends a choice that is clicked as soon as its question shows", async () => {
+			const { queryByRole } = renderChatView()
+			const now = Date.now()
+			const clicked = new Promise<void>((resolve) => {
+				new MutationObserver((_changes, observer) => {
+					const choice = queryByRole("button", { name: "Only choice" })
+					if (!choice) return
+					observer.disconnect()
+					vscodePostMessageMock.cleanup()
+					fireEvent.click(choice)
+					resolve()
+				}).observe(document.body, { childList: true, subtree: true })
+			})
+			const task = { type: "say" as const, say: "task" as const, ts: now - 1000, text: "Initial task" }
+			mockPostMessage({ mode: "ask", customModes: [], clineMessages: [task, question(now, "Only choice")] })
+			await clicked
+
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "mode", text: "code" })
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "askResponse", askTs: now, text: "Only choice" }),
+			)
+		})
+
+		it("does not stop a choice for the open question", async () => {
+			const { getByRole, now } = await openTwoQuestions()
+			await act(async () => {
+				fireEvent.click(getByRole("button", { name: "Second choice" }))
+			})
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "askResponse", askTs: now, text: "Second choice" }),
+			)
+			expect(vscode.postMessage).toHaveBeenCalledWith({ type: "mode", text: "code" })
+		})
+	})
+
 	it("does not switch modes for an unknown malformed object mode suggestion", async () => {
 		const { getByRole } = renderChatView()
 
@@ -1748,6 +1953,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "askResponse",
 				askResponse: "messageResponse",
+				askTs: expect.any(Number),
 				text: "Use invalid mode",
 				images: [],
 				segments: [{ text: "Use invalid mode", source: "generated" }],
@@ -1809,6 +2015,7 @@ describe("ChatView - Follow-up Suggestions", () => {
 			expect(vscode.postMessage).toHaveBeenCalledWith({
 				type: "askResponse",
 				askResponse: "messageResponse",
+				askTs: expect.any(Number),
 				text: "Valid answer",
 				images: [],
 				segments: [{ text: "Valid answer", source: "generated" }],

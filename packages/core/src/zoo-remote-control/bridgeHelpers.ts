@@ -136,6 +136,14 @@ export function requeueRemoteEventsKeepingNewest(
 	return kept.slice(Math.max(0, Math.ceil(kept.length - max)))
 }
 
+/** The longest the server can space polls out, so a Stop or Abort still arrives soon. */
+const COMMAND_POLL_MAX_INTERVAL_MS = 10_000
+
+/** How many polls of a timer that runs every `intervalMs` to leave out, so the next one starts at least `nextPollMs` after this one. */
+export function remotePollsToSkip(nextPollMs = 0, intervalMs: number) {
+	return Math.max(0, Math.ceil(Math.min(nextPollMs, COMMAND_POLL_MAX_INTERVAL_MS) / intervalMs) - 1)
+}
+
 export function partialFlushDecision(
 	lastPartialFlushAt: number,
 	now: number,
@@ -189,7 +197,7 @@ export function chunkRemoteEvents<T>(events: T[], maxChars: number, maxCount = 2
 	return chunks
 }
 
-import { TaskStatus, type ClineMessage } from "@roo-code/types"
+import { TaskStatus, type ClineMessage, type ProviderSettings } from "@roo-code/types"
 
 import {
 	zooRemoteCommandIdSchema,
@@ -230,24 +238,37 @@ export function partitionRemoteCommands(data: unknown): ZooRemoteCommandsRespons
 		const commandId = validCommandId(entry)
 		if (commandId !== undefined) invalidCommandIds.push(commandId)
 	})
-	return { commands, invalidCommandIds }
+	const nextPollMs = "nextPollMs" in data && typeof data.nextPollMs === "number" ? data.nextPollMs : undefined
+	return { commands, invalidCommandIds, ...(nextPollMs !== undefined && { nextPollMs }) }
 }
 
 /**
- * Timestamp of the ask `lastMessageTs` still points at, even if a later say was appended.
+ * The ask that `lastMessageTs` still points at, even if a later say was appended.
  * An ask that auto-approval decided is shown as answered before its answer is set, so it never waits.
  */
-export function blockingAskTimestamp(
-	messages: ReadonlyArray<{ ts?: number; type?: string; partial?: boolean; isAnswered?: boolean }>,
+export function blockingAsk<T extends { ts?: number; type?: string; partial?: boolean; isAnswered?: boolean }>(
+	messages: ReadonlyArray<T>,
 	lastMessageTs: number | undefined,
 	settled: boolean,
-): number | undefined {
+): T | undefined {
 	if (settled || typeof lastMessageTs !== "number") return undefined
-	// A say or an earlier, answered ask can share the ask's millisecond, so match the open ask itself.
-	const isOpen = messages.some(
-		({ ts, type, partial, isAnswered }) => ts === lastMessageTs && type === "ask" && !partial && !isAnswered,
-	)
-	return isOpen ? lastMessageTs : undefined
+	// A say or an earlier ask can share the ask's millisecond, so match the open ask itself, which is the last one.
+	const isOpen = ({ ts, type, partial, isAnswered }: T) =>
+		ts === lastMessageTs && type === "ask" && !partial && !isAnswered
+	return messages.filter(isOpen).at(-1)
+}
+
+/**
+ * Whether the chat box answered a prompt that is no longer the open one, because the dashboard answered it first.
+ * Without an open prompt, a typed reply is stale because the next prompt would discard it, and an answer that names its
+ * prompt is stale because that prompt is closed.
+ */
+export function isStaleAskResponse(
+	{ askResponse, askTs }: { askResponse?: string; askTs?: number },
+	openAskTs: number | undefined,
+) {
+	if (openAskTs === undefined && askResponse === "messageResponse") return true
+	return askTs !== undefined && askTs !== openAskTs
 }
 
 export function generateZooRemoteInstanceId(now: number, sessionId: string | undefined) {
@@ -276,4 +297,26 @@ export function readTaskMode(task: { readonly taskMode: string } | undefined): s
 	} catch {
 		return undefined
 	}
+}
+
+/** The profile change for picking a Zoo Gateway model. What was set for the old model may not fit the new one. */
+export function gatewayModelPatch(modelId: string) {
+	return { zooGatewayModelId: modelId, reasoningEffort: null, modelMaxTokens: null, modelMaxThinkingTokens: null }
+}
+
+/** Without a required provider every profile passes, and one without a provider is never activated. */
+export function isOnProvider(
+	profile: ProviderSettings | undefined,
+	required: ProviderSettings["apiProvider"],
+): boolean {
+	return !required || !profile?.apiProvider || profile.apiProvider === required
+}
+
+/** For a resume from outside the IDE. */
+export function assertOnProvider(
+	apiProvider: ProviderSettings["apiProvider"],
+	required: ProviderSettings["apiProvider"],
+) {
+	if (isOnProvider({ apiProvider }, required)) return
+	throw new Error(`The task's profile uses ${apiProvider}, so it can only be resumed in the IDE`)
 }

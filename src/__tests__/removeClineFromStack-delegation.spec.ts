@@ -2,6 +2,7 @@
 
 import { describe, it, expect, vi } from "vitest"
 import { ClineProvider } from "../core/webview/ClineProvider"
+import { MessageQueueService } from "../core/message-queue/MessageQueueService"
 import { TaskRegistry } from "../core/task/TaskRegistry"
 import { PendingActionSettlementError, type Task } from "../core/task/Task"
 import { makeProviderStub } from "./helpers/provider-stub"
@@ -179,6 +180,7 @@ describe("ClineProvider failed history restoration cleanup", () => {
 			instanceId: "inst-1",
 			emit: vi.fn(),
 			dispose: vi.fn().mockResolvedValue(undefined),
+			messageQueueService: new MessageQueueService(),
 		} as unknown as Task
 		const taskRegistry = new TaskRegistry()
 		taskRegistry.push(task)
@@ -209,6 +211,7 @@ describe("ClineProvider failed history restoration cleanup", () => {
 			instanceId: "inst-1",
 			emit: vi.fn(),
 			dispose: vi.fn().mockResolvedValue(undefined),
+			messageQueueService: new MessageQueueService(),
 		} as unknown as Task
 		const taskRegistry = new TaskRegistry()
 		taskRegistry.push(task)
@@ -226,6 +229,90 @@ describe("ClineProvider failed history restoration cleanup", () => {
 		expect(cleanupListener).not.toHaveBeenCalled()
 		expect(taskEventListeners.has(task)).toBe(true)
 		expect(task.dispose).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		{ outcome: "gives the next try the remote messages, once", got: 2, error: new Error("read failed") },
+		{ outcome: "gives them too when it is removed", got: 1, error: new PendingActionSettlementError("no") },
+		{ outcome: "drops them when the user stopped it", got: 0, error: new Error("aborted") },
+	])("$outcome", async ({ got, error }) => {
+		// Supplies only the members of Task that the registry and the clean-up use: taskId, abort, emit, dispose and
+		// messageQueueService. A real one needs a provider and storage.
+		const makeTask = (abort = false) => {
+			const messageQueueService = new MessageQueueService()
+			const dispose = async () => messageQueueService.dispose()
+			return { taskId: "parent", abort, emit: vi.fn(), dispose, messageQueueService } as unknown as Task
+		}
+		const [failed, retried, reopened] = [makeTask(got === 0), makeTask(), makeTask()]
+		const taskRegistry = new TaskRegistry()
+		const provider = makeProviderStub({ taskRegistry, taskEventListeners: new Map() })
+		taskRegistry.push(failed)
+		failed.messageQueueService.addMessage("from the IDE")
+		failed.messageQueueService.addMessage("from the dashboard", undefined, undefined, { remote: true })
+
+		await privateClineProvider.cleanupFailedHistoryTask.call(provider, failed, error)
+		// It stays open unless it was removed, so it still takes messages, and the user can remove one.
+		const send = (text: string) =>
+			failed.messageQueueService.addMessage(text, undefined, undefined, { remote: true })
+		const removed = send("removed by the user")
+		send("sent after it failed")
+		failed.messageQueueService.removeMessage(removed!.id)
+		await failed.dispose()
+		for (const next of [retried, reopened]) {
+			taskRegistry.push(next)
+			taskRegistry.deliverRemoteMessages("parent", next)
+		}
+
+		expect(retried.messageQueueService.messages.map(({ text }) => text)).toEqual(
+			["from the dashboard", "sent after it failed"].slice(0, got),
+		)
+		expect(reopened.messageQueueService.messages).toEqual([])
+	})
+})
+
+describe.each(["evictCurrentTask", "clearTask"] as const)("ClineProvider.%s() — remote messages", (close) => {
+	it.each([
+		{ outcome: "gives the task its remote messages when the user opens it again, once", stopped: false },
+		{ outcome: "drops them when the task was stopped", stopped: true },
+	])("$outcome", async ({ stopped }) => {
+		// Supplies only the members of Task that the registry and the eviction use. A real one needs a provider and
+		// storage. Closing it disposes the queue, as in a real one.
+		const makeTask = (taskId: string, abort = false) => {
+			const messageQueueService = new MessageQueueService()
+			const task = { taskId, abort, emit: vi.fn(), messageQueueService, abortTask: async () => {} }
+			task.abortTask = async () => {
+				task.abort = true
+				messageQueueService.dispose()
+			}
+			return task as unknown as Task
+		}
+		const taskRegistry = new TaskRegistry()
+		const provider = makeProviderStub({
+			taskRegistry,
+			taskEventListeners: new Map(),
+			taskHistoryStore: { get: () => undefined },
+			getCurrentTask: () => taskRegistry.current,
+		})
+		const open = (task: Task) => {
+			taskRegistry.push(task)
+			taskRegistry.deliverRemoteMessages(task.taskId, task)
+			return task.messageQueueService.messages.map(({ text }) => text)
+		}
+		const first = makeTask("a", stopped)
+		open(first)
+		first.messageQueueService.addMessage("from the IDE")
+		first.messageQueueService.addMessage("from the dashboard", undefined, undefined, { remote: true })
+
+		await ClineProvider.prototype[close].call(provider)
+		expect(open(makeTask("b"))).toEqual([])
+		await ClineProvider.prototype[close].call(provider)
+		expect([...taskRegistry.undelivered.keys()]).toEqual(stopped ? [] : ["a"])
+
+		const reopened = makeTask("a")
+		expect(open(reopened)).toEqual(stopped ? [] : ["from the dashboard"])
+		reopened.messageQueueService.dequeueMessage()
+		await ClineProvider.prototype[close].call(provider)
+		expect(open(makeTask("a"))).toEqual([])
 	})
 })
 

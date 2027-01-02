@@ -7,6 +7,7 @@ import { isBinaryFile } from "isbinaryfile"
 import { mentionRegexGlobal, commandRegexGlobal, unescapeSpaces } from "../../shared/context-mentions"
 
 import { getCommitInfo, getWorkingState } from "../../utils/git"
+import { isRealPathOutsideWorkspace } from "../../utils/pathUtils"
 
 import { openFile } from "../../integrations/misc/open-file"
 import { extractTextFromFileWithMetadata, type ExtractTextResult } from "../../integrations/misc/extract-text"
@@ -96,6 +97,12 @@ File: ${filePath}
 ${result.content}`
 }
 
+/** Returns the `target` that a mention may read. Without `workspaceOnly`, that is any. */
+async function readable(target: string, workspaceOnly: boolean) {
+	if (!workspaceOnly || !(await isRealPathOutsideWorkspace(target))) return target
+	throw new Error("It is outside the workspace, so reading it needs the user's approval.")
+}
+
 export async function parseMentions(
 	text: string,
 	cwd: string,
@@ -106,6 +113,7 @@ export async function parseMentions(
 	maxDiagnosticMessages: number = 50,
 	skillsManager?: SkillLookup,
 	currentMode: string = "code",
+	workspaceOnly: boolean = false,
 ): Promise<ParseMentionsResult> {
 	const mentions: Set<string> = new Set()
 	const validCommands: Map<string, Command> = new Map()
@@ -180,10 +188,15 @@ export async function parseMentions(
 		return match
 	})
 
+	// The workspace can be a folder inside a larger repository, and a task can belong to a folder that is not open.
+	// "~0" takes a commit only, because the path limit does not apply to the ID of a file or folder.
+	const [gitPaths, commitPaths] = workspaceOnly ? [" -- .", "~0 -- ."] : ["", ""]
+
 	for (const mention of mentions) {
 		if (mention.startsWith("/")) {
 			const mentionPath = mention.slice(1)
 			try {
+				await readable(path.resolve(cwd, unescapeSpaces(mentionPath)), workspaceOnly)
 				const fileResult = await getFileOrFolderContentWithMetadata(
 					mentionPath,
 					cwd,
@@ -202,27 +215,28 @@ export async function parseMentions(
 			}
 		} else if (mention === "problems") {
 			try {
-				const problems = await getWorkspaceProblems(cwd, includeDiagnosticMessages, maxDiagnosticMessages)
+				const problems = await getProblems(cwd, includeDiagnosticMessages, maxDiagnosticMessages, workspaceOnly)
 				parsedText += `\n\n<workspace_diagnostics>\n${problems}\n</workspace_diagnostics>`
 			} catch (error) {
 				parsedText += `\n\n<workspace_diagnostics>\nError fetching diagnostics: ${error.message}\n</workspace_diagnostics>`
 			}
 		} else if (mention === "git-changes") {
 			try {
-				const workingState = await getWorkingState(cwd)
+				const workingState = await getWorkingState(await readable(cwd, workspaceOnly), gitPaths)
 				parsedText += `\n\n<git_working_state>\n${workingState}\n</git_working_state>`
 			} catch (error) {
 				parsedText += `\n\n<git_working_state>\nError fetching working state: ${error.message}\n</git_working_state>`
 			}
 		} else if (/^[a-f0-9]{7,40}$/.test(mention)) {
 			try {
-				const commitInfo = await getCommitInfo(mention, cwd)
+				const commitInfo = await getCommitInfo(mention + commitPaths, await readable(cwd, workspaceOnly))
 				parsedText += `\n\n<git_commit hash="${mention}">\n${commitInfo}\n</git_commit>`
 			} catch (error) {
 				parsedText += `\n\n<git_commit hash="${mention}">\nError fetching commit info: ${error.message}\n</git_commit>`
 			}
 		} else if (mention === "terminal") {
 			try {
+				if (workspaceOnly) throw new Error("It can show anything, so reading it needs the user's approval.")
 				const terminalOutput = await getLatestTerminalOutput()
 				parsedText += `\n\n<terminal_output>\n${terminalOutput}\n</terminal_output>`
 			} catch (error) {
@@ -390,14 +404,17 @@ async function getFileOrFolderContentWithMetadata(
 	}
 }
 
-async function getWorkspaceProblems(
+async function getProblems(
 	cwd: string,
 	includeDiagnosticMessages: boolean = true,
 	maxDiagnosticMessages: number = 50,
+	workspaceOnly: boolean = false,
 ): Promise<string> {
 	const diagnostics = vscode.languages.getDiagnostics()
+	// A problem comes with its line of source code, and open files from outside the workspace have problems too.
+	const skip = await Promise.all(diagnostics.map(([uri]) => workspaceOnly && isRealPathOutsideWorkspace(uri.fsPath)))
 	const result = await diagnosticsToProblemsString(
-		diagnostics,
+		diagnostics.filter((_, index) => !skip[index]),
 		[vscode.DiagnosticSeverity.Error, vscode.DiagnosticSeverity.Warning],
 		cwd,
 		includeDiagnosticMessages,

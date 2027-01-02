@@ -124,8 +124,8 @@ async function realPathOfExistingAncestor(filePath: string): Promise<string | nu
  * real targets before checking containment, so a symlink inside a workspace
  * folder cannot point at a file outside it. Paths that do not exist yet (the
  * openFile creation flow) are checked via their deepest existing ancestor.
- * Workspace folders are realized the same way, since a workspace root may
- * itself be a symlink. Fails closed: no workspace folders, or an unexpected
+ * Workspace folders are realized too, since a workspace root may itself be a
+ * symlink, but one that does not exist grants no access. Fails closed: no workspace folders, or an unexpected
  * fs error, counts as outside.
  */
 export async function isRealPathOutsideWorkspace(filePath: string): Promise<boolean> {
@@ -143,7 +143,8 @@ export async function isRealPathOutsideWorkspace(filePath: string): Promise<bool
 	// Stryker disable next-line ArrayDeclaration: equivalent - the array is always populated (or fails closed at the empty check) before the containment test, so the initial literal is unobservable
 	const realFolders: string[] = []
 	for (const folder of folders) {
-		const real = await realPathOfExistingAncestor(folder.uri.fsPath)
+		// Never its parent: a folder that is gone would then open everything next to it, up to the whole disk.
+		const real = await fs.promises.realpath(folder.uri.fsPath).catch(() => null)
 		// Stryker disable next-line ConditionalExpression: equivalent - a null real can never match a resolved target, and the empty-set fail-closed is unaffected by an extra null entry
 		if (real) {
 			realFolders.push(real)
@@ -153,5 +154,8 @@ export async function isRealPathOutsideWorkspace(filePath: string): Promise<bool
 	if (realFolders.length === 0) {
 		return true
 	}
-	return !realFolders.some((folderPath) => target === folderPath || target.startsWith(folderPath + path.sep))
+	// A filesystem root already ends with the separator.
+	return !realFolders.some(
+		(dir) => target === dir || target.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep),
+	)
 }

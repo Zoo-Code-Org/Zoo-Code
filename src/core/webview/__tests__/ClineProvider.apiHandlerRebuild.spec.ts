@@ -5,7 +5,7 @@ import * as vscode from "vscode"
 import { makeCompositeDisposable } from "../../../test-utils/vscode"
 
 import { TelemetryService } from "@roo-code/telemetry"
-import { getModelId, RooCodeEventName } from "@roo-code/types"
+import { getModelId, type HistoryItem, type ProviderSettingsWithId, RooCodeEventName } from "@roo-code/types"
 
 import { ContextProxy } from "../../config/ContextProxy"
 import type { Mode } from "../../../shared/modes"
@@ -445,10 +445,12 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		})
 
 		test("merges the patch into the latest stored profile, keeping newer settings and clearing null keys", async () => {
-			await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
-				openRouterModelId: "anthropic/claude",
-				reasoningEffort: null,
-			})
+			await expect(
+				provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+					openRouterModelId: "anthropic/claude",
+					reasoningEffort: null,
+				}),
+			).resolves.toBe(true)
 
 			const saveConfig = vi.mocked(provider["providerSettingsManager"].saveConfig)
 			expect(saveConfig).toHaveBeenCalledTimes(1)
@@ -506,9 +508,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		})
 
 		test("rejects the update when the stored provider differs from the expected provider", async () => {
-			await provider.updateProfileModel("test-config", providerIdentifiers.anthropic, {
-				apiModelId: "claude-sonnet-4-5",
-			})
+			await expect(
+				provider.updateProfileModel("test-config", providerIdentifiers.anthropic, {
+					apiModelId: "claude-sonnet-4-5",
+				}),
+			).resolves.toBe(false)
 
 			expect(provider["providerSettingsManager"].saveConfig).not.toHaveBeenCalled()
 			expect(vscode.window.showErrorMessage).toHaveBeenCalled()
@@ -527,6 +531,168 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(saveConfig.mock.calls[0][1]).toMatchObject({
 				apiProvider: providerIdentifiers.anthropic,
 				apiModelId: "claude-sonnet-4-5",
+			})
+		})
+
+		describe("with the task the change is for", () => {
+			const update = (expectedCurrentTaskId: string | null, beforeApply = () => {}) =>
+				provider.updateProfileModel(
+					"test-config",
+					providerIdentifiers.openrouter,
+					{ openRouterModelId: "anthropic/claude" },
+					{ expectedCurrentTaskId, beforeApply },
+				)
+			const openTask = async () => {
+				const task = new Task({ ...defaultTaskOptions })
+				await provider.addClineToStack(task)
+				vi.mocked(task.updateApiConfiguration).mockClear()
+				return task
+			}
+
+			test("changes the model of that task", async () => {
+				const task = await openTask()
+				await expect(update(task.taskId)).resolves.toBe(true)
+				expect(task.updateApiConfiguration).toHaveBeenCalledExactlyOnceWith(
+					expect.objectContaining({ openRouterModelId: "anthropic/claude" }),
+				)
+			})
+
+			test("checks again when its turn comes, and saves nothing and shows no notice when refused", async () => {
+				const task = await openTask()
+				let release!: () => void
+				const earlier = provider["enqueueProviderProfileMutation"](
+					() => new Promise<void>((resolve) => (release = resolve)),
+				)
+				let sessionOn = true
+				const change = update(task.taskId, () => {
+					if (!sessionOn) throw new Error("the session ended")
+				})
+				const refused = expect(change).rejects.toThrow("the session ended")
+				await vi.waitFor(() => expect(release).toBeDefined())
+				sessionOn = false
+				release()
+				await earlier
+				await refused
+
+				expect(provider["providerSettingsManager"].saveConfig).not.toHaveBeenCalled()
+				expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+			})
+
+			test("undoes the change when a task opens while the profile is being saved", async () => {
+				let task!: Task
+				const saveConfig = vi.mocked(provider["providerSettingsManager"].saveConfig)
+				saveConfig.mockImplementationOnce(async () => {
+					task = await openTask()
+					return "test-id"
+				})
+				const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
+				const setModeConfig = vi.spyOn(provider, "setModeConfig")
+
+				await expect(update(null)).rejects.toThrow("Another task was opened")
+
+				expect(task.updateApiConfiguration).not.toHaveBeenCalled()
+				expect(setProviderSettings).not.toHaveBeenCalled()
+				expect(setModeConfig).not.toHaveBeenCalled()
+				expect(saveConfig).toHaveBeenCalledTimes(2)
+				expect(saveConfig.mock.calls[1][1]).toMatchObject({ openRouterModelId: "openai/gpt-4" })
+				// Only over its own save, so one from another window in the meantime stays.
+				expect(saveConfig.mock.calls[1][2]).toEqual({ over: saveConfig.mock.calls[0][1] })
+				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+			})
+
+			test("leaves the profile that the user picks in another panel while the change is being saved", async () => {
+				await provider.contextProxy.setValue("currentApiConfigName", "test-config")
+				const assertSameProfile = () => {
+					const inUse = provider.contextProxy.getValue("currentApiConfigName")
+					if (inUse !== "test-config") throw new Error("Another profile is in use now")
+				}
+				const saveConfig = vi.mocked(provider["providerSettingsManager"].saveConfig)
+				saveConfig.mockImplementationOnce(async () => {
+					await provider.contextProxy.setValue("currentApiConfigName", "picked")
+					return "test-id"
+				})
+				const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
+
+				await expect(update(null, assertSameProfile)).rejects.toThrow("Another profile is in use now")
+
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("picked")
+				expect(setProviderSettings).not.toHaveBeenCalled()
+				expect(saveConfig).toHaveBeenCalledTimes(2)
+				expect(saveConfig.mock.calls[1][1]).toMatchObject({ openRouterModelId: "openai/gpt-4" })
+				expect(saveConfig.mock.calls[1][2]).toEqual({ over: saveConfig.mock.calls[0][1] })
+				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+			})
+
+			test("gives no notice when the saved profile is undone but the profile list cannot be read", async () => {
+				const manager = provider["providerSettingsManager"]
+				vi.mocked(manager.saveConfig).mockImplementationOnce(async () => {
+					await openTask()
+					vi.mocked(manager.listConfig).mockResolvedValueOnce([]).mockRejectedValue(new Error("unreadable"))
+					return "test-id"
+				})
+
+				await expect(update(null)).rejects.toThrow("Another task was opened")
+
+				expect(vi.mocked(manager.saveConfig).mock.lastCall?.[1]).toMatchObject({
+					openRouterModelId: "openai/gpt-4",
+				})
+				expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+			})
+
+			test("tells the user when that change cannot be undone", async () => {
+				vi.mocked(provider["providerSettingsManager"].saveConfig)
+					.mockImplementationOnce(async () => {
+						await openTask()
+						return "test-id"
+					})
+					.mockRejectedValueOnce(new Error("disk full"))
+
+				await expect(update(null)).rejects.toThrow("Another task was opened")
+
+				expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+					"errors.update_profile_model_partial",
+				)
+			})
+
+			test("keeps an edit that the settings panel saves while the change is running", async () => {
+				const manager = provider["providerSettingsManager"]
+				let saved: ProviderSettingsWithId & { name: string } = {
+					name: "test-config",
+					id: "test-id",
+					apiProvider: providerIdentifiers.openrouter,
+					openRouterModelId: "openai/gpt-4",
+					rateLimitSeconds: 5,
+				}
+				let edit: Promise<unknown> | undefined
+				manager.getProfile = vi.fn(async () => {
+					const read = saved
+					edit ??= provider.upsertProviderProfile("test-config", {
+						apiProvider: providerIdentifiers.openrouter,
+						openRouterModelId: "openai/gpt-4",
+						rateLimitSeconds: 60,
+					})
+					await new Promise((resolve) => setTimeout(resolve, 20))
+					return read
+				})
+				vi.mocked(manager.saveConfig).mockImplementation(async (name, settings) => {
+					saved = { ...settings, name }
+					return "test-id"
+				})
+				const setProviderSettings = vi.spyOn(provider.contextProxy, "setProviderSettings")
+
+				await expect(update(null)).resolves.toBe(true)
+				await edit
+
+				expect(saved).toMatchObject({ rateLimitSeconds: 60 })
+				const applied = setProviderSettings.mock.calls.map(([settings]) => [
+					settings.openRouterModelId,
+					settings.rateLimitSeconds,
+				])
+				expect(applied).toEqual([
+					["anthropic/claude", 5],
+					["openai/gpt-4", 60],
+				])
 			})
 		})
 
@@ -627,9 +793,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			const manager = provider["providerSettingsManager"]
 			vi.mocked(manager.setModeConfig).mockRejectedValueOnce(new Error("activation failed"))
 
-			await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
-				openRouterModelId: "anthropic/claude",
-			})
+			await expect(
+				provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+					openRouterModelId: "anthropic/claude",
+				}),
+			).resolves.toBe(false)
 
 			const saved = vi.mocked(manager.saveConfig).mock.calls.map(([, config]) => config.openRouterModelId)
 			expect(saved).toEqual(["anthropic/claude", "openai/gpt-4"])
@@ -640,9 +808,11 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			const manager = provider["providerSettingsManager"]
 			vi.mocked(manager.setModeConfig).mockRejectedValue(new Error("activation failed"))
 
-			await provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
-				openRouterModelId: "anthropic/claude",
-			})
+			await expect(
+				provider.updateProfileModel("test-config", providerIdentifiers.openrouter, {
+					openRouterModelId: "anthropic/claude",
+				}),
+			).resolves.toBe(false)
 
 			expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("errors.update_profile_model_partial")
 		})
@@ -824,6 +994,347 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 		})
 	})
 
+	test("a model change that was reported as failed while it waited does not happen later", async () => {
+		vi.useFakeTimers()
+		try {
+			const saveConfig = vi.mocked(provider["providerSettingsManager"].saveConfig)
+			saveConfig.mockClear()
+			let finishSlowChange!: () => void
+			const slowChange = new Promise<void>((resolve) => (finishSlowChange = resolve))
+			const slow = provider["enqueueProviderProfileMutation"](() => slowChange, { runToCompletion: true })
+			const timeout = expect(slow).rejects.toThrow("timed out")
+			const patch = { openRouterModelId: "anthropic/claude" }
+			const late = provider.updateProfileModel("test-config", providerIdentifiers.openrouter, patch)
+			await vi.advanceTimersByTimeAsync(60_000)
+			await timeout
+			await expect(late).resolves.toBe(false)
+			finishSlowChange()
+			await vi.advanceTimersByTimeAsync(100)
+			expect(saveConfig).not.toHaveBeenCalled()
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	test("a profile change that timed out while it waited does not change the stored profile later", async () => {
+		vi.useFakeTimers()
+		try {
+			const activateProfile = vi.mocked(provider["providerSettingsManager"].activateProfile)
+			activateProfile.mockClear()
+			let finishSlowChange!: () => void
+			const slowChange = new Promise<void>((resolve) => (finishSlowChange = resolve))
+			const slow = provider["enqueueProviderProfileMutation"](() => slowChange, { runToCompletion: true })
+			const late = provider.activateProviderProfile({ name: "test-config" })
+			const timeouts = Promise.all([slow, late].map((change) => expect(change).rejects.toThrow("timed out")))
+			await vi.advanceTimersByTimeAsync(60_000)
+			await timeouts
+			finishSlowChange()
+			await vi.advanceTimersByTimeAsync(100)
+			expect(activateProfile).not.toHaveBeenCalled()
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	test.each([{ runToCompletion: true }, {}])(
+		"a change that timed out while it waited lets no later one overtake the running one (%o)",
+		async (options) => {
+			vi.useFakeTimers()
+			try {
+				const ran: string[] = []
+				let finishRunning!: () => void
+				const running = new Promise<void>((resolve) => (finishRunning = resolve))
+				const change = (name: string) => async (signal: AbortSignal) => void (signal.aborted || ran.push(name))
+				const enqueue = provider["enqueueProviderProfileMutation"].bind(provider)
+				const first = enqueue(() => running, { runToCompletion: true })
+				const waits = enqueue(change("waits"), options)
+				const timeouts = Promise.all([first, waits].map((c) => expect(c).rejects.toThrow("timed out")))
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+				await timeouts
+				const later = enqueue(change("later"))
+				await vi.advanceTimersByTimeAsync(100)
+				expect(ran).toEqual([])
+
+				finishRunning()
+				await later
+				expect(ran).toEqual(options.runToCompletion ? ["waits", "later"] : ["later"])
+			} finally {
+				vi.useRealTimers()
+			}
+		},
+	)
+
+	test.each([
+		{ later: "another profile", name: "later-config" },
+		{ later: "the same profile", name: "slow-config" },
+	])("a profile change that fails after it timed out keeps $later, which was chosen since", async ({ name }) => {
+		vi.useFakeTimers()
+		try {
+			const manager = provider["providerSettingsManager"]
+			let stored = "test-config"
+			let finishStore!: () => void
+			const storing = new Promise<void>((resolve) => (finishStore = resolve))
+			manager.activateProfile = vi.fn(async (params: { name: string } | { id: string }) => {
+				if (!("name" in params)) throw new Error("by name only")
+				stored = params.name
+				return { name: params.name, apiProvider: providerIdentifiers.openrouter }
+			})
+			let failRead!: (error: Error) => void
+			const read = new Promise<never>((_, reject) => (failRead = reject))
+			const entries = await manager.listConfig()
+			manager.listConfig = vi.fn().mockReturnValueOnce(read).mockResolvedValue(entries)
+			await provider.contextProxy.setValue("currentApiConfigName", "test-config")
+
+			const slow = expect(provider.activateProviderProfile({ name: "slow-config" })).rejects.toThrow("timed out")
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			await slow
+			// The later change has stored its profile, but the window does not use it yet.
+			const setValue = provider.contextProxy.setValue.bind(provider.contextProxy)
+			vi.spyOn(provider.contextProxy, "setValue").mockImplementation(async (key, value) => {
+				if (key === "currentApiConfigName") await storing
+				return setValue(key, value)
+			})
+			const later = provider.activateProviderProfile({ name })
+			await vi.advanceTimersByTimeAsync(0)
+			failRead(new Error("the store cannot be read"))
+			await vi.advanceTimersByTimeAsync(0)
+			finishStore()
+			await later
+			await vi.advanceTimersByTimeAsync(100)
+
+			expect(stored).toBe(name)
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe(name)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	test("the recovery of a timed out profile change that times out too does not overlap the next change", async () => {
+		vi.useFakeTimers()
+		try {
+			const manager = provider["providerSettingsManager"]
+			let stored = "test-config"
+			let finishRecovery!: () => void
+			const recovering = new Promise<void>((resolve) => (finishRecovery = resolve))
+			manager.activateProfile = vi.fn(async (params: { name: string } | { id: string }) => {
+				if (!("name" in params)) throw new Error("by name only")
+				if (params.name === "test-config") await recovering
+				stored = params.name
+				return { name: params.name, apiProvider: providerIdentifiers.openrouter }
+			})
+			let failRead!: (error: Error) => void
+			const read = new Promise<never>((_, reject) => (failRead = reject))
+			const entries = await manager.listConfig()
+			manager.listConfig = vi.fn().mockReturnValueOnce(read).mockResolvedValue(entries)
+			await provider.contextProxy.setValue("currentApiConfigName", "test-config")
+
+			const slow = expect(provider.activateProviderProfile({ name: "slow-config" })).rejects.toThrow("timed out")
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			await slow
+			failRead(new Error("the store cannot be read"))
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			const later = provider.activateProviderProfile({ name: "later-config" })
+			await vi.advanceTimersByTimeAsync(100)
+			finishRecovery()
+			await later
+			await vi.advanceTimersByTimeAsync(100)
+
+			expect(stored).toBe("later-config")
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("later-config")
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	test.each(["storing it", "reading the list"])(
+		"a profile change that finishes %s after it timed out replaces nothing",
+		async (slowStep) => {
+			vi.useFakeTimers()
+			try {
+				const manager = provider["providerSettingsManager"]
+				let stored = "test-config"
+				let finish!: () => void
+				const slowly = new Promise<void>((resolve) => (finish = resolve))
+				const entries = await manager.listConfig()
+				let reads = 0
+				manager.activateProfile = vi.fn(async (params: { name: string } | { id: string }) => {
+					if (!("name" in params)) throw new Error("by name only")
+					if (params.name === "slow-config" && slowStep === "storing it") await slowly
+					stored = params.name
+					return { name: params.name, apiProvider: providerIdentifiers.openrouter }
+				})
+				manager.listConfig = vi.fn(async () => {
+					if (reads++ === 0 && slowStep === "reading the list") await slowly
+					return entries
+				})
+				await provider.contextProxy.setValue("currentApiConfigName", "test-config")
+
+				const slow = expect(provider.activateProviderProfile({ name: "slow-config" })).rejects.toThrow(
+					"timed out",
+				)
+				await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+				await slow
+				await provider.activateProviderProfile({ name: "later-config" })
+				finish()
+				await vi.advanceTimersByTimeAsync(100)
+
+				expect(stored).toBe("later-config")
+				expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("later-config")
+			} finally {
+				vi.useRealTimers()
+			}
+		},
+	)
+
+	test.each([
+		{ later: "a later profile", name: "later-config" },
+		{ later: "its own profile when none came later", name: "slow-config" },
+	])("a profile change that times out after its settings applied leaves the task on $later", async ({ name }) => {
+		vi.useFakeTimers()
+		try {
+			const task = new Task({ ...defaultTaskOptions })
+			await provider.addClineToStack(task)
+			const manager = provider["providerSettingsManager"]
+			const modelOf = (profile: string) => `model-of/${profile}`
+			manager.activateProfile = vi.fn(async (params: { name: string } | { id: string }) => {
+				if (!("name" in params)) throw new Error("by name only")
+				const openRouterModelId = modelOf(params.name)
+				const id = `id-of/${params.name}`
+				return { name: params.name, id, apiProvider: providerIdentifiers.openrouter, openRouterModelId }
+			})
+			const modes = new Map<string, string>()
+			manager.setModeConfig = vi.fn(async (mode: string, id: string) => void modes.set(mode, id))
+			const getState = provider.getState.bind(provider)
+			let finishRead!: () => void
+			const reading = new Promise<void>((resolve) => (finishRead = resolve))
+			vi.spyOn(provider, "getState").mockImplementationOnce(async () => {
+				await reading
+				return getState()
+			})
+
+			const slow = expect(provider.activateProviderProfile({ name: "slow-config" })).rejects.toThrow("timed out")
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			await slow
+			if (name !== "slow-config") await provider.activateProviderProfile({ name })
+			vi.mocked(task.setTaskApiConfigName).mockClear()
+			vi.mocked(task.updateApiConfiguration).mockClear()
+			finishRead()
+			await vi.advanceTimersByTimeAsync(100)
+
+			expect(vi.mocked(task.setTaskApiConfigName).mock.calls).toEqual([[name]])
+			expect(task.updateApiConfiguration).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ openRouterModelId: modelOf(name) }),
+			)
+			expect(provider.contextProxy.getValue("currentApiConfigName")).toBe(name)
+			expect([...modes.values()]).toEqual([`id-of/${name}`])
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	test("a profile change that times out after its settings applied activates nothing that was only saved since", async () => {
+		vi.useFakeTimers()
+		try {
+			const task = new Task({ ...defaultTaskOptions })
+			await provider.addClineToStack(task)
+			const manager = provider["providerSettingsManager"]
+			let openRouterModelId = "model/applied"
+			manager.activateProfile = vi.fn(async () => ({
+				name: "slow-config",
+				apiProvider: providerIdentifiers.openrouter,
+				openRouterModelId,
+			}))
+			const getState = provider.getState.bind(provider)
+			let finishRead!: () => void
+			const reading = new Promise<void>((resolve) => (finishRead = resolve))
+			vi.spyOn(provider, "getState").mockImplementationOnce(async () => {
+				await reading
+				return getState()
+			})
+
+			const slow = expect(provider.activateProviderProfile({ name: "slow-config" })).rejects.toThrow("timed out")
+			await vi.advanceTimersByTimeAsync(ClineProvider.PENDING_OPERATION_TIMEOUT_MS + 1)
+			await slow
+			openRouterModelId = "model/only-saved"
+			vi.mocked(task.updateApiConfiguration).mockClear()
+			finishRead()
+			await vi.advanceTimersByTimeAsync(100)
+
+			expect(task.updateApiConfiguration).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ openRouterModelId: "model/applied" }),
+			)
+			expect(provider.contextProxy.getProviderSettings().openRouterModelId).toBe("model/applied")
+			expect(manager.activateProfile).toHaveBeenCalledTimes(1)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	test("tells the user when a refused profile change cannot put the stored profile back", async () => {
+		const manager = provider["providerSettingsManager"]
+		await provider.contextProxy.setValue("currentApiConfigName", "test-config")
+		manager.activateProfile = vi
+			.fn()
+			.mockResolvedValueOnce({ name: "other", apiProvider: providerIdentifiers.openrouter })
+			.mockRejectedValueOnce(new Error("the store is locked"))
+		const beforeApply = (profile?: unknown) => {
+			if (profile) throw new Error("not allowed")
+		}
+		vi.mocked(vscode.window.showErrorMessage).mockClear()
+
+		await expect(provider.activateProviderProfile({ name: "other" }, { beforeApply })).rejects.toThrow(
+			"not allowed",
+		)
+
+		expect(manager.activateProfile).toHaveBeenLastCalledWith({ name: "test-config" })
+		expect(vscode.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+			expect.stringContaining("the store is locked"),
+		)
+		expect(provider.contextProxy.getValue("currentApiConfigName")).toBe("test-config")
+	})
+
+	test("a start on a shared subtask is not refused over its parent, which closed when it delegated", async () => {
+		const parent = new Task({ ...defaultTaskOptions })
+		Object.assign(parent, {
+			taskId: "parent",
+			getTaskMode: vi.fn().mockResolvedValue("code"),
+			getTaskApiConfigName: vi.fn().mockResolvedValue("test-config"),
+			flushPendingToolResultsToHistory: vi.fn().mockResolvedValue(true),
+			apiConfiguration: defaultTaskOptions.apiConfiguration,
+		})
+		await provider.addClineToStack(parent)
+		const items = new Map<string, HistoryItem>([
+			[
+				parent.taskId,
+				{ id: parent.taskId, ts: 1, task: "Parent", number: 1, tokensIn: 0, tokensOut: 0, totalCost: 0 },
+			],
+		])
+		const store = provider["taskHistoryStore"]
+		vi.spyOn(store, "invalidate").mockResolvedValue(undefined)
+		vi.spyOn(store, "get").mockImplementation((id) => items.get(id))
+		vi.spyOn(store, "atomicReadAndUpdate").mockImplementation(async (id, update) => {
+			items.set(id, update(items.get(id)!))
+			return [...items.values()]
+		})
+
+		const child = await provider.delegateParentAndOpenChild({
+			parentTaskId: parent.taskId,
+			message: "Subtask",
+			initialTodos: [],
+			mode: "code",
+		})
+		expect(provider.getCurrentTaskStack()).toEqual([child.taskId])
+
+		const beforeReplace = () => {
+			const open = provider.getCurrentTask()
+			if (open && open !== child) throw new Error("the open task is not shared")
+		}
+		const started = await provider.createTask("New task", undefined, undefined, { beforeReplace, startTask: false })
+		expect(started).not.toBe(child)
+		expect(provider.getCurrentTask()).toBe(started)
+		expect(provider.getCurrentTaskStack()).toEqual([started.taskId])
+	})
+
 	describe("activateProviderProfile", () => {
 		test("serializes provider profile mutations without interleaving", async () => {
 			const events: string[] = []
@@ -927,7 +1438,10 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 				// The aborted signal prevents it from writing any state.
 				resolveFirst()
 				await expect(second).resolves.toBeUndefined()
-				expect(provider["providerSettingsManager"].activateProfile).toHaveBeenCalledTimes(2)
+				await vi.advanceTimersByTimeAsync(0)
+				// The aborted activation puts the stored name back to the profile the window uses.
+				const activated = vi.mocked(provider["providerSettingsManager"].activateProfile).mock.calls
+				expect(activated).toEqual(["first", "second", "second"].map((name) => [{ name: `${name}-profile` }]))
 				// Aborted first activation wrote nothing; only second profile is set.
 				expect(setValueSpy).not.toHaveBeenCalledWith("currentApiConfigName", "first-profile")
 				expect(setValueSpy).toHaveBeenCalledWith("currentApiConfigName", "second-profile")

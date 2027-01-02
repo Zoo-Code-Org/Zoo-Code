@@ -576,6 +576,22 @@ describe("utils/pathUtils containment helpers", () => {
 			await expect(isRealPathOutsideWorkspace(nodePath.join(MOCK_CWD, "x.ts"))).resolves.toBe(true)
 		})
 
+		it("grants no access through a workspace folder that no longer exists", async () => {
+			const root = nodePath.parse(WORKSPACE_ROOT).root
+			const beside = nodePath.join(nodePath.dirname(WORKSPACE_ROOT), "beside.txt")
+			const elsewhere = nodePath.join(root, "etc", "hosts")
+			realWorld.existing.clear()
+			for (const path of [root, nodePath.dirname(WORKSPACE_ROOT), beside, elsewhere]) realWorld.existing.add(path)
+			for (const path of [beside, elsewhere, nodePath.join(WORKSPACE_ROOT, "x.ts")])
+				await expect(isRealPathOutsideWorkspace(path)).resolves.toBe(true)
+
+			// Another folder of the same workspace still counts.
+			realWorld.existing.add(OTHER_ROOT)
+			vscodeState.workspaceFolders.push({ uri: { fsPath: OTHER_ROOT } })
+			await expect(isRealPathOutsideWorkspace(elsewhere)).resolves.toBe(true)
+			await expect(isRealPathOutsideWorkspace(nodePath.join(OTHER_ROOT, "x.ts"))).resolves.toBe(false)
+		})
+
 		it("fails closed when a workspace folder cannot be realized", async () => {
 			realWorld.existing.add(nodePath.join(MOCK_CWD, "x.ts"))
 			const err = new Error("EACCES: permission denied")

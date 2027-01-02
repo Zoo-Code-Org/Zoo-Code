@@ -1,5 +1,6 @@
 import { TaskRegistry } from "../TaskRegistry"
 import { type Task } from "../Task"
+import { MessageQueueService } from "../../message-queue/MessageQueueService"
 
 function makeTask(taskId: string, opts: { abort?: boolean; abandoned?: boolean } = {}): Task {
 	return { taskId, abort: opts.abort ?? false, abandoned: opts.abandoned ?? false } as unknown as Task
@@ -17,6 +18,112 @@ function assertInvariant(registry: TaskRegistry) {
 }
 
 describe("TaskRegistry", () => {
+	describe("remote messages of a task that closed", () => {
+		const makeOpenTask = (taskId: string) =>
+			Object.assign(makeTask(taskId), { messageQueueService: new MessageQueueService() })
+		const texts = (task: Task) => task.messageQueueService.messages.map(({ text }) => text)
+
+		function keep(registry: TaskRegistry, taskId: string, ...sent: string[]) {
+			const queue = new MessageQueueService()
+			queue.addMessage("typed in the IDE")
+			sent.forEach((text) => queue.addMessage(text, undefined, undefined, { remote: true }))
+			registry.undelivered.keep(taskId, queue.messages)
+		}
+
+		/** What the provider does: it hands over the messages once the setup of the task is done. */
+		function open(registry: TaskRegistry, task: Task) {
+			registry.push(task)
+			registry.deliverRemoteMessages(task.taskId, task)
+		}
+
+		it("go once to the task they are for, before what it already has", () => {
+			const r = new TaskRegistry()
+			keep(r, "a", "first")
+			keep(r, "a", "second")
+			const [other, first, reopened] = [makeOpenTask("b"), makeOpenTask("a"), makeOpenTask("a")]
+			first.messageQueueService.addMessage("third")
+			open(r, other)
+			open(r, first)
+			open(r, reopened)
+			expect([other, first, reopened].map(texts)).toEqual([[], ["first", "second", "third"], []])
+		})
+
+		it("reach a task that is restored in place", () => {
+			const r = new TaskRegistry()
+			r.push(makeOpenTask("a"))
+			keep(r, "a", "first")
+			const restored = makeOpenTask("a")
+			r.replace("a", restored)
+			expect(texts(restored)).toEqual(["first"])
+		})
+
+		it("wait for the instance that replaces one that is stopping", () => {
+			const r = new TaskRegistry()
+			keep(r, "a", "first")
+			const [stopping, restored] = [Object.assign(makeOpenTask("a"), { abort: true }), makeOpenTask("a")]
+			open(r, stopping)
+			r.replace("a", restored)
+			expect([stopping, restored].map(texts)).toEqual([[], ["first"]])
+		})
+
+		it("leave out one whose edit was not saved before its queue closed, and take a saved edit", () => {
+			const r = new TaskRegistry()
+			const queue = new MessageQueueService()
+			const [saved, unsaved] = ["old a", "old b"].map(
+				(text) => queue.addMessage(text, undefined, undefined, { remote: true })!.id,
+			)
+			queue.commitEdit(saved!, queue.beginEdit(saved!)!, "new a")
+			const token = queue.beginEdit(unsaved!)!
+			r.undelivered.keep("a", queue.messages)
+			queue.dispose()
+			const reopened = makeOpenTask("a")
+			open(r, reopened)
+			expect(texts(reopened)).toEqual(["new a"])
+			// A save after that fails as the newest edit, so the editor gets its text back as a draft.
+			expect(queue.commitEdit(unsaved!, token, "new b")).toBe(false)
+			expect(queue.isNewestEdit(unsaved!, token)).toBe(true)
+		})
+
+		it("take an edit that is saved after they were kept, but before the queue closed", () => {
+			const r = new TaskRegistry()
+			const queue = new MessageQueueService()
+			const { id } = queue.addMessage("old", undefined, undefined, { remote: true })!
+			const token = queue.beginEdit(id)!
+			r.undelivered.keep("a", queue.messages)
+			expect(queue.commitEdit(id, token, "new")).toBe(true)
+			queue.dispose()
+			const reopened = makeOpenTask("a")
+			open(r, reopened)
+			expect(texts(reopened)).toEqual(["new"])
+		})
+
+		it("give the editor its text back when the task opens again before the old queue closed", () => {
+			const r = new TaskRegistry()
+			const queue = new MessageQueueService()
+			const { id } = queue.addMessage("old", undefined, undefined, { remote: true })!
+			queue.addMessage("other", undefined, undefined, { remote: true })
+			const token = queue.beginEdit(id)!
+			r.undelivered.keep("a", queue.messages)
+			const reopened = makeOpenTask("a")
+			open(r, reopened)
+			expect(texts(reopened)).toEqual(["other"])
+			// Saved in the old queue, nobody would read it.
+			expect(queue.commitEdit(id, token, "new")).toBe(false)
+			expect(queue.isNewestEdit(id, token)).toBe(true)
+		})
+
+		it("can go to the task that takes over, and then not to the one they were for", () => {
+			const r = new TaskRegistry()
+			keep(r, "parent", "first")
+			const [child, parent] = [makeOpenTask("child"), makeOpenTask("parent")]
+			open(r, child)
+			expect(texts(child)).toEqual([])
+			r.deliverRemoteMessages("parent", child)
+			open(r, parent)
+			expect([child, parent].map(texts)).toEqual([["first"], []])
+		})
+	})
+
 	describe("push / pop", () => {
 		it("push adds to registry and makes task current", () => {
 			const r = new TaskRegistry()

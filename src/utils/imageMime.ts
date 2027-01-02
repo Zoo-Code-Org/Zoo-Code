@@ -16,3 +16,6 @@ export function isSupportedImageMimeType(
 		mimeType === "image/jpeg" || mimeType === "image/png" || mimeType === "image/gif" || mimeType === "image/webp"
 	)
 }
+
+/** Whether a model takes this image. Any other would make every tool result that holds it throw. */
+export const canSendImage = (dataUrl: string) => isSupportedImageMimeType(getImageMimeType(dataUrl))

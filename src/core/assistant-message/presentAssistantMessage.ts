@@ -280,8 +280,8 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 						return false
 					}
 
-					if (text) {
-						await cline.say("user_feedback", text, images)
+					if (text || images?.length) {
+						await cline.say("user_feedback", text ?? "", images)
 						pushToolResult(formatResponse.toolResult(formatResponse.toolDeniedWithFeedback(text), images))
 					} else {
 						pushToolResult(formatResponse.toolDenied())
@@ -293,9 +293,9 @@ async function presentAssistantMessageBlock(cline: Task, policySnapshot: Request
 				// Store approval feedback to be merged into tool result (GitHub #10465)
 				// Don't push it as a separate tool_result here - that would create duplicates.
 				// The tool will call pushToolResult, which will merge the feedback into the actual result.
-				if (text) {
-					await cline.say("user_feedback", text, images)
-					approvalFeedback = { text, images }
+				if (text || images?.length) {
+					await cline.say("user_feedback", text ?? "", images)
+					approvalFeedback = { text: text ?? "", images }
 				}
 
 				return true

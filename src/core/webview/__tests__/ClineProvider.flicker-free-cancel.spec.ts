@@ -3,12 +3,14 @@ import { WebviewFocusTracker } from "../WebviewFocusTracker"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import * as vscode from "vscode"
 
+import { MessageQueueService } from "../../message-queue/MessageQueueService"
 import { ClineProvider } from "../ClineProvider"
 import { Task } from "../../task/Task"
 import { TaskRegistry } from "../../task/TaskRegistry"
 import { ContextProxy } from "../../config/ContextProxy"
 import type { ProviderSettings, HistoryItem } from "@roo-code/types"
 import { providerIdentifiers } from "@roo-code/types/provider-identifiers"
+import { TaskSupersededError } from "@roo-code/core"
 
 type MockTask = Omit<Partial<Task>, "abandoned" | "abortReason"> &
 	Pick<Task, "taskId" | "instanceId"> & {
@@ -74,6 +76,7 @@ vi.mock("vscode", () => {
 })
 
 vi.mock("../../task/Task", () => ({
+	PendingActionSettlementError: class extends Error {},
 	Task: vi.fn().mockImplementation(function () {
 		return {
 			taskId: "mock-task-id",
@@ -290,6 +293,9 @@ vi.mock("../../task-persistence", async (importOriginal) => {
 	}
 })
 
+/** For a double of Task, which is mocked in this file, so that no real one can be built. */
+const asTask = (double: object) => double as unknown as Task
+
 describe("ClineProvider flicker-free cancel", () => {
 	let provider: ClineProvider
 	let mockContext: vscode.ExtensionContext
@@ -469,6 +475,43 @@ describe("ClineProvider flicker-free cancel", () => {
 
 		// Verify new task received focus event
 		expect(mockTask2.emit).toHaveBeenCalledWith("taskFocused")
+	})
+
+	it.each([
+		{ when: "it was busy", failedBefore: false, abort: false, delivered: ["from the dashboard"] },
+		{
+			when: "an earlier try to load it failed",
+			failedBefore: true,
+			abort: false,
+			delivered: ["from the dashboard"],
+		},
+		{ when: "Stop aborted it", failedBefore: false, abort: true, delivered: [] },
+	])("restores the open task with $delivered still queued when $when", async ({ failedBefore, abort, delivered }) => {
+		const [queue, restoredQueue] = [new MessageQueueService(), new MessageQueueService()]
+		queue.addMessage("typed in the IDE")
+		queue.addMessage("from the dashboard", undefined, undefined, { remote: true })
+		Object.assign(mockTask1, {
+			abort,
+			messageQueueService: queue,
+			abortTask: vi.fn(async () => queue.dispose()),
+		})
+		Object.assign(mockTask2, { messageQueueService: restoredQueue })
+		seedRegistry(provider, mockTask1)
+		if (failedBefore) await provider["cleanupFailedHistoryTask"](asTask(mockTask1), new Error("unreadable"))
+
+		await provider.createTaskWithHistoryItem({
+			id: mockTask1.taskId,
+			number: 1,
+			task: "test task",
+			ts: Date.now(),
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+			workspace: "/test/workspace",
+		})
+
+		expect(provider.getCurrentTask()).toBe(mockTask2)
+		expect(restoredQueue.messages.map(({ text }) => text)).toEqual(delivered)
 	})
 
 	it("should remove task from stack when creating different task", async () => {
@@ -694,6 +737,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-1",
 				rootTaskId: "root-1",
 			}),
+			{ beforeReplace: expect.any(Function), skipPreparation: false },
 		)
 	})
 
@@ -776,6 +820,7 @@ describe("ClineProvider flicker-free cancel", () => {
 					parentTask: expect.objectContaining({ taskId: "parent-1" }),
 					rootTask: expect.objectContaining({ taskId: "root-1" }),
 				}),
+				{ beforeReplace: expect.any(Function), skipPreparation: false },
 			)
 			expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(false)
 		},
@@ -856,6 +901,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-race",
 				rootTaskId: "root-race",
 			}),
+			{ beforeReplace: expect.any(Function), skipPreparation: false },
 		)
 		expect(updateTaskHistorySpy).not.toHaveBeenCalled()
 	})
@@ -932,6 +978,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTask: undefined,
 				rootTask: undefined,
 			}),
+			{ beforeReplace: expect.any(Function), skipPreparation: false },
 		)
 		expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(true)
 	})
@@ -987,6 +1034,153 @@ describe("ClineProvider flicker-free cancel", () => {
 		await expect(provider.cancelTask()).rejects.toThrow("standalone persist failed")
 		expect(createTaskWithHistoryItemSpy).not.toHaveBeenCalled()
 		expect(provider["cancelledDelegationChildIds"].has("child-1")).toBe(true)
+	})
+
+	it("leaves a task open that an earlier navigation opened while the cancelled one was about to be restored", async () => {
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		seedRegistry(provider, mockTask1)
+		const opened = { ...mockTask1, taskId: "opened-meanwhile", instanceId: "instance-opened", abortTask: vi.fn() }
+		let finishNavigation!: () => void
+		const navigation = provider["enqueueHistoryTaskTransition"](async () => {
+			await new Promise<void>((resolve) => (finishNavigation = resolve))
+			seedRegistry(provider, opened)
+		})
+		const restore = vi.spyOn(provider, "createTaskWithHistoryItem")
+
+		const cancelled = provider.cancelTask()
+		await vi.waitFor(() => expect(restore).toHaveBeenCalledTimes(1))
+		finishNavigation()
+		await navigation
+		await expect(cancelled).resolves.toBeUndefined()
+
+		expect(mockTask1.abortTask).toHaveBeenCalledTimes(1)
+		expect(provider.getCurrentTask()).toBe(opened)
+		expect(opened.abortTask).not.toHaveBeenCalled()
+	})
+
+	it("does not report an error when another task opens while the cancelled one is being restored", async () => {
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		seedRegistry(provider, mockTask1)
+		vi.spyOn(provider, "createTaskWithHistoryItem").mockRejectedValue(new TaskSupersededError())
+
+		await expect(provider.cancelTask()).resolves.toBeUndefined()
+	})
+
+	it("keeps the task closed when the user closes it while it stops", async () => {
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn(async () => void provider["taskRegistry"].remove(mockTask1.taskId)),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		seedRegistry(provider, mockTask1)
+		expect(provider.getCurrentTask()).toBe(mockTask1)
+
+		await provider.cancelTask()
+
+		expect(mockTask1.abortTask).toHaveBeenCalled()
+		expect(provider["taskRegistry"].getAll()).toEqual([])
+	})
+
+	it("drops the remote messages kept from a failed try, so that the stopped task waits for a new decision", async () => {
+		seedRegistry(provider, mockTask1)
+		const registry = provider["taskRegistry"]
+		const message = { id: "m", timestamp: 1, text: "from the dashboard", remote: true }
+		registry.undelivered.keep(mockTask1.taskId, [message])
+		registry.undelivered.keep("another-task", [message])
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		const keptAtRestore: string[][] = []
+		vi.spyOn(provider, "createTaskWithHistoryItem").mockImplementation(async () => {
+			keptAtRestore.push([...registry.undelivered.keys()])
+			return asTask(mockTask1)
+		})
+
+		await provider.cancelTask()
+
+		expect(keptAtRestore).toEqual([["another-task"]])
+	})
+
+	it("calls beforeStop right before the task stops, and not when reading its history fails first", async () => {
+		const order: string[] = []
+		// Only the members that cancelTask uses. Constructing a real Task starts it.
+		const task = {
+			taskId: "task-1",
+			instanceId: "instance-1",
+			setAbortReason: vi.fn(() => void order.push("stops")),
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		} as unknown as Task
+		vi.spyOn(provider, "getCurrentTask").mockReturnValue(task)
+		vi.spyOn(provider, "createTaskWithHistoryItem").mockResolvedValue(task)
+		const beforeStop = () => void order.push("beforeStop")
+
+		vi.spyOn(provider, "getTaskWithId").mockRejectedValueOnce(new Error("disk error"))
+		await expect(provider.cancelTask(beforeStop)).rejects.toThrow("disk error")
+		expect(order).toEqual([])
+
+		vi.spyOn(provider, "getTaskWithId").mockResolvedValue({ historyItem: { id: "task-1" } } as never)
+		await provider.cancelTask(beforeStop)
+		expect(order).toEqual(["beforeStop", "stops"])
+	})
+
+	it("leaves the task running when beforeStop refuses", async () => {
+		const refusal = new Error("the remote session ended")
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		seedRegistry(provider, mockTask1)
+		vi.spyOn(provider, "getTaskWithId").mockResolvedValue({ historyItem: { id: mockTask1.taskId } } as never)
+		const restore = vi.spyOn(provider, "createTaskWithHistoryItem")
+
+		const beforeStop = () => {
+			throw refusal
+		}
+		await expect(provider.cancelTask(beforeStop)).rejects.toBe(refusal)
+
+		expect(mockTask1.setAbortReason).not.toHaveBeenCalled()
+		expect(mockTask1.cancelCurrentRequest).not.toHaveBeenCalled()
+		expect(mockTask1.abortTask).not.toHaveBeenCalled()
+		expect(restore).not.toHaveBeenCalled()
+		expect(provider.getCurrentTask()).toBe(mockTask1)
+	})
+
+	it("reports a restore that fails for another reason", async () => {
+		Object.assign(mockTask1, {
+			cancelCurrentRequest: vi.fn(),
+			abortTask: vi.fn().mockResolvedValue(undefined),
+			setAbortReason: vi.fn(),
+			requestAbandon: vi.fn(),
+			isStreaming: false,
+		})
+		seedRegistry(provider, mockTask1)
+		vi.spyOn(provider, "createTaskWithHistoryItem").mockRejectedValue(new Error("restore failed"))
+
+		await expect(provider.cancelTask()).rejects.toThrow("restore failed")
 	})
 
 	it("marks a cancelled delegated child as 'interrupted' and keeps parent delegated", async () => {
@@ -1069,6 +1263,7 @@ describe("ClineProvider flicker-free cancel", () => {
 				parentTaskId: "parent-1",
 				rootTaskId: "root-1",
 			}),
+			{ beforeReplace: expect.any(Function), skipPreparation: false },
 		)
 	})
 

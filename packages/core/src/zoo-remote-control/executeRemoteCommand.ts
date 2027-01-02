@@ -14,6 +14,8 @@ export type ZooRemoteCommandHostTask = {
 	pendingAskType: () => ClineAsk | undefined
 	/** Timestamp of the ask that started the newest running terminal command, or undefined when none runs. */
 	runningCommandTs: () => number | undefined
+	/** Throws when the task may not make another request, for example on a profile the organization blocks. */
+	assertMayContinue: () => void
 	approveAsk: (payload?: { text?: string }) => void
 	denyAsk: (payload?: { text?: string }) => void
 	handleTerminalOperation: (operation: "continue" | "abort") => Promise<void>
@@ -41,14 +43,24 @@ export type ZooRemoteCommandHost = {
 	/** The host must call `beforeStop` right before it begins to stop the task. Until then a failure may be retried. */
 	cancelCurrentTask: (beforeStop: () => void) => Promise<void>
 	/**
-	 * Resuming and starting close the open task. The host must call `beforeReplace` right before that,
-	 * and let its error through: it throws when the session ended meanwhile, or when the open task or the
-	 * one to resume is not shared.
+	 * Resuming and starting close the open task. The host must call `beforeReplace` right before each change it makes
+	 * for that, and let its error through: it throws when the session ended meanwhile, or when the open task or the one
+	 * to resume is not shared. Until the first call a failure may be retried. Once the open task is closed the host must
+	 * finish, or no task would be left open.
 	 */
 	resumeTask: (taskId: string, beforeReplace: () => void) => Promise<void>
-	startNewTask: (text: string, beforeReplace: () => void) => Promise<void>
+	/** Resolves with the ID of the new task. */
+	startNewTask: (text: string, beforeReplace: () => void) => Promise<string>
 	/** Leave remote session without cancelling the task. */
 	endRemoteSession: () => Promise<void>
+}
+
+/** Tells the server which commands of a poll it cannot use. */
+export function refuseInvalidCommands(client: Pick<ZooRemoteControlClient, "ackCommand">, commandIds: string[] = []) {
+	for (const commandId of commandIds) {
+		// Not awaited: a slow answer here must not hold back a Stop that came with it.
+		void client.ackCommand({ commandId, status: "failed", errorCode: "invalid_command" }).catch(() => {})
+	}
 }
 
 async function failCommand(
@@ -101,17 +113,50 @@ function bindMessageTask(
 	return errorCode ? { errorCode } : bound
 }
 
-/** Mode and model commands are for the open task, whichever it is, unless they name one. */
-function openTaskError(host: ZooRemoteCommandHost, command: ZooRemoteCommand): string | undefined {
+/** Mode and model commands are for the task they name, or else for the one that was open when they arrived. */
+function openTaskError(
+	host: ZooRemoteCommandHost,
+	command: ZooRemoteCommand,
+	arrival: UnfinishedTry["arrival"],
+): string | undefined {
 	if (currentTaskIsPrivate(host)) return "task_not_consented"
-	if (command.taskId && command.taskId !== host.getCurrentTask()?.taskId) return "task_mismatch"
-	return undefined
+	const openTaskId = host.getCurrentTask()?.taskId
+	const meantTaskId = command.taskId || arrival.openTaskId
+	return meantTaskId === openTaskId ? undefined : "task_mismatch"
 }
 
 /** Mode and model changes apply to the open task, and a start or resume closes it, so none may reach a private one. */
 function currentTaskIsPrivate(host: ZooRemoteCommandHost): boolean {
 	const task = host.getCurrentTask()
 	return task !== undefined && !host.isTaskConsented(task.taskId)
+}
+
+/**
+ * A start or resume rejects with this when it had opened its task and then failed. Without a cause, the user stopped or
+ * closed that task before it ran.
+ */
+export class OpenedTaskFailedError extends Error {
+	constructor(
+		readonly openedTaskId: string,
+		cause?: Error,
+	) {
+		super(cause?.message ?? "The task was stopped before it ran", { cause })
+	}
+}
+
+/** The task was not opened, or a change for it was not made, because the user opened another one meanwhile. */
+export class TaskSupersededError extends Error {
+	constructor() {
+		super("Another task was opened")
+	}
+}
+
+/** The switch to a mode may not use the profile of that mode. */
+export class ModeProfileRefusedError extends Error {}
+
+/** `expectedTaskId` undefined accepts any task; null accepts none. */
+export function isExpectedTask(task: { taskId: string } | undefined, expectedTaskId: string | null | undefined) {
+	return expectedTaskId === undefined || (task?.taskId ?? null) === expectedTaskId
 }
 
 class CommandRefusedError extends Error {
@@ -200,28 +245,53 @@ function hasText(payload: CommandPayload | undefined): payload is CommandPayload
 /**
  * At-most-once record, kept across sessions because the server can deliver a command again in the
  * next one. An entry resolves to the ack once the host action landed, or to undefined when it did
- * not, so the server may deliver the command again. One for the open task that failed before it changed
- * anything resolves to the copy that was open: the user may have opened another task since.
+ * not, so the server may deliver the command again. One that failed before it changed anything
+ * resolves to what was open then: the user may have opened another task since.
  */
 export type ZooRemoteHandledCommands = Map<string, Promise<ZooRemoteCommandAck | UnfinishedTry | undefined>>
 
-/** `instanceId` is undefined when no task was open. */
-type UnfinishedTry = { instanceId: string | undefined }
+/** What was open at the first try, which every later one must go by. Both are undefined when no task was open. */
+type UnfinishedTry = { instanceId: string | undefined; arrival: Pick<ZooRemoteCommandArrival, "openTaskId"> }
+
+/**
+ * The task that was open when a batch of commands arrived. A command can wait behind a slow one, and a task the
+ * user opens meanwhile may not be closed for it.
+ */
+export type ZooRemoteCommandArrival = {
+	readonly openTaskId: string | undefined
+	/**
+	 * What the later tries of a command go by: this record as it is now, which only a start or resume that already
+	 * closed a task still changes. A later command of the same batch does not.
+	 */
+	keep: () => { readonly openTaskId: string | undefined }
+	/**
+	 * A start or resume calls this just before it closes the open task, and the result with the task it opened, so
+	 * that a later command can replace that one, or with nothing when it opened none.
+	 */
+	replacing: () => (openedTaskId: string | undefined) => void
+}
+
+export type ZooRemoteCommandDelivery = {
+	command: ZooRemoteCommand
+	epoch: number
+	/** Share one between the commands of a batch. Without it the command counts as arriving when it runs. */
+	arrival?: ZooRemoteCommandArrival
+}
 
 /**
  * Apply one remote command through host callbacks, respecting lifecycle epoch checks.
  *
- * Run commands one at a time, in the order they arrived: a mode, a start or a message is meant for what the one before
- * it left behind. Only a command that stops something may overtake a slow one.
+ * Run commands one at a time, in the order they arrived, as `RemoteCommandQueue` does: a mode, a start or a message is
+ * meant for what the one before it left behind. Only a command that stops something may overtake a slow one.
  */
-export async function executeRemoteCommand(options: {
-	command: ZooRemoteCommand
-	epoch: number
-	client: Pick<ZooRemoteControlClient, "ackCommand">
-	host: ZooRemoteCommandHost
-	/** Share one map between all deliveries. Without it a redelivery would run the command again. */
-	handledCommands: ZooRemoteHandledCommands
-}): Promise<void> {
+export async function executeRemoteCommand(
+	options: ZooRemoteCommandDelivery & {
+		client: Pick<ZooRemoteControlClient, "ackCommand">
+		host: ZooRemoteCommandHost
+		/** Share one map between all deliveries. Without it a redelivery would run the command again. */
+		handledCommands: ZooRemoteHandledCommands
+	},
+): Promise<void> {
 	const { command, epoch, host, handledCommands } = options
 
 	if (!host.isLifecycleCurrent(epoch)) {
@@ -268,12 +338,17 @@ export async function executeRemoteCommand(options: {
 			throw new CommandRefusedError("not_eligible", "The remote session ended")
 		}
 	}
-	/** Ties every try of this command to the task that the first one was for. */
-	const keepToTask = (task: ZooRemoteCommandHostTask | undefined) => {
-		if (unfinishedTry && unfinishedTry.instanceId !== task?.instanceId) {
+	/** Ties every try of this command to what was open at the first one. */
+	const keepToFirstTry = (open: ZooRemoteCommandHostTask | undefined) => {
+		unfinishedTry ??= {
+			instanceId: open?.instanceId,
+			arrival: options.arrival?.keep() ?? { openTaskId: open?.taskId },
+		}
+		// A start or resume may go on when that task was reopened or closed: it only must not close another one.
+		if (!NOT_FOR_OPEN_TASK.has(command.type) && unfinishedTry.instanceId !== open?.instanceId) {
 			throw new CommandRefusedError("task_mismatch", "Another task was open at the first try")
 		}
-		unfinishedTry = { instanceId: task?.instanceId }
+		return unfinishedTry.arrival
 	}
 	const claim = () => {
 		claimed = true
@@ -290,15 +365,40 @@ export async function executeRemoteCommand(options: {
 		}
 		claim()
 	}
-	const beforeReplace = () => {
+	const beforeReplacing = (arrival: UnfinishedTry["arrival"]) => () => {
 		assertSessionOn()
 		if (currentTaskIsPrivate(host)) {
 			throw new CommandRefusedError("task_not_consented", "A task that is not shared is open")
+		}
+		// Only the task that was open when the command arrived may be closed for it.
+		const open = host.getCurrentTask()?.taskId
+		if (!claimed && open && open !== arrival.openTaskId) {
+			throw new CommandRefusedError("task_mismatch", "Another task was opened")
 		}
 		if (command.type === "resume_task" && command.taskId && !host.isTaskConsented(command.taskId)) {
 			throw new CommandRefusedError("task_not_consented", "The task to resume is no longer shared")
 		}
 		claim()
+	}
+
+	/** `replace` resolves with the task it opened. The user can have opened yet another one by then. */
+	const replaceOpenTask = async (
+		arrival: UnfinishedTry["arrival"],
+		replace: (beforeReplace: () => void) => Promise<string>,
+	) => {
+		const assertMayReplace = beforeReplacing(arrival)
+		let replacedBy: ((taskId: string | undefined) => void) | undefined
+		const openedTaskId = await replace(() => {
+			assertMayReplace()
+			replacedBy ??= options.arrival?.replacing()
+		}).catch((error) => {
+			// When it did replace the open task, a later command must not look for that one.
+			replacedBy?.(error instanceof OpenedTaskFailedError ? error.openedTaskId : undefined)
+			throw error
+		})
+		replacedBy?.(openedTaskId)
+		applied = true
+		unsentAck = { commandId: command.commandId, status: "acked" }
 	}
 
 	const switchModeFirst = async (mode: string, { taskId, instanceId }: ZooRemoteCommandHostTask) => {
@@ -324,7 +424,7 @@ export async function executeRemoteCommand(options: {
 		try {
 			const open = host.getCurrentTask()
 			// Also before a refusal: a redelivery after a lost one must not reach a task opened since.
-			if (!NOT_FOR_OPEN_TASK.has(command.type)) keepToTask(open)
+			const arrival = keepToFirstTry(open)
 			if (!host.isEligible()) {
 				await failCommand(client, host, epoch, command.commandId, "not_eligible")
 				return
@@ -353,10 +453,13 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
+					bound.task.assertMayContinue()
 					const { text, mode } = command.payload
 					// First the mode: the message can let the task go on, and its next turn must run in the new one.
 					if (mode) await switchModeFirst(mode, bound.task)
 					const receiver = mode ? receiverAfterSwitch(bound.task) : bound.task
+					// The mode can have brought another profile.
+					if (mode) receiver.assertMayContinue()
 					await receiver.submitMessage(text)
 					applied = true
 					unsentAck = { commandId: command.commandId, status: "acked" }
@@ -381,6 +484,7 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
+					bound.task.assertMayContinue()
 					const answer = { text: command.payload?.text }
 					if (command.type === "approve_ask") {
 						bound.task.approveAsk(answer)
@@ -417,6 +521,8 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
+					// Abort only stops something, so it also works on a blocked profile.
+					if (operation === "continue") bound.task.assertMayContinue()
 					await bound.task.handleTerminalOperation(operation)
 					applied = true
 					break
@@ -427,7 +533,7 @@ export async function executeRemoteCommand(options: {
 						await failCommand(client, host, epoch, command.commandId, "missing_model")
 						return
 					}
-					const taskError = openTaskError(host, command)
+					const taskError = openTaskError(host, command, arrival)
 					if (taskError) {
 						await failCommand(client, host, epoch, command.commandId, taskError)
 						return
@@ -454,29 +560,28 @@ export async function executeRemoteCommand(options: {
 					unsentAck = { commandId: command.commandId, status: "acked" }
 					break
 				}
-				case "resume_task":
-					if (!command.taskId) {
+				case "resume_task": {
+					const { taskId } = command
+					if (!taskId) {
 						await failCommand(client, host, epoch, command.commandId, "missing_task_id")
 						return
 					}
-					if (!host.isTaskConsented(command.taskId)) {
-						await failCommand(client, host, epoch, command.commandId, "task_not_consented")
-						return
-					}
-					if (currentTaskIsPrivate(host)) {
+					if (!host.isTaskConsented(taskId) || currentTaskIsPrivate(host)) {
 						await failCommand(client, host, epoch, command.commandId, "task_not_consented")
 						return
 					}
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await host.resumeTask(command.taskId, beforeReplace)
-					applied = true
-					unsentAck = { commandId: command.commandId, status: "acked" }
+					await replaceOpenTask(arrival, (beforeReplace) =>
+						host.resumeTask(taskId, beforeReplace).then(() => taskId),
+					)
 					break
-				case "start_task":
+				}
+				case "start_task": {
+					const { payload } = command
 					// Starting a task replaces the current one, so an empty start would lose it for nothing.
-					if (!hasText(command.payload)) {
+					if (!hasText(payload)) {
 						await failCommand(client, host, epoch, command.commandId, "empty_task")
 						return
 					}
@@ -487,17 +592,16 @@ export async function executeRemoteCommand(options: {
 					if (!host.isLifecycleCurrent(epoch)) {
 						return
 					}
-					await host.startNewTask(command.payload.text, beforeReplace)
-					applied = true
-					unsentAck = { commandId: command.commandId, status: "acked" }
+					await replaceOpenTask(arrival, (beforeReplace) => host.startNewTask(payload.text, beforeReplace))
 					break
+				}
 				case "switch_mode": {
 					const mode = command.payload?.mode
 					if (!mode) {
 						await failCommand(client, host, epoch, command.commandId, "missing_mode")
 						return
 					}
-					const taskError = openTaskError(host, command)
+					const taskError = openTaskError(host, command, arrival)
 					if (taskError) {
 						await failCommand(client, host, epoch, command.commandId, taskError)
 						return

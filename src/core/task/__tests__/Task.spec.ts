@@ -5006,6 +5006,35 @@ describe("Cline", () => {
 				expect(handleModeSwitchSpy).toHaveBeenCalledWith("code", null)
 			})
 
+			it("keeps a command sent remotely to the provider in use, and still delivers it when refused", async () => {
+				const task = new Task({
+					provider: mockProvider,
+					apiConfiguration: mockApiConfig,
+					task: "test task",
+					startTask: false,
+				})
+				vi.mocked(parseMentions).mockResolvedValueOnce({ text: "run /commit", contentBlocks: [], mode: "code" })
+				const handleModeSwitchSpy = vi
+					.spyOn(mockProvider, "handleModeSwitch")
+					.mockRejectedValue(new Error("this profile is not allowed"))
+				const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+				const content = await task.userInputContent("run /commit", [{ text: "run /commit", source: "remote" }])
+
+				expect(handleModeSwitchSpy).toHaveBeenCalledExactlyOnceWith("code", null, {
+					expectedCurrentTaskId: task.taskId,
+					onlyProvider: mockApiConfig.apiProvider,
+					ended: expect.any(Function),
+				})
+				const { ended } = handleModeSwitchSpy.mock.calls[0][2]!
+				expect(ended!()).toBe(false)
+				await task.abortTask(true)
+				expect(ended!()).toBe(true)
+				expect(content[0].text).toContain("run /commit")
+				expect(warn).toHaveBeenCalled()
+				warn.mockRestore()
+			})
+
 			it("does not switch the mode when a TaskStarted listener cancels while the content loads", async () => {
 				const task = new Task({
 					provider: mockProvider,

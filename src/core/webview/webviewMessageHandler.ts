@@ -36,7 +36,7 @@ import {
 } from "@roo-code/types"
 import { handleRequestProviderInfo } from "./providerInfoHandler"
 import { CloudService } from "@roo-code/cloud"
-import { isZooRemoteControlTaskConsented } from "@roo-code/core"
+import { isStaleAskResponse, isZooRemoteControlTaskConsented, TaskSupersededError } from "@roo-code/core"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { type ApiMessage } from "../task-persistence/apiMessages"
@@ -272,7 +272,19 @@ export const webviewMessageHandler = async (
 			maxImageFileSize: state.maxImageFileSize,
 			maxTotalImageSize: state.maxTotalImageSize,
 		})
-		return { text, images: resolved.images }
+		const openTask = provider.getCurrentTask()
+		return { text, images: resolved.images, task: openTask?.taskId === currentTask?.taskId ? openTask : undefined }
+	}
+	async function resolveForOpenTask(segments: MentionSegment[]) {
+		const { text, images } = message
+		const resolved = await resolveIncomingImages({ text, images, segments })
+		if (!resolved.task && (text || images?.length)) await returnDraft(message)
+		return resolved
+	}
+	/** Puts text that could not be sent or saved back in the chat box. */
+	function returnDraft({ text, images, segments }: { text?: string; images?: string[]; segments?: unknown }) {
+		const draft = { text, images, segments: segmentsOf({ text, segments }) }
+		return provider.postMessageToWebview({ type: "invoke", invoke: "setChatBoxMessage", ...draft })
 	}
 	// Fails closed: segments that are missing or do not match the text are all generated.
 	const segmentsOf = (message: { text?: string; segments?: unknown }) =>
@@ -749,12 +761,12 @@ export const webviewMessageHandler = async (
 				// Task created successfully - notify the UI to reset
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 			} catch (error) {
-				// For all errors, reset the UI and show error
-				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
-				// Show error to user
 				vscode.window.showErrorMessage(
 					`Failed to create task: ${error instanceof Error ? error.message : String(error)}`,
 				)
+				if (!provider.getCurrentTask())
+					await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" }) // Clears an open task's draft.
+				else await provider.postStateToWebview().catch((e) => provider.log(`[newTask] refresh failed: ${e}`))
 			}
 			break
 		case "customInstructions":
@@ -764,14 +776,12 @@ export const webviewMessageHandler = async (
 		case "askResponse":
 			{
 				const segments = segmentsOf(message)
-				const resolved = await resolveIncomingImages({
-					text: message.text,
-					images: message.images,
-					segments,
-				})
-				provider
-					.getCurrentTask()
-					?.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images, segments)
+				const { task, text, images } = await resolveForOpenTask(segments)
+				// A queued message that is about to answer the prompt would overwrite this answer.
+				if (task && !isStaleAskResponse(message, task.hasPendingAsk() ? task.lastMessageTs : undefined))
+					task.handleWebviewAskResponse(message.askResponse!, text, images, segments)
+				else if (message.askResponse !== "objectResponse")
+					task?.messageQueueService.addMessage(text, images, segments, { remote: true })
 			}
 			break
 
@@ -2228,6 +2238,7 @@ export const webviewMessageHandler = async (
 						return
 					}
 
+					if (provider.getCurrentTask()?.taskId !== taskBeforeCancel?.taskId) throw new TaskSupersededError()
 					await provider.getCurrentTask()?.checkpointRestore(result.data)
 				} catch (error) {
 					console.error("[checkpointRestore] checkpointRestore failed:", error)
@@ -4348,8 +4359,8 @@ export const webviewMessageHandler = async (
 
 		case "queueMessage": {
 			const segments = segmentsOf(message)
-			const resolved = await resolveIncomingImages({ text: message.text, images: message.images, segments })
-			provider.getCurrentTask()?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
+			const resolved = await resolveForOpenTask(segments)
+			resolved.task?.messageQueueService.addMessage(resolved.text, resolved.images, segments)
 			break
 		}
 		case "removeQueuedMessage": {
@@ -4370,7 +4381,9 @@ export const webviewMessageHandler = async (
 					} catch (error) {
 						provider.log(`[editQueuedMessage] Image scan failed: ${error}`)
 					}
-					queue.commitEdit(id, token, text, images, given)
+					const saved = queue.commitEdit(id, token, text, images, given)
+					// The task closed meanwhile, and its queue with it. An edit that a newer one replaced stays dropped.
+					if (!saved && queue.isNewestEdit(id, token)) await returnDraft(edit.data)
 				} else {
 					provider.log("[editQueuedMessage] Edit dropped: the message already left the queue.")
 				}

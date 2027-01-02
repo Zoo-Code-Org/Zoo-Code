@@ -90,6 +90,18 @@ export function isInteractiveAsk(ask: ClineAsk): ask is InteractiveAsk {
 }
 
 /**
+ * ButtonOnlyAsk
+ *
+ * Asks that read only the button the user pressed. Text sent as the answer is lost, and counts as a refusal.
+ */
+
+export const buttonOnlyAsks = ["api_req_failed", "auto_approval_max_req_reached"] as const satisfies readonly ClineAsk[]
+
+export function isButtonOnlyAsk(ask: ClineAsk): boolean {
+	return (buttonOnlyAsks as readonly ClineAsk[]).includes(ask)
+}
+
+/**
  * NonBlockingAsk
  *
  * Asks that are not associated with an actual approval, and are only used
@@ -372,10 +384,13 @@ export type TokenUsage = z.infer<typeof tokenUsageSchema>
  * MentionSegment
  */
 
-/** A part of a message with a known origin. Only `user` parts may have mentions expanded. */
+/**
+ * A part of a message with a known origin. Generated parts never have mentions expanded. In `remote` parts, sent in a
+ * remote session, they stay within the workspace and the provider in use.
+ */
 export const mentionSegmentSchema = z.object({
 	text: z.string(),
-	source: z.enum(["user", "generated"]),
+	source: z.enum(["user", "remote", "generated"]),
 })
 
 export type MentionSegment = z.infer<typeof mentionSegmentSchema>
@@ -391,6 +406,11 @@ export const queuedMessageSchema = z.object({
 	images: z.array(z.string()).optional(),
 	/** Origin of each part of `text`. Absent means all generated. */
 	segments: z.array(mentionSegmentSchema).optional(),
+	/**
+	 * Sent from outside the IDE, or for a prompt that was answered there first. It never approves an action, because
+	 * its sender did not see the prompt.
+	 */
+	remote: z.boolean().optional(),
 })
 
 export type QueuedMessage = z.infer<typeof queuedMessageSchema>

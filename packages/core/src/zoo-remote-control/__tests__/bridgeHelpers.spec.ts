@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest"
 
-import { TaskStatus, type ClineMessage } from "@roo-code/types"
+import { providerIdentifiers, TaskStatus, type ClineMessage } from "@roo-code/types"
 
 import type { ZooRemoteEvent } from "../types.js"
 import {
+	assertOnProvider,
 	currentStatusEventType,
+	isOnProvider,
+	isStaleAskResponse,
 	isOutdatedEnd,
 	wasDeletedFrom,
 	withoutDeletedMessages,
@@ -201,8 +204,9 @@ import {
 	remoteMessageKey,
 	requeueRemoteEventsKeepingNewest,
 	resolveRemoteMessageAction,
-	blockingAskTimestamp,
+	blockingAsk,
 	partitionRemoteCommands,
+	remotePollsToSkip,
 	nextZooRemoteEventSeq,
 	isRemoteRetryableStatus,
 	chunkRemoteEvents,
@@ -237,6 +241,28 @@ describe("bridgeHelpers", () => {
 		expect(partitionRemoteCommands(null)).toBeUndefined()
 	})
 
+	it("reads how soon to poll again, and ignores a value that is not a number", () => {
+		expect(partitionRemoteCommands({ commands: [], nextPollMs: 6_000 })?.nextPollMs).toBe(6_000)
+		expect(partitionRemoteCommands({ commands: [], nextPollMs: "6000" })).toStrictEqual({
+			commands: [],
+			invalidCommandIds: [],
+		})
+	})
+
+	it.each([
+		[undefined, 0],
+		[0, 0],
+		[-5_000, 0],
+		[2_000, 0],
+		[6_000, 2],
+		[2_100, 1],
+		[2_900, 1],
+		[10_000, 4],
+		[3_600_000, 4],
+	])("turns a wait of %s ms into %i skipped polls, and never waits longer than 10 seconds", (nextPollMs, skipped) => {
+		expect(remotePollsToSkip(nextPollMs, 2_000)).toBe(skipped)
+	})
+
 	it("acks overflow past the batch limit as failed instead of running it late", () => {
 		const commands = Array.from({ length: 27 }, (_, i) => ({
 			commandId: `c${i}`,
@@ -254,23 +280,18 @@ describe("bridgeHelpers", () => {
 			{ ts: 42, type: "ask", partial: false },
 			{ ts: 50, type: "say", partial: false },
 		]
-		expect(blockingAskTimestamp(messages, 42, false)).toBe(42)
-		expect(blockingAskTimestamp(messages, 42, true)).toBeUndefined()
-		expect(
-			blockingAskTimestamp(
-				[
-					{ ts: 42, type: "say" },
-					{ ts: 42, type: "ask", partial: false },
-				],
-				42,
-				false,
-			),
-		).toBe(42)
-		expect(blockingAskTimestamp([{ ts: 42, type: "ask", partial: true }], 42, false)).toBeUndefined()
+		expect(blockingAsk(messages, 42, false)).toBe(messages[0])
+		expect(blockingAsk(messages, 42, true)).toBeUndefined()
+		const sameTime = [{ type: "say" }, { type: "ask", ask: "command" }, { type: "ask", ask: "followup" }].map(
+			(message) => ({ ts: 42, ...message }),
+		)
+		expect(blockingAsk(sameTime, 42, false)).toBe(sameTime[2])
+		expect(blockingAsk([{ ts: 42, type: "ask", partial: true }], 42, false)).toBeUndefined()
 		const answered = { ts: 42, type: "ask", isAnswered: true }
-		expect(blockingAskTimestamp([answered], 42, false)).toBeUndefined()
-		expect(blockingAskTimestamp([answered, { ts: 42, type: "ask" }], 42, false)).toBe(42)
-		expect(blockingAskTimestamp(messages, 50, false)).toBeUndefined()
+		expect(blockingAsk([answered], 42, false)).toBeUndefined()
+		const open = { ts: 42, type: "ask" }
+		expect(blockingAsk([answered, open], 42, false)).toBe(open)
+		expect(blockingAsk(messages, 50, false)).toBeUndefined()
 	})
 
 	it("derives a nickname from posix and windows paths", () => {
@@ -417,5 +438,38 @@ describe("bridgeHelpers", () => {
 	it("normalizes instance ids", () => {
 		expect(generateZooRemoteInstanceId(1, "sess-1")).toBe("sess-1")
 		expect(generateZooRemoteInstanceId(1, undefined)).toMatch(/^zoo-1-/)
+	})
+})
+
+describe("isStaleAskResponse", () => {
+	it.each([
+		{ askResponse: "yesButtonClicked", askTs: 5, open: 5, stale: false },
+		{ askResponse: "yesButtonClicked", askTs: 5, open: 9, stale: true },
+		{ askResponse: "messageResponse", askTs: 5, open: 9, stale: true },
+		{ askResponse: "yesButtonClicked", askTs: undefined, open: 9, stale: false },
+		{ askResponse: "messageResponse", askTs: 5, open: undefined, stale: true },
+		{ askResponse: "yesButtonClicked", askTs: 5, open: undefined, stale: true },
+		{ askResponse: "yesButtonClicked", askTs: undefined, open: undefined, stale: false },
+	])("is $stale for $askResponse to prompt $askTs when prompt $open is open", ({ open, stale, ...answer }) => {
+		expect(isStaleAskResponse(answer, open)).toBe(stale)
+	})
+})
+
+describe("isOnProvider and assertOnProvider", () => {
+	const { zooGateway, openrouter } = providerIdentifiers
+
+	it.each([
+		{ uses: zooGateway, required: zooGateway, passes: true },
+		{ uses: openrouter, required: zooGateway, passes: false },
+		{ uses: undefined, required: zooGateway, passes: true },
+		{ uses: openrouter, required: undefined, passes: true },
+	])("a profile on $uses passes when $required is required: $passes", ({ uses, required, passes }) => {
+		expect(isOnProvider({ apiProvider: uses }, required)).toBe(passes)
+		if (passes) expect(() => assertOnProvider(uses, required)).not.toThrow()
+		else expect(() => assertOnProvider(uses, required)).toThrow("can only be resumed in the IDE")
+	})
+
+	it("passes a mode that has no saved profile", () => {
+		expect(isOnProvider(undefined, zooGateway)).toBe(true)
 	})
 })

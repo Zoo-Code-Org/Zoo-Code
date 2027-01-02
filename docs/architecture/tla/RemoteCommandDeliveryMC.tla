@@ -11,9 +11,19 @@ ForgetFailure(result) == IF result = "failed" THEN "unfinished" ELSE result
 \* The same, only for the end of a session.
 ForgetEnd(result) == IF result = "failed" /\ kind = "end" THEN "unfinished" ELSE result
 AnyCanFail == TRUE
+\* A start or resume closes whichever task is open.
+ReplaceAny == kind \in {"message", "switch", "stop"}
+\* It closes the task that is open when its turn comes.
+TargetAtBegin(d) == open
+\* A redelivery goes by its own arrival.
+LastArrival(d) == IF kind = "replace" THEN seen[d] ELSE Meant(d)
+\* A switch that names no task changes the one that is open when its turn comes.
+SwitchAtBegin(d) == IF kind = "switch" THEN open ELSE Meant(d)
 NoWait == FALSE
 NoSessionCheck(d) == TRUE
 DoubleResult(rejected) == IF rejected THEN 2 ELSE 1
+\* The end of a session reports its own result, and the shared report at the end does so again.
+DoubleEnd == IF kind = "end" THEN 2 ELSE 1
 
 \* The text goes before the mode.
 TextFirst(d) ==

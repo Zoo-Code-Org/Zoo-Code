@@ -1,3 +1,8 @@
+import { UndeliveredMessages } from "@roo-code/core"
+import type { QueuedMessage } from "@roo-code/types"
+
+import { MessageQueueService } from "../message-queue/MessageQueueService"
+
 import { type Task } from "./Task"
 
 /**
@@ -13,6 +18,7 @@ export class TaskRegistry {
 	private tasks = new Map<string, Task>()
 	private stack: string[] = []
 	private _currentTaskId: string | undefined
+	readonly undelivered = new UndeliveredMessages<QueuedMessage>()
 
 	/**
 	 * Add a task and focus it. If the task ID already exists, remove the
@@ -26,6 +32,25 @@ export class TaskRegistry {
 		this.tasks.set(task.taskId, task)
 		this.stack.push(task.taskId)
 		this._currentTaskId = task.taskId
+	}
+
+	/**
+	 * Keeps the queue of a task that closes for its next instance, because the user can open it again. Stop has aborted
+	 * the task by now, and drops it.
+	 */
+	keepRemoteMessages(task: Task): void {
+		if (!task.abort) this.undelivered.keep(task.taskId, task.messageQueueService?.messages)
+	}
+
+	/**
+	 * Hands `next` what was kept for a task, before what `next` already has. A task that opens gets its own once its
+	 * setup is done, so a failed setup loses nothing. A `next` that the user closed or stopped meanwhile gets
+	 * nothing, because nobody would read it there.
+	 */
+	deliverRemoteMessages(taskId: string, next: Task): void {
+		if (next.abort || this.tasks.get(next.taskId) !== next) return
+		const remote = this.undelivered.take(taskId, MessageQueueService.beingEdited)
+		if (remote.length > 0) next.messageQueueService.putFirst(remote)
 	}
 
 	pop(): Task | undefined {
@@ -106,6 +131,7 @@ export class TaskRegistry {
 		if (this._currentTaskId === taskId) {
 			this._currentTaskId = replacement.taskId
 		}
+		this.deliverRemoteMessages(replacement.taskId, replacement)
 		return old
 	}
 

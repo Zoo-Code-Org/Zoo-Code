@@ -274,6 +274,7 @@ export async function searchCommits(query: string, cwd: string): Promise<GitComm
 	}
 }
 
+/** A path limit can follow the `hash`, such as " -- ." for the changes below `cwd` only. */
 export async function getCommitInfo(hash: string, cwd: string): Promise<string> {
 	try {
 		const isInstalled = await checkGitInstalled()
@@ -290,6 +291,8 @@ export async function getCommitInfo(hash: string, cwd: string): Promise<string> 
 		const { stdout: info } = await execAsync(`git show --format="%H%n%h%n%s%n%an%n%ad%n%b" --no-patch ${hash}`, {
 			cwd,
 		})
+		// Git prints nothing for a commit without changes in the paths it is limited to.
+		if (!info.trim()) return "No changes in the workspace"
 		const [fullHash, shortHash, subject, author, date, body] = info.trim().split("\n")
 
 		const { stdout: stats } = await execAsync(`git show --stat --format="" ${hash}`, { cwd })
@@ -315,7 +318,8 @@ export async function getCommitInfo(hash: string, cwd: string): Promise<string> 
 	}
 }
 
-export async function getWorkingState(cwd: string): Promise<string> {
+/** `paths` is an optional path limit, such as " -- ." for the changes below `cwd` only. */
+export async function getWorkingState(cwd: string, paths = ""): Promise<string> {
 	try {
 		const isInstalled = await checkGitInstalled()
 		if (!isInstalled) {
@@ -328,13 +332,13 @@ export async function getWorkingState(cwd: string): Promise<string> {
 		}
 
 		// Get status of working directory
-		const { stdout: status } = await execAsync("git status --short", { cwd })
+		const { stdout: status } = await execAsync(`git status --short${paths}`, { cwd })
 		if (!status.trim()) {
 			return "No changes in working directory"
 		}
 
 		// Get all changes (both staged and unstaged) compared to HEAD
-		const { stdout: diff } = await execAsync("git diff HEAD", { cwd })
+		const { stdout: diff } = await execAsync(`git diff HEAD${paths}`, { cwd })
 		const lineLimit = GIT_OUTPUT_LINE_LIMIT
 		const output = `Working directory changes:\n\n${status}\n\n${diff}`.trim()
 		return truncateOutput(output, lineLimit)

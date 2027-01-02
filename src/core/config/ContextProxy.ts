@@ -461,12 +461,18 @@ export class ContextProxy {
 	 * The write that last set each cached key, so a failed write only corrects the cache while it is still the latest:
 	 * a newer write of the key has its own outcome, and an older failure must not replace its value.
 	 */
-	private readonly stateWriteOwner = new Map<string, object>()
+	private readonly stateWriteOwner = new Map<string, { stored: { value: unknown } }>()
 	private readonly secretWriteOwner = new Map<string, object>()
 	/** How many writes of each secret were started. Unlike the owners, it is not cleared when a write is over. */
 	private readonly secretWriteCount = new Map<string, number>()
 
-	updateGlobalState<K extends GlobalStateKey>(key: K, value: GlobalState[K]) {
+	/**
+	 * With `undoOnFailure`, a failed write also takes the value back out of the Memento, which can keep it in memory.
+	 * The Memento changes its memory at once, so the cache then reads the earlier value. Writes that overlap share the
+	 * last value that was stored, because the cache can hold one that is never stored. The second write can fail like
+	 * the first one. That is logged, and the caller gets the first error.
+	 */
+	updateGlobalState<K extends GlobalStateKey>(key: K, value: GlobalState[K], { undoOnFailure = false } = {}) {
 		if (isPassThroughStateKey(key)) {
 			return this.originalContext.globalState.update(key, value)
 		}
@@ -477,16 +483,22 @@ export class ContextProxy {
 		// Memento agree and only the durable copy, which cannot be read, may differ until the key is written again.
 		// The entry of the key is removed when the write is over (if it is still the latest), so the map only holds the
 		// writes that are in flight. An update that throws at once is turned into a rejection, so it is handled the same.
-		const owner = {}
+		const owner = { stored: this.stateWriteOwner.get(key)?.stored ?? { value: this.stateCache[key] } }
 		this.stateWriteOwner.set(key, owner)
 		this.stateCache[key] = value
 		const release = () => {
 			if (this.stateWriteOwner.get(key) === owner) this.stateWriteOwner.delete(key)
 		}
-		return (async () => this.originalContext.globalState.update(key, value))().then(release, (error: unknown) => {
+		const write = async (next: unknown) => {
+			await this.originalContext.globalState.update(key, next)
+			owner.stored.value = next
+		}
+		return write(value).then(release, async (error: unknown) => {
 			try {
 				if (this.stateWriteOwner.get(key) === owner) {
+					const undone = undoOnFailure ? write(owner.stored.value) : undefined
 					this.stateCache[key] = this.originalContext.globalState.get<GlobalState[K]>(key)
+					await undone?.catch((e) => console.error(`[ContextProxy] Could not undo the write of ${key}: ${e}`))
 				}
 			} finally {
 				release()
@@ -615,11 +627,11 @@ export class ContextProxy {
 
 	/**
 	 * ProviderSettings
+	 *
+	 * Pass `values` to read the provider settings they would give once saved.
 	 */
 
-	public getProviderSettings(): ProviderSettings {
-		const values = this.getValues()
-
+	public getProviderSettings(values: RooCodeSettings = this.getValues()): ProviderSettings {
 		// Sanitize invalid/removed apiProvider values before parsing
 		// This handles cases where a user had a provider selected that was later removed
 		// from the extension (e.g., "glama"). We sanitize here to avoid repeated

@@ -12,6 +12,39 @@ describe("MessageQueueService claims", () => {
 		expect(queue.messages).toEqual([first, second])
 	})
 
+	it("names the message the next consumer would take, without taking it", () => {
+		const queue = new MessageQueueService()
+		expect(queue.nextUnclaimed()).toBeUndefined()
+		const first = queue.addMessage("first")!
+		const second = queue.addMessage("second")!
+
+		expect(queue.nextUnclaimed()).toEqual(first)
+		expect(queue.claimNextMessage()).toEqual(first)
+		expect(queue.nextUnclaimed()).toEqual(second)
+		queue.claimNextMessage()
+		expect(queue.nextUnclaimed()).toBeUndefined()
+	})
+
+	it("takes only the sent messages that are still queued and free", () => {
+		const queue = new MessageQueueService()
+		const add = (text: string) => queue.addMessage(text, undefined, undefined, { remote: true })!
+		const sent = ["free", "in an editor", "removed", "also free"].map(add)
+		const later = add("sent later")
+		const token = queue.beginEdit(sent[1].id)!
+		queue.removeMessage(sent[2].id)
+
+		expect(queue.takeRemote()).toEqual([])
+		expect(queue.takeRemote(sent)).toEqual([sent[0], sent[3]])
+		expect(queue.messages).toEqual([sent[1], later])
+		expect(queue.commitEdit(sent[1].id, token, "edited")).toBe(true)
+		expect(queue.messages[0]).toMatchObject({ text: "edited" })
+		expect(queue.takeRemote(sent)).toEqual([])
+		expect(queue.takeRemote(queue.remoteSentBeforeAnswer())).toMatchObject([
+			{ id: sent[1].id, text: "edited", remote: true },
+			later,
+		])
+	})
+
 	it("clears claim state when a message is removed or the queue is disposed", () => {
 		const queue = new MessageQueueService()
 		const message = queue.addMessage("feedback")!
@@ -51,6 +84,19 @@ describe("MessageQueueService claims", () => {
 		expect(queue.claimNextMessage()).toBeDefined()
 		// Both held: the queue is not empty, but nothing remains claimable.
 		expect(queue.hasUnclaimed()).toBe(false)
+	})
+
+	it("is answering an ask while a message is claimed for one, not while a message is edited", () => {
+		const queue = new MessageQueueService()
+		const edited = queue.addMessage("edited")!
+		const answer = queue.addMessage("answer")!
+		queue.beginEdit(edited.id)
+		expect(queue.isAnsweringAsk()).toBe(false)
+
+		expect(queue.claimNextMessage()).toEqual(answer)
+		expect(queue.isAnsweringAsk()).toBe(true)
+		queue.releaseMessage(answer.id)
+		expect(queue.isAnsweringAsk()).toBe(false)
 	})
 
 	it("pins isEmpty() to queue length so an outstanding claim does not empty it", () => {
@@ -129,6 +175,23 @@ describe("MessageQueueService segments", () => {
 
 			expect(queue.commitEdit(id, token, "see @/b.png", ["data:b"], segments)).toBe(true)
 			expect(queue.messages[0]).toMatchObject({ text: "see @/b.png", images: ["data:b"], segments })
+		})
+
+		it("keeps a remote message from a drain, also when it is edited", () => {
+			const queue = new MessageQueueService()
+			const drained = vi.fn()
+			queue.on("drained", drained)
+			const message = queue.addMessage("from the web", undefined, undefined, { remote: true })!
+			queue.addMessage("typed in the IDE")
+			expect(queue.drain()).toBeUndefined()
+
+			queue.removeMessage(queue.messages[1].id)
+			const token = queue.beginEdit(message.id)!
+			expect(queue.drain()).toBeUndefined()
+			queue.commitEdit(message.id, token, "from the web, edited")
+
+			expect(drained).not.toHaveBeenCalled()
+			expect(queue.messages).toMatchObject([{ text: "from the web, edited", remote: true }])
 		})
 
 		it("keeps the message from a drain until the edit commits", () => {

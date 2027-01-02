@@ -75,8 +75,11 @@ const sourcesOf = (segments: MentionSegment[]): MentionSegment["source"][] =>
  * Records a manual edit. The changed range is the part between the common
  * prefix and the common suffix. The new text there is `user`. The rest keeps
  * its source. An equal letter next to the edit makes the range ambiguous, so
- * the diff runs from both ends and a letter stays `user` only if both agree.
+ * the diff runs from both ends and a letter keeps a source only if both agree.
  * If the segments do not match `oldValue`, the result is all generated.
+ * A word that is partly remote is remote as a whole, so that a mention in it is
+ * read in one piece and stays limited to the workspace. With generated text in
+ * it, it is generated as a whole, because a part of it can name another file.
  */
 export const applyEdit = (segments: MentionSegment[], oldValue: string, newValue: string): MentionSegment[] => {
 	if (joinSegments(segments) !== oldValue) return generatedSegments(newValue)
@@ -104,10 +107,11 @@ export const applyEdit = (segments: MentionSegment[], oldValue: string, newValue
 	const suffixFirst = suffixOf(max)
 	const b = retag(prefixOf(max - suffixFirst), suffixFirst)
 
-	return merge(
-		Array.from({ length: newValue.length }, (_, i) => ({
-			text: newValue[i]!,
-			source: a[i] === "user" && b[i] === "user" ? "user" : "generated",
-		})),
-	)
+	const sources = a.map((source, i) => (source === b[i] ? source : "generated"))
+	for (const { 0: word, index } of newValue.matchAll(/(?:\\\s|\S)+/g)) {
+		const parts = [a, b].flatMap((side) => side.slice(index, index + word.length))
+		const source = parts.includes("generated") ? "generated" : "remote"
+		if (parts.includes("remote")) sources.fill(source, index, index + word.length)
+	}
+	return merge(sources.map((source, i) => ({ text: newValue[i]!, source })))
 }

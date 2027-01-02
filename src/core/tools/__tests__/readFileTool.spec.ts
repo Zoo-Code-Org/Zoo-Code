@@ -76,45 +76,21 @@ vi.mock("../helpers/imageHelpers", () => ({
 	}),
 }))
 
-vi.mock("../../prompts/responses", () => ({
-	formatResponse: {
-		toolDenied: vi.fn(() => "The user denied this operation."),
-		toolDeniedWithFeedback: vi.fn(
-			(feedback?: string) =>
-				`The user denied this operation and responded with the message:\n<user_message>\n${feedback}\n</user_message>`,
-		),
-		toolApprovedWithFeedback: vi.fn(
-			(feedback?: string) =>
-				`The user approved this operation and responded with the message:\n<user_message>\n${feedback}\n</user_message>`,
-		),
-		rooIgnoreError: vi.fn(
-			(filePath: string) =>
-				`Access to ${filePath} is blocked by the .rooignore file settings. You must try to continue in the task without using this file, or ask the user to update the .rooignore file.`,
-		),
-		toolResult: vi.fn((text: string, images?: string[]) => {
-			if (images && images.length > 0) {
-				return [
-					{ type: "text", text },
-					...images.map((img) => {
-						const [header, data] = img.split(",")
-						const media_type = header.match(/:(.*?);/)?.[1] || "image/png"
-						return { type: "image", source: { type: "base64", media_type, data } }
-					}),
-				]
-			}
-			return text
-		}),
-		imageBlocks: vi.fn((images?: string[]) => {
-			return images
-				? images.map((img) => {
-						const [header, data] = img.split(",")
-						const media_type = header.match(/:(.*?);/)?.[1] || "image/png"
-						return { type: "image", source: { type: "base64", media_type, data } }
-					})
-				: []
-		}),
-	},
-}))
+vi.mock("../../prompts/responses", async (importOriginal) => {
+	const { formatResponse } = await importOriginal<typeof import("../../prompts/responses")>()
+	return {
+		formatResponse: {
+			...formatResponse,
+			toolApprovedWithFeedback: vi.fn(formatResponse.toolApprovedWithFeedback),
+			toolDeniedWithFeedback: vi.fn(formatResponse.toolDeniedWithFeedback),
+			toolDenied: vi.fn(() => "The user denied this operation."),
+			rooIgnoreError: vi.fn(
+				(filePath: string) =>
+					`Access to ${filePath} is blocked by the .rooignore file settings. You must try to continue in the task without using this file, or ask the user to update the .rooignore file.`,
+			),
+		},
+	}
+})
 
 // Mock fs/promises
 const fsPromises = await import("fs/promises")
@@ -171,6 +147,11 @@ function createMockTask(options: MockTaskOptions = {}) {
 			}),
 		},
 	}
+}
+
+/** The double has every Task member that ReadFileTool uses. */
+function asTask(mockTask: ReturnType<typeof createMockTask>) {
+	return mockTask as unknown as Task
 }
 
 function createMockCallbacks() {
@@ -358,6 +339,49 @@ describe("ReadFileTool", () => {
 			expect(mockedValidateImageForProcessing).toHaveBeenCalled()
 			expect(mockedProcessImageFile).toHaveBeenCalled()
 			expect(callbacks.pushToolResult).toHaveBeenCalled()
+		})
+
+		it("gives one error result, with what the user sent along, for an image that no model takes", async () => {
+			const mockTask = createMockTask({ supportsImages: true })
+			const callbacks = createMockCallbacks()
+			const png = "data:image/png;base64,AAAA"
+			const bmp = "data:image/bmp;base64,Qk0="
+			mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: "see the logo", images: [png] })
+			mockedValidateImageForProcessing.mockResolvedValue({ isValid: true, sizeInMB: 0.1 })
+			mockedProcessImageFile.mockResolvedValue({
+				dataUrl: bmp,
+				buffer: Buffer.from("BM"),
+				sizeInKB: 1,
+				sizeInMB: 0.1,
+				notice: "Image processed successfully",
+			})
+
+			await readFileTool.execute({ path: "logo.bmp" }, asTask(mockTask), callbacks)
+
+			expect(callbacks.pushToolResult).toHaveBeenCalledTimes(1)
+			const [status, image, content] = callbacks.pushToolResult.mock.calls[0][0]
+			expect(status.text).toContain(JSON.stringify({ status: "approved", feedback: "see the logo" }))
+			expect(image.source).toEqual({ type: "base64", media_type: "image/png", data: "AAAA" })
+			expect(content.text).toContain("Unsupported image MIME type: image/bmp")
+			expect(mockTask.didToolFailInCurrentTurn).toBe(true)
+		})
+
+		it.each([
+			{ format: "current", params: { path: "a.ts" } },
+			{ format: "legacy", params: { _legacyFormat: true as const, files: [{ path: "a.ts" }] } },
+		])("keeps the text and the image sent with a denial ($format format)", async ({ params }) => {
+			const mockTask = createMockTask({ supportsImages: true })
+			const callbacks = createMockCallbacks()
+			const images = ["data:image/png;base64,AAAA"]
+			mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "use b.ts", images })
+
+			await readFileTool.execute(params, asTask(mockTask), callbacks)
+
+			expect(callbacks.pushToolResult).toHaveBeenCalledTimes(1)
+			const result = JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])
+			expect(result).toContain("use b.ts")
+			expect(result).toContain("Denied by user")
+			expect(result).toContain("AAAA")
 		})
 
 		it("should skip image when model does not support images", async () => {
@@ -825,6 +849,77 @@ describe("ReadFileTool", () => {
 		})
 	})
 
+	it("keeps what the user or the dashboard wrote with an approval when the read then fails", async () => {
+		const mockTask = createMockTask()
+		const callbacks = createMockCallbacks()
+		mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: "also check b.ts", images: undefined })
+		mockedFsReadFile.mockRejectedValue(new Error("ENOENT"))
+
+		await readFileTool.execute({ path: "gone.ts" }, asTask(mockTask), callbacks)
+
+		const result = callbacks.pushToolResult.mock.calls[0][0]
+		expect(result).toContain(JSON.stringify({ status: "approved", feedback: "also check b.ts" }))
+		expect(result).toContain("ENOENT")
+	})
+
+	it("keeps what was written with a denial when the settings cannot be read afterwards", async () => {
+		const mockTask = createMockTask()
+		const callbacks = createMockCallbacks()
+		const image = "data:image/png;base64,AAAA"
+		mockTask.ask.mockResolvedValue({ response: "noButtonClicked", text: "use b.ts instead", images: [image] })
+		mockTask.api.getModel.mockReturnValue({ info: { supportsImages: true } })
+		mockTask.providerRef.deref.mockReturnValue({ getState: vi.fn().mockRejectedValue(new Error("EACCES")) })
+
+		await readFileTool.execute({ path: "a.ts" }, asTask(mockTask), callbacks)
+
+		const [status, sentImage, content] = callbacks.pushToolResult.mock.calls[0][0]
+		expect(status.text).toContain(JSON.stringify({ status: "denied", feedback: "use b.ts instead" }))
+		expect(sentImage.source.data).toBe("AAAA")
+		expect(content.text).toContain("Denied by user")
+	})
+
+	it("keeps what was written with an approval when the settings cannot be read afterwards", async () => {
+		const mockTask = createMockTask()
+		const callbacks = createMockCallbacks()
+		const image = "data:image/png;base64,AAAA"
+		mockTask.ask.mockResolvedValue({ response: "yesButtonClicked", text: "also check b.ts", images: [image] })
+		mockTask.api.getModel.mockReturnValue({ info: { supportsImages: true } })
+		mockTask.providerRef.deref.mockReturnValue({ getState: vi.fn().mockRejectedValue(new Error("EACCES")) })
+
+		await readFileTool.execute({ path: "a.ts" }, asTask(mockTask), callbacks)
+
+		const [status, sentImage, content] = callbacks.pushToolResult.mock.calls[0][0]
+		expect(status.text).toContain(JSON.stringify({ status: "approved", feedback: "also check b.ts" }))
+		expect(sentImage.source.data).toBe("AAAA")
+		expect(content.text).toContain("EACCES")
+	})
+
+	it.each([
+		{ response: "yesButtonClicked", text: "", status: "file content" },
+		{ response: "noButtonClicked", text: undefined, status: "The user denied this operation." },
+	])("gives the model images sent without text ($response)", async ({ response, text, status }) => {
+		const mockTask = createMockTask({ supportsImages: true })
+		const callbacks = createMockCallbacks()
+		mockTask.ask.mockResolvedValue({ response, text, images: ["data:image/png;base64,AAAA"] })
+		mockedFsReadFile.mockResolvedValue(Buffer.from("file content"))
+		mockedReadWithSlice.mockReturnValue({
+			content: "file content",
+			returnedLines: 1,
+			totalLines: 1,
+			wasTruncated: false,
+			includedRanges: [[1, 1]],
+		})
+
+		await readFileTool.execute({ path: "a.ts" }, asTask(mockTask), callbacks)
+
+		const result = callbacks.pushToolResult.mock.calls[0][0]
+		expect(result).toContainEqual({
+			type: "image",
+			source: { type: "base64", media_type: "image/png", data: "AAAA" },
+		})
+		expect(result[0].text).toContain(status)
+	})
+
 	describe("legacy format handling", () => {
 		it("should detect legacy format and use backward compatibility path", async () => {
 			const mockTask = createMockTask()
@@ -837,6 +932,103 @@ describe("ReadFileTool", () => {
 
 			// The legacy path emits "File: <path>" entries — proof the backward-compat branch ran.
 			expect(callbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("File: legacy.ts"))
+		})
+
+		it.each([
+			{ response: "yesButtonClicked", status: "approved", supportsImages: true },
+			{ response: "noButtonClicked", status: "denied", supportsImages: false },
+		])("gives the model what the user wrote with a legacy read they $status", async (answer) => {
+			const mockTask = createMockTask({ supportsImages: answer.supportsImages })
+			const callbacks = createMockCallbacks()
+			const image = "data:image/png;base64,AAAA"
+			mockTask.ask.mockResolvedValue({ response: answer.response, text: "also check b.ts", images: [image] })
+			mockedFsReadFile.mockResolvedValue("legacy content")
+
+			await readFileTool.execute(
+				{ files: [{ path: "legacy.ts" }], _legacyFormat: true },
+				asTask(mockTask),
+				callbacks,
+			)
+
+			const result = callbacks.pushToolResult.mock.calls[0][0]
+			const text = answer.supportsImages ? result[0].text : result
+			expect(text).toContain(JSON.stringify({ status: answer.status, feedback: "also check b.ts" }))
+			if (answer.status === "approved") expect(text).toContain("File: legacy.ts\n1 | test content")
+			else expect(text).toContain("File: legacy.ts\nStatus: Denied by user")
+			const reads = answer.status === "approved" ? [["legacy content", 0, expect.any(Number)]] : []
+			expect(mockedReadWithSlice.mock.calls).toEqual(reads)
+			expect(mockedFsReadFile).toHaveBeenCalledTimes(reads.length)
+			if (answer.supportsImages)
+				expect(result.slice(1)).toEqual([
+					{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+				])
+			expect(mockTask.say).toHaveBeenCalledWith("user_feedback", "also check b.ts", [image])
+		})
+
+		it("gives the model everything the user wrote with each file of a legacy read", async () => {
+			const mockTask = createMockTask({ supportsImages: true })
+			const callbacks = createMockCallbacks()
+			const image = (data: string) => `data:image/png;base64,${data}`
+			mockTask.ask
+				.mockResolvedValueOnce({
+					response: "yesButtonClicked",
+					text: "first note",
+					images: [image("AAAA"), image("BBBB")],
+				})
+				.mockResolvedValueOnce({
+					response: "noButtonClicked",
+					text: "second note",
+					images: [image("CCCC"), image("AAAA")],
+				})
+				.mockResolvedValueOnce({ response: "yesButtonClicked", text: undefined, images: undefined })
+			mockedFsReadFile.mockResolvedValue("legacy content")
+
+			await readFileTool.execute(
+				{ files: [{ path: "a.ts" }, { path: "b.ts" }, { path: "c.ts" }], _legacyFormat: true },
+				asTask(mockTask),
+				callbacks,
+			)
+
+			const text = [
+				formatResponse.toolApprovedWithFeedback("first note"),
+				"File: a.ts\n1 | test content",
+				formatResponse.toolDeniedWithFeedback("second note"),
+				"File: b.ts\nStatus: Denied by user",
+				"File: c.ts\n1 | test content",
+			].join("\n\n---\n\n")
+			expect(callbacks.pushToolResult.mock.calls).toEqual([
+				[
+					[
+						{ type: "text", text },
+						...["AAAA", "BBBB", "CCCC", "AAAA"].map((data) => ({
+							type: "image",
+							source: { type: "base64", media_type: "image/png", data },
+						})),
+					],
+				],
+			])
+		})
+
+		it.each([
+			{ before: false, after: true, images: 1 },
+			{ before: true, after: false, images: 0 },
+		])("sends images with a legacy read only if the model in use then supports them", async (support) => {
+			const mockTask = createMockTask({ supportsImages: support.before })
+			const callbacks = createMockCallbacks()
+			mockTask.ask.mockImplementation(async () => {
+				mockTask.api.getModel.mockReturnValue({ info: { supportsImages: support.after } })
+				return { response: "yesButtonClicked", text: "like this", images: ["data:image/png;base64,AAAA"] }
+			})
+			mockedFsReadFile.mockResolvedValue(Buffer.from("legacy content"))
+
+			await readFileTool.execute(
+				{ files: [{ path: "legacy.ts" }], _legacyFormat: true },
+				asTask(mockTask),
+				callbacks,
+			)
+
+			const result = callbacks.pushToolResult.mock.calls[0][0]
+			expect(Array.isArray(result) ? result.length - 1 : 0).toBe(support.images)
 		})
 
 		it("should return error when legacy files array is empty", async () => {

@@ -139,7 +139,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		currentTaskIdRef.current = currentTaskId
 	}, [currentTaskId])
 
-	useEffect(() => {
+	// Before the messages are on screen, so that a click on one of them reads the same list.
+	useLayoutEffect(() => {
 		messagesRef.current = messages
 	}, [messages])
 
@@ -672,13 +673,23 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// setSecondaryButtonKey(undefined)
 	}, [])
 
+	/** Names the prompt on screen, so the answer cannot reach another one that has replaced it meanwhile. */
+	const answer = useCallback(
+		(askResponse: ClineAskResponse) => ({
+			type: "askResponse" as const,
+			askResponse,
+			askTs: findLast(messagesRef.current, ({ type }) => type === "ask")?.ts,
+		}),
+		[],
+	)
+
 	/**
 	 * Sends the chat box as one message and clears it. The only place that reads the segments for a send,
 	 * so a send site cannot pass its own source. A caller passes `segments` only for text it generated.
 	 */
 	const postDraft = useCallback(
 		(
-			message: { type: "queueMessage" } | { type: "askResponse"; askResponse: ClineAskResponse },
+			message: { type: "queueMessage" } | ReturnType<typeof answer>,
 			text: string,
 			images: string[] | undefined,
 			segments: MentionSegment[] = segmentsFor(text),
@@ -712,12 +723,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				// Queue message if:
 				// - Task is busy (sendingDisabled)
 				// - API request in progress (isStreaming)
-				// - Queue has items (preserve message order during drain)
+				// - Queue has items (preserve message order during drain). A remote message can wait there while a
+				//   prompt is open, and text typed for that prompt must still answer it. With no prompt open there is
+				//   nothing to answer, and the text would be lost.
 				// - Command is running (command_output) - user's message should be queued for AI, not sent to terminal
 				if (
 					sendingDisabled ||
 					isStreaming ||
-					messageQueue.length > 0 ||
+					messageQueue.some(({ remote }) => !remote || !clineAskRef.current) ||
 					clineAskRef.current === "command_output"
 				) {
 					try {
@@ -761,8 +774,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						case "resume_completed_task":
 						case "mistake_limit_reached":
 							vscode.postMessage({
-								type: "askResponse",
-								askResponse: "messageResponse",
+								...answer("messageResponse"),
 								text,
 								images,
 								segments,
@@ -773,8 +785,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				} else {
 					// This is a new message in an ongoing task.
 					vscode.postMessage({
-						type: "askResponse",
-						askResponse: "messageResponse",
+						...answer("messageResponse"),
 						text,
 						images,
 						segments,
@@ -881,9 +892,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			case "mistake_limit_reached":
 				// Only send text/images if they exist
 				if (trimmedInput || (images && images.length > 0)) {
-					postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
+					postDraft(answer("yesButtonClicked"), trimmedInput ?? "", images)
 				} else {
-					vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
+					vscode.postMessage(answer("yesButtonClicked"))
 				}
 				break
 			case "resume_task":
@@ -899,9 +910,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				} else {
 					// Only send text/images if they exist
 					if (trimmedInput || (images && images.length > 0)) {
-						postDraft({ type: "askResponse", askResponse: "yesButtonClicked" }, trimmedInput ?? "", images)
+						postDraft(answer("yesButtonClicked"), trimmedInput ?? "", images)
 					} else {
-						vscode.postMessage({ type: "askResponse", askResponse: "yesButtonClicked" })
+						vscode.postMessage(answer("yesButtonClicked"))
 					}
 				}
 				break
@@ -943,10 +954,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			case "use_mcp_server":
 				// Only send text/images if they exist
 				if (trimmedInput || (images && images.length > 0)) {
-					postDraft({ type: "askResponse", askResponse: "noButtonClicked" }, trimmedInput ?? "", images)
+					postDraft(answer("noButtonClicked"), trimmedInput ?? "", images)
 				} else {
 					// Responds to the API with a "This operation failed" and lets it try again
-					vscode.postMessage({ type: "askResponse", askResponse: "noButtonClicked" })
+					vscode.postMessage(answer("noButtonClicked"))
 				}
 				break
 			case "command_output":
@@ -1487,7 +1498,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	)
 
 	const handleSuggestionClickInRow = useCallback(
-		(suggestion: SuggestionItem, event?: React.MouseEvent) => {
+		(suggestion: SuggestionItem, event?: React.MouseEvent, askTs?: number) => {
 			// The model may emit suggestions with missing or blank answers (issue #1226).
 			// Ignore them instead of pushing an undefined value into the input, which
 			// would crash the text area (inputValue.trim on undefined).
@@ -1496,19 +1507,27 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				return
 			}
 
+			// The dashboard can have answered this question. A choice for it must not answer the prompt that came next, or
+			// wait in the queue for one while the agent works. The messages tell which one is open, because `clineAsk`
+			// is set only after the question is on screen.
+			const latest = findLast(messagesRef.current, ({ type, say }) => type === "ask" || say === "api_req_started")
+			const isOpen = latest?.type === "ask" && !latest.isAnswered
+			const isForEarlierAsk = !isOpen || askTs === undefined || askTs !== latest.ts
+			const toDraft = event?.shiftKey || isForEarlierAsk
+
 			// Mark that user has responded if this is a manual click (not auto-approval)
 			if (event) {
 				userRespondedRef.current = true
 			}
 
 			// Mark the current follow-up question as answered when a suggestion is clicked
-			if (clineAsk === "followup" && !event?.shiftKey) {
+			if (clineAsk === "followup" && !toDraft) {
 				markFollowUpAsAnswered()
 			}
 
 			// Check if we need to switch modes
 			const suggestionMode = getSuggestionMode(suggestion.mode)
-			if (suggestionMode) {
+			if (suggestionMode && !isForEarlierAsk) {
 				// Only switch modes if it's a manual click (event exists) or auto-approval is allowed
 				const isManualClick = !!event
 				if (isManualClick || alwaysAllowModeSwitch) {
@@ -1517,7 +1536,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				}
 			}
 
-			if (event?.shiftKey) {
+			if (toDraft) {
 				// Always append to existing text, don't overwrite.
 				// The suggestion is model text, so it stays generated.
 				const currentValue = inputValueRef.current
@@ -1543,10 +1562,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[handleSendMessage, setInputValue, switchToMode, alwaysAllowModeSwitch, clineAsk, markFollowUpAsAnswered],
 	)
 
-	const handleBatchFileResponse = useCallback((response: { [key: string]: boolean }) => {
-		// Handle batch file response, e.g., for file uploads
-		vscode.postMessage({ type: "askResponse", askResponse: "objectResponse", text: JSON.stringify(response) })
-	}, [])
+	const handleBatchFileResponse = useCallback(
+		(response: { [key: string]: boolean }) => {
+			// Handle batch file response, e.g., for file uploads
+			vscode.postMessage({ ...answer("objectResponse"), text: JSON.stringify(response) })
+		},
+		[answer],
+	)
 
 	// Cancel backend auto-approval timeout when FollowUpSuggest's countdown effect cleans up.
 	// This is called when auto-approve is toggled off, a suggestion is clicked, or the component unmounts.

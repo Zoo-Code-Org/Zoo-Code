@@ -29,7 +29,6 @@ import {
 	type TaskProviderLike,
 	type TaskProviderEvents,
 	type GlobalState,
-	type ProviderName,
 	type ProviderSettings,
 	type RooCodeSettings,
 	type ProviderSettingsEntry,
@@ -114,9 +113,16 @@ import WorkspaceTracker from "../../integrations/workspace/WorkspaceTracker"
 import { McpHub } from "../../services/mcp/McpHub"
 import { McpServerManager } from "../../services/mcp/McpServerManager"
 import {
+	assertOnProvider,
 	getZooRemoteControlAvailable,
+	isExpectedTask,
+	isOnProvider,
 	isZooRemoteControlSessionActive,
 	isZooRemoteControlTaskConsented,
+	ModeProfileRefusedError,
+	OpenedTaskFailedError,
+	TaskModeSwitches,
+	TaskSupersededError,
 	wasDeletedFrom,
 } from "@roo-code/core"
 import { MarketplaceManager } from "../../services/marketplace"
@@ -144,6 +150,7 @@ import { t } from "../../i18n"
 import { buildApiHandler } from "../../api"
 import { forceFullModelDetailsLoad, hasLoadedFullDetails } from "../../api/providers/fetchers/lmstudio"
 
+import { assertProfileAllowed } from "../config/assertProfileAllowed"
 import { ContextProxy } from "../config/ContextProxy"
 import { withoutInvalidDisplaySettings } from "../config/displaySettings"
 import { ProviderSettingsManager } from "../config/ProviderSettingsManager"
@@ -233,6 +240,39 @@ function scheduleTask(
 		}
 	})
 }
+
+export type HistoryTaskOptions = {
+	startTask?: boolean
+	skipPreparation?: boolean
+	/** Called right before each change until the open task closes. Throwing leaves it open. Later, only a task the user opens stops this one. */
+	beforeReplace?: () => void
+	/** Refuses, before the open task closes, a task whose own or mode's profile uses another provider. */
+	onlyProvider?: ProviderSettings["apiProvider"]
+}
+
+/** Limits a mode or model change that was asked for from outside the chat, because changes wait in a queue. */
+type QueuedChangeGuard = {
+	/** The only open task the change may reach. Null means that no task was open. */
+	expectedCurrentTaskId: string | null
+	/** Called once it is the change's turn, right before the first write; throwing stops the change. */
+	beforeApply?: () => void
+	/** Asked at the same moment: a mode switch changes nothing once the task that asked for it has ended. */
+	ended?: () => boolean
+	/** A mode switch keeps the current profile when the mode's own uses another provider. */
+	onlyProvider?: ProviderSettings["apiProvider"]
+}
+
+/** Which part of the open task follows a profile change. */
+type TaskRebuildOptions = {
+	forceRebuild?: boolean
+	skipCurrentTaskRebuild?: boolean
+	expectedCurrentTaskId?: string | null
+}
+
+type UseProfileOptions = Omit<TaskRebuildOptions, "forceRebuild"> & { persistTaskHistory?: boolean }
+
+/** After these, a mode switch goes on with the profile in use. */
+const MODE_PROFILE_REFUSALS = [OrganizationAllowListViolationError, ModeProfileRefusedError, TaskSupersededError]
 
 // Keys a model-selector patch may touch: model IDs plus settings reset on model change.
 const PROFILE_MODEL_ID_PATCH_KEYS: ReadonlySet<string> = new Set(modelIdKeys)
@@ -357,6 +397,7 @@ export class ClineProvider
 	public static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
 	private providerProfileMutationQueue = Promise.resolve()
 	private historyTaskCreationQueue = Promise.resolve()
+	private readonly modeSwitches = new TaskModeSwitches()
 
 	private runDelegationTransition<T>(parentTaskId: string, fn: () => Promise<T>): Promise<T> {
 		return runDelegationTransition(ClineProvider.delegationTransitionLocks, parentTaskId, fn)
@@ -406,10 +447,9 @@ export class ClineProvider
 
 		// Advance from the timeout-bounded result. Each fn checks its AbortSignal before
 		// writing state, so advancing the queue on timeout cannot produce stale overwrites.
-		this.providerProfileMutationQueue = (options.runToCompletion ? run : callerResult).then(
-			() => undefined,
-			() => undefined,
-		)
+		// One that times out while it waits must not let the next one overtake what it waited for.
+		const turn = options.runToCompletion ? run : callerResult
+		this.providerProfileMutationQueue = Promise.allSettled([this.providerProfileMutationQueue, turn]).then(() => {})
 		return callerResult
 	}
 
@@ -742,12 +782,17 @@ export class ClineProvider
 		// Perform special setup provider specific tasks.
 		if (!skipPreparation) await this.performPreparationTasks(task)
 
-		// Ensure getState() resolves correctly.
-		const state = await this.getState()
+		// Ensure getState() resolves correctly. The task stays open if it does not.
+		try {
+			const state = await this.getState()
 
-		if (!state || typeof state.mode !== "string") {
-			throw new Error(t("common:errors.retrieve_current_mode"))
+			if (!state || typeof state.mode !== "string") {
+				throw new Error(t("common:errors.retrieve_current_mode"))
+			}
+		} catch (error) {
+			throw new OpenedTaskFailedError(task.taskId, error)
 		}
+		this.taskRegistry.deliverRemoteMessages(task.taskId, task)
 	}
 
 	async performPreparationTasks(cline: Task) {
@@ -801,6 +846,7 @@ export class ClineProvider
 
 		if (task) {
 			task.emit(RooCodeEventName.TaskUnfocused)
+			if (task.messageQueueService?.messages.some((m) => m.remote)) this.taskRegistry.keepRemoteMessages(task)
 
 			try {
 				// Abort the running task and set isAbandoned to true so
@@ -827,6 +873,9 @@ export class ClineProvider
 	}
 
 	private async cleanupFailedHistoryTask(task: Task, error: unknown): Promise<void> {
+		// It can fail before it reads any message, so the next try gets the remote ones.
+		this.taskRegistry.keepRemoteMessages(task)
+
 		if (!(error instanceof PendingActionSettlementError)) {
 			return
 		}
@@ -1487,7 +1536,7 @@ export class ClineProvider
 
 	public createTaskWithHistoryItem(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean; skipPreparation?: boolean },
+		options?: HistoryTaskOptions,
 	): Promise<Task> {
 		// History navigation can arrive concurrently (for example, two rapid
 		// showTaskWithId messages). Serialize the full eviction/installation
@@ -1535,15 +1584,47 @@ export class ClineProvider
 
 	private async createTaskWithHistoryItemUnlocked(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
-		options?: { startTask?: boolean; skipPreparation?: boolean },
+		options?: HistoryTaskOptions,
 	): Promise<Task> {
+		if (options?.onlyProvider) {
+			const profile = await this.getHistoryTaskProfile(historyItem)
+			assertOnProvider(profile?.apiProvider, options.onlyProvider)
+			// Before the open task closes. A profile without a provider is never activated, so the current one is used.
+			await this.assertConfigurationAllowed({ currentApiConfigName: profile?.apiProvider && profile.name })
+		}
+
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
 
-		if (!isRehydratingCurrentTask) {
-			await this.evictCurrentTask()
+		if (!isRehydratingCurrentTask) options?.beforeReplace?.()
+
+		// Eviction takes the open task off the stack before it first waits, so any other change is the user's.
+		const eviction = isRehydratingCurrentTask ? undefined : this.evictCurrentTask()
+		const openAfterEviction = this.getCurrentTask()
+		// Checked before each change to the IDE's mode or profile, which the user's newer task now uses. The end of the
+		// remote session stops a restore in place only before the first change. After that it finishes, or the open task
+		// would go on with changed settings. Any other restore would leave the user without a task.
+		let started = !isRehydratingCurrentTask
+		const assertStillWanted = (changesNow = false) => {
+			if (!options?.beforeReplace) return
+			if (this.getCurrentTask() !== openAfterEviction) throw new TaskSupersededError()
+			if (!started) options.beforeReplace()
+			started ||= changesNow
 		}
+		// In place, the open task follows the profile, so that the two still match if a later step fails and it goes on.
+		const restoreProfile = (name: string, persistence?: { persistTaskHistory: boolean }) => {
+			const beforeApply = (profile?: ProviderSettings) => {
+				assertOnProvider(profile?.apiProvider, options?.onlyProvider)
+				if (profile && !profile.apiProvider) throw new Error("it has no provider")
+				if (profile && options?.onlyProvider) assertProfileAllowed(profile)
+				assertStillWanted(!!profile)
+			}
+			const base = { persistModeConfig: false, ...persistence, expectedCurrentTaskId: historyItem.id }
+			return this.activateProviderProfile({ name }, { ...base, beforeApply })
+		}
+		await eviction
+		if (!isRehydratingCurrentTask) assertStillWanted()
 
 		// If the history item has a saved mode, restore it and its associated API configuration.
 		if (historyItem.mode) {
@@ -1559,6 +1640,7 @@ export class ClineProvider
 				historyItem.mode = defaultModeSlug
 			}
 
+			assertStillWanted(true)
 			await this.updateGlobalState("mode", historyItem.mode)
 
 			// Load the saved API config for the restored mode if it exists.
@@ -1584,14 +1666,12 @@ export class ClineProvider
 							const hasActualSettings = !!fullProfile.apiProvider
 
 							if (hasActualSettings) {
-								await this.activateProviderProfile(
-									{ name: profile.name },
-									{ persistModeConfig: false, expectedCurrentTaskId: historyItem.id },
-								)
+								await restoreProfile(profile.name)
 							} else {
 								// The task will continue with the current/default configuration.
 							}
 						} catch (error) {
+							assertStillWanted()
 							// Log the error but continue with task restoration.
 							this.log(
 								`Failed to restore API configuration for mode '${historyItem.mode}': ${
@@ -1617,16 +1697,10 @@ export class ClineProvider
 			if (profile?.name) {
 				try {
 					if (profile.apiProvider) {
-						await this.activateProviderProfile(
-							{ name: profile.name },
-							{
-								persistModeConfig: false,
-								persistTaskHistory: false,
-								expectedCurrentTaskId: historyItem.id,
-							},
-						)
+						await restoreProfile(profile.name, { persistTaskHistory: false })
 					}
 				} catch (error) {
+					assertStillWanted()
 					// Log the error but continue with task restoration.
 					this.log(
 						`Failed to restore API configuration '${historyItem.apiConfigName}' for task: ${
@@ -1644,6 +1718,9 @@ export class ClineProvider
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments, diffFuzzyThreshold } =
 			await this.getState()
+		// Before the new instance exists: in place, it shares its ID with the open task, so discarding it
+		// would stop the command that task is running.
+		assertStillWanted()
 		const task = new Task({
 			provider: this,
 			apiConfiguration,
@@ -1677,6 +1754,8 @@ export class ClineProvider
 			}
 
 			if (oldTask) {
+				// The dashboard can resume a busy task, and its queued remote messages already count as delivered.
+				this.taskRegistry.keepRemoteMessages(oldTask)
 				// Abort the old task to stop running processes and mark as abandoned
 				try {
 					await oldTask.abortTask(true)
@@ -1687,6 +1766,14 @@ export class ClineProvider
 				}
 
 				removeTaskEventListeners(this.taskEventListeners, oldTask)
+
+				// The user can close it or open another task while it stops.
+				if (this.taskRegistry.getById(oldTask.taskId) !== oldTask) {
+					removeTaskEventListeners(this.taskEventListeners, task)
+					await task.abortTask(true).catch(() => {})
+					assertStillWanted()
+					return task
+				}
 
 				// Replace in-place: preserves stack index and current pointer
 				this.taskRegistry.replace(oldTask.taskId, task)
@@ -1999,22 +2086,74 @@ export class ClineProvider
 	 * @param targetTask The task whose in-memory mode should be updated. Defaults to the
 	 * current task. Pass null to apply only global mode/profile effects for a pending child.
 	 */
-	public async handleModeSwitch(newMode: Mode, targetTask: Task | null | undefined = this.getCurrentTask()) {
+	public async handleModeSwitch(
+		newMode: Mode,
+		targetTask: Task | null | undefined = this.getCurrentTask(),
+		guard?: QueuedChangeGuard,
+	) {
+		if (guard) return this.enqueueProviderProfileMutation((s) => this.guardSwitch(newMode, guard, s, targetTask))
 		return this.enqueueProviderProfileMutation((signal) =>
 			this.handleModeSwitchUnlocked(newMode, targetTask, signal),
 		)
+	}
+
+	/**
+	 * For a switch from outside the chat. The mode becomes part of the path of its rules, so it must exist. Its
+	 * profile is checked only if it has a provider, because one without a provider is never activated. The lock is
+	 * read once: one lifted during the switch must not activate a profile that was never checked. The open task is
+	 * accepted by its ID, because it can have been restored as a new instance since.
+	 */
+	private async guardSwitch(newMode: Mode, guard: QueuedChangeGuard, signal: AbortSignal, target?: Task | null) {
+		let keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
+		const { organizationAllowList, customModes } = await this.getState()
+		if (!getModeBySlug(newMode, customModes)) throw new Error(`There is no mode '${newMode}'`)
+		const assertAllowed = (profile?: ProviderSettings) => {
+			if (!isOnProvider(profile, guard.onlyProvider)) throw new ModeProfileRefusedError()
+			if (profile?.apiProvider) assertProfileAllowed(profile, organizationAllowList)
+		}
+		const profile = keepProfile ? undefined : await this.getModeProfile(newMode)
+		keepProfile ||= !isOnProvider(profile, guard.onlyProvider)
+		if (!keepProfile) assertAllowed(profile)
+		if (signal.aborted || guard.ended?.()) return
+		guard.beforeApply?.()
+		const [task, openTaskId] = [target && this.getCurrentTask(), guard.expectedCurrentTaskId]
+		return this.handleModeSwitchUnlocked(newMode, task, signal, keepProfile, openTaskId, assertAllowed)
+	}
+
+	/** The profile that reopening the task from history would switch to, or undefined when it keeps the current one. */
+	private async getHistoryTaskProfile({ apiConfigName: name, mode }: HistoryItem) {
+		if (name) return (await this.providerSettingsManager.listConfig()).find((p) => p.name === name)
+		if (!mode || this.context.workspaceState.get("lockApiConfigAcrossModes", false)) return undefined
+		const modeExists = getModeBySlug(mode, await this.customModesManager.getCustomModes()) !== undefined
+		return this.getModeProfile(modeExists ? mode : defaultModeSlug)
+	}
+
+	/** The mode's own profile, which a switch to the mode activates. */
+	private async getModeProfile(mode: Mode) {
+		const id = await this.getModeConfigId(mode)
+		const entry = (await this.providerSettingsManager.listConfig()).find((config) => config.id === id)
+		return id && entry ? this.providerSettingsManager.getProfile({ name: entry.name }) : undefined
+	}
+
+	/** Stops a change that was asked for from outside the chat when the user opened another task meanwhile. */
+	private assertTaskStillOpen(expectedId: string | null | undefined, signal?: AbortSignal) {
+		if (signal?.aborted || !isExpectedTask(this.getCurrentTask(), expectedId)) throw new TaskSupersededError()
 	}
 
 	private async handleModeSwitchUnlocked(
 		newMode: Mode,
 		targetTask: Task | null | undefined,
 		signal?: AbortSignal,
+		keepProfile = this.context.workspaceState.get("lockApiConfigAcrossModes", false),
+		expectedCurrentTaskId?: string | null,
+		assertAllowed?: (profile?: ProviderSettings) => void,
 	): Promise<void> {
 		const task = targetTask
+		this.assertTaskStillOpen(expectedCurrentTaskId)
 
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
-			task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
+			const change = this.modeSwitches.begin(task.taskId, newMode, this.getTaskHistoryItem(task.taskId)?.mode)
 
 			try {
 				// Update the task history with the new mode first.
@@ -2022,10 +2161,21 @@ export class ClineProvider
 
 				if (taskHistoryItem) {
 					await this.updateTaskHistory({ ...taskHistoryItem, mode: newMode })
+					this.assertTaskStillOpen(expectedCurrentTaskId, signal)
+				}
+				// The task goes back to its earlier mode when this fails, and the IDE with it.
+				await this.contextProxy.updateGlobalState("mode", newMode, { undoOnFailure: true })
+				// It timed out while it was saved, and a later switch is complete.
+				if (!change.settle()) throw new TaskSupersededError()
+
+				// Only update the task's mode after successful persistence. The task can have been restored
+				// as a new instance meanwhile, which read the earlier mode.
+				for (const instance of new Set([task, this.getCurrentTask()])) {
+					if (instance?.taskId === task.taskId) (instance as any)._taskMode = newMode
 				}
 
-				// Only update the task's mode after successful persistence.
-				;(task as any)._taskMode = newMode
+				// Only now: a switch that is refused or not stored must not be reported.
+				task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 				this.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 			} catch (error) {
 				// If persistence fails, log the error but don't update the in-memory state.
@@ -2035,17 +2185,16 @@ export class ClineProvider
 
 				// Optionally, we could emit an event to notify about the failure.
 				// This ensures the in-memory state remains consistent with persisted state.
+				// The task must not have the mode of a refused or failed switch when the user opens it again.
+				await change.undo(this.taskHistoryStore).then(() => this.broadcastTaskHistoryUpdate())
 				throw error
 			}
-		}
-
-		await this.updateGlobalState("mode", newMode)
+		} else await this.updateGlobalState("mode", newMode)
 
 		this.emit(RooCodeEventName.ModeChanged, newMode)
 
 		// If workspace lock is on, keep the current API config — don't load mode-specific config
-		const lockApiConfigAcrossModes = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
-		if (lockApiConfigAcrossModes) {
+		if (keepProfile) {
 			if (targetTask !== null) {
 				await this.postStateToWebview()
 			}
@@ -2073,16 +2222,27 @@ export class ClineProvider
 				// that only contain 'id' and 'name' fields. Activating such a profile would
 				// overwrite the CLI's working API configuration with empty settings.
 				// Skip activation if the profile has no apiProvider set - this indicates
-				// an unconfigured/empty profile.
+				// an unconfigured/empty profile. It can lose its provider after this check, so the change checks again.
 				const fullProfile = await this.providerSettingsManager.getProfile({ name: profile.name })
 				const hasActualSettings = !!fullProfile.apiProvider
 
 				if (hasActualSettings) {
-					await this.activateProviderProfileUnlocked(
-						{ name: profile.name },
-						{ persistModeConfig: false, skipCurrentTaskRebuild: targetTask === null },
-						signal,
-					)
+					const beforeApply = (applied?: ProviderSettings) => {
+						this.assertTaskStillOpen(expectedCurrentTaskId)
+						if (applied && !applied.apiProvider) throw new ModeProfileRefusedError()
+						assertAllowed?.(applied)
+					}
+					const rebuild = { skipCurrentTaskRebuild: targetTask === null, expectedCurrentTaskId }
+					const opts = { ...rebuild, persistModeConfig: false, beforeApply }
+					try {
+						await this.activateProviderProfileUnlocked({ name: profile.name }, opts, signal)
+					} catch (error) {
+						if (!MODE_PROFILE_REFUSALS.some((refusal) => error instanceof refusal)) throw error
+						// The profile was edited to one that may not be used after the switch was allowed, or the user opened
+						// another task. The mode is on by now, and like any mode without a usable profile it goes on with
+						// the current one.
+						this.log(`Mode '${newMode}' keeps the current profile, not '${profile.name}': ${error}`)
+					}
 				} else {
 					// The task will continue with the current/default configuration.
 				}
@@ -2140,13 +2300,10 @@ export class ClineProvider
 	 * @param providerSettings The new provider settings to apply
 	 * @param options.forceRebuild Force rebuilding the API handler regardless of provider/model equality
 	 */
-	private updateTaskApiHandlerIfNeeded(
-		providerSettings: ProviderSettings,
-		options: { forceRebuild?: boolean; skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
-	): void {
+	private updateTaskApiHandlerIfNeeded(providerSettings: ProviderSettings, options: TaskRebuildOptions = {}): void {
 		if (options.skipCurrentTaskRebuild) return
 		const task = this.getCurrentTask()
-		if (!task || (options.expectedCurrentTaskId && task.taskId !== options.expectedCurrentTaskId)) return
+		if (!task || !isExpectedTask(task, options.expectedCurrentTaskId)) return
 
 		const { forceRebuild = false } = options
 
@@ -2205,10 +2362,28 @@ export class ClineProvider
 	/**
 	 * Applies a model change to the latest stored profile inside the mutation queue,
 	 * so a stale webview snapshot cannot overwrite newer profile settings.
-	 * A `null` patch value clears the key.
+	 * A `null` patch value clears the key. Resolves false when the update failed;
+	 * the user has already been shown why.
+	 * Rejects without a notice when `guard` refuses, which is checked before the save and again before the activation.
+	 * A change that is refused after it was saved was never activated, so only the saved profile is put back.
 	 */
-	async updateProfileModel(name: string, expectedProvider: string, patch: Record<string, unknown>): Promise<void> {
+	async updateProfileModel(
+		name: string,
+		expectedProvider: string,
+		patch: Record<string, unknown>,
+		guard?: QueuedChangeGuard,
+	): Promise<boolean> {
 		let partialState = false
+		// `refused` stays set when the guard throws. `reported` is set once the caller hears of a failure, which can be
+		// a timeout while the change still waits for its turn.
+		let [refused, reported] = [false, false]
+		const openTaskId = guard?.expectedCurrentTaskId
+		const assertWanted = () => {
+			refused = true
+			this.assertTaskStillOpen(openTaskId)
+			guard?.beforeApply?.()
+			refused = false
+		}
 
 		try {
 			await this.enqueueProviderProfileMutation(
@@ -2268,15 +2443,19 @@ export class ClineProvider
 						)
 					}
 
-					if (signal.aborted) return
+					if (signal.aborted || reported) return
 
+					assertWanted()
+					const save = (settings: ProviderSettings) =>
+						this.persistProviderProfile(name, settings, true, signal, openTaskId, assertWanted)
 					try {
-						await this.persistProviderProfile(name, merged as ProviderSettings, true, signal)
+						await save(merged as ProviderSettings)
 					} catch (persistError) {
 						// Saving and activating are separate writes. Put the previous profile back so
 						// storage, context settings, and the task do not disagree about the model.
 						try {
-							await this.persistProviderProfile(name, stored as ProviderSettings, true, signal)
+							if (refused) await this.providerSettingsManager.saveConfig(name, stored, { over: merged })
+							else await save(stored)
 						} catch (restoreError) {
 							partialState = true
 							this.log(
@@ -2289,7 +2468,11 @@ export class ClineProvider
 				},
 				{ runToCompletion: true },
 			)
+			return true
 		} catch (error) {
+			reported = true
+			if (refused && partialState) vscode.window.showErrorMessage(t("common:errors.update_profile_model_partial"))
+			if (refused) throw error
 			this.log(`Error update profile model: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`)
 
 			vscode.window.showErrorMessage(
@@ -2299,6 +2482,7 @@ export class ClineProvider
 						? error.message
 						: t("common:errors.create_api_config"),
 			)
+			return false
 		}
 	}
 
@@ -2307,6 +2491,8 @@ export class ClineProvider
 		providerSettings: ProviderSettings,
 		activate: boolean,
 		signal: AbortSignal,
+		expectedCurrentTaskId?: string | null,
+		beforeActivate?: () => void,
 	): Promise<string | undefined> {
 		// TODO: Do we need to be calling `activateProfile`? It's not
 		// clear to me what the source of truth should be; in some cases
@@ -2333,8 +2519,10 @@ export class ClineProvider
 			// We should probably switch to that and verify that it works.
 			// I left the original implementation in just to be safe.
 			// `allSettled` so a caller that rolls back after a failure never races a write still in flight.
+			const listApiConfig = await this.providerSettingsManager.listConfig()
+			beforeActivate?.()
 			const activationResults = await Promise.allSettled([
-				this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
+				this.updateGlobalState("listApiConfigMeta", listApiConfig),
 				this.updateGlobalState("currentApiConfigName", name),
 				this.setModeConfig(mode, id),
 				this.contextProxy.setProviderSettings(providerSettings),
@@ -2349,10 +2537,10 @@ export class ClineProvider
 
 			// Change the provider for the current task.
 			// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
-			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true, expectedCurrentTaskId })
 
 			// Keep the current task's sticky provider profile in sync with the newly-activated profile.
-			await this.persistStickyProviderProfileToCurrentTask(name)
+			await this.persistStickyProviderProfileToCurrentTask(name, { expectedCurrentTaskId })
 		} else {
 			await this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig())
 		}
@@ -2388,11 +2576,11 @@ export class ClineProvider
 
 	private async persistStickyProviderProfileToCurrentTask(
 		apiConfigName: string,
-		options: { skipCurrentTaskRebuild?: boolean; expectedCurrentTaskId?: string } = {},
+		options: TaskRebuildOptions = {},
 	): Promise<void> {
 		if (options.skipCurrentTaskRebuild) return
 		const task = this.getCurrentTask()
-		if (!task || (options.expectedCurrentTaskId && task.taskId !== options.expectedCurrentTaskId)) {
+		if (!task || !isExpectedTask(task, options.expectedCurrentTaskId)) {
 			return
 		}
 
@@ -2422,8 +2610,10 @@ export class ClineProvider
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
-			/** Rebuild and sticky-write only when this task is still current. */
-			expectedCurrentTaskId?: string
+			/** Rebuild and sticky-write only when this task is still current. Null leaves every task as it is. */
+			expectedCurrentTaskId?: string | null
+			/** Called before the activation, and with the loaded profile right before its settings apply; throwing stops it. */
+			beforeApply?: (profile?: ProviderSettings) => void
 		},
 	) {
 		return this.enqueueProviderProfileMutation((signal) =>
@@ -2437,35 +2627,64 @@ export class ClineProvider
 			persistModeConfig?: boolean
 			persistTaskHistory?: boolean
 			skipCurrentTaskRebuild?: boolean
-			expectedCurrentTaskId?: string
+			expectedCurrentTaskId?: string | null
+			beforeApply?: (profile?: ProviderSettings) => void
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
+		// It timed out while it waited for its turn, so the store must not name a profile that is never applied.
+		if (signal?.aborted) return
+		options?.beforeApply?.()
 		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
 
-		if (signal?.aborted) return
-
 		const persistModeConfig = options?.persistModeConfig ?? true
-		const persistTaskHistory = options?.persistTaskHistory ?? true
 		const skipCurrentTaskRebuild = options?.skipCurrentTaskRebuild ?? false
+		// The profile the window uses, read when it is needed: after a timeout, a later change may have picked another one.
+		const used = () => ({ name: this.contextProxy.getValue("currentApiConfigName") ?? "default" })
 
 		if (!skipCurrentTaskRebuild) {
+			let listApiConfig: ProviderSettingsEntry[]
+			try {
+				listApiConfig = await this.providerSettingsManager.listConfig()
+				signal?.throwIfAborted()
+				options?.beforeApply?.(providerSettings)
+			} catch (error) {
+				// The profile store already names the profile that is not applied, and an export would carry that name.
+				// After a timeout this waits for its turn, because a later activation can be running, and then keeps that one.
+				// It runs to completion, so that the next change cannot overlap it.
+				const keep = () => this.providerSettingsManager.activateProfile(used())
+				const later = () => this.enqueueProviderProfileMutation(keep, { runToCompletion: true })
+				const text = t("common:errors.update_profile_model_partial")
+				await (signal?.aborted ? later() : keep()).catch((e) => vscode.window.showErrorMessage(`${text} ${e}`))
+				throw error
+			}
 			// See `upsertProviderProfile` for a description of what this is doing.
 			await Promise.all([
-				this.contextProxy.setValue("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
+				this.contextProxy.setValue("listApiConfigMeta", listApiConfig),
 				this.contextProxy.setValue("currentApiConfigName", name),
 				this.contextProxy.setProviderSettings(providerSettings),
 			])
 		}
 
 		const { mode } = await this.getState()
+		const mapMode = async () => id && persistModeConfig && this.setModeConfig(mode, id)
+		if (!signal?.aborted || skipCurrentTaskRebuild) await mapMode()
 
-		if (id && persistModeConfig) {
-			await this.setModeConfig(mode, id)
+		// It timed out after its settings applied, so a later change can be done or running. In its turn, this finishes
+		// with the settings in use by then, which are its own when nothing came later. The stored profile can differ from
+		// them, because a profile can be saved without activating it. The mode keeps the profile of a later change too.
+		const finish = async () => {
+			if (used().name === name) await mapMode()
+			return this.useProfile(used().name, this.contextProxy.getProviderSettings(), options)
 		}
+		if (signal?.aborted) return this.enqueueProviderProfileMutation(finish)
+		return this.useProfile(name, providerSettings, options)
+	}
 
+	/** Moves the current task and the chat to settings that the window already uses. */
+	private async useProfile(name: string, providerSettings: ProviderSettings, options: UseProfileOptions = {}) {
+		const { persistTaskHistory = true, skipCurrentTaskRebuild = false, expectedCurrentTaskId } = options
 		// Change the provider for the current task.
-		const expectedCurrentTaskId = options?.expectedCurrentTaskId
 		this.updateTaskApiHandlerIfNeeded(providerSettings, {
 			forceRebuild: true,
 			skipCurrentTaskRebuild,
@@ -2906,6 +3125,7 @@ export class ClineProvider
 
 			for (const taskId of allIdsToDelete) {
 				this.taskTitleService.cancel(taskId, "deleted")
+				this.taskRegistry.undelivered.delete(taskId)
 			}
 
 			// Delete all tasks from state in one batch
@@ -2952,6 +3172,7 @@ export class ClineProvider
 
 	async deleteTaskFromState(id: string) {
 		this.taskTitleService.cancel(id, "deleted")
+		this.taskRegistry.undelivered.delete(id)
 		await this.taskHistoryStore.delete(id)
 		this.recentTasksCache = undefined
 
@@ -3455,19 +3676,7 @@ export class ClineProvider
 		const stateValues = this.contextProxy.getValues()
 		const customModes = await this.customModesManager.getCustomModes()
 
-		// Determine apiProvider with the same logic as before, while filtering retired providers.
-		const apiProvider: ProviderName =
-			stateValues.apiProvider && !isRetiredProvider(stateValues.apiProvider)
-				? stateValues.apiProvider
-				: providerIdentifiers.anthropic
-
-		// Build the apiConfiguration object combining state values and secrets.
-		const providerSettings = this.contextProxy.getProviderSettings()
-
-		// Ensure apiProvider is set properly if not already in state
-		if (!providerSettings.apiProvider) {
-			providerSettings.apiProvider = apiProvider
-		}
+		const providerSettings = this.resolveProviderSettings(this.contextProxy.getValues())
 
 		let organizationAllowList = ORGANIZATION_ALLOW_ALL
 
@@ -4337,6 +4546,26 @@ export class ClineProvider
 		return this.recentTasksCache
 	}
 
+	/** The provider settings a task runs with when `values` are the saved settings. */
+	private resolveProviderSettings(values: RooCodeSettings): ProviderSettings {
+		const settings = this.contextProxy.getProviderSettings(values)
+		const saved = values.apiProvider
+		settings.apiProvider ||= saved && !isRetiredProvider(saved) ? saved : providerIdentifiers.anthropic
+		return settings
+	}
+
+	/**
+	 * Checks the settings a new task would get from `configuration`, before any of them are saved. A named profile is
+	 * activated last and replaces every provider setting.
+	 */
+	public async assertConfigurationAllowed(configuration: RooCodeSettings = {}, handoff?: DelegatedChildContext) {
+		const { organizationAllowList: policy } = await this.getState({ includeTaskHistory: false })
+		const requested = configuration.currentApiConfigName
+			? await this.providerSettingsManager.getProfile({ name: configuration.currentApiConfigName })
+			: { ...this.contextProxy.getValues(), ...configuration }
+		assertProfileAllowed(getEffectiveTaskApiConfiguration(this.resolveProviderSettings(requested), handoff), policy)
+	}
+
 	// When initializing a new task, (not from history but from a tool command
 	// new_task) there is no need to remove the previous task since the new
 	// task is a subtask of the previous one, and when it finishes it is removed
@@ -4350,6 +4579,10 @@ export class ClineProvider
 		options: CreateTaskOptions & {
 			handoffExecutionContext?: DelegatedChildContext
 			segments?: MentionSegment[]
+			/** Called before the open task closes, where throwing leaves it open. Later, only a task the user opens stops the new one. */
+			beforeReplace?: () => void
+			/** Awaited once the new task is open and before it runs. */
+			beforeRun?: (task: Task) => Promise<void>
 		} = {},
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
@@ -4358,6 +4591,10 @@ export class ClineProvider
 		}
 
 		if (configuration) {
+			// Saving the configuration also changes the open task, so a refused start must not get that far.
+			if (Object.keys(configuration).length > 0) {
+				await this.assertConfigurationAllowed(configuration, options.handoffExecutionContext)
+			}
 			await this.setValues(configuration)
 
 			// Global target on purpose: these writes set the global layer only. A workspace layer still
@@ -4412,15 +4649,19 @@ export class ClineProvider
 			options.handoffExecutionContext,
 		)
 
+		// Before the current task is closed, so a refused start leaves it running.
+		assertProfileAllowed(effectiveApiConfiguration, organizationAllowList)
+
 		// Single-open-task invariant: always enforce for user-initiated top-level tasks.
 		if (!parentTask) {
-			await this.evictCurrentTask().catch(() => {
+			options.beforeReplace?.()
+			// Eviction takes the open task off the stack before it first waits, so any other change is the user's.
+			const eviction = this.evictCurrentTask().catch(() => {
 				// Non-fatal
 			})
-		}
-
-		if (!ProfileValidator.isProfileAllowed(effectiveApiConfiguration, organizationAllowList)) {
-			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+			const openAfter = this.taskRegistry.current
+			await eviction
+			if (options.beforeReplace && this.taskRegistry.current !== openAfter) throw new TaskSupersededError()
 		}
 
 		const task = new Task({
@@ -4447,6 +4688,7 @@ export class ClineProvider
 		})
 
 		await this.addClineToStack(task)
+		await options.beforeRun?.(task)
 		if (options.startTask !== false && !task.abort && !task.abandoned) {
 			scheduleTask(this.taskScheduler, task, "createTask")
 		}
@@ -4458,7 +4700,7 @@ export class ClineProvider
 		return task
 	}
 
-	public async cancelTask(): Promise<void> {
+	public async cancelTask(beforeStop?: () => void): Promise<void> {
 		const task = this.getCurrentTask()
 
 		if (!task) {
@@ -4466,10 +4708,10 @@ export class ClineProvider
 		}
 
 		console.log(`[cancelTask] cancelling task ${task.taskId}.${task.instanceId}`)
-		await this.cancelTaskInternal(task)
+		await this.cancelTaskInternal(task, beforeStop)
 	}
 
-	private async cancelTaskInternal(task: Task): Promise<void> {
+	private async cancelTaskInternal(task: Task, beforeStop?: () => void): Promise<void> {
 		const wasPreparingModel = this.lmStudioPreparation.has(task)
 		let historyItem: HistoryItem | undefined
 		try {
@@ -4490,6 +4732,8 @@ export class ClineProvider
 		let rootTask = task.rootTask
 		let parentTask = task.parentTask
 
+		beforeStop?.()
+
 		// Mark this as a user-initiated cancellation so provider-only rehydration can occur
 		task.setAbortReason("user_cancelled")
 
@@ -4505,6 +4749,8 @@ export class ClineProvider
 		// this ensures task.initialStatus ("active") cannot overwrite "interrupted" after we
 		// persist it (issue #560).
 		const abortPromise = task.abortTask()
+		// A stopped task waits for a new decision, so a message kept from a failed try must not make it go on.
+		this.taskRegistry.undelivered.delete(task.taskId)
 
 		// Immediately mark the original instance as abandoned to prevent any residual activity
 		task.requestAbandon()
@@ -4610,12 +4856,19 @@ export class ClineProvider
 			return
 		}
 
-		// Clears task again, so we need to abortTask manually above.
+		// Restoring waits for history navigations queued earlier, and must not close the task that one of them
+		// opened. A stopped task stays open, so when none is open the user closed it, and it stays closed.
+		const beforeReplace = () => {
+			if (this.getCurrentTask()?.instanceId !== originalInstanceId) throw new TaskSupersededError()
+		}
 		const restoreItem = { ...historyItem, rootTask, parentTask }
-		if (wasPreparingModel) {
-			await this.createTaskWithHistoryItem(restoreItem, { skipPreparation: true })
-		} else {
-			await this.createTaskWithHistoryItem(restoreItem)
+
+		try {
+			// Clears task again, so we need to abortTask manually above.
+			await this.createTaskWithHistoryItem(restoreItem, { beforeReplace, skipPreparation: wasPreparingModel })
+		} catch (error) {
+			if (!(error instanceof TaskSupersededError)) throw error
+			this.log(`[cancelTask] Skipping rehydrate of ${task.taskId}: it was closed or replaced`)
 		}
 	}
 
@@ -4797,6 +5050,28 @@ export class ClineProvider
 		)
 	}
 
+	/**
+	 * The parent closes before its child exists, so a child that cannot be created would leave no task open. The
+	 * action that asked for it is dropped first, because the reopened parent would repeat it.
+	 */
+	private async reopenParent(cause: unknown, id: string, actionId?: string): Promise<never> {
+		// Not over a task the user opened meanwhile. A child that failed to start is not in the history yet, unlike an
+		// earlier child of the same parent.
+		const beforeReplace = () => {
+			const { taskId, parentTaskId } = this.getCurrentTask() ?? {}
+			if (taskId && (parentTaskId !== id || this.taskHistoryStore.get(taskId))) throw new TaskSupersededError()
+		}
+		try {
+			const stored = actionId && (await this.taskHistoryStore.clearPendingActionIfMatching(id, actionId))
+			// A parent that another window completed keeps its action.
+			if (stored && stored.pendingAction?.actionId === actionId) throw new Error("its request is still stored")
+			await this.createTaskWithHistoryItem((await this.getTaskWithId(id)).historyItem, { beforeReplace })
+		} catch (error) {
+			this.log(`[delegateParentAndOpenChild] Failed to reopen parent ${id}: ${error}`)
+		}
+		throw cause
+	}
+
 	private async delegateParentAndOpenChildUnlocked(params: {
 		parentTaskId: string
 		message: string
@@ -4909,6 +5184,9 @@ export class ClineProvider
 			)
 		}
 
+		// Kept before the parent closes, so a Stop meanwhile drops it. The list still takes what arrives until then.
+		this.taskRegistry.keepRemoteMessages(parent)
+
 		// 3) Enforce single-open invariant by closing/disposing the parent first
 		//    This ensures we never have >1 tasks open at any time during delegation.
 		//    Await abort completion to ensure clean disposal and prevent unhandled rejections.
@@ -4941,7 +5219,7 @@ export class ClineProvider
 			initialStatus: "active",
 			startTask: false,
 			handoffExecutionContext,
-		})
+		}).catch((error) => this.reopenParent(error, parentTaskId, pendingActionId))
 
 		// 5) Persist parent delegation metadata BEFORE the child starts writing.
 		//    atomicReadAndUpdate reads from the in-memory cache and writes back within a
@@ -5051,6 +5329,8 @@ export class ClineProvider
 			}
 			throw err
 		}
+
+		this.taskRegistry.deliverRemoteMessages(parentTaskId, child)
 
 		// Stamp only committed delegations; rejected ones must not link to a rolled-back child.
 		try {
@@ -5304,8 +5584,10 @@ export class ClineProvider
 			//    overwrite a "completed" status set later.
 			const current = this.getCurrentTask()
 			if (current?.taskId === childTaskId) {
+				this.taskRegistry.keepRemoteMessages(current)
 				await this.removeClineFromStack()
 			}
+			this.taskRegistry.undelivered.passOn(childTaskId, parentTaskId)
 
 			// 3+5) Atomically mark child completed and parent active in one lock acquisition.
 			//      No intermediate state is ever persisted — no sentinel needed.

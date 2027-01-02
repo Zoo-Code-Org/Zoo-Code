@@ -34,13 +34,18 @@ vi.mock("../ChatRow", () => ({
 	default: function MockChatRow({
 		message,
 		completionCheckpoint,
+		onBatchFileResponse,
 	}: {
 		message: ClineMessage
 		completionCheckpoint?: { ts: number; commitHash: string }
+		onBatchFileResponse?: (response: { [key: string]: boolean }) => void
 	}) {
 		return (
 			<div data-testid="chat-row">
 				{JSON.stringify(message)}
+				{message.text?.includes("batchFiles") && (
+					<button data-testid="answer-batch" onClick={() => onBatchFileResponse?.({ "a.ts": true })} />
+				)}
 				{((message.type === "say" && message.say === "completion_result") ||
 					(message.type === "ask" && message.ask === "completion_result" && message.text)) &&
 				completionCheckpoint ? (
@@ -347,10 +352,47 @@ describe("ChatView approval button behavior", () => {
 		["resume_task", RESUME_BUTTON_LABEL, "primaryButtonClick", "yesButtonClicked"],
 	] as const)("handles %s with empty feedback using %s", async (ask, button, action, askResponse) => {
 		renderChatView()
-		await act(async () => hydrateState(askMessages(ask)))
+		const messages = askMessages(ask)
+		// Something can be said while the prompt waits. The answer still names the prompt.
+		await act(async () => hydrateState(messages))
+		await act(async () => hydrateState([...messages, { type: "say", say: "checkpoint_saved", ts: 9, text: "c" }]))
 		await screen.findByText(button)
 		invoke(action)
-		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse })
+		const askTs = messages.find(({ type }) => type === "ask")!.ts
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "askResponse", askResponse, askTs })
+	})
+
+	it.each([
+		["command", RUN_BUTTON_LABEL, "primaryButtonClick", "yesButtonClicked"],
+		["command", DENY_BUTTON_LABEL, "secondaryButtonClick", "noButtonClicked"],
+		["resume_task", RESUME_BUTTON_LABEL, "primaryButtonClick", "yesButtonClicked"],
+	] as const)("sends an image without text with %s and %s", async (ask, button, action, askResponse) => {
+		renderChatView()
+		await act(async () => hydrateState(askMessages(ask)))
+		await screen.findByText(button)
+		const images = ["data:image/png;base64,AA=="]
+		invoke(action, undefined, images)
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "askResponse",
+			askResponse,
+			askTs: 2,
+			text: "",
+			images,
+			segments: [],
+		})
+	})
+
+	it("names the prompt when a batch of files is answered one by one", async () => {
+		renderChatView()
+		const text = JSON.stringify({ tool: "readFile", batchFiles: [{ path: "a.ts", key: "a.ts" }] })
+		await act(async () => hydrateState([askMessages("tool")[0], { type: "ask", ask: "tool", ts: 7, text }]))
+		fireEvent.click(await screen.findByTestId("answer-batch"))
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "askResponse",
+			askResponse: "objectResponse",
+			askTs: 7,
+			text: JSON.stringify({ "a.ts": true }),
+		})
 	})
 
 	it("cancels streaming when the extension invokes the secondary action", async () => {
