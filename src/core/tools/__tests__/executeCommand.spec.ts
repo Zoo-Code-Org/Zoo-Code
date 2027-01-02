@@ -13,6 +13,7 @@ import type { RooTerminalCallbacks } from "../../../integrations/terminal/types"
 import { OutputInterceptor } from "../../../integrations/terminal/OutputInterceptor"
 import { registerCommandOutput } from "../../task-persistence/commandOutputArtifacts"
 import type { PersistedCommandOutput } from "@roo-code/types"
+import { TERMINAL_PREVIEW_BYTES } from "@roo-code/types"
 
 vitest.mock("../../../utils/storage", () => ({
 	getTaskDirectoryPath: vitest.fn().mockResolvedValue("/storage/tasks/test-task"),
@@ -294,6 +295,57 @@ describe("executeCommand", () => {
 			expect(answer).toContain("Output is being saved")
 			expect(answer).not.toContain("Command executed in terminal within working directory")
 			expect(registerCommandOutput).not.toHaveBeenCalled()
+			resolveFinalize({ preview: "preview", totalBytes: 0, truncated: false, artifactPath: null })
+			await finishing
+			resolveProcess()
+		})
+		it("bounds the pending snapshot by the configured preview size", async () => {
+			vitest.useFakeTimers()
+			vitest.mocked(Terminal.compressTerminalOutput).mockImplementation((text) => text)
+			mockProvider.context = { globalStorageUri: { fsPath: "/storage" } }
+			// The compressor caps at 50,000 characters for chat display, which is far
+			// above the configured terminalOutputPreviewSize.
+			mockProvider.getState = vitest.fn().mockResolvedValue({
+				terminalShellIntegrationDisabled: false,
+				terminalOutputPreviewSize: "small",
+			})
+			let resolveProcess!: () => void
+			const pending = Object.assign(
+				new Promise<void>((resolve) => {
+					resolveProcess = resolve
+				}),
+				{ continue: vitest.fn(), abort: vitest.fn() },
+			)
+			let finish!: RooTerminalCallbacks["onCompleted"]
+			let resolveFinalize!: (value: PersistedCommandOutput) => void
+			vitest.spyOn(OutputInterceptor.prototype, "finalize").mockReturnValueOnce(
+				new Promise<PersistedCommandOutput>((resolve) => {
+					resolveFinalize = resolve
+				}),
+			)
+			mockTerminal.runCommand.mockImplementation((_command: string, events: RooTerminalCallbacks) => {
+				finish = events.onCompleted
+				return pending
+			})
+			const execution = executeCommandInTerminal(mockTask, {
+				executionId: "124",
+				toolCallId: "pending-bounded",
+				command: "echo test",
+				terminalShellIntegrationDisabled: false,
+				agentTimeout: 500,
+			})
+			await vitest.advanceTimersByTimeAsync(0)
+			expect(finish).toBeTypeOf("function")
+			resolveProcess()
+			const finishing = Promise.resolve(finish("prefix\n" + "z".repeat(28_400) + "\nFINAL RESULT", mockProcess))
+			await vitest.advanceTimersByTimeAsync(501)
+			const [, answer] = await execution
+			// The snapshot is truncated to the configured 5 KB preview, yet its final
+			// suffix is still handed back.
+			expect(answer.length).toBeLessThan(TERMINAL_PREVIEW_BYTES.small + 500)
+			expect(answer).toContain("characters omitted")
+			expect(answer).toContain("FINAL RESULT")
+			expect(answer).toContain("Output is being saved")
 			resolveFinalize({ preview: "preview", totalBytes: 0, truncated: false, artifactPath: null })
 			await finishing
 			resolveProcess()

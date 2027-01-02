@@ -6,7 +6,12 @@ import * as vscode from "vscode"
 
 import delay from "delay"
 
-import { CommandExecutionStatus, DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE, PersistedCommandOutput } from "@roo-code/types"
+import {
+	CommandExecutionStatus,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+	PersistedCommandOutput,
+	TERMINAL_PREVIEW_BYTES,
+} from "@roo-code/types"
 import { TelemetryService } from "@roo-code/telemetry"
 import { registerCommandOutput, releaseClosedCapture } from "../task-persistence/commandOutputArtifacts"
 
@@ -28,6 +33,7 @@ import {
 } from "../../integrations/terminal/types"
 import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../integrations/terminal/Terminal"
+import { truncateOutput } from "../../integrations/misc/extract-text"
 import { OutputInterceptor } from "../../integrations/terminal/OutputInterceptor"
 import { Package } from "../../shared/package"
 import { t } from "../../i18n"
@@ -490,6 +496,9 @@ export async function executeCommandInTerminal(
 	const globalStoragePath = provider?.context?.globalStorageUri?.fsPath
 	let interceptor: OutputInterceptor | undefined
 	let ownsCapture: () => Promise<boolean | undefined> = async () => undefined
+	// The configured preview limit also bounds a completed snapshot handed back while
+	// publication is still pending, so it is tracked independently of the interceptor.
+	let previewBytes = TERMINAL_PREVIEW_BYTES[DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE]
 
 	// Create OutputInterceptor if we have storage available
 	if (globalStoragePath) {
@@ -517,6 +526,7 @@ export async function executeCommandInTerminal(
 		const providerState = await provider?.getState()
 		const terminalOutputPreviewSize =
 			providerState?.terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE
+		previewBytes = TERMINAL_PREVIEW_BYTES[terminalOutputPreviewSize]
 
 		interceptor = new OutputInterceptor({
 			executionId,
@@ -866,7 +876,13 @@ export async function executeCommandInTerminal(
 			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nOutput:\n${result}`,
 		]
 	} else {
-		const preview = receivedSnapshot ? result : interceptor?.getPreview() || latestCompressedOutput
+		// A completed snapshot is still bounded by the configured preview size.
+		// The compressor applies chat display limits, not terminalOutputPreviewSize.
+		// A completed snapshot is still bounded by the configured preview size.
+		// The compressor applies chat display limits, not terminalOutputPreviewSize.
+		const preview = receivedSnapshot
+			? truncateOutput(result, undefined, previewBytes)
+			: interceptor?.getPreview() || latestCompressedOutput
 		return [
 			false,
 			[
