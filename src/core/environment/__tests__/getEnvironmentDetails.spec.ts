@@ -372,7 +372,7 @@ describe("getEnvironmentDetails", () => {
 		workspace.workspaceFolders = [{ uri: { fsPath } }]
 		vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }))
 		try {
-			expect(await getEnvironmentDetails(mockCline as Task, false)).toContain(
+			expect((await getEnvironmentDetails(mockCline as Task, false)).join("\n")).toContain(
 				"# Open Workspace Folders\n" + expected,
 			)
 			expect(listFiles).not.toHaveBeenCalled()
@@ -385,9 +385,9 @@ describe("getEnvironmentDetails", () => {
 		const roots = [mockCwd, `${mockCwd}/projectA`, "/test/third"]
 		workspace.workspaceFolders = roots.map((fsPath) => ({ uri: { fsPath } }))
 		const details = await getEnvironmentDetails(mockCline as Task, true)
-		expect(details).toContain(`# Open Workspace Folders\n${roots.join("\n")}`)
+		expect(details.join("\n")).toContain(`# Open Workspace Folders\n${roots.join("\n")}`)
 		expect(listFiles).toHaveBeenCalledExactlyOnceWith(mockCwd, true, 50)
-		expect(await getEnvironmentDetails(mockCline as Task, false)).toContain(
+		expect((await getEnvironmentDetails(mockCline as Task, false)).join("\n")).toContain(
 			`# Open Workspace Folders\n${roots.join("\n")}`,
 		)
 		expect(listFiles).toHaveBeenCalledOnce()
@@ -404,7 +404,7 @@ describe("getEnvironmentDetails", () => {
 			{ ...mockCline, cwd: path.join(os.homedir(), "Desktop") } as Task,
 			true,
 		)
-		expect(result).toContain("Desktop files not shown automatically")
+		expect(result.join("\n")).toContain("Desktop files not shown automatically")
 		expect(listFiles).not.toHaveBeenCalled()
 	})
 
