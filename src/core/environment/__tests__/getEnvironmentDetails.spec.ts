@@ -361,7 +361,9 @@ describe("getEnvironmentDetails", () => {
 		async (folders) => {
 			workspace.workspaceFolders = folders
 
-			expect(await getEnvironmentDetails(mockCline as Task, true)).not.toContain("# Open Workspace Folders")
+			expect((await getEnvironmentDetails(mockCline as Task, true)).join("\n")).not.toContain(
+				"# Open Workspace Folders",
+			)
 		},
 	)
 
