@@ -652,8 +652,7 @@ export async function executeCommandInTerminal(
 					const hasSuffix = output !== undefined && output.length > interceptedChars
 					const agrees =
 						output === undefined ||
-						(output.length >= interceptedChars &&
-							output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length))
+						output.startsWith(accumulatedOutput, interceptedChars - accumulatedOutput.length)
 					// Foreground snapshots can normalize escape sequences. Only demand a matching
 					// prefix if the listener actually missed output or detached.
 					const mismatch = skippedOutput ? !hasSuffix || !agrees : detachedBeforeCompletion && !agrees
