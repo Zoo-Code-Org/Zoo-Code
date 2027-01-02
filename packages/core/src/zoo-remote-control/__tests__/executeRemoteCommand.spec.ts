@@ -1263,6 +1263,27 @@ describe("executeRemoteCommand", () => {
 	})
 
 	it.each([
+		{ error: new Error("the history cannot be read"), reported: undefined },
+		{ error: new OpenedTaskFailedError("t2"), reported: "t2" },
+	])("reports $reported as opened when a resume fails with: $error.message", async ({ error, reported }) => {
+		const report = vi.fn()
+		const arrival = { openTaskId: "t1", keep: () => ({ openTaskId: "t1" }), replacing: () => report }
+		const resumeTask = async (_taskId: string, beforeReplace: () => void) => {
+			beforeReplace()
+			throw error
+		}
+		await executeRemoteCommand({
+			command: { commandId: "r", type: "resume_task", taskId: "t2" },
+			epoch: 1,
+			client: { ackCommand: vi.fn().mockResolvedValue({ ok: true, status: 200 }) },
+			host: makeHost({ getCurrentTask: () => liveTask({ taskId: "t1" }), resumeTask }),
+			handledCommands: new Map(),
+			arrival,
+		})
+		expect(report.mock.calls).toEqual([[reported]])
+	})
+
+	it.each([
 		{ now: "the task the user went back to", back: "t1" },
 		{ now: "the next task, when the user closed the resumed one", back: undefined },
 	])("applies a switch to $now while a resume was still finishing", async ({ back }) => {
@@ -1281,7 +1302,7 @@ describe("executeRemoteCommand", () => {
 			resumeTask: async (taskId, beforeReplace) => {
 				beforeReplace()
 				open = liveTask({ taskId, instanceId: "t2-first" })
-				queue.onTaskOpened()
+				queue.onTaskOpened(taskId)
 				open = back ? liveTask({ taskId: back, instanceId: "again" }) : undefined
 				later.push(queue.arrive(open))
 			},

@@ -12,6 +12,12 @@ export class UndeliveredMessages<Message extends { remote?: boolean }> extends M
 		this.set(taskId, new Set(this.get(taskId)).add(queued))
 	}
 
+	/** Gives what is still kept for one task to another that takes over from it. */
+	passOn(fromTaskId: string, toTaskId: string): void {
+		for (const queued of this.get(fromTaskId) ?? []) this.keep(toTaskId, queued)
+		this.delete(fromTaskId)
+	}
+
 	/**
 	 * Hands out what was kept for a task, once. One from the IDE is left out, because it could approve something there,
 	 * and so is one that is being edited, because its old text must not be sent. Every message leaves its old queue,

@@ -738,14 +738,13 @@ describe("History resume delegation - parent metadata transitions", () => {
 	it.each([
 		["at once", true, false],
 		["once, after the first try fails to save the result", false, false],
-		["but not when the user stopped the child", true, true],
+		["but not when the user stops or deletes the child while it closes", true, true],
 	])(
 		"gives the parent the remote messages that reached the child while it was finishing, %s",
-		async (_when, saves, stopped) => {
+		async (_when, saves, dropped) => {
 			const child = {
 				taskId: "child-1",
 				messageQueueService: new MessageQueueService(),
-				abortReason: undefined as string | undefined,
 			}
 			const parent = {
 				taskId: "parent-1",
@@ -769,7 +768,8 @@ describe("History resume delegation - parent metadata transitions", () => {
 				removeClineFromStack: vi.fn(async () => {
 					child.messageQueueService.addMessage("second", undefined, undefined, { remote: true })
 					child.messageQueueService.dispose()
-					if (stopped) child.abortReason = "user_cancelled"
+					// As cancelTaskInternal, deleteTaskWithId and deleteTaskFromState do.
+					if (dropped) provider["taskRegistry"].undelivered.delete("child-1")
 					currentTask = undefined
 				}),
 				createTaskWithHistoryItem: vi.fn(async () => {
@@ -800,7 +800,7 @@ describe("History resume delegation - parent metadata transitions", () => {
 			await vi.waitFor(() => expect(parent.resumeAfterDelegation).toHaveBeenCalledOnce())
 
 			await expect(parent.resumeAfterDelegation.mock.results[0].value).resolves.toEqual(
-				stopped ? ["third"] : ["first", "second", "third"],
+				dropped ? ["third"] : ["first", "second", "third"],
 			)
 			expect(parent.messageQueueService.messages.every(({ remote }) => remote)).toBe(true)
 		},

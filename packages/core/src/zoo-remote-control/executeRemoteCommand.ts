@@ -266,9 +266,9 @@ export type ZooRemoteCommandArrival = {
 	keep: () => { readonly openTaskId: string | undefined }
 	/**
 	 * A start or resume calls this just before it closes the open task, and the result with the task it opened, so
-	 * that a later command can replace that one.
+	 * that a later command can replace that one, or with nothing when it opened none.
 	 */
-	replacing: () => (openedTaskId: string) => void
+	replacing: () => (openedTaskId: string | undefined) => void
 }
 
 export type ZooRemoteCommandDelivery = {
@@ -387,13 +387,13 @@ export async function executeRemoteCommand(
 		replace: (beforeReplace: () => void) => Promise<string>,
 	) => {
 		const assertMayReplace = beforeReplacing(arrival)
-		let replacedBy: ((taskId: string) => void) | undefined
+		let replacedBy: ((taskId: string | undefined) => void) | undefined
 		const openedTaskId = await replace(() => {
 			assertMayReplace()
 			replacedBy ??= options.arrival?.replacing()
 		}).catch((error) => {
-			// It did replace the open task, so a later command must not look for that one.
-			if (error instanceof OpenedTaskFailedError) replacedBy?.(error.openedTaskId)
+			// When it did replace the open task, a later command must not look for that one.
+			replacedBy?.(error instanceof OpenedTaskFailedError ? error.openedTaskId : undefined)
 			throw error
 		})
 		replacedBy?.(openedTaskId)

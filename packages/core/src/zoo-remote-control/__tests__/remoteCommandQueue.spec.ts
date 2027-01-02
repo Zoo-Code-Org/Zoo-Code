@@ -154,15 +154,15 @@ describe("RemoteCommandQueue", () => {
 
 		it("gives the new task only the batches that arrived before it opened", () => {
 			add("slow", "resume_task", deferred().promise)
-			queue.onTaskOpened()
+			queue.onTaskOpened("before")
 			const first = queue.arrive(open("x"))
 			const report = first.replacing()
 			const justBefore = queue.arrive(open("x"))
 			const beforeItOpened = queue.arrive(undefined)
-			queue.onTaskOpened()
+			queue.onTaskOpened("a")
 			const onIt = queue.arrive(open("a"))
 			const afterItClosed = queue.arrive(undefined)
-			queue.onTaskOpened()
+			queue.onTaskOpened("x")
 			const wentBack = queue.arrive(open("x"))
 			report("a")
 			const arrivals = [first, justBefore, beforeItOpened, onIt, afterItClosed, wentBack]
@@ -173,7 +173,7 @@ describe("RemoteCommandQueue", () => {
 			add("slow", "start_task", deferred().promise)
 			const first = queue.arrive(open("x"))
 			const report = first.replacing()
-			queue.onTaskOpened()
+			queue.onTaskOpened("a")
 			const afterItClosed = queue.arrive(undefined)
 			queue.reset()
 			const reportNext = queue.arrive(open("y")).replacing()
@@ -181,6 +181,31 @@ describe("RemoteCommandQueue", () => {
 			expect([first, afterItClosed].map((arrival) => arrival.openTaskId)).toEqual(["a", undefined])
 			reportNext("b")
 			expect([first, afterItClosed].map((arrival) => arrival.openTaskId)).toEqual(["a", undefined])
+		})
+
+		it.each([
+			{ name: "follows two replacements when the newer one ends first", older: "b", expected: "c" },
+			{ name: "does not follow a replacement that opened no task", older: undefined, expected: "a" },
+		])("$name", async ({ older, expected }) => {
+			const command = { commandId: "waits", type: "start_task" } as const
+			add("slow", "resume_task", deferred().promise)
+			await settle()
+			const reportOlder = queue.arrive(open("a")).replacing()
+			queue.arrivalOf(command, queue.arrive(open("a")))
+			queue.onTaskOpened("b")
+			const onceOpen = queue.arrive(undefined)
+			const wentBack = queue.arrive(open("a"))
+			if (!older) reportOlder(undefined)
+			queue.reset()
+			const newer = queue.arrive(open("b")).replacing()
+			const waits = queue.arrivalOf(command, queue.arrive(open("b")))
+			queue.onTaskOpened("c")
+			newer("c")
+			expect(waits.openTaskId).toBe(expected)
+			if (older) reportOlder(older)
+			expect(waits.openTaskId).toBe(expected)
+			// Those arrived after the older one had opened its task, so they were meant for what was open then.
+			expect([onceOpen, wentBack].map((arrival) => arrival.openTaskId)).toEqual([undefined, "a"])
 		})
 
 		it("changes what a command keeps only for the replacements that had begun by then", () => {
@@ -220,7 +245,7 @@ describe("RemoteCommandQueue", () => {
 			add("slow", "start_task", deferred().promise)
 			const opened = queue.arrive(open("x")).replacing()
 			queue.arrivalOf(command, queue.arrive(open("x")))
-			queue.onTaskOpened()
+			queue.onTaskOpened("z")
 			queue.reset()
 			const batch = queue.arrive(open("z"))
 			const again = queue.arrivalOf(command, batch)

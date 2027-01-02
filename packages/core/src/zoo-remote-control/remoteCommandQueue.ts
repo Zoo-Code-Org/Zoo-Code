@@ -11,6 +11,17 @@ type OpenTask = {
 	/** What its commands that failed at their first try go by. Only replacements up to number `until` change one. */
 	readonly kept: Array<{ openTaskId: string | undefined; readonly until: number }>
 }
+/** A start or resume that closed the open task and has not ended yet. */
+type Replacement = {
+	readonly number: number
+	readonly replacedId: string | undefined
+	/**
+	 * Every batch it can change. Once its own task opens this is a copy: the user can close that task, or go back to the
+	 * replaced one, before the start or resume ends. A batch that arrives after that was meant for what is open then.
+	 */
+	arrivals: readonly OpenTask[]
+	openedId?: string
+}
 type Arrival = ZooRemoteCommandArrival & { readonly open: OpenTask }
 
 /** Runs commands in the order they arrive. The server can deliver one again while it waits or runs. */
@@ -21,8 +32,8 @@ export class RemoteCommandQueue {
 	private readonly runningIds = new Set<string>()
 	/** The open task of every batch with a command that can still wait. */
 	private arrivals: OpenTask[] = []
-	/** Of every start or resume that closed a task and has not opened its own yet: what to do when that one opens. */
-	private readonly opening = new Set<() => void>()
+	/** One of an ended session can still run when the next session's starts. */
+	private readonly unfinished = new Set<Replacement>()
 	/** How many starts and resumes have closed the open task so far. */
 	private replacements = 0
 
@@ -70,22 +81,11 @@ export class RemoteCommandQueue {
 				return kept
 			},
 			replacing: () => {
-				const replacedId = open.openTaskId
-				const number = ++this.replacements
-				// The user can close the new task, or go back to the replaced one, before the start or resume ends.
-				// A batch that arrives after that was meant for what is open then. Each replacement has its own list,
-				// because one of an ended session can still run when the next session's starts.
-				let beforeOpening: OpenTask[] | undefined
-				const onOpened = () => void (beforeOpening = [...arrivals])
-				this.opening.add(onOpened)
-				return (taskId: string) => {
-					this.opening.delete(onOpened)
-					for (const other of beforeOpening ?? arrivals) {
-						for (const target of [other, ...other.kept.filter(({ until }) => number <= until)]) {
-							if (target.openTaskId === replacedId || target.openTaskId === undefined)
-								target.openTaskId = taskId
-						}
-					}
+				const replacement: Replacement = { number: ++this.replacements, replacedId: open.openTaskId, arrivals }
+				this.unfinished.add(replacement)
+				return (taskId: string | undefined) => {
+					this.unfinished.delete(replacement)
+					if (taskId) this.follow(replacement, taskId)
 				}
 			},
 		}
@@ -93,10 +93,31 @@ export class RemoteCommandQueue {
 		return arrival
 	}
 
+	private follow({ number, replacedId, arrivals }: Replacement, taskId: string): void {
+		for (const arrival of arrivals) {
+			for (const target of [arrival, ...arrival.kept.filter(({ until }) => number <= until)]) {
+				// It can wait on an older replacement that opened the task this one replaced, and has yet to end.
+				const followsOlder = [...this.unfinished].some(
+					(older) =>
+						older.number < number &&
+						older.openedId === replacedId &&
+						older.replacedId === target.openTaskId &&
+						older.arrivals.includes(arrival),
+				)
+				if (followsOlder || target.openTaskId === replacedId || target.openTaskId === undefined) {
+					target.openTaskId = taskId
+				}
+			}
+		}
+	}
+
 	/** Call this whenever a task opens. The first one after a start or resume closed the open task is the new task. */
-	readonly onTaskOpened = (): void => {
-		for (const onOpened of this.opening) onOpened()
-		this.opening.clear()
+	readonly onTaskOpened = (taskId: string): void => {
+		for (const replacement of this.unfinished) {
+			if (replacement.openedId) continue
+			replacement.openedId = taskId
+			replacement.arrivals = [...replacement.arrivals]
+		}
 	}
 
 	enqueue(command: ZooRemoteCommand, isCurrent: () => boolean, execute: () => Promise<void>): void {

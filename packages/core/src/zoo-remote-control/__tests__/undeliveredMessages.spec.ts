@@ -30,6 +30,18 @@ describe("UndeliveredMessages", () => {
 		expect(queue).toEqual([])
 	})
 
+	it("gives what is still kept to the task that takes over, after what that one has", () => {
+		const kept = new UndeliveredMessages<Message>()
+		kept.keep("parent", [message("a")])
+		const queue = [message("b")]
+		kept.keep("child", queue)
+		kept.passOn("child", "parent")
+		queue.push(message("c"))
+		kept.passOn("nothing kept", "parent")
+		expect([...kept.keys()]).toEqual(["parent"])
+		expect(kept.take("parent", new Set()).map(({ text }) => text)).toEqual(["a", "b", "c"])
+	})
+
 	it("keeps a task without a queue, and drops what a Stop deletes", () => {
 		const kept = new UndeliveredMessages<Message>()
 		kept.keep("task")

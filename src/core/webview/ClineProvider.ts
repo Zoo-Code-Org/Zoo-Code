@@ -5583,11 +5583,12 @@ export class ClineProvider
 			//    the historyItem with initialStatus (typically "active"), which would
 			//    overwrite a "completed" status set later.
 			const current = this.getCurrentTask()
-			const queued = current?.taskId === childTaskId ? current.messageQueueService?.messages : undefined
 			if (current?.taskId === childTaskId) {
+				// Under the child's ID until it has closed, so a Stop or deletion meanwhile drops them.
+				this.taskRegistry.keepRemoteMessages(current)
 				await this.removeClineFromStack()
 			}
-			if (current?.abortReason !== "user_cancelled") this.taskRegistry.undelivered.keep(parentTaskId, queued)
+			this.taskRegistry.undelivered.passOn(childTaskId, parentTaskId)
 
 			// 3+5) Atomically mark child completed and parent active in one lock acquisition.
 			//      No intermediate state is ever persisted — no sentinel needed.
